@@ -102,9 +102,12 @@ struct GroupNoteView: View {
                             .padding(.vertical, 2)
                             .background(
                                 (changeSeverity == .highPriority
-                                    ? (onDarkCard ? Color.orange.opacity(0.45) : DS.Palette.warning.opacity(0.20))
-                                    : (onDarkCard ? Color.white.opacity(0.24) : DS.Palette.success.opacity(0.16))),
+                                    ? (onDarkCard ? Color.orange.opacity(0.55) : DS.Palette.warning.opacity(0.20))
+                                    : (onDarkCard ? Color.black.opacity(0.32) : DS.Palette.success.opacity(0.16))),
                                 in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(onDarkCard ? Color.white.opacity(0.22) : Color.clear, lineWidth: 0.75)
                             )
                             .foregroundStyle(
                                 changeSeverity == .highPriority
@@ -152,7 +155,7 @@ struct GroupNoteView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text("+")
                             .font(.caption.weight(.heavy).monospaced())
-                            .foregroundStyle(onDarkCard ? Color.green.opacity(0.95) : DS.Palette.success)
+                            .foregroundStyle(onDarkCard ? Color(red: 0.56, green: 0.96, blue: 0.68) : DS.Palette.success)
                         Text(item.text)
                             .font(DS.Font.body.weight(.medium))
                             .fixedSize(horizontal: false, vertical: true)
@@ -160,14 +163,19 @@ struct GroupNoteView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background((onDarkCard ? Color.green.opacity(0.22) : DS.Palette.success.opacity(0.12)),
+                    .background((onDarkCard ? Color.black.opacity(0.28) : DS.Palette.success.opacity(0.12)),
                                 in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(onDarkCard ? Color(red: 0.56, green: 0.96, blue: 0.68).opacity(0.32) : Color.clear,
+                                          lineWidth: 0.75)
+                    )
                 case .changed:
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             Text("~")
                                 .font(.caption.weight(.heavy).monospaced())
-                                .foregroundStyle(onDarkCard ? Color.yellow : DS.Palette.warning)
+                                .foregroundStyle(onDarkCard ? Color(red: 1.0, green: 0.85, blue: 0.36) : DS.Palette.warning)
                             Text(item.text)
                                 .font(DS.Font.body.weight(.medium))
                                 .fixedSize(horizontal: false, vertical: true)
@@ -175,7 +183,7 @@ struct GroupNoteView: View {
                         if let old = item.previous, !old.isEmpty {
                             Text("原：\(old)")
                                 .font(.caption2)
-                                .foregroundStyle(onDarkCard ? Color.white.opacity(0.72) : Color.secondary)
+                                .foregroundStyle(onDarkCard ? Color.white.opacity(0.84) : DS.Palette.textSecondary)
                                 .strikethrough()
                                 .padding(.leading, 14)
                         }
@@ -183,17 +191,17 @@ struct GroupNoteView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background((onDarkCard ? Color.orange.opacity(0.24) : DS.Palette.warning.opacity(0.12)),
+                    .background((onDarkCard ? Color.black.opacity(0.30) : DS.Palette.warning.opacity(0.12)),
                                 in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 case .removed:
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text("-")
                             .font(.caption.weight(.heavy).monospaced())
-                            .foregroundStyle(onDarkCard ? Color.white.opacity(0.6) : DS.Palette.danger.opacity(0.8))
+                            .foregroundStyle(onDarkCard ? Color.white.opacity(0.82) : DS.Palette.danger.opacity(0.85))
                         Text(item.text)
                             .font(.caption)
                             .strikethrough()
-                            .foregroundStyle(onDarkCard ? Color.white.opacity(0.62) : Color.secondary)
+                            .foregroundStyle(onDarkCard ? Color.white.opacity(0.82) : DS.Palette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 6)

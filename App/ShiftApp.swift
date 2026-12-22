@@ -193,19 +193,68 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        // 点了「清单全部做完」：在后台勾掉，不打开 App
+        // 点了「全部已完成」：在后台勾掉并撤销二次提醒/延后提醒，不打开 App
+        let req = response.notification.request
+        let content = req.content
         if response.actionIdentifier == NotificationService.tasksDoneAction,
-           let route = response.notification.request.content.userInfo["route"] as? String,
+           let route = content.userInfo["route"] as? String,
            route.hasPrefix("day:"), let day = DayKey(string: String(route.dropFirst(4))) {
             Task { @MainActor in
                 if !AppAccountManager.shared.isExternalRestricted {
                     AppStore.shared.markAllTasksDone(on: day)
                 }
+                NotificationService.cancelTaskFollowUpAndSnooze(for: day)
                 completionHandler()
             }
             return
         }
-        if let route = response.notification.request.content.userInfo["route"] as? String {
+        // 点了「延后 10 分钟」（任务清单）
+        if response.actionIdentifier == NotificationService.tasksSnoozeAction,
+           let route = content.userInfo["route"] as? String,
+           route.hasPrefix("day:"), let day = DayKey(string: String(route.dropFirst(4))) {
+            Task { @MainActor in
+                NotificationService.cancelTaskFollowUpAndSnooze(for: day)
+                if !AppAccountManager.shared.isExternalRestricted {
+                    await NotificationService.scheduleSnoozeReminder(
+                        id: "task-snooze-\(day)",
+                        title: content.title,
+                        body: content.body,
+                        route: route,
+                        category: NotificationService.tasksCategory,
+                        minutes: 10,
+                        timeSensitive: true
+                    )
+                }
+                completionHandler()
+            }
+            return
+        }
+        // 点了「收到」（关键提醒：接遥测/过境）
+        if response.actionIdentifier == NotificationService.dutyAckAction {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["duty-snooze-\(req.identifier)"])
+            completionHandler()
+            return
+        }
+        // 点了「10 分钟后再提醒」（关键提醒：接遥测/过境）
+        if response.actionIdentifier == NotificationService.dutySnoozeAction {
+            let origRoute = content.userInfo["route"] as? String
+            Task { @MainActor in
+                if !AppAccountManager.shared.isExternalRestricted {
+                    await NotificationService.scheduleSnoozeReminder(
+                        id: "duty-snooze-\(req.identifier)",
+                        title: content.title,
+                        body: content.body,
+                        route: origRoute,
+                        category: NotificationService.dutyCriticalCategory,
+                        minutes: 10,
+                        timeSensitive: true
+                    )
+                }
+                completionHandler()
+            }
+            return
+        }
+        if let route = content.userInfo["route"] as? String {
             DispatchQueue.main.async {
                 AppDelegate.pendingRoute = route
                 NotificationCenter.default.post(name: .openRoute, object: nil)
@@ -252,7 +301,7 @@ struct RootView: View {
     enum RootSheet: String, Identifiable {
         case workLog, record, note, rosterLog, teamChanges, whatsNew, notices
         case meeting, meetingMine, weeklyPlanner, passPlan
-        case site, forecast, restTrend, diagnostics
+        case site, forecast, restTrend, diagnostics, handoff, incidents
         var id: String { rawValue }
     }
 
@@ -1025,6 +1074,27 @@ private struct RootSheetContentView: View {
         case .diagnostics:
             NavigationStack {
                 DiagnosticsView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .handoff:
+            let store = AppStore.shared
+            let now = Date()
+            let today = DayKey(date: now, calendar: .app)
+            let window = DutyWorkbench.current(now: now, schedule: store.mySchedule, matcher: store.matcher,
+                                               handover: store.settings.dutyStart, calendar: .app)
+                ?? DutyWorkbench.Window(
+                    day: today,
+                    label: "值班",
+                    start: today.date(calendar: .app, hour: store.settings.dutyStart.hour, minute: store.settings.dutyStart.minute),
+                    end: today.adding(days: 1).date(calendar: .app, hour: store.settings.dutyStart.hour, minute: store.settings.dutyStart.minute)
+                )
+            NavigationStack {
+                DutyHandoffView(window: window, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .incidents:
+            NavigationStack {
+                IncidentKnowledgeView()
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
             }
         }

@@ -3,54 +3,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// 发数传计划这一次的状态：读到的计划、哪几家已经发了。只在内存里（离开这一页再回来还在，关掉 App 就没了）
-struct PassPlanSession: Equatable {
-    /// 每次读取都是一批新原图；发出状态不参与图片是否过期的判断。
-    var sourceID = UUID()
-    /// 每次修改行、表头或本批归属时递增，用于 O(1) 缓存命中判断（避免 200 行逐字段深比较拖慢主线程）。
-    var revision: Int = 0
-    var fromPhotos = false
-    var fromDeepSeek = false
-    var rows: [PassPlanRow] = [] {
-        didSet { if rows != oldValue { revision &+= 1 } }
-    }
-    /// 读到的那张表的列（发出去的表照它）；补的、演示的是 nil，用默认的列
-    var layout: PassPlan.Layout? {
-        didSet { if layout != oldValue { revision &+= 1 } }
-    }
-    var delivery = PassPlan.DeliveryLedger()
-    var confirmedReceipts: [String: Date] { delivery.confirmedReceipts }
-    var changesRecordedAt: Date?
-    var batchRoutes: [String: String] = [:] {
-        didSet { if batchRoutes != oldValue { revision &+= 1 } }
-    }
-    /// 已明确选择的整页照片，仅本批在内存留存；sourcePages 保存多图批次全部页面以便核对页自动定位并逐项裁剪。
-    var sourcePage: Data?
-    var sourcePages: [Data] = []
-    /// 发原图用：表头那一条在照片里的位置，和每一条（表头、每一行）从照片上裁下来的图
-    var header: PassPlan.Region?
-    var strips: [PassPlan.Region: Data] = [:]
-}
-
-/// 发送内容决定检查范围，不能因页面开着「发原图」就放宽文字分享。
-enum PassPlanShareItem {
-    case originalImage(UIImage)
-    case renderedImage(UIImage)
-    case text(String)
-
-    var format: PassPlan.DeliveryFormat {
-        if case .originalImage = self { return .originalImage }
-        return .recognizedContent
-    }
-
-    var value: Any {
-        switch self {
-        case .originalImage(let image), .renderedImage(let image): return image
-        case .text(let text): return text
-        }
-    }
-}
-
 /// 发数传计划：优先支持原相机直拍与相册选图（可选文档扫描/Excel/粘贴），
 /// 支持 DeepSeek AI 或本机离线视觉识别、逐条手动修改识别错误，并按运营商对照表顺序一键依次发送。
 struct PassPlanView: View {
@@ -108,6 +60,12 @@ struct PassPlanView: View {
     @State private var confirmingDedup = false
     @State private var isViewVisible = false
     @State private var scrollTargetOperator: String?
+    @State private var showingHistoryDiff = false
+    @State private var deltaFilterOperators: Set<String>? = nil
+    @State private var latestImportDiff: PassPlanBatchDiff? = nil
+    @State private var reviewQueueIndices: [Int] = []
+    @State private var reviewQueueTotal = 0
+    @State private var reviewQueueCompleted = 0
 
     private var pendingAutoNextOperator: String? {
         autoAdvanceState.pending?.targetOperator
@@ -578,6 +536,8 @@ struct PassPlanView: View {
                     captureCard
                         .padding(.bottom, DS.Space.m)
                     if !rows.isEmpty {
+                        lifecycleBanner(snap)
+                            .padding(.bottom, DS.Space.s)
                         sequentialDispatchCard(snap)
                             .padding(.bottom, DS.Space.m)
                         planCards(snap)
@@ -603,6 +563,135 @@ struct PassPlanView: View {
         }
         .accessibilityIdentifier("passplan.scroll")
         .appBackground()
+    }
+
+    @ViewBuilder
+    private func lifecycleBanner(_ snap: DerivedPlanSnapshot) -> some View {
+        let auditIndices = snap.audit.keys.sorted()
+        let opAudits = PassPlan.operationalAudits(rows, layout: layout)
+        let opAuditCount = opAudits.values.reduce(0) { $0 + $1.count }
+
+        if (latestImportDiff.map { !$0.isEmpty } ?? false) || deltaFilterOperators != nil || !auditIndices.isEmpty || opAuditCount > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+                if let diff = latestImportDiff, !diff.isEmpty {
+                    let affected = diff.affectedOperators(rules: rules, batchRoutes: store.passPlan.batchRoutes)
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .foregroundStyle(DS.Palette.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("检测到相对上一批有变更：\(diff.summaryText)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.Palette.textPrimary)
+                            Text("受影响运营商：\(affected.sorted().joined(separator: "、"))")
+                                .font(.caption2)
+                                .foregroundStyle(DS.Palette.textSecondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            latestImportDiff = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(DS.Palette.textMuted)
+                                .padding(6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    HStack(spacing: 8) {
+                        Button("查看明细") { showingHistoryDiff = true }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                        if !affected.isEmpty {
+                            Button("复制 \(affected.count) 家变更通知") {
+                                let text = affected.sorted().map {
+                                    diff.deltaMessage(forOperator: $0, rules: rules, batchRoutes: store.passPlan.batchRoutes)
+                                }.joined(separator: "\n\n")
+                                UIPasteboard.general.string = text
+                                Haptics.success()
+                                ToastCenter.shared.show("已复制 \(affected.count) 家变更通知", style: .success)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderedProminent)
+                            .tint(DS.Palette.accentFill)
+                        }
+                    }
+                }
+
+                if let filter = deltaFilterOperators {
+                    HStack {
+                        Label("已筛选受影响厂家：\(filter.sorted().joined(separator: "、"))", systemImage: "line.3.horizontal.decrease.circle.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(DS.Palette.accent)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("显示全部") { deltaFilterOperators = nil }
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+
+                if !auditIndices.isEmpty {
+                    Button {
+                        startContinuousReview(indices: auditIndices)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checklist.checked")
+                                .foregroundStyle(.white)
+                            Text("连续核对（\(auditIndices.count) 条待核对）")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Color.white.opacity(0.85))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(DS.Palette.accentFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityIdentifier("passplan.continuousReview")
+                }
+
+                if opAuditCount > 0 {
+                    let preview = opAudits.sorted(by: { $0.key < $1.key }).prefix(2)
+                        .compactMap { idx, list -> String? in
+                            guard rows.indices.contains(idx), let first = list.first else { return nil }
+                            let sat = rows[idx].satellite.isEmpty ? rows[idx].satelliteID : rows[idx].satellite
+                            return "· \(sat)（\(rows[idx].station)）：\(first.message)"
+                        }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("业务体检提示 \(opAuditCount) 项（不拦截发送）", systemImage: "stethoscope")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DS.Palette.warning)
+                        ForEach(Array(preview.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption2)
+                                .foregroundStyle(DS.Palette.textSecondary)
+                                .lineLimit(2)
+                        }
+                        if opAuditCount > preview.count {
+                            Text("点击任意计划行可核对细节。")
+                                .font(.caption2)
+                                .foregroundStyle(DS.Palette.textMuted)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DS.Palette.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .card(padding: DS.Space.s)
+        }
+    }
+
+    private func startContinuousReview(indices: [Int]) {
+        let valid = indices.filter { rows.indices.contains($0) && !PassPlan.isExcludedFromSending(rows[$0]) }
+        guard let first = valid.first else { return }
+        reviewQueueIndices = Array(valid.dropFirst())
+        reviewQueueTotal = valid.count
+        reviewQueueCompleted = 0
+        edit(rows[first], at: first, sourceID: store.passPlan.sourceID)
     }
 
     /// 底部常驻「连发下一家」操作栏（预混合实心高对比表面，零毛玻璃逐帧重绘，滚动丝滑）：
@@ -1452,7 +1541,9 @@ struct PassPlanView: View {
         }
 
         let visibleSendable = grouped.sendable.enumerated().compactMap { offset, group -> IndexedOperatorGroup? in
-            (!onlyReview || !(snap.reviewIndexedByOperator[group.name]?.isEmpty ?? true))
+            let matchesReview = !onlyReview || !(snap.reviewIndexedByOperator[group.name]?.isEmpty ?? true)
+            let matchesDelta = deltaFilterOperators.map { $0.contains(group.name) } ?? true
+            return (matchesReview && matchesDelta)
                 ? IndexedOperatorGroup(orderNumber: offset + 1, group: group)
                 : nil
         }
@@ -2028,6 +2119,18 @@ struct PassPlanView: View {
                         .font(.subheadline)
                 }
 
+                Toggle("过境倒计时强提醒", isOn: $store.settings.passUpcomingReminder)
+                    .font(.subheadline.weight(.medium))
+                if store.settings.passUpcomingReminder {
+                    Picker("提前提醒", selection: $store.settings.passUpcomingLeadMinutes) {
+                        Text("5 分钟前").tag(5)
+                        Text("10 分钟前").tag(10)
+                        Text("15 分钟前").tag(15)
+                        Text("30 分钟前").tag(30)
+                    }
+                    .font(.subheadline)
+                }
+
                 Divider()
 
                 Button {
@@ -2071,9 +2174,13 @@ struct PassPlanView: View {
             .navigationTitle("发数传计划")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !rows.isEmpty {
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("清空", role: .destructive) { clearing = true }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 12) {
+                        Button("历史") { showingHistoryDiff = true }
+                            .accessibilityIdentifier("passplan.toolbar.history")
+                        if !rows.isEmpty {
+                            Button("清空", role: .destructive) { clearing = true }
+                        }
                     }
                 }
             }
@@ -2314,12 +2421,45 @@ struct PassPlanView: View {
                                                 .commaSeparatedText, .tabSeparatedText, .plainText]) { result in
                 readImportedFile(result)
             }
-            .sheet(item: $editing) { target in editorView(target) }
+            .sheet(item: $editing, onDismiss: {
+                if editing == nil {
+                    reviewQueueIndices = []
+                    reviewQueueTotal = 0
+                    reviewQueueCompleted = 0
+                }
+            }) { target in editorView(target) }
             .sheet(item: $sharePreview, onDismiss: { pendingReceipt = nil }) { request in
                 sharePreviewView(request)
             }
             .sheet(isPresented: $showingCloudKey, onDismiss: loadCloudKeyStatus) {
                 DeepSeekPlanKeyView()
+            }
+            .sheet(isPresented: $showingHistoryDiff) {
+                PassPlanHistoryDiffView(
+                    currentRows: rows,
+                    currentLayout: layout,
+                    currentBatchRoutes: store.passPlan.batchRoutes,
+                    onLoadSnapshot: { snap in
+                        restoreReminderIfNeeded()
+                        store.passPlan = PassPlanSession(
+                            fromPhotos: false,
+                            fromDeepSeek: false,
+                            rows: snap.rows,
+                            layout: snap.layout,
+                            delivery: snap.ledger,
+                            batchRoutes: snap.batchRoutes
+                        )
+                        latestImportDiff = nil
+                        deltaFilterOperators = nil
+                        store.scheduleUpcomingPassRemindersNow()
+                        ToastCenter.shared.show("已载入历史批次「\(snap.label)」", style: .success)
+                    },
+                    onApplyDeltaFilter: { diff, ops in
+                        latestImportDiff = diff
+                        deltaFilterOperators = ops
+                        ToastCenter.shared.show("已高亮 \(ops.count) 家受影响运营商", style: .info)
+                    }
+                )
             }
     }
 
@@ -2350,7 +2490,27 @@ struct PassPlanView: View {
     }
 
     private func editorView(_ target: EditingRow) -> some View {
-        NavigationStack {
+        let hasQueue = target.index != nil && reviewQueueTotal > 0
+        let progress: (current: Int, total: Int)? = hasQueue
+            ? (current: min(reviewQueueTotal, reviewQueueCompleted + 1), total: reviewQueueTotal)
+            : nil
+        let nextHandler: ((PassPlanRow) -> Void)? = (hasQueue && !reviewQueueIndices.isEmpty) ? { saved in
+            saveEditedRow(saved, for: target)
+            reviewQueueCompleted += 1
+            while let nextIdx = reviewQueueIndices.first {
+                reviewQueueIndices.removeFirst()
+                if rows.indices.contains(nextIdx), !PassPlan.isExcludedFromSending(rows[nextIdx]) {
+                    edit(rows[nextIdx], at: nextIdx, sourceID: store.passPlan.sourceID)
+                    return
+                }
+            }
+            editing = nil
+            reviewQueueTotal = 0
+            reviewQueueCompleted = 0
+            ToastCenter.shared.show("全部待核对项已完成", style: .success)
+        } : nil
+
+        return NavigationStack {
             PassPlanRowEditor(
                 sourceID: target.sourceID,
                 row: target.row,
@@ -2367,10 +2527,22 @@ struct PassPlanView: View {
                 canBatchRoute: target.canBatchRoute,
                 onBatchRoute: { chosenName in
                     pendingRoute = PendingRoute(sourceID: target.sourceID, station: target.row.station, name: chosenName)
-                }
+                },
+                reviewProgress: progress,
+                onConfirmAndNext: nextHandler
             ) { saved in
                 saveEditedRow(saved, for: target)
+                if hasQueue {
+                    reviewQueueCompleted += 1
+                    if reviewQueueIndices.isEmpty {
+                        ToastCenter.shared.show("全部待核对项已完成", style: .success)
+                    }
+                    reviewQueueIndices = []
+                    reviewQueueTotal = 0
+                    reviewQueueCompleted = 0
+                }
             }
+            .id(target.id)
         }
     }
 
@@ -2387,10 +2559,14 @@ struct PassPlanView: View {
             let old = store.passPlan.rows[i]
             if let saved {
                 store.passPlan.rows[i] = saved
+                let learned = store.recordPassPlanCorrection(before: old, after: saved)
                 // 如果用户手动修正了文字内容，而当前开着「发原图」，提醒用户自动切回重绘表格或保持文字更新
                 if editedTextFields(old, saved), store.settings.passPlanOriginal, store.passPlan.fromPhotos {
                     store.settings.passPlanOriginal = false
                     ToastCenter.shared.show("已保存修改，并自动切换为重绘表格图以体现修改内容", style: .success)
+                } else if !learned.isEmpty {
+                    let first = learned[0]
+                    ToastCenter.shared.show("已保存并记住纠偏：\(first.from) → \(first.to)", style: .success)
                 } else if !editedTextFields(old, saved),
                           old.recognitionIssues != nil, saved.recognitionIssues == nil {
                     ToastCenter.shared.show("已标为已核对", style: .success)
@@ -2409,6 +2585,8 @@ struct PassPlanView: View {
         if let saved, let name = resolved(saved.station), target.index == nil || editedPayload(target.row, saved) {
             invalidateDelivery(name)
         }
+        store.savePassPlanSnapshot()
+        store.scheduleUpcomingPassRemindersNow()
     }
 
     // MARK: - 拍照与选图流程（默认 iOS 系统原相机，不强制扫描，支持多页与相册连选）
@@ -2718,7 +2896,14 @@ struct PassPlanView: View {
             do {
                 let (result, sourcePages) = try await work()
                 guard readingGeneration == generation, store.passPlan.sourceID == sourceID else { return }
-                let found = result.rows
+                let aliasApplied = store.passPlanAliases.apply(to: result.rows)
+                let found = aliasApplied.rows
+                let priorSnapshot = store.passPlanHistory.first.flatMap {
+                    Date().timeIntervalSince($0.createdAt) < 24 * 3600 ? $0 : nil
+                }
+                let batchDiff = priorSnapshot.map {
+                    PassPlanBatchDiff.compare(previous: $0.rows, current: found, layout: result.layout ?? $0.layout)
+                }
                 restoreReminderIfNeeded()
                 withAnimation(DS.Motion.snappy) {
                     store.passPlan = PassPlanSession(
@@ -2732,7 +2917,11 @@ struct PassPlanView: View {
                         strips: result.strips
                     )
                     onlyReview = false
+                    deltaFilterOperators = nil
+                    latestImportDiff = (batchDiff?.isEmpty == false) ? batchDiff : nil
                 }
+                store.savePassPlanSnapshot(sourceSummary: fromDeepSeek ? "DeepSeek识别" : (result.header != nil ? "拍照识别" : "表格导入"))
+                store.scheduleUpcomingPassRemindersNow()
                 refreshDerivedIfNeeded()
                 let snap = currentDerived
                 let doubtful = snap.grouped.doubtful
@@ -2741,7 +2930,9 @@ struct PassPlanView: View {
                 let families = snap.grouped.all.filter { $0.name != PassPlan.unassigned }.count
                 var message = "\(fromDeepSeek ? "DeepSeek " : "")识别出 \(found.count) 条，分成 \(families) 家"
                 if result.mergedDuplicateCount > 0 { message += "（已自动合并 \(result.mergedDuplicateCount) 条重复）" }
+                if aliasApplied.appliedCount > 0 { message += "（自动纠偏 \(aliasApplied.appliedCount) 处）" }
                 if excluded > 0 { message += "（已排除 \(excluded) 条 test）" }
+                if let d = batchDiff, !d.isEmpty { message += "；变更：\(d.summaryText)" }
                 if lost > 0 { message += "；\(lost) 条待选归属" } else if doubtful > 0 { message += "；\(doubtful) 条标黄待核对" }
                 ToastCenter.shared.show(message, style: doubtful > 0 || lost > 0 ? .warning : .success)
             } catch {
@@ -3492,1048 +3683,6 @@ struct PassPlanView: View {
     }
 }
 
-/// iOS 16.2+ 兼容单侧圆角形状：用于扁平分组卡片顶栏/底栏，零动态阴影重绘。
-private struct SectionCardCornerShape: Shape {
-    let corners: UIRectCorner
-    let radius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let bezier = UIBezierPath(
-            roundedRect: rect,
-            byRoundingCorners: corners,
-            cornerRadii: CGSize(width: radius, height: radius)
-        )
-        return Path(bezier.cgPath)
-    }
-}
-
-/// 超长表格/原图预览切片视图：将 4000~8000px 超长图在后台切成 ≤1024px 的 GPU 友好分片再懒渲染，
-/// 预览翻动 120Hz 顺滑不卡顿，同时实际微信分享仍发送完整高清原图。
-private struct LongPlanImagePreview: View {
-    private struct SendableImageBox: @unchecked Sendable {
-        let image: UIImage
-    }
-
-    let image: UIImage
-    let cacheKey: String
-    @State private var tiles: [UIImage] = []
-
-    private var aspectRatio: CGFloat {
-        let h = max(1, image.size.height)
-        return max(0.05, image.size.width / h)
-    }
-
-    var body: some View {
-        Group {
-            if !tiles.isEmpty {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(tiles.enumerated()), id: \.offset) { _, tile in
-                        Image(uiImage: tile)
-                            .resizable()
-                            .scaledToFit()
-                    }
-                }
-            } else {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(DS.Palette.surfaceSunken)
-                    .aspectRatio(aspectRatio, contentMode: .fit)
-                    .overlay {
-                        ProgressView()
-                    }
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .task(id: cacheKey) {
-            let box = SendableImageBox(image: image)
-            let sliced: [SendableImageBox] = await Task.detached(priority: .userInitiated) {
-                Self.buildDisplayTiles(from: box.image).map(SendableImageBox.init(image:))
-            }.value
-            if !Task.isCancelled {
-                tiles = sliced.map(\.image)
-            }
-        }
-    }
-
-    private nonisolated static func buildDisplayTiles(from source: UIImage) -> [UIImage] {
-        guard let cg = source.cgImage else { return [source] }
-        let srcW = cg.width
-        let srcH = cg.height
-        guard srcW > 0, srcH > 0 else { return [source] }
-        let maxTileWidth = 1024
-        let maxTileHeight = 1024
-        if srcW <= maxTileWidth && srcH <= maxTileHeight {
-            return [source]
-        }
-
-        let scale = min(1.0, CGFloat(maxTileWidth) / CGFloat(srcW))
-        let outW = max(1, Int((CGFloat(srcW) * scale).rounded()))
-        let srcSliceHeight = max(256, Int((CGFloat(maxTileHeight) / max(scale, 0.1)).rounded()))
-        var result: [UIImage] = []
-        var y = 0
-        while y < srcH {
-            if Task.isCancelled { return [] }
-            let h = min(srcSliceHeight, srcH - y)
-            let outH = max(1, Int((CGFloat(h) * scale).rounded()))
-            let tile: UIImage? = autoreleasepool {
-                guard let cropped = cg.cropping(to: CGRect(x: 0, y: y, width: srcW, height: h)) else {
-                    return nil
-                }
-                if scale >= 0.99 {
-                    return UIImage(cgImage: cropped, scale: 1, orientation: .up)
-                }
-                let format = UIGraphicsImageRendererFormat()
-                format.scale = 1
-                format.opaque = true
-                format.preferredRange = .standard
-                return UIGraphicsImageRenderer(size: CGSize(width: outW, height: outH), format: format).image { _ in
-                    UIImage(cgImage: cropped, scale: 1, orientation: .up)
-                        .draw(in: CGRect(x: 0, y: 0, width: outW, height: outH))
-                }
-            }
-            if let tile {
-                result.append(tile)
-            }
-            y += h
-        }
-        return result.isEmpty ? [source] : result
-    }
-}
-
-/// 轻量 Equatable 单行卡片视图：避免 200 行滚动或更新某家发送状态时重复 diff 未变动的行。
-private struct PassPlanRowCardBody: View, Equatable {
-    struct Model: Equatable {
-        let isOriginalImage: Bool
-        let station: String
-        let timeText: String
-        let satText: String
-        let metaText: String
-        let isUrgent: Bool
-        let isExcluded: Bool
-        let flagged: Bool
-        let problemsText: String
-        let reviewedText: String
-        let stripCacheKey: String
-        let stripByteCount: Int
-        let stripAspectRatio: CGFloat?
-    }
-
-    let model: Model
-    let stripData: Data?
-
-    nonisolated static func == (lhs: PassPlanRowCardBody, rhs: PassPlanRowCardBody) -> Bool {
-        lhs.model == rhs.model
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                if model.isOriginalImage {
-                    Text(model.station.isEmpty ? "未识别站名" : model.station)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                } else {
-                    Text(model.timeText.isEmpty ? "时间待补充" : model.timeText)
-                        .font(.subheadline.weight(.bold).monospacedDigit())
-                        .foregroundStyle(model.timeText.isEmpty ? DS.Palette.warning : .primary)
-                }
-
-                if model.isUrgent {
-                    Text("应急")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(DS.Palette.danger, in: Capsule())
-                }
-                if model.isExcluded {
-                    Text("test")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(DS.Palette.hairline, in: Capsule())
-                }
-
-                Spacer(minLength: 4)
-
-                if !model.isOriginalImage, !model.satText.isEmpty {
-                    Text(model.satText)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-
-                HStack(spacing: 3) {
-                    Image(systemName: "pencil")
-                        .font(.caption2.weight(.bold))
-                    Text("修改")
-                        .font(.caption2.weight(.semibold))
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(model.flagged ? DS.Palette.warning.opacity(0.22) : DS.Palette.accentSoft, in: Capsule())
-                .foregroundStyle(model.flagged ? DS.Palette.warning : DS.Palette.accent)
-            }
-
-            if model.isOriginalImage {
-                if let data = stripData {
-                    WuMindAsyncThumbnailView(
-                        source: .data(cacheKey: model.stripCacheKey, data: data),
-                        maxPixelSize: 900,
-                        contentMode: .fit
-                    ) {
-                        if let aspect = model.stripAspectRatio, aspect > 0.2 {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.secondary.opacity(0.08))
-                                .aspectRatio(aspect, contentMode: .fit)
-                        } else {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.secondary.opacity(0.08))
-                                .frame(height: 52)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .accessibilityLabel("这条计划的原图，点开可放大核对与修改")
-                } else {
-                    Label("缺少这一行的原图切片，点开核对或切换重绘表格", systemImage: "photo.badge.exclamationmark")
-                        .font(.caption)
-                        .foregroundStyle(DS.Palette.warning)
-                }
-            } else if !model.metaText.isEmpty {
-                Text(model.metaText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-
-            if model.flagged {
-                Label(model.problemsText, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(DS.Palette.warning)
-                    .multilineTextAlignment(.leading)
-            }
-
-            if !model.reviewedText.isEmpty {
-                Text("已人工核对：\(model.reviewedText)")
-                    .font(.caption2)
-                    .foregroundStyle(DS.Palette.success)
-            }
-        }
-        .padding(11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            model.flagged ? DS.Palette.warning.opacity(0.11) : DS.Palette.surfaceSunken,
-            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                .strokeBorder(model.flagged ? DS.Palette.warning.opacity(0.35) : DS.Palette.hairline, lineWidth: 1)
-        )
-    }
-}
-
-/// 离屏高性能 CoreGraphics 表格图渲染器（线程安全、零主线程阻塞、8-bit sRGB + 微信扩展安全像素上限）。
-enum PassPlanSheetRenderer {
-    /// 像素面积上限（~12MP = 48MB RGBA），确保 50~100 行超长表交给微信 Share Extension 时零 OOM 且清晰锐利。
-    private static let maxTotalPixels: CGFloat = 12_000_000
-
-    static func render(name: String, rows: [PassPlanRow], layout: PassPlan.Layout?, caption: String) -> UIImage? {
-        let table = PassPlan.table(rows, layout: layout)
-        guard !table.headers.isEmpty, !table.cells.isEmpty else { return nil }
-        let title = PassPlan.title(name: name, rows: rows)
-        let urgentColumn = table.headers.firstIndex { $0.contains("应急") }
-
-        let outerPad: CGFloat = 24
-        let colPadX: CGFloat = 14
-        let rowPadY: CGFloat = 10
-        let titleFont = UIFont.systemFont(ofSize: 21, weight: .bold)
-        let headerFont = UIFont.systemFont(ofSize: 14, weight: .semibold)
-        let cellFont = UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
-        let urgentFont = UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .bold)
-        let captionFont = UIFont.systemFont(ofSize: 17, weight: .semibold)
-
-        let colCount = table.headers.count
-        var colWidths = Array(repeating: CGFloat(56), count: colCount)
-        for c in 0..<colCount {
-            let w = (table.headers[c] as NSString).size(withAttributes: [.font: headerFont]).width
-            colWidths[c] = max(colWidths[c], ceil(w) + colPadX * 2)
-        }
-        for rowCells in table.cells {
-            for c in 0..<min(colCount, rowCells.count) {
-                let text = rowCells[c]
-                guard !text.isEmpty else { continue }
-                let w = (text as NSString).size(withAttributes: [.font: cellFont]).width
-                colWidths[c] = max(colWidths[c], ceil(w) + colPadX * 2)
-            }
-        }
-
-        let titleWidth = ceil((title as NSString).size(withAttributes: [.font: titleFont]).width)
-        let tableWidth = colWidths.reduce(0, +)
-        let contentWidth = max(tableWidth, titleWidth)
-        let totalWidth = ceil(contentWidth + outerPad * 2)
-
-        let titleHeight = ceil(titleFont.lineHeight)
-        let headerRowHeight = ceil(headerFont.lineHeight) + rowPadY * 2
-        let dataRowHeight = ceil(cellFont.lineHeight) + rowPadY * 2
-
-        let captionHeight: CGFloat
-        if caption.isEmpty {
-            captionHeight = 0
-        } else {
-            let box = (caption as NSString).boundingRect(
-                with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: captionFont],
-                context: nil
-            )
-            captionHeight = ceil(box.height) + 14
-        }
-
-        let tableHeight = headerRowHeight + CGFloat(table.cells.count) * dataRowHeight
-        let totalHeight = ceil(outerPad + titleHeight + 14 + tableHeight + captionHeight + outerPad)
-        guard totalWidth > 0, totalHeight > 0 else { return nil }
-
-        let area = totalWidth * totalHeight
-        let safeScale = min(CGFloat(2.0), max(CGFloat(1.0), sqrt(maxTotalPixels / max(1, area))))
-
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = safeScale
-        format.opaque = true
-        format.preferredRange = .standard
-
-        let centerParagraph = NSMutableParagraphStyle()
-        centerParagraph.alignment = .center
-        centerParagraph.lineBreakMode = .byTruncatingTail
-
-        let headerAttrs: [NSAttributedString.Key: Any] = [
-            .font: headerFont,
-            .foregroundColor: UIColor(white: 0.12, alpha: 1),
-            .paragraphStyle: centerParagraph
-        ]
-        let cellAttrs: [NSAttributedString.Key: Any] = [
-            .font: cellFont,
-            .foregroundColor: UIColor.black,
-            .paragraphStyle: centerParagraph
-        ]
-        let urgentAttrs: [NSAttributedString.Key: Any] = [
-            .font: urgentFont,
-            .foregroundColor: UIColor(red: 0.85, green: 0.12, blue: 0.12, alpha: 1),
-            .paragraphStyle: centerParagraph
-        ]
-        let headerBg = UIColor(red: 0.945, green: 0.96, blue: 0.98, alpha: 1)
-        let zebraBg = UIColor(red: 0.98, green: 0.986, blue: 0.994, alpha: 1)
-        let dividerColor = UIColor(white: 0.85, alpha: 1)
-
-        return UIGraphicsImageRenderer(size: CGSize(width: totalWidth, height: totalHeight), format: format).image { ctx in
-            let cg = ctx.cgContext
-            UIColor.white.setFill()
-            cg.fill(CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight))
-
-            // Title
-            (title as NSString).draw(
-                at: CGPoint(x: outerPad, y: outerPad),
-                withAttributes: [.font: titleFont, .foregroundColor: UIColor.black]
-            )
-
-            var y = outerPad + titleHeight + 14
-
-            // Header row background & text
-            headerBg.setFill()
-            cg.fill(CGRect(x: outerPad, y: y, width: tableWidth, height: headerRowHeight))
-
-            var x = outerPad
-            for c in 0..<colCount {
-                let colW = colWidths[c]
-                let textY = y + (headerRowHeight - headerFont.lineHeight) / 2
-                let rect = CGRect(x: x + 4, y: textY, width: max(1, colW - 8), height: ceil(headerFont.lineHeight) + 2)
-                (table.headers[c] as NSString).draw(in: rect, withAttributes: headerAttrs)
-                x += colW
-            }
-
-            dividerColor.setFill()
-            cg.fill(CGRect(x: outerPad, y: y, width: tableWidth, height: 1))
-            y += headerRowHeight
-            cg.fill(CGRect(x: outerPad, y: y, width: tableWidth, height: 1))
-
-            // Data rows
-            for (rowIdx, cells) in table.cells.enumerated() {
-                if rowIdx % 2 == 1 {
-                    zebraBg.setFill()
-                    cg.fill(CGRect(x: outerPad, y: y + 1, width: tableWidth, height: max(0, dataRowHeight - 1)))
-                }
-                var cx = outerPad
-                for c in 0..<min(colCount, cells.count) {
-                    let colW = colWidths[c]
-                    let cell = cells[c]
-                    if !cell.isEmpty {
-                        let compact = cell.filter { !$0.isWhitespace }
-                        let isUrgent = (c == urgentColumn) && (compact == "是" || compact == "应急")
-                        let font = isUrgent ? urgentFont : cellFont
-                        let textY = y + (dataRowHeight - font.lineHeight) / 2
-                        let rect = CGRect(x: cx + 4, y: textY, width: max(1, colW - 8), height: ceil(font.lineHeight) + 2)
-                        (cell as NSString).draw(in: rect, withAttributes: isUrgent ? urgentAttrs : cellAttrs)
-                    }
-                    cx += colW
-                }
-                y += dataRowHeight
-                dividerColor.setFill()
-                cg.fill(CGRect(x: outerPad, y: y, width: tableWidth, height: 1))
-            }
-
-            // Footer caption
-            if !caption.isEmpty {
-                let captionRect = CGRect(x: outerPad, y: y + 14, width: contentWidth, height: captionHeight)
-                (caption as NSString).draw(
-                    with: captionRect,
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    attributes: [.font: captionFont, .foregroundColor: UIColor.black],
-                    context: nil
-                )
-            }
-        }
-    }
-}
-
-/// 发到群里的那张图：白底表格，深色模式下也是白底（群里大家看着一样）
-struct PassPlanSheet: View {
-    let name: String
-    let rows: [PassPlanRow]
-    var layout: PassPlan.Layout?
-    var caption = ""
-
-    var body: some View {
-        let table = PassPlan.table(rows, layout: layout)
-        let urgentColumn = table.headers.firstIndex { $0.contains("应急") }
-        VStack(alignment: .leading, spacing: 12) {
-            Text(PassPlan.title(name: name, rows: rows)).font(.system(size: 20, weight: .bold))
-            Grid(alignment: .center, horizontalSpacing: 18, verticalSpacing: 0) {
-                GridRow {
-                    ForEach(Array(table.headers.enumerated()), id: \.offset) { _, header in
-                        Text(header).font(.system(size: 14, weight: .semibold)).padding(.vertical, 10)
-                    }
-                }
-                ForEach(Array(table.cells.enumerated()), id: \.offset) { _, cells in
-                    Divider().gridCellUnsizedAxes(.horizontal)
-                    GridRow {
-                        ForEach(Array(cells.enumerated()), id: \.offset) { c, cell in
-                            let value = cell.filter { !$0.isWhitespace }
-                            let urgent = c == urgentColumn && (value == "是" || value == "应急")
-                            Text(cell).font(.system(size: 14, weight: urgent ? .bold : .regular)).monospacedDigit()
-                                .foregroundStyle(urgent ? Color.red : Color.black)
-                                .padding(.vertical, 10)
-                        }
-                    }
-                }
-                Divider().gridCellUnsizedAxes(.horizontal)
-            }
-            if !caption.isEmpty {
-                Text(caption).font(.system(size: 18, weight: .semibold)).padding(.top, 4)
-            }
-        }
-        .foregroundStyle(Color.black)
-        .padding(20)
-        .background(Color.white)
-        .environment(\.colorScheme, .light)
-    }
-}
-
-/// 改一条（自动定位本条原图并逐项裁剪对照，支持一键「已核对」或修改后「保存修改」）
-struct PassPlanRowEditor: View {
-    private struct ZoomedFieldCrop: Identifiable {
-        let id = UUID()
-        let title: String
-        let image: UIImage
-    }
-
-    @State private var row: PassPlanRow
-    @State private var emergencyConfirmed = false
-    @State private var loadedSourcePage: UIImage?
-    @State private var visualEvidence: PassPlanRowVisualEvidence?
-    @State private var locatingEvidence = false
-    @State private var showingFullPagePreview = false
-    @State private var zoomedCrop: ZoomedFieldCrop?
-    private let sourceID: UUID
-    private let layout: PassPlan.Layout?
-    private let rules: [PassPlan.OperatorRule]
-    private let sourceImage: UIImage?
-    private let sourceHeader: UIImage?
-    private let sourcePageData: Data?
-    private let sourcePages: [Data]
-    private let sourcePageCacheKey: String
-    private let sendsOriginal: Bool
-    private let sortedRuleNames: [String]
-    private let canBatchRoute: Bool
-    private let onBatchRoute: ((String) -> Void)?
-    private let originalRow: PassPlanRow
-    private let originalStatus: String
-    private let originalTestStatusDetected: Bool?
-    let isNew: Bool
-    var onDone: (PassPlanRow?) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    init(sourceID: UUID = UUID(), row: PassPlanRow, layout: PassPlan.Layout?, rules: [PassPlan.OperatorRule] = [], isNew: Bool,
-         sourceImage: UIImage? = nil, sourceHeader: UIImage? = nil,
-         sourcePageData: Data? = nil, sourcePages: [Data] = [], sourcePageCacheKey: String = "",
-         sendsOriginal: Bool = false,
-         sortedRuleNames: [String] = [],
-         canBatchRoute: Bool = false,
-         onBatchRoute: ((String) -> Void)? = nil,
-         onDone: @escaping (PassPlanRow?) -> Void) {
-        var r = row
-        if let layout, r.cells.count < layout.slots.count {
-            r.cells += Array(repeating: "", count: layout.slots.count - r.cells.count)
-        }
-        _row = State(initialValue: r)
-        self.sourceID = sourceID
-        self.layout = layout
-        self.rules = rules
-        self.sourceImage = sourceImage
-        self.sourceHeader = sourceHeader
-        self.sourcePageData = sourcePageData
-        self.sourcePages = !sourcePages.isEmpty ? sourcePages : (sourcePageData.map { [$0] } ?? [])
-        self.sourcePageCacheKey = sourcePageCacheKey
-        self.sendsOriginal = sendsOriginal
-        self.sortedRuleNames = sortedRuleNames
-        self.canBatchRoute = canBatchRoute
-        self.onBatchRoute = onBatchRoute
-        self.originalRow = r
-        self.originalStatus = row.status
-        self.originalTestStatusDetected = row.testStatusDetected
-        self.isNew = isNew
-        self.onDone = onDone
-    }
-
-    private var otherColumns: [Int] {
-        guard let layout else { return [] }
-        return layout.slots.indices.filter { layout.slots[$0].column == nil && $0 != layout.emergencyIndex }
-    }
-
-    private var statusBinding: Binding<String> {
-        Binding(get: { row.status }, set: { value in
-            row.status = value
-            let same = value.filter { !$0.isWhitespace }.lowercased() == originalStatus.filter { !$0.isWhitespace }.lowercased()
-            row.testStatusDetected = same ? originalTestStatusDetected : nil
-        })
-    }
-
-    private var emergencySelection: Binding<Int> {
-        Binding(get: {
-            if emergencyNeedsChoice { return -1 }
-            if let value = PassPlan.emergency(row, layout: layout) { return value ? 1 : 0 }
-            return layout?.emergencyIndex == nil ? 0 : -1
-        }, set: { choice in
-            emergencyConfirmed = choice >= 0
-            row.emergencyBadge = choice < 0 ? nil : choice == 1
-            if let index = layout?.emergencyIndex, row.cells.indices.contains(index) {
-                row.cells[index] = choice < 0 ? "" : (choice == 1 ? "是" : "不是")
-            }
-        })
-    }
-
-    private var emergencyNeedsChoice: Bool {
-        if emergencyConfirmed { return false }
-        return (layout?.emergencyIndex != nil && PassPlan.emergency(row, layout: layout) == nil)
-            || row.recognitionIssues?.contains(where: { $0.contains("应急") }) == true
-    }
-
-    private var editedTextManually: Bool {
-        row.orbit != originalRow.orbit || row.satelliteID != originalRow.satelliteID || row.satellite != originalRow.satellite
-            || row.start != originalRow.start || row.end != originalRow.end || row.info != originalRow.info
-            || row.station != originalRow.station || row.cells != originalRow.cells
-    }
-
-    private var canConfirmRow: Bool {
-        !row.station.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !(row.satellite.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                 && row.satelliteID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            && !emergencyNeedsChoice
-    }
-
-    private var deliveryFormat: PassPlan.DeliveryFormat {
-        (sendsOriginal && !editedTextManually) ? .originalImage : .recognizedContent
-    }
-
-    private var evidenceTaskKey: String {
-        "\(sourceID.uuidString)-\(originalRow.start)-\(originalRow.station)-\(originalRow.orbit)-\(sourcePages.count)"
-    }
-
-    private var activePageIndex: Int {
-        if let located = visualEvidence?.pageIndex, sourcePages.indices.contains(located) {
-            return located
-        }
-        if let regionPage = row.region?.page, sourcePages.indices.contains(regionPage) {
-            return regionPage
-        }
-        return 0
-    }
-
-    private var activePageData: Data? {
-        sourcePages.indices.contains(activePageIndex) ? sourcePages[activePageIndex] : sourcePageData
-    }
-
-    private var activePageCacheKey: String {
-        guard let data = activePageData else { return sourcePageCacheKey }
-        return "passplan-page-\(sourceID.uuidString)-\(activePageIndex)-\(data.count)"
-    }
-
-    private func crop(for key: PassPlanFieldLocator.FieldKey) -> UIImage? {
-        visualEvidence?.fieldCrops[key]
-    }
-
-    private func fieldHasIssue(_ keywords: [String], in issues: [String]) -> Bool {
-        issues.contains { issue in
-            keywords.contains { issue.contains($0) }
-        }
-    }
-
-    private func commitConfirmedRow() {
-        row.start = PassPlan.normalizedTime(row.start)
-        row.end = PassPlan.normalizedTime(row.end)
-        row = PassPlan.confirmedDeliveryReview(row, format: .recognizedContent)
-        onDone(row)
-        dismiss()
-    }
-
-    @ViewBuilder
-    private func fieldCropBar(title: String, crop: UIImage, highlighted: Bool) -> some View {
-        Button {
-            Haptics.tap()
-            zoomedCrop = ZoomedFieldCrop(title: title, image: crop)
-        } label: {
-            HStack(spacing: 6) {
-                Text("原图")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(highlighted ? DS.Palette.warning : DS.Palette.accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        (highlighted ? DS.Palette.warning : DS.Palette.accent).opacity(0.14),
-                        in: Capsule()
-                    )
-                Image(uiImage: crop)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: 40, alignment: .leading)
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.caption2)
-                    .foregroundStyle(Color.black.opacity(0.45))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(highlighted ? DS.Palette.warning : Color.black.opacity(0.12),
-                                  lineWidth: highlighted ? 1.5 : 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(title)对应的原图切片，点按放大查看")
-    }
-
-    private func labeledField(_ title: String, placeholder: String, text: Binding<String>,
-                              keyboard: UIKeyboardType = .default,
-                              crop: UIImage? = nil,
-                              highlighted: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let crop {
-                fieldCropBar(title: title, crop: crop, highlighted: highlighted)
-            }
-            HStack(spacing: DS.Space.s) {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(highlighted ? DS.Palette.warning : .secondary)
-                    .frame(width: 72, alignment: .leading)
-                TextField(placeholder, text: text)
-                    .keyboardType(keyboard)
-                    .autocorrectionDisabled()
-                    .multilineTextAlignment(.leading)
-            }
-        }
-        .padding(.vertical, crop == nil ? 0 : 2)
-    }
-
-    private func applyStationPrefix(for rule: PassPlan.OperatorRule) {
-        let prefix = rule.prefixes.first ?? rule.name
-        guard !prefix.isEmpty else { return }
-        if let dash = row.station.firstIndex(of: "-") {
-            let suffix = row.station[dash...]
-            row.station = prefix + suffix
-        } else if row.station.isEmpty {
-            row.station = "\(prefix)-"
-        } else {
-            row.station = "\(prefix)-\(row.station)"
-        }
-    }
-
-    private func sendingRulesSection(issues: [String]) -> some View {
-        Section {
-            if let emCrop = crop(for: .emergency) {
-                fieldCropBar(title: "计划类型/应急", crop: emCrop, highlighted: emergencyNeedsChoice || fieldHasIssue(["应急"], in: issues))
-            }
-            Picker("计划类型", selection: emergencySelection) {
-                if emergencyNeedsChoice { Text("待核对").tag(-1) }
-                Text("普通计划").tag(0)
-                Text("应急计划").tag(1)
-            }
-            .pickerStyle(.segmented)
-
-            if emergencyNeedsChoice {
-                Text("请对照原图选择「普通计划」或「应急计划」。")
-                    .font(.footnote)
-                    .foregroundStyle(DS.Palette.warning)
-            }
-            if PassPlan.isExcludedFromSending(row) {
-                Label("当前状态为 test：自动排除，不发送给任何一家", systemImage: "nosign")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                if row.testStatusDetected == true, row.status.filter({ !$0.isWhitespace }).lowercased() != "test" {
-                    Button("已核对原图，状态不是 test") { row.testStatusDetected = nil }
-                }
-            }
-        } header: {
-            Text("计划类型与发送规则")
-        }
-    }
-
-    var body: some View {
-        let issues = PassPlan.deliveryProblems(row, format: deliveryFormat, rules: rules, layout: layout)
-        let rowStrip = visualEvidence?.rowStrip ?? sourceImage
-        Form {
-            if let rowStrip {
-                Section {
-                    let width = max(900, rowStrip.size.width)
-                    let headerHeight = sourceHeader.map { width * $0.size.height / max($0.size.width, 1) } ?? 0
-                    let rowHeight = width * rowStrip.size.height / max(rowStrip.size.width, 1)
-                    ScrollView([.horizontal, .vertical]) {
-                        VStack(spacing: 2) {
-                            if let sourceHeader {
-                                Image(uiImage: sourceHeader).resizable().scaledToFit().frame(width: width)
-                            }
-                            Image(uiImage: rowStrip).resizable().scaledToFit().frame(width: width)
-                        }
-                    }
-                    .frame(height: min(220, max(64, headerHeight + rowHeight + 4)))
-                    .accessibilityLabel("这一条计划的原照片，左右滑动查看各列")
-
-                    if !sourcePages.isEmpty {
-                        Button {
-                            withAnimation(DS.Motion.snappy) { showingFullPagePreview.toggle() }
-                        } label: {
-                            HStack {
-                                Label(showingFullPagePreview ? "收起完整原页" : "查看完整原页",
-                                      systemImage: showingFullPagePreview ? "chevron.up.circle" : "doc.text.image")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(DS.Palette.accent)
-                                Spacer()
-                                if sourcePages.count > 1 {
-                                    Text("第 \(activePageIndex + 1)/\(sourcePages.count) 张")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-
-                        if showingFullPagePreview {
-                            if let page = loadedSourcePage {
-                                ScrollView([.horizontal, .vertical]) {
-                                    Image(uiImage: page).resizable().scaledToFit()
-                                        .frame(width: min(1400, max(900, page.size.width)))
-                                }
-                                .frame(height: 240)
-                            } else {
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                    Text("正在后台载入完整原页…")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 80)
-                            }
-                        }
-                    }
-                } header: {
-                    HStack {
-                        Text("本条原图对照（左右拖动查看）")
-                        Spacer()
-                        if sourcePages.count > 1 {
-                            Text("第 \(activePageIndex + 1) 张原图")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            } else if locatingEvidence {
-                Section("本条原图对照") {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text("正在从原图定位本条计划并逐项裁剪…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 68)
-                }
-            } else if !sourcePages.isEmpty {
-                Section("对照整页输入图（拖动查看）") {
-                    if let page = loadedSourcePage {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(uiImage: page).resizable().scaledToFit()
-                                .frame(width: min(1400, max(900, page.size.width)))
-                        }
-                        .frame(height: 240)
-                    } else {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("正在后台载入原图预览…")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 96)
-                    }
-                }
-            }
-
-            if !issues.isEmpty {
-                Section("识别存疑提醒") {
-                    ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
-                        Label(issue, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(DS.Palette.warning)
-                    }
-                    Text("请核对下方每项上方对应的原图切片；无误可直接点「已核对」，有误改完点「保存修改」。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if !isNew {
-                        Button {
-                            Haptics.success()
-                            commitConfirmedRow()
-                        } label: {
-                            Label("核对无误 · 标为已核对", systemImage: "checkmark.seal.fill")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(canConfirmRow ? DS.Palette.success : Color.gray.opacity(0.45),
-                                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canConfirmRow)
-                        .accessibilityIdentifier("passplan.editor.confirmReviewedTop")
-                    }
-                }
-            }
-
-            Section("卫星与地面站") {
-                labeledField("卫星名称", placeholder: "例如：试验一号", text: $row.satellite,
-                             crop: crop(for: .satellite),
-                             highlighted: fieldHasIssue(["卫星名称", "卫星代号"], in: issues))
-                labeledField("卫星 ID", placeholder: "例如：SAT-A1", text: $row.satelliteID,
-                             crop: crop(for: .satelliteID),
-                             highlighted: fieldHasIssue(["卫星编号", "卫星ID", "卫星 ID", "编号"], in: issues))
-                labeledField("圈号", placeholder: "例如：1201", text: $row.orbit, keyboard: .asciiCapable,
-                             crop: crop(for: .orbit),
-                             highlighted: fieldHasIssue(["圈号", "圈次"], in: issues))
-                labeledField("地面站", placeholder: "运营商-站名", text: $row.station,
-                             crop: crop(for: .station),
-                             highlighted: fieldHasIssue(["地面站", "站名", "运营商"], in: issues))
-
-                if !rules.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            Text("快捷改站前缀:")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            ForEach(rules, id: \.name) { rule in
-                                Button(rule.name) { applyStationPrefix(for: rule) }
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(DS.Palette.accentSoft, in: Capsule())
-                                    .foregroundStyle(DS.Palette.accent)
-                                    .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-
-                if !isNew, canBatchRoute, !sortedRuleNames.isEmpty, let onBatchRoute {
-                    Menu {
-                        ForEach(sortedRuleNames, id: \.self) { name in
-                            Button(name) {
-                                onBatchRoute(name)
-                                dismiss()
-                            }
-                        }
-                    } label: {
-                        Label("仅本批改归属（不改对照表）", systemImage: "arrow.turn.down.right")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(DS.Palette.accent)
-                    }
-                }
-            }
-
-            Section {
-                labeledField("开始时间", placeholder: "2026-10-27 22:57:51", text: $row.start,
-                             crop: crop(for: .start),
-                             highlighted: fieldHasIssue(["开始时间", "开始"], in: issues))
-                labeledField("结束时间", placeholder: "2026-10-27 23:05:12", text: $row.end,
-                             crop: crop(for: .end),
-                             highlighted: fieldHasIssue(["结束时间", "结束比开始"], in: issues))
-                labeledField("数传信息", placeholder: "通道1：900M", text: $row.info,
-                             crop: crop(for: .info),
-                             highlighted: fieldHasIssue(["数传信息", "通道"], in: issues))
-                labeledField("状态", placeholder: "等待数传", text: statusBinding,
-                             crop: crop(for: .status),
-                             highlighted: fieldHasIssue(["状态", "test"], in: issues))
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(["等待数传", "待执行", "已完成", "test"], id: \.self) { preset in
-                            Button(preset) { statusBinding.wrappedValue = preset }
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(row.status == preset ? DS.Palette.accentSoft : DS.Palette.surfaceSunken, in: Capsule())
-                                .foregroundStyle(row.status == preset ? DS.Palette.accent : .primary)
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            } header: {
-                Text("时间、通道与状态")
-            } footer: {
-                Text("时间格式支持 2026-10-27 22:57:51，保存时自动规范格式。")
-            }
-
-            sendingRulesSection(issues: issues)
-
-            if let layout, !otherColumns.isEmpty {
-                Section("原表其他列") {
-                    ForEach(otherColumns, id: \.self) { i in
-                        labeledField(layout.slots[i].label, placeholder: "填写内容", text: $row.cells[i],
-                                     crop: crop(for: .otherCell(i)),
-                                     highlighted: fieldHasIssue([layout.slots[i].label], in: issues))
-                    }
-                }
-            }
-
-            if !isNew {
-                Section {
-                    if !editedTextManually {
-                        Button {
-                            Haptics.success()
-                            commitConfirmedRow()
-                        } label: {
-                            Label("已核对，无误", systemImage: "checkmark.seal.fill")
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(canConfirmRow ? DS.Palette.success : Color.gray.opacity(0.45),
-                                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canConfirmRow)
-                        .accessibilityIdentifier("passplan.editor.confirmReviewed")
-                    } else {
-                        Button {
-                            Haptics.success()
-                            commitConfirmedRow()
-                        } label: {
-                            Label("保存修改并标为已核对", systemImage: "checkmark.circle.fill")
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(canConfirmRow ? DS.Palette.accentFill : Color.gray.opacity(0.45),
-                                            in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canConfirmRow)
-                        .accessibilityIdentifier("passplan.editor.saveAndConfirm")
-                    }
-                }
-
-                Section {
-                    Button(role: .destructive) {
-                        onDone(nil)
-                        dismiss()
-                    } label: {
-                        Label("删除这一条计划", systemImage: "trash")
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    }
-                }
-            }
-        }
-        .scrollDismissesKeyboard(.immediately)
-        .task(id: evidenceTaskKey) {
-            guard !isNew else { return }
-            let hasStrip = sourceImage != nil
-            let hasPages = !sourcePages.isEmpty
-            guard hasStrip || hasPages else { return }
-            locatingEvidence = true
-            defer { locatingEvidence = false }
-            let found = await PassPlanPhotoLocator.extractEvidence(
-                sourceID: sourceID,
-                row: originalRow,
-                layout: layout,
-                sourceImage: sourceImage,
-                sourcePages: sourcePages
-            )
-            if !Task.isCancelled {
-                visualEvidence = found
-            }
-        }
-        .task(id: "\(activePageCacheKey)-\(showingFullPagePreview)-\(visualEvidence?.rowStrip != nil)") {
-            let needFullPage = showingFullPagePreview || (visualEvidence?.rowStrip == nil && sourceImage == nil && !locatingEvidence)
-            guard needFullPage, let data = activePageData, !activePageCacheKey.isEmpty else { return }
-            if let img = await WuMindThumbnailCache.shared.load(cacheKey: activePageCacheKey, data: data, maxPixelSize: 1800),
-               !Task.isCancelled {
-                loadedSourcePage = img
-            }
-        }
-        .sheet(item: $zoomedCrop) { item in
-            NavigationStack {
-                ZStack {
-                    Color.white.ignoresSafeArea()
-                    ScrollView([.horizontal, .vertical]) {
-                        Image(uiImage: item.image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(minWidth: 320, maxWidth: 1200)
-                            .padding(16)
-                    }
-                }
-                .navigationTitle("\(item.title) · 原图")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { zoomedCrop = nil }
-                    }
-                }
-            }
-            .presentationDetents([.height(260), .medium, .large])
-            .presentationDragIndicator(.visible)
-        }
-        .navigationTitle(isNew ? "手动补一条" : "核对与修改计划")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(isNew ? "添加" : (editedTextManually ? "保存修改" : "已核对")) {
-                    commitConfirmedRow()
-                }
-                .fontWeight(.semibold)
-                .disabled(!canConfirmRow)
-                .accessibilityIdentifier("passplan.editor.primaryAction")
-            }
-        }
-    }
-}
-
 extension PassPlanView {
     /// 截图、演示用（虚构）
     static var demoRows: [PassPlanRow] {
@@ -4550,60 +3699,5 @@ extension PassPlanView {
             PassPlanRow(orbit: "875", satelliteID: "SAT-B2", satellite: "试验二号", station: "丁光北区02",
                         start: "\(day) 22:04:27", end: "\(day) 22:11:21", info: "通道1：900M", status: "等待数传"),
         ]
-    }
-}
-
-/// 发原图：把从照片上裁下来的几条（表头、这一家的每一行）上下拼成一张，上面标题、下面那句话（线程安全，可后台执行）
-enum PassPlanOriginal {
-    /// 所有原图出口共用过滤：test 行连原照片切片也不能带入任何一家的图片。
-    static func image(name: String, rows: [PassPlanRow], header: PassPlan.Region?,
-                      strips: [PassPlan.Region: Data], caption: String) -> UIImage? {
-        let included = PassPlan.sendableRows(rows)
-        guard !included.isEmpty, let header, let top = strips[header].flatMap(UIImage.init(data:)) else { return nil }
-        var pieces = [top]
-        for row in included {
-            guard let region = row.region, let strip = strips[region].flatMap(UIImage.init(data:)) else { return nil }
-            pieces.append(strip)
-        }
-        return compose(title: PassPlan.originalImageTitle(name: name, rows: included), caption: caption, strips: pieces)
-    }
-
-    private static let maxTotalPixels: CGFloat = 12_000_000
-
-    static func compose(title: String, caption: String, strips: [UIImage]) -> UIImage? {
-        let width = strips.map(\.size.width).max() ?? 0
-        guard width > 0 else { return nil }
-        let pad = (width / 50).rounded()
-        let titleFont = UIFont.boldSystemFont(ofSize: max(28, width / 36))
-        let captionFont = UIFont.systemFont(ofSize: max(26, width / 40), weight: .semibold)
-        let heights = strips.map { ($0.size.height * width / max($0.size.width, 1)).rounded() }
-        let titleHeight = ceil(titleFont.lineHeight)
-        let captionBox = (caption as NSString).boundingRect(with: CGSize(width: width - pad * 2, height: .greatestFiniteMagnitude),
-                                                            options: .usesLineFragmentOrigin,
-                                                            attributes: [.font: captionFont], context: nil)
-        let captionHeight = caption.isEmpty ? 0 : ceil(captionBox.height) + pad
-        let total = pad + titleHeight + pad + heights.reduce(0, +) + captionHeight + pad
-        guard total > 0 else { return nil }
-        let area = width * total
-        let safeScale = area > maxTotalPixels ? max(0.35, sqrt(maxTotalPixels / area)) : 1.0
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = safeScale
-        format.opaque = true
-        format.preferredRange = .standard
-        return UIGraphicsImageRenderer(size: CGSize(width: width, height: total), format: format).image { ctx in
-            UIColor.white.setFill()
-            ctx.cgContext.fill(CGRect(x: 0, y: 0, width: width, height: total))
-            (title as NSString).draw(at: CGPoint(x: pad, y: pad), withAttributes: [.font: titleFont, .foregroundColor: UIColor.black])
-            var y = pad + titleHeight + pad
-            for (strip, height) in zip(strips, heights) {
-                strip.draw(in: CGRect(x: 0, y: y, width: width, height: height))
-                y += height
-            }
-            if !caption.isEmpty {
-                (caption as NSString).draw(with: CGRect(x: pad, y: y + pad, width: width - pad * 2, height: ceil(captionBox.height) + 2),
-                                           options: .usesLineFragmentOrigin,
-                                           attributes: [.font: captionFont, .foregroundColor: UIColor.black], context: nil)
-            }
-        }
     }
 }

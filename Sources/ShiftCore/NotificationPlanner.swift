@@ -45,8 +45,8 @@ public struct NotificationPlanner: Sendable {
     public var dutyStart = ClockTime(hour: 8, minute: 30)
     public var dutyLeadMinutes = 0
 
-    /// iOS 最多保留 64 条待发通知；需为 7 条过境计划滚动提醒 + 7 条每日未完成任务提醒 + 周会/签名到期/同步滞后/即时通知留足配额（40+7+7+3=57≤64），避免超出 64 条被系统静默丢弃。
-    public static let maxPending = 40
+    /// iOS 最多保留 64 条待发通知；需为 7 条数传计划滚动提醒 + 7 条每日任务截止提醒 + 2 条二次防漏提醒 + 8 条过境倒计时提醒 + 周会/签名到期/同步滞后/即时通知留足配额（34+7+7+3+8+3=62≤64）。
+    public static let maxPending = 34
 
     public init(morning: ClockTime?, evening: ClockTime?, notifyWhenEmpty: Bool,
                 matcher: ShiftMatcher, calendar: Calendar = .current) {
@@ -236,5 +236,46 @@ public struct NotificationPlanner: Sendable {
         let weekday = calendar.component(.weekday, from: day.date(calendar: calendar, hour: 12))
         let names = ["日", "一", "二", "三", "四", "五", "六"]
         return "\(day.month)月\(day.day)日 周\(names[weekday - 1])"
+    }
+
+    /// 过境前 N 分钟提醒（最多 8 条、仅限未来 24 小时内，避免挤占排班与任务通知配额）。
+    public static func planUpcomingPassReminders(
+        passes: [UpcomingPass],
+        leadMinutes: Int,
+        now: Date,
+        maxCount: Int = 8,
+        calendar: Calendar = .current
+    ) -> [PlannedNotification] {
+        guard leadMinutes > 0, maxCount > 0 else { return [] }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let cutoff = now.addingTimeInterval(24 * 3600)
+        let minFire = now.addingTimeInterval(15)
+        let timeFmt = DateFormatter()
+        timeFmt.calendar = gregorian
+        timeFmt.timeZone = gregorian.timeZone
+        timeFmt.locale = Locale(identifier: "en_US_POSIX")
+        timeFmt.dateFormat = "HH:mm"
+
+        var result: [PlannedNotification] = []
+        for pass in passes.sorted(by: { $0.start < $1.start }) {
+            guard pass.start <= cutoff else { break }
+            let fire = pass.start.addingTimeInterval(-Double(leadMinutes * 60))
+            guard fire >= minFire else { continue }
+            let comps = gregorian.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+            guard let y = comps.year, let m = comps.month, let d = comps.day,
+                  let h = comps.hour, let min = comps.minute else { continue }
+            let orbitSuffix = pass.orbit.isEmpty ? "" : "（圈 \(pass.orbit)）"
+            result.append(PlannedNotification(
+                id: "pass-upcoming-\(result.count)",
+                day: DayKey(year: y, month: m, day: d),
+                time: ClockTime(hour: h, minute: min),
+                title: "🛰 \(leadMinutes) 分钟后过境：\(pass.satellite)",
+                body: "\(pass.station)\(orbitSuffix) · 预计 \(timeFmt.string(from: pass.start)) 开始\(pass.info.isEmpty ? "" : " · \(pass.info)")",
+                speech: "\(leadMinutes)分钟后\(pass.satellite)过境"
+            ))
+            if result.count >= maxCount { break }
+        }
+        return result
     }
 }

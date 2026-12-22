@@ -46,9 +46,11 @@ enum NotificationService {
                n.id.hasPrefix("shift-lead-") || DayRules.parts(store.shift(on: about), matcher: store.matcher).contains(.duty) {
                 content.interruptionLevel = .timeSensitive
             }
-            // 早上的提醒：这天有清单就带一个「清单全部做完」按钮（长按通知就能点）
+            // 早上的提醒：这天有清单就带「清单全部做完 / 延后 10 分钟」按钮（长按通知就能点）
             if n.id.hasPrefix("shift-morning"), !AppStore.shared.taskItems(on: about).isEmpty {
                 content.categoryIdentifier = Self.tasksCategory
+            } else if n.id.hasPrefix("shift-lead-") {
+                content.categoryIdentifier = Self.dutyCriticalCategory
             }
             // 指定公历：手机设成日本、佛历等日历时也能按时提醒
             let when = DateComponents(calendar: Calendar(identifier: .gregorian), year: n.day.year, month: n.day.month,
@@ -80,7 +82,11 @@ enum NotificationService {
         let ids = requests.map(\.identifier).filter {
             $0.hasPrefix(prefix)
                 || $0.hasPrefix("pass-plan")
+                || $0.hasPrefix("pass-upcoming-")
                 || $0.hasPrefix("task-deadline-")
+                || $0.hasPrefix("task-deadline-followup-")
+                || $0.hasPrefix("task-snooze-")
+                || $0.hasPrefix("duty-snooze-")
                 || $0 == "meeting-mine"
                 || $0 == "signing-expiry"
                 || $0 == "sync-stale-scheduled"
@@ -220,6 +226,7 @@ enum NotificationService {
     @discardableResult
     static func scheduleTaskDeadlineReminders(_ plan: [PlannedNotification],
                                               timeSensitive: Bool = false,
+                                              includeFollowUp: Bool = false,
                                               calendar: Calendar = .app) async -> TaskDeadlineScheduleResult {
         let auth = await authorizationStatus()
         let existingIDs = await center.pendingNotificationRequests().map(\.identifier)
@@ -237,7 +244,8 @@ enum NotificationService {
             )
         }
         var firstError: String?
-        for n in plan {
+        let now = Date()
+        for (idx, n) in plan.enumerated() {
             let content = UNMutableNotificationContent()
             content.title = n.title
             content.body = n.body
@@ -257,9 +265,31 @@ enum NotificationService {
                     firstError = error.localizedDescription
                 }
             }
+            // 最近 2 天加一条 +5 分钟二次防漏提醒（最多占用 2 个配额，勾选完成/延后时立即撤销）
+            if includeFollowUp, idx < 2, let mainDate = trigger.nextTriggerDate(), mainDate.addingTimeInterval(300) > now.addingTimeInterval(15) {
+                let followDate = mainDate.addingTimeInterval(300)
+                var gregorian = Calendar(identifier: .gregorian)
+                gregorian.timeZone = calendar.timeZone
+                var fComps = gregorian.dateComponents([.year, .month, .day, .hour, .minute, .second], from: followDate)
+                fComps.calendar = gregorian
+                fComps.timeZone = calendar.timeZone
+                let followContent = UNMutableNotificationContent()
+                followContent.title = "⏰ 二次提醒：" + n.title
+                followContent.body = n.body
+                followContent.sound = .default
+                followContent.threadIdentifier = "task-deadline"
+                followContent.categoryIdentifier = Self.tasksCategory
+                followContent.userInfo = ["route": "day:\(n.day)"]
+                followContent.interruptionLevel = .timeSensitive
+                try? await center.add(UNNotificationRequest(
+                    identifier: "task-deadline-followup-\(n.day)",
+                    content: followContent,
+                    trigger: UNCalendarNotificationTrigger(dateMatching: fComps, repeats: false)
+                ))
+            }
         }
         let pendingAfter = await center.pendingNotificationRequests()
-            .filter { $0.identifier.hasPrefix("task-deadline-") }
+            .filter { $0.identifier.hasPrefix("task-deadline-") && !$0.identifier.hasPrefix("task-deadline-followup-") }
         let todayID = "task-deadline-\(DayKey(date: Date(), calendar: calendar).description)"
         let nextTriggerDate = pendingAfter
             .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
@@ -279,11 +309,60 @@ enum NotificationService {
         )
     }
 
+    /// 撤销某天的任务二次提醒与延后提醒。
+    static func cancelTaskFollowUpAndSnooze(for day: DayKey) {
+        center.removePendingNotificationRequests(withIdentifiers: [
+            "task-deadline-followup-\(day)",
+            "task-snooze-\(day)",
+        ])
+    }
+
+    /// 登记过境前 N 分钟倒计时强提醒（最多 8 条，前缀 pass-upcoming-）。
+    static func scheduleUpcomingPassReminders(_ plan: [PlannedNotification], timeSensitive: Bool = true, calendar: Calendar = .app) async {
+        let existingIDs = await center.pendingNotificationRequests().map(\.identifier)
+            .filter { $0.hasPrefix("pass-upcoming-") }
+        if !existingIDs.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: existingIDs)
+        }
+        for n in plan {
+            let content = UNMutableNotificationContent()
+            content.title = n.title
+            content.body = n.body
+            content.sound = .default
+            content.threadIdentifier = "pass-upcoming"
+            content.categoryIdentifier = Self.dutyCriticalCategory
+            content.userInfo = ["route": "passPlan"]
+            if timeSensitive {
+                content.interruptionLevel = .timeSensitive
+            }
+            let comps = NotificationPlanner.taskDeadlineComponents(for: n.day, at: n.time, calendar: calendar)
+            try? await center.add(UNNotificationRequest(
+                identifier: n.id,
+                content: content,
+                trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+            ))
+        }
+    }
+
+    /// 锁屏通知点「延后 10 分钟」时登记一次性延后提醒。
+    static func scheduleSnoozeReminder(id: String, title: String, body: String, route: String?,
+                                       category: String, minutes: Int = 10, timeSensitive: Bool = true) async {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = category
+        if let route { content.userInfo = ["route": route] }
+        if timeSensitive { content.interruptionLevel = .timeSensitive }
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Double(max(1, minutes) * 60), repeats: false)
+        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+    }
+
     /// 只读回查系统当前待触发的任务截止提醒状态（用于设置页/前台状态校验）。
     static func pendingTaskDeadlineStatus(calendar: Calendar = .app) async -> TaskDeadlineScheduleResult {
         let auth = await authorizationStatus()
         let pending = await center.pendingNotificationRequests()
-            .filter { $0.identifier.hasPrefix("task-deadline-") }
+            .filter { $0.identifier.hasPrefix("task-deadline-") && !$0.identifier.hasPrefix("task-deadline-followup-") }
         let todayID = "task-deadline-\(DayKey(date: Date(), calendar: calendar).description)"
         let nextTriggerDate = pending
             .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
@@ -317,7 +396,7 @@ enum NotificationService {
             .min()
         let nextMeeting = requests.first(where: { $0.identifier == "meeting-mine" })
             .flatMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
-        let nextTaskDeadline = requests.filter { $0.identifier.hasPrefix("task-deadline-") }
+        let nextTaskDeadline = requests.filter { $0.identifier.hasPrefix("task-deadline-") && !$0.identifier.hasPrefix("task-deadline-followup-") }
             .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
             .min()
         return (plan: nextPlan, meeting: nextMeeting, taskDeadline: nextTaskDeadline)
@@ -325,22 +404,36 @@ enum NotificationService {
 
     static let tasksCategory = "shift-tasks"
     static let tasksDoneAction = "tasks-done"
+    static let tasksSnoozeAction = "tasks-snooze-10m"
 
-    /// 启动时登记通知上的按钮
+    static let dutyCriticalCategory = "duty-critical"
+    static let dutyAckAction = "duty-ack"
+    static let dutySnoozeAction = "duty-snooze-10m"
+
+    /// 启动时登记通知上的快捷按钮
     static func registerCategories() {
-        let done = UNNotificationAction(identifier: tasksDoneAction, title: "清单全部做完", options: [])
-        center.setNotificationCategories([UNNotificationCategory(identifier: tasksCategory, actions: [done],
-                                                                 intentIdentifiers: [], options: [])])
+        let done = UNNotificationAction(identifier: tasksDoneAction, title: "全部已完成", options: [])
+        let taskSnooze = UNNotificationAction(identifier: tasksSnoozeAction, title: "延后 10 分钟", options: [])
+        let taskCat = UNNotificationCategory(identifier: tasksCategory, actions: [done, taskSnooze],
+                                             intentIdentifiers: [], options: [])
+
+        let ack = UNNotificationAction(identifier: dutyAckAction, title: "收到", options: [])
+        let dutySnooze = UNNotificationAction(identifier: dutySnoozeAction, title: "10 分钟后再提醒", options: [])
+        let dutyCat = UNNotificationCategory(identifier: dutyCriticalCategory, actions: [ack, dutySnooze],
+                                             intentIdentifiers: [], options: [])
+
+        center.setNotificationCategories([taskCat, dutyCat])
     }
 
     /// 立即推送一条通知（排班变动、登录过期）。同一个 id 会替换上一条。
     /// route：点通知后打开哪一页（见 RootView.openRoute），比如「rosterLog」变动历史、「teamChanges」全员换班记录
     @MainActor
-    static func notifyNow(id: String, title: String, body: String, route: String? = nil) async {
+    static func notifyNow(id: String, title: String, body: String, route: String? = nil, timeSensitive: Bool = false) async {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         if let route { content.userInfo = ["route": route] }
+        if timeSensitive { content.interruptionLevel = .timeSensitive }
         // 一次同步可能接连发好几条（变动、公告、预警……）：归到一组，只有第一条响铃。
         // 只静音几秒内接连发的：以前是 30 秒，同步完半分钟内读电脑版周表又发现的变动就不响了，容易漏看
         content.threadIdentifier = "updates"

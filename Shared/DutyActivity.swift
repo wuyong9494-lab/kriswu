@@ -15,6 +15,12 @@ struct DutyAttributes: ActivityAttributes {
         var nextTask: String?
         var nextTaskGroup: String? = nil
         var nextTaskKey: String? = nil
+        /// 下一圈过境计划（向后兼容旧版实时活动，默认 nil）
+        var nextPassSatellite: String? = nil
+        var nextPassStation: String? = nil
+        var nextPassStart: Date? = nil
+        var nextPassEnd: Date? = nil
+        var upcomingPassCount: Int? = nil
 
         /// 「清单 2/5 · 下一项：巡检机房」「清单 5/5 全部做完」
         var tasksLine: String? {

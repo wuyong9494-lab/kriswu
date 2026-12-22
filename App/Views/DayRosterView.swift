@@ -321,6 +321,12 @@ struct DayRosterView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 NavigationLink {
+                    SwapHelperView(day: day)
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .accessibilityLabel("找人换这天班")
+                }
+                NavigationLink {
                     WeekRosterView()
                 } label: {
                     Image(systemName: "tablecells")

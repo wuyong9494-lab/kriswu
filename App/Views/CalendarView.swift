@@ -530,7 +530,7 @@ private struct SelectedDayDrawer: View {
             HStack(spacing: DS.Space.xs) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text("\(day.dateText) \(day.weekdayText)")
+                        Text(day.dateText)
                             .font(DS.Font.headline)
                         if ChinaHolidays.isHoliday(day) {
                             Chip(text: "法定假日", color: DS.Palette.danger)
@@ -845,7 +845,7 @@ struct DayEditor: View {
                 }
             }
             .appList()
-            .navigationTitle("\(day.dateText) \(day.weekdayText)")
+            .navigationTitle(day.dateText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

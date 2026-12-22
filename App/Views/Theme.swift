@@ -57,9 +57,12 @@ enum DS {
         static let rimBottom = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.045)
         /// 二级 / 三级菜单卡片统一的铂金顶光渐变描边（替代旧版单色 hairline 描边）
         static let rim = LinearGradient(colors: [rimTop, rimBottom], startPoint: .top, endPoint: .bottom)
-        /// 图标、标签栏的单色
+        /// 图标、标签栏与正文墨色层级（深色模式提亮副文案，避免发灰发糊）
         static let iconPrimary = Color(light: 0x2C2C30, dark: 0xECEEF2)
         static let iconSecondary = Color(light: 0x8A8A93, dark: 0x8E929E)
+        static let textPrimary = Color(light: 0x14171F, dark: 0xF4F6FA)
+        static let textSecondary = Color(light: 0x4E5566, dark: 0xB2B8C7)
+        static let textMuted = Color(light: 0x7A8294, dark: 0x858C9E)
         static let textTertiary = Color(uiColor: .tertiaryLabel)
         static let shadow = Color(light: 0x1B1F3B, dark: 0x000000, opacity: 0.14)
 
@@ -125,6 +128,17 @@ enum Theme {
     static func gradient(_ color: Color) -> LinearGradient {
         LinearGradient(colors: [color.blended(with: .black, 0.12), color.blended(with: .black, 0.45)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// 首页主卡专用沉稳渐变：大幅压低亮色班次（绿/黄/橙/青）的顶部亮度，保证白字高对比且不刺眼
+    static func heroGradient(_ color: Color, darkMode: Bool) -> LinearGradient {
+        let topDark = darkMode ? 0.56 : 0.44
+        let bottomDark = darkMode ? 0.78 : 0.66
+        return LinearGradient(
+            colors: [color.blended(with: .black, topDark), color.blended(with: .black, bottomDark)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
     }
 
     /// 早上好 / 下午好 / 晚上好
@@ -326,20 +340,34 @@ struct IconBadge: View {
     var size: CGFloat = 32
     /// 兼容旧调用，现在不再画彩色渐变底
     var filled = false
+    /// 克制单色模式：首页卡片用中性底面与主墨色，避免多色杂乱
+    var restrained = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-        // 没指定颜色就按图标给一个固定的鲜艳颜色，不再全是灰色
-        let tint = color ?? DS.Palette.vivid(for: icon)
-        Image(systemName: icon)
-            .font(.system(size: size * 0.44, weight: .semibold))
-            .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(tint)
-            .frame(width: size, height: size)
-            .background {
-                shape.fill(LinearGradient(colors: [tint.opacity(0.26), tint.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(shape.strokeBorder(tint.opacity(0.35), lineWidth: 0.75))
-            }
+        if restrained {
+            let tint = color ?? DS.Palette.textPrimary
+            Image(systemName: icon)
+                .font(.system(size: size * 0.44, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: size, height: size)
+                .background {
+                    shape.fill(DS.Palette.cardElevated)
+                        .overlay(shape.strokeBorder(DS.Palette.rim, lineWidth: 0.75))
+                }
+        } else {
+            // 没指定颜色就按图标给一个固定的鲜艳颜色，不再全是灰色
+            let tint = color ?? DS.Palette.vivid(for: icon)
+            Image(systemName: icon)
+                .font(.system(size: size * 0.44, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(tint)
+                .frame(width: size, height: size)
+                .background {
+                    shape.fill(LinearGradient(colors: [tint.opacity(0.26), tint.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(shape.strokeBorder(tint.opacity(0.35), lineWidth: 0.75))
+                }
+        }
     }
 }
 
@@ -764,11 +792,11 @@ struct Avatar: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(
-                LinearGradient(colors: [Color(hue: hue, saturation: 0.28, brightness: 0.78),
-                                        Color(hue: hue, saturation: 0.36, brightness: 0.6)],
+                LinearGradient(colors: [Color(hue: hue, saturation: 0.34, brightness: 0.54),
+                                        Color(hue: hue, saturation: 0.42, brightness: 0.38)],
                                startPoint: .topLeading, endPoint: .bottomTrailing),
                 in: Circle())
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
     }
 }
 

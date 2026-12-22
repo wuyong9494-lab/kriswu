@@ -218,6 +218,7 @@ extension AppStore {
         }
         archiveTasks(on: day, into: &s)
         settings = s
+        NotificationService.cancelTaskFollowUpAndSnooze(for: day)
         tasksChanged()
         flushSave(wait: true)
     }

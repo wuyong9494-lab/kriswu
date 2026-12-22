@@ -46,12 +46,24 @@ enum DutyActivityManager {
         // 这天的清单（交接前看一眼还差什么，并附带锁屏一键勾选键）
         let tasks = AppStore.shared.liveTaskRecord(on: day)
         let nextEntry = AppStore.shared.nextUndoneTaskEntry(on: day)
+        // 下一圈待执行/进行中过境计划（排除 test 行，仅展示未来或进行中圈次）
+        let upcoming = PassPlanSchedule.extractUpcomingPasses(
+            from: AppStore.shared.activeOrRecentPassPlanRows(),
+            referenceDate: now,
+            calendar: cal
+        )
+        let nextPass = upcoming.first
         return Target(day: day, post: matcher.displayName(schedule[day] ?? "遥测"),
                       state: .init(start: day.date(calendar: cal, hour: handover.hour, minute: handover.minute),
                                    end: next.date(calendar: cal, hour: handover.hour, minute: handover.minute), after: after,
                                    tasksDone: tasks?.done.count, tasksTotal: tasks?.total,
                                    nextTask: nextEntry?.text ?? tasks?.todo.first,
-                                   nextTaskGroup: nextEntry?.group, nextTaskKey: nextEntry?.key))
+                                   nextTaskGroup: nextEntry?.group, nextTaskKey: nextEntry?.key,
+                                   nextPassSatellite: nextPass?.satellite,
+                                   nextPassStation: nextPass?.station,
+                                   nextPassStart: nextPass?.start,
+                                   nextPassEnd: nextPass?.end,
+                                   upcomingPassCount: upcoming.isEmpty ? nil : upcoming.count))
     }
 
     private static let shownDayKey = "dutyActivityShownDay"

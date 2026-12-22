@@ -774,7 +774,7 @@ public enum PassPlanBurstEngine: Sendable {
     }
 
     /// 卫星标识归一化：去除连字符与下划线（如 `JL1GF03D-01` == `JL1GF03D01`），严禁混淆 `0BO1` 与 `0B01`。
-    private static func satelliteCompactKey(_ s: String) -> String {
+    static func satelliteCompactKey(_ s: String) -> String {
         normalizedToken(s).filter { $0 != "-" && $0 != "_" }
     }
 

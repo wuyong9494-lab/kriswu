@@ -975,13 +975,9 @@ final class WuMindStore: ObservableObject {
         return hasName && hasAccount
     }
 
-    /// Mandatory WUMIND registration gate for ALL users (internal duty roster staff & external users alike).
-    /// Bypassed only in automated UI test/screenshot demo launch mode.
+    /// Mandatory registration wall disabled so users enter WuMind immediately; managed accounts auto-activate silently.
     var requiresWuMindRegistration: Bool {
-        if AppStore.isDemo || UserDefaults.standard.string(forKey: "screen") != nil {
-            return false
-        }
-        return !isRegisteredWuMindUser
+        false
     }
 
     var activeGenerationConversationTitle: String? {
@@ -1022,10 +1018,10 @@ final class WuMindStore: ObservableObject {
         load()
     }
 
-    /// Authoritative verified + priced + enabled catalog models from Gateway.
+    /// Callable catalog models advertised by Gateway (do not hide models client-side if server enabled them).
     var callableCatalogModels: [WuMindCatalogModel] {
         let source = managedCatalogModels.isEmpty ? (managedConfig.callableModels ?? []) : managedCatalogModels
-        return source.filter { $0.enabled && !$0.isDeprecated && $0.isVerified && $0.isPriced }
+        return source.filter { $0.enabled && !$0.isDeprecated }
     }
 
     /// Strictly CHAT-capable managed models (never exposes image-only or video-only models in Chat picker!).
@@ -1065,7 +1061,7 @@ final class WuMindStore: ObservableObject {
     }
 
     var activeManagedModel: WuMindPricingItem? {
-        enabledManagedModels.first(where: { $0.id == managedSelectedModelID })
+        enabledManagedModels.first(where: { $0.id == managedSelectedModelID }) ?? enabledManagedModels.first
     }
 
     var activeModelDisplayName: String {
@@ -1131,7 +1127,7 @@ final class WuMindStore: ObservableObject {
         if let callable = config.callableModels {
             managedCatalogModels = callable
         }
-        if managedSelectedModelID.isEmpty,
+        if managedSelectedModelID.isEmpty || !enabledManagedModels.contains(where: { $0.id == managedSelectedModelID }),
            let first = enabledManagedModels.first {
             managedSelectedModelID = first.id
         }
@@ -1242,6 +1238,19 @@ final class WuMindStore: ObservableObject {
         scheduleSave()
     }
 
+    private var autoManagedSetupInFlight = false
+
+    /// Silently syncs the built-in catalog and activates a managed account without blocking the user.
+    func autoEnsureManagedAccountIfNeeded() async {
+        guard hasGatewayURL, !autoManagedSetupInFlight else { return }
+        autoManagedSetupInFlight = true
+        defer { autoManagedSetupInFlight = false }
+        try? await syncManagedGatewayConfig()
+        if managedSessionToken == nil {
+            _ = try? await ensureManagedAccount()
+        }
+    }
+
     @discardableResult
     func ensureManagedAccount(displayName: String = "") async throws -> String {
         guard hasGatewayURL else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
@@ -1251,9 +1260,11 @@ final class WuMindStore: ObservableObject {
         if let profile = AppAccountManager.shared.externalProfile, profile.loginMethod != "guest" {
             throw WuMindGatewayClient.GatewayError.serverMessage("请重新登录 WuMind，以连接当前网关的账号。")
         }
-        let effectiveName = displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? registeredDisplayName
-            : displayName
+        let requestedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedName = registeredDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let externalName = (AppAccountManager.shared.externalProfile?.nickname ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rosterName = (AppStore.shared.myRosterName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveName = [requestedName, savedName, externalName, rosterName].first(where: { !$0.isEmpty }) ?? "WuMind 用户"
         let role = registeredRole.isEmpty
             ? (AppAccountManager.shared.isExternalRestricted ? "external" : "internal_duty")
             : registeredRole
@@ -5195,7 +5206,7 @@ final class WuMindStore: ObservableObject {
         rememberOwnModel(.init(id: selectedModelID, displayName: selectedModelName, provider: selectedProvider, supportsTextChat: true))
         deepThinking = snapshot.lastDeepThinking
         consentedProviders = Set(snapshot.consentedProviders)
-        channel = snapshot.channel ?? .ownAPI
+        channel = snapshot.channel ?? .managed
         let priorGateway = try? WuMindGatewayConfiguration.address(snapshot.gatewayBaseURL ?? "")
         let bundled = WuMindGatewayConfiguration.bundledAddress()
         gatewayBaseURL = WuMindGatewayConfiguration.resolvedAddress(saved: priorGateway, bundled: bundled) ?? ""

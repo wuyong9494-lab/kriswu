@@ -68,7 +68,7 @@ extension PassPlanRow {
 public enum PassPlan {
     /// 认得出含义的列：表头里出现这些字就是这一列（先认长的，「卫星名称」不会被当成「卫星ID」）。
     /// 网页上的表和导出的 Excel 叫法不一样（圈号 / 圈次、数传开始时间 / 数传开始、数传信息 / 数传速率），都认
-    public enum Column: String, CaseIterable, Sendable {
+    public enum Column: String, CaseIterable, Codable, Sendable {
         case orbit, satelliteID, satellite, station, start, end, info, status
         /// 序号（No.）：只用来分列，发出去的表重新编
         case number
@@ -104,8 +104,8 @@ public enum PassPlan {
 
     /// 读到的那张表有哪几列：表头原来写的字、是哪一列（认不出含义的是 nil，原样带着）、在照片里的左右位置（0–1；表格文件里是第几列）。
     /// 往下翻着连拍时，后面几张拍不到表头，就用前一张的
-    public struct Layout: Equatable, Sendable {
-        public struct Slot: Equatable, Sendable {
+    public struct Layout: Codable, Equatable, Sendable {
+        public struct Slot: Codable, Equatable, Sendable {
             public var label: String
             public var column: Column?
             public var x: Double

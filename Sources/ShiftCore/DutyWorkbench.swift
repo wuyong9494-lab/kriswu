@@ -9,6 +9,13 @@ public enum DutyWorkbench {
         public let start: Date
         public let end: Date
 
+        public init(day: DayKey, label: String, start: Date, end: Date) {
+            self.day = day
+            self.label = label
+            self.start = start
+            self.end = end
+        }
+
         public func contains(_ date: Date) -> Bool { start <= date && date < end }
     }
 

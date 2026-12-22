@@ -856,15 +856,23 @@ struct WuMindAdminPricingPage: View {
             }
 
             Section {
-                AppPrimaryCTA(title: "预览 1.50× 定价", icon: "percent", isDisabled: isBusy) {
-                    Task { await previewUniformPricingSync() }
+                AppPrimaryCTA(title: "一键同步并开放全部模型", icon: "bolt.circle.fill", isDisabled: isBusy) {
+                    Task { await discoverAndOpenAllModels() }
                 }
+                .accessibilityIdentifier("wumind.admin.catalog.discoverAndOpenAll")
+                Button {
+                    Task { await previewUniformPricingSync() }
+                } label: {
+                    Label("预览 1.50× 定价", systemImage: "percent")
+                }
+                .disabled(isBusy)
                 .accessibilityIdentifier("wumind.admin.pricing.previewSync")
                 Button {
                     Task { await discoverModels() }
                 } label: {
-                    Label("同步模型目录", systemImage: "arrow.triangle.2.circlepath")
+                    Label("仅同步模型目录", systemImage: "arrow.triangle.2.circlepath")
                 }
+                .disabled(isBusy)
                 .accessibilityIdentifier("wumind.admin.catalog.discover")
                 let readyToEnable = models.filter { !$0.enabled && !$0.isDeprecated && $0.isVerified && $0.isPriced }
                 if !readyToEnable.isEmpty {
@@ -1168,6 +1176,25 @@ struct WuMindAdminPricingPage: View {
             totalCount = res.totalCount
             currentPage = res.page ?? page
             hasMore = res.hasMore ?? false
+        } catch {
+            errorMsg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func discoverAndOpenAllModels() async {
+        isBusy = true
+        errorMsg = nil
+        statusMsg = nil
+        defer { isBusy = false }
+        do {
+            let res = try await WuMindGatewayClient().adminDiscoverModels(
+                gatewayURL: gatewayURL,
+                adminSecret: adminSecret,
+                autoOpen: true
+            )
+            statusMsg = "已一键同步并开放全部模型：共发现 \(res.totalDiscovered) 个（下线 \(res.totalDeprecated) 个），未定价模型已自动应用默认单价，立即可用。"
+            await loadCatalog(page: 1, reset: true)
+            onCatalogUpdated()
         } catch {
             errorMsg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

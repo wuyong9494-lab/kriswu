@@ -44,11 +44,11 @@ struct DutyWorkbenchCard: View {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DS.Palette.accent)
-                    Text("遥测").font(.caption).foregroundStyle(.secondary)
-                    Text(todayTelemetry ?? "—").font(.subheadline.weight(.semibold))
+                    Text("遥测").font(.caption).foregroundStyle(DS.Palette.textSecondary)
+                    Text(todayTelemetry ?? "—").font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.textPrimary)
                     if let tomorrowTelemetry {
-                        Text("· 明日").font(.caption).foregroundStyle(.secondary)
-                        Text(tomorrowTelemetry).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                        Text("· 明日").font(.caption).foregroundStyle(DS.Palette.textSecondary)
+                        Text(tomorrowTelemetry).font(.subheadline.weight(.medium)).foregroundStyle(DS.Palette.textSecondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -78,7 +78,7 @@ struct DutyWorkbenchCard: View {
                         Label(active == nil ? "上一班交班卡" : "准备交班", systemImage: "list.clipboard")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(DS.Palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DS.Palette.accentFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .foregroundStyle(.white)
                     }
                     .buttonStyle(PressableStyle())
@@ -90,7 +90,7 @@ struct DutyWorkbenchCard: View {
                         Label(store.passPlan.rows.isEmpty ? "导入数传计划" : "复核数传计划", systemImage: "paperplane")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(DS.Palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DS.Palette.accentFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .foregroundStyle(.white)
                     }
                     .buttonStyle(PressableStyle())
@@ -105,8 +105,9 @@ struct DutyWorkbenchCard: View {
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
                             .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
-                            .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundStyle(.primary)
+                            .background(DS.Palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 1))
+                            .foregroundStyle(DS.Palette.textPrimary)
                     }
                     .buttonStyle(PressableStyle())
                     .accessibilityIdentifier("today.workbench.handoff")
@@ -118,8 +119,9 @@ struct DutyWorkbenchCard: View {
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
                             .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
-                            .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundStyle(.primary)
+                            .background(DS.Palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 1))
+                            .foregroundStyle(DS.Palette.textPrimary)
                     }
                     .buttonStyle(PressableStyle())
                 }
@@ -165,8 +167,9 @@ struct DutyWorkbenchCard: View {
             Image(systemName: icon)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(DS.Palette.accent)
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(DS.Palette.textSecondary)
             Text(value).font(.subheadline.weight(.medium))
+                .foregroundStyle(DS.Palette.textPrimary)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             Spacer(minLength: 0)
         }
@@ -180,9 +183,10 @@ struct DutyWorkbenchCard: View {
             HStack {
                 Label(title, systemImage: image)
                     .font(DS.Font.callout)
+                    .foregroundStyle(DS.Palette.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: DS.Space.xs)
-                Image(systemName: "chevron.right").font(DS.Font.caption).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(DS.Font.caption).foregroundStyle(DS.Palette.textMuted)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
@@ -204,14 +208,37 @@ private struct DutyChecklistView: View {
 
 struct DutyHandoffView: View {
     @EnvironmentObject private var store: AppStore
+    @ObservedObject private var workLog = WorkLogStore.shared
+    @ObservedObject private var incidentStore = IncidentKnowledgeStore.shared
+    @StateObject private var dictation = WuMindDictationController()
+    @State private var activeDictationField: DictationField?
+    @State private var dictationPrefix = ""
     @State private var memo = DutyHandoffMemo()
     @State private var savedMemo = DutyHandoffMemo()
     @State private var memoStatus: String?
     @State private var memoReady = false
+    @State private var showingPassPlanHistory = false
     let window: DutyWorkbench.Window
     let personScope: String
 
+    private enum DictationField: Hashable { case outstanding, planChanges, anomalies }
+
     private var endDay: DayKey { DayKey(date: window.end, calendar: .app) }
+
+    private var passPlanSnapshotForWindow: PassPlanBatchSnapshot? {
+        store.passPlanHistory.first { window.contains($0.createdAt) || Calendar.app.isDate($0.createdAt, inSameDayAs: window.day.date(calendar: .app, hour: 12)) }
+    }
+
+    private var workLogHighlights: [String] {
+        workLog.entries
+            .filter { DayKey(date: $0.date, calendar: .app) == window.day }
+            .prefix(5)
+            .compactMap { entry -> String? in
+                let text = [entry.note, entry.transcript ?? ""].first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
+                let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return clean.isEmpty ? nil : "\(entry.kind.title)：\(String(clean.prefix(40)))"
+            }
+    }
 
     var body: some View {
         List {
@@ -241,6 +268,9 @@ struct DutyHandoffView: View {
         }
         .navigationTitle("交班卡")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingPassPlanHistory) {
+            PassPlanHistoryDiffView(currentRows: store.passPlan.rows, currentLayout: store.passPlan.layout)
+        }
         .task(id: "\(window.day.description)|\(personScope)") { loadMemo() }
         .task(id: memo) {
             guard memoReady, memo.normalized != savedMemo else { return }
@@ -249,6 +279,7 @@ struct DutyHandoffView: View {
             saveMemo(silent: true)
         }
         .onDisappear {
+            dictation.stop()
             if memoReady && memo.normalized != savedMemo {
                 saveMemo(silent: true)
             }
@@ -260,6 +291,7 @@ struct DutyHandoffView: View {
     private var outstanding: some View {
         Section("本班任务清单与未完成") {
             let entries = store.taskEntries(on: window.day)
+            let undone = entries.filter { !store.isTaskDone($0, on: window.day) }
             if !entries.isEmpty {
                 ForEach(entries) { entry in
                     let done = store.isTaskDone(entry, on: window.day)
@@ -280,6 +312,15 @@ struct DutyHandoffView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                if !undone.isEmpty {
+                    Button {
+                        rolloverUnfinishedTasks(undone.map(\.text))
+                    } label: {
+                        Label("将 \(undone.count) 项未完事项顺延到明天", systemImage: "arrow.uturn.right.circle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.Palette.accent)
+                    }
+                }
                 NavigationLink("展开完整任务清单（含自建事项）") { DutyChecklistView(day: window.day) }
                     .accessibilityIdentifier("duty.handoff.checklist")
             } else {
@@ -294,6 +335,24 @@ struct DutyHandoffView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func rolloverUnfinishedTasks(_ titles: [String]) {
+        let tomorrow = window.day.adding(days: 1)
+        let existing = Set(store.personalTasks(on: tomorrow))
+        var added = 0
+        for title in titles {
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !existing.contains(trimmed) else { continue }
+            store.addPersonalTask(trimmed, on: tomorrow)
+            added += 1
+        }
+        Haptics.success()
+        if added > 0 {
+            ToastCenter.shared.show("已将 \(added) 项未完事项顺延到 \(tomorrow.month)/\(tomorrow.day)", style: .success)
+        } else {
+            ToastCenter.shared.show("这些事项已在明日待办中", style: .info)
         }
     }
 
@@ -321,12 +380,20 @@ struct DutyHandoffView: View {
         let changes = DutyWorkbench.changes(store.rosterLog.filter { store.isMe($0.name) }, in: window, now: now)
         let edited = store.passPlan.changesRecordedAt.flatMap { window.contains($0) && $0 <= now ? $0 : nil }
         let receipts = DutyWorkbench.confirmed(store.passPlan.confirmedReceipts, in: window, now: now)
+        let persisted = passPlanSnapshotForWindow
         return Section {
             if let edited {
                 Text("\(dutyStamp(edited)) · 本机会话记录到数传计划内容编辑")
-                Text("仅当前这一批，不代表已发布、已送达或由谁编辑。").font(.caption).foregroundStyle(.secondary)
+                Text("当前会话：共 \(store.passPlan.rows.count) 条。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let persisted {
+                Text("最近归档：\(persisted.label)（\(persisted.sendableCount) 条可发）")
+                if !persisted.ledger.confirmedReceipts.isEmpty {
+                    Text("已确认收到：" + persisted.ledger.confirmedReceipts.keys.sorted().joined(separator: "、"))
+                        .font(.caption).foregroundStyle(DS.Palette.success)
+                }
             } else {
-                Text("当前批次没有本班可确认的数传计划编辑记录。切换批次或重开 App 后的历史不在这里。")
+                Text("本班暂无已记录的数传计划编辑或归档快照。")
                     .foregroundStyle(.secondary)
             }
             if !savedMemo.planChanges.isEmpty { Text("本机手录：\(savedMemo.planChanges)") }
@@ -343,8 +410,37 @@ struct DutyHandoffView: View {
                 Text("当前批次人工确认收到：" + receipts.joined(separator: "、"))
             }
             NavigationLink("查看数传计划") { PassPlanView() }
+            Button("查看数传历史与变更对比") { showingPassPlanHistory = true }
         } header: {
             Text("本班改过的计划")
+        }
+    }
+
+    private func dictationRow(placeholder: String, field: DictationField, text: Binding<String>) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            TextField(placeholder, text: text, axis: .vertical).lineLimit(1...4)
+            Button {
+                Haptics.tap()
+                if dictation.isListening && activeDictationField == field {
+                    dictation.stop()
+                    activeDictationField = nil
+                } else {
+                    if dictation.isListening { dictation.stop() }
+                    activeDictationField = field
+                    dictationPrefix = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    dictation.start(vocabulary: store.speechVocabulary, onDeviceOnly: store.settings.speechOnDeviceOnly) { spoken in
+                        guard activeDictationField == field else { return }
+                        let prefix = dictationPrefix
+                        text.wrappedValue = prefix.isEmpty ? spoken : "\(prefix)\n\(spoken)"
+                    }
+                }
+            } label: {
+                Image(systemName: (dictation.isListening && activeDictationField == field) ? "waveform.circle.fill" : "mic.circle")
+                    .font(.title3)
+                    .foregroundStyle((dictation.isListening && activeDictationField == field) ? DS.Palette.danger : DS.Palette.accent)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("语音输入\(placeholder)")
         }
     }
 
@@ -357,9 +453,23 @@ struct DutyHandoffView: View {
                 Text("没有自动签到或接班回执；未记录不等于无异常。")
                     .foregroundStyle(.secondary)
             }
-            TextField("补记未完成事项", text: $memo.outstanding, axis: .vertical).lineLimit(1...4)
-            TextField("补记本班计划变更", text: $memo.planChanges, axis: .vertical).lineLimit(1...4)
-            TextField("补记接班核对异常", text: $memo.anomalies, axis: .vertical).lineLimit(1...4)
+            dictationRow(placeholder: "补记未完成事项", field: .outstanding, text: $memo.outstanding)
+            dictationRow(placeholder: "补记本班计划变更", field: .planChanges, text: $memo.planChanges)
+            dictationRow(placeholder: "补记接班核对异常", field: .anomalies, text: $memo.anomalies)
+            let openCount = incidentStore.openIncidents.count
+            NavigationLink {
+                IncidentKnowledgeView()
+            } label: {
+                HStack {
+                    Label(openCount > 0 ? "未闭环故障（\(openCount) 条）· 查看/速记" : "查看 / 速记故障知识库",
+                          systemImage: "wrench.and.screwdriver")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(openCount > 0 ? DS.Palette.warning : DS.Palette.accent)
+                }
+            }
+            if let status = dictation.statusMessage {
+                Text(status).font(.caption).foregroundStyle(DS.Palette.accent)
+            }
             if !memoReady {
                 Button("重新读取本机记录", action: loadMemo)
             }
@@ -367,14 +477,14 @@ struct DutyHandoffView: View {
         } header: {
             Text("接班确认异常")
         } footer: {
-            Text("手录仅供本机查看，不会替他人确认，不会发送给下一班或自动上传。")
+            Text("支持右侧麦克风语音口述（自动匹配卫星与同事词库）。手录仅供本机查看，不会替他人确认。")
         }
     }
 
     private var wumindHandoffSection: some View {
-        Section {
+        let brief = buildInstantWeChatBrief()
+        return Section {
             Button {
-                let brief = buildInstantWeChatBrief()
                 UIPasteboard.general.string = brief
                 Haptics.success()
                 ToastCenter.shared.show("已复制微信交班简报，可直接粘贴发送", style: .success)
@@ -382,6 +492,21 @@ struct DutyHandoffView: View {
                 Label("一键生成并复制微信交班简报", systemImage: "doc.on.clipboard")
             }
             .accessibilityIdentifier("duty.handoff.copyBrief")
+
+            ShareLink(item: brief) {
+                Label("系统分享 / 发送到微信群", systemImage: "square.and.arrow.up")
+            }
+
+            Button {
+                if WorkLogStore.shared.addNote(brief) {
+                    Haptics.success()
+                    ToastCenter.shared.show("交班报告已归档到工作留痕", style: .success)
+                } else {
+                    ToastCenter.shared.show("归档失败，请检查设备存储", style: .error)
+                }
+            } label: {
+                Label("归档到工作留痕", systemImage: "archivebox")
+            }
 
             Button {
                 Haptics.tap()
@@ -391,9 +516,9 @@ struct DutyHandoffView: View {
             }
             .accessibilityIdentifier("duty.handoff.wumind")
         } header: {
-            Text("AI 辅助整理")
+            Text("交班输出与归档")
         } footer: {
-            Text("「复制微信交班简报」完全在本地按事实汇总，零外发；「交给 WuMind」仅填入输入框作为草稿，由你确认后再发送。")
+            Text("「复制/分享交班简报」完全在本地按事实汇总，零外发；「交给 WuMind」仅填入输入框作为草稿。")
         }
     }
 
@@ -402,6 +527,17 @@ struct DutyHandoffView: View {
         let tasks = store.taskRecord(on: window.day)
         let openMeetings = store.myPendingWeeklyWorks().map(\.title)
         let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store)
+        let passSummary: String? = {
+            if !store.passPlan.rows.isEmpty {
+                let sendable = store.passPlan.rows.filter { !PassPlan.isExcludedFromSending($0) }.count
+                let confirmed = store.passPlan.confirmedReceipts.count
+                return "当前批次 \(sendable) 条，已确认收到 \(confirmed) 家"
+            }
+            if let snap = passPlanSnapshotForWindow {
+                return "\(snap.label)（\(snap.sendableCount) 条，已确认 \(snap.ledger.confirmedReceipts.count) 家）"
+            }
+            return nil
+        }()
         let input = DutyIntelligenceEngine.HandoverInput(
             shiftLabel: window.label,
             windowText: "\(dutyStamp(window.start)) ～ \(dutyStamp(window.end))",
@@ -411,7 +547,13 @@ struct DutyHandoffView: View {
             planChangesMemo: activeMemo.planChanges,
             anomaliesMemo: activeMemo.anomalies,
             workLogSummary: workLogSummary,
-            myOpenMeetingItems: openMeetings
+            myOpenMeetingItems: openMeetings,
+            workLogHighlights: workLogHighlights,
+            openIncidents: incidentStore.openIncidents.prefix(3).map { item in
+                let head = [item.satellite, item.station].filter { !$0.isEmpty }.joined(separator: " ")
+                return head.isEmpty ? item.symptom : "\(head)：\(item.symptom)"
+            },
+            passPlanSummary: passSummary
         )
         return DutyIntelligenceEngine.buildWeChatHandoverBrief(input)
     }

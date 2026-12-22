@@ -905,6 +905,9 @@ struct WuMindWalletSheet: View {
             defer { busy = false }
             do {
                 try await store.syncManagedGatewayConfig()
+                if WuMindStore.shared.managedSessionToken == nil {
+                    _ = try? await store.ensureManagedAccount()
+                }
                 if WuMindStore.shared.managedSessionToken != nil {
                     try await store.refreshManagedAccount()
                     try? await store.refreshManagedPaymentOrders()

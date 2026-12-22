@@ -732,7 +732,7 @@ struct WuMindWorkspaceView: View {
         applyPendingWuMindDeepLinkIfNeeded()
         if store.channel == .managed && store.hasGatewayURL {
             Task { @MainActor in
-                try? await store.syncManagedGatewayConfig()
+                await store.autoEnsureManagedAccountIfNeeded()
                 if WuMindStore.shared.managedSessionToken != nil {
                     try? await store.refreshManagedAccount()
                 }

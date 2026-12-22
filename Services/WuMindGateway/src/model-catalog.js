@@ -29,6 +29,133 @@ function roundPrice4(n) {
   return Math.round(v * 10000) / 10000;
 }
 
+export function isOpenAllModelsEnabled(env) {
+  return String(env?.OPEN_ALL_MODELS || "").trim().toLowerCase() === "true";
+}
+
+function defaultFallbackPricingForCapability(pricingMode = "token", capabilities = []) {
+  const mode = String(pricingMode || "token").trim().toLowerCase();
+  const caps = Array.isArray(capabilities) ? capabilities : [];
+  if (mode === "per_second" || caps.includes("video")) {
+    return {
+      pricingMode: "per_second",
+      inputPricePerMillion: 0,
+      outputPricePerMillion: 0,
+      cachePricePerMillion: 0,
+      unitPriceYuan: 1.8,
+      officialReferenceNote: "默认统一视频单价（可在后台调整）",
+    };
+  }
+  if (mode === "per_minute" || caps.includes("realtime_voice")) {
+    return {
+      pricingMode: "per_minute",
+      inputPricePerMillion: 0,
+      outputPricePerMillion: 0,
+      cachePricePerMillion: 0,
+      unitPriceYuan: 2.5,
+      officialReferenceNote: "默认统一语音单价（可在后台调整）",
+    };
+  }
+  if (mode === "per_image" || caps.includes("text_to_image") || caps.includes("image_edit")) {
+    return {
+      pricingMode: "per_image",
+      inputPricePerMillion: 0,
+      outputPricePerMillion: 0,
+      cachePricePerMillion: 0,
+      unitPriceYuan: 0.35,
+      officialReferenceNote: "默认统一生图单价（可在后台调整）",
+    };
+  }
+  return {
+    pricingMode: "token",
+    inputPricePerMillion: 15,
+    outputPricePerMillion: 45,
+    cachePricePerMillion: 3.75,
+    unitPriceYuan: 0,
+    officialReferenceNote: "默认统一 Token 单价（可在后台调整）",
+  };
+}
+
+function resolveOpenAllRetailPricing(modelID, pricingMode, capabilities, official, env) {
+  const fx = Number(env?.USD_TO_CNY_RATE || DEFAULT_FX_USD_TO_CNY);
+  const safeFx = Number.isFinite(fx) && fx > 0 ? fx : DEFAULT_FX_USD_TO_CNY;
+  const resolvedOfficial = official || lookupVerifiedOfficialPricingUSD(modelID, pricingMode);
+  if (resolvedOfficial) {
+    const computed = computeUniformMarkupPrices({
+      pricingMode: resolvedOfficial.mode || pricingMode,
+      officialInputUSD: resolvedOfficial.inputUSD,
+      officialOutputUSD: resolvedOfficial.outputUSD,
+      officialCacheUSD: resolvedOfficial.cacheUSD,
+      officialUnitUSD: resolvedOfficial.unitUSD,
+    }, safeFx, UNIFORM_MARKUP_MULTIPLIER);
+    if (computed.pricingStatus === "priced") {
+      return {
+        pricingStatus: "priced",
+        inputPricePerMillion: computed.inputPricePerMillion,
+        outputPricePerMillion: computed.outputPricePerMillion,
+        cachePricePerMillion: computed.cachePricePerMillion,
+        unitPriceYuan: computed.unitPriceYuan,
+        officialReferenceNote: computed.officialReferenceNote,
+        fxUsdToCny: computed.fxUsdToCny,
+        markupMultiplier: computed.markupMultiplier,
+      };
+    }
+  }
+  const fallback = defaultFallbackPricingForCapability(pricingMode, capabilities);
+  return {
+    pricingStatus: "priced",
+    inputPricePerMillion: fallback.inputPricePerMillion,
+    outputPricePerMillion: fallback.outputPricePerMillion,
+    cachePricePerMillion: fallback.cachePricePerMillion,
+    unitPriceYuan: fallback.unitPriceYuan,
+    officialReferenceNote: fallback.officialReferenceNote,
+    fxUsdToCny: safeFx,
+    markupMultiplier: UNIFORM_MARKUP_MULTIPLIER,
+  };
+}
+
+function applyOpenAllPricingIfNeeded(row, env) {
+  if (isModelRowPriced(row)) return row;
+  const modelID = row.model_id || row.id;
+  const pricingMode = row.pricing_mode || row.pricingMode || "token";
+  const caps = parseCapabilities(row.capabilities_json ?? row.capabilities);
+  const official = (row.official_input_usd_per_million || row.official_output_usd_per_million || row.official_unit_usd)
+    ? {
+        mode: pricingMode,
+        inputUSD: row.official_input_usd_per_million ?? null,
+        outputUSD: row.official_output_usd_per_million ?? null,
+        cacheUSD: row.official_cache_usd_per_million ?? null,
+        unitUSD: row.official_unit_usd ?? null,
+      }
+    : null;
+  const priced = resolveOpenAllRetailPricing(modelID, pricingMode, caps, official, env);
+  return {
+    ...row,
+    input_price_per_million: priced.inputPricePerMillion,
+    output_price_per_million: priced.outputPricePerMillion,
+    cache_price_per_million: priced.cachePricePerMillion,
+    unit_price_yuan: priced.unitPriceYuan,
+    inputPricePerMillion: priced.inputPricePerMillion,
+    outputPricePerMillion: priced.outputPricePerMillion,
+    cachePricePerMillion: priced.cachePricePerMillion,
+    unitPriceYuan: priced.unitPriceYuan,
+    pricing_status: "priced",
+    pricingStatus: "priced",
+    official_reference_note: row.official_reference_note || priced.officialReferenceNote,
+    officialReferenceNote: row.officialReferenceNote || priced.officialReferenceNote,
+  };
+}
+
+function inferPreferredOfficialProvider(modelID) {
+  const lower = String(modelID || "").toLowerCase();
+  if (lower.includes("deepseek")) return "deepSeek";
+  if (lower.includes("claude")) return "claude";
+  if (lower.includes("gemini") || lower.includes("imagen") || lower.startsWith("veo-")) return "gemini";
+  if (lower.includes("grok")) return "grok";
+  if (lower.startsWith("gpt") || /^o[134](-|$)/.test(lower) || lower.startsWith("dall-e") || lower.startsWith("sora-")) return "openAI";
+  return null;
+}
+
 /**
  * Verifiable AIHubMix / official upstream base prices in USD (before WUMIND 1.50× uniform markup).
  * Text models store USD per 1M tokens (input / output / cache);
@@ -730,6 +857,7 @@ export async function handleAdminDiscoverModels(request, env, { json, verifyAdmi
 
   let body = {};
   try { body = await request.json(); } catch {}
+  const autoOpen = Boolean(body.autoOpen) || isOpenAllModelsEnabled(env);
   const requestedProviders = Array.isArray(body.providers) && body.providers.length
     ? body.providers.map((p) => String(p).trim())
     : ["aihubmix", "openAI", "deepSeek", "gemini", "claude", "grok"];
@@ -791,45 +919,108 @@ export async function handleAdminDiscoverModels(request, env, { json, verifyAdmi
 
         const official = lookupVerifiedOfficialPricingUSD(meta.modelID, meta.pricingMode, item);
 
-        await env.DB.prepare(
-          `INSERT INTO model_catalog
-           (model_id, upstream_provider, vendor, display_name, capabilities_json, pricing_mode,
-            input_price_per_million, output_price_per_million, cache_price_per_million, unit_price_yuan,
-            official_input_usd_per_million, official_output_usd_per_million, official_cache_usd_per_million, official_unit_usd,
-            fx_usd_to_cny, markup_multiplier, pricing_status, supports_thinking,
-            supported_params_json, enabled, probe_status, discovered_from, deprecated, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, 'pending_pricing', ?, ?, 0, 'unverified', ?, 0, datetime('now'))
-           ON CONFLICT(model_id) DO UPDATE SET
-             upstream_provider = excluded.upstream_provider,
-             vendor = excluded.vendor,
-             capabilities_json = excluded.capabilities_json,
-             pricing_mode = excluded.pricing_mode,
-             official_input_usd_per_million = COALESCE(excluded.official_input_usd_per_million, model_catalog.official_input_usd_per_million),
-             official_output_usd_per_million = COALESCE(excluded.official_output_usd_per_million, model_catalog.official_output_usd_per_million),
-             official_cache_usd_per_million = COALESCE(excluded.official_cache_usd_per_million, model_catalog.official_cache_usd_per_million),
-             official_unit_usd = COALESCE(excluded.official_unit_usd, model_catalog.official_unit_usd),
-             supports_thinking = excluded.supports_thinking,
-             supported_params_json = excluded.supported_params_json,
-             discovered_from = excluded.discovered_from,
-             deprecated = 0,
-             updated_at = datetime('now')`
-        ).bind(
-          meta.modelID,
-          meta.upstreamProvider,
-          meta.vendor,
-          meta.displayName,
-          JSON.stringify(meta.capabilities),
-          meta.pricingMode,
-          official?.inputUSD ?? null,
-          official?.outputUSD ?? null,
-          official?.cacheUSD ?? null,
-          official?.unitUSD ?? null,
-          Number(env.USD_TO_CNY_RATE || DEFAULT_FX_USD_TO_CNY),
-          UNIFORM_MARKUP_MULTIPLIER,
-          meta.supportsThinking ? 1 : 0,
-          JSON.stringify(meta.supportedParams),
-          supply.modelsURL
-        ).run();
+        if (autoOpen) {
+          const retiredVideo = isRetiredOfficialVideo(meta.upstreamProvider, meta.modelID);
+          const openPricing = resolveOpenAllRetailPricing(meta.modelID, meta.pricingMode, meta.capabilities, official, env);
+          await env.DB.prepare(
+            `INSERT INTO model_catalog
+             (model_id, upstream_provider, vendor, display_name, capabilities_json, pricing_mode,
+              input_price_per_million, output_price_per_million, cache_price_per_million, unit_price_yuan,
+              official_input_usd_per_million, official_output_usd_per_million, official_cache_usd_per_million, official_unit_usd,
+              fx_usd_to_cny, markup_multiplier, pricing_status, official_reference_note, supports_thinking,
+              supported_params_json, enabled, probe_status, discovered_from, deprecated, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'priced', ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+             ON CONFLICT(model_id) DO UPDATE SET
+               upstream_provider = excluded.upstream_provider,
+               vendor = excluded.vendor,
+               capabilities_json = excluded.capabilities_json,
+               pricing_mode = excluded.pricing_mode,
+               input_price_per_million = CASE WHEN model_catalog.pricing_status = 'priced' AND (model_catalog.input_price_per_million > 0 OR model_catalog.output_price_per_million > 0 OR model_catalog.unit_price_yuan > 0) THEN model_catalog.input_price_per_million ELSE excluded.input_price_per_million END,
+               output_price_per_million = CASE WHEN model_catalog.pricing_status = 'priced' AND (model_catalog.input_price_per_million > 0 OR model_catalog.output_price_per_million > 0 OR model_catalog.unit_price_yuan > 0) THEN model_catalog.output_price_per_million ELSE excluded.output_price_per_million END,
+               cache_price_per_million = CASE WHEN model_catalog.pricing_status = 'priced' AND (model_catalog.input_price_per_million > 0 OR model_catalog.output_price_per_million > 0 OR model_catalog.unit_price_yuan > 0) THEN model_catalog.cache_price_per_million ELSE excluded.cache_price_per_million END,
+               unit_price_yuan = CASE WHEN model_catalog.pricing_status = 'priced' AND (model_catalog.input_price_per_million > 0 OR model_catalog.output_price_per_million > 0 OR model_catalog.unit_price_yuan > 0) THEN model_catalog.unit_price_yuan ELSE excluded.unit_price_yuan END,
+               official_input_usd_per_million = COALESCE(excluded.official_input_usd_per_million, model_catalog.official_input_usd_per_million),
+               official_output_usd_per_million = COALESCE(excluded.official_output_usd_per_million, model_catalog.official_output_usd_per_million),
+               official_cache_usd_per_million = COALESCE(excluded.official_cache_usd_per_million, model_catalog.official_cache_usd_per_million),
+               official_unit_usd = COALESCE(excluded.official_unit_usd, model_catalog.official_unit_usd),
+               pricing_status = 'priced',
+               official_reference_note = CASE WHEN model_catalog.pricing_status = 'priced' AND model_catalog.official_reference_note <> '' THEN model_catalog.official_reference_note ELSE excluded.official_reference_note END,
+               supports_thinking = excluded.supports_thinking,
+               supported_params_json = excluded.supported_params_json,
+               enabled = CASE WHEN ? = 1 THEN 0 ELSE 1 END,
+               probe_status = CASE WHEN ? = 1 THEN 'deprecated' ELSE 'verified' END,
+               discovered_from = excluded.discovered_from,
+               deprecated = ?,
+               updated_at = datetime('now')`
+          ).bind(
+            meta.modelID,
+            meta.upstreamProvider,
+            meta.vendor,
+            meta.displayName,
+            JSON.stringify(meta.capabilities),
+            meta.pricingMode,
+            openPricing.inputPricePerMillion,
+            openPricing.outputPricePerMillion,
+            openPricing.cachePricePerMillion,
+            openPricing.unitPriceYuan,
+            official?.inputUSD ?? null,
+            official?.outputUSD ?? null,
+            official?.cacheUSD ?? null,
+            official?.unitUSD ?? null,
+            openPricing.fxUsdToCny,
+            openPricing.markupMultiplier,
+            openPricing.officialReferenceNote,
+            meta.supportsThinking ? 1 : 0,
+            JSON.stringify(meta.supportedParams),
+            retiredVideo ? 0 : 1,
+            retiredVideo ? "deprecated" : "verified",
+            supply.modelsURL,
+            retiredVideo ? 1 : 0,
+            retiredVideo ? 1 : 0,
+            retiredVideo ? 1 : 0,
+            retiredVideo ? 1 : 0
+          ).run();
+        } else {
+          await env.DB.prepare(
+            `INSERT INTO model_catalog
+             (model_id, upstream_provider, vendor, display_name, capabilities_json, pricing_mode,
+              input_price_per_million, output_price_per_million, cache_price_per_million, unit_price_yuan,
+              official_input_usd_per_million, official_output_usd_per_million, official_cache_usd_per_million, official_unit_usd,
+              fx_usd_to_cny, markup_multiplier, pricing_status, supports_thinking,
+              supported_params_json, enabled, probe_status, discovered_from, deprecated, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, 'pending_pricing', ?, ?, 0, 'unverified', ?, 0, datetime('now'))
+             ON CONFLICT(model_id) DO UPDATE SET
+               upstream_provider = excluded.upstream_provider,
+               vendor = excluded.vendor,
+               capabilities_json = excluded.capabilities_json,
+               pricing_mode = excluded.pricing_mode,
+               official_input_usd_per_million = COALESCE(excluded.official_input_usd_per_million, model_catalog.official_input_usd_per_million),
+               official_output_usd_per_million = COALESCE(excluded.official_output_usd_per_million, model_catalog.official_output_usd_per_million),
+               official_cache_usd_per_million = COALESCE(excluded.official_cache_usd_per_million, model_catalog.official_cache_usd_per_million),
+               official_unit_usd = COALESCE(excluded.official_unit_usd, model_catalog.official_unit_usd),
+               supports_thinking = excluded.supports_thinking,
+               supported_params_json = excluded.supported_params_json,
+               discovered_from = excluded.discovered_from,
+               deprecated = 0,
+               updated_at = datetime('now')`
+          ).bind(
+            meta.modelID,
+            meta.upstreamProvider,
+            meta.vendor,
+            meta.displayName,
+            JSON.stringify(meta.capabilities),
+            meta.pricingMode,
+            official?.inputUSD ?? null,
+            official?.outputUSD ?? null,
+            official?.cacheUSD ?? null,
+            official?.unitUSD ?? null,
+            Number(env.USD_TO_CNY_RATE || DEFAULT_FX_USD_TO_CNY),
+            UNIFORM_MARKUP_MULTIPLIER,
+            meta.supportsThinking ? 1 : 0,
+            JSON.stringify(meta.supportedParams),
+            supply.modelsURL
+          ).run();
+        }
       }
 
       // Mark models previously discovered from this provider that vanished from live catalog as deprecated & disabled
@@ -867,6 +1058,7 @@ export async function handleAdminDiscoverModels(request, env, { json, verifyAdmi
   const allRows = await env.DB.prepare("SELECT * FROM model_catalog ORDER BY enabled DESC, vendor ASC, model_id ASC").all();
   return json({
     ok: true,
+    autoOpened: autoOpen,
     totalDiscovered,
     totalDeprecated,
     providerReports,
@@ -1462,7 +1654,7 @@ export async function handleAdminBatchUpdateModels(request, env, { json, verifyA
         rejected.push({ id: modelID, code: "deprecated", reason: "该模型已下线，禁止启用。" });
         continue;
       }
-      if (row.probe_status !== "verified") {
+      if (!isOpenAllModelsEnabled(env) && row.probe_status !== "verified") {
         rejected.push({ id: modelID, code: "not_verified", reason: `该模型尚未通过真实权限与接口实测（当前状态：${row.probe_status}），禁止启用。` });
         continue;
       }
@@ -1822,10 +2014,29 @@ export async function handleAdminListCatalog(request, env, { json, verifyAdminSe
  * If model_catalog is empty (pre-migration legacy deployment), reconciles legacy pricing rows strictly against configured keys + AIHUBMIX_ALLOWED_MODELS.
  */
 export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixAllowlist) {
+  const openAll = isOpenAllModelsEnabled(env);
   const catalogRows = await env.DB.prepare("SELECT * FROM model_catalog ORDER BY vendor ASC, model_id ASC").all();
   const allCatalog = catalogRows.results || [];
 
   if (allCatalog.length > 0) {
+    if (openAll) {
+      return allCatalog
+        .filter((row) =>
+          !isRetiredOfficialVideo(row.upstream_provider, row.model_id) &&
+          !row.deprecated &&
+          Boolean(buildUpstreamSupplyEndpoints(row.upstream_provider, env))
+        )
+        .map((row) => {
+          const pricedRow = applyOpenAllPricingIfNeeded(row, env);
+          const serialized = serializeCatalogRow(pricedRow);
+          return {
+            ...serialized,
+            enabled: true,
+            probeStatus: "verified",
+            pricingStatus: "priced",
+          };
+        });
+    }
     return allCatalog
       .filter((row) =>
         Boolean(row.enabled) &&
@@ -1839,18 +2050,25 @@ export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixA
   }
 
   // Legacy compatibility when Admin has not yet run dynamic discovery:
-  // ONLY expose legacy pricing rows that are actually callable with currently configured keys & AIHUBMIX_ALLOWED_MODELS!
+  // When OPEN_ALL_MODELS is false, strictly enforce configured keys & AIHUBMIX_ALLOWED_MODELS.
+  // When OPEN_ALL_MODELS is true, expose all legacy pricing rows + flagship verified catalog entries across chat/image/video/voice.
   const allowlist = parseAIHubMixAllowlist(env);
   const hasAIHubMix = Boolean(buildUpstreamSupplyEndpoints("aihubmix", env));
   const callable = [];
+  const seenIDs = new Set();
+
   for (const item of legacyPricing || []) {
     if (item.enabled === false) continue;
     const provider = String(item.provider || "deepSeek");
     const hasOfficial = Boolean(buildUpstreamSupplyEndpoints(provider, env));
-    const callableViaAIHubMix = hasAIHubMix && allowlist.has(item.id);
+    const callableViaAIHubMix = hasAIHubMix && (openAll || allowlist.has(item.id));
     if (!hasOfficial && !callableViaAIHubMix) continue;
-    const priced = Number(item.inputPricePerMillion || 0) > 0 || Number(item.outputPricePerMillion || 0) > 0;
+    const pricedItem = openAll
+      ? applyOpenAllPricingIfNeeded({ ...item, pricing_mode: "token", capabilities: ["chat"] }, env)
+      : item;
+    const priced = Number(pricedItem.inputPricePerMillion || 0) > 0 || Number(pricedItem.outputPricePerMillion || 0) > 0;
     if (!priced) continue;
+    seenIDs.add(item.id);
     callable.push({
       id: item.id,
       upstreamProvider: hasOfficial ? provider : "aihubmix",
@@ -1859,10 +2077,11 @@ export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixA
       displayName: item.displayName || item.id,
       capabilities: ["chat"],
       pricingMode: "token",
-      inputPricePerMillion: Number(item.inputPricePerMillion || 0),
-      outputPricePerMillion: Number(item.outputPricePerMillion || 0),
+      inputPricePerMillion: Number(pricedItem.inputPricePerMillion || 0),
+      outputPricePerMillion: Number(pricedItem.outputPricePerMillion || 0),
       unitPriceYuan: 0,
-      officialReferenceNote: item.officialReferenceNote || "",
+      pricingStatus: "priced",
+      officialReferenceNote: pricedItem.officialReferenceNote || "",
       supportsThinking: Boolean(item.supportsThinking),
       supportsReferenceImage: false,
       supportedParams: { supportsVision: provider !== "deepSeek" },
@@ -1871,6 +2090,46 @@ export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixA
       deprecated: false,
     });
   }
+
+  if (openAll) {
+    for (const modelID of Object.keys(VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD)) {
+      if (seenIDs.has(modelID)) continue;
+      const preferredOfficial = inferPreferredOfficialProvider(modelID);
+      const hasOfficial = preferredOfficial ? Boolean(buildUpstreamSupplyEndpoints(preferredOfficial, env)) : false;
+      const upstreamProvider = hasOfficial ? preferredOfficial : (hasAIHubMix ? "aihubmix" : null);
+      if (!upstreamProvider) continue;
+      if (isRetiredOfficialVideo(upstreamProvider, modelID)) continue;
+      const meta = classifyModelMetadata(modelID, upstreamProvider);
+      if (!meta) continue;
+      const official = lookupVerifiedOfficialPricingUSD(modelID, meta.pricingMode);
+      const pricing = resolveOpenAllRetailPricing(modelID, meta.pricingMode, meta.capabilities, official, env);
+      seenIDs.add(modelID);
+      callable.push({
+        id: meta.modelID,
+        upstreamProvider: meta.upstreamProvider,
+        provider: preferredOfficial || meta.upstreamProvider,
+        vendor: meta.vendor,
+        displayName: meta.displayName,
+        capabilities: meta.capabilities,
+        declaredCapabilities: meta.capabilities,
+        verifiedCapabilities: meta.capabilities,
+        pricingMode: meta.pricingMode,
+        inputPricePerMillion: pricing.inputPricePerMillion,
+        outputPricePerMillion: pricing.outputPricePerMillion,
+        cachePricePerMillion: pricing.cachePricePerMillion,
+        unitPriceYuan: pricing.unitPriceYuan,
+        pricingStatus: "priced",
+        officialReferenceNote: pricing.officialReferenceNote,
+        supportsThinking: Boolean(meta.supportsThinking),
+        supportsReferenceImage: meta.capabilities.includes("image_edit"),
+        supportedParams: meta.supportedParams,
+        enabled: true,
+        probeStatus: "verified",
+        deprecated: false,
+      });
+    }
+  }
+
   return callable;
 }
 
@@ -1879,6 +2138,7 @@ export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixA
  * NEVER silently substitutes a different model or downgrades capability!
  */
 export async function resolveCatalogModelForExecution(env, config, requestedModelID, requiredCapability, parseAIHubMixAllowlist) {
+  const openAll = isOpenAllModelsEnabled(env);
   const modelID = String(requestedModelID || "").trim();
   if (!modelID) {
     return { error: "缺少目标模型 ID。", code: "missing_model", status: 400 };
@@ -1886,39 +2146,45 @@ export async function resolveCatalogModelForExecution(env, config, requestedMode
 
   const catalogRow = await env.DB.prepare("SELECT * FROM model_catalog WHERE model_id = ?").bind(modelID).first();
   if (catalogRow) {
-    const model = serializeCatalogRow(catalogRow);
+    const pricedRow = openAll ? applyOpenAllPricingIfNeeded(catalogRow, env) : catalogRow;
+    const model = serializeCatalogRow(pricedRow);
     if (model.deprecated) {
       return { error: `模型 ${modelID} 已从供应商目录下线，请切换到其他已开通模型。`, code: "model_deprecated", status: 410 };
     }
-    if (!model.enabled) {
-      return { error: `模型 ${modelID} 尚未在 WUMIND 后台启用，已拒绝调用（不会静默替换模型）。`, code: "model_not_enabled", status: 403 };
-    }
-    if (model.probeStatus !== "verified") {
-      return { error: `模型 ${modelID} 未通过权限与接口实测（状态：${model.probeStatus}），已拒绝调用。`, code: "model_not_verified", status: 403 };
-    }
-    if (!isModelRowPriced(model)) {
-      return { error: `模型 ${modelID} 尚未配置有效计费单价，已拒绝调用。`, code: "model_unpriced", status: 403 };
+    if (!openAll) {
+      if (!model.enabled) {
+        return { error: `模型 ${modelID} 尚未在 WUMIND 后台启用，已拒绝调用（不会静默替换模型）。`, code: "model_not_enabled", status: 403 };
+      }
+      if (model.probeStatus !== "verified") {
+        return { error: `模型 ${modelID} 未通过权限与接口实测（状态：${model.probeStatus}），已拒绝调用。`, code: "model_not_verified", status: 403 };
+      }
+      if (!isModelRowPriced(model)) {
+        return { error: `模型 ${modelID} 尚未配置有效计费单价，已拒绝调用。`, code: "model_unpriced", status: 403 };
+      }
     }
     if (requiredCapability && !model.capabilities.includes(requiredCapability)) {
-      if (requiredCapability === "image_edit" && model.capabilities.includes("text_to_image")) {
+      const openImageEditCompat = openAll && requiredCapability === "image_edit" && model.capabilities.includes("text_to_image");
+      if (!openImageEditCompat) {
+        if (requiredCapability === "image_edit" && model.capabilities.includes("text_to_image")) {
+          return {
+            error: `模型 ${model.displayName}（${modelID}）仅通过纯文生图实测，不支持上传参考图编辑；请切换到通过参考图编辑实测的模型（不会悄悄退回纯文生图）。`,
+            code: "reference_image_not_supported",
+            status: 400,
+          };
+        }
+        if (requiredCapability === "text_to_image" && model.capabilities.includes("image_edit")) {
+          return {
+            error: `模型 ${model.displayName}（${modelID}）的纯文生图能力未通过实测（仅参考图编辑通过），已拒绝纯文生图调用。`,
+            code: "text_to_image_not_verified",
+            status: 400,
+          };
+        }
         return {
-          error: `模型 ${model.displayName}（${modelID}）仅通过纯文生图实测，不支持上传参考图编辑；请切换到通过参考图编辑实测的模型（不会悄悄退回纯文生图）。`,
-          code: "reference_image_not_supported",
+          error: `模型 ${model.displayName}（${modelID}）不支持「${requiredCapability}」能力（已验证能力：${model.capabilities.join(", ")}），请切换对应类型模型。`,
+          code: "capability_mismatch",
           status: 400,
         };
       }
-      if (requiredCapability === "text_to_image" && model.capabilities.includes("image_edit")) {
-        return {
-          error: `模型 ${model.displayName}（${modelID}）的纯文生图能力未通过实测（仅参考图编辑通过），已拒绝纯文生图调用。`,
-          code: "text_to_image_not_verified",
-          status: 400,
-        };
-      }
-      return {
-        error: `模型 ${model.displayName}（${modelID}）不支持「${requiredCapability}」能力（已验证能力：${model.capabilities.join(", ")}），请切换对应类型模型。`,
-        code: "capability_mismatch",
-        status: 400,
-      };
     }
 
     if (requiredCapability === "video" && isRetiredOfficialVideo(model.upstreamProvider, model.id)) {
@@ -1928,6 +2194,11 @@ export async function resolveCatalogModelForExecution(env, config, requestedMode
     if (!supply) {
       return { error: `云端尚未配置 ${model.upstreamProvider} 的上游 API Key。`, code: "upstream_key_missing", status: 503 };
     }
+    if (openAll) {
+      model.enabled = true;
+      model.probeStatus = "verified";
+      model.pricingStatus = "priced";
+    }
     return { model, supply };
   }
 
@@ -1935,6 +2206,9 @@ export async function resolveCatalogModelForExecution(env, config, requestedMode
   if (requiredCapability === "chat") {
     const legacy = (config.pricing || []).find((p) => p.id === modelID && p.enabled !== false);
     if (legacy) {
+      const pricedLegacy = openAll
+        ? applyOpenAllPricingIfNeeded({ ...legacy, pricing_mode: "token", capabilities: ["chat"] }, env)
+        : legacy;
       const provider = String(legacy.provider || "deepSeek");
       const official = buildUpstreamSupplyEndpoints(provider, env);
       if (official) {
@@ -1947,9 +2221,11 @@ export async function resolveCatalogModelForExecution(env, config, requestedMode
             displayName: legacy.displayName || legacy.id,
             capabilities: ["chat"],
             pricingMode: "token",
-            inputPricePerMillion: Number(legacy.inputPricePerMillion || 0),
-            outputPricePerMillion: Number(legacy.outputPricePerMillion || 0),
+            inputPricePerMillion: Number(pricedLegacy.inputPricePerMillion || 0),
+            outputPricePerMillion: Number(pricedLegacy.outputPricePerMillion || 0),
+            cachePricePerMillion: Number(pricedLegacy.cachePricePerMillion || 0),
             unitPriceYuan: 0,
+            pricingStatus: "priced",
             supportsThinking: Boolean(legacy.supportsThinking),
             supportedParams: { supportsVision: provider !== "deepSeek" },
           },
@@ -1959,7 +2235,7 @@ export async function resolveCatalogModelForExecution(env, config, requestedMode
       const aihubmix = buildUpstreamSupplyEndpoints("aihubmix", env);
       if (aihubmix) {
         const allowlist = parseAIHubMixAllowlist(env);
-        if (!allowlist.has(modelID)) {
+        if (!openAll && !allowlist.has(modelID)) {
           return {
             error: `模型 ${modelID} 不在 AIHubMix 可售白名单（AIHUBMIX_ALLOWED_MODELS）且未在动态模型目录启用，已拒绝透传。`,
             code: "aihubmix_model_not_allowed",
@@ -1975,9 +2251,11 @@ export async function resolveCatalogModelForExecution(env, config, requestedMode
             displayName: legacy.displayName || legacy.id,
             capabilities: ["chat"],
             pricingMode: "token",
-            inputPricePerMillion: Number(legacy.inputPricePerMillion || 0),
-            outputPricePerMillion: Number(legacy.outputPricePerMillion || 0),
+            inputPricePerMillion: Number(pricedLegacy.inputPricePerMillion || 0),
+            outputPricePerMillion: Number(pricedLegacy.outputPricePerMillion || 0),
+            cachePricePerMillion: Number(pricedLegacy.cachePricePerMillion || 0),
             unitPriceYuan: 0,
+            pricingStatus: "priced",
             supportsThinking: Boolean(legacy.supportsThinking),
             supportedParams: { supportsVision: true },
           },
@@ -1990,6 +2268,77 @@ export async function resolveCatalogModelForExecution(env, config, requestedMode
         status: 503,
       };
     }
+  }
+
+  // Open-all passthrough: resolve any uncatalogued model directly against configured official or AIHubMix upstream with non-zero pricing.
+  if (openAll) {
+    const preferredOfficial = inferPreferredOfficialProvider(modelID);
+    const officialSupply = preferredOfficial ? buildUpstreamSupplyEndpoints(preferredOfficial, env) : null;
+    const aihubmixSupply = buildUpstreamSupplyEndpoints("aihubmix", env);
+    const supplyProvider = officialSupply ? preferredOfficial : (aihubmixSupply ? "aihubmix" : null);
+    const supply = officialSupply || aihubmixSupply;
+    if (!supply || !supplyProvider) {
+      return {
+        error: `云端尚未配置 ${preferredOfficial || "aihubmix"} 上游 API Key，无法调用模型 ${modelID}。`,
+        code: "upstream_key_missing",
+        status: 503,
+      };
+    }
+    if (requiredCapability === "video" && isRetiredOfficialVideo(supplyProvider, modelID)) {
+      return { error: "OpenAI 官方 Sora 2 / Pro 视频接口已停用，请选择其他视频模型。", code: "official_video_retired", status: 410 };
+    }
+    const meta = classifyModelMetadata(modelID, supplyProvider) || {
+      modelID,
+      upstreamProvider: supplyProvider,
+      vendor: inferVendorFromModelID(modelID, supplyProvider),
+      displayName: modelID,
+      capabilities: [requiredCapability || "chat"],
+      pricingMode: requiredCapability === "video"
+        ? "per_second"
+        : (requiredCapability === "text_to_image" || requiredCapability === "image_edit" ? "per_image" : "token"),
+      supportsThinking: false,
+      supportedParams: { supportsVision: true },
+    };
+    const effectiveCaps = requiredCapability && !meta.capabilities.includes(requiredCapability)
+      ? (requiredCapability === "image_edit" && meta.capabilities.includes("text_to_image")
+          ? [...meta.capabilities, "image_edit"]
+          : meta.capabilities)
+      : meta.capabilities;
+    if (requiredCapability && !effectiveCaps.includes(requiredCapability)) {
+      return {
+        error: `模型 ${meta.displayName}（${modelID}）不支持「${requiredCapability}」能力（当前识别能力：${effectiveCaps.join(", ")}）。`,
+        code: "capability_mismatch",
+        status: 400,
+      };
+    }
+    const official = lookupVerifiedOfficialPricingUSD(modelID, meta.pricingMode);
+    const pricing = resolveOpenAllRetailPricing(modelID, meta.pricingMode, effectiveCaps, official, env);
+    return {
+      model: {
+        id: meta.modelID,
+        upstreamProvider: supplyProvider,
+        provider: preferredOfficial || supplyProvider,
+        vendor: meta.vendor,
+        displayName: meta.displayName,
+        capabilities: effectiveCaps,
+        declaredCapabilities: effectiveCaps,
+        verifiedCapabilities: effectiveCaps,
+        pricingMode: meta.pricingMode,
+        inputPricePerMillion: pricing.inputPricePerMillion,
+        outputPricePerMillion: pricing.outputPricePerMillion,
+        cachePricePerMillion: pricing.cachePricePerMillion,
+        unitPriceYuan: pricing.unitPriceYuan,
+        pricingStatus: "priced",
+        officialReferenceNote: pricing.officialReferenceNote,
+        supportsThinking: Boolean(meta.supportsThinking),
+        supportsReferenceImage: effectiveCaps.includes("image_edit"),
+        supportedParams: meta.supportedParams,
+        enabled: true,
+        probeStatus: "verified",
+        deprecated: false,
+      },
+      supply,
+    };
   }
 
   return {

@@ -62,14 +62,24 @@ final class AppStore: ObservableObject {
             save()
             let taskDeadlineChanged = settings.taskDeadlineReminder != oldValue.taskDeadlineReminder
                 || settings.taskDeadlineReminderTime != oldValue.taskDeadlineReminderTime
+                || settings.taskDeadlineFollowUp != oldValue.taskDeadlineFollowUp
                 || settings.dutyTimeSensitive != oldValue.dutyTimeSensitive
             if taskDeadlineChanged {
                 scheduleTaskDeadlineReminderNow()
+            }
+            let passUpcomingChanged = settings.passUpcomingReminder != oldValue.passUpcomingReminder
+                || settings.passUpcomingLeadMinutes != oldValue.passUpcomingLeadMinutes
+                || settings.dutyTimeSensitive != oldValue.dutyTimeSensitive
+            if passUpcomingChanged {
+                scheduleUpcomingPassRemindersNow()
             }
             // 只是记账（同步记录、已发标记、提示文字）：不用重排提醒、刷新小组件（小组件每天刷新次数有限）
             var withoutTaskDeadlineOnly = settings
             withoutTaskDeadlineOnly.taskDeadlineReminder = oldValue.taskDeadlineReminder
             withoutTaskDeadlineOnly.taskDeadlineReminderTime = oldValue.taskDeadlineReminderTime
+            withoutTaskDeadlineOnly.taskDeadlineFollowUp = oldValue.taskDeadlineFollowUp
+            withoutTaskDeadlineOnly.passUpcomingReminder = oldValue.passUpcomingReminder
+            withoutTaskDeadlineOnly.passUpcomingLeadMinutes = oldValue.passUpcomingLeadMinutes
             if !withoutTaskDeadlineOnly.onlyBookkeepingChanged(from: oldValue) { requestReschedule() }
         }
     }
@@ -145,9 +155,19 @@ final class AppStore: ObservableObject {
     @Published var records = RecordsState() {
         didSet { if records != oldValue { saveSide(records, to: Self.recordsURL, blocked: recordsBlocked) } }
     }
+    /// 数传计划历史批次快照（最多 20 批，单独存在 passplan-history.json）
+    @Published var passPlanHistory: [PassPlanBatchSnapshot] = [] {
+        didSet { if passPlanHistory != oldValue { saveSide(passPlanHistory, to: Self.passPlanHistoryURL, blocked: passPlanHistoryBlocked) } }
+    }
+    /// 数传计划纠偏词典（卫星名 / 地面站名，单独存在 passplan-aliases.json）
+    @Published var passPlanAliases = PassPlanAliasDictionary() {
+        didSet { if passPlanAliases != oldValue { saveSide(passPlanAliases, to: Self.passPlanAliasesURL, blocked: passPlanAliasesBlocked) } }
+    }
     /// 这几份文件在、却读不出来（手机还没解锁过）：这次不写，免得用空的盖掉
     private var weeklyPlannerBlocked = false
     private var recordsBlocked = false
+    private var passPlanHistoryBlocked = false
+    private var passPlanAliasesBlocked = false
 
     private static let weeklyPlannerURL: URL = {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -157,6 +177,63 @@ final class AppStore: ObservableObject {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("records.json")
     }()
+    private static let passPlanHistoryURL: URL = {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("passplan-history.json")
+    }()
+    private static let passPlanAliasesURL: URL = {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("passplan-aliases.json")
+    }()
+
+    /// 记录当前数传计划会话到历史批次快照（用于下次拍图变更对比与交接班回溯）。
+    func savePassPlanSnapshot(label: String? = nil, sourceSummary: String = "") {
+        guard !passPlan.rows.isEmpty, !Self.isDemo else { return }
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.dateFormat = "MM-dd HH:mm"
+        let resolvedLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (resolvedLabel?.isEmpty == false) ? resolvedLabel! : "批次 \(df.string(from: Date()))"
+        let snapshot = PassPlanBatchSnapshot(
+            createdAt: Date(),
+            label: title,
+            rows: passPlan.rows,
+            layout: passPlan.layout,
+            batchRoutes: passPlan.batchRoutes,
+            ledger: passPlan.delivery,
+            sourceSummary: sourceSummary
+        )
+        passPlanHistory = PassPlanBatchHistory.append(snapshot, to: passPlanHistory, limit: 20)
+    }
+
+    @discardableResult
+    func recordPassPlanCorrection(before: PassPlanRow, after: PassPlanRow) -> [(field: String, from: String, to: String)] {
+        var dict = passPlanAliases
+        let learned = dict.recordCorrection(before: before, after: after)
+        if !learned.isEmpty {
+            passPlanAliases = dict
+        }
+        return learned
+    }
+
+    func deletePassPlanAlias(isStation: Bool, key: String) {
+        var dict = passPlanAliases
+        if isStation {
+            dict.stationAliases.removeValue(forKey: key)
+        } else {
+            dict.satelliteAliases.removeValue(forKey: key)
+        }
+        passPlanAliases = dict
+    }
+
+    /// 优先使用内存中的当前批次；若 App 重启后尚未导入新批次，则回退到最近 24 小时内的历史快照。
+    func activeOrRecentPassPlanRows(now: Date = Date()) -> [PassPlanRow] {
+        if !passPlan.rows.isEmpty { return passPlan.rows }
+        if let latest = passPlanHistory.first, now.timeIntervalSince(latest.createdAt) < 24 * 3600 {
+            return latest.rows
+        }
+        return []
+    }
 
     private func saveSide<T: Encodable & Sendable>(_ value: T, to url: URL, blocked: Bool) {
         if Self.isDemo || persistenceBlocked || blocked { return }
@@ -311,6 +388,14 @@ final class AppStore: ObservableObject {
                                           names: LegacySettings.records, defaults: RecordsState(), migrationFailed: &migrationFailed)
         records = loadedRecords.0
         recordsBlocked = loadedRecords.blocked
+        let loadedPassHistory = Self.loadSide([PassPlanBatchSnapshot].self, url: Self.passPlanHistoryURL, legacySettings: nil,
+                                              names: [:], defaults: [], migrationFailed: &migrationFailed)
+        passPlanHistory = loadedPassHistory.0
+        passPlanHistoryBlocked = loadedPassHistory.blocked
+        let loadedPassAliases = Self.loadSide(PassPlanAliasDictionary.self, url: Self.passPlanAliasesURL, legacySettings: nil,
+                                              names: [:], defaults: PassPlanAliasDictionary(), migrationFailed: &migrationFailed)
+        passPlanAliases = loadedPassAliases.0
+        passPlanAliasesBlocked = loadedPassAliases.blocked
         // 搬的时候没写进去：这次都不存盘（设置存档里的旧字段还在，下次再搬）
         if migrationFailed { persistenceBlocked = true }
         if let saved = state?["covered"] as? [String] {
@@ -358,7 +443,7 @@ final class AppStore: ObservableObject {
         }
         if Self.isDemo {
             loadDemoData()
-        } else if persistenceBlocked || rosterBlocked || sourcesBlocked || logBlocked || weeklyPlannerBlocked || recordsBlocked {
+        } else if persistenceBlocked || rosterBlocked || sourcesBlocked || logBlocked || weeklyPlannerBlocked || recordsBlocked || passPlanHistoryBlocked || passPlanAliasesBlocked {
             // 手机重启后首次解锁前启动：监听解锁通知，一解锁立即重载所有受保护文件并重排提醒
             protectedDataObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.protectedDataDidBecomeAvailableNotification,
@@ -401,6 +486,18 @@ final class AppStore: ObservableObject {
             recordsBlocked = loaded.blocked
             if !loaded.blocked { records = loaded.0 }
         }
+        if passPlanHistoryBlocked {
+            let loaded = Self.loadSide([PassPlanBatchSnapshot].self, url: Self.passPlanHistoryURL, legacySettings: nil,
+                                       names: [:], defaults: [], migrationFailed: &dummyFailed)
+            passPlanHistoryBlocked = loaded.blocked
+            if !loaded.blocked { passPlanHistory = loaded.0 }
+        }
+        if passPlanAliasesBlocked {
+            let loaded = Self.loadSide(PassPlanAliasDictionary.self, url: Self.passPlanAliasesURL, legacySettings: nil,
+                                       names: [:], defaults: PassPlanAliasDictionary(), migrationFailed: &dummyFailed)
+            passPlanAliasesBlocked = loaded.blocked
+            if !loaded.blocked { passPlanAliases = loaded.0 }
+        }
         if rosterBlocked {
             let loaded = Self.loadRoster()
             rosterBlocked = loaded.blocked
@@ -419,7 +516,7 @@ final class AppStore: ObservableObject {
             logBlocked = loaded.blocked
             if !loaded.blocked { rosterLog = loaded.0 }
         }
-        if !(persistenceBlocked || rosterBlocked || sourcesBlocked || logBlocked || weeklyPlannerBlocked || recordsBlocked),
+        if !(persistenceBlocked || rosterBlocked || sourcesBlocked || logBlocked || weeklyPlannerBlocked || recordsBlocked || passPlanHistoryBlocked || passPlanAliasesBlocked),
            let obs = protectedDataObserver {
             NotificationCenter.default.removeObserver(obs)
             protectedDataObserver = nil
@@ -469,6 +566,14 @@ final class AppStore: ObservableObject {
                                           names: LegacySettings.records, defaults: RecordsState(), migrationFailed: &migrationFailed)
         recordsBlocked = loadedRecords.blocked
         records = loadedRecords.0
+        let loadedPassHistory = Self.loadSide([PassPlanBatchSnapshot].self, url: Self.passPlanHistoryURL, legacySettings: nil,
+                                              names: [:], defaults: [], migrationFailed: &migrationFailed)
+        passPlanHistoryBlocked = loadedPassHistory.blocked
+        passPlanHistory = loadedPassHistory.0
+        let loadedPassAliases = Self.loadSide(PassPlanAliasDictionary.self, url: Self.passPlanAliasesURL, legacySettings: nil,
+                                              names: [:], defaults: PassPlanAliasDictionary(), migrationFailed: &migrationFailed)
+        passPlanAliasesBlocked = loadedPassAliases.blocked
+        passPlanAliases = loadedPassAliases.0
         roster = Self.loadRoster().0
         rosterSources = Self.loadSources().0
         rosterLog = Self.loadLog(matcher: matcher).0
@@ -1284,8 +1389,20 @@ final class AppStore: ObservableObject {
                 // 首页「最近排班变动」总是记下；通知、微信看开关
                 self.records.changeLog = Array(([ChangeLogEntry(date: Date(), text: body)] + self.records.changeLog).prefix(20))
                 if settings.notifyChanges {
-                    // 每次变动一条，后一次不会把前一次顶掉
-                    await NotificationService.notifyNow(id: "schedule-changed-\(UUID().uuidString)", title: title, body: body)
+                    let firstChangedDay = changes.map(\.day).min()
+                    let changesIncludeDuty = changes.contains { ch in
+                        let oldDuty = ch.old.map { DayRules.parts($0, matcher: matcher).contains(.duty) } ?? false
+                        let newDuty = ch.new.map { DayRules.parts($0, matcher: matcher).contains(.duty) } ?? false
+                        return oldDuty != newDuty
+                    }
+                    // 每次变动一条，后一次不会把前一次顶掉；点击直达首个变动日期
+                    await NotificationService.notifyNow(
+                        id: "schedule-changed-\(UUID().uuidString)",
+                        title: title,
+                        body: body,
+                        route: firstChangedDay.map { "day:\($0)" },
+                        timeSensitive: changesIncludeDuty && settings.dutyTimeSensitive
+                    )
                     guard canContinueSync(input) else { return false }
                 }
                 do {

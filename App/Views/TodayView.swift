@@ -208,19 +208,19 @@ private struct DateHeader: View {
             Text(greetingLine)
                 .font(DS.Font.overline)
                 .kerning(1.2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DS.Palette.textSecondary)
             HStack(alignment: .lastTextBaseline, spacing: DS.Space.s) {
                 Text("\(day.day)")
                     .font(DS.Font.giant)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(DS.Palette.textPrimary)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: "\(day.month)月")
                         .font(DS.Font.title)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(DS.Palette.textPrimary)
                         .accessibilityAddTraits(.isHeader)
                     Text(day.weekdayText)
                         .font(DS.Font.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DS.Palette.textSecondary)
                 }
                 .padding(.bottom, DS.Space.xs)
             }
@@ -234,6 +234,7 @@ private struct DateHeader: View {
 /// 今天的大卡片：班次梯度渐变玻璃卡 + 24h 跨零点遥测感知进度条 + 行级 diff 组别说明（无按钮嵌套）+ 明日预览。
 private struct TodayHero: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     let day: DayKey
     let now: Date
     let onToday: () -> Void
@@ -293,47 +294,52 @@ private struct TodayHero: View {
                 VStack(alignment: .leading, spacing: DS.Space.s) {
                     HStack {
                         Label(isOvernightCarry ? "跨日值班中" : "今天", systemImage: heroDisplay?.symbol ?? "calendar")
-                            .font(DS.Font.caption)
+                            .font(DS.Font.caption.weight(.semibold))
                             .padding(.horizontal, DS.Space.xs)
                             .padding(.vertical, DS.Space.xxs)
-                            .background(Color.white.opacity(0.16), in: Capsule())
+                            .background(Color.black.opacity(0.24), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
                         Spacer()
                         if store.settings.morningEnabled {
                             Label("每天 \(store.settings.morning.text)", systemImage: "bell")
                                 .font(DS.Font.caption)
-                                .opacity(0.85)
+                                .foregroundStyle(Color.white.opacity(0.92))
                         }
                     }
                     VStack(alignment: .leading, spacing: DS.Space.xxs) {
                         Text(heroDisplay?.name ?? "暂无数据")
                             .font(DS.Font.hero)
+                            .foregroundStyle(Color(white: 0.99))
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                         if isOvernightCarry {
                             let afterText = display.map { " · 交班后：\($0.name)" } ?? ""
                             Text("昨班值守至今日 \(store.settings.dutyStart.text)\(afterText)")
                                 .font(DS.Font.callout)
-                                .opacity(0.92)
+                                .foregroundStyle(Color.white.opacity(0.94))
                         } else if isDutyToday {
                             Text("值班到明天 \(store.settings.dutyStart.text)")
                                 .font(DS.Font.callout)
-                                .opacity(0.9)
+                                .foregroundStyle(Color.white.opacity(0.94))
                         }
                     }
                     if let progress {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text(activeDuty != nil ? "值班进度" : "当班进度")
-                                    .font(.caption2.weight(.semibold)).opacity(0.8)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color.white.opacity(0.88))
                                 Spacer()
-                                Text(progress.label).font(.caption2.weight(.semibold).monospacedDigit()).opacity(0.9)
+                                Text(progress.label)
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(Color.white.opacity(0.95))
                             }
                             GeometryReader { geo in
                                 Capsule()
-                                    .fill(Color.white.opacity(0.22))
+                                    .fill(Color.white.opacity(0.26))
                                     .overlay(alignment: .leading) {
                                         Capsule()
-                                            .fill(Color.white.opacity(0.92))
+                                            .fill(Color.white.opacity(0.95))
                                             .frame(width: geo.size.width * CGFloat(progress.fraction))
                                     }
                             }
@@ -348,7 +354,7 @@ private struct TodayHero: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("today.shift.current")
 
-            // 这个组要干什么（支持行级 diff 刚更新高亮，仅对比电脑版来源，独立于外层 Button）
+            // 这个组要干什么（深色半透明衬底提升白字可读性，避免双重白雾发糊）
             if !notes.isEmpty {
                 VStack(alignment: .leading, spacing: DS.Space.s) {
                     ForEach(notes, id: \.group) { item in
@@ -356,7 +362,7 @@ private struct TodayHero: View {
                         GroupNoteView(
                             group: notes.count > 1 ? item.group : nil,
                             note: item.note,
-                            cautionBackground: Color.white.opacity(0.14),
+                            cautionBackground: Color.black.opacity(0.30),
                             previousNote: diffCtx.previous,
                             changedAt: diffCtx.changedAt,
                             onDarkCard: true
@@ -365,31 +371,37 @@ private struct TodayHero: View {
                 }
                 .padding(DS.Space.s)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
             }
 
             Button(action: onTomorrow) {
                 VStack(alignment: .leading, spacing: DS.Space.xxs) {
                     HStack(spacing: DS.Space.xs) {
-                        Text("明天").font(DS.Font.caption).opacity(0.8)
+                        Text("明天").font(DS.Font.caption.weight(.semibold)).foregroundStyle(Color.white.opacity(0.88))
                         if let nextDisplay {
                             Image(systemName: nextDisplay.symbol).font(.system(size: 12, weight: .semibold))
-                            Text(nextDisplay.name).font(DS.Font.callout)
+                            Text(nextDisplay.name).font(DS.Font.callout.weight(.semibold))
                         } else {
                             Text("—").font(DS.Font.callout)
                         }
                         Spacer()
                         if store.settings.eveningEnabled {
-                            Text("今晚 \(store.settings.evening.text) 提醒").font(DS.Font.caption).opacity(0.72)
+                            Text("今晚 \(store.settings.evening.text) 提醒")
+                                .font(DS.Font.caption)
+                                .foregroundStyle(Color.white.opacity(0.86))
                         }
-                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).opacity(0.6)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.80))
                     }
                     if let first = tomorrowNotes.first {
                         let work = GroupNotes.displayLines(GroupNotes.split(first.note).work).joined(separator: " ")
                         if !work.isEmpty {
                             Text(tomorrowNotes.count > 1 ? "\(first.group)：\(work)" : work)
                                 .font(DS.Font.caption)
-                                .opacity(0.75)
+                                .foregroundStyle(Color.white.opacity(0.86))
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
@@ -397,29 +409,29 @@ private struct TodayHero: View {
                 }
                 .padding(.top, DS.Space.s)
                 .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.22)).frame(height: 0.5) }
+                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.24)).frame(height: 0.5) }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("today.shift.tomorrow")
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Color(white: 0.98))
         .padding(DS.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             let shape = RoundedRectangle(cornerRadius: DS.Radius.xxl, style: .continuous)
-            shape.fill(Theme.gradient(color))
-                .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.05)],
+            shape.fill(Theme.heroGradient(color, darkMode: colorScheme == .dark))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.06)],
                                                             startPoint: .top, endPoint: .bottom), lineWidth: 1))
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: heroDisplay?.symbol ?? "calendar")
                         .font(.system(size: 108, weight: .bold))
-                        .foregroundStyle(Color.white.opacity(0.07))
+                        .foregroundStyle(Color.white.opacity(0.06))
                         .offset(x: 18, y: 26)
                 }
                 .clipShape(shape)
         }
-        .shadow(color: color.opacity(0.24), radius: 10, x: 0, y: 4)
+        .shadow(color: color.opacity(colorScheme == .dark ? 0.14 : 0.20), radius: 10, x: 0, y: 4)
         .contentShape(Rectangle())
     }
 }
@@ -440,30 +452,42 @@ private struct WeekStrip: View {
                     let display = ShiftDisplay.resolved(raw: store.shift(on: day), covered: store.isCovered(day), matcher: store.matcher)
                     let holiday = ChinaHolidays.isHoliday(day)
                     let tint = display?.color
-                    let tileFill = tint.map { DS.Palette.cardSurface.blended(with: $0, scheme == .dark ? 0.22 : 0.12) }
+                    let tileFill = tint.map { DS.Palette.cardSurface.blended(with: $0, scheme == .dark ? 0.07 : 0.04) }
                         ?? DS.Palette.cardSurface
+                    let isTomorrow = i == 1
                     Button { onTap(day) } label: {
                         VStack(spacing: DS.Space.xs) {
-                            Text(i == 1 ? "明天" : day.weekdayText)
+                            Text(isTomorrow ? "明天" : day.weekdayText)
                                 .font(DS.Font.overline)
-                                .foregroundStyle(holiday ? DS.Palette.danger : .secondary)
-                            Text("\(day.day)").font(DS.Font.title)
+                                .foregroundStyle(holiday ? DS.Palette.danger : DS.Palette.textSecondary)
+                            Text("\(day.day)")
+                                .font(DS.Font.title)
+                                .foregroundStyle(DS.Palette.textPrimary)
                             Image(systemName: display?.symbol ?? "minus")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(display?.color ?? DS.Palette.iconSecondary)
                                 .frame(height: 16)
                             Text(display?.name ?? "—")
                                 .font(DS.Font.caption)
-                                .foregroundStyle(display == nil ? .secondary : .primary)
+                                .foregroundStyle(display == nil ? DS.Palette.textMuted : DS.Palette.textPrimary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
                         }
                         .padding(.vertical, DS.Space.s)
                         .frame(minWidth: dayWidth, maxWidth: dayWidth, minHeight: 112)
                         .background(tileFill, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+                        .overlay(alignment: .top) {
+                            if let tint {
+                                Capsule()
+                                    .fill(tint.opacity(0.75))
+                                    .frame(width: 22, height: 2.5)
+                                    .padding(.top, 7)
+                            }
+                        }
                         .overlay(
                             RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
-                                .strokeBorder((tint ?? DS.Palette.hairline).opacity(tint == nil ? 1 : 0.35), lineWidth: 1)
+                                .strokeBorder(isTomorrow ? (tint ?? DS.Palette.accent).opacity(0.45) : DS.Palette.hairline,
+                                              lineWidth: isTomorrow ? 1.2 : 1)
                         )
                         .accessibilityElement(children: .combine)
                     }
@@ -475,7 +499,7 @@ private struct WeekStrip: View {
     }
 }
 
-/// 4-KPI 通栏驾驶舱条：本月工作量 / 本月遥测 / 待休余额 / 下次遥测
+/// 4-KPI 通栏驾驶舱条：本月工作量 / 本月遥测 / 待休余额 / 下次遥测（克制单色数字，仅异常/焦点用语义色）
 private struct MonthKPIStrip: View {
     @EnvironmentObject private var store: AppStore
     let today: DayKey
@@ -493,23 +517,23 @@ private struct MonthKPIStrip: View {
 
         HStack(spacing: DS.Space.xs) {
             NavigationLink { WorkloadView() } label: {
-                kpiCell(value: "\(me?.workDays ?? 0)", unit: "天", label: "本月工作量", color: DS.Palette.accent)
+                kpiCell(value: "\(me?.workDays ?? 0)", unit: "天", label: "本月工作量", color: DS.Palette.textPrimary)
             }
             .buttonStyle(PressableStyle())
 
             NavigationLink { WorkloadView() } label: {
-                kpiCell(value: "\(me?.dutyDays ?? 0)", unit: "次", label: "本月遥测", color: DS.Palette.vivid[1])
+                kpiCell(value: "\(me?.dutyDays ?? 0)", unit: "次", label: "本月遥测", color: DS.Palette.accent)
             }
             .buttonStyle(PressableStyle())
 
             NavigationLink { RestTrendView() } label: {
                 kpiCell(value: rest.map(String.init) ?? "—", unit: rest == nil ? "" : "天",
-                        label: "待休余额", color: (rest ?? 0) < 0 ? DS.Palette.danger : DS.Palette.vivid[4])
+                        label: "待休余额", color: (rest ?? 0) < 0 ? DS.Palette.danger : DS.Palette.textPrimary)
             }
             .buttonStyle(PressableStyle())
 
             NavigationLink { DutyForecastView() } label: {
-                kpiCell(value: nextDutyShort, unit: "", label: "下次遥测", color: DS.Palette.vivid[5])
+                kpiCell(value: nextDutyShort, unit: "", label: "下次遥测", color: DS.Palette.textPrimary)
             }
             .buttonStyle(PressableStyle())
         }
@@ -526,12 +550,12 @@ private struct MonthKPIStrip: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 if !unit.isEmpty {
-                    Text(unit).font(.caption2).foregroundStyle(.secondary)
+                    Text(unit).font(.caption2).foregroundStyle(DS.Palette.textSecondary)
                 }
             }
             Text(label)
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DS.Palette.textSecondary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -539,7 +563,7 @@ private struct MonthKPIStrip: View {
     }
 }
 
-/// 精简单行高频快捷坞（消除 10 格杂乱大留白）
+/// 精简单行高频快捷坞（克制中性底座，仅主题入口点缀 accent）
 private struct QuickActionDock: View {
     @EnvironmentObject private var store: AppStore
     let today: DayKey
@@ -549,10 +573,10 @@ private struct QuickActionDock: View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(spacing: DS.Space.xs) {
                 dockLink("找人换班", "arrow.triangle.2.circlepath", DS.Palette.accent) { NextWorkSwapView(today: today) }
-                dockLink("周工作台", "checklist.checked", DS.Palette.vivid[2]) { WeeklyPlannerView() }
-                dockLink("请假拼假", "calendar.badge.minus", DS.Palette.vivid[6]) { LeavePlannerView() }
-                dockLink("换班账本", "book.closed", DS.Palette.vivid[4]) { SwapLedgerView() }
-                dockLink("全部功能", "square.grid.2x2", DS.Palette.iconSecondary) { AllFeaturesView() }
+                dockLink("周工作台", "checklist.checked", DS.Palette.textPrimary) { WeeklyPlannerView() }
+                dockLink("请假拼假", "calendar.badge.minus", DS.Palette.textPrimary) { LeavePlannerView() }
+                dockLink("换班账本", "book.closed", DS.Palette.textPrimary) { SwapLedgerView() }
+                dockLink("全部功能", "square.grid.2x2", DS.Palette.textSecondary) { AllFeaturesView() }
             }
         }
         .card(padding: DS.Space.s)
@@ -562,10 +586,10 @@ private struct QuickActionDock: View {
                                    @ViewBuilder destination: @escaping () -> D) -> some View {
         NavigationLink(destination: destination) {
             VStack(spacing: 5) {
-                IconBadge(icon: icon, color: color, size: 36)
+                IconBadge(icon: icon, color: color, size: 36, restrained: true)
                 Text(title)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(DS.Palette.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -592,12 +616,12 @@ private struct UpcomingList: View {
                     Button { onTap(day) } label: {
                         HStack {
                             Text(day.dateText)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(DS.Palette.textSecondary)
                             Spacer()
                             if let display {
                                 ShiftLabel(display: display, font: DS.Font.callout)
                             } else {
-                                Text("—").foregroundStyle(.tertiary)
+                                Text("—").foregroundStyle(DS.Palette.textMuted)
                             }
                         }
                         .padding(.vertical, 8)
@@ -749,11 +773,11 @@ private struct FavoritesCard: View {
                     } label: {
                         HStack {
                             Avatar(name: name, size: 28)
-                            Text(name)
+                            Text(name).foregroundStyle(DS.Palette.textPrimary)
                             Spacer()
                             post("今天", store.roster[name]?[today], day: today)
                             post("明天", store.roster[name]?[today.adding(days: 1)], day: today.adding(days: 1))
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(DS.Palette.textMuted)
                         }
                         .padding(.vertical, 8)
                         .contentShape(Rectangle())
@@ -769,11 +793,11 @@ private struct FavoritesCard: View {
     private func post(_ label: String, _ raw: String?, day: DayKey) -> some View {
         let display = ShiftDisplay.resolved(raw: raw, covered: store.isCovered(day), matcher: store.matcher)
         return HStack(spacing: DS.Space.xxs) {
-            Text(label).foregroundStyle(.secondary)
+            Text(label).foregroundStyle(DS.Palette.textSecondary)
             if let display {
                 Image(systemName: display.symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(display.color)
             }
-            Text(display?.name ?? "—")
+            Text(display?.name ?? "—").foregroundStyle(DS.Palette.textPrimary)
         }
         .font(DS.Font.caption)
     }
@@ -786,7 +810,7 @@ private struct EmptyScheduleHint: View {
                 .font(.headline)
             Text("连上值班网站自动同步，或者在「设置 › 管理员工具 › 导入排班表」粘贴；也可以在「日历」里逐天点选。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DS.Palette.textSecondary)
             SyncNowButton(source: "今天页")
                 .font(.subheadline.weight(.semibold))
         }
@@ -812,7 +836,7 @@ struct SyncStatus: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(DS.Palette.textSecondary)
         .frame(maxWidth: .infinity)
     }
 }

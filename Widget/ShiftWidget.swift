@@ -261,6 +261,37 @@ struct DutyLiveActivity: Widget {
                     ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
                         .tint(accent)
                 }
+                if !context.isStale, let sat = context.state.nextPassSatellite {
+                    HStack(spacing: 6) {
+                        Image(systemName: "paperplane.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(accent)
+                        Text("\(sat) · \(context.state.nextPassStation ?? "")")
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let start = context.state.nextPassStart {
+                            let now = Date()
+                            if start > now {
+                                Text(timerInterval: now...start, countsDown: true)
+                                    .font(.caption.monospacedDigit().weight(.bold))
+                                    .foregroundStyle(accent)
+                            } else {
+                                Text("过境中")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(accent)
+                            }
+                        }
+                        if let total = context.state.upcomingPassCount, total > 1 {
+                            Text("余\(total)圈")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
                 if let tasks = context.state.tasksLine {
                     HStack(spacing: 8) {
                         Text(tasks)
@@ -312,6 +343,25 @@ struct DutyLiveActivity: Widget {
                         if !context.isStale {
                             ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
                                 .tint(accent)
+                        }
+                        if !context.isStale, let sat = context.state.nextPassSatellite {
+                            HStack(spacing: 5) {
+                                Image(systemName: "paperplane.fill").font(.caption2).foregroundStyle(accent)
+                                Text("\(sat) · \(context.state.nextPassStation ?? "")")
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if let start = context.state.nextPassStart {
+                                    let now = Date()
+                                    if start > now {
+                                        Text(timerInterval: now...start, countsDown: true)
+                                            .font(.caption.monospacedDigit().weight(.bold))
+                                            .foregroundStyle(accent)
+                                    } else {
+                                        Text("过境中").font(.caption2.weight(.bold)).foregroundStyle(accent)
+                                    }
+                                }
+                            }
                         }
                         Text(context.state.after).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         if let tasks = context.state.tasksLine {
