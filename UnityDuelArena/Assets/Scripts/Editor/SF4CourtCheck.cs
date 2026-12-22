@@ -1524,6 +1524,8 @@ namespace BladeRift.SF4.Editor
                                 SaveCourtFrame(h,Path.Combine(dir,$"return_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
                             if (defenseOnly && key=="cross" && Mathf.Abs(gap - 1.30f)<.001f && tick>=12 && tick<=32)
                                 SaveCourtFrame(h,Path.Combine(dir,$"rebound_{direction}_{tick:000}.jpg"),rt,img,false,false);
+                            if (defenseOnly && fullArc && key=="reply" && tick>=10 && tick<=42)
+                                SaveCourtFrame(h,Path.Combine(dir,$"reply_{direction}_{tick:000}.jpg"),rt,img,false,false);
                             // Capture the release into the first authored pose
                             // with the match camera, before any photo changes it.
                             // Record the wind-up, contact and the first recoil

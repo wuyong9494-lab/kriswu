@@ -18,10 +18,31 @@ ARCS = dict(jab=(10, 26), heavy=(22, 39), forward=(14, 38),
             up=(15, 10), back=(16, 41), down=(16, 55))
 
 
+def verify_reply(rows, label):
+    # Include the very last held guard, not just the first two attack samples.
+    begin = next((i for i, r in enumerate(rows) if r["move"] == "6" and r["age"] == "0"), -1)
+    check(begin > 0 and int(rows[begin - 1]["deflects"]) > 0, f"Missing parry before {label}")
+    arc = rows[begin-1:begin+16]
+    check([int(r["age"]) for r in arc[1:]] == list(range(16)), f"Interrupted {label}")
+    hits = [r for r in rows if int(r["damage"]) > 0]
+    check(hits == [arc[-1]] and float(hits[0]["edgeDot"]) > .7, f"Missed edge {label}")
+    step = max(float(r["step"]) for r in arc[1:])
+    check(step < 35, f"Upper arm snapped on {label} {step:.2f}")
+    for bone, limit in (("e", .20), ("w", .22), ("t", .54)):
+        peak = max(math.dist(point(a, bone), point(b, bone)) for a, b in zip(arc, arc[1:]))
+        check(peak <= limit, f"Jump {label} {bone} {peak:.3f}")
+        print(label, bone, "peak step (m)", round(peak, 3), "arm (deg)", round(step, 2))
+
+
 def verify(path):
     data = read(path / "ward.csv")
     for side in (1, -1):
         direction = "R" if side > 0 else "L"
+        reply = [r for r in data if int(r["side"]) == side and r["test"] == "reply"]
+        verify_reply(reply, f"{direction} reply")
+        for t in range(10, 43):
+            shot = path / f"reply_{direction}_{t:03}.jpg"
+            check(shot.is_file() and shot.stat().st_size > 0, f"Missing {shot.name}")
         for key, (hit, minimum) in ARCS.items():
             rows = [r for r in data if int(r["side"]) == side and r["test"] == key]
             tag = f"{direction} {key}"

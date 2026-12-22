@@ -438,6 +438,15 @@ namespace BladeRift.SF4
                     case MoveId.Heavy:         joinAge = 4; bodyTicks = 9; break;
                     case MoveId.WeaponForward: joinAge = 2; bodyTicks = 7; break;
                     case MoveId.WeaponDown:    joinAge = 3; bodyTicks = 7; break;
+                    // A catch leaves the sword upright. Carry that actual
+                    // grip through the dip instead of snapping to the low
+                    // entry used by an ordinary rising cut. The engine sets
+                    // CourtReply after StartMove, so read the prior brace.
+                    case MoveId.WeaponUp:
+                        if (lastFormMove != MoveId.None || brace <= 0f) return fallback;
+                        joinAge = 8;
+                        bodyTicks = 9;
+                        break;
                     // The rear pivot and low sweep pass through their own
                     // intermediate grips before rejoining the contact pose.
                     case MoveId.KickForward:   joinAge = 4; bodyTicks = 6; break;
@@ -466,7 +475,10 @@ namespace BladeRift.SF4
                     // upswing. The contact, edge alignment and exit stay intact.
                     var lift = SF4WuSwordForm.Sample(move, joinAge, 0f, 0f, 0f);
                     float t = (age + 1f) / (joinAge + 1f);
-                    return cutOrigin.Blend(lift, Mathf.SmoothStep(0f, 1f, t));
+                    float eased = Mathf.SmoothStep(0f, 1f, t);
+                    // Preserve momentum from the deflection. Rejoin the
+                    // rising arc seven ticks before its live contact.
+                    return cutOrigin.Blend(lift, move == MoveId.WeaponUp ? .5f * (t + eased) : eased);
                 }
                 startingCut = MoveId.None;
                 turningFromCross = false;
