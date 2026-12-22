@@ -1662,7 +1662,12 @@ namespace BladeRift.SF4.Editor
                             if (key=="jab" && (tick<=10 || tick>=16) || key=="cross")
                                 MeasureSwordHand(stepGlove,cam,f,g,grip,key,tick,stepMesh);
                         }
-                        if (gripOnly && key!="jab" && key!="combo" && key!="cross" && key!="open") return;
+                        // The reply loop ends on the sixteenth idle step. Skipping
+                        // its phase counter adds 13 extra steps before changing
+                        // sides, putting the idle sway out of phase with full runs.
+                        // Exclude it from the compact match log, not the clock.
+                        if (gripOnly && key=="reply") wardOnly=true;
+                        else if (gripOnly && key!="jab" && key!="combo" && key!="cross" && key!="open") return;
                         // Sample before any diagnostic camera reposition. World
                         // positions distinguish foot sliding from lens motion.
                         if (plant!=null && (key=="jab" || key=="heavy"))
