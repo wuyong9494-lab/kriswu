@@ -355,6 +355,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
       return { res, text: await res.text() };
     };
 
+    let geminiPreMergedImages = null;
     if (isGeminiOfficial || isAIHubMixGemini) {
       routeLabel = isAIHubMixGemini ? "managed_gateway:aihubmix_gemini_image" : "managed_gateway:gemini_official";
       const geminiBase = isAIHubMixGemini
@@ -366,29 +367,72 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
         parts.push({ inline_data: { mime_type: refMime, data: refCleanBase64 } });
       }
       parts.push({ text: prompt });
-      upstreamRes = await upstreamFetch(targetURL, {
+      const geminiBody = JSON.stringify({
+        contents: [{ role: "user", parts }],
+        generationConfig: {
+          responseModalities: ["TEXT", "IMAGE"],
+          imageConfig: {
+            aspectRatio,
+            imageSize: quality === "high" ? "2K" : "1K",
+          },
+        },
+      });
+      const callSingleGemini = () => upstreamFetch(targetURL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": supply.key,
           ...(supply.extraHeaders || {}),
         },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts }],
-          generationConfig: {
-            responseModalities: ["TEXT", "IMAGE"],
-            imageConfig: {
-              aspectRatio,
-              imageSize: quality === "high" ? "2K" : "1K",
-            },
-          },
-        }),
+        body: geminiBody,
       }, UPSTREAM_TIMEOUTS.media);
-      rawText = await upstreamRes.text();
+
+      if (n > 1) {
+        const settled = await Promise.allSettled(
+          Array.from({ length: n }, () => callSingleGemini().then(async (res) => ({ res, text: await res.text() })))
+        );
+        const collectedImages = [];
+        const collectedRejects = [];
+        let firstFailure = null;
+        for (const entry of settled) {
+          if (entry.status !== "fulfilled") {
+            if (!firstFailure) firstFailure = { res: new Response("", { status: 502 }), text: String(entry.reason?.message || entry.reason || "network_error") };
+            continue;
+          }
+          const { res, text } = entry.value;
+          if (!res.ok) {
+            if (!firstFailure) firstFailure = { res, text };
+            continue;
+          }
+          try {
+            const p = JSON.parse(text);
+            const extracted = await extractAndValidateGeneratedImages(p, { supply });
+            collectedImages.push(...extracted.images);
+            collectedRejects.push(...extracted.rejectedReasons);
+          } catch {
+            collectedRejects.push("invalid_json");
+          }
+        }
+        if (collectedImages.length > 0) {
+          upstreamRes = new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+          rawText = JSON.stringify({ ok: true });
+          geminiPreMergedImages = { images: collectedImages, rejectedReasons: collectedRejects };
+        } else if (firstFailure) {
+          upstreamRes = firstFailure.res;
+          rawText = firstFailure.text;
+        } else {
+          upstreamRes = new Response("", { status: 502 });
+          rawText = JSON.stringify({ error: { message: "no_image" } });
+        }
+      } else {
+        upstreamRes = await callSingleGemini();
+        rawText = await upstreamRes.text();
+      }
       if (!upstreamRes.ok && isAIHubMixGemini && (upstreamRes.status === 404 || rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
         const fallback = await callAIHubMixUnified();
         upstreamRes = fallback.res;
         rawText = fallback.text;
+        geminiPreMergedImages = null;
       }
     } else if (hasReferenceImage) {
       // Real multipart/form-data POST /v1/images/edits (OpenAI & AIHubMix GPT-Image spec)
@@ -503,14 +547,23 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
       }, clientStatus);
     }
 
-    let parsed;
-    try { parsed = JSON.parse(rawText); } catch {
-      if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "invalid_upstream_json" });
-      await upsertWorkFromGatewayTask(env, { id: workID, userID: user.id, workType: "image", title: prompt.slice(0, 48), prompt, modelID: model.id, params: workParams, status: "failed", progress: 0, errorMessage: "上游生图接口返回无法解析的数据。" });
-      return json({ error: "上游生图接口返回无法解析的数据，本次未扣费。", code: "invalid_upstream_response", requestID, route: routeLabel, billingResult: "released_no_charge", workID }, 502);
-    }
+    let images;
+    let rejectedReasons;
+    if (geminiPreMergedImages) {
+      images = geminiPreMergedImages.images;
+      rejectedReasons = geminiPreMergedImages.rejectedReasons;
+    } else {
+      let parsed;
+      try { parsed = JSON.parse(rawText); } catch {
+        if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "invalid_upstream_json" });
+        await upsertWorkFromGatewayTask(env, { id: workID, userID: user.id, workType: "image", title: prompt.slice(0, 48), prompt, modelID: model.id, params: workParams, status: "failed", progress: 0, errorMessage: "上游生图接口返回无法解析的数据。" });
+        return json({ error: "上游生图接口返回无法解析的数据，本次未扣费。", code: "invalid_upstream_response", requestID, route: routeLabel, billingResult: "released_no_charge", workID }, 502);
+      }
 
-    const { images, rejectedReasons } = await extractAndValidateGeneratedImages(parsed, { supply });
+      const extracted = await extractAndValidateGeneratedImages(parsed, { supply });
+      images = extracted.images;
+      rejectedReasons = extracted.rejectedReasons;
+    }
 
     if (images.length === 0) {
       const hasCorruptPayload = rejectedReasons.some((r) => r !== "blocked_off_origin_content_url");

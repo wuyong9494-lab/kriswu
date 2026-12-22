@@ -108,7 +108,13 @@ public struct AIImageTool: Sendable {
         case square
         case portrait
         case landscape
+        case portrait3x4
+        case landscape4x3
+        case portrait4x5
+        case landscape5x4
         case tall
+        case wide16x9
+        case cinema21x9
 
         public var id: String { rawValue }
 
@@ -117,7 +123,13 @@ public struct AIImageTool: Sendable {
             case .square: return "1:1"
             case .portrait: return "2:3"
             case .landscape: return "3:2"
+            case .portrait3x4: return "3:4"
+            case .landscape4x3: return "4:3"
+            case .portrait4x5: return "4:5"
+            case .landscape5x4: return "5:4"
             case .tall: return "9:16"
+            case .wide16x9: return "16:9"
+            case .cinema21x9: return "21:9"
             }
         }
 
@@ -126,8 +138,8 @@ public struct AIImageTool: Sendable {
         public var openAISize: String {
             switch self {
             case .square: return "1024x1024"
-            case .portrait, .tall: return "1024x1536"
-            case .landscape: return "1536x1024"
+            case .portrait, .portrait3x4, .portrait4x5, .tall: return "1024x1536"
+            case .landscape, .landscape4x3, .landscape5x4, .wide16x9, .cinema21x9: return "1536x1024"
             }
         }
 
@@ -136,7 +148,13 @@ public struct AIImageTool: Sendable {
             case .square: return 1.0
             case .portrait: return 2.0 / 3.0
             case .landscape: return 3.0 / 2.0
+            case .portrait3x4: return 3.0 / 4.0
+            case .landscape4x3: return 4.0 / 3.0
+            case .portrait4x5: return 4.0 / 5.0
+            case .landscape5x4: return 5.0 / 4.0
             case .tall: return 9.0 / 16.0
+            case .wide16x9: return 16.0 / 9.0
+            case .cinema21x9: return 21.0 / 9.0
             }
         }
     }

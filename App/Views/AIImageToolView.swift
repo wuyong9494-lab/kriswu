@@ -32,9 +32,16 @@ struct AIImageToolView: View {
     @State private var settingAIHubMix = false
     @State private var showingHistory = false
     @State private var showingDiagnostics = false
+    @State private var showingAdvancedSheet = false
     @State private var isSyncingManagedCatalog = false
     @State private var credentialRevision = 0
     @State private var ownConnectionPreference = AIProviderEndpoints.imageStudioOwnConnectionPreference
+    @State private var cachedCredentialSnapshot: AIImageCredentialSnapshot? = nil
+
+    @State private var negativePrompt: String = ""
+    @State private var seedLockEnabled: Bool = false
+    @State private var seedValueText: String = ""
+    @State private var isEnhancingPrompt: Bool = false
 
     @State private var toastMessage: String? = nil
     @State private var lightboxItem: LightboxItem? = nil
@@ -106,16 +113,13 @@ struct AIImageToolView: View {
         static let quality = "wumind.imageStudio.quality"
         static let aspect = "wumind.imageStudio.aspect"
         static let batchCount = "wumind.imageStudio.batchCount"
+        static let style = "wumind.imageStudio.style"
     }
 
     private struct LightboxItem: Identifiable {
         let id = UUID()
-        let image: UIImage
-        let pixelSize: CGSize?
-        let prompt: String
-        let modelName: String
-        let quality: AIImageTool.Quality
-        let elapsedSeconds: Double?
+        let session: StudioSession
+        let initialIndex: Int
     }
 
     private enum StudioStylePreset: String, CaseIterable, Identifiable {
@@ -240,12 +244,28 @@ struct AIImageToolView: View {
     }
 
     private var credentialSnapshot: AIImageCredentialSnapshot {
-        _ = credentialRevision
+        if let cached = cachedCredentialSnapshot {
+            return cached
+        }
+        return AIImageCredentialSnapshot(
+            useManagedGateway: useManagedGateway,
+            isGatewayConfigured: wmStore.hasGatewayURL,
+            isGatewayLoggedIn: wmStore.managedSessionToken != nil,
+            isGatewayCatalogSyncing: isSyncingManagedCatalog,
+            enabledManagedImageModels: wmStore.enabledManagedImageModels,
+            ownPreference: ownConnectionPreference,
+            aihubmixConnection: nil,
+            directProviderKeys: [:],
+            directProviderBaseURLs: [:]
+        )
+    }
+
+    private func refreshCredentialSnapshot() {
         let base = AIProviderEndpoints.currentImageCredentialSnapshot(
             store: wmStore,
             isCatalogSyncing: isSyncingManagedCatalog
         )
-        return AIImageCredentialSnapshot(
+        cachedCredentialSnapshot = AIImageCredentialSnapshot(
             useManagedGateway: base.useManagedGateway,
             isGatewayConfigured: base.isGatewayConfigured,
             isGatewayLoggedIn: base.isGatewayLoggedIn,
@@ -311,8 +331,11 @@ struct AIImageToolView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
-                        imageMaterials
-                        imageParameters
+                        if !isReadyToGenerate {
+                            AppSectionCard {
+                                availabilityBanner
+                            }
+                        }
 
                         if let stage = liveStageLabel, isGenerating {
                             HStack(spacing: 8) {
@@ -324,7 +347,7 @@ struct AIImageToolView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(providerAccent.opacity(0.35), lineWidth: 1))
                             .accessibilityIdentifier("ai.image.liveStage")
                         }
@@ -336,18 +359,22 @@ struct AIImageToolView: View {
                         if sessions.isEmpty {
                             emptyStudioGallery
                         } else {
-                            Text("生成结果")
-                                .font(DS.Font.headline)
-                                .accessibilityAddTraits(.isHeader)
-                            if let latest = latestUpgradeableSession {
-                                Button {
-                                    Haptics.tap()
-                                    triggerHDUpgrade(prompt: latest.rawPrompt)
-                                } label: {
-                                    Label("提高质量", systemImage: "sparkles")
-                                        .frame(minHeight: 44)
+                            HStack {
+                                Text("作品画廊")
+                                    .font(DS.Font.headline)
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                if let latest = latestUpgradeableSession, let firstImg = latest.completedSlots.first?.image {
+                                    Button {
+                                        Haptics.tap()
+                                        triggerImageToImageAction(image: firstImg, prompt: latest.rawPrompt, mode: .upscale)
+                                    } label: {
+                                        Label("超清放大", systemImage: "sparkles")
+                                            .font(.footnote.weight(.semibold))
+                                            .frame(minHeight: 44)
+                                    }
+                                    .accessibilityIdentifier("ai.image.upscale")
                                 }
-                                .accessibilityIdentifier("ai.image.upscale")
                             }
                             ForEach(sessions) { session in
                                 sessionBlock(session)
@@ -399,22 +426,11 @@ struct AIImageToolView: View {
                     Button {
                         dismissKeyboard()
                         Haptics.tap()
-                        showingDiagnostics = true
-                    } label: {
-                        Image(systemName: "waveform.path.ecg")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(diagnostics.isEmpty ? Color.secondary : providerAccent)
-                    }
-                    .accessibilityLabel("画室脱敏诊断日志")
-                    .accessibilityIdentifier("ai.image.diagnostics")
-
-                    Button {
-                        dismissKeyboard()
-                        Haptics.tap()
                         showingHistory = true
                     } label: {
                         Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(minWidth: 32, minHeight: 32)
                     }
                     .accessibilityLabel("生图历史")
                     .accessibilityIdentifier("ai.image.history")
@@ -429,8 +445,9 @@ struct AIImageToolView: View {
                             }
                         } label: {
                             Image(systemName: "trash")
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.secondary)
+                                .frame(minWidth: 32, minHeight: 32)
                         }
                         .accessibilityLabel("清空本次画廊")
                         .accessibilityIdentifier("ai.image.clear")
@@ -447,8 +464,9 @@ struct AIImageToolView: View {
                             }
                         } label: {
                             Image(systemName: isReadyToGenerate ? "key.fill" : "key.radiowaves.forward")
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(isReadyToGenerate ? providerAccent : Color.orange)
+                                .frame(minWidth: 32, minHeight: 32)
                         }
                         .accessibilityLabel(availabilityState.routeKind == .ownAIHubMix ? "配置 AIHubMix 连接" : "配置 \(model.provider.displayName) API Key")
                         .accessibilityIdentifier("ai.image.keyConfig")
@@ -476,6 +494,9 @@ struct AIImageToolView: View {
                 prompt = failed.prompt
             })
         }
+        .sheet(isPresented: $showingAdvancedSheet) {
+            advancedSettingsSheet
+        }
         .sheet(isPresented: $showingDiagnostics) {
             ImageStudioDiagnosticsSheet(
                 routeBadge: availabilityState.routeBadge,
@@ -488,6 +509,7 @@ struct AIImageToolView: View {
                 ownConnectionPreference = AIProviderEndpoints.imageStudioOwnConnectionPreference
                 credentialRevision += 1
                 syncProviderState()
+                refreshCredentialSnapshot()
                 failureMessage = nil
                 lastClassifiedError = nil
             }
@@ -497,21 +519,37 @@ struct AIImageToolView: View {
                 hasKey = configured
                 customHost = AIProviderEndpoints.displayHost(for: model.provider)
                 credentialRevision += 1
+                refreshCredentialSnapshot()
                 failureMessage = nil
                 lastClassifiedError = nil
             }
         }
         .fullScreenCover(item: $lightboxItem) { item in
             ImageStudioLightbox(
-                image: item.image,
-                pixelSize: item.pixelSize,
-                prompt: item.prompt,
-                modelName: item.modelName,
-                quality: item.quality,
-                elapsedSeconds: item.elapsedSeconds,
-                onUpscale: {
+                session: item.session,
+                initialIndex: item.initialIndex,
+                onImageToImage: { img in
                     lightboxItem = nil
-                    triggerHDUpgrade(prompt: item.prompt)
+                    loadImageAsReference(img)
+                    promptFocused = true
+                },
+                onVariation: { img in
+                    lightboxItem = nil
+                    triggerImageToImageAction(image: img, prompt: item.session.rawPrompt, mode: .variation)
+                },
+                onUpscale: { img in
+                    lightboxItem = nil
+                    triggerImageToImageAction(image: img, prompt: item.session.rawPrompt, mode: .upscale)
+                },
+                onReuseParams: {
+                    lightboxItem = nil
+                    prompt = item.session.rawPrompt
+                    aspectRatio = item.session.aspectRatio
+                    quality = item.session.quality
+                    if let matchedStyle = StudioStylePreset.allCases.first(where: { $0.title == item.session.styleName }) {
+                        selectedStyle = matchedStyle
+                    }
+                    showToast("已复用提示词与参数")
                 },
                 onCopied: {
                     showToast("已复制提示词")
@@ -525,6 +563,7 @@ struct AIImageToolView: View {
         .onChange(of: model) { _ in
             persistPreferences()
             syncProviderState()
+            refreshCredentialSnapshot()
             invalidatePendingRetryKey()
         }
         .onChange(of: managedSelectedImageID) { newID in
@@ -539,8 +578,13 @@ struct AIImageToolView: View {
             lastClassifiedError = nil
             invalidatePendingRetryKey()
             if wmStore.channel == .managed {
+                if let first = wmStore.enabledManagedImageModels.first,
+                   !wmStore.enabledManagedImageModels.contains(where: { $0.id.lowercased() == managedSelectedImageID.lowercased() }) {
+                    managedSelectedImageID = first.id
+                }
                 refreshManagedCatalogIfNeeded(force: false)
             }
+            refreshCredentialSnapshot()
         }
         .onChange(of: quality) { _ in
             persistPreferences()
@@ -551,6 +595,10 @@ struct AIImageToolView: View {
             invalidatePendingRetryKey()
         }
         .onChange(of: batchCount) { _ in
+            persistPreferences()
+            invalidatePendingRetryKey()
+        }
+        .onChange(of: selectedStyle) { _ in
             persistPreferences()
             invalidatePendingRetryKey()
         }
@@ -923,22 +971,6 @@ struct AIImageToolView: View {
                     }
                 }
 
-                if let timing = session.stageTiming {
-                    HStack(spacing: 8) {
-                        Image(systemName: "timer")
-                            .font(.caption2)
-                            .foregroundStyle(.teal)
-                        Text(formatFourStageTiming(timing, usedRef: session.usedReferenceImage))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityIdentifier("ai.image.timingBreakdown")
-                }
-
                 if let errorMessage = session.errorMessage, !session.completedSlots.isEmpty {
                     Text("部分图片生成失败：\(errorMessage)")
                         .font(.caption2)
@@ -947,26 +979,6 @@ struct AIImageToolView: View {
                 }
             }
         }
-    }
-
-    private func formatFourStageTiming(_ t: WuMindCloudWorkTiming, usedRef: Bool) -> String {
-        var parts: [String] = []
-        if let u = t.uploadPrepareMs, (usedRef || u > 0) {
-            parts.append(String(format: "上传准备 %.2fs", Double(u) / 1000))
-        }
-        if let g = t.gatewaySubmitMs, g > 0 {
-            parts.append(String(format: "网关提交 %.2fs", Double(g) / 1000))
-        }
-        if let s = t.upstreamGenerateMs, s > 0 {
-            parts.append(String(format: "上游出图 %.2fs", Double(s) / 1000))
-        }
-        if let d = t.displayRenderMs {
-            parts.append(String(format: "手机显示 %.2fs", Double(d) / 1000))
-        }
-        if let total = t.totalMs {
-            parts.append(String(format: "首图总耗时 %.2fs", Double(total) / 1000))
-        }
-        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -1005,20 +1017,14 @@ struct AIImageToolView: View {
     private func galleryCard(slot: StudioSlot, session: StudioSession, isHeroSingle: Bool) -> some View {
         let ratio = CGFloat(session.aspectRatio.widthToHeight)
         let cornerRadius: CGFloat = isHeroSingle ? 20 : 14
+        let isWide = session.aspectRatio.widthToHeight > 1.1
 
         return ZStack {
             if let uiImage = slot.image {
                 Button {
                     dismissKeyboard()
                     Haptics.tap()
-                    lightboxItem = LightboxItem(
-                        image: uiImage,
-                        pixelSize: slot.pixelSize,
-                        prompt: session.rawPrompt,
-                        modelName: session.model.displayName,
-                        quality: session.quality,
-                        elapsedSeconds: slot.elapsedSeconds
-                    )
+                    lightboxItem = LightboxItem(session: session, initialIndex: slot.index)
                 } label: {
                     ZStack(alignment: .bottomTrailing) {
                         Color.clear
@@ -1030,7 +1036,6 @@ struct AIImageToolView: View {
                             )
                             .clipped()
 
-                        // Subtle bottom-right badge matching Grok Imagine's floating card corner badge
                         HStack(spacing: 4) {
                             if session.quality == .hd {
                                 Text("HD")
@@ -1053,26 +1058,30 @@ struct AIImageToolView: View {
                 .accessibilityLabel("生成的图片")
                 .contextMenu {
                     Button {
-                        lightboxItem = LightboxItem(
-                            image: uiImage,
-                            pixelSize: slot.pixelSize,
-                            prompt: session.rawPrompt,
-                            modelName: session.model.displayName,
-                            quality: session.quality,
-                            elapsedSeconds: slot.elapsedSeconds
-                        )
+                        lightboxItem = LightboxItem(session: session, initialIndex: slot.index)
                     } label: {
                         Label("全屏查看", systemImage: "viewfinder")
+                    }
+                    Button {
+                        loadImageAsReference(uiImage)
+                        promptFocused = true
+                    } label: {
+                        Label("以图改图", systemImage: "photo.badge.plus")
+                    }
+                    Button {
+                        triggerImageToImageAction(image: uiImage, prompt: session.rawPrompt, mode: .variation)
+                    } label: {
+                        Label("生成变体", systemImage: "square.on.square")
+                    }
+                    Button {
+                        triggerImageToImageAction(image: uiImage, prompt: session.rawPrompt, mode: .upscale)
+                    } label: {
+                        Label("超清放大", systemImage: "sparkles")
                     }
                     Button {
                         saveImageToAlbum(uiImage)
                     } label: {
                         Label("保存到相册", systemImage: "square.and.arrow.down")
-                    }
-                    Button {
-                        triggerHDUpgrade(prompt: session.rawPrompt)
-                    } label: {
-                        Label("提高质量重绘 (超清)", systemImage: "sparkles")
                     }
                     Button {
                         UIPasteboard.general.string = session.rawPrompt
@@ -1112,7 +1121,7 @@ struct AIImageToolView: View {
                 .strokeBorder(Color.white.opacity(isDark ? 0.12 : 0.45), lineWidth: 0.8)
         )
         .shadow(color: .black.opacity(isDark ? 0.35 : 0.08), radius: 10, y: 4)
-        .frame(maxWidth: isHeroSingle ? (session.aspectRatio == .landscape ? 560 : 420) : .infinity)
+        .frame(maxWidth: isHeroSingle ? (isWide ? 560 : 420) : .infinity)
     }
 
     private func errorBanner(message: String, retryPrompt: String?) -> some View {
@@ -1175,140 +1184,401 @@ struct AIImageToolView: View {
         }
     }
 
-    private var imageMaterials: some View {
-        AppSectionCard(title: "画面描述") {
-            TextField(referenceImage == nil ? "描述主体、构图和光线" : "描述如何修改参考图",
-                      text: $sessionStore.prompt, axis: .vertical)
-                .font(DS.Font.body)
-                .lineLimit(3...7)
-                .focused($promptFocused)
-                .disabled(isGenerating)
-                .submitLabel(.send)
-                .onSubmit { handleGenerateTap() }
-                .accessibilityLabel("画面描述")
-                .accessibilityIdentifier("ai.image.prompt")
-            Divider()
+    // MARK: - Compact Bottom Composer Dock
+
+    private var generateBar: some View {
+        VStack(spacing: 8) {
+            // Optional slim reference image preview strip
             if let referenceThumbnail {
-                HStack(spacing: DS.Space.s) {
+                HStack(spacing: 10) {
                     Image(uiImage: referenceThumbnail)
-                        .resizable().scaledToFill()
-                        .frame(width: 72, height: 72)
-                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.s))
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         .accessibilityLabel("参考图预览")
-                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                        Text("参考图").font(.subheadline.weight(.semibold))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("图生图参考已就绪")
+                            .font(.caption.weight(.semibold))
                         if let referencePrepNote {
-                            Text(referencePrepNote).font(.footnote).foregroundStyle(.secondary)
+                            Text(referencePrepNote)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     Button {
                         referenceImage = nil
                         self.referenceThumbnail = nil
                         referencePrepNote = nil
                         referencePrepMs = 0
                     } label: {
-                        Image(systemName: "xmark.circle").frame(width: 44, height: 44)
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, height: 36)
                     }
                     .accessibilityLabel("移除参考图")
                     .disabled(isGenerating)
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            Menu {
-                Button {
-                    dismissKeyboard()
-                    showingRefPhotoPicker = true
-                } label: { Label("从相册选择参考图", systemImage: "photo.on.rectangle") }
-                Button {
-                    dismissKeyboard()
-                    showingRefFileImporter = true
-                } label: { Label("从文件导入参考图", systemImage: "folder") }
-            } label: {
-                Label(referenceImage == nil ? "添加参考图" : "更换参考图", systemImage: "photo.badge.plus")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
+
+            // Single horizontal chip bar: Model / Aspect / Count / Style / Ref / Advanced
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    compactModelChip
+                    compactAspectChip
+                    compactCountChip
+                    compactStyleChip
+
+                    Menu {
+                        Button {
+                            dismissKeyboard()
+                            showingRefPhotoPicker = true
+                        } label: { Label("从相册选择参考图", systemImage: "photo.on.rectangle") }
+                        Button {
+                            dismissKeyboard()
+                            showingRefFileImporter = true
+                        } label: { Label("从文件导入参考图", systemImage: "folder") }
+                    } label: {
+                        composerPill(
+                            icon: referenceImage == nil ? "photo.badge.plus" : "photo.fill",
+                            text: referenceImage == nil ? "参考图" : "换参考图",
+                            highlighted: referenceImage != nil
+                        )
+                    }
+                    .disabled(isGenerating)
+                    .accessibilityIdentifier("ai.image.addReference")
+
+                    Button {
+                        dismissKeyboard()
+                        Haptics.tap()
+                        showingAdvancedSheet = true
+                    } label: {
+                        composerPill(
+                            icon: "slider.horizontal.3",
+                            text: "高级",
+                            highlighted: !negativePrompt.isEmpty || seedLockEnabled
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isGenerating)
+                    .accessibilityLabel("高级出图参数")
+                    .accessibilityIdentifier("ai.image.settings")
+                }
             }
-            .disabled(isGenerating)
-            .accessibilityIdentifier("ai.image.addReference")
+
+            // Prompt input row with inline AI prompt enhancer
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(
+                    referenceImage == nil ? "描述主体、构图、光线与氛围…" : "描述如何修改参考图…",
+                    text: $sessionStore.prompt,
+                    axis: .vertical
+                )
+                .font(DS.Font.body)
+                .lineLimit(1...4)
+                .focused($promptFocused)
+                .disabled(isGenerating)
+                .submitLabel(.send)
+                .onSubmit { handleGenerateTap() }
+                .accessibilityLabel("画面描述")
+                .accessibilityIdentifier("ai.image.prompt")
+
+                Button {
+                    enhancePromptWithAI()
+                } label: {
+                    Group {
+                        if isEnhancingPrompt {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "wand.and.stars")
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                    }
+                    .frame(width: 34, height: 34)
+                    .background(DS.Palette.accent.opacity(0.14), in: Circle())
+                    .foregroundStyle(DS.Palette.accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(isGenerating || isEnhancingPrompt || cleanedPrompt.isEmpty)
+                .accessibilityLabel("AI 润色提示词")
+
+                if promptFocused {
+                    Button { dismissKeyboard() } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .frame(width: 34, height: 34)
+                    }
+                    .accessibilityLabel("收起键盘")
+                    .accessibilityIdentifier("ai.image.dismissKeyboard")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            // Single cost estimate + balance row (zero duplication)
+            if useManagedGateway, let m = activeManagedImageModel, m.unitPriceYuan > 0 {
+                let count = referenceImage != nil ? 1 : batchCount
+                let est = m.unitPriceYuan * Double(count)
+                HStack(spacing: 6) {
+                    Text(String(format: "预估 ¥%.2f（%d 张 · %@）", est, count, quality.shortLabel))
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(DS.Palette.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if wmStore.isBillingExempt {
+                        Text("免扣费")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    } else if let bal = wmStore.managedBalanceYuan {
+                        Text(String(format: "余额 ¥%.2f", bal))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(bal < est ? DS.Palette.danger : .secondary)
+                    }
+                }
+            }
+
+            AppPrimaryCTA(
+                title: isGenerating ? "停止生成" : (referenceImage == nil ? "生成图片" : "生成编辑图"),
+                icon: isGenerating ? "stop.fill" : "sparkles",
+                tint: isGenerating ? DS.Palette.danger : DS.Palette.accent,
+                isDisabled: !isGenerating && !isPromptValid
+            ) {
+                if isGenerating { stopGeneration() } else { handleGenerateTap() }
+            }
+            .accessibilityIdentifier("ai.image.generate")
         }
+        .padding(.horizontal, DS.Space.m)
+        .padding(.top, 8)
+        .padding(.bottom, DS.Space.xs)
+        .frame(maxWidth: DS.readableWidth)
+        .frame(maxWidth: .infinity)
+        .background(DS.Palette.elevatedSurface)
+        .overlay(alignment: .top) { Divider() }
     }
 
-    private var imageParameters: some View {
-        AppSectionCard(title: "生成参数") {
-            VStack(alignment: .leading, spacing: 0) {
-                routeStatusBar
-                modelPicker
-                qualityPicker
-                Menu {
-                    ForEach(AIImageTool.AspectRatio.allCases) { ratio in
-                        Button {
-                            Haptics.select()
-                            aspectRatio = ratio
-                        } label: {
-                            Label(aspectMenuLabel(ratio), systemImage: aspectRatio == ratio ? "checkmark" : aspectIcon(ratio))
-                        }
-                    }
-                } label: { parameterRow("画幅", value: aspectRatio.displayLabel) }
-                .accessibilityIdentifier("ai.image.aspect")
-                Menu {
-                    ForEach([1, 2, 4], id: \.self) { count in
-                        Button("\(count) 张") {
-                            Haptics.select()
-                            batchCount = count
-                        }
-                    }
-                } label: { parameterRow("张数", value: "\(batchCount) 张") }
-                .accessibilityIdentifier("ai.image.count")
-                Menu {
-                    ForEach(StudioStylePreset.allCases) { preset in
-                        Button {
-                            Haptics.select()
-                            selectedStyle = preset
-                        } label: {
-                            Label(preset.title, systemImage: selectedStyle == preset ? "checkmark" : preset.icon)
-                        }
-                    }
-                } label: { parameterRow("画风", value: selectedStyle.title) }
-                .accessibilityIdentifier("ai.image.styleMenu")
-                Menu {
-                    Section("画质与速度档位") {
-                        ForEach(AIImageTool.Quality.allCases) { q in
+    private func composerPill(icon: String, text: String, highlighted: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.caption2.weight(.semibold))
+            Text(text)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(highlighted ? DS.Palette.accent : DS.Palette.textPrimary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(minHeight: 34)
+        .background(
+            highlighted ? DS.Palette.accent.opacity(0.14) : DS.Palette.surfaceSunken,
+            in: Capsule()
+        )
+        .overlay(
+            Capsule().strokeBorder(highlighted ? DS.Palette.accent.opacity(0.45) : DS.Palette.hairline, lineWidth: 0.7)
+        )
+    }
+
+    private var compactModelChip: some View {
+        Menu {
+            if useManagedGateway {
+                Section("WuMind 内置已开通生图") {
+                    if wmStore.enabledManagedImageModels.isEmpty {
+                        Text("当前网关尚未启用内置生图模型")
+                    } else {
+                        ForEach(wmStore.enabledManagedImageModels) { m in
                             Button {
                                 Haptics.select()
-                                quality = q
+                                managedSelectedImageID = m.id
+                                if let matched = AIImageTool.models.first(where: { $0.id.lowercased() == m.id.lowercased() }) {
+                                    model = matched
+                                }
                             } label: {
-                                Label(q.detailLabel, systemImage: quality == q ? "checkmark" : "photo")
+                                let tag = m.supportsImageEdit ? "图生图" : "文生图"
+                                Label(
+                                    "\(m.displayName) · \(tag) · \(m.pricingSummary)",
+                                    systemImage: m.id.lowercased() == activeEvaluationModel.id.lowercased() ? "checkmark" : "photo"
+                                )
                             }
                         }
                     }
-                    Section("画风预设") {
-                        ForEach(StudioStylePreset.allCases) { preset in
-                            Button(preset.title) {
-                                Haptics.select()
-                                selectedStyle = preset
-                            }
-                        }
-                    }
-                } label: {
-                    Label("高级参数", systemImage: "slider.horizontal.3")
-                        .font(.subheadline)
-                        .frame(minHeight: 44)
                 }
-                .accessibilityLabel("高级出图参数")
-                .accessibilityIdentifier("ai.image.settings")
+            } else {
+                let snap = credentialSnapshot
+                Section("选择出图模型（\(availabilityState.routeBadge)）") {
+                    ForEach(AIImageTool.models) { item in
+                        let eval = AIImageStudioAvailability.evaluate(model: item, hasReferenceImage: false, snapshot: snap)
+                        Button {
+                            Haptics.select()
+                            model = item
+                        } label: {
+                            HStack {
+                                Text("\(item.displayName) · \(item.supportsReferenceImage ? "支持参考图" : "仅文生图")")
+                                if item == model {
+                                    Image(systemName: "checkmark")
+                                } else if eval.isReady {
+                                    Image(systemName: "checkmark.circle.fill")
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(isGenerating)
-            if useManagedGateway {
-                Text(wmStore.isBillingExempt ? "内置通道 · 免扣费" : wmStore.managedBalanceYuan.map { String(format: "内置余额 ¥%.2f", $0) } ?? "内置余额尚未同步")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+        } label: {
+            composerPill(icon: "cube", text: activeModelDisplayName)
+        }
+        .disabled(isGenerating)
+        .accessibilityIdentifier("ai.image.model")
+    }
+
+    private var compactAspectChip: some View {
+        Menu {
+            ForEach(AIImageTool.AspectRatio.allCases) { ratio in
+                Button {
+                    Haptics.select()
+                    aspectRatio = ratio
+                } label: {
+                    Label(aspectMenuLabel(ratio), systemImage: aspectRatio == ratio ? "checkmark" : aspectIcon(ratio))
+                }
             }
-            if !isReadyToGenerate {
-                Divider()
-                availabilityBanner
-            } else if case .ready(_, _, let detail, _, _) = availabilityState {
-                Text(detail).font(.footnote).foregroundStyle(.secondary)
+        } label: {
+            HStack(spacing: 5) {
+                aspectFrameShape(aspectRatio)
+                Text(aspectRatio.displayLabel)
+                    .font(.caption.weight(.medium).monospacedDigit())
+            }
+            .foregroundStyle(DS.Palette.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(minHeight: 34)
+            .background(DS.Palette.surfaceSunken, in: Capsule())
+            .overlay(Capsule().strokeBorder(DS.Palette.hairline, lineWidth: 0.7))
+        }
+        .disabled(isGenerating)
+        .accessibilityIdentifier("ai.image.aspect")
+    }
+
+    private func aspectFrameShape(_ ratio: AIImageTool.AspectRatio) -> some View {
+        let r = ratio.widthToHeight
+        let maxDim: CGFloat = 13
+        let w: CGFloat = r >= 1 ? maxDim : max(5, maxDim * r)
+        let h: CGFloat = r >= 1 ? max(5, maxDim / r) : maxDim
+        return RoundedRectangle(cornerRadius: 2, style: .continuous)
+            .stroke(DS.Palette.accent, lineWidth: 1.3)
+            .frame(width: w, height: h)
+    }
+
+    private var compactCountChip: some View {
+        Menu {
+            ForEach([1, 2, 4], id: \.self) { count in
+                Button {
+                    Haptics.select()
+                    batchCount = count
+                } label: {
+                    Label("\(count) 张", systemImage: batchCount == count ? "checkmark" : "square.grid.2x2")
+                }
+            }
+        } label: {
+            composerPill(icon: "square.grid.2x2", text: "\(referenceImage != nil ? 1 : batchCount)张")
+        }
+        .disabled(isGenerating || referenceImage != nil)
+        .accessibilityIdentifier("ai.image.count")
+    }
+
+    private var compactStyleChip: some View {
+        Menu {
+            ForEach(StudioStylePreset.allCases) { preset in
+                Button {
+                    Haptics.select()
+                    selectedStyle = preset
+                } label: {
+                    Label(preset.title, systemImage: selectedStyle == preset ? "checkmark" : preset.icon)
+                }
+            }
+        } label: {
+            composerPill(
+                icon: selectedStyle.icon,
+                text: selectedStyle == .none ? "风格" : selectedStyle.title,
+                highlighted: selectedStyle != .none
+            )
+        }
+        .disabled(isGenerating)
+        .accessibilityIdentifier("ai.image.styleMenu")
+    }
+
+    // MARK: - Advanced Settings Sheet (Channel, Quality, 10 Visual Ratios, Negative Prompt, Seed, Diagnostics)
+
+    private var advancedSettingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section("出图通道与画质") {
+                    routeStatusBar
+                    qualityPicker
+                }
+
+                Section("全部 10 种画幅比例") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 8)], spacing: 8) {
+                        ForEach(AIImageTool.AspectRatio.allCases) { ratio in
+                            let selected = aspectRatio == ratio
+                            Button {
+                                Haptics.select()
+                                aspectRatio = ratio
+                            } label: {
+                                VStack(spacing: 5) {
+                                    aspectFrameShape(ratio)
+                                    Text(ratio.displayLabel)
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(
+                                    selected ? DS.Palette.accent.opacity(0.16) : DS.Palette.surfaceSunken,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(selected ? DS.Palette.accent : Color.clear, lineWidth: 1.4)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("反向提示词（避免元素）") {
+                    TextField("例如：模糊、畸形手指、水印、文字乱码", text: $negativePrompt, axis: .vertical)
+                        .lineLimit(2...4)
+                }
+
+                Section("随机种子（实验性锁定）") {
+                    Toggle("锁定 Seed", isOn: $seedLockEnabled)
+                    if seedLockEnabled {
+                        TextField("输入数字 Seed（如 42）", text: $seedValueText)
+                            .keyboardType(.numberPad)
+                    }
+                }
+
+                Section("诊断与日志") {
+                    Button {
+                        showingAdvancedSheet = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            showingDiagnostics = true
+                        }
+                    } label: {
+                        LabeledContent("脱敏诊断日志", value: "\(diagnostics.count) 条")
+                    }
+                    .accessibilityIdentifier("ai.image.diagnostics")
+                }
+            }
+            .navigationTitle("高级出图设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showingAdvancedSheet = false }
+                }
             }
         }
     }
@@ -1338,50 +1608,9 @@ struct AIImageToolView: View {
                 }
             }
         } label: {
-            parameterRow("画质", value: quality == .fast ? "快速草稿" : quality == .hd ? "高清成品" : "均衡")
+            parameterRow("画质档位", value: quality.detailLabel)
         }
         .accessibilityIdentifier("ai.image.speed")
-    }
-
-    private var generateBar: some View {
-        VStack(spacing: 6) {
-            if useManagedGateway, let m = activeManagedImageModel, m.unitPriceYuan > 0 {
-                let count = referenceImage != nil ? 1 : batchCount
-                let est = m.unitPriceYuan * Double(count)
-                HStack(spacing: 6) {
-                    Text(String(format: "预估 ¥%.2f（%d 张 · %@）", est, count, m.displayName))
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(DS.Palette.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let bal = wmStore.managedBalanceYuan {
-                        Text(String(format: "余额 ¥%.2f", bal))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(bal < est && !wmStore.isBillingExempt ? DS.Palette.danger : .secondary)
-                    }
-                }
-            }
-            HStack(spacing: DS.Space.s) {
-                if promptFocused {
-                    Button { dismissKeyboard() } label: {
-                        Image(systemName: "keyboard.chevron.compact.down").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("收起键盘")
-                    .accessibilityIdentifier("ai.image.dismissKeyboard")
-                }
-                AppPrimaryCTA(title: isGenerating ? "停止生成" : "生成图片",
-                              icon: isGenerating ? "stop.fill" : "photo", tint: isGenerating ? DS.Palette.danger : DS.Palette.accent,
-                              isDisabled: !isGenerating && !isPromptValid) {
-                    if isGenerating { stopGeneration() } else { handleGenerateTap() }
-                }
-                .accessibilityIdentifier("ai.image.generate")
-            }
-        }
-        .padding(.horizontal, DS.Space.m)
-        .padding(.vertical, DS.Space.xs)
-        .frame(maxWidth: DS.readableWidth)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
     }
 
     // MARK: - Reference Image Preparation (Smart Downscale <= 1536px before upload!)
@@ -1394,50 +1623,153 @@ struct AIImageToolView: View {
                 showToast("未能读取所选参考图，请重试")
                 return
             }
-            applyPreparedReferenceImage(rawData: raw, filename: "reference.jpg", startedAt: prepStart)
+            await applyPreparedReferenceImage(rawData: raw, filename: "reference.jpg", startedAt: prepStart)
         }
     }
 
     private func handleImportedReferenceFile(_ result: Result<[URL], Error>) {
         let prepStart = Date()
         guard case .success(let urls) = result, let url = urls.first else { return }
-        let granted = url.startAccessingSecurityScopedResource()
-        defer { if granted { url.stopAccessingSecurityScopedResource() } }
-        guard let raw = try? Data(contentsOf: url), !raw.isEmpty else {
-            showToast("未能读取导入的图片文件")
-            return
+        Task { @MainActor in
+            let granted = url.startAccessingSecurityScopedResource()
+            defer { if granted { url.stopAccessingSecurityScopedResource() } }
+            guard let raw = try? Data(contentsOf: url), !raw.isEmpty else {
+                showToast("未能读取导入的图片文件")
+                return
+            }
+            await applyPreparedReferenceImage(rawData: raw, filename: url.lastPathComponent, startedAt: prepStart)
         }
-        applyPreparedReferenceImage(rawData: raw, filename: url.lastPathComponent, startedAt: prepStart)
     }
 
-    private func applyPreparedReferenceImage(rawData: Data, filename: String, startedAt: Date) {
-        guard let original = UIImage(data: rawData) else {
-            showToast("图片格式不支持，请选择 JPG / PNG 图片")
-            return
-        }
-        let maxSide: CGFloat = 1536
-        let origW = original.size.width * original.scale
-        let origH = original.size.height * original.scale
-        let scale = min(1.0, maxSide / max(1, max(origW, origH)))
-        let targetSize = CGSize(width: max(1, (origW * scale).rounded()), height: max(1, (origH * scale).rounded()))
+    private func applyPreparedReferenceImage(rawData: Data, filename: String, startedAt: Date) async {
+        let prepared = await Task.detached(priority: .userInitiated) { () -> (Data, UIImage, CGSize, Int, Int)? in
+            guard let original = UIImage(data: rawData) else { return nil }
+            let maxSide: CGFloat = 1536
+            let origW = original.size.width * original.scale
+            let origH = original.size.height * original.scale
+            let scale = min(1.0, maxSide / max(1, max(origW, origH)))
+            let targetSize = CGSize(width: max(1, (origW * scale).rounded()), height: max(1, (origH * scale).rounded()))
 
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        let resized = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
-            original.draw(in: CGRect(origin: .zero, size: targetSize))
-        }
-        guard let jpegData = resized.jpegData(compressionQuality: 0.85) else {
-            showToast("参考图压缩失败，请重试")
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1.0
+            let resized = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+                original.draw(in: CGRect(origin: .zero, size: targetSize))
+            }
+            guard let jpegData = resized.jpegData(compressionQuality: 0.85) else { return nil }
+            return (jpegData, resized, targetSize, max(1, rawData.count / 1024), max(1, jpegData.count / 1024))
+        }.value
+
+        guard let (jpegData, resized, targetSize, origKB, scaledKB) = prepared else {
+            showToast("图片格式不支持或压缩失败，请选择 JPG / PNG 图片")
             return
         }
         let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
         referenceImage = AIImageTool.ReferenceImage(data: jpegData, mimeType: "image/jpeg", filename: "reference.jpg")
         referenceThumbnail = resized
         referencePrepMs = elapsedMs
-        let origKB = max(1, rawData.count / 1024)
-        let scaledKB = max(1, jpegData.count / 1024)
         referencePrepNote = "\(Int(targetSize.width))×\(Int(targetSize.height)) · \(origKB)KB→\(scaledKB)KB · 预处理 \(elapsedMs)ms"
         showToast("参考图已优化缩放（\(scaledKB)KB）")
+    }
+
+    private func loadImageAsReference(_ image: UIImage) {
+        let prepStart = Date()
+        Task { @MainActor in
+            let prepared = await Self.encodeUIImageAsReferenceOffMain(image)
+            guard let (jpegData, resized, targetSize) = prepared else {
+                showToast("载入参考图失败")
+                return
+            }
+            let elapsedMs = max(1, Int(Date().timeIntervalSince(prepStart) * 1000))
+            referenceImage = AIImageTool.ReferenceImage(data: jpegData, mimeType: "image/jpeg", filename: "reference.jpg")
+            referenceThumbnail = resized
+            referencePrepMs = elapsedMs
+            let kb = max(1, jpegData.count / 1024)
+            referencePrepNote = "\(Int(targetSize.width))×\(Int(targetSize.height)) · \(kb)KB"
+            showToast("已载入为参考图，输入修改指令即可生图")
+        }
+    }
+
+    nonisolated private static func encodeUIImageAsReferenceOffMain(_ image: UIImage) async -> (Data, UIImage, CGSize)? {
+        await Task.detached(priority: .userInitiated) {
+            let maxSide: CGFloat = 1536
+            let origW = image.size.width * image.scale
+            let origH = image.size.height * image.scale
+            let scale = min(1.0, maxSide / max(1, max(origW, origH)))
+            let targetSize = CGSize(width: max(1, (origW * scale).rounded()), height: max(1, (origH * scale).rounded()))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1.0
+            let resized = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: targetSize))
+            }
+            guard let jpegData = resized.jpegData(compressionQuality: 0.85) else { return nil }
+            return (jpegData, resized, targetSize)
+        }.value
+    }
+
+    private enum ImageEditAction {
+        case variation
+        case upscale
+    }
+
+    private func triggerImageToImageAction(image: UIImage, prompt rawPrompt: String, mode: ImageEditAction) {
+        guard !isGenerating else { return }
+        dismissKeyboard()
+        if !activeSupportsReferenceImage {
+            if useManagedGateway, let editModel = wmStore.enabledManagedImageEditModels.first {
+                managedSelectedImageID = editModel.id
+            } else if !useManagedGateway, let refModel = AIImageTool.models.first(where: \.supportsReferenceImage) {
+                model = refModel
+            }
+        }
+        Task { @MainActor in
+            let prepared = await Self.encodeUIImageAsReferenceOffMain(image)
+            guard let (jpegData, resized, targetSize) = prepared else {
+                showToast("处理参考图失败")
+                return
+            }
+            let refObj = AIImageTool.ReferenceImage(data: jpegData, mimeType: "image/jpeg", filename: "reference.jpg")
+            referenceImage = refObj
+            referenceThumbnail = resized
+            referencePrepNote = "\(Int(targetSize.width))×\(Int(targetSize.height)) · \(max(1, jpegData.count / 1024))KB"
+            referencePrepMs = 20
+
+            let finalPrompt: String
+            let overrideQuality: AIImageTool.Quality?
+            switch mode {
+            case .variation:
+                finalPrompt = "\(rawPrompt)，保持构图与主体风格，生成更具创意的新变体"
+                overrideQuality = nil
+            case .upscale:
+                finalPrompt = "\(rawPrompt)，保持原图构图与主体完全一致，提升至超清 2K 细节、锐度与纹理质感"
+                overrideQuality = .hd
+            }
+            startGeneration(rawPrompt: finalPrompt, overrideQuality: overrideQuality, overrideCount: 1, overrideReference: refObj)
+        }
+    }
+
+    private func enhancePromptWithAI() {
+        let base = cleanedPrompt
+        guard !base.isEmpty, !isEnhancingPrompt else { return }
+        isEnhancingPrompt = true
+        Task { @MainActor in
+            defer { isEnhancingPrompt = false }
+            do {
+                let res = try await wmStore.runStatelessChat(
+                    messages: [AIProviderMessage(role: .user, text: base)],
+                    systemPrompt: "你是顶级 AI 绘画提示词艺术总监。请把用户的简短画面描述润色为细节丰富、画面感强、可直接用于生图的单一中文提示词（包含主体、光影、镜头、材质与氛围）。只输出润色后的提示词本身，不要解释或加引号。",
+                    deepThinking: false
+                )
+                let improved = res.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !improved.isEmpty {
+                    prompt = improved
+                    showToast("提示词已润色")
+                    Haptics.success()
+                }
+            } catch {
+                showToast("润色未完成，请稍后重试")
+                Haptics.warning()
+            }
+        }
     }
 
     private func switchToReferenceCapableModel() {
@@ -1482,6 +1814,12 @@ struct AIImageToolView: View {
             }
         }
 
+        if useManagedGateway,
+           let first = wmStore.enabledManagedImageModels.first,
+           !wmStore.enabledManagedImageModels.contains(where: { $0.id.lowercased() == managedSelectedImageID.lowercased() }) {
+            managedSelectedImageID = first.id
+        }
+
         if let rawQ = UserDefaults.standard.string(forKey: PrefKey.quality),
            let savedQ = AIImageTool.Quality(rawValue: rawQ) {
             quality = savedQ
@@ -1490,11 +1828,16 @@ struct AIImageToolView: View {
            let savedA = AIImageTool.AspectRatio(rawValue: rawA) {
             aspectRatio = savedA
         }
+        if let rawS = UserDefaults.standard.string(forKey: PrefKey.style),
+           let savedS = StudioStylePreset(rawValue: rawS) {
+            selectedStyle = savedS
+        }
         let savedCount = UserDefaults.standard.integer(forKey: PrefKey.batchCount)
         if [1, 2, 4].contains(savedCount) {
             batchCount = savedCount
         }
         syncProviderState()
+        refreshCredentialSnapshot()
         credentialRevision += 1
         if useManagedGateway {
             refreshManagedCatalogIfNeeded(force: wmStore.enabledManagedImageModels.isEmpty)
@@ -1508,10 +1851,12 @@ struct AIImageToolView: View {
         Task { @MainActor in
             defer {
                 isSyncingManagedCatalog = false
+                refreshCredentialSnapshot()
                 credentialRevision += 1
             }
             try? await wmStore.syncManagedGatewayConfig()
-            if managedSelectedImageID.isEmpty, let first = wmStore.enabledManagedImageModels.first {
+            if let first = wmStore.enabledManagedImageModels.first,
+               managedSelectedImageID.isEmpty || !wmStore.enabledManagedImageModels.contains(where: { $0.id.lowercased() == managedSelectedImageID.lowercased() }) {
                 managedSelectedImageID = first.id
             }
         }
@@ -1534,6 +1879,7 @@ struct AIImageToolView: View {
         UserDefaults.standard.set(quality.rawValue, forKey: PrefKey.quality)
         UserDefaults.standard.set(aspectRatio.rawValue, forKey: PrefKey.aspect)
         UserDefaults.standard.set(batchCount, forKey: PrefKey.batchCount)
+        UserDefaults.standard.set(selectedStyle.rawValue, forKey: PrefKey.style)
     }
 
     private func syncProviderState() {
@@ -1591,34 +1937,19 @@ struct AIImageToolView: View {
 
         Haptics.tap()
         let text = cleanedPrompt
-        prompt = ""
         startGeneration(rawPrompt: text, overrideQuality: nil)
     }
 
-    private func triggerHDUpgrade(prompt rawPrompt: String) {
-        guard !isGenerating else { return }
-        dismissKeyboard()
-        if !availabilityState.isReady {
-            switch availabilityState {
-            case .missingConnection(_, _, _, let action):
-                if case .configureAIHubMix = action {
-                    settingAIHubMix = true
-                } else if case .configureDirectVendor = action {
-                    settingKey = true
-                }
-            default:
-                failureMessage = availabilityState.bannerDetail ?? "当前不可升级超清"
-            }
-            return
-        }
-        startGeneration(rawPrompt: rawPrompt, overrideQuality: .hd, overrideCount: 1)
-    }
-
-    private func startGeneration(rawPrompt: String, overrideQuality: AIImageTool.Quality?, overrideCount: Int? = nil) {
+    private func startGeneration(
+        rawPrompt: String,
+        overrideQuality: AIImageTool.Quality?,
+        overrideCount: Int? = nil,
+        overrideReference: AIImageTool.ReferenceImage? = nil
+    ) {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        let targetRef = referenceImage
+        let targetRef = overrideReference ?? referenceImage
         let prepMs = targetRef != nil ? referencePrepMs : 0
         if targetRef != nil && !activeSupportsReferenceImage {
             failureMessage = "当前模型不支持参考图编辑，请切换到支持参考图的模型（绝不悄悄降级）。"
@@ -1631,8 +1962,15 @@ struct AIImageToolView: View {
         let targetQuality = overrideQuality ?? quality
         let targetAspect = aspectRatio
         let targetCount = targetRef != nil ? 1 : (overrideCount ?? batchCount)
-        let styleSuffix = selectedStyle.promptSuffix
-        let effectivePrompt = styleSuffix.map { trimmed + $0 } ?? trimmed
+        var effectivePrompt = selectedStyle.promptSuffix.map { trimmed + $0 } ?? trimmed
+        let cleanNeg = negativePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanNeg.isEmpty {
+            effectivePrompt += "，避免元素：\(cleanNeg)"
+        }
+        let cleanSeed = seedValueText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if seedLockEnabled && !cleanSeed.isEmpty {
+            effectivePrompt += " [seed:\(cleanSeed)]"
+        }
         let workModelID = useManagedGateway ? (activeManagedImageModel?.id ?? targetModel.id) : targetModel.id
 
         // Deterministic idempotency key: retry after timeout/network interruption reuses the EXACT same key!
@@ -1669,6 +2007,9 @@ struct AIImageToolView: View {
 
         withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
             sessions.insert(newSession, at: 0)
+            if sessions.count > 12 {
+                sessions.removeLast(sessions.count - 12)
+            }
         }
         failureMessage = nil
         lastClassifiedError = nil
@@ -1681,8 +2022,8 @@ struct AIImageToolView: View {
             prompt: trimmed,
             modelID: workModelID,
             params: [
-                "tier": targetQuality == .fast ? "快速草稿" : "高清成品",
-                "aspect": targetAspect.rawValue,
+                "tier": targetQuality.shortLabel,
+                "aspect": targetAspect.apiRatio,
                 "mode": modeString,
                 "route": currentRoute.rawValue,
             ],
@@ -1717,14 +2058,14 @@ struct AIImageToolView: View {
                 return
             }
 
-            let sizeStr: String = {
-                switch targetAspect {
-                case .square: return "1024x1024"
-                case .landscape: return "1536x1024"
-                case .portrait, .tall: return "1024x1536"
+            let sizeStr = targetAspect.openAISize
+            let qStr: String = {
+                switch targetQuality {
+                case .fast: return "low"
+                case .balanced: return "medium"
+                case .hd: return "high"
                 }
             }()
-            let qStr = targetQuality == .fast ? "low" : "high"
 
             activeTask = Task { @MainActor in
                 defer {
@@ -1735,10 +2076,10 @@ struct AIImageToolView: View {
                     }
                 }
                 do {
-                    liveStageLabel = targetRef != nil ? "1/4 上传缩放参考图 → 2/4 网关提交中…" : "2/4 WuMind 内置网关提交中…"
+                    liveStageLabel = targetRef != nil ? "正在上传参考图并提交…" : "正在提交生图任务…"
                     let token = try await wmStore.ensureManagedAccount()
                     let reqStart = Date()
-                    liveStageLabel = "3/4 WuMind 内置（\(managedModel.displayName)）出图中…"
+                    liveStageLabel = "正在用「\(managedModel.displayName)」绘制…"
                     WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: 55)
                     let res = try await WuMindGatewayClient().generateManagedImages(
                         gatewayURL: wmStore.gatewayBaseURL,
@@ -1761,14 +2102,15 @@ struct AIImageToolView: View {
                     let gwMs = res.timing?.gatewaySubmitMs ?? max(1, netMs / 8)
                     let upMs = res.timing?.upstreamGenerateMs ?? max(1, netMs - gwMs)
 
-                    liveStageLabel = "4/4 解码与显示首图…"
+                    liveStageLabel = "正在解码并显示…"
                     WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: 85)
                     let renderStart = Date()
-                    var firstImageData: Data? = nil
+                    var decodedItems: [(idx: Int, data: Data, mime: String, ext: String)] = []
                     for (idx, item) in res.data.enumerated() {
                         if let raw = Data(base64Encoded: item.b64_json),
                            let decoded = await Self.decodeImageOffMain(raw) {
-                            if firstImageData == nil { firstImageData = raw }
+                            let detected = Self.detectImageMimeAndExt(raw)
+                            decodedItems.append((idx, raw, detected.mime, detected.ext))
                             updateSlot(
                                 sessionID: sessionID,
                                 slotIndex: idx,
@@ -1792,19 +2134,45 @@ struct AIImageToolView: View {
                     if let sIdx = sessions.firstIndex(where: { $0.id == sessionID }) {
                         sessions[sIdx].stageTiming = timing
                     }
-                    let decodedAny = (firstImageData != nil)
+                    let decodedAny = !decodedItems.isEmpty
                     let decodeFailureMsg = res.data.isEmpty
                         ? "网关未返回可用图片。"
                         : "网关返回的图片数据无法解码显示。"
-                    if let firstImageData {
+                    if let first = decodedItems.first {
                         _ = WuMindWorksStore.shared.completeWork(
                             id: work.id,
-                            assetData: firstImageData,
-                            assetMime: "image/jpeg",
-                            assetExtension: "jpg",
+                            assetData: first.data,
+                            assetMime: first.mime,
+                            assetExtension: first.ext,
                             timing: timing,
                             remoteWorkID: res.workID
                         )
+                        // Persist all additional batch slots (idx > 0) so none are lost
+                        for extra in decodedItems.dropFirst() {
+                            let extraWork = WuMindWorksStore.shared.recordSubmittedTask(
+                                workType: .image,
+                                title: "\(String(trimmed.prefix(34))) (#\(extra.idx + 1))",
+                                prompt: trimmed,
+                                modelID: managedModel.id,
+                                params: [
+                                    "tier": targetQuality.shortLabel,
+                                    "aspect": targetAspect.apiRatio,
+                                    "mode": modeString,
+                                    "route": currentRoute.rawValue,
+                                    "batchIndex": "\(extra.idx + 1)",
+                                ],
+                                status: "in_progress",
+                                progress: 95,
+                                idempotencyKey: "\(idemKey)-s\(extra.idx)"
+                            )
+                            _ = WuMindWorksStore.shared.completeWork(
+                                id: extraWork.id,
+                                assetData: extra.data,
+                                assetMime: extra.mime,
+                                assetExtension: extra.ext,
+                                timing: timing
+                            )
+                        }
                     } else {
                         WuMindWorksStore.shared.failWork(id: work.id, errorMessage: decodeFailureMsg)
                     }
@@ -1917,12 +2285,12 @@ struct AIImageToolView: View {
 
             do {
                 liveStageLabel = targetRef != nil
-                    ? "1/4 上传参考图 → 3/4 \(ownTarget.route.badgeText)（\(targetModel.shortStudioName)）出图中…"
-                    : "3/4 \(ownTarget.route.badgeText)（\(targetModel.shortStudioName)）出图中…"
+                    ? "正在用「\(targetModel.shortStudioName)」编辑参考图…"
+                    : "正在用「\(targetModel.shortStudioName)」绘制…"
                 WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: 55)
                 let reqStart = Date()
                 @MainActor final class FirstSlotBox {
-                    var rawData: Data? = nil
+                    var items: [(idx: Int, data: Data, mime: String, ext: String)] = []
                     var displayMs: Int = 0
                     var endpointDisplay: String = ""
                     var httpStatus: Int = 200
@@ -1937,19 +2305,20 @@ struct AIImageToolView: View {
                     referenceImage: targetRef,
                     options: options
                 ) { @MainActor slotResult in
-                    liveStageLabel = "4/4 解码与显示首图…"
+                    liveStageLabel = "正在解码并显示…"
                     WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: 85)
                     let decodeStart = Date()
                     let decoded = await Self.decodeImageOffMain(slotResult.data)
                     let dMs = max(1, Int(Date().timeIntervalSince(decodeStart) * 1000))
                     guard activeRunID == runID else { return }
                     if let decoded {
-                        if firstSlot.rawData == nil {
-                            firstSlot.rawData = slotResult.data
+                        let detected = Self.detectImageMimeAndExt(slotResult.data)
+                        if firstSlot.items.isEmpty {
                             firstSlot.displayMs = dMs
                             firstSlot.endpointDisplay = slotResult.endpointDisplay ?? (ownTarget.baseURL ?? targetModel.provider.defaultBaseURLString)
                             firstSlot.httpStatus = slotResult.httpStatus ?? 200
                         }
+                        firstSlot.items.append((slotResult.index, slotResult.data, detected.mime, detected.ext))
                         updateSlot(
                             sessionID: sessionID,
                             slotIndex: slotResult.index,
@@ -1977,18 +2346,43 @@ struct AIImageToolView: View {
                 if let sIdx = sessions.firstIndex(where: { $0.id == sessionID }) {
                     sessions[sIdx].stageTiming = timing
                 }
-                let decodedAny = (firstSlot.rawData != nil) && !results.isEmpty
+                let decodedAny = !firstSlot.items.isEmpty && !results.isEmpty
                 let decodeFailureMsg = results.isEmpty
                     ? "服务商未返回可用图片。"
                     : "服务商返回的图片数据无法解码显示。"
-                if let firstRawData = firstSlot.rawData {
+                if let first = firstSlot.items.first {
                     _ = WuMindWorksStore.shared.completeWork(
                         id: work.id,
-                        assetData: firstRawData,
-                        assetMime: "image/jpeg",
-                        assetExtension: "jpg",
+                        assetData: first.data,
+                        assetMime: first.mime,
+                        assetExtension: first.ext,
                         timing: timing
                     )
+                    for extra in firstSlot.items.dropFirst() {
+                        let extraWork = WuMindWorksStore.shared.recordSubmittedTask(
+                            workType: .image,
+                            title: "\(String(trimmed.prefix(34))) (#\(extra.idx + 1))",
+                            prompt: trimmed,
+                            modelID: targetModel.id,
+                            params: [
+                                "tier": targetQuality.shortLabel,
+                                "aspect": targetAspect.apiRatio,
+                                "mode": modeString,
+                                "route": currentRoute.rawValue,
+                                "batchIndex": "\(extra.idx + 1)",
+                            ],
+                            status: "in_progress",
+                            progress: 95,
+                            idempotencyKey: "\(idemKey)-s\(extra.idx)"
+                        )
+                        _ = WuMindWorksStore.shared.completeWork(
+                            id: extraWork.id,
+                            assetData: extra.data,
+                            assetMime: extra.mime,
+                            assetExtension: extra.ext,
+                            timing: timing
+                        )
+                    }
                 } else {
                     WuMindWorksStore.shared.failWork(id: work.id, errorMessage: decodeFailureMsg)
                 }
@@ -2053,6 +2447,19 @@ struct AIImageToolView: View {
         }
     }
 
+    nonisolated private static func detectImageMimeAndExt(_ data: Data) -> (mime: String, ext: String) {
+        let bytes = [UInt8](data.prefix(12))
+        if bytes.count >= 4, bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47 {
+            return ("image/png", "png")
+        }
+        if bytes.count >= 12,
+           bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46,
+           bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 {
+            return ("image/webp", "webp")
+        }
+        return ("image/jpeg", "jpg")
+    }
+
     private func updateSlot(sessionID: UUID, slotIndex: Int, image: UIImage, pixelSize: CGSize, elapsed: Double) {
         guard let sIdx = sessions.firstIndex(where: { $0.id == sessionID }),
               sessions[sIdx].slots.indices.contains(slotIndex) else { return }
@@ -2111,18 +2518,24 @@ struct AIImageToolView: View {
 
     private func aspectMenuLabel(_ ratio: AIImageTool.AspectRatio) -> String {
         switch ratio {
-        case .portrait: return "2:3 · 竖图人像"
         case .square: return "1:1 · 经典方图"
-        case .landscape: return "3:2 · 电影横画"
+        case .portrait: return "2:3 · 竖图人像"
+        case .landscape: return "3:2 · 经典横画"
+        case .portrait3x4: return "3:4 · 小红书竖图"
+        case .landscape4x3: return "4:3 · 标准横图"
+        case .portrait4x5: return "4:5 · 杂志人像"
+        case .landscape5x4: return "5:4 · 画幅横图"
         case .tall: return "9:16 · 手机壁纸"
+        case .wide16x9: return "16:9 · 宽屏影视"
+        case .cinema21x9: return "21:9 · 电影宽幕"
         }
     }
 
     private func aspectIcon(_ ratio: AIImageTool.AspectRatio) -> String {
         switch ratio {
-        case .portrait, .tall: return "rectangle.portrait"
         case .square: return "square"
-        case .landscape: return "rectangle"
+        case .portrait, .portrait3x4, .portrait4x5, .tall: return "rectangle.portrait"
+        case .landscape, .landscape4x3, .landscape5x4, .wide16x9, .cinema21x9: return "rectangle"
         }
     }
 
@@ -2213,117 +2626,175 @@ private struct StudioShimmerCard: View {
 // MARK: - Full-Screen Pinch-Zoom Lightbox
 
 private struct ImageStudioLightbox: View {
-    let image: UIImage
-    let pixelSize: CGSize?
-    let prompt: String
-    let modelName: String
-    let quality: AIImageTool.Quality
-    let elapsedSeconds: Double?
-    let onUpscale: () -> Void
+    let session: AIImageStudioSessionStore.StudioSession
+    let initialIndex: Int
+    let onImageToImage: (UIImage) -> Void
+    let onVariation: (UIImage) -> Void
+    let onUpscale: (UIImage) -> Void
+    let onReuseParams: () -> Void
     let onCopied: () -> Void
     let onSaved: (Bool) -> Void
 
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
+    @State private var currentIndex: Int = 0
     @State private var scale: CGFloat = 1.0
     @State private var steadyScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    private var completedSlots: [AIImageStudioSessionStore.StudioSlot] {
+        session.completedSlots
+    }
+
+    private var activeSlot: AIImageStudioSessionStore.StudioSlot? {
+        guard !completedSlots.isEmpty else { return nil }
+        let clamped = min(max(0, currentIndex), completedSlots.count - 1)
+        return completedSlots[clamped]
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .scaleEffect(scale)
-                .gesture(
-                    MagnificationGesture()
-                        .onChanged { value in
-                            scale = min(4.0, max(1.0, steadyScale * value))
-                        }
-                        .onEnded { _ in
-                            steadyScale = scale
-                        }
-                )
-                .onTapGesture(count: 2) {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                        if scale > 1.2 {
-                            scale = 1.0
-                            steadyScale = 1.0
-                        } else {
-                            scale = 2.2
-                            steadyScale = 2.2
-                        }
-                    }
-                }
-                .accessibilityLabel("生成图片")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    HStack(spacing: DS.Space.s) {
-                        Button { dismiss() } label: {
-                            Image(systemName: "xmark")
-                                .font(.headline)
-                                .frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("关闭预览")
-                        Spacer()
-
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text("\(modelName) · \(quality.shortLabel)")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                            if let pixelSize {
-                                let timePart = elapsedSeconds.map { String(format: " · %.1fs", $0) } ?? ""
-                                Text("\(Int(pixelSize.width))×\(Int(pixelSize.height))\(timePart)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.white.opacity(0.75))
+            TabView(selection: $currentIndex) {
+                ForEach(Array(completedSlots.enumerated()), id: \.element.id) { idx, slot in
+                    if let uiImage = slot.image {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFit()
+                            .scaleEffect(currentIndex == idx ? scale : 1.0)
+                            .offset(currentIndex == idx ? offset : .zero)
+                            .gesture(
+                                MagnificationGesture()
+                                    .onChanged { value in
+                                        scale = min(4.0, max(1.0, steadyScale * value))
+                                    }
+                                    .onEnded { _ in
+                                        steadyScale = scale
+                                        if scale <= 1.02 {
+                                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                                scale = 1.0
+                                                steadyScale = 1.0
+                                                offset = .zero
+                                                lastOffset = .zero
+                                            }
+                                        }
+                                    }
+                            )
+                            .simultaneousGesture(
+                                DragGesture()
+                                    .onChanged { value in
+                                        guard scale > 1.05 else { return }
+                                        offset = CGSize(
+                                            width: lastOffset.width + value.translation.width,
+                                            height: lastOffset.height + value.translation.height
+                                        )
+                                    }
+                                    .onEnded { _ in
+                                        lastOffset = offset
+                                    }
+                            )
+                            .onTapGesture(count: 2) {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                    if scale > 1.2 {
+                                        scale = 1.0
+                                        steadyScale = 1.0
+                                        offset = .zero
+                                        lastOffset = .zero
+                                    } else {
+                                        scale = 2.2
+                                        steadyScale = 2.2
+                                    }
+                                }
                             }
+                            .accessibilityLabel("生成图片第 \(idx + 1) 张")
+                            .tag(idx)
+                    }
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: completedSlots.count > 1 ? .automatic : .never))
+            .onChange(of: currentIndex) { _ in
+                scale = 1.0
+                steadyScale = 1.0
+                offset = .zero
+                lastOffset = .zero
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: DS.Space.s) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.headline)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("关闭预览")
+                    Spacer()
+
+                    VStack(alignment: .trailing, spacing: 2) {
+                        let pageTag = completedSlots.count > 1 ? " · \(min(currentIndex + 1, completedSlots.count))/\(completedSlots.count)" : ""
+                        Text("\(session.model.displayName) · \(session.quality.shortLabel)\(pageTag)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                        if let pixelSize = activeSlot?.pixelSize {
+                            let timePart = activeSlot?.elapsedSeconds.map { String(format: " · %.1fs", $0) } ?? ""
+                            Text("\(Int(pixelSize.width))×\(Int(pixelSize.height))\(timePart)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.75))
                         }
                     }
-                    .padding(.horizontal, DS.Space.m)
-                    .background(.bar)
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
+                .padding(.horizontal, DS.Space.m)
+                .background(.bar)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let activeImage = activeSlot?.image {
                     VStack(spacing: DS.Space.xs) {
-                        Text(prompt)
+                        Text(session.rawPrompt)
                             .font(.footnote)
                             .foregroundStyle(.white.opacity(0.92))
-                            .lineLimit(3)
+                            .lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 130 : 67), spacing: DS.Space.xs)], spacing: DS.Space.xs) {
-                            lightboxButton(title: "存相册", icon: "square.and.arrow.down") {
-                                Haptics.tap()
-                                PhotoAlbumSaver.save(image, completion: onSaved)
-                            }
-
-                            let shareImg = Image(uiImage: image)
-                            ShareLink(item: shareImg, preview: SharePreview(prompt, image: shareImg)) {
-                                VStack(spacing: 4) {
-                                    Image(systemName: "square.and.arrow.up")
-                                        .font(.headline)
-                                    Text("分享")
-                                        .font(.caption.weight(.semibold))
-                                }
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .padding(.vertical, DS.Space.xxs)
-                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            }
-
-                            lightboxButton(title: "提高质量", icon: "sparkles") {
-                                Haptics.tap()
-                                onUpscale()
-                            }
-
-                            lightboxButton(title: "复制提示词", icon: "doc.on.doc") {
-                                Haptics.tap()
-                                UIPasteboard.general.string = prompt
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .onTapGesture {
+                                UIPasteboard.general.string = session.rawPrompt
                                 onCopied()
+                            }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                lightboxButton(title: "以图改图", icon: "photo.badge.plus") {
+                                    Haptics.tap()
+                                    onImageToImage(activeImage)
+                                }
+                                lightboxButton(title: "变体", icon: "square.on.square") {
+                                    Haptics.tap()
+                                    onVariation(activeImage)
+                                }
+                                lightboxButton(title: "超清放大", icon: "sparkles") {
+                                    Haptics.tap()
+                                    onUpscale(activeImage)
+                                }
+                                lightboxButton(title: "复用参数", icon: "arrow.counterclockwise") {
+                                    Haptics.tap()
+                                    onReuseParams()
+                                }
+                                lightboxButton(title: "存相册", icon: "square.and.arrow.down") {
+                                    Haptics.tap()
+                                    PhotoAlbumSaver.save(activeImage, completion: onSaved)
+                                }
+                                let shareImg = Image(uiImage: activeImage)
+                                ShareLink(item: shareImg, preview: SharePreview(session.rawPrompt, image: shareImg)) {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: "square.and.arrow.up")
+                                            .font(.subheadline.weight(.semibold))
+                                        Text("分享")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .frame(minWidth: 66, minHeight: 50)
+                                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                }
                             }
                         }
                     }
@@ -2331,22 +2802,30 @@ private struct ImageStudioLightbox: View {
                     .padding(.vertical, DS.Space.xs)
                     .background(.bar)
                 }
+            }
         }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
+        .onAppear {
+            if let pos = completedSlots.firstIndex(where: { $0.index == initialIndex }) {
+                currentIndex = pos
+            } else {
+                currentIndex = 0
+            }
+        }
     }
 
     private func lightboxButton(title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                 Text(title)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
             }
             .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.vertical, DS.Space.xxs)
+            .frame(minWidth: 66, minHeight: 50)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)

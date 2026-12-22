@@ -1580,7 +1580,7 @@ public enum WuMindShortDramaEngine {
         var lines: [String] = [
             "# \(project.title)",
             "",
-            "- **题材**：\(project.genre.displayName)",
+            "- **题材**：\(project.genre.rawValue)",
             "- **目标时长**：\(project.targetDurationSeconds) 秒",
             "- **故事梗概**：\(project.premise)",
             "",
@@ -1589,7 +1589,7 @@ public enum WuMindShortDramaEngine {
             lines.append("## 角色设定")
             lines.append("")
             for c in project.characters {
-                lines.append("- **\(c.name)**（\(c.roleLabel) · \(c.voicePreset.displayName)）：\(c.appearanceDescription)")
+                lines.append("- **\(c.name)**（\(c.roleSummary) · \(c.voicePreset.displayName)）：\(c.appearanceTag)")
             }
             lines.append("")
         }
@@ -1598,7 +1598,7 @@ public enum WuMindShortDramaEngine {
         for (idx, shot) in project.shots.enumerated() {
             let speaker = project.character(for: shot)?.name ?? "旁白"
             let modelTag = shot.preferredManagedModelID ?? shot.preferredEngine.displayName
-            lines.append("### 第 \(idx + 1) 镜 · \(shot.title)（\(Int(shot.durationSeconds))s · \(shot.cameraFraming.displayName) · \(shot.cameraMovement)）")
+            lines.append("### 第 \(idx + 1) 镜 · \(shot.title)（\(Int(shot.durationSeconds))s · \(shot.cameraFraming.label) · \(shot.cameraMovement)）")
             lines.append("- **模型**：\(modelTag)")
             lines.append("- **画面**：\(shot.visualPrompt)")
             if !shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

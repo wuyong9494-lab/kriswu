@@ -328,6 +328,67 @@ final class WuMindShortDramaStore: ObservableObject {
         persistProject()
     }
 
+    func importClipAsShot(
+        videoURL: URL,
+        prompt: String,
+        modelID: String,
+        durationSeconds: Double
+    ) {
+        let shotID = UUID()
+        let filename = "shot_\(shotID.uuidString.prefix(8))_take1.mp4"
+        let dir = Self.projectMediaDir(projectID: project.id, create: true)
+        let destURL = dir.appendingPathComponent(filename)
+        try? FileManager.default.removeItem(at: destURL)
+        do {
+            try FileManager.default.copyItem(at: videoURL, to: destURL)
+        } catch {
+            lastError = "导入短剧分镜失败：无法复制视频文件（\(error.localizedDescription)）。"
+            return
+        }
+        let cleanPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = cleanPrompt.isEmpty ? "导入镜头 \(project.shots.count + 1)" : String(cleanPrompt.prefix(16))
+        let mappedEngine: WuMindDramaVideoEngine = {
+            let lower = modelID.lowercased()
+            if lower.contains("kling") { return .kling }
+            if lower.contains("grok") { return .grok }
+            if lower.contains("sora") { return .sora2 }
+            if lower.contains("veo") || lower.contains("gemini") { return .veo3 }
+            return .seedance
+        }()
+        let dur = max(2.0, durationSeconds)
+        let take = WuMindShotTake(
+            takeNumber: 1,
+            engine: mappedEngine,
+            modelID: modelID,
+            promptUsed: cleanPrompt,
+            revisionNote: "从单镜头直出导入",
+            videoFilename: filename,
+            durationSeconds: dur,
+            estimatedCostYuan: 0,
+            usedReferenceImage: false
+        )
+        let shot = WuMindDramaShot(
+            id: shotID,
+            title: title,
+            cameraFraming: .medium,
+            cameraMovement: "导入素材",
+            visualPrompt: cleanPrompt,
+            dialogue: "",
+            durationSeconds: dur,
+            preferredEngine: mappedEngine,
+            preferredManagedModelID: modelID.isEmpty ? nil : modelID,
+            takes: [take],
+            activeTakeID: take.id,
+            voiceoverEnabled: false
+        )
+        project.shots.append(shot)
+        project.updatedAt = Date()
+        exportedMP4URL = nil
+        lastError = nil
+        lastNotice = "已将视频导入短剧第 \(project.shots.count) 镜「\(title)」，可在「短剧」模式继续编排与导出。"
+        persistProject()
+    }
+
     func shootAllUnrenderedShots() {
         guard !isBatchShooting else { return }
         let unrenderedIDs = project.shots.filter { !$0.isRendered }.map(\.id)
