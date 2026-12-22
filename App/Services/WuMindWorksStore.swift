@@ -605,7 +605,7 @@ final class WuMindWorksStore: ObservableObject {
             if r2Available {
                 let candidates = works
                     .filter {
-                        ($0.assetSyncState == "storage_unconfigured" || $0.assetSyncState == "local_only")
+                        ($0.assetSyncState == .storageUnconfigured || $0.assetSyncState == .localOnly)
                             && !$0.hasRemoteAsset
                             && localAssetURL(for: $0) != nil
                     }
