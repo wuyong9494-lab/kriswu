@@ -81,6 +81,7 @@ jobs:
         env:
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
           COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace-end]') && 'end' || contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
+          LOOK_GLINT: ${{ contains(github.event.head_commit.message, '[glint]') && '1' || '0' }}
           LOOK_IMPACT: ${{ contains(github.event.head_commit.message, '[impact]') && '1' || '0' }}
           LOOK_HDR_PAIR: ${{ contains(github.event.head_commit.message, '[hdr-pair]') && '1' || '0' }}
           LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
@@ -101,6 +102,7 @@ jobs:
             -w /workspace \
             -e COURT_COMPACT=1 \
             -e COURT_BRACE="$COURT_BRACE" \
+            -e LOOK_GLINT="$LOOK_GLINT" \
             -e LOOK_IMPACT_FROM="$LOOK_IMPACT_FROM" \
             -e LOOK_IMPACT="$LOOK_IMPACT" \
             -e LOOK_HDR_PAIR="$LOOK_HDR_PAIR" \
@@ -171,6 +173,10 @@ jobs:
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
           if [[ "$ENTRY" == CaptureLook ]]; then
             if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
+            if [[ "$LOOK_GLINT" == 1 ]]; then
+              python3 scripts/duel/verify_parry_glint.py build/sf4-screenshots
+              exit 0
+            fi
             if [[ "$LOOK_IMPACT" == 1 ]]; then
               python3 scripts/duel/verify_wu_impact.py build/sf4-screenshots --first-image "$LOOK_IMPACT_FROM"
               exit 0

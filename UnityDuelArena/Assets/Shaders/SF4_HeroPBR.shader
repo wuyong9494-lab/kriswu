@@ -26,6 +26,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         _RimPower ("Rim Power", Range(1.2, 6.0)) = 3.6
         _RimIntensity ("Rim Intensity", Range(0, 2.0)) = 0.0
         _IsStage ("Is Stage Environment", Float) = 0.0
+        [HideInInspector] _CourtParryGlint ("Wu parry glint", Float) = 0.0
         [HideInInspector] _BladeSteel ("Steel response on Wu's weapon atlas", Float) = 0.0
         [HideInInspector] _UseGorgetColor ("Linear collar vertex color", Float) = 0.0
         [HideInInspector] _UseLobbyLook ("Use fighter lighting", Float) = 0.0
@@ -91,6 +92,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _RimIntensity;
             float  _IsStage;
             float  _BladeSteel;
+            float  _CourtParryGlint;
             float  _UseLobbyLook;
             float  _UseGorgetColor;
             float4 _LobbySurface;
@@ -428,6 +430,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half shade = saturate(1.0h - 1.65h * dot(lit.rgb, half3(.2126h, .7152h, .0722h)));
                 half garment = laneResponse * (1.0h - isSkinMask) * isHeroMask * effHeroAO;
                 half3 archSky = half3(.19h, .245h, .32h);
+                half groundEdge = 0.0h;
                 if (_BladeSteel > .5)
                 {
                     // The atlas tangent runs along the tempered flats. Let the
@@ -439,6 +442,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                     half steel = metalMask * (1.0h - smoothstep(.015h, .065h, chroma));
                     // Distinguish the ground bevel from the bright sky seen
                     // through the arch without bleaching the flat beside it.
+                    groundEdge = steel * bevel;
                     half response = .29h * upright + (.21h + .52h * upright) * bevel;
                     // Apply indirect light after the direct specular term.
                     // Raising the atlas albedo also amplifies reflected sun
@@ -520,7 +524,15 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // Dedicated weapon-only emissive glow (Iaido charge heat, parry silver glint, low-guard crimson pulse, Shadow blade blaze)
                 half weaponGlow = max(0.0h, (half)_WeaponGlow);
                 half3 cappedWeaponCol = min((half3)_WeaponGlowColor.rgb, half3(3.8h, 3.8h, 3.8h));
-                lit.rgb += cappedWeaponCol * weaponGlow * (0.38h + 0.82h * fresnel);
+                half weaponResponse = 0.38h + 0.82h * fresnel;
+                if (_BladeSteel > .5 && _CourtParryGlint > .5)
+                {
+                    // Only the polished grind carries the cold parry signal.
+                    // Reserve the brightest values for the actual contact spark.
+                    half available = saturate(.98h - max(lit.r, max(lit.g, lit.b)));
+                    weaponResponse = available * (.035h + .036h * fresnel + .142h * groundEdge);
+                }
+                lit.rgb += cappedWeaponCol * weaponGlow * weaponResponse;
 
                 // Shadow Beast procedural animated glowing abyssal veins (world-space dual-wave, 0 extra textures/variants!)
                 half veinAmp = max(0.0h, (half)_VeinPulse);

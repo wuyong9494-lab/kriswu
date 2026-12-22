@@ -70,6 +70,9 @@ namespace BladeRift.SF4.Editor
             string dir=Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir,"blade_view.csv"),"shot,section,x,y,offsetX,offsetY"+Environment.NewLine);
+            bool reviewGlint=Environment.GetEnvironmentVariable("LOOK_GLINT")=="1";
+            using var glintLog=reviewGlint ? new StreamWriter(Path.Combine(dir,"glint.csv"),false) : null;
+            glintLog?.WriteLine("side,t,pressed,window,guarding,deflects,hp,glint,shot");
             bool reviewImpact=Environment.GetEnvironmentVariable("LOOK_IMPACT")=="1";
             int impactStep=0;
             int.TryParse(Environment.GetEnvironmentVariable("LOOK_IMPACT_FROM"),out int firstImage);
@@ -92,6 +95,7 @@ namespace BladeRift.SF4.Editor
 
             void Take(StageThemeId theme,HeroId hero,HeroId enemy,int width,int height)
             {
+                if (reviewGlint && theme!=StageThemeId.Sanctuary) return;
                 if (reviewImpact && hero!=HeroId.WuYong) return;
                 string selected = Environment.GetEnvironmentVariable("LOOK_STAGE");
                 if (!string.IsNullOrEmpty(selected) && Array.IndexOf(selected.Split(','), theme.ToString()) < 0) return;
@@ -244,7 +248,7 @@ namespace BladeRift.SF4.Editor
                         }
                         SaveCourtFrame(h,Path.Combine(dir,"ldr_"+shot),legacyTarget,pixels,false,true);
                     }
-                    if (pair)
+                    if (pair || reviewGlint)
                     {
                         // Positions along the curved blade in the bound socket.
                         // Log the half-width too so the audit can reject edge-on
@@ -431,6 +435,54 @@ namespace BladeRift.SF4.Editor
                 bool earlyJumps=theme==StageThemeId.FrostBridge;
                 try
                 {
+                    if (reviewGlint)
+                    {
+                        // Both draws use the final skin, camera and simulation step.
+                        // Change only the response of the selected odachi atlas.
+                        const string flag="_CourtParryGlint";
+                        var steelMats=new HashSet<Material>();
+                        foreach (var renderer in f.GetComponentsInChildren<Renderer>(true))
+                            foreach (var mat in renderer.sharedMaterials)
+                                if (mat!=null && mat.HasProperty("_BladeSteel") && mat.GetFloat("_BladeSteel")>.5f)
+                                    steelMats.Add(mat);
+                        if (steelMats.Count==0) throw new InvalidDataException("Missing steel atlas");
+                        int hit=SF4HeroCatalog.FrameData(enemy,MoveId.Jab).startup;
+                        foreach (int side in new[]{1,-1})
+                        {
+                            Begin(side,1.30f);
+                            int initial=f.Health;
+                            int deflections=h.Engine.DeflectsForTest;
+                            for (int t=0;t<=hit+2;t++)
+                            {
+                                bool pressed=t==hit-3;
+                                Step(new FighterInputState {guardHeld=pressed},new FighterInputState {weaponPressed=t==0});
+                                if (t<hit-4) continue;
+                                bool lit=f.ParryWindowTicks>0;
+                                int countNow=h.Engine.DeflectsForTest-deflections;
+                                if (f.Health!=initial || countNow!=(t>=hit?1:0) || lit!=(t>=hit-3 && t<hit))
+                                    throw new InvalidDataException($"Unexpected deflection on {side}, {t}");
+                                string name=$"glint_{t:D2}";
+                                string file=$"look_{theme}_{side}_{name}.png";
+                                foreach (var mat in steelMats)
+                                    if (!mat.HasProperty(flag) || (mat.GetFloat(flag)>.5f)!=lit)
+                                        throw new InvalidDataException($"Wrong glint on {side}, {t}");
+                                Frame(side,name);
+                                if (lit)
+                                {
+                                    try
+                                    {
+                                        foreach (var mat in steelMats) mat.SetFloat(flag,0f);
+                                        SaveCourtFrame(h,Path.Combine(dir,"old_"+file),target,pixels,false,true);
+                                    }
+                                    finally { foreach (var mat in steelMats) mat.SetFloat(flag,1f); }
+                                }
+                                glintLog.WriteLine(string.Join(",",side,t,pressed?1:0,f.ParryWindowTicks,
+                                    f.IsGuarding?1:0,countNow,f.Health,lit?1:0,file));
+                                glintLog.Flush();
+                            }
+                        }
+                        return;
+                    }
                     if (reviewImpact)
                     {
                         foreach (bool heavy in new[]{false,true})

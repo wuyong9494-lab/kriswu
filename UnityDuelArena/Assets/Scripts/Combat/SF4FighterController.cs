@@ -580,6 +580,7 @@ namespace BladeRift.SF4
         private Vector4 lastAppliedRimCol;
         private float lastAppliedRimInt = -1f;
         private float lastAppliedWeaponGlow = -1f;
+        private bool lastAppliedParryGlint;
         private Vector4 lastAppliedWeaponGlowCol;
         private float lastAppliedVeinPulse = -1f;
 
@@ -733,6 +734,7 @@ namespace BladeRift.SF4
         private static readonly int ShadowBlendProp = Shader.PropertyToID("_ShadowWorldBlend");
         private static readonly int RimColorProp = Shader.PropertyToID("_RimColor");
         private static readonly int RimIntensityProp = Shader.PropertyToID("_RimIntensity");
+        private static readonly int ParryGlintProp = Shader.PropertyToID("_CourtParryGlint");
         private static readonly int WeaponGlowProp = Shader.PropertyToID("_WeaponGlow");
         private static readonly int WeaponGlowColorProp = Shader.PropertyToID("_WeaponGlowColor");
         private static readonly int VeinPulseProp = Shader.PropertyToID("_VeinPulse");
@@ -2910,7 +2912,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 : (hasDualStanceAura ? dualStanceAuraColor : SF4HeroCatalog.SignatureHdrColor(Hero));
             // Neutral steel in the Court. Retain the warning, charge and
             // parry colours below and leave the green vambraces untouched.
-            if (UseCourtGuard && wuDisplay != null && forgeSteelIndex <= 0 && !dualStanceIsB)
+            bool courtSteel = UseCourtGuard && wuDisplay != null && forgeSteelIndex <= 0 && !dualStanceIsB;
+            bool parryGlint = false;
+            if (courtSteel)
             {
                 weaponGlow = .115f;
                 weaponGlowCol = new Color(1.04f, 1.20f, 1.36f, 1f);
@@ -2923,6 +2927,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
             else if (ParryWindowTicks > 0)
             {
+                parryGlint = courtSteel;
                 weaponGlow = 1.45f;
                 weaponGlowCol = new Color(1.55f, 2.35f, 3.10f, 1f);
             }
@@ -2977,14 +2982,17 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             Vector4 wGlowVec = new Vector4(weaponGlowCol.r, weaponGlowCol.g, weaponGlowCol.b, 1f);
             if (activeWeaponMaterials.Count > 0 &&
-                (Mathf.Abs(weaponGlow - lastAppliedWeaponGlow) > 0.004f || (wGlowVec - lastAppliedWeaponGlowCol).sqrMagnitude > 1e-4f))
+                (parryGlint != lastAppliedParryGlint || Mathf.Abs(weaponGlow - lastAppliedWeaponGlow) > 0.004f || (wGlowVec - lastAppliedWeaponGlowCol).sqrMagnitude > 1e-4f))
             {
+                lastAppliedParryGlint = parryGlint;
                 lastAppliedWeaponGlow = weaponGlow;
                 lastAppliedWeaponGlowCol = wGlowVec;
                 for (int i = 0; i < activeWeaponMaterials.Count; i++)
                 {
                     Material mat = activeWeaponMaterials[i];
                     if (mat == null) continue;
+                    if (wuDisplay != null && mat.HasProperty(ParryGlintProp))
+                        mat.SetFloat(ParryGlintProp, parryGlint ? 1f : 0f);
                     mat.SetFloat(WeaponGlowProp, weaponGlow);
                     mat.SetVector(WeaponGlowColorProp, wGlowVec);
                 }
