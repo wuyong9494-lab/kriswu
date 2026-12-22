@@ -99,13 +99,14 @@ def verify_followups(path, control=None):
         ready = int(track[0]["stun"]) + 4
         guard = plan == "brace"
         kick = plan in ("change", "last", "late")
+        short_kick = kick and int(track[0]["stun"]) < 8
         first = ready-1 if guard else ready
         if control:
             old = [previous[base+(t,)] for t in range(35)]
             # Only the opening of the actual follow-up may differ. Include
             # the last two wind-up samples and the full live contact.
             for i, (before, after) in enumerate(zip(old, track)):
-                if (kick or guard) and first <= i < first+9:
+                if (short_kick or guard) and first <= i < first+9:
                     continue
                 check(all(math.dist(xyz(before,k), xyz(after,k)) < .002 for k in "sewhbt"),
                       f"Unrelated joint or contact changed {base} t{i}")
@@ -118,6 +119,8 @@ def verify_followups(path, control=None):
         values = peaks(track, first)
         maxima[label] = [max(a,b) for a,b in zip(maxima.get(label, values), values)]
         limits = (.24,.25,.26,.27,.68) if guard else (.265,.27,.27,.28,.59)
+        if kick and not short_kick:
+            limits = (.21,.22,.22,.22,.43)
         check(all(a < b for a,b in zip(values, limits)), f"Follow-up jump {base} {values}")
     for label, stats in maxima.items():
         print(label, "peak shoulder / elbow / wrist / grip / point", *(round(v,4) for v in stats))

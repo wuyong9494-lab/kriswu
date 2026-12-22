@@ -1790,7 +1790,10 @@ namespace BladeRift.SF4.Editor
                     plant?.Flush();
                     match.Flush();
                 }
-                if (gripOnly) { CaptureCrossings(); return; }
+                // Keep the time-dependent idle and guard poses at the same
+                // phase in the small grip run and the full defense run.
+                if (filmCuts || gripOnly) CaptureCrossings();
+                if (gripOnly) return;
                 if (defenseOnly && steel != null)
                 {
                     // Interrupt the release with real inputs. Keep the normal
@@ -1858,7 +1861,6 @@ namespace BladeRift.SF4.Editor
                         recovery.Flush();
                     }
                 }
-                if (filmCuts) CaptureCrossings();
                 void CaptureCrossings()
                 {
                     using var lines = new StreamWriter(Path.Combine(dir,"cross_input.csv"),false);

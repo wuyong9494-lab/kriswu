@@ -572,7 +572,10 @@ namespace BladeRift.SF4
                 // Only the displayed arm needs a little more time after
                 // a grounded blade crossing. Do not extend stun or guard
                 // lockout. A confirmed block still takes the fast path below.
-                if (f.CourtBladeRecoil) recoilReturn = .10f;
+                // At eight or more stun steps the lead-in to the next kick
+                // starts from a settled chest. Its authored turn is shorter.
+                if (f.CourtBladeRecoil)
+                    recoilReturn = f.StunInitialTicks < 8 ? .10f : 0f;
                 else if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.DizzyTicks > 0)
                     recoilReturn = 0f;
                 else if (!f.hitStopFrozenNow)
