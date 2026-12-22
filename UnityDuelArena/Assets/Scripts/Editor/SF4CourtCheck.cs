@@ -1237,6 +1237,9 @@ namespace BladeRift.SF4.Editor
                         ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
                     const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
                     gloveLog?.WriteLine(coverageHeader);
+                    using var openingLog = filmCuts
+                        ? new StreamWriter(Path.Combine(dir,$"entry_grip_{side}.csv"),false) : null;
+                    openingLog?.WriteLine(coverageHeader);
                     using var freeLog = gloveLog!=null
                         ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
                     freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
@@ -1324,6 +1327,9 @@ namespace BladeRift.SF4.Editor
                                 if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
                                                    : (tick==32 || tick==35 || tick==36 || tick==45 || tick==49))
                                     MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick);
+                                if (openingLog!=null && key=="combo" &&
+                                    (tick==4 || tick==27 || tick==54 || tick==56 || tick==58 || tick==60 || tick==68))
+                                    MeasureSwordHand(openingLog,cam,f,g,grip,key,tick);
                                 if (key=="combo" && freeArm!=null && freeFore!=null && freeHand!=null)
                                 {
                                     Vector3 upper=freeFore.position-freeArm.position;

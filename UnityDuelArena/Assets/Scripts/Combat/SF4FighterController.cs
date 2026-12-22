@@ -3470,6 +3470,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 u += 1.3f * u * lead * lead;
             }
 
+            // The incoming chest is already rotating. Ease toward that
+            // moving target before its fastest part, especially on cut three.
+            // Both curves preserve the endpoints of the original blend.
+            if (wuDisplay != null && UseCourtGuard && !MoveStartedAirborne && StunTicks == 0 &&
+                (CurrentMove == MoveId.Jab || CurrentMove == MoveId.Cross || CurrentMove == MoveId.Finisher))
+            {
+                float bias = CurrentMove == MoveId.Finisher ? 1f - .4f * u : .7f - u;
+                u += u * (1f - u) * bias;
+            }
+
             // Velocity-continuous critically-damped spring decay: preserves angular momentum into the new clip with zero velocity stall!
             float rem = 1f - Mathf.Clamp01(u);
             float snapWeight = rem * rem * (1f + 2.0f * u) * Mathf.Exp(-1.35f * u);
@@ -3530,6 +3540,26 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             ApplyWorldDeltaRotation(chestBone, lift * .44f, axis);
         }
 
+        // At very close range the early finisher doubles the forward
+        // lean left by the cross. Unfold the upper spine only when the
+        // measured forward bend is excessive. Preserve the stance and
+        // restore the full cut before its active frames.
+        private void ShapeWuFinisher()
+        {
+            if (wuDisplay == null || !UseCourtGuard || CurrentMove != MoveId.Finisher ||
+                MoveAge >= 13 || MoveStartedAirborne || IsGrappleVictim || introPoseActive ||
+                KnockdownTicks > 0 || IsDefeatedNow || StunTicks > 0 || wuStrideLimit == 0f ||
+                spineBone == null || headBone == null) return;
+
+            Vector3 reach = headBone.position - spineBone.position;
+            if (reach.y <= 0f) return;
+            float lean = Mathf.Atan2(reach.x * Facing, reach.y) * Mathf.Rad2Deg;
+            float lift = Mathf.Clamp(lean - 22f, 0f, 10f);
+            float weight = Mathf.SmoothStep(0f, 1f, (MoveAge + 1f) / 4f) *
+                           Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(5f, 13f, MoveAge));
+            ApplyWorldDeltaRotation(spineBone, Facing * lift * weight * Mathf.Abs(wuStrideLimit), Vector3.forward);
+        }
+
         private void SnapshotCleanAnimPose()
         {
             if (poseBlendBones == null || poseCleanAnimRots == null) return;
@@ -3559,6 +3589,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             ApplyPoseInertialization();
             // Include the shaped torso in any transition out of this clip.
             ShapeWuHeavy();
+            ShapeWuFinisher();
             // Snapshot clean post-inertializer animation rotations BEFORE procedural recoil/crouch/IK so hit recoil NEVER double-stacks!
             SnapshotCleanAnimPose();
 
