@@ -7,9 +7,11 @@ from pathlib import Path
 
 if __package__:
     from .verify_wu_brace import check, read
+    from .verify_wu_opener import verify as verify_opener
     from .verify_wu_release import FIRST_IDLE
 else:
     from verify_wu_brace import check, read
+    from verify_wu_opener import verify as verify_opener
     from verify_wu_release import FIRST_IDLE
 
 
@@ -90,6 +92,8 @@ def verify_forward(directory):
 
 
 def verify(path, control=None):
+    if (path / "opener_body_1.csv").exists():
+        verify_opener(path)
     if (path / "forward_shoulder.csv").exists() or (path / "return_R_forward_032.jpg").exists():
         verify_forward(path)
     if control:

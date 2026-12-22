@@ -50,12 +50,13 @@ namespace BladeRift.SF4
             new Pose(8, new Quaternion(-0.48135384f,0.78381214f,0.26166418f,0.29235059f), new Quaternion(0.40262808f,0.23657722f,-0.05179614f,0.88274515f), new Quaternion(-0.18118513f,0.71166813f,0.14756649f,0.66251382f)),
             new Pose(9, new Quaternion(-0.48615423f,0.70520117f,0.27295024f,0.43799946f), new Quaternion(0.37785962f,0.23939006f,-0.04858972f,0.89305854f), new Quaternion(-0.14282484f,0.80341824f,0.18518850f,0.54756316f)),
             new Pose(10, new Quaternion(-0.48036414f,0.61269865f,0.33106858f,0.53314562f), new Quaternion(0.41105159f,0.23567491f,-0.05283938f,0.87903466f), new Quaternion(-0.11687060f,0.87419139f,0.20278875f,0.42544963f)),
-            // Continue down past the free sleeve before turning the edge back.
-            new Pose(11, new Quaternion(-0.47350314f,0.55010022f,0.36873807f,0.58070368f), new Quaternion(0.46893220f,0.22821314f,-0.06026663f,0.85111062f), new Quaternion(-0.09755252f,0.90520651f,0.21287753f,0.35463761f)),
-            new Pose(12, new Quaternion(-0.45947484f,0.49765234f,0.36325067f,0.63974524f), new Quaternion(0.49693001f,0.22414412f,-0.06386043f,0.83590778f), new Quaternion(-0.08650150f,0.91499315f,0.21764974f,0.32853252f)),
-            new Pose(13, new Quaternion(-0.43710896f,0.44625274f,0.37968435f,0.68237383f), new Quaternion(0.50504678f,0.22290589f,-0.06490291f,0.83128113f), new Quaternion(-0.08669185f,0.91682007f,0.21754361f,0.32341964f)),
-            new Pose(14, new Quaternion(-0.41730144f,0.41815793f,0.40162226f,0.69978783f), new Quaternion(0.51236018f,0.22176057f,-0.06584492f,0.82702705f), new Quaternion(-0.09537884f,0.90855794f,0.21381463f,0.34598938f)),
-            new Pose(15, new Quaternion(-0.40703145f,0.41478940f,0.43025066f,0.69076734f), new Quaternion(0.54228731f,0.21684464f,-0.06969598f,0.80873070f), new Quaternion(-0.10794473f,0.89230270f,0.20772858f,0.38599568f)),
+            // Share the last few degrees with the forearm to clear the cuff.
+            // Inverse rotation at the wrist preserves the grip orientation.
+            new Pose(11, new Quaternion(-0.47350314f,0.55010022f,0.36873807f,0.58070368f), new Quaternion(0.46924133f,0.23266640f,-0.05781049f,0.84990404f), new Quaternion(-0.09866580f,0.90333723f,0.21236383f,0.35937238f)),
+            new Pose(12, new Quaternion(-0.45947484f,0.49765234f,0.36325067f,0.63974524f), new Quaternion(0.49815842f,0.24160089f,-0.05343951f,0.83103033f), new Quaternion(-0.09104064f,0.90791221f,0.21579046f,0.34762264f)),
+            new Pose(13, new Quaternion(-0.43710896f,0.44625274f,0.37968435f,0.68237383f), new Quaternion(0.50683622f,0.24890707f,-0.04900698f,0.82386930f), new Quaternion(-0.09348228f,0.90620882f,0.21471321f,0.35205807f)),
+            new Pose(14, new Quaternion(-0.41730144f,0.41815793f,0.40162226f,0.69978783f), new Quaternion(0.51352981f,0.23759651f,-0.05599678f,0.82261740f), new Quaternion(-0.09946596f,0.90174839f,0.21194420f,0.36336761f)),
+            new Pose(15, new Quaternion(-0.40703145f,0.41478940f,0.43025066f,0.69076734f), new Quaternion(0.54267392f,0.22142851f,-0.06661885f,0.80748768f), new Quaternion(-0.10912129f,0.89009887f,0.20711294f,0.39105087f)),
             new Pose(16, new Quaternion(-0.39789296f,0.41114575f,0.47050387f,0.67176370f), new Quaternion(0.55162381f,0.21522319f,-0.07090358f,0.80272214f), new Quaternion(-0.12041881f,0.87288051f,0.20070327f,0.42813214f)),
             new Pose(17, new Quaternion(-0.37830957f,0.44444503f,0.48932600f,0.64800505f), new Quaternion(0.53731205f,0.21767380f,-0.06906627f,0.81187667f), new Quaternion(-0.12533834f,0.86268880f,0.19760700f,0.44834117f)),
             new Pose(18, new Quaternion(-0.35795201f,0.48756974f,0.49548615f,0.62340965f), new Quaternion(0.51532572f,0.22126919f,-0.06623886f,0.82528284f), new Quaternion(-0.12561359f,0.86059126f,0.19738493f,0.45237495f)),
@@ -674,6 +675,22 @@ namespace BladeRift.SF4
             int tick = Mathf.FloorToInt(clock);
             Pose a = Sample(move, tick, 0f, 0f, 0f);
             return clock == tick ? a : a.Blend(Sample(move, tick + 1, 0f, 0f, 0f), clock - tick);
+        }
+
+        // The stepping opener leaves the chest closer to square. When a
+        // short recoil goes straight into a kick, let the forearm roll out
+        // across three ticks. Keep the actual upper arm and hand keys.
+        internal static Pose RecoilPivot(int age)
+        {
+            Pose p = Sample(MoveId.Kick, age, 0f, 0f, 0f);
+            Quaternion elbow = age switch
+            {
+                4 => new Quaternion(0.25249262f,0.09466524f,-0.07575891f,0.95997216f),
+                5 => new Quaternion(0.30162883f,0.06888569f,-0.10294004f,0.94534552f),
+                6 => new Quaternion(0.32392343f,-0.04014201f,-0.15210709f,0.93291246f),
+                _ => p.elbow
+            };
+            return new Pose(age, p.arm, elbow, p.wrist);
         }
 
         internal static Pose Sample(MoveId move, int age, float brace, float rest, float elbowFollow, bool stepCut = false)

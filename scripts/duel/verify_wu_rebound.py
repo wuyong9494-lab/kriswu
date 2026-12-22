@@ -125,7 +125,7 @@ def verify_followups(path, control=None):
         label = "guard" if guard else ("late kick" if plan == "late" else "kick")
         values = peaks(track, first)
         maxima[label] = [max(a,b) for a,b in zip(maxima.get(label, values), values)]
-        limits = (.215,.215,.19,.19,.50) if guard else (.265,.27,.27,.28,.59)
+        limits = (.215,.215,.19,.19,.50) if guard else (.265,.27,.27,.28,.425)
         if kick and not short_kick:
             limits = (.21,.22,.22,.22,.43)
         check(all(a < b for a,b in zip(values, limits)), f"Follow-up jump {base} {values}")

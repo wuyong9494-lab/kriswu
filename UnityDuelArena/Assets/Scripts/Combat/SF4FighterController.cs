@@ -461,7 +461,7 @@ namespace BladeRift.SF4
                         // turning. Keep that grip through the pivot and finish
                         // the chest turn before the foot becomes active.
                         if (!LeavingCrossing) return fallback;
-                        joinAge = 4;
+                        joinAge = 7;
                         bodyTicks = 8;
                         break;
                     case MoveId.KickForward:   joinAge = 4; bodyTicks = 6; break;
@@ -490,8 +490,9 @@ namespace BladeRift.SF4
                         // Follow each key in order. The later upper-arm
                         // keys pass 180 degrees from ready, so interpolating
                         // straight to one of them can wind the wrong way.
+                        if (age >= 4) return SF4WuSwordForm.RecoilPivot(age);
                         var pivot = SF4WuSwordForm.Sample(move, age, 0f, 0f, 0f);
-                        return cutOrigin.Blend(pivot, (age + 1f) / (joinAge + 1f));
+                        return cutOrigin.Blend(pivot, (age + 1f) / 5f);
                     }
                     if (move == MoveId.KickDown || move == MoveId.KickBack)
                         return SF4WuSwordForm.PivotGrip(move, cutOrigin, age, joinAge);
