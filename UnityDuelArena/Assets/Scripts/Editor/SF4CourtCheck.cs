@@ -1082,7 +1082,10 @@ namespace BladeRift.SF4.Editor
                     box.Encapsulate(faces[i].box);
                 }
                 int count=0;
-                var axis=(steel[1126]-grip).normalized;
+                var reach=steel[1126]-grip;
+                if (reach.sqrMagnitude<.25f || reach.sqrMagnitude>9f)
+                    throw new InvalidDataException("Expected a world-space blade");
+                var axis=reach.normalized;
                 float near=float.MaxValue, far=float.MinValue;
                 var centre=Vector3.zero;
                 for (int i=0; i<cloth.Length; i+=3)
@@ -1229,8 +1232,10 @@ namespace BladeRift.SF4.Editor
                         int[] indices = mesh.triangles;
                         for (int i=0; i<pts.Length; ++i) pts[i]=toWorld.MultiplyPoint3x4(pts[i]);
                         if (right && probe!=null) probe.BindError=CheckGloveSpace(skin,pts);
-                        if (lowerBody!=null && group==6) { steel=pts; edges=indices; }
-                        if (lowerBody!=null && group==2) { legs=pts; cloth=indices; }
+                        // The rasterizer below replaces pts with camera pixels and
+                        // reciprocal depth. Preserve metres for the triangle test.
+                        if (lowerBody!=null && group==6) { steel=(Vector3[])pts.Clone(); edges=indices; }
+                        if (lowerBody!=null && group==2) { legs=(Vector3[])pts.Clone(); cloth=indices; }
                         probe?.Add(pts,indices,right,group);
                         for (int i=0; i<pts.Length; ++i)
                         {
@@ -1668,7 +1673,7 @@ namespace BladeRift.SF4.Editor
                         // the first part of the recovery, including hit stop.
                         else if (risePixels!=null && key=="up" && tick<=34)
                             MeasureSwordHand(risePixels,cam,f,g,grip,key,tick,riseMesh,lowerBody:lowerBody);
-                        else if (pivotPixels!=null && key=="kickB" && tick<=34)
+                        else if (pivotPixels!=null && key=="kickB" && tick<=57)
                             MeasureSwordHand(pivotPixels,cam,f,g,grip,key,tick,pivotMesh,lowerBody:lowerBody);
                         else if (leadPixels!=null && tick<=8 && (key=="forward" || key=="down" || key=="back"))
                         {
@@ -1790,7 +1795,10 @@ namespace BladeRift.SF4.Editor
                                            key=="kickF" || key=="kickB" || key=="kickD" ? 9 : -1;
                             if (!fullArc && key!="forward")
                                 lastLead = key=="jab" || key=="back" || key=="up" ? -1 : Math.Min(lastLead,9);
-                            if (auditGrip && (key=="kickB" || key=="up")) lastLead=34;
+                            if (auditGrip && key=="up") lastLead=34;
+                            // See the whole pivot, hit stop and the nine-step
+                            // handoff from landing to the first idle grip.
+                            if (auditGrip && key=="kickB") lastLead=57;
                             if (defenseOnly && tick<=lastLead)
                                 SaveCourtFrame(h,Path.Combine(dir,$"lead_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
                             if (key=="forward" || key=="combo")

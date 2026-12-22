@@ -395,7 +395,7 @@ namespace BladeRift.SF4
                 return new SF4WuSwordForm.Pose(0, upper, previousFore, previousHand);
             }
 
-            // The front kick and these five tracks end on a grip different
+            // These tracks end on a grip different
             // from ready. Bring that grip home with the torso, never during
             // a live strike, a guard, a clash or a hit response.
             SF4WuSwordForm.Pose ReleaseGrip(SF4FighterController f, SF4WuSwordForm.Pose target,
@@ -409,6 +409,7 @@ namespace BladeRift.SF4
                 }
                 const float duration = 9f / 60f;
                 if (lastFormMove == MoveId.KickForward || lastFormMove == MoveId.Kick ||
+                    lastFormMove == MoveId.KickBack ||
                     lastFormMove == MoveId.KickUp || lastFormMove == MoveId.WeaponForward ||
                     lastFormMove == MoveId.WeaponBack || lastFormMove == MoveId.WeaponDown)
                 {
@@ -478,7 +479,7 @@ namespace BladeRift.SF4
                         break;
                     case MoveId.KickForward:   joinAge = 4; bodyTicks = 6; break;
                     case MoveId.KickDown:      joinAge = 12; bodyTicks = 8; break;
-                    case MoveId.KickBack:      joinAge = 9; bodyTicks = 7; break;
+                    case MoveId.KickBack:      joinAge = 3; bodyTicks = 9; break;
                     case MoveId.Finisher:
                         turningFromCross = lastFormMove == MoveId.Cross;
                         joinAge = turningFromCross ? SF4WuSwordForm.TurnTicks : 5;
