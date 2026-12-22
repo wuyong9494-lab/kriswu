@@ -12,6 +12,32 @@ internal static class CourtTempoTests
 
     static void Main()
     {
+        foreach (var light in new[]{MoveId.Jab,MoveId.Cross,MoveId.Heavy,MoveId.Finisher})
+        foreach (bool ground in new[]{false,true})
+        foreach (int posture in new[]{85,120,121,1000})
+        for (int a=-1;a<=1;a++)
+        for (int b=-1;b<=1;b++)
+        {
+            var result = SF4CourtTempo.ReadCrossing(a,b,MoveId.Heavy,light,posture,1000,ground,out int winner);
+            var reverse = SF4CourtTempo.ReadCrossing(b,a,light,MoveId.Heavy,1000,posture,ground,out int other);
+            Check(reverse==result && (winner<0 ? other<0 : other==1-winner), "both slots");
+            bool commit = ground && a==1 && b==1 && posture>120 && (light==MoveId.Jab || light==MoveId.Cross);
+            Check(commit==(result==CourtCrossing.HeavyPress),"heavy gate");
+            SF4CourtTempo.ResolveSide(a,b,result,winner==0,out int cost,out int wait,out float kick);
+            SF4CourtTempo.ResolveSide(b,a,result,winner==1,out int rivalCost,out int rivalWait,out float rivalKick);
+            Check(winner==(wait==rivalWait ? -1 : wait<rivalWait ? 0 : 1),"initiative");
+            if (commit)
+            {
+                Check(cost==120 && rivalCost==72 && wait==4 && rivalWait==10 &&
+                    kick==.55f && rivalKick==2.35f && cost<posture,"pay for heavy pressure");
+            }
+            else
+            {
+                SF4CourtTempo.Crossing(a,b,out int oldCost,out int oldWait,out float oldKick);
+                Check(cost==oldCost && wait==oldWait && kick==oldKick,"base rules");
+                if (a==1 && b==-1) Check(result==CourtCrossing.Yield && winner==1,"yield beats heavy");
+            }
+        }
         SF4CourtTempo rhythm = default;
         Check(rhythm.GuardPress()==7, "fresh tap");
         Check(rhythm.GuardPress()==5 && rhythm.GuardPress()==3 && rhythm.GuardPress()==3, "mash penalty");

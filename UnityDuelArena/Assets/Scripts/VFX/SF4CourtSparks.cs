@@ -21,6 +21,7 @@ namespace BladeRift.SF4
             public float sweep;
             public SF4FighterController source, incoming;
             public SF4Collision.Capsule cutZone;
+            public CourtCrossing crossing;
         }
 
         private readonly Burst[] slots = new Burst[4];
@@ -45,6 +46,7 @@ namespace BladeRift.SF4
         public int Serial { get; private set; }
         public CourtTouch LastKind { get; private set; }
         public Vector3 LastPoint { get; private set; }
+        internal CourtCrossing LastCrossing => slots[(next+slots.Length-1)%slots.Length].crossing;
         public SF4Collision.Capsule LastZone => slots[(next+slots.Length-1)%slots.Length].cutZone;
         public int VertexCount => vertices.Count;
         public float LastAge => slots[(next+slots.Length-1)%slots.Length].age;
@@ -117,7 +119,8 @@ namespace BladeRift.SF4
         }
 
         internal void Emit(CourtTouch kind, Vector3 point, SF4FighterController actor, Vector3 blade,
-            bool heavy, bool armored, SF4FighterController incoming, SF4Collision.Capsule cutZone)
+            bool heavy, bool armored, SF4FighterController incoming, SF4Collision.Capsule cutZone,
+            CourtCrossing crossing)
         {
             float side = actor.Facing < 0f ? -1f : 1f;
             // Express the blade in the striker's frame so reversal also reverses
@@ -139,6 +142,23 @@ namespace BladeRift.SF4
                     tint = new Color(1.14f, 1.78f, 2.25f);
                     heading = 1.5f;
                     count = 14;
+                    switch (crossing)
+                    {
+                        case CourtCrossing.HeavyPress:
+                            tint = new Color(3.4f, 1.79f, .45f);
+                            speed = 8.4f; heading = -.23f; count = 20;
+                            break;
+                        case CourtCrossing.Yield:
+                            tint = new Color(.48f, 2.04f, 2.2f);
+                            speed = 6.6f; heading = 1.04f;
+                            break;
+                        case CourtCrossing.Press:
+                            speed = 6.3f; heading = .32f;
+                            break;
+                        case CourtCrossing.Hold:
+                            speed = 4.5f; heading = .04f; count = 10;
+                            break;
+                    }
                     break;
                 case CourtTouch.Deflect:
                 case CourtTouch.StrongCatch:
@@ -169,7 +189,7 @@ namespace BladeRift.SF4
                     break;
             }
 
-            slots[next] = new Burst { kind=kind, point=point, edge=edge, side=side, active=true,
+            slots[next] = new Burst { kind=kind, crossing=crossing, point=point, edge=edge, side=side, active=true,
                 speed=speed, heading=heading, tint=tint, count=count,
                 steelCut = kind==CourtTouch.Cut && actor.Hero==HeroId.WuYong && cutZone.radius>0f,
                 source = incoming != null || cutZone.radius > 0f ? actor : null, incoming = incoming, cutZone = cutZone };
@@ -256,6 +276,7 @@ namespace BladeRift.SF4
             float t=b.age;
             float glow=Mathf.Clamp01(1f-t/.116f);
             bool parry=b.kind==CourtTouch.Deflect || b.kind==CourtTouch.StrongCatch;
+            bool directed=b.kind==CourtTouch.Crossing && b.crossing!=CourtCrossing.Even;
             bool crossed=parry || b.kind==CourtTouch.Crossing || b.kind==CourtTouch.Break;
             bool blunt=b.kind==CourtTouch.Blunt;
             bool steelCut=b.steelCut;
@@ -290,10 +311,10 @@ namespace BladeRift.SF4
                 float life=.105f+.132f*variation;
                 if (t>=life) continue;
                 float alpha=1f-t/life;
-                // Some chips ricochet toward the attacker. Crossed blades
-                // release two opposite sprays off the same impact point.
-                float a=b.heading+(u-.5f)*(crossed ? 2.57f : 1.90f);
-                if (i%(crossed ? 2 : 4)==0) a+=Mathf.PI;
+                // A draw sheds equal sprays. A winning blade drives the fan
+                // along its line with only a few chips ricocheting back.
+                float a=b.heading+(u-.5f)*(directed ? 1.36f : crossed ? 2.57f : 1.90f);
+                if (i%(crossed && !directed ? 2 : 4)==0) a+=Mathf.PI;
                 float v=b.speed*(.48f+.77f*variation);
                 Vector3 launch=new Vector3(b.side*Mathf.Cos(a)*v,Mathf.Sin(a)*v,
                     (Mathf.Repeat(i*.293f,1f)-.62f)*2.1f);

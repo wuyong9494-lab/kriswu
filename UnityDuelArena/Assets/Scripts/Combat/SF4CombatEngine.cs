@@ -6064,13 +6064,17 @@ return;
             }
             int line0 = SF4CourtTempo.SwordLine(latestMoveX[0], fighters[0].Facing, fighters[0].GuardMeter);
             int line1 = SF4CourtTempo.SwordLine(latestMoveX[1], fighters[1].Facing, fighters[1].GuardMeter);
+            bool grounded = !fighters[0].MoveStartedAirborne && !fighters[1].MoveStartedAirborne &&
+                fighters[0].transform.position.y <= .04f && fighters[1].transform.position.y <= .04f;
+            var result = SF4CourtTempo.ReadCrossing(line0, line1, fighters[0].CurrentMove, fighters[1].CurrentMove,
+                fighters[0].GuardMeter, fighters[1].GuardMeter, grounded, out int winner);
             for (int side = 0; side < 2; side++)
             {
                 var fighter = fighters[side];
                 bool groundedSword = fighter.Hero == HeroId.WuYong && !fighter.MoveStartedAirborne &&
                                      fighter.transform.position.y <= .04f;
                 int rivalLine = side == 0 ? line1 : line0;
-                SF4CourtTempo.Crossing(side == 0 ? line0 : line1, rivalLine,
+                SF4CourtTempo.ResolveSide(side == 0 ? line0 : line1, rivalLine, result, side == winner,
                     out int cost, out int recovery, out float recoil);
                 courtPlan[side].ObserveCrossing(rivalLine);
                 StopCourtSwing(side, recovery, recoil);
@@ -6081,14 +6085,23 @@ return;
             courtCrossings++;
             hitStopTicks = 3;
             hitStopAttackerIdx = -1;
-            Vector3 glint = CourtGuardContact(fighters[0], fighters[1], false);
-            vfxPool?.SpawnCourtContact(CourtTouch.Crossing, glint, fighters[0]);
-            SF4NativeBridge.Instance?.EmitSound("blockClang",.90f,0f,1.12f);
-            SF4NativeBridge.Instance?.EmitHaptic(3,.64f);
-            string cue = line0 == line1 ? (line0 > 0 ? "对压" : line0 < 0 ? "分刃" : "交锋") :
-                line0 + line1 == 0 ? (line0 < 0 ? "卸力" : "压空") :
-                line0 + line1 > 0 ? (line0 > 0 ? "压刀" : "失势") :
-                line0 == 0 ? "守线" : "退让";
+            int source = winner < 0 ? 0 : winner;
+            var driver = fighters[source];
+            var rival = fighters[1-source];
+            Vector3 glint = CourtGuardContact(driver, rival, false);
+            vfxPool?.SpawnCourtContact(CourtTouch.Crossing, glint, driver, incoming: rival, crossing: result);
+            bool heavy = result == CourtCrossing.HeavyPress;
+            bool turned = result == CourtCrossing.Yield;
+            SF4NativeBridge.Instance?.EmitSound("blockClang",.90f,0f,heavy ? .83f : turned ? 1.25f : 1.12f);
+            SF4NativeBridge.Instance?.EmitHaptic(3,heavy ? .96f : turned ? .5f : .64f);
+            string cue = result switch
+            {
+                CourtCrossing.HeavyPress => winner == 0 ? "重压" : "被重压",
+                CourtCrossing.Yield => winner == 0 ? "卸力" : "压空",
+                CourtCrossing.Press => winner == 0 ? "压刀" : "失势",
+                CourtCrossing.Hold => winner == 0 ? "守线" : "退让",
+                _ => line0 > 0 ? "对压" : line0 < 0 ? "分刃" : "交锋"
+            };
             ShowCallout(cue,.42f);
             hudDirty = true;
             return true;

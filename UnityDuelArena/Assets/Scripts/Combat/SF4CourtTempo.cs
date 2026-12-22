@@ -2,6 +2,8 @@ using System;
 
 namespace BladeRift.SF4
 {
+    internal enum CourtCrossing { Even, Press, Yield, Hold, HeavyPress }
+
     // One clock per fighter. Called once per live combat tick, never on hit stop.
     public struct SF4CourtTempo
     {
@@ -31,6 +33,51 @@ namespace BladeRift.SF4
         {
             int line = Math.Sign(direction * facing);
             return line > 0 && posture <= 84 ? 0 : line;
+        }
+
+        // Resolve both lines while both moves are still live. A grounded heavy
+        // can commit more posture against a light press, never against a yield.
+        internal const int HeavyPressCost = 120;
+        private static bool IsLight(MoveId id) => id == MoveId.Jab || id == MoveId.Cross;
+
+        internal static CourtCrossing ReadCrossing(int a, int b, MoveId first, MoveId second,
+            int postureA, int postureB, bool grounded, out int winner)
+        {
+            if (a == b)
+            {
+                winner = -1;
+                if (a == 1 && grounded)
+                {
+                    if (first == MoveId.Heavy && IsLight(second) && postureA > HeavyPressCost) winner = 0;
+                    if (second == MoveId.Heavy && IsLight(first) && postureB > HeavyPressCost) winner = 1;
+                }
+                return winner < 0 ? CourtCrossing.Even : CourtCrossing.HeavyPress;
+            }
+            if (a + b == 0)
+            {
+                winner = a < 0 ? 0 : 1;
+                return CourtCrossing.Yield;
+            }
+            if (a + b > 0)
+            {
+                winner = a > 0 ? 0 : 1;
+                return CourtCrossing.Press;
+            }
+            winner = a == 0 ? 0 : 1;
+            return CourtCrossing.Hold;
+        }
+
+        internal static void ResolveSide(int line, int rival, CourtCrossing result, bool won,
+            out int cost, out int recovery, out float recoil)
+        {
+            if (result != CourtCrossing.HeavyPress)
+            {
+                Crossing(line, rival, out cost, out recovery, out recoil);
+                return;
+            }
+            cost = won ? HeavyPressCost : 72;
+            recovery = won ? 4 : 10;
+            recoil = won ? .55f : 2.35f;
         }
 
         public static void Crossing(int line, int rival, out int cost, out int recovery, out float recoil)

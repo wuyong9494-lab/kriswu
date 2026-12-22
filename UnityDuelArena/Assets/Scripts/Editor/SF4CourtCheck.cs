@@ -1888,7 +1888,11 @@ namespace BladeRift.SF4.Editor
                 // Keep the time-dependent idle and guard poses at the same
                 // phase in the small grip run and the full defense run.
                 if (filmCuts || gripOnly) CaptureCrossings();
-                if (fullArc && hero==HeroId.WuYong) CaptureBladeReads();
+                if (fullArc && hero==HeroId.WuYong)
+                {
+                    CaptureBladeReads();
+                    CapturePressure();
+                }
                 if (gripOnly) return;
                 if (defenseOnly && steel != null)
                 {
@@ -1959,6 +1963,54 @@ namespace BladeRift.SF4.Editor
                 }
                 // Keep each sequence in one round. Only restore starting distance
                 // between trials, never the plan or the previous clash result.
+                // Same camera, inputs and time base as actual blade reads. Only
+                // the light fighter's late stick choice changes between takes.
+                void CapturePressure()
+                {
+                    using var log = new StreamWriter(Path.Combine(dir,"pressure.csv"),false);
+                    log.WriteLine("side,heavy,plan,t,clashes,loss,foeLoss,cost,foeCost,stun,foeStun,recoil,foeRecoil,stop,move,foeMove,kind,outcome,vertices,x,y,age");
+                    foreach (int face in new[]{1,-1})
+                    foreach (int slot in new[]{0,1})
+                    foreach (string plan in new[]{"press","yield","hold","equal"})
+                    {
+                        if (slot==1 && plan=="equal") continue;
+                        Begin(face,1.30f);
+                        bool firstHeavy = slot==0 || plan=="equal";
+                        bool secondHeavy = slot==1 || plan=="equal";
+                        int windupA = SF4HeroCatalog.FrameData(f.Hero,firstHeavy ? MoveId.Heavy : MoveId.Jab).startup;
+                        int windupB = SF4HeroCatalog.FrameData(g.Hero,secondHeavy ? MoveId.Heavy : MoveId.Jab).startup;
+                        int start = Math.Max(windupA,windupB);
+                        int first = engine.CrossingsForTest, hp = f.Health, otherHP = g.Health;
+                        int response = plan=="yield" ? -1 : plan=="hold" ? 0 : 1;
+                        for (int t=0;t<=start+20;t++)
+                        {
+                            int after=t-start;
+                            FighterInputState p=default,q=default;
+                            if (after==-windupA) { p.weaponHeldHeavy=firstHeavy; p.weaponPressed=!firstHeavy; }
+                            if (after==-windupB) { q.weaponHeldHeavy=secondHeavy; q.weaponPressed=!secondHeavy; }
+                            if (after>=-2 && after<=0)
+                            {
+                                p.moveX=face*(firstHeavy ? 1 : response);
+                                q.moveX=-face*(secondHeavy ? 1 : response);
+                            }
+                            if (after==4) p.weaponPressed=q.weaponPressed=true;
+                            int guard=f.GuardMeter, otherGuard=g.GuardMeter;
+                            Step(p,q);
+                            if (after < -6) continue;
+                            var fx=h.Vfx;
+                            var point=cam.WorldToViewportPoint(fx.CourtPointForTest);
+                            log.WriteLine(string.Join(",",face,slot,plan,after,engine.CrossingsForTest-first,
+                                hp-f.Health,otherHP-g.Health,guard-f.GuardMeter,otherGuard-g.GuardMeter,
+                                f.StunTicks,g.StunTicks,CourtNumber(-face*f.Velocity.x),CourtNumber(face*g.Velocity.x),
+                                engine.HitStopTicks,f.CurrentMove,g.CurrentMove,fx.CourtContactForTest,
+                                fx.CourtCrossingForTest,fx.CourtVerticesForTest,CourtNumber(point.x),
+                                CourtNumber(point.y),CourtNumber(fx.CourtAgeForTest)));
+                            if (plan=="press" || plan=="yield")
+                                SaveCourtFrame(h,Path.Combine(dir,$"press_{face}_{slot}_{plan}_{after+6:00}.jpg"),rt,img,false,false);
+                        }
+                    }
+                }
+
                 void CaptureBladeReads()
                 {
                     using var log = new StreamWriter(Path.Combine(dir,"blade_read.csv"),false);
