@@ -498,81 +498,95 @@ struct WuMindShortDramaView: View {
         let isGenerating = dramaStore.generatingCharacterIDs.contains(char.id)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
-                VStack(spacing: 4) {
-                    CharacterPortraitPickerButton(referenceImageBase64: char.referenceImageBase64) { b64 in
-                        dramaStore.updateCharacterReferenceImage(characterID: char.id, jpegBase64: b64)
-                        Haptics.success()
-                    }
-                    Text(isLocked ? "已锁脸" : "未定妆")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(isLocked ? .green : .orange)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background((isLocked ? Color.green : Color.orange).opacity(0.14), in: Capsule())
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(char.name).font(.subheadline.weight(.semibold))
-                        Text(char.roleSummary).font(.caption2).foregroundStyle(.secondary)
-                    }
-                    Text(char.appearanceTag)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .frame(maxWidth: 180, alignment: .leading)
-
-                    Menu {
-                        ForEach(WuMindDramaVoicePreset.allCases) { preset in
-                            Button {
-                                dramaStore.updateCharacterVoice(characterID: char.id, voice: preset)
-                            } label: {
-                                Label(preset.displayName, systemImage: preset == char.voicePreset ? "checkmark" : "waveform")
-                            }
-                        }
-                    } label: {
-                        Label(char.voicePreset.displayName, systemImage: "waveform")
-                            .font(.caption.weight(.medium))
-                            .padding(.top, 2)
-                    }
-                    .accessibilityLabel("为\(char.name)选择音色")
-                    .accessibilityValue(char.voicePreset.displayName)
-                    .tint(.primary)
-                }
+                characterPortraitColumn(char, isLocked: isLocked)
+                characterMetaColumn(char)
             }
-
-            HStack(spacing: 8) {
-                if chatStore.channel == .managed {
-                    Button {
-                        dramaStore.generateCharacterPortrait(characterID: char.id)
-                    } label: {
-                        HStack(spacing: 4) {
-                            if isGenerating { ProgressView().controlSize(.mini) }
-                            Image(systemName: isLocked ? "arrow.triangle.2.circlepath" : "sparkles")
-                            Text(isGenerating ? "生成中…" : (isLocked ? "重绘定妆" : "AI 定妆"))
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(DS.Palette.accent)
-                    .disabled(isGenerating)
-                }
-
-                Button {
-                    editingCharacter = char
-                } label: {
-                    Label("编辑外貌", systemImage: "pencil")
-                        .font(.caption2.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                }
-                .buttonStyle(.bordered)
-            }
+            characterActionRow(char, isLocked: isLocked, isGenerating: isGenerating)
         }
         .padding(10)
         .frame(width: 266, alignment: .leading)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(isLocked ? Color.green.opacity(0.35) : DS.Palette.rim, lineWidth: 0.9))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(isLocked ? Color.green.opacity(0.35) : DS.Palette.rim, lineWidth: 0.9)
+        )
+    }
+
+    private func characterPortraitColumn(_ char: WuMindDramaCharacter, isLocked: Bool) -> some View {
+        let badgeColor: Color = isLocked ? .green : .orange
+        return VStack(spacing: 4) {
+            CharacterPortraitPickerButton(referenceImageBase64: char.referenceImageBase64) { b64 in
+                dramaStore.updateCharacterReferenceImage(characterID: char.id, jpegBase64: b64)
+                Haptics.success()
+            }
+            Text(isLocked ? "已锁脸" : "未定妆")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(badgeColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(badgeColor.opacity(0.14), in: Capsule())
+        }
+    }
+
+    private func characterMetaColumn(_ char: WuMindDramaCharacter) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(char.name).font(.subheadline.weight(.semibold))
+                Text(char.roleSummary).font(.caption2).foregroundStyle(.secondary)
+            }
+            Text(char.appearanceTag)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .frame(maxWidth: 180, alignment: .leading)
+
+            Menu {
+                ForEach(WuMindDramaVoicePreset.allCases) { preset in
+                    Button {
+                        dramaStore.updateCharacterVoice(characterID: char.id, voice: preset)
+                    } label: {
+                        Label(preset.displayName, systemImage: preset == char.voicePreset ? "checkmark" : "waveform")
+                    }
+                }
+            } label: {
+                Label(char.voicePreset.displayName, systemImage: "waveform")
+                    .font(.caption.weight(.medium))
+                    .padding(.top, 2)
+            }
+            .accessibilityLabel("为\(char.name)选择音色")
+            .accessibilityValue(char.voicePreset.displayName)
+            .tint(.primary)
+        }
+    }
+
+    private func characterActionRow(_ char: WuMindDramaCharacter, isLocked: Bool, isGenerating: Bool) -> some View {
+        HStack(spacing: 8) {
+            if chatStore.channel == .managed {
+                Button {
+                    dramaStore.generateCharacterPortrait(characterID: char.id)
+                } label: {
+                    HStack(spacing: 4) {
+                        if isGenerating { ProgressView().controlSize(.mini) }
+                        Image(systemName: isLocked ? "arrow.triangle.2.circlepath" : "sparkles")
+                        Text(isGenerating ? "生成中…" : (isLocked ? "重绘定妆" : "AI 定妆"))
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 28)
+                }
+                .buttonStyle(.bordered)
+                .tint(DS.Palette.accent)
+                .disabled(isGenerating)
+            }
+
+            Button {
+                editingCharacter = char
+            } label: {
+                Label("编辑外貌", systemImage: "pencil")
+                    .font(.caption2.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }
+            .buttonStyle(.bordered)
+        }
     }
 
     // MARK: - Tracks and export

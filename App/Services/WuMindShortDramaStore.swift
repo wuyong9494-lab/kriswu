@@ -499,7 +499,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 idempotencyKey: "drama-portrait-\(snapshotProject.id.uuidString.prefix(8))-\(characterID.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
             )
             guard let first = res.data.first,
-                  let rawData = Data(base64Encoded: first.b64JSON),
+                  let rawData = Data(base64Encoded: first.b64_json),
                   let compressedB64 = await Self.compressReferenceImageBase64(from: rawData) else {
                 lastError = "「\(character.name)」定妆照解码失败。"
                 return nil
@@ -590,7 +590,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 idempotencyKey: "drama-kf-\(snapshotProject.id.uuidString.prefix(8))-\(shotID.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
             )
             guard let first = res.data.first,
-                  let rawData = Data(base64Encoded: first.b64JSON),
+                  let rawData = Data(base64Encoded: first.b64_json),
                   let compressedB64 = await Self.compressReferenceImageBase64(from: rawData) else {
                 return existing.isEmpty ? nil : existing
             }
@@ -1347,9 +1347,10 @@ final class WuMindShortDramaStore: ObservableObject {
                     try? FileManager.default.createDirectory(at: dubTempDir, withIntermediateDirectories: true)
                     defer { try? FileManager.default.removeItem(at: dubTempDir) }
 
-                    let ttsToken: String? = useManaged
-                        ? (gatewayUserTokenForTTS ?? (try? await WuMindStore.shared.ensureManagedAccount()))
-                        : nil
+                    var ttsToken: String? = gatewayUserTokenForTTS
+                    if useManaged && ttsToken == nil {
+                        ttsToken = try? await WuMindStore.shared.ensureManagedAccount()
+                    }
                     if let voURL = await WuMindShortDramaComposer.synthesizeVoiceoverAudio(
                         text: effectiveDialogue,
                         preset: character?.voicePreset ?? .narrator,
