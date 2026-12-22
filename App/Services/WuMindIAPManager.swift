@@ -62,13 +62,16 @@ final class WuMindIAPManager: ObservableObject {
             statusNote = "云端自动入账通道当前处于安全暂停状态（AUTO_CREDIT_PAUSED），暂不发起内购。"
             return
         }
-        guard let product = productsByID[pack.id] else {
+        let product: Product
+        if let existing = productsByID[pack.id] {
+            product = existing
+        } else {
             await loadProducts(for: store.managedConfig.resolvedIAPPacks)
-            if productsByID[pack.id] == nil {
+            guard let loaded = productsByID[pack.id] else {
                 statusNote = "未在 App Store Connect 查到商品 \(pack.id)，请确认已在后台创建对应消耗型内购项目。"
                 return
             }
-            return
+            product = loaded
         }
 
         purchasingProductID = pack.id

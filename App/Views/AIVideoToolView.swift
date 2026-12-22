@@ -506,13 +506,45 @@ struct AIVideoToolView: View {
                 .tint(.primary)
 
                 Divider()
-                let channel = useManagedGateway
-                    ? (wmStore.isBillingExempt ? "内置通道 · 免扣费" : "内置通道")
-                    : (AIProviderEndpoints.displayHost(for: model.provider) ?? "官方直连")
-                Label(channel, systemImage: useManagedGateway ? "bolt.shield" : "network")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, DS.Space.s)
+                HStack(spacing: 8) {
+                    let channel = useManagedGateway
+                        ? (wmStore.isBillingExempt ? "WUMIND 内置 · 免扣费" : "WUMIND 内置通道")
+                        : (AIProviderEndpoints.displayHost(for: model.provider) ?? "官方直连")
+                    Label(channel, systemImage: useManagedGateway ? "bolt.shield" : "network")
+                        .font(.footnote)
+                        .foregroundStyle(useManagedGateway ? DS.Palette.accent : .secondary)
+                    Spacer(minLength: 4)
+                    Button {
+                        Haptics.select()
+                        wmStore.setChannel(useManagedGateway ? .ownAPI : .managed)
+                        errorMessage = nil
+                    } label: {
+                        Text(useManagedGateway ? "切至自有 Key" : "改用内置通道")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(DS.Palette.accent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(DS.Palette.accent.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, DS.Space.s)
+
+                if useManagedGateway, let m = activeManagedVideoModel, m.unitPriceYuan > 0 {
+                    let est = m.unitPriceYuan * Double(durationSeconds)
+                    HStack(spacing: 6) {
+                        Text(String(format: "预估 ¥%.2f（%d秒）", est, durationSeconds))
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(DS.Palette.textPrimary)
+                        Spacer()
+                        if let bal = wmStore.managedBalanceYuan {
+                            Text(String(format: "余额 ¥%.2f", bal))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(bal < est && !wmStore.isBillingExempt ? DS.Palette.danger : .secondary)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
             }
 
             if let syncStatusNote, !useManagedGateway {

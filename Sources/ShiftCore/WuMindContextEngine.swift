@@ -28,19 +28,24 @@ public enum WuMindContextEngine {
         public let newCompactedTurnCount: Int
     }
 
-    /// Returns the supported context budget (up to 1M tokens) for a model/provider.
+    /// Returns the realistic native context window budget for a model/provider (capped by `preferredCap`).
     public static func supportedWindowTokens(provider: String, modelID: String, preferredCap: Int = maxSupportedContextTokens) -> Int {
         let clampedCap = min(maxSupportedContextTokens, max(32_000, preferredCap))
         let lower = modelID.lowercased()
         let modelNative: Int
         if provider == "gemini" || lower.contains("gemini") || lower.contains("gpt-4.1") || lower.contains("gpt-5")
-            || lower.contains("claude-sonnet-4") || lower.contains("claude-opus-4") || lower.contains("1m") {
+            || lower.contains("claude-sonnet-4") || lower.contains("claude-opus-4") || lower.contains("deepseek-reasoner")
+            || lower.contains("1m") {
             modelNative = 1_000_000
-        } else if provider == "claude" || provider == "grok" || provider == "openAI" || provider == "deepSeek" {
-            // Allow full user-selected budget up to 1M (auto-compaction safely trims when needed)
-            modelNative = 1_000_000
+        } else if lower.contains("claude-3") || lower.contains("claude-haiku") {
+            modelNative = 200_000
+        } else if lower.contains("gpt-4o") || lower.contains("o1") || lower.contains("o3") || lower.contains("o4")
+            || lower.contains("deepseek") || lower.contains("qwen") || lower.contains("grok-3") || lower.contains("grok-4") {
+            modelNative = 128_000
+        } else if lower.contains("gpt-3.5") || lower.contains("llama-3.1-8b") {
+            modelNative = 64_000
         } else {
-            modelNative = 256_000
+            modelNative = 128_000
         }
         return min(modelNative, clampedCap)
     }

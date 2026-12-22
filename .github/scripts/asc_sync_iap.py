@@ -1,18 +1,32 @@
 #!/usr/bin/env python3
 """Idempotently create and configure the 4 WuMind consumable IAP SKUs in App Store Connect."""
 
+import hashlib
 import json
 import os
+import struct
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 import jwt
 
 BUNDLE_ID = "com.kriswu.shiftreminder"
 API_BASE = "https://api.appstoreconnect.apple.com"
+
+
+def make_review_png(width: int = 1024, height: int = 1024) -> bytes:
+    """Build a valid solid dark-slate PNG in memory using only Python stdlib."""
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    row = b"\x00" + (b"\x14\x18\x24" * width)
+    idat = zlib.compress(row * height, level=6)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 SKUS = [
     {
@@ -307,6 +321,64 @@ def main() -> int:
         except urllib.error.HTTPError as err:
             entry["availability"] = "error"
             entry["notes"].append(f"availability_failed: {format_http_error(err)}")
+
+        # 3b. App Store Review Screenshot (required to exit MISSING_METADATA)
+        try:
+            has_shot = False
+            try:
+                shot = asc_request("GET", f"/v2/inAppPurchases/{iap_id}/appStoreReviewScreenshot", token)
+                if shot.get("data"):
+                    has_shot = True
+            except urllib.error.HTTPError as err:
+                if err.code != 404:
+                    raise
+
+            if has_shot:
+                entry["reviewScreenshot"] = "exists"
+            else:
+                png_bytes = make_review_png(1024, 1024)
+                md5_hex = hashlib.md5(png_bytes).hexdigest()
+                reserve_payload = {
+                    "data": {
+                        "type": "inAppPurchaseAppStoreReviewScreenshots",
+                        "attributes": {
+                            "fileName": f"{product_id}.png",
+                            "fileSize": len(png_bytes),
+                        },
+                        "relationships": {
+                            "inAppPurchaseV2": {
+                                "data": {"type": "inAppPurchases", "id": iap_id}
+                            }
+                        },
+                    }
+                }
+                reserved = asc_request("POST", "/v1/inAppPurchaseAppStoreReviewScreenshots", token, reserve_payload)
+                shot_id = reserved["data"]["id"]
+                ops = (reserved["data"].get("attributes") or {}).get("uploadOperations") or []
+                for op in ops:
+                    op_url = op["url"]
+                    op_method = op.get("method", "PUT")
+                    offset = int(op.get("offset", 0))
+                    length = int(op.get("length", len(png_bytes)))
+                    headers = {h["name"]: h["value"] for h in (op.get("requestHeaders") or [])}
+                    put_req = urllib.request.Request(op_url, data=png_bytes[offset:offset + length], method=op_method, headers=headers)
+                    with urllib.request.urlopen(put_req, timeout=30) as _:
+                        pass
+                commit_payload = {
+                    "data": {
+                        "type": "inAppPurchaseAppStoreReviewScreenshots",
+                        "id": shot_id,
+                        "attributes": {
+                            "uploaded": True,
+                            "sourceFileChecksum": md5_hex,
+                        },
+                    }
+                }
+                asc_request("PATCH", f"/v1/inAppPurchaseAppStoreReviewScreenshots/{shot_id}", token, commit_payload)
+                entry["reviewScreenshot"] = "uploaded"
+        except urllib.error.HTTPError as err:
+            entry["reviewScreenshot"] = "error"
+            entry["notes"].append(f"screenshot_failed: {format_http_error(err)}")
 
         # 4. Read back final state
         try:

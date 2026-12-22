@@ -570,6 +570,7 @@ final class WuMindWorksStore: ObservableObject {
             var offset = 0
             let pageLimit = 80
             let maxPages = 15
+            var r2Available = false
             for _ in 0..<maxPages {
                 guard syncGen == activeSyncGeneration,
                       gateway == wmStore.gatewayBaseURL,
@@ -581,6 +582,9 @@ final class WuMindWorksStore: ObservableObject {
                     limit: pageLimit,
                     offset: offset
                 )
+                if page.objectStorageConfigured == true {
+                    r2Available = true
+                }
                 guard syncGen == activeSyncGeneration,
                       !Task.isCancelled,
                       currentOwnerID == owner,
@@ -597,6 +601,21 @@ final class WuMindWorksStore: ObservableObject {
             works.removeAll { pendingDeletes.shouldSkipRemoteWork($0.id) }
             works.sort { $0.updatedAt > $1.updatedAt }
             saveIndex(for: owner)
+
+            if r2Available {
+                let candidates = works
+                    .filter {
+                        ($0.assetSyncState == "storage_unconfigured" || $0.assetSyncState == "local_only")
+                            && !$0.hasRemoteAsset
+                            && localAssetURL(for: $0) != nil
+                    }
+                    .prefix(3)
+                    .map(\.id)
+                for workID in candidates {
+                    guard !Task.isCancelled, currentOwnerID == owner else { break }
+                    await retryAssetUpload(id: workID)
+                }
+            }
         } catch {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 return

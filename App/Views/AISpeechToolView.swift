@@ -37,7 +37,7 @@ struct AISpeechToolView: View {
 
     init() {
         let selected = WuMindStore.shared
-        _useCloudVoice = State(initialValue: selected.channel == .ownAPI && selected.selectedProvider.multiProvider == .grok)
+        _useCloudVoice = State(initialValue: selected.channel == .managed || selected.selectedProvider.multiProvider == .grok)
     }
 
     private struct Recording: Sendable {
@@ -49,12 +49,6 @@ struct AISpeechToolView: View {
     private enum Consent: Identifiable {
         case speak, transcribe
         var id: Int { self == .speak ? 0 : 1 }
-        var title: String {
-            switch self {
-            case .speak: return "把朗读文字发给 xAI？"
-            case .transcribe: return "把选中的录音发给 OpenAI？"
-            }
-        }
     }
 
     private var busy: Bool { activity != nil }
@@ -134,10 +128,14 @@ struct AISpeechToolView: View {
             if case .failure = result { message = "未能保存音频，请重试。" }
         }
         .alert(item: $consent) { confirmation in
+            let isManaged = store.channel == .managed
+            let titleText = confirmation == .speak
+                ? (isManaged ? "使用 WUMIND 内置通道合成语音？" : "把朗读文字发给 xAI？")
+                : (isManaged ? "使用 WUMIND 内置通道转写录音？" : "把选中的录音发给 OpenAI？")
             let explanation = confirmation == .speak
-                ? "只发送当前朗读文字，由 xAI 合成音频，可能产生 API 费用。不要输入未获授权外发的内容。"
-                : "只发送你选中的完整文件，由 OpenAI 转写，可能产生 API 费用。请确认有权外发录音及其中的声音和内容。MP4 或 WebM 会上传整个所选文件。"
-            return Alert(title: Text(confirmation.title), message: Text(explanation),
+                ? (isManaged ? "只发送当前朗读文字到 WUMIND 内置网关合成音频，按字数实时扣费。" : "只发送当前朗读文字，由 xAI 合成音频，可能产生 API 费用。不要输入未获授权外发的内容。")
+                : (isManaged ? "只发送你选中的完整录音到 WUMIND 内置网关转写文字，按文件大小实时扣费。" : "只发送你选中的完整文件，由 OpenAI 转写，可能产生 API 费用。请确认有权外发录音及其中的声音和内容。MP4 或 WebM 会上传整个所选文件。")
+            return Alert(title: Text(titleText), message: Text(explanation),
                          primaryButton: .default(Text("确认发送")) {
                 switch confirmation {
                 case .speak: synthesize()
@@ -186,15 +184,15 @@ struct AISpeechToolView: View {
                 LabeledContent("朗读方式") {
                     Picker("朗读方式", selection: $useCloudVoice) {
                         Text("本机系统").tag(false)
-                        Text("xAI 云端").tag(true)
+                        Text(store.channel == .managed ? "WUMIND 云端" : "xAI 云端").tag(true)
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
                     .disabled(busy)
                 }
                 if useCloudVoice {
-                    LabeledContent("xAI 音色") {
-                        Picker("xAI 音色", selection: $voice) {
+                    LabeledContent(store.channel == .managed ? "云端音色" : "xAI 音色") {
+                        Picker("云端音色", selection: $voice) {
                             ForEach(AISpeechTool.Voice.allCases, id: \.self) { item in
                                 Text(item.rawValue.capitalized).tag(item)
                             }
@@ -205,12 +203,18 @@ struct AISpeechToolView: View {
                     }
                 }
                 if !busy {
-                    AppPrimaryCTA(title: useCloudVoice ? "xAI 合成" : "系统朗读",
+                    let isManaged = store.channel == .managed
+                    AppPrimaryCTA(title: useCloudVoice ? (isManaged ? "云端合成语音" : "xAI 合成") : "系统朗读",
                                   icon: useCloudVoice ? "waveform" : "speaker.wave.2.fill",
                                   isDisabled: recorder != nil || !validScript) {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                         if useCloudVoice {
-                            guard speechKey(for: .grok) != nil else { return }
+                            if !isManaged {
+                                guard speechKey(for: .grok) != nil else { return }
+                            } else if !store.hasGatewayURL {
+                                message = "WuMind 内置网关地址无效或未配置。"
+                                return
+                            }
                             consent = .speak
                         } else {
                             playLocal()
@@ -223,7 +227,7 @@ struct AISpeechToolView: View {
                 AppSectionCard(title: "上次合成的音频") {
                     Button(action: playCloud) { Label("播放合成音频", systemImage: "play.fill") }
                     Divider()
-                    Button { exporting = true } label: { Label("导出 WAV", systemImage: "square.and.arrow.up") }
+                    Button { exporting = true } label: { Label("导出音频", systemImage: "square.and.arrow.up") }
                 }
                 .disabled(busy || recorder != nil)
             }
@@ -261,7 +265,7 @@ struct AISpeechToolView: View {
                         .foregroundStyle(.secondary)
                     if !busy {
                         if transcript.isEmpty {
-                            AppPrimaryCTA(title: "OpenAI 转文字", icon: "text.alignleft", action: confirmTranscription)
+                            AppPrimaryCTA(title: store.channel == .managed ? "WUMIND 转文字" : "OpenAI 转文字", icon: "text.alignleft", action: confirmTranscription)
                         } else {
                             Button("重新转写", action: confirmTranscription)
                         }
@@ -272,7 +276,7 @@ struct AISpeechToolView: View {
                     importRecording
                     Button("移除录音", role: .destructive) { self.recording = nil }
                 } else {
-                    Text("可录制 60 秒，或导入 20 MB 以内的音频。确认后发送给 OpenAI 转写。")
+                    Text(store.channel == .managed ? "可录制 60 秒，或导入 20 MB 以内的音频。确认后通过 WUMIND 内置通道转写。" : "可录制 60 秒，或导入 20 MB 以内的音频。确认后发送给 OpenAI 转写。")
                         .font(DS.Font.body)
                         .foregroundStyle(.secondary)
                     if transcript.isEmpty {
@@ -459,11 +463,33 @@ struct AISpeechToolView: View {
     }
 
     private func synthesize() {
-        guard let key = speechKey(for: .grok) else { return }
         let requestedScript = script
         let requestedVoice = voice
         synthesized = nil
         stopPlaying()
+        if store.channel == .managed {
+            guard store.hasGatewayURL else {
+                message = "WuMind 内置网关地址无效或未配置。"
+                return
+            }
+            start { id in
+                let token = try await store.ensureManagedAccount()
+                let res = try await WuMindGatewayClient().synthesizeManagedSpeech(
+                    gatewayURL: store.gatewayBaseURL,
+                    userToken: token,
+                    text: requestedScript,
+                    voice: requestedVoice.rawValue
+                )
+                guard activeID == id, !Task.isCancelled else { return }
+                synthesized = res.audioData
+                if let cost = res.costYuan {
+                    message = String(format: "已通过内置通道合成（消耗 ¥%.3f）。", cost)
+                }
+                try? await store.refreshManagedAccount()
+            }
+            return
+        }
+        guard let key = speechKey(for: .grok) else { return }
         start { id in
             let data = try await AISpeechTool().synthesize(requestedScript, voice: requestedVoice, apiKey: key)
             guard activeID == id, !Task.isCancelled else { return }
@@ -473,8 +499,34 @@ struct AISpeechToolView: View {
 
     private func transcribe() {
         guard let recording else { return }
-        guard let key = speechKey(for: .openAI) else { return }
         transcript = ""
+        if store.channel == .managed {
+            guard store.hasGatewayURL else {
+                message = "WuMind 内置网关地址无效或未配置。"
+                return
+            }
+            start { id in
+                let token = try await store.ensureManagedAccount()
+                let mimeMap: [String: String] = ["m4a": "audio/m4a", "mp3": "audio/mpeg", "wav": "audio/wav", "flac": "audio/flac", "ogg": "audio/ogg", "webm": "audio/webm", "mp4": "audio/mp4"]
+                let ext = (recording.name as NSString).pathExtension.lowercased()
+                let mime = mimeMap[ext] ?? "audio/m4a"
+                let res = try await WuMindGatewayClient().transcribeManagedAudio(
+                    gatewayURL: store.gatewayBaseURL,
+                    userToken: token,
+                    audioData: recording.data,
+                    filename: recording.name,
+                    mimeType: mime
+                )
+                guard activeID == id, !Task.isCancelled else { return }
+                transcript = res.text
+                if let cost = res.billing?.costYuan {
+                    message = String(format: "已通过内置通道转写（消耗 ¥%.3f）。", cost)
+                }
+                try? await store.refreshManagedAccount()
+            }
+            return
+        }
+        guard let key = speechKey(for: .openAI) else { return }
         start { id in
             let text = try await AISpeechTool().transcribe(recording.data, format: recording.format, apiKey: key)
             guard activeID == id, !Task.isCancelled else { return }

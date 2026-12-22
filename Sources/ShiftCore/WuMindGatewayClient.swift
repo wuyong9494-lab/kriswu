@@ -1382,7 +1382,7 @@ public struct WuMindGatewayClient: Sendable {
         maxBytes: Int = 8 * 1024 * 1024,
         retryOnTransientNetworkError: Bool = false
     ) async throws -> T {
-        let maxAttempts = retryOnTransientNetworkError ? 2 : 1
+        let maxAttempts = retryOnTransientNetworkError ? 3 : 1
         var data = Data()
         var response: URLResponse?
         for attempt in 1...maxAttempts {
@@ -1400,7 +1400,8 @@ public struct WuMindGatewayClient: Sendable {
                     throw CancellationError()
                 }
                 if attempt < maxAttempts, Self.isTransientNetworkError(error) {
-                    try? await Task.sleep(nanoseconds: 650_000_000)
+                    let delayNs: UInt64 = attempt == 1 ? 450_000_000 : 1_100_000_000
+                    try? await Task.sleep(nanoseconds: delayNs)
                     continue
                 }
                 WuMindGatewayDiagnostics.recordNetworkError(error, host: request.url?.host)

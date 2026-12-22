@@ -849,6 +849,7 @@ public struct WuMindWorkEnvelope: Codable, Equatable, Sendable {
 public struct WuMindWorksListResponse: Codable, Equatable, Sendable {
     public let ok: Bool
     public let userID: String?
+    public let objectStorageConfigured: Bool?
     public let total: Int?
     public let limit: Int?
     public let offset: Int?
@@ -891,7 +892,7 @@ extension WuMindGatewayClient {
         let url = try makeURL(base: gatewayURL, path: path)
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.httpMethod = "GET"
-        let res: WuMindPublicModelsResponse = try await performJSON(req)
+        let res: WuMindPublicModelsResponse = try await performJSON(req, retryOnTransientNetworkError: true)
         return res.models
     }
 
@@ -1227,7 +1228,7 @@ extension WuMindGatewayClient {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         req.httpMethod = "GET"
         req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        return try await performJSON(req)
+        return try await performJSON(req, retryOnTransientNetworkError: true)
     }
 
     public func downloadManagedVideoContent(
@@ -1654,3 +1655,129 @@ private enum PureSHA256 {
         (x >> n) | (x << (32 - n))
     }
 }
+
+// MARK: - Managed Audio (TTS / STT) & Paginated Ledger
+
+public struct WuMindLedgerPageResponse: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let total: Int?
+    public let offset: Int?
+    public let limit: Int?
+    public let hasMore: Bool?
+    public let nextOffset: Int?
+    public let monthlySpendYuan: Double?
+    public let entries: [WuMindLedgerEntry]
+}
+
+public struct WuMindManagedSpeechResult: Sendable {
+    public let audioData: Data
+    public let model: String
+    public let costYuan: Double?
+}
+
+public struct WuMindManagedTranscriptionResult: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let model: String?
+    public let text: String
+    public let billing: WuMindBillingReceipt?
+}
+
+extension WuMindGatewayClient {
+    public func fetchAccountLedgerPage(
+        gatewayURL: String,
+        userToken: String,
+        kind: String? = nil,
+        limit: Int = 50,
+        offset: Int = 0
+    ) async throws -> WuMindLedgerPageResponse {
+        var params = [
+            "limit=\(max(1, min(100, limit)))",
+            "offset=\(max(0, offset))",
+        ]
+        if let kind = kind?.trimmingCharacters(in: .whitespacesAndNewlines), !kind.isEmpty,
+           let enc = kind.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            params.append("kind=\(enc)")
+        }
+        let url = try makeURL(base: gatewayURL, path: "/v1/account/ledger?\(params.joined(separator: "&"))")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        return try await performJSON(req, retryOnTransientNetworkError: true)
+    }
+
+    public func synthesizeManagedSpeech(
+        gatewayURL: String,
+        userToken: String,
+        text: String,
+        voice: String = "alloy",
+        model: String = "gpt-4o-mini-tts",
+        format: String = "mp3",
+        idempotencyKey: String? = nil
+    ) async throws -> WuMindManagedSpeechResult {
+        let url = try makeURL(base: gatewayURL, path: "/v1/audio/speech")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
+            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "model": model,
+            "input": text,
+            "voice": voice,
+            "format": format,
+        ])
+        let data: Data
+        let response: URLResponse
+        do {
+            try Task.checkCancellation()
+            (data, response) = try await dataTransport(req)
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if Self.isCancellationError(error) { throw CancellationError() }
+            throw GatewayError.network
+        }
+        guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
+        guard (200..<300).contains(http.statusCode), !data.isEmpty else {
+            throw Self.mapHTTPError(statusCode: http.statusCode, data: data)
+        }
+        let costHeader = http.value(forHTTPHeaderField: "X-WuMind-Cost-Yuan").flatMap(Double.init)
+        let modelHeader = http.value(forHTTPHeaderField: "X-WuMind-Model") ?? model
+        return WuMindManagedSpeechResult(audioData: data, model: modelHeader, costYuan: costHeader)
+    }
+
+    public func transcribeManagedAudio(
+        gatewayURL: String,
+        userToken: String,
+        audioData: Data,
+        filename: String,
+        mimeType: String,
+        model: String = "whisper-1",
+        language: String? = "zh",
+        idempotencyKey: String? = nil
+    ) async throws -> WuMindManagedTranscriptionResult {
+        let url = try makeURL(base: gatewayURL, path: "/v1/audio/transcriptions")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
+            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
+        }
+        var payload: [String: Any] = [
+            "model": model,
+            "audioBase64": audioData.base64EncodedString(),
+            "filename": filename,
+            "mimeType": mimeType,
+        ]
+        if let lang = language?.trimmingCharacters(in: .whitespacesAndNewlines), !lang.isEmpty {
+            payload["language"] = lang
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        return try await performJSON(req, maxBytes: 4 * 1024 * 1024)
+    }
+}
+

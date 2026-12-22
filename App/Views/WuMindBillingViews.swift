@@ -1816,6 +1816,14 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
                      : "管理员密钥仅保存在本机钥匙串，切换网关不会沿用其他地址的密钥。")
             }
 
+            Section("健康驾驶舱") {
+                LabeledContent("文字模型已启用", value: "\(wumind.enabledManagedModels.count) 个")
+                LabeledContent("生图模型已启用", value: "\(wumind.enabledManagedImageModels.count) 个")
+                LabeledContent("视频模型已启用", value: "\(wumind.enabledManagedVideoModels.count) 个")
+                LabeledContent("自动入账通道", value: wumind.managedConfig.isAutoCreditPaused ? "已暂停" : "已开启")
+                LabeledContent("Apple 内购套餐", value: "\(wumind.managedConfig.resolvedIAPPacks.count) 档")
+            }
+
             if let s = summary {
                 Section("全站账务核对快照") {
                     LabeledContent("注册用户总数", value: "\(s.userCount) 人")

@@ -1309,3 +1309,275 @@ export async function handleManagedVideoContent(request, env, jobID, { json, aut
     },
   });
 }
+
+// ============================================================================
+// Managed Audio TTS (POST /v1/audio/speech) & STT (POST /v1/audio/transcriptions)
+// ============================================================================
+
+const AUDIO_TTS_MODELS = new Set(["tts-1", "tts-1-hd", "gpt-4o-mini-tts"]);
+const AUDIO_STT_MODELS = new Set(["whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
+
+function resolveAudioSupply(env) {
+  const aihubmixKey = String(env.AIHUBMIX_API_KEY || "").trim();
+  const openaiKey = String(env.OPENAI_API_KEY || "").trim();
+  if (aihubmixKey) {
+    const rawBase = String(env.AIHUBMIX_BASE_URL || "https://aihubmix.com").trim().replace(/\/+$/, "");
+    const baseOrigin = rawBase.endsWith("/v1") ? rawBase.slice(0, -3) : rawBase;
+    return { provider: "aihubmix", baseOrigin, key: aihubmixKey, extraHeaders: env.AIHUBMIX_APP_CODE ? { "APP-Code": String(env.AIHUBMIX_APP_CODE).trim() } : {} };
+  }
+  if (openaiKey) {
+    return { provider: "openAI", baseOrigin: "https://api.openai.com", key: openaiKey, extraHeaders: {} };
+  }
+  return null;
+}
+
+export async function handleManagedAudioSpeech(request, env, { json, authenticateUser, randomCode }) {
+  const user = await authenticateUser(request, env);
+  if (!user) return json({ error: "未授权，请先登录 WUMIND 账号。", code: "unauthorized" }, 401);
+
+  const supply = resolveAudioSupply(env);
+  if (!supply) {
+    return json({ error: "网关尚未配置语音合成上游 Key（AIHUBMIX_API_KEY / OPENAI_API_KEY）。", code: "upstream_key_missing" }, 503);
+  }
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式错误。" }, 400); }
+
+  const input = String(body.input || body.text || "").trim();
+  if (!input) return json({ error: "朗读文本不能为空。", code: "empty_input" }, 400);
+  if (input.length > 4096) return json({ error: "单次语音合成文本不能超过 4096 字。", code: "input_too_long" }, 400);
+
+  const requestedModel = String(body.model || "gpt-4o-mini-tts").trim();
+  const model = AUDIO_TTS_MODELS.has(requestedModel) ? requestedModel : "tts-1";
+  const voice = String(body.voice || "alloy").trim() || "alloy";
+  const format = ["mp3", "wav", "aac", "opus", "flac"].includes(String(body.format || body.response_format || "mp3").toLowerCase())
+    ? String(body.format || body.response_format || "mp3").toLowerCase()
+    : "mp3";
+
+  // Conservative CNY retail price: ¥0.18 / 1,000 chars (min ¥0.02)
+  const costYuan = Math.max(0.02, Math.round((input.length / 1000) * 0.18 * 10000) / 10000);
+  const reserveMicros = yuanToMicros(costYuan);
+  const exempt = isUserBillingExempt(env, user);
+  const idempotencyKey = extractIdempotencyKey(request, body);
+  let reservationID = null;
+
+  if (exempt) {
+    const cap = await checkAdminExemptQuota(env, user, reserveMicros);
+    if (!cap.allowed) return json({ error: cap.error, code: cap.code }, cap.status);
+  } else {
+    const reserve = await reserveCreditAtomic(env, {
+      userID: user.id,
+      idempotencyKey,
+      kind: "audio_tts",
+      modelID: model,
+      reserveMicros,
+      ttlSeconds: 120,
+      randomCode,
+    });
+    if (reserve.insufficient) {
+      return json({
+        error: `可用余额不足（可用 ¥${microsToYuan(reserve.availableMicros)}，本次预估 ¥${microsToYuan(reserveMicros)}），请先充值。`,
+        code: "insufficient_balance",
+      }, 402);
+    }
+    if (reserve.duplicateInFlight) {
+      return json({ error: "相同语音合成任务正在处理中，请稍候。", code: "idempotency_in_progress" }, 409);
+    }
+    reservationID = reserve.reservationID || reserve.reservation?.id || null;
+  }
+
+  try {
+    const resp = await upstreamFetch(`${supply.baseOrigin}/v1/audio/speech`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${supply.key}`,
+        ...(supply.extraHeaders || {}),
+      },
+      body: JSON.stringify({ model, input, voice, response_format: format }),
+    }, UPSTREAM_TIMEOUTS.download);
+
+    if (!resp.ok) {
+      const raw = await resp.text().catch(() => "");
+      if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `tts_http_${resp.status}` });
+      const { clean } = sanitizeErrorMessage(resp.status, raw, supply);
+      return json({ error: `语音合成失败（${clean}），本次未扣费。`, code: `tts_upstream_${resp.status}` }, 502);
+    }
+
+    const audioBytes = new Uint8Array(await resp.arrayBuffer());
+    if (!audioBytes.byteLength) {
+      if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "tts_empty_audio" });
+      return json({ error: "上游未返回有效音频，本次未扣费。", code: "tts_empty_audio" }, 502);
+    }
+
+    if (exempt) {
+      await recordAdminExemptUsage(env, {
+        userID: user.id,
+        kind: "admin_exempt_audio_tts",
+        provider: supply.provider,
+        model,
+        upstreamCostMicros: reserveMicros,
+        note: `语音合成 · ${input.length}字`,
+      });
+    } else if (reservationID) {
+      await settleReservationAtomic(env, {
+        reservationID,
+        userID: user.id,
+        actualMicros: reserveMicros,
+        kind: "audio_tts",
+        provider: supply.provider,
+        model,
+        promptTokens: input.length,
+        completionTokens: 0,
+        note: `语音合成 · ${model} · ${input.length}字`,
+      });
+    }
+
+    const mimeMap = { mp3: "audio/mpeg", wav: "audio/wav", aac: "audio/aac", opus: "audio/ogg", flac: "audio/flac" };
+    return new Response(audioBytes, {
+      status: 200,
+      headers: {
+        "Content-Type": mimeMap[format] || "audio/mpeg",
+        "X-WuMind-Cost-Yuan": String(microsToYuan(reserveMicros)),
+        "X-WuMind-Model": model,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (err) {
+    if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "tts_exception" });
+    return json({ error: `语音合成异常（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 140)}），本次未扣费。`, code: "tts_exception" }, 502);
+  }
+}
+
+export async function handleManagedAudioTranscriptions(request, env, { json, authenticateUser, randomCode }) {
+  const user = await authenticateUser(request, env);
+  if (!user) return json({ error: "未授权，请先登录 WUMIND 账号。", code: "unauthorized" }, 401);
+
+  const supply = resolveAudioSupply(env);
+  if (!supply) {
+    return json({ error: "网关尚未配置语音转写上游 Key（AIHUBMIX_API_KEY / OPENAI_API_KEY）。", code: "upstream_key_missing" }, 503);
+  }
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式错误。" }, 400); }
+
+  const b64 = String(body.audioBase64 || body.base64Data || "").trim();
+  if (!b64) return json({ error: "录音数据不能为空。", code: "empty_audio" }, 400);
+  let audioBytes;
+  try {
+    audioBytes = decodeBase64Bytes(b64);
+  } catch {
+    return json({ error: "录音 Base64 解码失败。", code: "invalid_audio_base64" }, 400);
+  }
+  if (!audioBytes.byteLength) return json({ error: "录音内容为空。", code: "empty_audio" }, 400);
+  if (audioBytes.byteLength > 20 * 1024 * 1024) {
+    return json({ error: "单次录音转写文件不能超过 20 MB。", code: "audio_too_large" }, 413);
+  }
+
+  const requestedModel = String(body.model || "whisper-1").trim();
+  const model = AUDIO_STT_MODELS.has(requestedModel) ? requestedModel : "whisper-1";
+  const filename = String(body.filename || "audio.m4a").replace(/[^\w.\-]/g, "_").slice(0, 80) || "audio.m4a";
+  const mimeType = String(body.mimeType || "audio/m4a").split(";")[0].trim() || "audio/m4a";
+  const language = String(body.language || "").trim().slice(0, 12);
+
+  // Conservative per-request STT charge: ¥0.06 baseline + ¥0.04 per MB above 1 MB (capped at ¥1.50)
+  const sizeMB = audioBytes.byteLength / (1024 * 1024);
+  const costYuan = Math.min(1.5, Math.round((0.06 + Math.max(0, sizeMB - 1) * 0.04) * 10000) / 10000);
+  const reserveMicros = yuanToMicros(costYuan);
+  const exempt = isUserBillingExempt(env, user);
+  const idempotencyKey = extractIdempotencyKey(request, body);
+  let reservationID = null;
+
+  if (exempt) {
+    const cap = await checkAdminExemptQuota(env, user, reserveMicros);
+    if (!cap.allowed) return json({ error: cap.error, code: cap.code }, cap.status);
+  } else {
+    const reserve = await reserveCreditAtomic(env, {
+      userID: user.id,
+      idempotencyKey,
+      kind: "audio_stt",
+      modelID: model,
+      reserveMicros,
+      ttlSeconds: 180,
+      randomCode,
+    });
+    if (reserve.insufficient) {
+      return json({
+        error: `可用余额不足（可用 ¥${microsToYuan(reserve.availableMicros)}，本次预估 ¥${microsToYuan(reserveMicros)}），请先充值。`,
+        code: "insufficient_balance",
+      }, 402);
+    }
+    if (reserve.duplicateInFlight) {
+      return json({ error: "相同录音转写任务正在处理中，请稍候。", code: "idempotency_in_progress" }, 409);
+    }
+    reservationID = reserve.reservationID || reserve.reservation?.id || null;
+  }
+
+  try {
+    const form = new FormData();
+    form.append("file", new Blob([audioBytes], { type: mimeType }), filename);
+    form.append("model", model);
+    if (language) form.append("language", language);
+
+    const resp = await upstreamFetch(`${supply.baseOrigin}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${supply.key}`,
+        ...(supply.extraHeaders || {}),
+      },
+      body: form,
+    }, UPSTREAM_TIMEOUTS.chat);
+
+    if (!resp.ok) {
+      const raw = await resp.text().catch(() => "");
+      if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `stt_http_${resp.status}` });
+      const { clean } = sanitizeErrorMessage(resp.status, raw, supply);
+      return json({ error: `语音转写失败（${clean}），本次未扣费。`, code: `stt_upstream_${resp.status}` }, 502);
+    }
+
+    const result = await resp.json().catch(() => ({}));
+    const text = String(result.text || "").trim();
+
+    if (exempt) {
+      await recordAdminExemptUsage(env, {
+        userID: user.id,
+        kind: "admin_exempt_audio_stt",
+        provider: supply.provider,
+        model,
+        upstreamCostMicros: reserveMicros,
+        note: `语音转写 · ${filename}`,
+      });
+    } else if (reservationID) {
+      await settleReservationAtomic(env, {
+        reservationID,
+        userID: user.id,
+        actualMicros: reserveMicros,
+        kind: "audio_stt",
+        provider: supply.provider,
+        model,
+        promptTokens: 0,
+        completionTokens: text.length,
+        note: `语音转写 · ${model}`,
+      });
+    }
+
+    const freshUser = await env.DB.prepare("SELECT balance_micros, reserved_micros FROM users WHERE id = ?").bind(user.id).first();
+    const bal = Number(freshUser?.balance_micros || 0);
+    const res = Number(freshUser?.reserved_micros || 0);
+    return json({
+      ok: true,
+      model,
+      text,
+      billing: {
+        costYuan: exempt ? 0 : microsToYuan(reserveMicros),
+        balanceYuan: microsToYuan(bal),
+        availableYuan: microsToYuan(Math.max(0, bal - res)),
+        adminExempt: exempt,
+      },
+    });
+  } catch (err) {
+    if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "stt_exception" });
+    return json({ error: `语音转写异常（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 140)}），本次未扣费。`, code: "stt_exception" }, 502);
+  }
+}
+

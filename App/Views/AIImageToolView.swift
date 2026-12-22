@@ -1344,20 +1344,38 @@ struct AIImageToolView: View {
     }
 
     private var generateBar: some View {
-        HStack(spacing: DS.Space.s) {
-            if promptFocused {
-                Button { dismissKeyboard() } label: {
-                    Image(systemName: "keyboard.chevron.compact.down").frame(width: 44, height: 44)
+        VStack(spacing: 6) {
+            if useManagedGateway, let m = activeManagedImageModel, m.unitPriceYuan > 0 {
+                let count = referenceImage != nil ? 1 : batchCount
+                let est = m.unitPriceYuan * Double(count)
+                HStack(spacing: 6) {
+                    Text(String(format: "预估 ¥%.2f（%d 张 · %@）", est, count, m.displayName))
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(DS.Palette.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let bal = wmStore.managedBalanceYuan {
+                        Text(String(format: "余额 ¥%.2f", bal))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(bal < est && !wmStore.isBillingExempt ? DS.Palette.danger : .secondary)
+                    }
                 }
-                .accessibilityLabel("收起键盘")
-                .accessibilityIdentifier("ai.image.dismissKeyboard")
             }
-            AppPrimaryCTA(title: isGenerating ? "停止生成" : "生成图片",
-                          icon: isGenerating ? "stop.fill" : "photo", tint: isGenerating ? DS.Palette.danger : DS.Palette.accent,
-                          isDisabled: !isGenerating && !isPromptValid) {
-                if isGenerating { stopGeneration() } else { handleGenerateTap() }
+            HStack(spacing: DS.Space.s) {
+                if promptFocused {
+                    Button { dismissKeyboard() } label: {
+                        Image(systemName: "keyboard.chevron.compact.down").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("收起键盘")
+                    .accessibilityIdentifier("ai.image.dismissKeyboard")
+                }
+                AppPrimaryCTA(title: isGenerating ? "停止生成" : "生成图片",
+                              icon: isGenerating ? "stop.fill" : "photo", tint: isGenerating ? DS.Palette.danger : DS.Palette.accent,
+                              isDisabled: !isGenerating && !isPromptValid) {
+                    if isGenerating { stopGeneration() } else { handleGenerateTap() }
+                }
+                .accessibilityIdentifier("ai.image.generate")
             }
-            .accessibilityIdentifier("ai.image.generate")
         }
         .padding(.horizontal, DS.Space.m)
         .padding(.vertical, DS.Space.xs)

@@ -33,7 +33,7 @@ SANDBOX_BALANCE_CAP_YUAN = "50"
 ADMIN_TOPUP_MAX_SINGLE_YUAN = "500"
 ADMIN_TOPUP_DAILY_CAP_YUAN = "5000"
 # Hard server-side output token ceiling per chat turn (pre-reserved before upstream call, settled on actual usage).
-CHAT_MAX_OUTPUT_TOKENS = "4096"
+CHAT_MAX_OUTPUT_TOKENS = "16384"
 # Set to "true" to also require live Apple App Store Server API v1 cross-check in addition to Apple Root CA - G3 x5c JWS verification.
 REQUIRE_APPLE_SERVER_API = "false"
 # Legacy fallback AIHubMix allowlist (comma-separated, fail-closed when OPEN_ALL_MODELS is not "true").

@@ -1784,7 +1784,9 @@ const ALLOWED_REALTIME_MODELS = new Set([
   "gpt-realtime-2.1",
   "gpt-realtime-2.1-mini",
   "gpt-realtime",
+  "gpt-realtime-mini",
   "gpt-realtime-2",
+  "gpt-4o-realtime-preview",
 ]);
 
 export async function handleRealtimeWebSocketProxy(request, env, { json, authenticateUser, sha256Hex }) {
@@ -1852,27 +1854,45 @@ export async function handleRealtimeWebSocketProxy(request, env, { json, authent
     return json({ error: "网关尚未配置实时语音上游 API Key（AIHUBMIX_API_KEY / OPENAI_API_KEY）。", code: "upstream_key_missing" }, 503);
   }
   const upstreamOrigin = aihubmixKey ? resolveAIHubMixBaseOrigin(env) : "https://api.openai.com";
-  const upstreamURL = `${upstreamOrigin}/v1/realtime?model=${encodeURIComponent(model)}`;
+  const candidateModels = (aihubmixKey && model !== "gpt-4o-realtime-preview")
+    ? [model, "gpt-4o-realtime-preview"]
+    : [model];
 
-  // Server-side WebSocket handshake: NEVER forward browser Origin header (AIHubMix rejects Origin!)
-  const upstreamResp = await upstreamFetch(upstreamURL, {
-    headers: {
-      Upgrade: "websocket",
-      Authorization: `Bearer ${upstreamKey}`,
-    },
-  }, UPSTREAM_TIMEOUTS.auth);
+  let upstreamResp = null;
+  let connectedModel = model;
+  let lastStatus = 0;
+  let lastRawErr = "";
 
-  if (upstreamResp.status !== 101 || !upstreamResp.webSocket) {
-    const rawErr = await upstreamResp.text().catch(() => "");
-    if (isUpstreamBalanceError(upstreamResp.status, rawErr)) {
+  for (const candidateModel of candidateModels) {
+    const upstreamURL = `${upstreamOrigin}/v1/realtime?model=${encodeURIComponent(candidateModel)}`;
+    // Server-side WebSocket handshake: NEVER forward browser Origin header (AIHubMix rejects Origin!)
+    const resp = await upstreamFetch(upstreamURL, {
+      headers: {
+        Upgrade: "websocket",
+        Authorization: `Bearer ${upstreamKey}`,
+        "OpenAI-Beta": "realtime=v1",
+      },
+    }, UPSTREAM_TIMEOUTS.auth);
+
+    if (resp.status === 101 && resp.webSocket) {
+      upstreamResp = resp;
+      connectedModel = candidateModel;
+      break;
+    }
+    lastStatus = resp.status;
+    lastRawErr = await resp.text().catch(() => "");
+    if (isUpstreamBalanceError(lastStatus, lastRawErr)) {
       return json({
         error: "上游 API 余额不足，请管理员前往上游控制台充值（非 App 钱包余额问题）。",
         code: "upstream_balance_insufficient",
       }, 502);
     }
+  }
+
+  if (!upstreamResp) {
     return json({
-      error: `实时语音上游握手失败（HTTP ${upstreamResp.status}）：${redactUpstreamDiagnostic(rawErr, upstreamKey).slice(0, 220)}`,
-      code: `realtime_upstream_${upstreamResp.status}`,
+      error: `实时语音上游握手失败（HTTP ${lastStatus}）：${redactUpstreamDiagnostic(lastRawErr, upstreamKey).slice(0, 220)}`,
+      code: `realtime_upstream_${lastStatus}`,
     }, 502);
   }
 
@@ -1922,27 +1942,31 @@ export async function handleRealtimeWebSocketProxy(request, env, { json, authent
               userID: user.id,
               kind: "admin_exempt_realtime_voice",
               provider: aihubmixKey ? "aihubmix" : "openAI",
-              model,
+              model: connectedModel,
               promptTokens: inTok,
               completionTokens: outTok,
               upstreamCostMicros: costMicros,
-              note: `实时语音 · ${model}`,
+              note: `实时语音 · ${connectedModel}`,
             });
           } else {
-            const cur = await env.DB.prepare("SELECT balance_micros FROM users WHERE id = ?").bind(user.id).first();
-            const before = Number(cur?.balance_micros || 0);
-            const deducted = Math.min(before, costMicros);
-            const after = before - deducted;
-            await env.DB.batch([
-              env.DB.prepare(
-                "UPDATE users SET balance_micros = ?, total_spent_micros = total_spent_micros + ?, upstream_spent_micros = upstream_spent_micros + ?, updated_at = datetime('now') WHERE id = ?"
-              ).bind(after, deducted, costMicros, user.id),
-              env.DB.prepare(
-                `INSERT INTO ledger
-                 (user_id, kind, provider, model, prompt_tokens, completion_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, note)
-                 VALUES (?, 'realtime_voice', ?, ?, ?, ?, ?, ?, ?, ?, 'production', ?)`
-              ).bind(user.id, aihubmixKey ? "aihubmix" : "openAI", model, inTok, outTok, deducted, costMicros, before, after, `实时语音 · ${model}`),
-            ]);
+            // Atomic balance deduction to avoid lost-update races under concurrent requests
+            await env.DB.prepare(
+              `UPDATE users
+               SET total_spent_micros = total_spent_micros + MIN(balance_micros, ?),
+                   upstream_spent_micros = upstream_spent_micros + ?,
+                   balance_micros = MAX(0, balance_micros - ?),
+                   updated_at = datetime('now')
+               WHERE id = ?`
+            ).bind(costMicros, costMicros, costMicros, user.id).run();
+            const updatedRow = await env.DB.prepare("SELECT balance_micros FROM users WHERE id = ?").bind(user.id).first();
+            const after = Number(updatedRow?.balance_micros || 0);
+            const before = after + costMicros;
+            const deducted = Math.max(0, before - after);
+            await env.DB.prepare(
+              `INSERT INTO ledger
+               (user_id, kind, provider, model, prompt_tokens, completion_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, note)
+               VALUES (?, 'realtime_voice', ?, ?, ?, ?, ?, ?, ?, ?, 'production', ?)`
+            ).bind(user.id, aihubmixKey ? "aihubmix" : "openAI", connectedModel, inTok, outTok, deducted, costMicros, before, after, `实时语音 · ${connectedModel}`).run();
             if (after <= 0) {
               try { serverWS.close(1008, "insufficient_balance"); } catch {}
               try { upstreamWS.close(); } catch {}

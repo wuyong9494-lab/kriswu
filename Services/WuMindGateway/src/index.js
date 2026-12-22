@@ -45,6 +45,8 @@ import {
   handleManagedVideoCreate,
   handleManagedVideoStatus,
   handleManagedVideoContent,
+  handleManagedAudioSpeech,
+  handleManagedAudioTranscriptions,
 } from "./media-routes.js";
 import {
   isUserBillingExempt,
@@ -1095,7 +1097,7 @@ async function handleChatCompletions(request, env, ctx) {
   // 1. Check server-verified Admin fee-waiver OR enforce strict pre-request credit reservation
   const isExempt = isUserBillingExempt(env, user);
   let reservationID = null;
-  let maxOutputTokens = Math.max(256, Math.min(32768, parseInt(env.CHAT_MAX_OUTPUT_TOKENS || (deepThinking ? "8192" : "4096"), 10) || 4096));
+  let maxOutputTokens = Math.max(256, Math.min(32768, parseInt(env.CHAT_MAX_OUTPUT_TOKENS || (deepThinking ? "32768" : "16384"), 10) || 16384));
 
   if (isExempt) {
     const requested = body.maxTokens ?? body.max_tokens;
@@ -4336,6 +4338,54 @@ export default {
         if (!user) return json({ error: "未授权。" }, 401);
         return json(await fetchAccountPayload(user, env));
       }
+      if (request.method === "GET" && path === "/v1/account/ledger") {
+        const user = await authenticateUser(request, env);
+        if (!user) return json({ error: "未授权。" }, 401);
+        const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get("limit") || "50", 10) || 50));
+        const offset = Math.max(0, parseInt(url.searchParams.get("offset") || "0", 10) || 0);
+        const kind = String(url.searchParams.get("kind") || "").trim();
+        const countRow = kind
+          ? await env.DB.prepare("SELECT COUNT(*) AS cnt FROM ledger WHERE user_id = ? AND kind = ?").bind(user.id, kind).first()
+          : await env.DB.prepare("SELECT COUNT(*) AS cnt FROM ledger WHERE user_id = ?").bind(user.id).first();
+        const total = Number(countRow?.cnt || 0);
+        const rowsRes = kind
+          ? await env.DB.prepare(
+              "SELECT id, kind, provider, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, operator_id, note, created_at FROM ledger WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT ? OFFSET ?"
+            ).bind(user.id, kind, limit, offset).all()
+          : await env.DB.prepare(
+              "SELECT id, kind, provider, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, operator_id, note, created_at FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?"
+            ).bind(user.id, limit, offset).all();
+        const monthRes = await env.DB.prepare(
+          "SELECT COALESCE(SUM(cost_micros), 0) AS m_cost FROM ledger WHERE user_id = ? AND cost_micros > 0 AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')"
+        ).bind(user.id).first();
+        const items = (rowsRes.results || []).map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          provider: r.provider,
+          model: r.model,
+          promptTokens: r.prompt_tokens,
+          completionTokens: r.completion_tokens,
+          reasoningTokens: r.reasoning_tokens,
+          costYuan: microsToYuan(r.cost_micros),
+          upstreamCostYuan: microsToYuan(r.upstream_cost_micros),
+          balanceBeforeYuan: microsToYuan(r.balance_before_micros),
+          balanceAfterYuan: microsToYuan(r.balance_after_micros),
+          environment: r.environment || "production",
+          note: r.note,
+          createdAt: r.created_at,
+        }));
+        const nextOffset = offset + items.length < total ? offset + items.length : null;
+        return json({
+          ok: true,
+          total,
+          offset,
+          limit,
+          hasMore: nextOffset !== null,
+          nextOffset,
+          monthlySpendYuan: microsToYuan(monthRes?.m_cost || 0),
+          entries: items,
+        });
+      }
       if (request.method === "POST" && path === "/v1/account/redeem") {
         return await handleRedeem(request, env);
       }
@@ -4381,6 +4431,12 @@ export default {
       if (request.method === "GET" && path.startsWith("/v1/videos/")) {
         const jobID = decodeURIComponent(path.slice("/v1/videos/".length));
         return await handleManagedVideoStatus(request, env, jobID, { json, authenticateUser });
+      }
+      if (request.method === "POST" && path === "/v1/audio/speech") {
+        return await handleManagedAudioSpeech(request, env, { json, authenticateUser, randomCode });
+      }
+      if (request.method === "POST" && path === "/v1/audio/transcriptions") {
+        return await handleManagedAudioTranscriptions(request, env, { json, authenticateUser, randomCode });
       }
       if (request.method === "GET" && path === "/v1/realtime") {
         return await handleRealtimeWebSocketProxy(request, env, { json, authenticateUser, sha256Hex });

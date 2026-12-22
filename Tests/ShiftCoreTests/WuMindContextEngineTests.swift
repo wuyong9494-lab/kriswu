@@ -21,6 +21,18 @@ final class WuMindContextEngineTests: XCTestCase {
             WuMindContextEngine.supportedWindowTokens(provider: "openAI", modelID: "gpt-4.1", preferredCap: 256_000),
             256_000
         )
+        XCTAssertEqual(
+            WuMindContextEngine.supportedWindowTokens(provider: "claude", modelID: "claude-3-7-sonnet-20250219", preferredCap: 1_000_000),
+            200_000
+        )
+        XCTAssertEqual(
+            WuMindContextEngine.supportedWindowTokens(provider: "openAI", modelID: "gpt-4o", preferredCap: 1_000_000),
+            128_000
+        )
+        XCTAssertEqual(
+            WuMindContextEngine.supportedWindowTokens(provider: "deepSeek", modelID: "deepseek-chat", preferredCap: 1_000_000),
+            128_000
+        )
     }
 
     func testAutoCompactionTriggersAtThresholdAndPreservesRecentTurns() {

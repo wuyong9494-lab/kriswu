@@ -534,23 +534,23 @@ private struct MonthKPIStrip: View {
 
         HStack(spacing: DS.Space.xs) {
             NavigationLink { WorkloadView() } label: {
-                kpiCell(value: "\(me?.workDays ?? 0)", unit: "天", label: "本月工作量", color: DS.Palette.textPrimary)
+                kpiCell(value: "\(me?.workDays ?? 0)", unit: "天", label: "本月工作量", color: DS.Palette.accent)
             }
             .buttonStyle(PressableStyle())
 
             NavigationLink { WorkloadView() } label: {
-                kpiCell(value: "\(me?.dutyDays ?? 0)", unit: "次", label: "本月遥测", color: DS.Palette.accent)
+                kpiCell(value: "\(me?.dutyDays ?? 0)", unit: "次", label: "本月遥测", color: DS.Palette.vivid[1])
             }
             .buttonStyle(PressableStyle())
 
             NavigationLink { RestTrendView() } label: {
                 kpiCell(value: rest.map(String.init) ?? "—", unit: rest == nil ? "" : "天",
-                        label: "待休余额", color: (rest ?? 0) < 0 ? DS.Palette.danger : DS.Palette.textPrimary)
+                        label: "待休余额", color: (rest ?? 0) < 0 ? DS.Palette.danger : DS.Palette.vivid[4])
             }
             .buttonStyle(PressableStyle())
 
             NavigationLink { DutyForecastView() } label: {
-                kpiCell(value: nextDutyShort, unit: "", label: "下次遥测", color: DS.Palette.textPrimary)
+                kpiCell(value: nextDutyShort, unit: "", label: "下次遥测", color: DS.Palette.vivid[5])
             }
             .buttonStyle(PressableStyle())
         }
@@ -580,7 +580,7 @@ private struct MonthKPIStrip: View {
     }
 }
 
-/// 精简单行高频快捷坞（克制中性底座，仅主题入口点缀 accent）
+/// 精简单行高频快捷坞（保留各功能辨识度色标）
 private struct QuickActionDock: View {
     @EnvironmentObject private var store: AppStore
     let today: DayKey
@@ -590,10 +590,10 @@ private struct QuickActionDock: View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(spacing: DS.Space.xs) {
                 dockLink("找人换班", "arrow.triangle.2.circlepath", DS.Palette.accent) { NextWorkSwapView(today: today) }
-                dockLink("周工作台", "checklist.checked", DS.Palette.textPrimary) { WeeklyPlannerView() }
-                dockLink("请假拼假", "calendar.badge.minus", DS.Palette.textPrimary) { LeavePlannerView() }
-                dockLink("换班账本", "book.closed", DS.Palette.textPrimary) { SwapLedgerView() }
-                dockLink("全部功能", "square.grid.2x2", DS.Palette.textSecondary) { AllFeaturesView() }
+                dockLink("周工作台", "checklist.checked", DS.Palette.vivid[2]) { WeeklyPlannerView() }
+                dockLink("请假拼假", "calendar.badge.minus", DS.Palette.vivid[6]) { LeavePlannerView() }
+                dockLink("换班账本", "book.closed", DS.Palette.vivid[4]) { SwapLedgerView() }
+                dockLink("全部功能", "square.grid.2x2", DS.Palette.iconSecondary) { AllFeaturesView() }
             }
         }
         .card(padding: DS.Space.s)
@@ -603,7 +603,7 @@ private struct QuickActionDock: View {
                                    @ViewBuilder destination: @escaping () -> D) -> some View {
         NavigationLink(destination: destination) {
             VStack(spacing: 5) {
-                IconBadge(icon: icon, color: color, size: 36, restrained: true)
+                IconBadge(icon: icon, color: color, size: 36)
                 Text(title)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(DS.Palette.textPrimary)

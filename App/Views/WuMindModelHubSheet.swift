@@ -12,23 +12,33 @@ struct WuMindModelHubSheet: View {
     enum CapabilityTab: String, CaseIterable, Identifiable {
         case chat
         case image
+        case video
         case voice
 
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .chat: return "文字对话"
-            case .image: return "图像生成"
-            case .voice: return "实时语音"
+            case .chat: return "对话"
+            case .image: return "生图"
+            case .video: return "视频"
+            case .voice: return "语音"
             }
         }
         var icon: String {
             switch self {
             case .chat: return "bubble.left.and.bubble.right.fill"
             case .image: return "photo.on.rectangle.angled"
+            case .video: return "film.stack.fill"
             case .voice: return "phone.waveform.fill"
             }
         }
+    }
+
+    private enum ManagedQuickFilter: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case thinking = "深度思考"
+        case favorites = "收藏"
+        var id: String { rawValue }
     }
 
     @ObservedObject var store: WuMindStore
@@ -38,6 +48,7 @@ struct WuMindModelHubSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("wumind.favoriteManagedModels") private var favoriteManagedRaw = ""
     @State private var viewingProvider: WuMindProvider
     @State private var capabilityTab: CapabilityTab = .chat
     @State private var query = ""
@@ -48,6 +59,9 @@ struct WuMindModelHubSheet: View {
     @State private var smokeDiagnosticBanner: String?
     @State private var showNonChatCatalog = false
     @State private var managedQuery = ""
+    @State private var managedVendorFilter = "全部"
+    @State private var managedQuickFilter: ManagedQuickFilter = .all
+    @State private var sortManagedByPrice = false
 
     init(
         store: WuMindStore,
@@ -231,6 +245,8 @@ struct WuMindModelHubSheet: View {
                             }
                         case .image:
                             imageCapabilitySection
+                        case .video:
+                            videoCapabilitySection
                         case .voice:
                             voiceCapabilitySection
                         }
@@ -279,18 +295,67 @@ struct WuMindModelHubSheet: View {
         }
     }
 
+    private var favoriteManagedIDs: Set<String> {
+        Set(favoriteManagedRaw.split(separator: ",").map(String.init).filter { !$0.isEmpty })
+    }
+
+    private func toggleFavoriteManaged(_ id: String) {
+        var set = favoriteManagedIDs
+        if set.contains(id) { set.remove(id) } else { set.insert(id) }
+        favoriteManagedRaw = set.sorted().joined(separator: ",")
+        Haptics.select()
+    }
+
+    private func managedVendorLabel(_ item: WuMindPricingItem) -> String {
+        let raw = "\(item.provider) \(item.id)".lowercased()
+        if raw.contains("openai") || raw.contains("gpt") || raw.hasPrefix("o3") || raw.hasPrefix("o4") { return "OpenAI" }
+        if raw.contains("anthropic") || raw.contains("claude") { return "Claude" }
+        if raw.contains("google") || raw.contains("gemini") { return "Gemini" }
+        if raw.contains("deepseek") { return "DeepSeek" }
+        if raw.contains("qwen") { return "Qwen" }
+        if raw.contains("grok") || raw.contains("xai") { return "Grok" }
+        return "其他"
+    }
+
     // MARK: - Managed Channel Models
 
     private var managedChatSection: some View {
         let allManaged = store.enabledManagedModels
+        let favs = favoriteManagedIDs
+        let vendorChoices = ["全部", "OpenAI", "Claude", "Gemini", "DeepSeek", "Qwen", "Grok", "其他"]
         let trimmedQuery = managedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let managedList = trimmedQuery.isEmpty
-            ? allManaged
-            : allManaged.filter {
-                $0.displayName.lowercased().contains(trimmedQuery)
-                    || $0.id.lowercased().contains(trimmedQuery)
-                    || $0.provider.lowercased().contains(trimmedQuery)
+        var filtered = allManaged.filter { item in
+            if managedVendorFilter != "全部" && managedVendorLabel(item) != managedVendorFilter {
+                return false
             }
+            switch managedQuickFilter {
+            case .all: break
+            case .thinking: if !item.supportsThinking { return false }
+            case .favorites: if !favs.contains(item.id) { return false }
+            }
+            if !trimmedQuery.isEmpty {
+                return item.displayName.lowercased().contains(trimmedQuery)
+                    || item.id.lowercased().contains(trimmedQuery)
+                    || item.provider.lowercased().contains(trimmedQuery)
+            }
+            return true
+        }
+        filtered.sort { lhs, rhs in
+            let lFav = favs.contains(lhs.id)
+            let rFav = favs.contains(rhs.id)
+            if lFav != rFav { return lFav }
+            if sortManagedByPrice {
+                if lhs.outputPricePerMillion != rhs.outputPricePerMillion {
+                    return lhs.outputPricePerMillion < rhs.outputPricePerMillion
+                }
+            }
+            let lAct = store.activeManagedModel?.id == lhs.id
+            let rAct = store.activeManagedModel?.id == rhs.id
+            if lAct != rAct { return lAct }
+            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+        }
+        let managedList = filtered
+
         return VStack(alignment: .leading, spacing: 12) {
             Button {
                 Haptics.tap()
@@ -344,10 +409,59 @@ struct WuMindModelHubSheet: View {
                 .padding(.vertical, 9)
                 .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(rimStroke, lineWidth: 0.75))
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(vendorChoices, id: \.self) { vendor in
+                            let selected = managedVendorFilter == vendor
+                            Button {
+                                Haptics.select()
+                                managedVendorFilter = vendor
+                            } label: {
+                                Text(vendor)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(selected ? .white : .secondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? DS.Palette.accent : cardBg, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(selected ? Color.clear : DS.Palette.hairline, lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    ForEach(ManagedQuickFilter.allCases) { f in
+                        let active = managedQuickFilter == f
+                        Button {
+                            Haptics.select()
+                            managedQuickFilter = f
+                        } label: {
+                            Text(f.rawValue)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(active ? DS.Palette.accent : .secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(active ? DS.Palette.accent.opacity(0.14) : cardBg, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                    Button {
+                        Haptics.select()
+                        sortManagedByPrice.toggle()
+                    } label: {
+                        Label(sortManagedByPrice ? "低价优先" : "默认排序", systemImage: "arrow.up.arrow.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(sortManagedByPrice ? DS.Palette.accent : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
             HStack {
-                Text("全部内置文字模型（\(managedList.count)）")
+                Text("内置文字模型（\(managedList.count) / \(allManaged.count)）")
                     .font(DS.Font.overline)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -388,61 +502,84 @@ struct WuMindModelHubSheet: View {
 
             ForEach(managedList) { item in
                 let active = store.activeManagedModel?.id == item.id
-                Button {
-                    Haptics.select()
-                    store.selectManagedModel(item)
-                    dismiss()
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 6) {
-                                Text(item.displayName)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                if item.supportsThinking {
-                                    Text("深度思考")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(DS.Palette.info)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(DS.Palette.info.opacity(0.14), in: Capsule())
-                                }
-                            }
-                            if item.displayName != item.id {
-                                Text(item.id)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.tertiary)
-                            }
-                            Text("输入 ¥\(String(format: "%.2f", item.inputPricePerMillion)) · 输出 ¥\(String(format: "%.2f", item.outputPricePerMillion)) / 百万 Token")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: active ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(active ? DS.Palette.accent : Color.secondary.opacity(0.42))
-                            .font(.title3)
+                let isFav = favs.contains(item.id)
+                HStack(spacing: 8) {
+                    Button {
+                        toggleFavoriteManaged(item.id)
+                    } label: {
+                        Image(systemName: isFav ? "star.fill" : "star")
+                            .font(.subheadline)
+                            .foregroundStyle(isFav ? DS.Palette.warning : Color.secondary.opacity(0.45))
+                            .frame(width: 28, height: 36)
                     }
-                    .padding(14)
-                    .background(active ? DS.Palette.cardElevated : cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(
-                                active
-                                    ? LinearGradient(colors: [DS.Palette.accent.opacity(0.75), DS.Palette.accent.opacity(0.28)], startPoint: .top, endPoint: .bottom)
-                                    : rimStroke,
-                                lineWidth: active ? 1.35 : 0.85
-                            )
-                    )
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isFav ? "取消收藏" : "收藏模型")
+
+                    Button {
+                        Haptics.select()
+                        store.selectManagedModel(item)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text(item.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(managedVendorLabel(item))
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(DS.Palette.surfaceSunken, in: Capsule())
+                                    if item.supportsThinking {
+                                        Text("推理")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(DS.Palette.info)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1.5)
+                                            .background(DS.Palette.info.opacity(0.14), in: Capsule())
+                                    }
+                                }
+                                if item.displayName != item.id {
+                                    Text(item.id)
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                }
+                                Text("输入 ¥\(String(format: "%.2f", item.inputPricePerMillion)) · 输出 ¥\(String(format: "%.2f", item.outputPricePerMillion)) / 百万 Token")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(active ? DS.Palette.accent : Color.secondary.opacity(0.42))
+                                .font(.title3)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(PressableStyle())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 11)
+                .background(active ? DS.Palette.cardElevated : cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(
+                            active
+                                ? LinearGradient(colors: [DS.Palette.accent.opacity(0.75), DS.Palette.accent.opacity(0.28)], startPoint: .top, endPoint: .bottom)
+                                : rimStroke,
+                            lineWidth: active ? 1.35 : 0.85
+                        )
+                )
             }
 
             if managedList.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(trimmedQuery.isEmpty ? "正在同步内置模型目录…" : "未找到匹配的模型")
+                    Text(trimmedQuery.isEmpty && managedVendorFilter == "全部" && managedQuickFilter == .all ? "正在同步内置模型目录…" : "未找到匹配的模型")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    if trimmedQuery.isEmpty && store.hasGatewayURL {
+                    if trimmedQuery.isEmpty && managedVendorFilter == "全部" && managedQuickFilter == .all && store.hasGatewayURL {
                         Button {
                             Haptics.tap()
                             Task { await refreshManagedModels(silent: false) }
@@ -821,19 +958,55 @@ struct WuMindModelHubSheet: View {
             }
             return AIImageRouteKind.ownDirectVendor.badgeText
         }()
+        let managedImages = store.enabledManagedImageModels
+        let presetIDs = Set(AIImageTool.models.map { $0.id.lowercased() })
+        let extraManagedImages = managedImages.filter { !presetIDs.contains($0.id.lowercased()) }
         let readyCount = AIImageTool.models.filter {
             AIImageStudioAvailability.evaluate(model: $0, hasReferenceImage: false, snapshot: snapshot).isReady
-        }.count
+        }.count + (snapshot.useManagedGateway ? extraManagedImages.count : 0)
+        let totalCount = AIImageTool.models.count + (snapshot.useManagedGateway ? extraManagedImages.count : 0)
 
         return VStack(alignment: .leading, spacing: 12) {
             LabeledContent(routeLabel) {
-                Text("可用 \(readyCount) / \(AIImageTool.models.count)")
+                Text("可用 \(readyCount) / \(totalCount)")
                     .font(.caption.weight(.semibold).monospacedDigit())
             }
             .font(DS.Font.callout)
             .card(padding: DS.Space.m)
 
-            ForEach(AIImageTool.models) { item in
+            if snapshot.useManagedGateway {
+                ForEach(managedImages) { item in
+                    Button {
+                        Haptics.tap()
+                        UserDefaults.standard.set(item.id, forKey: "wumind.imageStudio.modelID")
+                        onOpenTool(.image)
+                    } label: {
+                        HStack(spacing: 12) {
+                            IconBadge(icon: "wand.and.stars", color: .purple, size: 38)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.displayName)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.primary)
+                                Text("\(item.id) · ¥\(String(format: "%.3f", item.unitPriceYuan))/张")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            Text("进入画室")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.purple, in: Capsule())
+                        }
+                        .card(padding: 13)
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
+
+            ForEach(snapshot.useManagedGateway ? [] : AIImageTool.models) { item in
                 let availability = AIImageStudioAvailability.evaluate(
                     model: item,
                     hasReferenceImage: false,
@@ -890,6 +1063,89 @@ struct WuMindModelHubSheet: View {
                 }
                 .buttonStyle(PressableStyle())
             }
+
+            if snapshot.useManagedGateway && managedImages.isEmpty {
+                Text("正在同步内置生图模型目录，点击「对话」页右上角刷新目录或稍后重试。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .card(padding: 13)
+            }
+        }
+    }
+
+    // MARK: - Dedicated Video Generation Entrance
+
+    private var videoCapabilitySection: some View {
+        let managedVideos = store.enabledManagedVideoModels
+        return VStack(alignment: .leading, spacing: 12) {
+            LabeledContent(store.channel == .managed ? "WUMIND 内置视频" : "自有 Key 视频") {
+                Text("可用 \(managedVideos.count) 个")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+            }
+            .font(DS.Font.callout)
+            .card(padding: DS.Space.m)
+
+            if managedVideos.isEmpty {
+                ForEach(AIVideoTool.models) { item in
+                    Button {
+                        Haptics.tap()
+                        UserDefaults.standard.set(item.id, forKey: "wumind.videoStudio.modelID")
+                        onOpenTool(.video)
+                    } label: {
+                        HStack(spacing: 12) {
+                            IconBadge(icon: "film.fill", color: DS.Palette.accent, size: 38)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.displayName)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.primary)
+                                Text("\(item.provider.displayName) · \(item.id)")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text("进入工坊")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(DS.Palette.accent, in: Capsule())
+                        }
+                        .card(padding: 13)
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            } else {
+                ForEach(managedVideos) { item in
+                    Button {
+                        Haptics.tap()
+                        AIVideoStudioSessionStore.shared.managedSelectedVideoID = item.id
+                        store.setChannel(.managed)
+                        onOpenTool(.video)
+                    } label: {
+                        HStack(spacing: 12) {
+                            IconBadge(icon: "film.fill", color: DS.Palette.accent, size: 38)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.displayName)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.primary)
+                                Text("\(item.id) · ¥\(String(format: "%.2f", item.unitPriceYuan))/秒")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            Text("进入工坊")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(DS.Palette.accent, in: Capsule())
+                        }
+                        .card(padding: 13)
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
         }
     }
 
@@ -940,7 +1196,7 @@ struct WuMindModelHubSheet: View {
                         Text("语音合成与录音转写（TTS / STT）")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.primary)
-                        Text("系统离线朗读 · xAI 拟真音色 · OpenAI 录音转文字")
+                        Text("支持 WUMIND 内置通道 · 离线系统朗读 · 自有 Key")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

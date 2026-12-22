@@ -217,6 +217,7 @@ export const VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD = {
   "gemini-3.1-flash-image-preview": { mode: "per_image", unitUSD: 0.067 },
   "gemini-3-pro-image": { mode: "per_image", unitUSD: 0.134 },
   "gemini-3-pro-image-preview": { mode: "per_image", unitUSD: 0.134 },
+  "grok-imagine-image-2.0": { mode: "per_image", unitUSD: 0.04 },
   // Video (USD per second)
   "sora-2": { mode: "per_second", unitUSD: 0.10 },
   "sora-2-pro": { mode: "per_second", unitUSD: 0.30 },
@@ -917,6 +918,20 @@ export async function handleAdminDiscoverModels(request, env, { json, verifyAdmi
             display_name: m.displayName || String(m.name || "").replace(/^models\//, ""),
           }))
         : (data.data || data.models || []);
+
+      // AIHubMix's /v1/models often omits image, video, and realtime voice models.
+      // When autoOpen / OPEN_ALL_MODELS is enabled, merge verified catalog entries so they stay active and priced.
+      if (providerName === "aihubmix" && autoOpen) {
+        const presentIDs = new Set(rawItems.map((it) => String(it?.id || "").trim().toLowerCase()).filter(Boolean));
+        for (const [knownID, pricingEntry] of Object.entries(VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD)) {
+          if (presentIDs.has(knownID.toLowerCase())) continue;
+          const mMode = pricingEntry?.mode;
+          if (mMode === "per_image" || mMode === "per_second" || mMode === "per_minute") {
+            rawItems.push({ id: knownID, display_name: knownID });
+            presentIDs.add(knownID.toLowerCase());
+          }
+        }
+      }
 
       const seenIDs = new Set();
       const upsertStmts = [];

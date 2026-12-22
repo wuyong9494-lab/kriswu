@@ -244,15 +244,7 @@ struct WuMindWorkspaceView: View {
     }
 
     private func launchWorkbenchTool(_ destination: ToolboxDestination) {
-        switch destination {
-        case .image: selectChatBuild(.image)
-        case .video: selectChatBuild(.video)
-        case .code: selectChatBuild(.code)
-        case .ppt: selectChatBuild(.ppt)
-        case .spatial3d: selectChatBuild(.spatial3d)
-        case .tender: selectChatBuild(.tender)
-        default: openTool(destination)
-        }
+        openTool(destination)
     }
 
     private var turns: [WuMindTurn] {

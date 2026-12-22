@@ -92,11 +92,11 @@ struct WuMindComposerAttachmentsStrip: View {
 
             if !cleanedDraft.isEmpty || !store.pendingAttachments.isEmpty || store.agentModeEnabled {
                 let preFlight = store.preFlightEstimate(draftText: cleanedDraft, historyTokens: liveEstimatedTokens)
-                if preFlight.isHighCost {
+                if preFlight.isHighCost || (store.channel == .managed && !preFlight.bannerText.isEmpty) {
                     HStack(spacing: 5) {
-                        Image(systemName: "gauge.with.dots.needle.67percent")
+                        Image(systemName: preFlight.isHighCost ? "gauge.with.dots.needle.67percent" : "yensign.circle")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(preFlight.isHighCost ? .orange : DS.Palette.accent)
                         Text(preFlight.bannerText)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.secondary)

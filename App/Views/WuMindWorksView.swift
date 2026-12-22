@@ -683,6 +683,24 @@ private struct WuMindWorksBatchSelectionBarView: View {
                 }
                 .disabled(selectedWorkIDs.isEmpty)
             }
+            Button {
+                let ids = Array(selectedWorkIDs)
+                var saved = 0
+                for id in ids {
+                    guard let work = worksStore.works.first(where: { $0.id == id }),
+                          work.workType == .image,
+                          let url = worksStore.localAssetURL(for: work),
+                          let data = try? Data(contentsOf: url),
+                          let img = UIImage(data: data) else { continue }
+                    UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                    saved += 1
+                }
+                ToastCenter.shared.show(saved > 0 ? "已保存 \(saved) 张图片到相册" : "所选项目中没有已下载的本机图片", style: saved > 0 ? .success : .info)
+            } label: {
+                Label("存相册", systemImage: "square.and.arrow.down")
+                    .font(.footnote.weight(.semibold))
+            }
+            .disabled(selectedWorkIDs.isEmpty)
             Button(role: .destructive, action: onConfirmDelete) {
                 Label("删除", systemImage: "trash")
                     .font(.footnote.weight(.semibold))
