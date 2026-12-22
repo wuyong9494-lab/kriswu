@@ -1485,49 +1485,6 @@ namespace BladeRift.SF4.Editor
                                 f.MoveAge,CourtPos(origin),CourtPos(grip.position-origin),CourtPos(hand.position-origin),
                                 CourtNumber(camZ),CourtNumber(fov),CourtNumber(viewPoint.x),CourtNumber(viewPoint.y)));
                             var audit=MeasureSwordHand(pixelAudit,cam,f,g,grip,key,tick,surfaceAudit,turning ? cloudLog : null);
-                            // In the grip-only editor pass, measure nearby keys on the
-                            // same skinned meshes. Never feed these samples back to play.
-                            if (gripOnly && key=="retreat" && tick>=3 && tick<=5)
-                            {
-                                string posesFile=Path.Combine(Application.dataPath,"../../scripts/duel/step_paths.csv");
-                                if (File.Exists(posesFile))
-                                {
-                                    using var viewLog=new StreamWriter(Path.Combine(dir,$"search_pixels_{side}_{tick}.csv"));
-                                    using var skinLog=new StreamWriter(Path.Combine(dir,$"search_skin_{side}_{tick}.csv"));
-                                    var upper0=arm.localRotation;var elbow0=fore.localRotation;var hand0=hand.localRotation;
-                                    var free0=freeArm.localRotation;
-                                    var sleeve0=Bone("biceps_twist");var cuff0=Bone("forearm_twist");
-                                    var qs=sleeve0==null?Quaternion.identity:sleeve0.localRotation;var qc=cuff0==null?Quaternion.identity:cuff0.localRotation;
-                                    try
-                                    {
-                                        var list=File.ReadAllLines(posesFile);
-                                        for(int id=-1;id<(tick==4 ? list.Length : 0);++id)
-                                        {
-                                            if(id>=0)
-                                            {
-                                                float[] parts=Array.ConvertAll(list[id].Split(','),v=>float.Parse(v,CultureInfo.InvariantCulture));
-                                                Quaternion Rot(int j)=>new Quaternion(parts[j],parts[j+1],parts[j+2],parts[j+3]);
-                                                arm.rotation=side>0 ? Rot(0) : Quaternion.AngleAxis(180f,Vector3.up)*Rot(0);
-                                                fore.localRotation=Rot(4);
-                                                hand.localRotation=Rot(8);
-                                                if(sleeve0!=null)sleeve0.localRotation=Quaternion.AngleAxis(-.45f*Twist(arm.localRotation),Vector3.up);
-                                                if(cuff0!=null)cuff0.localRotation=Quaternion.AngleAxis(.5f*(Twist(hand.localRotation)+25f),Vector3.up);
-                                            }
-                                            foreach(int offset in (id<0 ? new[]{-45,-30,-15,0,15,30,45} : new[]{0,25,-25}))
-                                            {
-                                                freeArm.localRotation=free0;
-                                                freeArm.rotation=Quaternion.AngleAxis(offset,new Vector3(-.62f*side,0f,-side))*freeArm.rotation;
-                                                MeasureSwordHand(viewLog,cam,f,g,grip,offset.ToString(),id,skinLog);
-                                            }
-                                        }
-                                    }
-                                    finally
-                                    {
-                                        freeArm.localRotation=free0;arm.localRotation=upper0;fore.localRotation=elbow0;
-                                        hand.localRotation=hand0;if(sleeve0!=null)sleeve0.localRotation=qs;if(cuff0!=null)cuff0.localRotation=qc;
-                                    }
-                                }
-                            }
                             if (turning) turnLog?.WriteLine(audit.faces);
                             if (entrySample) openingLog?.WriteLine(audit.pixels);
                         }
