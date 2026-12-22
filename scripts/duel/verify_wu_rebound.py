@@ -18,7 +18,49 @@ def data(directory, side):
     return group("ward.csv", "cross"), group("round_WuYong.csv", "cross"), group("round_WuYong.csv", "open")
 
 
+def verify_crossing(path):
+    tracks = read(path / "cross_input.csv")
+    check(len(tracks) == 18, "Missing direction pairs")
+    # Costs, time to recover, and retreat speed from each player's side.
+    choices = {(0, 0): (48, 6, 1.15), (1, 1): (72, 8, 1.65), (-1, -1): (24, 6, 2.15),
+               (1, 0): (64, 4, .35), (0, 1): (68, 9, 2.15), (-1, 1): (16, 4, 1.6),
+               (1, -1): (84, 11, 1.4), (0, -1): (36, 4, .5), (-1, 0): (32, 8, 2.35)}
+    missing = {(side, a, b) for side in (-1, 1) for a, b in choices}
+    for r in tracks:
+        key = tuple(int(r[k]) for k in ("side", "a", "b"))
+        check(key in missing, f"Duplicate crossing {key}")
+        missing.remove(key)
+        _, a, b = key
+        check([int(r[k]) for k in ("cross", "hp", "foeHP", "stop")] == [1, 0, 0, 3],
+              f"Expected a clean crossing {key}")
+        for pair, fields in (((a, b), ("guardCost", "stun", "recoil")), ((b, a), ("foeCost", "foeStun", "foeRecoil"))):
+            actual = tuple(float(r[k]) for k in fields)
+            check(math.dist(actual, choices[pair]) < .001, f"Wrong crossing response {key} {actual}")
+    print("18 clean blade contacts across both facings")
+
+
+def verify_forward_arc(path):
+    rows = read(path / "ward.csv")
+    for face in (1, -1):
+        cut = [r for r in rows if r["test"] == "forward" and int(r["side"]) == face]
+        lead = cut[:15]
+        pitch = [math.degrees(math.asin(float(r["bladeUp"]))) for r in lead]
+        top = pitch.index(max(pitch))
+        check(5 <= top <= 9 and pitch[top] - pitch[-1] > 38, f"Short forward arc {face}")
+        check(all((b-a if i < top else a-b) > -1 for i, (a, b) in enumerate(zip(pitch, pitch[1:]))),
+              f"Second lift {face}")
+        check(float(lead[-1]["edgeDot"]) > .85 and int(lead[-1]["damage"]) == 245,
+              f"Lost the forward edge {face}")
+        letter = 'R' if face > 0 else 'L'
+        for t in range(25):
+            check((path / f"lead_{letter}_forward_{t:03}.jpg").is_file(), f"Missing {letter} attack {t}")
+        print(face, "forward elevation", round(pitch[top], 1), "to", round(pitch[-1], 1))
+
+
 def verify(directory, control=None, images=False):
+    if (directory / "cross_input.csv").exists() or (directory / "lead_R_forward_024.jpg").exists():
+        verify_crossing(directory)
+        verify_forward_arc(directory)
     if control:
         compare(control, directory)
     errors = []

@@ -436,7 +436,7 @@ namespace BladeRift.SF4
                     // from the last grip, then let the original clip finish
                     // the lift well before the first possible live frame.
                     case MoveId.Heavy:         joinAge = 7; bodyTicks = 9; break;
-                    case MoveId.WeaponForward:
+                    case MoveId.WeaponForward: joinAge = 2; bodyTicks = 7; break;
                     case MoveId.WeaponDown:    joinAge = 5; bodyTicks = 7; break;
                     // The rear pivot and low sweep pass through their own
                     // intermediate grips before rejoining the contact pose.

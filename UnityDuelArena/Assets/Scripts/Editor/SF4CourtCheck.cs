@@ -1525,7 +1525,7 @@ namespace BladeRift.SF4.Editor
                                 SaveCourtFrame(h,Path.Combine(dir,$"rebound_{direction}_{tick:000}.jpg"),rt,img,false,false);
                             // Capture the release into the first authored pose
                             // with the match camera, before any photo changes it.
-                            if (defenseOnly && tick<=9 &&
+                            if (defenseOnly && (tick<=9 || (key=="forward" && tick<=24)) &&
                                 (key=="heavy" || key=="forward" || key=="down" ||
                                  key=="kickF" || key=="kickB" || key=="kickD"))
                                 SaveCourtFrame(h,Path.Combine(dir,$"lead_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
@@ -1842,13 +1842,42 @@ namespace BladeRift.SF4.Editor
                         recovery.Flush();
                     }
                 }
+                if (filmCuts)
+                {
+                    using var lines = new StreamWriter(Path.Combine(dir,"cross_input.csv"),false);
+                    lines.WriteLine("side,a,b,t,cross,hp,foeHP,guardCost,foeCost,stun,foeStun,recoil,foeRecoil,stop");
+                    foreach (int face in new[]{1,-1})
+                    for (int a=-1; a<=1; ++a)
+                    for (int b=-1; b<=1; ++b)
+                    {
+                        Begin(face,1.30f);
+                        int first = engine.CrossingsForTest;
+                        int start = Math.Max(jab.startup,incoming.startup);
+                        int hp = f.Health, foeHP = g.Health;
+                        for (int t=0; t<=start+2; ++t)
+                        {
+                            var attacker=new FighterInputState { weaponPressed=t==start-jab.startup };
+                            var opponent=new FighterInputState { weaponPressed=t==start-incoming.startup };
+                            if (t>=start-2) { attacker.moveX=face*a; opponent.moveX=-face*b; }
+                            int guard=f.GuardMeter, foeGuard=g.GuardMeter;
+                            Step(attacker,opponent);
+                            if (engine.CrossingsForTest==first && t<start+2) continue;
+                            lines.WriteLine(string.Join(",",face,a,b,t,engine.CrossingsForTest-first,
+                                hp-f.Health,foeHP-g.Health,guard-f.GuardMeter,foeGuard-g.GuardMeter,
+                                f.StunTicks,g.StunTicks,CourtNumber(-face*f.Velocity.x),
+                                CourtNumber(face*g.Velocity.x),engine.HitStopTicks));
+                            break;
+                        }
+                    }
+                }
                 // Run the same cut outside reach after the matched bouts, so the
                 // unpaused recovery can be compared by move age in both facings.
                 if (filmCuts)
                 {
                     foreach (int side in new[]{1,-1})
                     {
-                        Begin(side,4f);
+                        // A four-metre start still lets the advancing cut land on age 18.
+                        Begin(side,7f);
                         for (int t=0; t<64; ++t)
                         {
                             FighterInputState input=default;

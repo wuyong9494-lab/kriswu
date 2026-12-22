@@ -1441,6 +1441,7 @@ private struct CourtSignature {
 
     static let guardTip = "落刃前点「御」弹刀，提前按住则格挡。连续点御会缩短弹刀时机。"
     static let catchTip = "轻点「影」接刃，满气自动强化至 26 帧。强化时接住才耗尽影能，额外削去 100 点架势。接空会露出破绽，「影」仍会冷却。"
+    static let crossing = "两把刀同时碰上时，看摇杆方向。向前压刀能抢过中线，后拉能卸开压刀，回中守线能抢在后撤前出手。压刀更耗架势，余量不足时自动守线。"
     static let tactics = "进攻被挡也能削减架势。对手崩架时，靠近按「武器」处决。点「远」向前探步，后拉点「远」后撤。"
 }
 
@@ -1699,6 +1700,7 @@ private struct CourtLesson: View {
                         Text("\(hero.name)  ·  \(signature.explanation)").foregroundStyle(jade)
                         Text(CourtSignature.guardTip)
                         Text(CourtSignature.catchTip)
+                        Text(CourtSignature.crossing)
                         Text(CourtSignature.tactics)
                         Text("慢练只在演示中放慢来刀，练习场与对局均为实速。").foregroundStyle(.secondary)
                         Button("进入单人拼刀练习", action: practice)
@@ -2345,6 +2347,7 @@ private struct DuelLobbySkillHelpView: View {
             Text(CourtSignature(hero).explanation)
                 .foregroundStyle(Color(red: 0.56, green: 0.9, blue: 0.79))
                 .accessibilityIdentifier("duel.skillHelp")
+            Text(CourtSignature.crossing)
             Text(CourtSignature.tactics)
         }
         .font(.subheadline)

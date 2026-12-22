@@ -6039,14 +6039,18 @@ return;
                 if (!a.valid || !b.valid) return false;
                 pt = (a.contactPt + b.contactPt) * .5f;
             }
+            int line0 = SF4CourtTempo.SwordLine(latestMoveX[0], fighters[0].Facing, fighters[0].GuardMeter);
+            int line1 = SF4CourtTempo.SwordLine(latestMoveX[1], fighters[1].Facing, fighters[1].GuardMeter);
             for (int side = 0; side < 2; side++)
             {
                 var fighter = fighters[side];
                 bool groundedSword = fighter.Hero == HeroId.WuYong && !fighter.MoveStartedAirborne &&
                                      fighter.transform.position.y <= .04f;
-                StopCourtSwing(side, 6, 1.15f);
+                SF4CourtTempo.Crossing(side == 0 ? line0 : line1, side == 0 ? line1 : line0,
+                    out int cost, out int recovery, out float recoil);
+                StopCourtSwing(side, recovery, recoil);
                 fighter.CourtBladeRecoil = groundedSword;
-                fighters[side].GuardMeter = Mathf.Max(1, fighters[side].GuardMeter - 48);
+                fighter.GuardMeter = Mathf.Max(1, fighter.GuardMeter - cost);
             }
             courtCrossings++;
             hitStopTicks = 3;
@@ -6055,7 +6059,11 @@ return;
             vfxPool?.SpawnCourtContact(CourtTouch.Crossing, glint, fighters[0]);
             SF4NativeBridge.Instance?.EmitSound("blockClang",.90f,0f,1.12f);
             SF4NativeBridge.Instance?.EmitHaptic(3,.64f);
-            ShowCallout("交锋",.32f);
+            string cue = line0 == line1 ? (line0 > 0 ? "对压" : line0 < 0 ? "分刃" : "交锋") :
+                line0 + line1 == 0 ? (line0 < 0 ? "卸力" : "压空") :
+                line0 + line1 > 0 ? (line0 > 0 ? "压刀" : "失势") :
+                line0 == 0 ? "守线" : "退让";
+            ShowCallout(cue,.42f);
             hudDirty = true;
             return true;
         }
@@ -8209,6 +8217,16 @@ if (cornerWallSplat) breaksBlockNow = true;
                                self.CurrentMove == MoveId.Cross && level > 1;
                 if (canLink && self.MoveConnected && !self.QueuedNextCombo && !moveBlockedLast[side])
                     return new FighterInputState { weaponPressed = true };
+                // Commit from visible posture and earlier exchanges. Never
+                // inspect the other player's directional input.
+                if (level > 0 && !self.MoveConnected && foe.CurrentMove != MoveId.None &&
+                    (self.CurrentMove == MoveId.Jab || self.CurrentMove == MoveId.Cross ||
+                     self.CurrentMove == MoveId.Heavy))
+                {
+                    int line = self.GuardMeter < 210 ? -1 :
+                        (courtCrossings + (int)self.Hero + level) % 3 - 1;
+                    return new FighterInputState { moveX = line * (int)self.Facing };
+                }
                 return default;
             }
             float dx = foe.transform.position.x - self.transform.position.x;
