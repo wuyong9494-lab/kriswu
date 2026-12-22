@@ -289,7 +289,7 @@ struct WuMindModelHubSheet: View {
             : allManaged.filter {
                 $0.displayName.lowercased().contains(trimmedQuery)
                     || $0.id.lowercased().contains(trimmedQuery)
-                    || $0.provider.displayName.lowercased().contains(trimmedQuery)
+                    || $0.provider.lowercased().contains(trimmedQuery)
             }
         return VStack(alignment: .leading, spacing: 12) {
             Button {
