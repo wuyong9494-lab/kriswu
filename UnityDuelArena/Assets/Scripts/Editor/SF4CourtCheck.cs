@@ -1470,7 +1470,7 @@ namespace BladeRift.SF4.Editor
                         // including the exit from hit stop. Use both views so moving
                         // a blind spot earlier in the recovery stays visible.
                         bool returnProbe = onReturn || (key=="forward" && tick>=32 && tick<56) ||
-                            (key=="kick" && tick>=26 && tick<38) ||
+                            (key=="kick" && tick<38) ||
                             (key=="kickU" && tick>=39 && tick<46);
                         bool turning = key=="combo" && tick>=52 && tick<=68;
                         bool entrySample = key=="combo" && (tick==4 || tick==27 || tick==54 ||

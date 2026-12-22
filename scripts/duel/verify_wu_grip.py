@@ -18,13 +18,17 @@ MASKS = PARTS + ("weapon",)
 WINDOWS = {name: range(t-4, t+12) for name, t in FIRST_IDLE.items()}
 WINDOWS["forward"] = range(32, FIRST_IDLE["forward"]+12)
 WINDOWS["combo"] = range(52, 69)
-WINDOWS["kick"] = range(26, FIRST_IDLE["kick"]+12)
+WINDOWS["kick"] = range(FIRST_IDLE["kick"]+12)
 WINDOWS["kickU"] = range(39, FIRST_IDLE["kickU"]+12)
 
 # The rear view lost the whole hand as the breastplate turned or the
 # crouch bottomed out. Check the expanded landing windows independently
 # of the deeper mesh test. A hidden hand need not intersect anything.
-CARRY = {"forward": WINDOWS["forward"], "kick": range(30, 54), "kickU": WINDOWS["kickU"]}
+# The leg and hip are between the match camera and the sword hand
+# during extension. Check actual geometry at every step, and require
+# a readable hand as the foot descends back into the stance.
+CARRY = {"forward": WINDOWS["forward"], "kick": range(30, FIRST_IDLE["kick"]+12),
+         "kickU": WINDOWS["kickU"]}
 
 
 def samples(path, side):
@@ -101,6 +105,11 @@ def verify(path, control=None):
                         check(old[k] == v, f"Different action {label} {k}")
                     else:
                         check(abs(float(old[k])-float(v)) <= .001, f"Different pose or camera {label} {k}")
+            if name == "kick":
+                check(int(r["move"]) == (9 if t < FIRST_IDLE["kick"] else 0), f"Kick timing {label}")
+                if t < FIRST_IDLE["kick"]:
+                    age = t if t < 11 else max(11, t - 6)
+                    check(int(r["age"]) == age, f"Changed kick freeze {label}")
             if name in CARRY:
                 check(int(p["yaw"]) == int(p["pitch"]) == 0, f"Diagnostic camera {label}")
                 check(0 < float(r["viewTipX"]) < 1 and 0 < float(r["viewTipY"]) < 1,
