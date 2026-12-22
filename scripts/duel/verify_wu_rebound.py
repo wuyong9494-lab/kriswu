@@ -113,12 +113,19 @@ def verify_followups(path, control=None):
         if not kick and not guard:
             continue
         if guard:
+            # A lower speed alone could hide a late block or a stalled lift.
+            # Require the point to keep rising relative to the heel and the
+            # actual guard to be live on the first actionable step.
+            check(track[first]["guard"] == "1" and track[first-1]["guard"] == "0",
+                  f"Guard timing changed {base}")
+            heights = [float(r["ty"]) - float(r["by"]) for r in track[first-1:first+5]]
+            check(all(b > a for a,b in zip(heights,heights[1:])), f"Blade stalled {base} {heights}")
             check(all(float(r["ty"]) - float(r["by"]) > 1.40 for r in track[first+4:first+10]),
                   f"Guard not upright {base}")
         label = "guard" if guard else ("late kick" if plan == "late" else "kick")
         values = peaks(track, first)
         maxima[label] = [max(a,b) for a,b in zip(maxima.get(label, values), values)]
-        limits = (.24,.25,.26,.27,.68) if guard else (.265,.27,.27,.28,.59)
+        limits = (.215,.215,.19,.19,.50) if guard else (.265,.27,.27,.28,.59)
         if kick and not short_kick:
             limits = (.21,.22,.22,.22,.43)
         check(all(a < b for a,b in zip(values, limits)), f"Follow-up jump {base} {values}")

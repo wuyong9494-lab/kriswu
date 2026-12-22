@@ -376,7 +376,7 @@ namespace BladeRift.SF4
             float brace;
             float finisherReturn, recoilReturn;
             public bool LeavingCrossing => recoilReturn > 0f;
-            const float RecoilLift = 5f / 60f;
+            public const float RecoilLift = 6f / 60f;
             MoveId startingCut, lastFormMove;
             bool turningFromCross;
             float cutDrop;
@@ -2546,10 +2546,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                         float blendDur = string.Equals(primary, "guard", StringComparison.OrdinalIgnoreCase) ? 0.050f : 0.068f;
                         if (wuDisplay != null && UseCourtGuard && primary == "guard" && StunTicks == 0)
                         {
-                            // Let the chest settle one tick behind the raised blade.
                             // The wider turn out of the finisher keeps its own fade.
                             if (wuDisplay.LeavingFinisher) blendDur = 7f / 60f;
-                            else if (wuDisplay.LeavingCrossing && CatchTicks == 0) blendDur = 6f / 60f;
+                            else if (wuDisplay.LeavingCrossing && CatchTicks == 0) blendDur = WuDisplayPose.RecoilLift;
                             else blendDur = SF4WuSwordForm.ChestSeconds;
                         }
                         if (Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked)
@@ -3704,6 +3703,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 float lead = Mathf.Max(0f, SF4WuSwordForm.BraceSeconds / duration - u);
                 u += 1.3f * u * lead * lead;
+            }
+            // On a short crossing the chest is still travelling forward.
+            // Start turning it back before the wrist finishes raising the
+            // blade. Both settle on the sixth step. Leave catches alone.
+            else if (wuDisplay != null && UseCourtGuard && CurrentMove == MoveId.None &&
+                     desiredLocomotionClip == "guard" && duration == WuDisplayPose.RecoilLift &&
+                     StunTicks == 0 && CatchTicks == 0)
+            {
+                u += (2f / 3f) * u * (1f - u) * (1f - u);
             }
 
             // The incoming chest is already rotating. Ease toward that

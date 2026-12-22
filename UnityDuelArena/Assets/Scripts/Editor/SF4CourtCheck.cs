@@ -1952,6 +1952,10 @@ namespace BladeRift.SF4.Editor
                                 q=me==0 ? answer : next;
                             }
                             Step(p,q);
+                            // Keep the approach, impact pause and actual blocked reply
+                            // around the existing 5..20 comparison, without extra ticks.
+                            if(gripOnly && me==0 && line==1 && plan=="brace" && (after<5 || after>20))
+                                SaveCourtFrame(h,Path.Combine(dir,$"follow_{facing}_{plan}_{after:00}.jpg"),rt,img,false,false);
                             if(me==0 && after>=0)
                             {
                                 f.SampleDisplayBlade(out var heel,out var point);
