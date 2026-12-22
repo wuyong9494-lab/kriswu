@@ -289,3 +289,16 @@ python3 scripts/duel/verify_framing.py build/sf4-screenshots
 ```sh
 python3 scripts/duel/verify_shrine_lights.py build/sf4-screenshots --control path/to/hdr-before --hdr-pair path/to/hdr-pair --csv panels.csv
 ```
+
+### 刀锋接触后的火星
+
+单挑中，只在吴庸普通刀击实际命中且有受击区域时，从 `SF4BladeRibbonTrail` 最近两个显示采样读取接触点所在刀段的位移。速度在角色朝向的局部坐标中取角度，火星位置仍由原受击区域和刀刃投影确定。取样只读，不访问会推进下一次碰撞的 `SampleBladeSegment`。历史不足、过旧或投影过短时以刀身法线作为后备。飞散后方向固定，初速有离散变化，重力和线性阻力用解析解计算。保持原来的前两步展开和命中停顿。格挡、弹刀、破势、反击及拳脚仍走原有路径。
+
+- `[look] [garden] [impact] [unity-only]` 采集圣殿和竹林祠的正反轻斩、重斩。每张地图先轻斩再重斩，每种动作先朝右再朝左。每秒 60 步，隔一步存一张 JPG。轻斩 56 步、重斩 84 步。每次命中保存三个 PNG，分别为当前效果、`old_` 原火星及 `clean_` 关闭该接触火星。对照在同一模拟步只重绘火星网格，不重复判伤，不改动相机。独立渲染之间环境着色器仍可能变化。
+- `impact.csv` 中 `u,v` 从屏幕左下角起算。`sweep` 为相对出刀朝向的角度，单位为弧度，接触后保持。`age` 单位为秒。`serial` 每次开始为零，确认命中后变为一。`vertices` 是火星网格顶点数。发光几何在停顿第二步以后保持，恢复后随时间消退。
+- 若任务超时，使用已写完的 CSV 数据行数作为下一次的起始编号，若行数为奇数，先从解压副本移除最后一行，再按剩余的偶数行数续录。例如前 164 步完整时加 `[impact-from=164]`。重放全套输入，只跳过此前存好的图片。合并时按时间顺序传入解压目录，目标目录须尚不存在。若重叠步的扣血、停顿、火星计数不符或位置偏差超过阈值，脚本拒绝合并。
+
+```sh
+python3 scripts/duel/verify_wu_impact.py build/sf4-screenshots
+python3 scripts/duel/verify_wu_impact.py build/impact-full --combine build/part-a build/part-b build/part-c
+```
