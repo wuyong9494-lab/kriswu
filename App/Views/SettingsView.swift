@@ -606,6 +606,7 @@ struct SettingsView: View {
             Toggle("每日未完成任务自动提醒", isOn: taskDeadlineReminderBinding)
             if store.settings.taskDeadlineReminder {
                 DatePicker("未完成任务提醒时间", selection: time(\.taskDeadlineReminderTime), displayedComponents: .hourAndMinute)
+                Toggle("未点完成 5 分钟后二次提醒", isOn: $store.settings.taskDeadlineFollowUp)
                 Text(taskDeadlineStatusSummary)
                     .font(.caption)
                     .foregroundStyle(taskDeadlineStatusHasWarning ? DS.Palette.warning : .secondary)

@@ -69,13 +69,29 @@ struct SwapHelperView: View {
             profiles: Array(store.settings.profiles.values),
             sitePeople: store.settings.sitePeople
         )
+        let recentDays = (-29...0).map { today.adding(days: $0) }
+        let fairness = WorkloadBalance.analyze(roster: store.roster, days: recentDays, matcher: store.matcher, tolerance: 3, calendar: .app)
+        let fairnessDiffByName = Dictionary(uniqueKeysWithValues: fairness.rows.map { ($0.name, $0.diff) })
+        let restBalanceByName = store.settings.restBalance.mapValues(Double.init)
         let ranked: [DutyIntelligenceEngine.SwapAdvice] = DutyIntelligenceEngine.recommendSwaps(
             day: selectedDay,
             myPostDisplay: postDisplay,
             candidates: candidates,
             roster: store.roster,
             matcher: store.matcher,
-            topCount: max(candidates.count, 1)
+            topCount: max(candidates.count, 1),
+            fairnessDiffByName: fairnessDiffByName,
+            restBalanceByName: restBalanceByName
+        )
+        let eligibleNames = Set(candidates.map(\.name))
+        let myNames = Set(store.roster.keys.filter { store.isMe($0) })
+        let ineligibleReasons = effectivePost.isEmpty ? [] : DutyIntelligenceEngine.explainIneligibleSwapColleagues(
+            day: selectedDay,
+            roster: store.roster,
+            eligibleNames: eligibleNames,
+            excludeNames: myNames,
+            matcher: store.matcher,
+            calendar: .app
         )
 
         List {
@@ -219,6 +235,20 @@ struct SwapHelperView: View {
                     Text("推荐替班人选（共 \(ranked.count) 人 · 综合欠班/互换/30天均衡）")
                 }
                 .accessibilityIdentifier("duty.swap.recommendations")
+            }
+
+            if !ineligibleReasons.isEmpty {
+                Section {
+                    DisclosureGroup("暂不适合换班的同事及原因（\(ineligibleReasons.count) 人）") {
+                        ForEach(ineligibleReasons) { item in
+                            HStack {
+                                Text(item.name).font(.subheadline.weight(.medium))
+                                Spacer()
+                                Text(item.reason).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
             }
 
             Section {

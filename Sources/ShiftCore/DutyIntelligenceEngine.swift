@@ -18,6 +18,9 @@ public enum DutyIntelligenceEngine: Sendable {
         public var anomaliesMemo: String
         public var workLogSummary: String
         public var myOpenMeetingItems: [String]
+        public var workLogHighlights: [String]
+        public var openIncidents: [String]
+        public var passPlanSummary: String?
 
         public init(
             shiftLabel: String,
@@ -28,7 +31,10 @@ public enum DutyIntelligenceEngine: Sendable {
             planChangesMemo: String = "",
             anomaliesMemo: String = "",
             workLogSummary: String = "",
-            myOpenMeetingItems: [String] = []
+            myOpenMeetingItems: [String] = [],
+            workLogHighlights: [String] = [],
+            openIncidents: [String] = [],
+            passPlanSummary: String? = nil
         ) {
             self.shiftLabel = shiftLabel
             self.windowText = windowText
@@ -39,6 +45,9 @@ public enum DutyIntelligenceEngine: Sendable {
             self.anomaliesMemo = anomaliesMemo
             self.workLogSummary = workLogSummary
             self.myOpenMeetingItems = myOpenMeetingItems
+            self.workLogHighlights = workLogHighlights
+            self.openIncidents = openIncidents
+            self.passPlanSummary = passPlanSummary
         }
     }
 
@@ -59,9 +68,15 @@ public enum DutyIntelligenceEngine: Sendable {
         if !out.isEmpty {
             lines.append("补记未完成：\(out)")
         }
+        if let passSummary = input.passPlanSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !passSummary.isEmpty {
+            lines.append("数传计划：\(passSummary)")
+        }
         let plan = input.planChangesMemo.trimmingCharacters(in: .whitespacesAndNewlines)
         if !plan.isEmpty {
             lines.append("计划变更：\(plan)")
+        }
+        if !input.openIncidents.isEmpty {
+            lines.append("未闭环故障（\(input.openIncidents.count)）：\(input.openIncidents.prefix(3).joined(separator: "；"))")
         }
         let anom = input.anomaliesMemo.trimmingCharacters(in: .whitespacesAndNewlines)
         if !anom.isEmpty {
@@ -70,12 +85,16 @@ public enum DutyIntelligenceEngine: Sendable {
         if !input.myOpenMeetingItems.isEmpty {
             lines.append("关联周会事项：\(input.myOpenMeetingItems.prefix(4).joined(separator: "；"))")
         }
-        let log = input.workLogSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !log.isEmpty {
-            let compactLog = log.split(separator: "\n").prefix(4).map { String($0).trimmingCharacters(in: .whitespaces) }.joined(separator: " / ")
-            lines.append("工作留痕：\(compactLog)")
+        if !input.workLogHighlights.isEmpty {
+            lines.append("留痕要点：\(input.workLogHighlights.prefix(4).joined(separator: " / "))")
+        } else {
+            let log = input.workLogSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !log.isEmpty {
+                let compactLog = log.split(separator: "\n").prefix(4).map { String($0).trimmingCharacters(in: .whitespaces) }.joined(separator: " / ")
+                lines.append("工作留痕：\(compactLog)")
+            }
         }
-        if input.todoTasks.isEmpty && out.isEmpty && plan.isEmpty && anom.isEmpty {
+        if input.todoTasks.isEmpty && out.isEmpty && plan.isEmpty && anom.isEmpty && input.openIncidents.isEmpty {
             lines.append("本班状态：常规运行正常，无未闭环异常。")
         }
         return lines.joined(separator: "\n")
@@ -114,13 +133,26 @@ public enum DutyIntelligenceEngine: Sendable {
         return "\(candidateName)你好，麻烦问下 \(day.month)月\(day.day)日（\(Self.weekdayLabel(for: day))）方便帮我替一下\(postText)吗？\(returnClause)，感谢！"
     }
 
+    public struct SwapIneligibleReason: Equatable, Identifiable, Sendable {
+        public var id: String { name }
+        public let name: String
+        public let reason: String
+
+        public init(name: String, reason: String) {
+            self.name = name
+            self.reason = reason
+        }
+    }
+
     public static func recommendSwaps(
         day: DayKey,
         myPostDisplay: String,
         candidates: [SwapCandidate],
         roster: Roster,
         matcher: ShiftMatcher,
-        topCount: Int = 3
+        topCount: Int = 3,
+        fairnessDiffByName: [String: Double] = [:],
+        restBalanceByName: [String: Double] = [:]
     ) -> [SwapAdvice] {
         guard !candidates.isEmpty, topCount > 0 else { return [] }
         let avgWork: Double = Double(candidates.map(\.recentWork).reduce(0, +)) / Double(candidates.count)
@@ -141,9 +173,21 @@ public enum DutyIntelligenceEngine: Sendable {
                 let deltaDuty = avgDuty - Double(c.recentDutyCount)
                 score += Int((deltaDuty * 2.5).rounded())
             }
+            var tags: [String] = []
+            if let fDiff = fairnessDiffByName[c.name] {
+                if fDiff < -0.5 {
+                    score += 8
+                    tags.append("近期班次偏少，更均衡")
+                } else if fDiff > 1.5 {
+                    score -= 6
+                }
+            }
+            if let rest = restBalanceByName[c.name], rest >= 2 {
+                score += 4
+                if tags.count < 2 { tags.append("待休充足") }
+            }
             let clamped = max(20, min(99, score))
 
-            var tags: [String] = []
             if c.owesMe > 0 { tags.append("欠你 \(c.owesMe) 班") }
             if !c.returnDays.isEmpty { tags.append("支持双向互换") }
             if candidates.count >= 3 && Double(c.recentWork) <= avgWork { tags.append("近30天排班较轻(\(c.recentWork)天)") }
@@ -177,6 +221,44 @@ public enum DutyIntelligenceEngine: Sendable {
                 streakWarning: item.warning
             )
         }
+    }
+
+    /// 解释同团队中为何某些同事未出现在可换班候选列表里（便于值班人员透明核查）。
+    public static func explainIneligibleSwapColleagues(
+        day: DayKey,
+        roster: Roster,
+        eligibleNames: Set<String>,
+        excludeNames: Set<String>,
+        matcher: ShiftMatcher,
+        calendar: Calendar = .current
+    ) -> [SwapIneligibleReason] {
+        var out: [SwapIneligibleReason] = []
+        for (name, schedule) in roster.sorted(by: { $0.key < $1.key }) {
+            guard !eligibleNames.contains(name), !excludeNames.contains(name) else { continue }
+            if let raw = schedule[day], !DayRules.posts(raw, matcher: matcher).isEmpty {
+                out.append(SwapIneligibleReason(name: name, reason: "当天已排班（\(matcher.displayName(raw))）"))
+                continue
+            }
+            let nearbyDutyOffset = [-2, -1, 1, 2].first { offset in
+                let d = day.adding(days: offset, calendar: calendar)
+                guard let raw = schedule[d] else { return false }
+                return DayRules.parts(raw, matcher: matcher).contains(.duty)
+            }
+            if let offset = nearbyDutyOffset {
+                let desc = offset < 0 ? "前 \(abs(offset)) 天值遥测需补休" : "后 \(offset) 天将值遥测"
+                out.append(SwapIneligibleReason(name: name, reason: desc))
+                continue
+            }
+            if let raw = schedule[day] {
+                let label = matcher.displayName(raw)
+                if label.contains("假") || label.contains("休") || label.contains("出差") {
+                    out.append(SwapIneligibleReason(name: name, reason: "当天状态：\(label)"))
+                    continue
+                }
+            }
+            out.append(SwapIneligibleReason(name: name, reason: "未满足岗位或休整条件"))
+        }
+        return out
     }
 
     private static func weekdayLabel(for day: DayKey) -> String {

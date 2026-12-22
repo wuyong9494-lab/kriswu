@@ -14,18 +14,22 @@ final class WuMindDictationController: ObservableObject {
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var onTranscript: ((String) -> Void)?
+    private var pendingVocabulary: [String] = []
+    private var pendingOnDeviceOnly = false
 
-    func toggle(onTranscript: @escaping (String) -> Void) {
+    func toggle(vocabulary: [String] = [], onDeviceOnly: Bool = false, onTranscript: @escaping (String) -> Void) {
         if isListening {
             stop()
         } else {
-            start(onTranscript: onTranscript)
+            start(vocabulary: vocabulary, onDeviceOnly: onDeviceOnly, onTranscript: onTranscript)
         }
     }
 
-    func start(onTranscript: @escaping (String) -> Void) {
+    func start(vocabulary: [String] = [], onDeviceOnly: Bool = false, onTranscript: @escaping (String) -> Void) {
         guard !isListening else { return }
         self.onTranscript = onTranscript
+        self.pendingVocabulary = vocabulary
+        self.pendingOnDeviceOnly = onDeviceOnly
         statusMessage = "正在请求语音权限…"
 
         Task { @MainActor [weak self] in
@@ -76,11 +80,14 @@ final class WuMindDictationController: ObservableObject {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
+        if !pendingVocabulary.isEmpty {
+            request.contextualStrings = pendingVocabulary
+        }
         if #available(iOS 16.0, *) {
             request.addsPunctuation = true
         }
         if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = false
+            request.requiresOnDeviceRecognition = pendingOnDeviceOnly
         }
         self.recognitionRequest = request
 

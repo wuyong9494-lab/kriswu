@@ -1389,8 +1389,20 @@ final class AppStore: ObservableObject {
                 // 首页「最近排班变动」总是记下；通知、微信看开关
                 self.records.changeLog = Array(([ChangeLogEntry(date: Date(), text: body)] + self.records.changeLog).prefix(20))
                 if settings.notifyChanges {
-                    // 每次变动一条，后一次不会把前一次顶掉
-                    await NotificationService.notifyNow(id: "schedule-changed-\(UUID().uuidString)", title: title, body: body)
+                    let firstChangedDay = changes.map(\.day).min()
+                    let changesIncludeDuty = changes.contains { ch in
+                        let oldDuty = ch.old.map { DayRules.parts($0, matcher: matcher).contains(.duty) } ?? false
+                        let newDuty = ch.new.map { DayRules.parts($0, matcher: matcher).contains(.duty) } ?? false
+                        return oldDuty != newDuty
+                    }
+                    // 每次变动一条，后一次不会把前一次顶掉；点击直达首个变动日期
+                    await NotificationService.notifyNow(
+                        id: "schedule-changed-\(UUID().uuidString)",
+                        title: title,
+                        body: body,
+                        route: firstChangedDay.map { "day:\($0)" },
+                        timeSensitive: changesIncludeDuty && settings.dutyTimeSensitive
+                    )
                     guard canContinueSync(input) else { return false }
                 }
                 do {
