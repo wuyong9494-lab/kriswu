@@ -3,6 +3,7 @@
 from collections import defaultdict
 import argparse
 import csv
+import math
 from pathlib import Path
 
 # Slots are ordered by initiating the heavy vs responding to it, independent
@@ -18,6 +19,41 @@ CASES = {
 def check(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def projected_distance(q, a, b):
+    dx, dy = b[0]-a[0], b[1]-a[1]
+    length2 = dx*dx + dy*dy
+    check(length2 > 1., "collapsed blade")
+    t = ((q[0]-a[0])*dx + (q[1]-a[1])*dy) / length2
+    t = min(1., max(0., t))
+    return math.dist(q, (a[0] + t*dx, a[1] + t*dy))
+
+
+def verify_projection(path, keys):
+    # Both measured socket segments should touch the flash in the actual
+    # 640x360 camera. Never substitute a solver target for a rendered edge.
+    frames = set()
+    worst = [0., 0., 0.]
+    with path.open(encoding="utf-8-sig") as source:
+        for row in csv.DictReader(source):
+            t = int(row["t"])
+            if not 0 <= t < 3:
+                continue
+            key = int(row["side"]), int(row["heavy"]), row["plan"]
+            check((key,t) not in frames, f"duplicate contact {key} {t}")
+            frames.add((key,t))
+            a,b,c,d = [(640*float(row[k+"x"]),360*float(row[k+"y"])) for k in "abcd"]
+            q = 640*float(row["photoX"]), 360*float(row["photoY"])
+            check(0 < q[0] < 640 and 0 < q[1] < 360, f"off-screen flash {key} {t}")
+            check(math.dist(a,c) > 20, f"hilts stacked {key} {t}")
+            # Allow a little spring motion after the first point is fixed.
+            for name, start, end in (("Wu",a,b),("Xu",c,d)):
+                error = projected_distance(q, start, end)
+                check(error <= (2.0 if t == 0 else 4.0), f"{key} {t} {name} missed by {error:.2f}px")
+                worst[t] = max(worst[t], error)
+    check(frames == {(key,t) for key in keys for t in range(3)}, "missing contact projections")
+    print("PASS", len(frames), "contact frames. Maximum error (px) by tick", *(round(d,2) for d in worst))
 
 
 def verify(root):
@@ -59,6 +95,7 @@ def verify(root):
                 frame = root / f"press_{face}_{slot}_{name}_{t:02d}.jpg"
                 check(frame.stat().st_size > 1024, f"{key} empty shot {t}")
         print(face, slot, name, outcome, "cost", *costs, "next jab", *start)
+    verify_projection(root / "pressure_edge.csv", expected)
     print("PASS", len(groups), "contacts / both directions / both weapon roles")
 
 

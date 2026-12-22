@@ -5,11 +5,13 @@ import sys
 from pathlib import Path
 
 if __package__:
+    from .verify_court_pressure import verify as verify_pressure
     from .verify_wu_depth import audit as depth_errors
     from .verify_wu_opener import verify_glove
     from .verify_wu_brace import read, check
     from .verify_wu_cut_entry import point
 else:
+    from verify_court_pressure import verify as verify_pressure
     from verify_wu_depth import audit as depth_errors
     from verify_wu_opener import verify_glove
     from verify_wu_brace import read, check
@@ -135,6 +137,9 @@ def verify_directional(path, side, key, lead, shoulder):
 
 def verify(path):
     verify_reads(path)
+    # Legacy footage predates the heavy-versus-light input matrix.
+    if (path / "pressure.csv").exists() or (path / "pressure_edge.csv").exists():
+        verify_pressure(path)
     check(not depth_errors(path), "Blade separated from the struck volume")
     data = read(path / "ward.csv")
     for side in (1, -1):
