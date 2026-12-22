@@ -371,7 +371,9 @@ namespace BladeRift.SF4
             float priorFacing;
             float brace;
             float finisherReturn;
-            MoveId startingCut;
+            MoveId startingCut, lastFormMove;
+            bool turningFromCross;
+            float turnDrop;
             int joinAge;
             SF4WuSwordForm.Pose cutOrigin;
 
@@ -381,13 +383,18 @@ namespace BladeRift.SF4
             public float BeginCut(MoveId move, float fallback)
             {
                 startingCut = MoveId.None;
+                turningFromCross = false;
                 if (!tracking || !frontActive) return fallback;
                 int bodyTicks;
                 switch (move)
                 {
                     case MoveId.Jab:      joinAge = 4; bodyTicks = 8; break;
                     case MoveId.Cross:    joinAge = 6; bodyTicks = 9; break;
-                    case MoveId.Finisher: joinAge = 5; bodyTicks = 9; break;
+                    case MoveId.Finisher:
+                        turningFromCross = lastFormMove == MoveId.Cross;
+                        joinAge = turningFromCross ? SF4WuSwordForm.TurnTicks : 5;
+                        bodyTicks = 9;
+                        break;
                     default: return fallback;
                 }
                 Quaternion upper = priorFacing < 0f
@@ -401,6 +408,7 @@ namespace BladeRift.SF4
             {
                 if (startingCut != MoveId.None && startingCut == move && age < joinAge)
                 {
+                    if (turningFromCross) return SF4WuSwordForm.TurnFromCross(cutOrigin, age);
                     // Ages 0 through joinAge lead directly into the authored
                     // upswing. The contact, edge alignment and exit stay intact.
                     var lift = SF4WuSwordForm.Sample(move, joinAge, 0f, 0f, 0f);
@@ -408,6 +416,7 @@ namespace BladeRift.SF4
                     return cutOrigin.Blend(lift, Mathf.SmoothStep(0f, 1f, t));
                 }
                 startingCut = MoveId.None;
+                turningFromCross = false;
                 return SF4WuSwordForm.Sample(move, age, brace, restWeight, follow);
             }
 
@@ -425,14 +434,25 @@ namespace BladeRift.SF4
                 else if (!f.hitStopFrozenNow)
                     restWeight = Mathf.MoveTowards(restWeight, target, Mathf.Max(0f, dt) *
                         (f.CurrentMove == MoveId.None ? 10f : 20f));
-                if (restWeight <= 0f)
+                // Lower the socket on its original arc while drawing the hand
+                // under the guard. On interruption release it over three ticks.
+                if (turningFromCross && f.CurrentMove == MoveId.Finisher)
+                {
+                    float fold = Mathf.Clamp01((f.MoveAge + 1f) / 4.5f);
+                    float rise = Mathf.Clamp01((f.MoveAge - 4f) / 6f);
+                    turnDrop = 4.5f * (1f - Mathf.Cos(Mathf.PI * fold)) * (1f + Mathf.Cos(Mathf.PI * rise));
+                }
+                else if (!f.hitStopFrozenNow)
+                    turnDrop = Mathf.MoveTowards(turnDrop, 0f, Mathf.Max(0f, dt) * 360f);
+                if (restWeight <= 0f && turnDrop <= 0f)
                 {
                     arm.localPosition = swordSocket;
                     return;
                 }
                 float slope = (arm.parent.rotation * swordSocket.normalized).y;
                 float angle = Mathf.Clamp(11f + 26f * slope, 8f, 26f);
-                arm.localPosition = Quaternion.AngleAxis(angle * restWeight, Vector3.forward) * swordSocket;
+                arm.localPosition = Quaternion.AngleAxis(Mathf.Max(angle * restWeight, turnDrop),
+                    Vector3.forward) * swordSocket;
             }
 
             void FrontForm(SF4FighterController f, float dt, bool defending)
@@ -493,6 +513,7 @@ namespace BladeRift.SF4
                 if (sleeve!=null) sleeve.localRotation=Quaternion.AngleAxis(-.45f*Twist(arm.localRotation),Vector3.up);
                 if (cuff!=null) cuff.localRotation=Quaternion.AngleAxis(.5f*(Twist(hand.localRotation)+25f),Vector3.up);
                 previous=arm.localRotation; previousFore=fore.localRotation; previousHand=hand.localRotation;
+                lastFormMove = f.CurrentMove;
                 priorWorld=arm.rotation; priorFacing=f.Facing;
                 tracking=frontActive=true;
             }
@@ -622,8 +643,10 @@ namespace BladeRift.SF4
 
             void RestoreShoulder()
             {
-                if (arm != null && restWeight > 0f) arm.localPosition = swordSocket;
-                restWeight = 0f;
+                if (arm != null && (restWeight > 0f || turnDrop > 0f)) arm.localPosition = swordSocket;
+                restWeight = turnDrop = 0f;
+                lastFormMove = MoveId.None;
+                turningFromCross = false;
                 startingCut = MoveId.None;
             }
 

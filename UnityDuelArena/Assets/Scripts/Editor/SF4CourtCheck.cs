@@ -918,12 +918,86 @@ namespace BladeRift.SF4.Editor
             public void Dispose()=>UnityEngine.Object.DestroyImmediate(mesh);
         }
 
+        // Projected coverage cannot tell if a glove is behind another mesh
+        // or cutting through it. Test transverse triangle crossings in 3D,
+        // separately from the depth mask. Shared edges, coplanar faces and
+        // complete containment are not classified as crossings.
+        sealed class SwordGloveProbe
+        {
+            readonly struct Face
+            {
+                public readonly Vector3 a, b, c;
+                public readonly Bounds box;
+                public readonly byte part;
+                public Face(Vector3 a, Vector3 b, Vector3 c, Bounds box, byte part)
+                {
+                    this.a=a; this.b=b; this.c=c; this.box=box; this.part=part;
+                }
+
+                bool PiercedBy(Vector3 u, Vector3 v)
+                {
+                    Vector3 edge=b-a, across=c-a, dir=v-u;
+                    Vector3 h=Vector3.Cross(dir,across);
+                    float det=Vector3.Dot(edge,h);
+                    if (Mathf.Abs(det)<1e-12f) return false;
+                    Vector3 r=u-a;
+                    float x=Vector3.Dot(r,h)/det;
+                    if (x<=0f || x>=1f) return false;
+                    Vector3 q=Vector3.Cross(r,edge);
+                    float y=Vector3.Dot(dir,q)/det;
+                    if (y<=0f || x+y>=1f) return false;
+                    float t=Vector3.Dot(across,q)/det;
+                    return t>0.00001f && t<0.99999f;
+                }
+
+                public bool Crosses(Face f) => box.Intersects(f.box) &&
+                    (PiercedBy(f.a,f.b) || PiercedBy(f.b,f.c) || PiercedBy(f.c,f.a) ||
+                     f.PiercedBy(a,b) || f.PiercedBy(b,c) || f.PiercedBy(c,a));
+            }
+
+            readonly List<Face> hand = new List<Face>(), nearby = new List<Face>();
+            readonly Bounds region;
+            public SwordGloveProbe(Vector3 center) => region = new Bounds(center, Vector3.one*.54f);
+            public void Add(Vector3[] points, int[] indices, bool right, byte part)
+            {
+                if (part == 6) return; // Intentional contact with Wu's own grip.
+                for (int i=0; i<indices.Length; i+=3)
+                {
+                    Vector3 a=points[indices[i]], b=points[indices[i+1]], c=points[indices[i+2]];
+                    Bounds box=new Bounds(a,Vector3.zero);
+                    box.Encapsulate(b);
+                    box.Encapsulate(c);
+                    if (!right && !region.Intersects(box)) continue;
+                    if (right && (!region.Contains(box.min) || !region.Contains(box.max)))
+                        throw new InvalidDataException("Sword glove outside the probe region");
+                    (right ? hand : nearby).Add(new Face(a,b,c,box,part));
+                }
+            }
+
+            public void Write(StreamWriter log, int tick, int total, int visible, int opponent)
+            {
+                if (hand.Count==0) throw new InvalidDataException("Missing sword glove surface");
+                Bounds bounds=hand[0].box;
+                foreach (var face in hand) bounds.Encapsulate(face.box);
+                var hits=new int[9];
+                foreach (var face in nearby)
+                {
+                    if (!bounds.Intersects(face.box)) continue;
+                    foreach (var triangle in hand)
+                        if (triangle.Crosses(face)) { ++hits[face.part]; break; }
+                }
+                log.WriteLine(string.Join(",",tick,total,visible,opponent,hand.Count,nearby.Count,
+                    hits[3],hits[2],hits[4],hits[5],hits[7],hits[8],hits[1]));
+            }
+        }
+
         // Editor-only depth comparison around the bound right hand. Rasterize
         // both fighters' skinned geometry in a small crop of the live camera.
         // This is opaque geometry coverage, independent of colour and sparks.
         private static void MeasureSwordHand(StreamWriter log, Camera camera, SF4FighterController owner,
-            SF4FighterController opponent, Transform grip, string action, int tick)
+            SF4FighterController opponent, Transform grip, string action, int tick, StreamWriter surfaces=null)
         {
+            var probe = surfaces==null ? null : new SwordGloveProbe(grip.position);
             const int samples = 3, size = 72*samples;
             Vector3 center = camera.WorldToViewportPoint(grip.position);
             float[] glove = new float[size*size], others = new float[size*size];
@@ -952,13 +1026,15 @@ namespace BladeRift.SF4.Editor
                             tag.Contains("flame_armor") ? 8 : 1);
                         float[] buffer = right ? glove : others;
                         Vector3[] pts = mesh.vertices;
+                        int[] indices = mesh.triangles;
+                        for (int i=0; i<pts.Length; ++i) pts[i]=toWorld.MultiplyPoint3x4(pts[i]);
+                        probe?.Add(pts,indices,right,group);
                         for (int i=0; i<pts.Length; ++i)
                         {
-                            Vector3 v = camera.WorldToViewportPoint(toWorld.MultiplyPoint3x4(pts[i]));
+                            Vector3 v = camera.WorldToViewportPoint(pts[i]);
                             pts[i] = new Vector3(size*.5f + (v.x-center.x)*640f*samples,
                                 size*.5f + (v.y-center.y)*360f*samples, v.z>0f ? 1f/v.z : 0f);
                         }
-                        int[] indices = mesh.triangles;
                         for (int i=0; i<indices.Length; i+=3)
                         {
                             Vector3 a=pts[indices[i]], b=pts[indices[i+1]], c=pts[indices[i+2]];
@@ -998,7 +1074,8 @@ namespace BladeRift.SF4.Editor
                 if (glove[i]>=others[i]) ++visible;
                 else ++hidden[occluder[i]];
             }
-            log.WriteLine(string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
+            probe?.Write(surfaces,tick,total,visible,hidden[3]);
+            log?.WriteLine(string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
                 CourtNumber((1f-center.y)*360f),total,visible,hidden[2],hidden[3],
                 hidden[4],hidden[5],hidden[6],hidden[7],hidden[8],hidden[1],0,0));
         }
@@ -1240,6 +1317,9 @@ namespace BladeRift.SF4.Editor
                     using var openingLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"entry_grip_{side}.csv"),false) : null;
                     openingLog?.WriteLine(coverageHeader);
+                    using var turnLog = filmCuts
+                        ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
+                    turnLog?.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,opponent,legs,details,top,body,armor,other");
                     using var freeLog = gloveLog!=null
                         ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
                     freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
@@ -1327,9 +1407,15 @@ namespace BladeRift.SF4.Editor
                                 if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
                                                    : (tick==32 || tick==35 || tick==36 || tick==45 || tick==49))
                                     MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick);
-                                if (openingLog!=null && key=="combo" &&
-                                    (tick==4 || tick==27 || tick==54 || tick==56 || tick==58 || tick==60 || tick==68))
-                                    MeasureSwordHand(openingLog,cam,f,g,grip,key,tick);
+                                if (openingLog!=null && key=="combo")
+                                {
+                                    bool sample=tick==4 || tick==27 || tick==54 || tick==56 ||
+                                                tick==58 || tick==60 || tick==68;
+                                    bool turning=tick>=52 && tick<=68;
+                                    if (sample || turning)
+                                        MeasureSwordHand(sample ? openingLog : null,cam,f,g,grip,key,tick,
+                                            turning ? turnLog : null);
+                                }
                                 if (key=="combo" && freeArm!=null && freeFore!=null && freeHand!=null)
                                 {
                                     Vector3 upper=freeFore.position-freeArm.position;

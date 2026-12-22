@@ -284,6 +284,43 @@ namespace BladeRift.SF4
             new Pose(19, new Quaternion(-0.128394f,0.865096f,0.428243f,-0.227449f), new Quaternion(0.498647f,0.126178f,-0.123189f,0.848678f), new Quaternion(-0.221225f,0.353968f,0.009148f,0.90867f)),
             new Pose(20, new Quaternion(-0.052287f,0.827546f,0.548537f,-0.107428f), new Quaternion(0.47647f,0.19359f,-0.080238f,0.853851f), new Quaternion(-0.219805f,0.509633f,0.005727f,0.831822f)),
         };
+        // The linked turn starts at the cross follow-through. Carry the hilt
+        // under the opposing guard, keeping the elbow supple as the torso turns.
+        // At age 14 the regular finisher takes over, before its active frames.
+        static readonly Pose[] crossTurn =
+        {
+            new Pose(0, new Quaternion(-0.0436123f,0.8464173f,0.4980519f,-0.1833575f), new Quaternion(0.4762590f,0.1740257f,-0.0915368f,0.8570376f), new Quaternion(-0.1702863f,0.4708063f,0.0482677f,0.8642999f)),
+            new Pose(1, new Quaternion(-0.0331740f,0.8802106f,0.4267383f,-0.2049958f), new Quaternion(0.4683887f,0.1675373f,-0.0945078f,0.8623291f), new Quaternion(-0.1141001f,0.4456789f,0.0837573f,0.8839322f)),
+            new Pose(2, new Quaternion(-0.0148221f,0.9254193f,0.3403827f,-0.1658886f), new Quaternion(0.4632727f,0.1695351f,-0.0928506f,0.8648786f), new Quaternion(-0.0447709f,0.4322358f,0.0997914f,0.8951030f)),
+            new Pose(3, new Quaternion(0.0291537f,0.9560865f,0.2688479f,-0.1130024f), new Quaternion(0.4598467f,0.1668707f,-0.0936435f,0.8671367f), new Quaternion(0.0284427f,0.4162638f,0.0758549f,0.9056277f)),
+            new Pose(4, new Quaternion(0.0670076f,0.9646389f,0.2445108f,-0.0720847f), new Quaternion(0.4685501f,0.1691540f,-0.0932547f,0.8620622f), new Quaternion(0.0697364f,0.4157130f,0.0104737f,0.9067579f)),
+            new Pose(5, new Quaternion(0.0599523f,0.9661106f,0.2473700f,-0.0429441f), new Quaternion(0.5014559f,0.1757204f,-0.0933487f,0.8419919f), new Quaternion(0.0619472f,0.4352416f,-0.0458108f,0.8970110f)),
+            new Pose(6, new Quaternion(0.0210497f,0.9619347f,0.2724614f,0.0018278f), new Quaternion(0.5658843f,0.1758144f,-0.0990653f,0.7994063f), new Quaternion(0.0519006f,0.4626792f,-0.0701553f,0.8822202f)),
+            new Pose(7, new Quaternion(-0.0616641f,0.9565573f,0.2837895f,0.0256734f), new Quaternion(0.6266226f,0.1759996f,-0.1011317f,0.7524232f), new Quaternion(0.0091755f,0.4935162f,-0.0792308f,0.8660716f)),
+            new Pose(8, new Quaternion(-0.1392282f,0.9481682f,0.2855146f,0.0086027f), new Quaternion(0.6642948f,0.1729228f,-0.1031419f,0.7198416f), new Quaternion(-0.0475527f,0.5133103f,-0.0591349f,0.8548417f)),
+            new Pose(9, new Quaternion(-0.2048022f,0.9302633f,0.3043830f,-0.0041585f), new Quaternion(0.6772165f,0.1738255f,-0.1016151f,0.7076982f), new Quaternion(-0.0850948f,0.5289953f,-0.0184511f,0.8441460f)),
+            new Pose(10, new Quaternion(-0.2636492f,0.8993913f,0.3486770f,0.0029506f), new Quaternion(0.6633892f,0.1831775f,-0.0938362f,0.7194133f), new Quaternion(-0.1060575f,0.5452960f,0.0260298f,0.8310996f)),
+            new Pose(11, new Quaternion(-0.3074243f,0.8564863f,0.4126214f,0.0408058f), new Quaternion(0.6178971f,0.1995273f,-0.0819017f,0.7560980f), new Quaternion(-0.1204729f,0.5609310f,0.0530145f,0.8173323f)),
+            new Pose(12, new Quaternion(-0.3346701f,0.8017220f,0.4816000f,0.1153220f), new Quaternion(0.5460332f,0.2195669f,-0.0678964f,0.8056228f), new Quaternion(-0.1332630f,0.5752516f,0.0661557f,0.8043320f)),
+            new Pose(13, new Quaternion(-0.3343414f,0.7360314f,0.5540345f,0.1987950f), new Quaternion(0.4600775f,0.2353533f,-0.0559255f,0.8542891f), new Quaternion(-0.1401632f,0.5821775f,0.0789985f,0.7969836f)),
+        };
+
+        internal static int TurnTicks => crossTurn.Length;
+
+        internal static Pose TurnFromCross(Pose origin, int age)
+        {
+            var pose = crossTurn[age];
+            if (age >= 5) return pose;
+            // The input buffer can catch a slightly different exit pose. Fade
+            // only that offset, preserving the shaped path of all three joints.
+            var exit = Sample(MoveId.Cross, 20, 0f, 0f, 0f);
+            float keep = Mathf.SmoothStep(1f, 0f, (age + 1f) / 6f);
+            Quaternion Carry(Quaternion from, Quaternion reference, Quaternion target) =>
+                Quaternion.Slerp(Quaternion.identity, from * Quaternion.Inverse(reference), keep) * target;
+            return new Pose(age, Carry(origin.arm, exit.arm, pose.arm),
+                Carry(origin.elbow, exit.elbow, pose.elbow), Carry(origin.wrist, exit.wrist, pose.wrist));
+        }
+
         static readonly Pose[] finish =
         {
             new Pose(0, new Quaternion(0.112463f,-0.514723f,-0.000876f,0.849948f), new Quaternion(0.359455f,-0.117082f,-0.205221f,0.902756f), new Quaternion(-0.20301f,-0.121302f,0.088751f,0.967572f)),
