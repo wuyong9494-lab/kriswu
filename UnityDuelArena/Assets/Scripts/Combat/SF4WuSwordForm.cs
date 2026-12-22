@@ -215,10 +215,11 @@ namespace BladeRift.SF4
             new Pose(33, new Quaternion(-0.101766f,0.934112f,0.196852f,-0.279872f), new Quaternion(0.231536f,0.251668f,-0.029798f,0.939237f), new Quaternion(-0.100415f,0.524027f,0.196749f,0.822558f)),
             new Pose(36, new Quaternion(-0.11275f,0.927229f,0.24136f,-0.263208f), new Quaternion(0.23148f,0.249922f,-0.030228f,0.939703f), new Quaternion(-0.10053f,0.52404f,0.196572f,0.822578f)),
             new Pose(39, new Quaternion(-0.120655f,0.896476f,0.321314f,-0.280234f), new Quaternion(0.229759f,0.204461f,-0.04132f,0.950631f), new Quaternion(-0.099976f,0.519337f,0.198567f,0.825146f)),
-            new Pose(42, new Quaternion(-0.135691f,0.878837f,0.380492f,-0.253888f), new Quaternion(0.228676f,0.181076f,-0.046945f,0.955361f), new Quaternion(-0.10306f,0.511754f,0.195654f,0.830184f)),
-            new Pose(45, new Quaternion(-0.164264f,0.848102f,0.48f,-0.152777f), new Quaternion(0.270593f,0.212283f,-0.045669f,0.937886f), new Quaternion(-0.099207f,0.520655f,0.199417f,0.824202f)),
-            new Pose(48, new Quaternion(-0.158558f,0.784823f,0.594032f,-0.077706f), new Quaternion(0.435786f,0.232498f,-0.056084f,0.867693f), new Quaternion(-0.100009f,0.523982f,0.197377f,0.822486f)),
-            new Pose(51, new Quaternion(-0.15658f,0.733558f,0.655532f,-0.087484f), new Quaternion(0.570252f,0.206418f,-0.077243f,0.791352f), new Quaternion(-0.10394f,0.524411f,0.191303f,0.82316f)),
+            // Return around the outside of the breastplate while the torso unwinds.
+            new Pose(42, new Quaternion(-0.17221927f,0.87766253f,0.32918685f,-0.30279535f), new Quaternion(0.23399754f,0.14567215f,-0.05704794f,0.95956777f), new Quaternion(-0.15222625f,0.51366137f,0.17529893f,0.82598393f)),
+            new Pose(45, new Quaternion(-0.25461643f,0.86997240f,0.34241335f,-0.24712669f), new Quaternion(0.25526762f,0.13963359f,-0.06369979f,0.95461156f), new Quaternion(-0.19360715f,0.52639458f,0.13404518f,0.81698036f)),
+            new Pose(48, new Quaternion(-0.34252908f,0.82431610f,0.36789163f,-0.26044682f), new Quaternion(0.27122359f,0.04879673f,-0.09558247f,0.95651484f), new Quaternion(-0.18777401f,0.50088882f,0.14972551f,0.83152485f)),
+            new Pose(51, new Quaternion(-0.37987953f,0.76411080f,0.45734522f,-0.25032296f), new Quaternion(0.34012376f,0.02088806f,-0.13088915f,0.93099278f), new Quaternion(-0.18094740f,0.49243254f,0.16262795f,0.83565566f)),
         };
         static readonly Pose[] back =
         {

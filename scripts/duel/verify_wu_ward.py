@@ -43,6 +43,12 @@ def verify(source):
             from verify_wu_turn import verify as verify_turn
         verify_turn(source.parent)
         verify_entry(source.parent)
+        if any(source.parent.glob("grip_*.csv")):
+            if __package__:
+                from .verify_wu_grip import verify as verify_grip
+            else:
+                from verify_wu_grip import verify as verify_grip
+            verify_grip(source.parent, control=source.parent)
         if any(source.parent.glob("lead_*.jpg")):
             if __package__:
                 from .verify_wu_lead import verify as verify_lead

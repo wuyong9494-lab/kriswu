@@ -985,7 +985,7 @@ namespace BladeRift.SF4.Editor
                 return new Face(a,b,c,box,part);
             }
 
-            public void Write(StreamWriter log, int tick, int total, int visible, int opponent,
+            public string Measure(int tick, int total, int visible, int opponent,
                 StreamWriter cloud=null)
             {
                 if (hand.Count==0) throw new InvalidDataException("Missing sword glove surface");
@@ -1035,9 +1035,9 @@ namespace BladeRift.SF4.Editor
                     }
                 }
                 if (count>0) contact/=count;
-                log.WriteLine(string.Join(",",tick,total,visible,opponent,hand.Count,candidates,
+                return string.Join(",",tick,total,visible,opponent,hand.Count,candidates,
                     CourtNumber(contact.x),CourtNumber(contact.y),CourtNumber(contact.z),
-                    hits[3],hits[2],hits[4],hits[5],hits[7],hits[8],hits[1],CourtNumber(BindError)));
+                    hits[3],hits[2],hits[4],hits[5],hits[7],hits[8],hits[1],CourtNumber(BindError));
             }
         }
 
@@ -1066,7 +1066,7 @@ namespace BladeRift.SF4.Editor
         // Editor-only depth comparison around the bound right hand. Rasterize
         // both fighters' skinned geometry in a small crop of the live camera.
         // This is opaque geometry coverage, independent of colour and sparks.
-        private static void MeasureSwordHand(StreamWriter log, Camera camera, SF4FighterController owner,
+        private static (string pixels,string faces) MeasureSwordHand(StreamWriter log, Camera camera, SF4FighterController owner,
             SF4FighterController opponent, Transform grip, string action, int tick, StreamWriter surfaces=null, StreamWriter cloud=null)
         {
             var probe = surfaces==null ? null : new SwordGloveProbe(grip.position);
@@ -1150,10 +1150,13 @@ namespace BladeRift.SF4.Editor
                 if (glove[i]>=others[i]) ++visible;
                 else ++hidden[occluder[i]];
             }
-            probe?.Write(surfaces,tick,total,visible,hidden[3],cloud);
-            log?.WriteLine(string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
+            string faces=probe?.Measure(tick,total,visible,hidden[3],cloud);
+            string pixels=string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
                 CourtNumber((1f-center.y)*360f),total,visible,hidden[2],hidden[3],
-                hidden[4],hidden[5],hidden[6],hidden[7],hidden[8],hidden[1],0,0));
+                hidden[4],hidden[5],hidden[6],hidden[7],hidden[8],hidden[1],0,0);
+            log?.WriteLine(pixels);
+            surfaces?.WriteLine(faces);
+            return (pixels,faces);
         }
 
         private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false,bool gripOnly=false)
@@ -1386,9 +1389,9 @@ namespace BladeRift.SF4.Editor
                     using var heavyLog = hero==HeroId.WuYong && !defenseOnly
                         ? new StreamWriter(Path.Combine(dir,$"heavy_motion_{side}.csv"),false) : null;
                     heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot,inclination");
-                    string gripFile = gripOnly ? "grip_pixels" : "glove";
+                    bool auditGrip = filmCuts || gripOnly;
                     using var gloveLog = hero==HeroId.WuYong
-                        ? new StreamWriter(Path.Combine(dir,$"{gripFile}_{side}.csv"),false) : null;
+                        ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
                     const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
                     gloveLog?.WriteLine(coverageHeader);
                     using var openingLog = filmCuts
@@ -1397,13 +1400,19 @@ namespace BladeRift.SF4.Editor
                     using var cloudLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"turn_shape_{side}.csv"),false) : null;
                     cloudLog?.WriteLine("t,part,xMM,yMM,zMM");
-                    using var poseLog = gripOnly
+                    using var pixelAudit = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"grip_pixels_{side}.csv"),false) : null;
+                    pixelAudit?.WriteLine(coverageHeader);
+                    using var poseLog = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"grip_pose_{side}.csv"),false) : null;
                     poseLog?.WriteLine("test,t,face,move,age,rx,ry,rz,hx,hy,hz,wx,wy,wz,camZ,fov,viewTipX,viewTipY");
-                    string surfaceFile = gripOnly ? "grip_surfaces" : "turn";
-                    using var turnLog = filmCuts || gripOnly
-                        ? new StreamWriter(Path.Combine(dir,$"{surfaceFile}_{side}.csv"),false) : null;
-                    turnLog?.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError");
+                    const string surfaceHeader = "t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError";
+                    using var surfaceAudit = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"grip_surfaces_{side}.csv"),false) : null;
+                    surfaceAudit?.WriteLine(surfaceHeader);
+                    using var turnLog = filmCuts
+                        ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
+                    turnLog?.WriteLine(surfaceHeader);
                     using var freeLog = gloveLog!=null
                         ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
                     freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
@@ -1453,20 +1462,23 @@ namespace BladeRift.SF4.Editor
                         int firstIdle = key=="kickF" ? 64 : key=="kick" ? 42 : key=="kickU" ? 50 :
                                         key=="forward" ? 60 : key=="back" ? 59 : key=="down" ? 61 : -1;
                         bool onReturn = firstIdle>0 && tick>=firstIdle-4 && tick<firstIdle+12;
-                        // Reuse the exact match inputs and camera. This probe
-                        // bakes the surfaces but does not render another movie.
-                        if (gripOnly)
+                        bool returnProbe = onReturn || (key=="forward" && tick>=48 && tick<56);
+                        bool turning = key=="combo" && tick>=52 && tick<=68;
+                        bool entrySample = key=="combo" && (tick==4 || tick==27 || tick==54 ||
+                                                            tick==56 || tick==58 || tick==60 || tick==68);
+                        // Bake once from the filmed pose, before switching to any detail camera.
+                        if (auditGrip && (returnProbe || turning))
                         {
-                            if (onReturn || (key=="combo" && tick>=52 && tick<=68))
-                            {
-                                var origin=f.transform.position;
-                                poseLog.WriteLine(string.Join(",",key,tick,(int)f.Facing,(int)f.CurrentMove,
-                                    f.MoveAge,CourtPos(origin),CourtPos(grip.position-origin),CourtPos(hand.position-origin),
-                                    CourtNumber(camZ),CourtNumber(fov),CourtNumber(viewPoint.x),CourtNumber(viewPoint.y)));
-                                MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick,turnLog);
-                            }
-                            return;
+                            var origin=f.transform.position;
+                            poseLog.WriteLine(string.Join(",",key,tick,(int)f.Facing,(int)f.CurrentMove,
+                                f.MoveAge,CourtPos(origin),CourtPos(grip.position-origin),CourtPos(hand.position-origin),
+                                CourtNumber(camZ),CourtNumber(fov),CourtNumber(viewPoint.x),CourtNumber(viewPoint.y)));
+                            var audit=MeasureSwordHand(pixelAudit,cam,f,g,grip,key,tick,surfaceAudit,turning ? cloudLog : null);
+                            if (turning) turnLog?.WriteLine(audit.faces);
+                            if (entrySample) openingLog?.WriteLine(audit.pixels);
                         }
+                        else if (entrySample && filmCuts) MeasureSwordHand(openingLog,cam,f,g,grip,key,tick);
+                        if (gripOnly) return;
                         // Sample before any diagnostic camera reposition. World
                         // positions distinguish foot sliding from lens motion.
                         if (plant!=null && (key=="jab" || key=="heavy"))
@@ -1503,9 +1515,8 @@ namespace BladeRift.SF4.Editor
                         if (gloveLog!=null)
                         {
                             string direction=side>0?"R":"L";
-                            // Match camera, starting three ticks before the
-                            // last attack sample, through the grounded exit.
-                            if (defenseOnly && onReturn)
+                            // Include the whole amended arc for the forward cut.
+                            if (defenseOnly && returnProbe)
                                 SaveCourtFrame(h,Path.Combine(dir,$"return_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
                             if (defenseOnly && key=="cross" && Mathf.Abs(gap - 1.30f)<.001f && tick>=12 && tick<=32)
                                 SaveCourtFrame(h,Path.Combine(dir,$"rebound_{direction}_{tick:000}.jpg"),rt,img,false,false);
@@ -1520,15 +1531,6 @@ namespace BladeRift.SF4.Editor
                                 if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
                                                    : (tick==32 || tick==35 || tick==36 || tick==45 || tick==49))
                                     MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick);
-                                if (openingLog!=null && key=="combo")
-                                {
-                                    bool sample=tick==4 || tick==27 || tick==54 || tick==56 ||
-                                                tick==58 || tick==60 || tick==68;
-                                    bool turning=tick>=52 && tick<=68;
-                                    if (sample || turning)
-                                        MeasureSwordHand(sample ? openingLog : null,cam,f,g,grip,key,tick,
-                                            turning ? turnLog : null,turning ? cloudLog : null);
-                                }
                                 if (key=="combo" && freeArm!=null && freeFore!=null && freeHand!=null)
                                 {
                                     Vector3 upper=freeFore.position-freeArm.position;

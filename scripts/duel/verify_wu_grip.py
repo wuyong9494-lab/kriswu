@@ -16,6 +16,7 @@ else:
 PARTS = ("legs", "opponent", "details", "top", "body", "armor", "other")
 MASKS = PARTS + ("weapon",)
 WINDOWS = {name: range(t-4, t+12) for name, t in FIRST_IDLE.items()}
+WINDOWS["forward"] = range(48, FIRST_IDLE["forward"]+12)
 WINDOWS["combo"] = range(52, 69)
 
 
@@ -64,7 +65,7 @@ def verify(path, control=None):
             crossed = {k: int(m[k]) for k in PARTS if int(m[k])}
             if crossed:
                 print(label, "crossed faces", crossed)
-            if any(k in crossed for k in ("opponent", "legs", "body", "top")):
+            if any(k in crossed for k in ("opponent", "legs", "body", "top", "armor")):
                 problems.append(label)
             groups[name].append((int(p["visible"])/int(p["total"]), t, max(MASKS, key=lambda k: int(p[k]))))
         for name, group in groups.items():
