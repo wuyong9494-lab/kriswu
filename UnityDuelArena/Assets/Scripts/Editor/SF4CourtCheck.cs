@@ -1429,6 +1429,9 @@ namespace BladeRift.SF4.Editor
                     using var linkMesh = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"link_surfaces_{side}.csv"),false) : null;
                     linkMesh?.WriteLine(surfaceHeader);
+                    using var inspectSleeve = gripOnly && side==1
+                        ? new StreamWriter(Path.Combine(dir,"sleeve_angles.csv"),false) : null;
+                    inspectSleeve?.WriteLine("yaw,pitch,"+surfaceHeader);
                     using var turnLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
                     turnLog?.WriteLine(surfaceHeader);
@@ -1507,6 +1510,27 @@ namespace BladeRift.SF4.Editor
                         {
                             var middle=MeasureSwordHand(linkPixels,cam,f,g,grip,key,tick,linkMesh);
                             if (entrySample) openingLog?.WriteLine(middle.pixels);
+                            // If an overlap is found, isolate the empty sleeve
+                            // from the sword cuff on the same baked frame. Keep
+                            // diagnostic rotations out of every live capture.
+                            if (inspectSleeve!=null && freeArm!=null &&
+                                Array.FindIndex(middle.faces.Split(','),9,7,x=>x!="0")>=0)
+                            {
+                                Quaternion saved=freeArm.localRotation, world=freeArm.rotation;
+                                using var discard=new StreamWriter(Stream.Null);
+                                try
+                                {
+                                    foreach (int yaw in new[]{-24,24,48,72})
+                                    foreach (int pitch in new[]{-26,0,26})
+                                    {
+                                        freeArm.rotation=Quaternion.AngleAxis(pitch,Vector3.forward)*
+                                            Quaternion.AngleAxis(yaw,Vector3.up)*world;
+                                        var scan=MeasureSwordHand(null,cam,f,g,grip,key,tick,discard);
+                                        inspectSleeve.WriteLine(string.Join(",",yaw,pitch,scan.faces));
+                                    }
+                                }
+                                finally { freeArm.localRotation=saved; }
+                            }
                         }
                         else if (entrySample && filmCuts) MeasureSwordHand(openingLog,cam,f,g,grip,key,tick);
                         // Check the first live cut and the short approach to a
