@@ -43,6 +43,12 @@ def verify(source):
             from verify_wu_turn import verify as verify_turn
         verify_turn(source.parent)
         verify_entry(source.parent)
+        if any(source.parent.glob("lead_*.jpg")):
+            if __package__:
+                from .verify_wu_lead import verify as verify_lead
+            else:
+                from verify_wu_lead import verify as verify_lead
+            verify_lead(source.parent, images=True)
     return bool(errors)
 
 
