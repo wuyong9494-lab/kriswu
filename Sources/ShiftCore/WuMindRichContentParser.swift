@@ -780,7 +780,13 @@ private struct WuMindMathASTParser {
                     consumeEndEnvironment(envRaw)
                     break
                 }
-                let cell = parseSequenceUntil(["&"], stopAtEndEnv: envRaw)
+                let rawCell = parseSequenceUntil(["&"], stopAtEndEnv: envRaw)
+                let cell: WuMindMathNode = {
+                    if case .text(let s) = rawCell {
+                        return .text(s.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                    return rawCell
+                }()
                 currentRow.append(cell)
                 skipSpaces()
                 if idx < chars.count && chars[idx] == "&" {
