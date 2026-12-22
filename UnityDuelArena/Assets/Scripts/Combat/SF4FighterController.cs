@@ -2545,8 +2545,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     {
                         float blendDur = string.Equals(primary, "guard", StringComparison.OrdinalIgnoreCase) ? 0.050f : 0.068f;
                         if (wuDisplay != null && UseCourtGuard && primary == "guard" && StunTicks == 0)
-                            blendDur = wuDisplay.LeavingFinisher || (wuDisplay.LeavingCrossing && CatchTicks == 0)
-                                ? 7f / 60f : SF4WuSwordForm.ChestSeconds;
+                        {
+                            // Let the chest settle one tick behind the raised blade.
+                            // The wider turn out of the finisher keeps its own fade.
+                            if (wuDisplay.LeavingFinisher) blendDur = 7f / 60f;
+                            else if (wuDisplay.LeavingCrossing && CatchTicks == 0) blendDur = 6f / 60f;
+                            else blendDur = SF4WuSwordForm.ChestSeconds;
+                        }
                         if (Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked)
                             blendDur = MoveAge < UltimateCatalog.WuYongFirstSlashTick ? 2f / 60f : 4f / 60f;
                         CapturePoseInertialization(blendDur);
