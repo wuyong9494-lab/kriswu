@@ -90,10 +90,12 @@ def verify_empty_arm(path, side):
     for a, b in (("s", "e"), ("e", "w")):
         size = [math.dist(point(row, a), point(row, b)) for row in track]
         check(min(size) > .2 and max(size) - min(size) < .001, f"Stretched free arm {side} {a}")
+    check([int(r["t"]) for r in pixels] == list(range(23)), f"Missing heavy coverage {side}")
     visible = min(int(r["visible"])/int(r["total"]) for r in pixels[:10])
     check(visible >= .2, f"Heavy sleeve hides grip {side} {visible:.1%}")
     speed = max(math.dist(point(a, "w"), point(b, "w")) for a, b in zip(track[:9], track[1:10]))
-    check(speed < .27, f"Free wrist snapped during lift {side} {speed:.3f}")
+    elbow = max(math.dist(point(a, "e"), point(b, "e")) for a, b in zip(track[:9], track[1:10]))
+    check(speed < .22 and elbow < .22, f"Heavy lift jump {side} wrist {speed:.3f} elbow {elbow:.3f}")
     print(side, "heavy lift minimum visible", round(100*visible, 1), "free wrist peak", round(speed, 4))
 
 
