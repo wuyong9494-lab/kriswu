@@ -84,6 +84,15 @@ python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --requ
 python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
 ```
 
+使用 `[ward]` 单独录制吴庸三连击时，`verify_wu_ward.py` 会一并检查起手、转身和握柄可见率。在本地运行
+`python3 scripts/duel/verify_wu_turn.py 本次目录 --control 上次目录`
+可核对第 52 至 67 步之外的骨骼、刀柄与刀尖轨迹。两次录制需使用相同的近身间距和输入。
+每个方向的 `turn_*.csv` 覆盖第 52 至 68 步。`visible / total` 是相机可见率，
+`hiddenByOpponent` 是被对手挡住的采样点数。最后七列分别统计与右手套表面相交的三角形数。
+贴身护腕也会接触手套，因此分开记录衣袖和甲片。检测不含自己的刀柄、共面接触和整块网格完全包裹的情形。
+`turn_shape_*.csv` 记录相对刀柄挂点的局部采样，按世界坐标轴以毫米计。
+组号 0 代表右手套，3 代表对手。只在离线调整姿势时使用这些采样，三角形相交检测使用未量化的蒙皮网格。
+
 - `ward.csv` 记录动画和运行时修正后的实际骨骼、刃口、刀背、刀尖及挂点。对刀招检查刃口运动方向，对踢技检查刀的位置和离地高度。握刀臂和刀尖都必须通过双向检查。
 - `round_*.csv` 验证四人各自的追击、接刃、空放、交锋和旧技能回归。旧版 `samples.csv` 是兼容性测试，不能用于证明新招式全部正确。
 - `front_*.jpg` 使用固定取景以便比较。`live_*.jpg` 保留测试场对局镜头。两者均由 Unity 批处理渲染，不包含 iPhone 触控层。数值检查不能代替观察连续动作、盔甲穿插和实机帧率。
