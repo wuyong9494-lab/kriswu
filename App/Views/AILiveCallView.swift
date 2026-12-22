@@ -46,6 +46,10 @@ struct AILiveCallView: View {
     @State private var keyAvailable = false
     @State private var didAttemptAutoConnect = false
     @State private var showPipelineTrace = false
+    @AppStorage("wumind.live.voicePersona") private var selectedVoiceID = "alloy"
+    @AppStorage("wumind.live.carryChatContext") private var carryChatContext = true
+    @AppStorage("wumind.live.saveTranscriptToChat") private var saveTranscriptToChat = true
+    @State private var savedBannerText: String? = nil
 
     private var phaseColor: Color {
         switch call.callPhase {
@@ -73,6 +77,14 @@ struct AILiveCallView: View {
 
     private var isReadyToCall: Bool {
         useManagedGateway ? wmStore.hasGatewayURL : keyAvailable
+    }
+
+    private var activeContextSummary: String? {
+        let seed = wmStore.voiceSeedContext()
+        var parts: [String] = []
+        if seed.priorTurnCount > 0 { parts.append("\(seed.priorTurnCount) 轮历史") }
+        if seed.attachmentCount > 0 { parts.append("\(seed.attachmentCount) 个附件") }
+        return parts.isEmpty ? nil : "当前对话含 \(parts.joined(separator: " · "))"
     }
 
     var body: some View {
@@ -132,9 +144,38 @@ struct AILiveCallView: View {
                             .accessibilityIdentifier("ai.live.configureKey")
                     }
                 }
-                if !call.liveTranscript.isEmpty {
+                if !call.liveTranscript.isEmpty || !call.fullTranscriptEntries.isEmpty {
                     AppSectionCard(title: "实时字幕") {
-                        Text(call.liveTranscript).font(DS.Font.body).textSelection(.enabled)
+                        VStack(alignment: .leading, spacing: DS.Space.s) {
+                            Text(call.liveTranscript.isEmpty
+                                 ? call.fullTranscriptEntries.map { "\($0.role == "user" ? "我" : "AI")：\($0.text)" }.joined(separator: "\n")
+                                 : call.liveTranscript)
+                                .font(DS.Font.body)
+                                .textSelection(.enabled)
+                            HStack {
+                                if let savedBannerText {
+                                    Label(savedBannerText, systemImage: "checkmark.circle.fill")
+                                        .font(DS.Font.caption.weight(.semibold))
+                                        .foregroundStyle(DS.Palette.success)
+                                } else if call.hasSavedCurrentCall {
+                                    Label("已写入当前对话", systemImage: "checkmark.circle.fill")
+                                        .font(DS.Font.caption.weight(.semibold))
+                                        .foregroundStyle(DS.Palette.success)
+                                }
+                                Spacer()
+                                if !call.fullTranscriptEntries.isEmpty && !call.hasSavedCurrentCall {
+                                    Button {
+                                        persistTranscriptEntries(call.fullTranscriptEntries)
+                                    } label: {
+                                        Label("存入对话", systemImage: "text.badge.plus")
+                                            .font(DS.Font.caption.weight(.semibold))
+                                            .frame(minHeight: 36)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityIdentifier("ai.live.saveTranscript")
+                                }
+                            }
+                        }
                     }
                     .accessibilityIdentifier("ai.live.transcript")
                 }
@@ -154,6 +195,32 @@ struct AILiveCallView: View {
                         .labelsHidden()
                         .disabled(call.active)
                     }
+                    Divider()
+                    LabeledContent("音色风格") {
+                        Picker("音色风格", selection: $selectedVoiceID) {
+                            ForEach(AILiveProtocol.VoicePersona.all) { persona in
+                                Text("\(persona.displayName) · \(persona.subtitle)").tag(persona.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .disabled(call.active)
+                        .accessibilityIdentifier("ai.live.voicePersona")
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle("携带当前对话上下文", isOn: $carryChatContext)
+                            .disabled(call.active)
+                            .accessibilityIdentifier("ai.live.carryContext")
+                        if let activeContextSummary {
+                            Text(activeContextSummary)
+                                .font(DS.Font.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Divider()
+                    Toggle("挂断自动写入当前对话", isOn: $saveTranscriptToChat)
+                        .accessibilityIdentifier("ai.live.autoSaveTranscript")
                     Divider()
                     DisclosureGroup(isExpanded: $showPipelineTrace) {
                         VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -218,6 +285,10 @@ struct AILiveCallView: View {
         .onAppear {
             keyAvailable = !useManagedGateway && Keychain.providerChatAPIKey(.openAI) != nil
             call.setForeground(phase == .active)
+            call.onTranscriptReadyToSave = { entries in
+                guard saveTranscriptToChat else { return }
+                persistTranscriptEntries(entries)
+            }
             if autoConnectOnAppear && !didAttemptAutoConnect && isReadyToCall && phase == .active {
                 didAttemptAutoConnect = true
                 if useManagedGateway || wmStore.selectedProvider == .openAI {
@@ -266,7 +337,7 @@ struct AILiveCallView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("当前通道：\(activeRouteLabel)。你和附近的声音会通过加密 WebSocket 实时传输，离开页面自动断开。")
+            Text("当前通道：\(activeRouteLabel)。音色：\(AILiveProtocol.VoicePersona.displayLabel(for: selectedVoiceID))。你和附近的声音会通过加密 WebSocket 实时传输，离开页面自动断开。")
         }
     }
 
@@ -285,12 +356,57 @@ struct AILiveCallView: View {
             .accessibilityValue(ok ? "已完成" : "未完成")
     }
 
+    private func buildVoiceContextInstructions() -> String? {
+        guard carryChatContext else { return nil }
+        let seed = wmStore.voiceSeedContext()
+        var sections: [String] = []
+        if let summary = seed.attachmentSummary, !summary.isEmpty {
+            sections.append(String(summary.prefix(600)))
+        }
+        let tail = Array(seed.recentMessages.suffix(6))
+        if !tail.isEmpty {
+            let lines = tail.map { msg -> String in
+                let prefix = msg.role == .user ? "用户" : "助手"
+                return "\(prefix)：\(msg.text.prefix(240))"
+            }
+            sections.append(lines.joined(separator: "\n"))
+        }
+        guard !sections.isEmpty else { return nil }
+        return "以下是用户当前正在进行的文字对话背景，请自然承接上下文回答：\n" + String(sections.joined(separator: "\n\n").prefix(1_600))
+    }
+
+    private func persistTranscriptEntries(_ entries: [AILiveTranscriptEntry]) {
+        guard !entries.isEmpty, !call.hasSavedCurrentCall else { return }
+        let voiceName = AILiveProtocol.VoicePersona.displayLabel(for: selectedVoiceID)
+        let modelName = model?.displayName ?? "Realtime"
+        let userLines = entries.filter { $0.role == "user" }.map(\.text)
+        let assistantLines = entries.filter { $0.role == "assistant" }.map(\.text)
+        let question: String
+        let answer: String
+        if !userLines.isEmpty && !assistantLines.isEmpty {
+            question = "🎙️ 实时语音通话（\(voiceName)）\n" + userLines.joined(separator: "\n")
+            answer = entries.map { "\($0.role == "user" ? "我" : "AI")：\($0.text)" }.joined(separator: "\n\n")
+        } else {
+            question = "🎙️ 实时语音通话记录（\(modelName) · \(voiceName)）"
+            answer = (assistantLines.isEmpty ? userLines : assistantLines).joined(separator: "\n\n")
+        }
+        wmStore.appendCompletedVoiceExchange(question: question, answer: answer)
+        call.markCurrentCallSaved()
+        savedBannerText = "已写入当前对话"
+    }
+
     private func startSelectedCall() {
         guard phase == .active, isReadyToCall, let model else { return }
+        savedBannerText = nil
+        let instructions = buildVoiceContextInstructions()
+        call.onTranscriptReadyToSave = { entries in
+            guard saveTranscriptToChat else { return }
+            persistTranscriptEntries(entries)
+        }
         if useManagedGateway {
-            call.beginManaged(model: model, store: wmStore)
+            call.beginManaged(model: model, store: wmStore, voice: selectedVoiceID, instructions: instructions)
         } else if let key = Keychain.providerChatAPIKey(.openAI) {
-            call.beginOwnAPI(model: model, apiKey: key, customBaseURL: AIProviderEndpoints.baseURL(for: .openAI))
+            call.beginOwnAPI(model: model, apiKey: key, customBaseURL: AIProviderEndpoints.baseURL(for: .openAI), voice: selectedVoiceID, instructions: instructions)
         }
     }
 }
@@ -382,15 +498,24 @@ private final class LiveNetworkConnection: AILiveConnection {
     }
 }
 
+struct AILiveTranscriptEntry: Identifiable, Equatable {
+    let id = UUID()
+    let role: String
+    let text: String
+}
+
 @MainActor
 final class AILiveCallController: ObservableObject {
     @Published private(set) var callPhase: AILiveCallPhase = .idle
     @Published private(set) var status = "麦克风尚未连接"
     @Published private(set) var liveTranscript = ""
+    @Published private(set) var fullTranscriptEntries: [AILiveTranscriptEntry] = []
+    @Published private(set) var hasSavedCurrentCall = false
     @Published private(set) var active = false
     @Published private(set) var connected = false
     @Published private(set) var muted = false
     @Published private(set) var telemetry = AILiveVoiceTelemetry()
+    var onTranscriptReadyToSave: (([AILiveTranscriptEntry]) -> Void)?
 
     private struct Output {
         let item: String
@@ -434,18 +559,41 @@ final class AILiveCallController: ObservableObject {
     private var userSpeaking = false
     private var omitNoiseReduction = false
     private var sentSessionUpdate = false
+    private var selectedVoice = "alloy"
+    private var sessionInstructions: String? = nil
+    private var currentAssistantBuffer = ""
 
     func setForeground(_ value: Bool) { foreground = value }
 
+    func markCurrentCallSaved() {
+        hasSavedCurrentCall = true
+    }
+
+    private func resetTranscriptState() {
+        liveTranscript = ""
+        fullTranscriptEntries = []
+        currentAssistantBuffer = ""
+        hasSavedCurrentCall = false
+    }
+
+    private func flushAssistantBuffer() {
+        let trimmed = currentAssistantBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        currentAssistantBuffer = ""
+        guard !trimmed.isEmpty else { return }
+        fullTranscriptEntries.append(AILiveTranscriptEntry(role: "assistant", text: trimmed))
+    }
+
     /// Connects through WUMIND Managed Billing Gateway (`wss://<gateway>/v1/realtime?model=...`).
-    func beginManaged(model: AILiveProtocol.Model, store: WuMindStore) {
+    func beginManaged(model: AILiveProtocol.Model, store: WuMindStore, voice: String = "alloy", instructions: String? = nil) {
         guard !active else { return }
         let generation = UUID()
         id = generation
         active = true
         connected = false
         sentSessionUpdate = false
-        liveTranscript = ""
+        selectedVoice = AILiveProtocol.VoicePersona.validatedID(voice)
+        sessionInstructions = instructions
+        resetTranscriptState()
         telemetry = AILiveVoiceTelemetry()
         needsMicrophoneSettings = false
         omitNoiseReduction = true
@@ -485,14 +633,16 @@ final class AILiveCallController: ObservableObject {
     }
 
     /// Connects directly using user's Own API Key (AIHubMix Bearer WS or OpenAI ephemeral client_secret).
-    func beginOwnAPI(model: AILiveProtocol.Model, apiKey: String, customBaseURL: String?) {
+    func beginOwnAPI(model: AILiveProtocol.Model, apiKey: String, customBaseURL: String?, voice: String = "alloy", instructions: String? = nil) {
         guard !active else { return }
         let generation = UUID()
         id = generation
         active = true
         connected = false
         sentSessionUpdate = false
-        liveTranscript = ""
+        selectedVoice = AILiveProtocol.VoicePersona.validatedID(voice)
+        sessionInstructions = instructions
+        resetTranscriptState()
         telemetry = AILiveVoiceTelemetry()
         needsMicrophoneSettings = false
         let cleanCustomBase = customBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -523,7 +673,7 @@ final class AILiveCallController: ObservableObject {
                     )
                     try await self.runSocket(directReq, generation: generation)
                 } else {
-                    let mint = try AILiveProtocol.tokenRequest(model: model, apiKey: apiKey)
+                    let mint = try AILiveProtocol.tokenRequest(model: model, apiKey: apiKey, voice: self.selectedVoice, instructions: self.sessionInstructions)
                     let (bytes, _) = try await AIProviderToolHTTP.dataWithDiagnostics(
                         for: mint,
                         provider: .openAI,
@@ -572,7 +722,14 @@ final class AILiveCallController: ObservableObject {
             if !sentSessionUpdate {
                 sentSessionUpdate = true
                 status = "会话已创建，正在协商 24kHz PCM 音频与 VAD…"
-                try await send(AILiveProtocol.sessionUpdate(omitNoiseReduction: omitNoiseReduction), to: socket)
+                try await send(
+                    AILiveProtocol.sessionUpdate(
+                        omitNoiseReduction: omitNoiseReduction,
+                        voice: selectedVoice,
+                        instructions: sessionInstructions
+                    ),
+                    to: socket
+                )
             }
         case .sessionReady:
             guard sentSessionUpdate else { throw AILiveProtocolError.invalidSession }
@@ -629,15 +786,26 @@ final class AILiveCallController: ObservableObject {
                 callPhase = .speaking
                 status = "正在回复，可以开口打断。"
             }
+        case .userTranscriptCompleted(let text):
+            fullTranscriptEntries.append(AILiveTranscriptEntry(role: "user", text: text))
+            if liveTranscript.count > 600 {
+                liveTranscript = String(liveTranscript.suffix(400))
+            }
+            if !liveTranscript.isEmpty && !liveTranscript.hasSuffix("\n") {
+                liveTranscript += "\n"
+            }
+            liveTranscript += "我：\(text)\n"
         case .transcriptDelta(let delta):
             if liveTranscript.count > 600 {
                 liveTranscript = String(liveTranscript.suffix(400))
             }
             liveTranscript += delta
+            currentAssistantBuffer += delta
         case .transcriptDone:
             if !liveTranscript.isEmpty && !liveTranscript.hasSuffix("\n") {
                 liveTranscript += "\n"
             }
+            flushAssistantBuffer()
         case .userSpeechStarted:
             userSpeaking = true
             replyDeadline?.cancel()
@@ -667,6 +835,7 @@ final class AILiveCallController: ObservableObject {
             }
         case .responseDone:
             output?.finishedStreaming = true
+            flushAssistantBuffer()
             if !userSpeaking && !audio.hasPendingPlayback && replyDeadline == nil {
                 callPhase = .listening
                 status = muted ? "麦克风已静音" : "请继续说话"
@@ -805,6 +974,7 @@ final class AILiveCallController: ObservableObject {
 
     func hangUp(reason: String = "通话已结束", isFailure: Bool = false) {
         guard active || isFailure else { return }
+        flushAssistantBuffer()
         id = nil
         audioRecoveryTask?.cancel()
         audioRecoveryTask = nil
@@ -837,5 +1007,8 @@ final class AILiveCallController: ObservableObject {
         active = false
         callPhase = isFailure ? .disconnected : .idle
         status = reason
+        if !hasSavedCurrentCall && !fullTranscriptEntries.isEmpty {
+            onTranscriptReadyToSave?(fullTranscriptEntries)
+        }
     }
 }

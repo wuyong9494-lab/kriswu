@@ -1,6 +1,7 @@
 import SwiftUI
+import WebKit
 
-// MARK: - 1. Native LaTeX Display Math Card (Zero-WebView, 60 FPS)
+// MARK: - 1. Native 2D LaTeX Display Math Card (Zero-WebView, 60 FPS)
 
 struct WuMindMathBlockView: View {
     let latex: String
@@ -11,12 +12,16 @@ struct WuMindMathBlockView: View {
 
     @State private var showRaw = false
 
+    private var ast: WuMindMathNode {
+        WuMindMathFormatter.parseStructured(latex)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Label("公式", systemImage: "function")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.indigo)
+                    .foregroundStyle(DS.Palette.accent)
                 Spacer()
                 Button {
                     showRaw.toggle()
@@ -24,16 +29,22 @@ struct WuMindMathBlockView: View {
                     Text(showRaw ? "排版" : "源码")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 32)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(showRaw ? "切换为公式排版" : "查看公式源码")
                 Button {
                     onCopy(latex)
                 } label: {
                     Label("复制", systemImage: "doc.on.doc")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 32)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("复制公式源码")
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -44,11 +55,11 @@ struct WuMindMathBlockView: View {
                         .textSelection(.enabled)
                         .padding(.vertical, 4)
                 } else {
-                    Text(pretty)
-                        .font(.system(size: 16.5, weight: .medium, design: .serif))
+                    WuMindMathNodeView(node: ast, fontSize: 17)
                         .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 4)
+                        .accessibilityLabel(pretty)
                 }
             }
         }
@@ -57,13 +68,194 @@ struct WuMindMathBlockView: View {
         .background(elevatedSurface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(Color.indigo.opacity(0.24), lineWidth: 1)
+                .strokeBorder(DS.Palette.accent.opacity(0.26), lineWidth: 1)
         )
         .accessibilityIdentifier("wumind.rich.math")
     }
 }
 
-// MARK: - 2. Native Mermaid Diagram Renderer (Flowchart / Sequence / Pie — Offline & 60 FPS)
+private struct WuMindMathNodeView: View {
+    let node: WuMindMathNode
+    let fontSize: CGFloat
+
+    var body: some View {
+        render(node, size: fontSize)
+    }
+
+    private func render(_ current: WuMindMathNode, size: CGFloat) -> AnyView {
+        switch current {
+        case .text(let s):
+            return AnyView(
+                Text(s)
+                    .font(.system(size: size, weight: .medium, design: .serif))
+                    .fixedSize(horizontal: true, vertical: false)
+            )
+        case .row(let items):
+            return AnyView(
+                HStack(alignment: .center, spacing: 2) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                        render(item, size: size)
+                    }
+                }
+            )
+        case .lines(let rows):
+            return AnyView(
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .center, spacing: 2) {
+                            ForEach(Array(line.enumerated()), id: \.offset) { _, item in
+                                render(item, size: size)
+                            }
+                        }
+                    }
+                }
+            )
+        case .fraction(let num, let den):
+            let subSize = max(10.5, size * 0.84)
+            return AnyView(
+                VStack(spacing: 2) {
+                    render(num, size: subSize)
+                        .padding(.horizontal, 4)
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.75))
+                        .frame(height: 1)
+                    render(den, size: subSize)
+                        .padding(.horizontal, 4)
+                }
+                .fixedSize(horizontal: true, vertical: true)
+                .padding(.horizontal, 2)
+            )
+        case .radical(let deg, let rad):
+            return AnyView(
+                HStack(alignment: .center, spacing: 1) {
+                    if let deg {
+                        render(deg, size: max(9.5, size * 0.58))
+                            .offset(y: -size * 0.34)
+                    }
+                    Text("√")
+                        .font(.system(size: size * 1.15, weight: .light, design: .serif))
+                        .fixedSize()
+                    VStack(spacing: 1) {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.78))
+                            .frame(height: 1)
+                        render(rad, size: max(11, size * 0.96))
+                            .padding(.horizontal, 3)
+                    }
+                    .fixedSize(horizontal: true, vertical: true)
+                }
+            )
+        case .script(let base, let sub, let sup):
+            let scriptSize = max(9.5, size * 0.68)
+            return AnyView(
+                HStack(alignment: .center, spacing: 1) {
+                    render(base, size: size)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let sup {
+                            render(sup, size: scriptSize)
+                                .offset(y: -size * 0.16)
+                        }
+                        if let sub {
+                            render(sub, size: scriptSize)
+                                .offset(y: size * 0.12)
+                        }
+                    }
+                }
+            )
+        case .bigOp(let symbol, let lower, let upper):
+            let limitSize = max(9.5, size * 0.64)
+            return AnyView(
+                VStack(spacing: 1) {
+                    if let upper {
+                        render(upper, size: limitSize)
+                    }
+                    Text(symbol)
+                        .font(.system(size: size * 1.42, weight: .regular, design: .serif))
+                        .fixedSize()
+                    if let lower {
+                        render(lower, size: limitSize)
+                    }
+                }
+                .padding(.horizontal, 2)
+            )
+        case .matrix(let kind, let rows):
+            let cellSize = max(11.5, size * 0.88)
+            let grid = Grid(horizontalSpacing: 14, verticalSpacing: 6) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                            render(cell, size: cellSize)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            return AnyView(
+                HStack(spacing: 4) {
+                    matrixDelimiter(kind: kind, isLeft: true)
+                    grid
+                    matrixDelimiter(kind: kind, isLeft: false)
+                }
+                .fixedSize(horizontal: true, vertical: true)
+            )
+        case .accented(let symbol, let inner):
+            return AnyView(
+                VStack(spacing: -2) {
+                    Text(symbol)
+                        .font(.system(size: max(9, size * 0.56), weight: .semibold, design: .serif))
+                    render(inner, size: size)
+                }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func matrixDelimiter(kind: WuMindMathNode.MatrixKind, isLeft: Bool) -> some View {
+        switch kind {
+        case .plain:
+            EmptyView()
+        case .bar:
+            Rectangle()
+                .fill(Color.primary.opacity(0.75))
+                .frame(width: 1.4)
+        case .bracket:
+            ZStack {
+                RoundedRectangle(cornerRadius: 0)
+                    .strokeBorder(Color.primary.opacity(0.75), lineWidth: 1.3)
+                    .frame(width: 7)
+                    .mask(
+                        HStack(spacing: 0) {
+                            if isLeft {
+                                Rectangle()
+                                Color.clear.frame(width: 3)
+                            } else {
+                                Color.clear.frame(width: 3)
+                                Rectangle()
+                            }
+                        }
+                    )
+            }
+            .frame(width: 7)
+        case .paren:
+            Text(isLeft ? "(" : ")")
+                .font(.system(size: 38, weight: .ultraLight, design: .serif))
+                .scaleEffect(x: 0.72, y: 1.15)
+                .foregroundStyle(Color.primary.opacity(0.8))
+        case .cases:
+            if isLeft {
+                Text("{")
+                    .font(.system(size: 40, weight: .ultraLight, design: .serif))
+                    .scaleEffect(x: 0.75, y: 1.2)
+                    .foregroundStyle(Color.primary.opacity(0.85))
+            } else {
+                EmptyView()
+            }
+        }
+    }
+}
+
+// MARK: - 2. Native Mermaid Diagram Renderer (8 Diagram Types — Offline & 60 FPS)
 
 struct WuMindMermaidDiagramView: View {
     let source: String
@@ -80,6 +272,11 @@ struct WuMindMermaidDiagramView: View {
         case .flowchart(let dir, _, _): return dir == .leftRight ? "Mermaid 流程图（横向）" : "Mermaid 流程图"
         case .sequence: return "Mermaid 时序图"
         case .pie(let title, _): return "Mermaid 占比图 · \(title)"
+        case .stateDiagram: return "Mermaid 状态图"
+        case .classDiagram: return "Mermaid 类图"
+        case .erDiagram: return "Mermaid 实体关系图"
+        case .gantt(let title, _): return "Mermaid 甘特图 · \(title)"
+        case .mindmap: return "Mermaid 思维导图"
         case .unsupported: return "Mermaid 图表源码"
         }
     }
@@ -186,10 +383,20 @@ struct WuMindMermaidDiagramView: View {
         switch diagram {
         case .flowchart(let dir, let nodes, let edges):
             WuMindFlowchartView(direction: dir, nodes: nodes, edges: edges)
+        case .stateDiagram(let nodes, let edges):
+            WuMindFlowchartView(direction: .topDown, nodes: nodes, edges: edges)
         case .sequence(let actors, let messages):
             WuMindSequenceDiagramView(actors: actors, messages: messages)
         case .pie(_, let slices):
             WuMindPieDiagramView(slices: slices)
+        case .classDiagram(let classes, let relations):
+            WuMindClassDiagramView(classes: classes, relations: relations)
+        case .erDiagram(let entities, let relations):
+            WuMindERDiagramView(entities: entities, relations: relations)
+        case .gantt(_, let sections):
+            WuMindGanttDiagramView(sections: sections)
+        case .mindmap(let root):
+            WuMindMindmapDiagramView(root: root)
         case .unsupported:
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(source)
@@ -480,7 +687,7 @@ struct WuMindMarkdownTableView: View {
                         }
                     }
                 }
-                .background(Color.indigo.opacity(0.11))
+                .background(DS.Palette.accent.opacity(0.11))
 
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
                     Rectangle()
@@ -525,6 +732,501 @@ struct WuMindMarkdownTableView: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 11)
         .padding(.vertical, isHeader ? 9 : 8)
+    }
+}
+
+// MARK: - 4. Expanded Mermaid Diagram Renderers (Class / ER / Gantt / Mindmap)
+
+private struct WuMindClassDiagramView: View {
+    let classes: [WuMindMermaidDiagram.ClassBox]
+    let relations: [WuMindMermaidDiagram.ClassRelation]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(classes) { box in
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(box.name)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(DS.Palette.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(DS.Palette.accent.opacity(0.10))
+                            if !box.members.isEmpty {
+                                Divider()
+                                VStack(alignment: .leading, spacing: 3) {
+                                    ForEach(Array(box.members.enumerated()), id: \.offset) { _, m in
+                                        Text(m)
+                                            .font(.system(.caption2, design: .monospaced))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .padding(8)
+                            }
+                        }
+                        .frame(minWidth: 132, maxWidth: 220, alignment: .leading)
+                        .background(DS.Palette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.Palette.accent.opacity(0.28), lineWidth: 1))
+                    }
+                }
+            }
+            if !relations.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(relations) { rel in
+                        HStack(spacing: 6) {
+                            Text(rel.from).font(.caption2.weight(.semibold))
+                            Text(rel.kind).font(.system(.caption2, design: .monospaced)).foregroundStyle(DS.Palette.accent)
+                            Text(rel.to).font(.caption2.weight(.semibold))
+                            if let label = rel.label, !label.isEmpty {
+                                Text("· \(label)").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+}
+
+private struct WuMindERDiagramView: View {
+    let entities: [WuMindMermaidDiagram.EREntity]
+    let relations: [WuMindMermaidDiagram.ERRelation]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(entities) { ent in
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "tablecells")
+                                    .font(.caption2)
+                                Text(ent.name)
+                                    .font(.caption.weight(.bold))
+                            }
+                            .foregroundStyle(DS.Palette.info)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(DS.Palette.info.opacity(0.11))
+                            if !ent.attributes.isEmpty {
+                                Divider()
+                                VStack(alignment: .leading, spacing: 3) {
+                                    ForEach(Array(ent.attributes.enumerated()), id: \.offset) { _, attr in
+                                        let isKey = attr.contains("PK") || attr.contains("FK")
+                                        Text(attr)
+                                            .font(.system(.caption2, design: .monospaced))
+                                            .foregroundStyle(isKey ? DS.Palette.warning : Color.primary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .padding(8)
+                            }
+                        }
+                        .frame(minWidth: 140, maxWidth: 230, alignment: .leading)
+                        .background(DS.Palette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.Palette.info.opacity(0.28), lineWidth: 1))
+                    }
+                }
+            }
+            if !relations.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(relations) { rel in
+                        HStack(spacing: 6) {
+                            Text(rel.from).font(.caption2.weight(.semibold))
+                            Text(rel.cardinality).font(.system(.caption2, design: .monospaced)).foregroundStyle(DS.Palette.info)
+                            Text(rel.to).font(.caption2.weight(.semibold))
+                            Text("(\(rel.label))").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct WuMindGanttDiagramView: View {
+    let sections: [WuMindMermaidDiagram.GanttSection]
+
+    private func statusColor(_ status: String) -> Color {
+        switch status {
+        case "done": return DS.Palette.success
+        case "active": return DS.Palette.accent
+        case "crit": return DS.Palette.danger
+        case "milestone": return DS.Palette.warning
+        default: return DS.Palette.info
+        }
+    }
+
+    private func statusLabel(_ status: String) -> String {
+        switch status {
+        case "done": return "已完成"
+        case "active": return "进行中"
+        case "crit": return "关键"
+        case "milestone": return "里程碑"
+        default: return "待办"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(sections) { section in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(section.name)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    ForEach(section.tasks) { task in
+                        let tint = statusColor(task.status)
+                        HStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(tint)
+                                .frame(width: 6, height: 26)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(task.title)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(statusLabel(task.status))
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(tint)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(tint.opacity(0.14), in: Capsule())
+                                }
+                                if !task.timing.isEmpty {
+                                    Text(task.timing)
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(tint.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct WuMindMindmapDiagramView: View {
+    let root: WuMindMermaidDiagram.MindmapNode
+
+    private func branchColor(_ depth: Int) -> Color {
+        let palette: [Color] = [DS.Palette.accent, DS.Palette.info, DS.Palette.success, DS.Palette.warning]
+        return palette[depth % palette.count]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            renderBranch(root)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func renderBranch(_ node: WuMindMermaidDiagram.MindmapNode) -> AnyView {
+        let tint = branchColor(node.depth)
+        return AnyView(
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    if node.depth > 0 {
+                        Rectangle()
+                            .fill(tint.opacity(0.55))
+                            .frame(width: 10, height: 1.5)
+                    }
+                    Text(node.label)
+                        .font(node.depth == 0 ? .caption.weight(.bold) : .caption)
+                        .foregroundStyle(node.depth == 0 ? Color.white : Color.primary)
+                        .padding(.horizontal, node.depth == 0 ? 10 : 8)
+                        .padding(.vertical, node.depth == 0 ? 5 : 4)
+                        .background(
+                            node.depth == 0 ? tint : tint.opacity(0.11),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(tint.opacity(node.depth == 0 ? 0 : 0.25), lineWidth: 0.8)
+                        )
+                }
+                if !node.children.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(node.children) { child in
+                            renderBranch(child)
+                        }
+                    }
+                    .padding(.leading, 14)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(tint.opacity(0.28))
+                            .frame(width: 1.5)
+                            .padding(.vertical, 4)
+                    }
+                }
+            }
+        )
+    }
+}
+
+// MARK: - 5. Pure-Swift Code Syntax Highlighter (Obsidian Theme, 60 FPS)
+
+enum WuMindCodeSyntaxHighlighter {
+    private static let keywordsPattern = #"\b(func|var|let|struct|class|enum|protocol|extension|import|return|if|else|guard|switch|case|default|for|while|repeat|do|try|catch|throw|throws|async|await|actor|public|private|internal|fileprivate|static|final|override|init|deinit|self|Self|nil|true|false|def|from|as|with|yield|lambda|None|True|False|function|const|export|new|typeof|interface|type|extends|implements|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|JOIN|GROUP|BY|ORDER|CREATE|TABLE|AND|OR|NOT|NULL)\b"#
+    private static let stringPattern = #"("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)"#
+    private static let numberPattern = #"\b\d+(?:\.\d+)?\b"#
+    private static let commentPattern = #"(//[^\n]*|#[^\n]*|/\*[\s\S]*?\*/)"#
+    private static let typePattern = #"\b[A-Z][A-Za-z0-9_]*\b"#
+
+    private static let keywordRegex = try? NSRegularExpression(pattern: keywordsPattern)
+    private static let stringRegex = try? NSRegularExpression(pattern: stringPattern)
+    private static let numberRegex = try? NSRegularExpression(pattern: numberPattern)
+    private static let commentRegex = try? NSRegularExpression(pattern: commentPattern)
+    private static let typeRegex = try? NSRegularExpression(pattern: typePattern)
+
+    static func highlight(_ code: String, language: String) -> AttributedString {
+        let baseColor = Color(red: 0.90, green: 0.93, blue: 0.98)
+        var attributed = AttributedString(code)
+        attributed.foregroundColor = baseColor
+        // Keep scrolling smooth on huge code snippets
+        guard code.utf8.count <= 24_000 else { return attributed }
+
+        let nsRange = NSRange(code.startIndex..., in: code)
+        let lowerLang = language.lowercased()
+
+        func paint(_ regex: NSRegularExpression?, color: Color) {
+            guard let regex else { return }
+            let matches = regex.matches(in: code, range: nsRange)
+            for match in matches {
+                guard let strRange = Range(match.range, in: code),
+                      let attrStart = AttributedString.Index(strRange.lowerBound, within: attributed),
+                      let attrEnd = AttributedString.Index(strRange.upperBound, within: attributed) else {
+                    continue
+                }
+                attributed[attrStart..<attrEnd].foregroundColor = color
+            }
+        }
+
+        paint(typeRegex, color: Color(red: 0.50, green: 0.85, blue: 0.96))
+        paint(numberRegex, color: Color(red: 0.96, green: 0.74, blue: 0.42))
+        paint(keywordRegex, color: Color(red: 0.64, green: 0.76, blue: 1.0))
+        paint(stringRegex, color: Color(red: 0.62, green: 0.88, blue: 0.60))
+        if lowerLang != "css" && lowerLang != "html" && lowerLang != "xml" {
+            paint(commentRegex, color: Color(red: 0.55, green: 0.61, blue: 0.70))
+        }
+        return attributed
+    }
+}
+
+// MARK: - 6. Interactive Code & Sandboxed HTML/SVG/CSS/JS Canvas Sheet
+
+struct WuMindCodeCanvasSheet: View {
+    let language: String
+    let code: String
+    let onCopy: (String) -> Void
+    var onSaveToWorks: ((String, String) -> Void)? = nil
+
+    enum CanvasTab: String, CaseIterable, Identifiable {
+        case preview = "实时预览"
+        case code = "源码"
+        var id: String { rawValue }
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedTab: CanvasTab
+    @State private var reloadToken = 0
+    @State private var wrapLines = false
+
+    private static let previewLanguages: Set<String> = ["html", "htm", "svg", "xml", "css", "js", "javascript"]
+
+    private var normalizedLanguage: String {
+        language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private var isPreviewable: Bool {
+        Self.previewLanguages.contains(normalizedLanguage)
+    }
+
+    init(
+        language: String,
+        code: String,
+        onCopy: @escaping (String) -> Void,
+        onSaveToWorks: ((String, String) -> Void)? = nil
+    ) {
+        self.language = language
+        self.code = code
+        self.onCopy = onCopy
+        self.onSaveToWorks = onSaveToWorks
+        let isPrev = Self.previewLanguages.contains(language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        _selectedTab = State(initialValue: isPrev ? .preview : .code)
+    }
+
+    private var previewDocumentHTML: String {
+        switch normalizedLanguage {
+        case "html", "htm":
+            return code
+        case "svg", "xml":
+            return """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:#f7f8fb;padding:16px;box-sizing:border-box}svg{max-width:100%;max-height:100%;height:auto}</style>
+            </head><body>\(code)</body></html>
+            """
+        case "css":
+            return """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>body{font-family:-apple-system,sans-serif;padding:24px;background:#f6f7fb;color:#111827}</style>
+            <style>\(code)</style></head><body>
+            <div class="card container box"><h1>CSS 样式预览</h1><p>这是一段示例正文，用于观察配色、排版与留白效果。</p><button class="btn button primary">示例按钮</button></div>
+            </body></html>
+            """
+        case "js", "javascript":
+            let escaped = code.replacingOccurrences(of: "</script>", with: "<\\/script>")
+            return """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>body{font-family:ui-monospace,Menlo,monospace;margin:0;padding:16px;background:#141821;color:#e8edf5;font-size:13px;line-height:1.5}.err{color:#ff7b72}.log{border-bottom:1px solid #262d3d;padding:6px 0;white-space:pre-wrap;word-break:break-word}</style>
+            </head><body><div id="out"></div><script>
+            const out=document.getElementById('out');
+            const emit=(cls,args)=>{const d=document.createElement('div');d.className='log '+cls;d.textContent=args.map(a=>typeof a==='object'?JSON.stringify(a,null,2):String(a)).join(' ');out.appendChild(d);};
+            console.log=(...a)=>emit('',a);console.warn=(...a)=>emit('',a);console.error=(...a)=>emit('err',a);
+            try{\(escaped)}catch(e){emit('err',[e&&e.stack?e.stack:String(e)]);}
+            if(!out.children.length){emit('',['（脚本已执行，无控制台输出）']);}
+            </script></body></html>
+            """
+        default:
+            return code
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if isPreviewable {
+                    Picker("视图", selection: $selectedTab) {
+                        ForEach(CanvasTab.allCases) { tab in
+                            Text(tab.rawValue).tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, DS.Space.m)
+                    .padding(.vertical, DS.Space.xs)
+                }
+
+                if isPreviewable && selectedTab == .preview {
+                    WuMindCanvasOfflineWebView(html: previewDocumentHTML, reloadToken: reloadToken)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("wumind.canvas.webview")
+                } else {
+                    codeViewer
+                }
+            }
+            .background(DS.Palette.surface)
+            .navigationTitle(normalizedLanguage.isEmpty ? "代码画布" : "\(normalizedLanguage.uppercased()) 画布")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                        .accessibilityIdentifier("wumind.canvas.done")
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if isPreviewable && selectedTab == .preview {
+                        Button {
+                            reloadToken += 1
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .accessibilityLabel("刷新预览")
+                    } else {
+                        Button {
+                            wrapLines.toggle()
+                        } label: {
+                            Image(systemName: wrapLines ? "arrow.right.to.line" : "text.wrap")
+                        }
+                        .accessibilityLabel(wrapLines ? "取消自动换行" : "自动换行")
+                    }
+                    if let onSaveToWorks {
+                        Button {
+                            onSaveToWorks(normalizedLanguage, code)
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                        }
+                        .accessibilityLabel("保存到作品库")
+                    }
+                    Button {
+                        onCopy(code)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .accessibilityLabel("复制源码")
+                }
+            }
+        }
+    }
+
+    private var codeViewer: some View {
+        let lines = code.components(separatedBy: "\n")
+        let highlighted = WuMindCodeSyntaxHighlighter.highlight(code, language: language)
+        return ScrollView([.vertical, wrapLines ? [] : .horizontal], showsIndicators: true) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .trailing, spacing: 0) {
+                    ForEach(Array(lines.indices), id: \.self) { idx in
+                        Text("\(idx + 1)")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.35))
+                            .frame(height: 19)
+                    }
+                }
+                .padding(.vertical, 14)
+                .padding(.leading, 12)
+
+                Text(highlighted)
+                    .font(.system(size: 13, design: .monospaced))
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: !wrapLines, vertical: false)
+                    .padding(.vertical, 14)
+                    .padding(.trailing, 16)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Color(red: 0.085, green: 0.098, blue: 0.13))
+        .accessibilityIdentifier("wumind.canvas.code")
+    }
+}
+
+private struct WuMindCanvasOfflineWebView: UIViewRepresentable {
+    let html: String
+    let reloadToken: Int
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var loadedHTML: String?
+        var loadedReloadToken = -1
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(action.request.url?.scheme == "about" ? .allow : .cancel)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        guard context.coordinator.loadedHTML != html || context.coordinator.loadedReloadToken != reloadToken else { return }
+        context.coordinator.loadedHTML = html
+        context.coordinator.loadedReloadToken = reloadToken
+        view.loadHTMLString(WuMindChatBuild.offlinePreviewDocument(html), baseURL: nil)
     }
 }
 

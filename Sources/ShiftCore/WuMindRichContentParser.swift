@@ -422,6 +422,452 @@ public enum WuMindMathFormatter {
         }
         return out
     }
+
+    /// Parses display LaTeX into a 2D structured AST for native SwiftUI math layout.
+    /// Malformed or unclosed expressions always fall back gracefully to `.text(pretty(...))`.
+    public static func parseStructured(_ rawLatex: String) -> WuMindMathNode {
+        let trimmed = rawLatex.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .text("") }
+        var parser = WuMindMathASTParser(source: trimmed)
+        let node = parser.parseDocument()
+        if case .text(let t) = node, t.isEmpty {
+            return .text(pretty(trimmed))
+        }
+        return node
+    }
+}
+
+public indirect enum WuMindMathNode: Equatable, Sendable {
+    public enum MatrixKind: String, Equatable, Sendable {
+        case plain, paren, bracket, bar, cases
+    }
+
+    case text(String)
+    case row([WuMindMathNode])
+    case lines([[WuMindMathNode]])
+    case fraction(numerator: WuMindMathNode, denominator: WuMindMathNode)
+    case radical(degree: WuMindMathNode?, radicand: WuMindMathNode)
+    case script(base: WuMindMathNode, sub: WuMindMathNode?, sup: WuMindMathNode?)
+    case bigOp(symbol: String, lower: WuMindMathNode?, upper: WuMindMathNode?)
+    case matrix(kind: MatrixKind, rows: [[WuMindMathNode]])
+    case accented(symbol: String, body: WuMindMathNode)
+}
+
+private struct WuMindMathASTParser {
+    private let chars: [Character]
+    private var idx: Int = 0
+    private var steps: Int = 0
+    private let maxSteps = 20_000
+
+    init(source: String) {
+        self.chars = Array(source)
+    }
+
+    private static let commandSymbols: [String: String] = [
+        "Longleftrightarrow": "⟺", "Longrightarrow": "⟹", "Longleftarrow": "⟸",
+        "leftrightarrow": "↔", "Rightarrow": "⇒", "Leftarrow": "⇐",
+        "rightarrow": "→", "leftarrow": "←", "mapsto": "↦", "to": "→",
+        "leqslant": "≤", "geqslant": "≥", "approx": "≈", "equiv": "≡",
+        "propto": "∝", "subset": "⊂", "subseteq": "⊆", "supset": "⊃",
+        "supseteq": "⊇", "notin": "∉", "times": "×", "cdot": "·",
+        "oplus": "⊕", "otimes": "⊗", "infty": "∞", "partial": "∂",
+        "nabla": "∇", "forall": "∀", "exists": "∃", "emptyset": "∅",
+        "degree": "°", "angle": "∠", "perp": "⊥", "parallel": "∥",
+        "cdots": "⋯", "ldots": "…", "dots": "…", "vdots": "⋮",
+        "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉",
+        "langle": "⟨", "rangle": "⟩",
+        "neq": "≠", "ne": "≠", "leq": "≤", "le": "≤",
+        "geq": "≥", "ge": "≥", "pm": "±", "mp": "∓",
+        "div": "÷", "cap": "∩", "cup": "∪", "in": "∈",
+        "sim": "∼", "cong": "≅", "ll": "≪", "gg": "≫",
+        "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ",
+        "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Phi": "Φ",
+        "Psi": "Ψ", "Omega": "Ω",
+        "varepsilon": "ε", "varphi": "φ", "vartheta": "θ",
+        "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ",
+        "epsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ",
+        "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ",
+        "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ",
+        "sigma": "σ", "tau": "τ", "upsilon": "υ", "phi": "φ",
+        "chi": "χ", "psi": "ψ", "omega": "ω",
+        "sin": "sin", "cos": "cos", "tan": "tan", "cot": "cot",
+        "log": "log", "ln": "ln", "exp": "exp", "max": "max", "min": "min",
+        "det": "det", "arg": "arg", "sup": "sup", "inf": "inf",
+        "left": "", "right": "", "quad": "  ", "qquad": "    ",
+    ]
+
+    private static let bigOperators: [String: String] = [
+        "sum": "∑", "prod": "∏", "int": "∫", "oint": "∮", "lim": "lim",
+    ]
+
+    mutating func parseDocument() -> WuMindMathNode {
+        let lines = parseLines(stopAtEndEnv: nil)
+        if lines.isEmpty { return .text("") }
+        if lines.count == 1 { return Self.compactRow(lines[0]) }
+        return .lines(lines)
+    }
+
+    private mutating func parseLines(stopAtEndEnv: String?) -> [[WuMindMathNode]] {
+        var lines: [[WuMindMathNode]] = []
+        var current: [WuMindMathNode] = []
+        while idx < chars.count && steps < maxSteps {
+            steps += 1
+            if let env = stopAtEndEnv, peekEndEnvironment() == env {
+                consumeEndEnvironment(env)
+                break
+            }
+            if chars[idx] == "\\" && idx + 1 < chars.count && chars[idx + 1] == "\\" {
+                idx += 2
+                skipOptionalRowSpacing()
+                lines.append(Self.mergeAdjacentText(current))
+                current.removeAll(keepingCapacity: true)
+                continue
+            }
+            if chars[idx] == "}" || chars[idx] == "&" {
+                break
+            }
+            if let node = parseAtomWithScripts(stopAtEndEnv: stopAtEndEnv) {
+                current.append(node)
+            }
+        }
+        let merged = Self.mergeAdjacentText(current)
+        if !merged.isEmpty {
+            lines.append(merged)
+        }
+        return lines
+    }
+
+    private mutating func parseSequenceUntil(_ stopChars: Set<Character>, stopAtEndEnv: String? = nil) -> WuMindMathNode {
+        var nodes: [WuMindMathNode] = []
+        while idx < chars.count && steps < maxSteps {
+            steps += 1
+            if let env = stopAtEndEnv, peekEndEnvironment() == env {
+                break
+            }
+            if stopChars.contains(chars[idx]) {
+                break
+            }
+            if chars[idx] == "\\" && idx + 1 < chars.count && chars[idx + 1] == "\\" {
+                break
+            }
+            if let node = parseAtomWithScripts(stopAtEndEnv: stopAtEndEnv) {
+                nodes.append(node)
+            }
+        }
+        return Self.compactRow(nodes)
+    }
+
+    private mutating func parseAtomWithScripts(stopAtEndEnv: String?) -> WuMindMathNode? {
+        skipSpaces()
+        guard idx < chars.count else { return nil }
+        if chars[idx] == "}" || chars[idx] == "&" { return nil }
+        if let env = stopAtEndEnv, peekEndEnvironment() == env { return nil }
+        if chars[idx] == "\\" && idx + 1 < chars.count && chars[idx + 1] == "\\" { return nil }
+
+        guard let base = parseAtom(stopAtEndEnv: stopAtEndEnv) else { return nil }
+
+        // Big operators stack limits directly above/below
+        var sub: WuMindMathNode? = nil
+        var sup: WuMindMathNode? = nil
+        while idx < chars.count && steps < maxSteps {
+            steps += 1
+            let saved = idx
+            skipSpaces()
+            guard idx < chars.count else { idx = saved; break }
+            if chars[idx] == "_" {
+                idx += 1
+                sub = parseScriptArgument()
+            } else if chars[idx] == "^" {
+                idx += 1
+                sup = parseScriptArgument()
+            } else {
+                idx = saved
+                break
+            }
+        }
+
+        if sub != nil || sup != nil {
+            if case .bigOp(let sym, let existingLower, let existingUpper) = base {
+                return .bigOp(symbol: sym, lower: sub ?? existingLower, upper: sup ?? existingUpper)
+            }
+            return .script(base: base, sub: sub, sup: sup)
+        }
+        return base
+    }
+
+    private mutating func parseAtom(stopAtEndEnv: String?) -> WuMindMathNode? {
+        skipSpaces()
+        guard idx < chars.count && steps < maxSteps else { return nil }
+        steps += 1
+        let ch = chars[idx]
+
+        if ch == "{" {
+            idx += 1
+            let inner = parseSequenceUntil(["}"], stopAtEndEnv: stopAtEndEnv)
+            if idx < chars.count && chars[idx] == "}" { idx += 1 }
+            return inner
+        }
+
+        if ch == "\\" {
+            return parseCommand()
+        }
+
+        // Plain run of characters
+        let start = idx
+        while idx < chars.count {
+            let c = chars[idx]
+            if c == "\\" || c == "{" || c == "}" || c == "^" || c == "_" || c == "&" { break }
+            idx += 1
+        }
+        let raw = String(chars[start..<idx])
+        return raw.isEmpty ? nil : .text(raw)
+    }
+
+    private mutating func parseScriptArgument() -> WuMindMathNode {
+        skipSpaces()
+        guard idx < chars.count else { return .text("") }
+        if chars[idx] == "{" {
+            idx += 1
+            let inner = parseSequenceUntil(["}"])
+            if idx < chars.count && chars[idx] == "}" { idx += 1 }
+            return inner
+        }
+        if chars[idx] == "\\" {
+            return parseCommand() ?? .text("")
+        }
+        let ch = chars[idx]
+        idx += 1
+        return .text(String(ch))
+    }
+
+    private mutating func parseBracedRawText() -> String? {
+        skipSpaces()
+        guard idx < chars.count && chars[idx] == "{" else { return nil }
+        idx += 1
+        let start = idx
+        var depth = 1
+        while idx < chars.count && depth > 0 {
+            if chars[idx] == "{" { depth += 1 }
+            else if chars[idx] == "}" { depth -= 1 }
+            if depth > 0 { idx += 1 }
+        }
+        let text = String(chars[start..<idx])
+        if idx < chars.count && chars[idx] == "}" { idx += 1 }
+        return text
+    }
+
+    private mutating func parseRequiredNodeArg() -> WuMindMathNode {
+        skipSpaces()
+        guard idx < chars.count else { return .text("") }
+        if chars[idx] == "{" {
+            idx += 1
+            let inner = parseSequenceUntil(["}"])
+            if idx < chars.count && chars[idx] == "}" { idx += 1 }
+            return inner
+        }
+        return parseAtom(stopAtEndEnv: nil) ?? .text("")
+    }
+
+    private mutating func parseOptionalBracketNodeArg() -> WuMindMathNode? {
+        let saved = idx
+        skipSpaces()
+        guard idx < chars.count && chars[idx] == "[" else { idx = saved; return nil }
+        idx += 1
+        let inner = parseSequenceUntil(["]"])
+        if idx < chars.count && chars[idx] == "]" {
+            idx += 1
+            return inner
+        }
+        idx = saved
+        return nil
+    }
+
+    private mutating func parseCommand() -> WuMindMathNode? {
+        guard idx < chars.count && chars[idx] == "\\" else { return nil }
+        idx += 1
+        guard idx < chars.count else { return nil }
+
+        // Single-character escaped symbol / spacing command
+        if !chars[idx].isLetter {
+            let sym = chars[idx]
+            idx += 1
+            switch sym {
+            case ",", ";", ":", " ": return .text(" ")
+            case "!": return nil
+            case "{", "}", "%", "$", "&", "#", "_": return .text(String(sym))
+            default: return .text(String(sym))
+            }
+        }
+
+        let start = idx
+        while idx < chars.count && chars[idx].isLetter { idx += 1 }
+        let cmd = String(chars[start..<idx])
+
+        switch cmd {
+        case "frac", "dfrac", "tfrac":
+            let num = parseRequiredNodeArg()
+            let den = parseRequiredNodeArg()
+            return .fraction(numerator: num, denominator: den)
+        case "sqrt":
+            let deg = parseOptionalBracketNodeArg()
+            let rad = parseRequiredNodeArg()
+            return .radical(degree: deg, radicand: rad)
+        case "vec":
+            return .accented(symbol: "→", body: parseRequiredNodeArg())
+        case "hat":
+            return .accented(symbol: "^", body: parseRequiredNodeArg())
+        case "bar", "overline":
+            return .accented(symbol: "¯", body: parseRequiredNodeArg())
+        case "text", "mathrm", "mathbf", "mathit", "mathcal", "operatorname":
+            if let raw = parseBracedRawText() { return .text(raw) }
+            return parseRequiredNodeArg()
+        case "mathbb":
+            let arg = parseBracedRawText() ?? ""
+            switch arg {
+            case "R": return .text("ℝ")
+            case "N": return .text("ℕ")
+            case "Z": return .text("ℤ")
+            case "Q": return .text("ℚ")
+            case "C": return .text("ℂ")
+            default: return .text(arg)
+            }
+        case "begin":
+            return parseEnvironment()
+        case "end":
+            _ = parseBracedRawText()
+            return nil
+        default:
+            if let big = Self.bigOperators[cmd] {
+                return .bigOp(symbol: big, lower: nil, upper: nil)
+            }
+            if let mapped = Self.commandSymbols[cmd] {
+                return mapped.isEmpty ? nil : .text(mapped)
+            }
+            return .text(cmd)
+        }
+    }
+
+    private mutating func parseEnvironment() -> WuMindMathNode {
+        guard let envRaw = parseBracedRawText()?.trimmingCharacters(in: .whitespaces) else {
+            return .text("")
+        }
+        let env = envRaw.lowercased()
+        let matrixKind: WuMindMathNode.MatrixKind? = {
+            switch env {
+            case "matrix": return .plain
+            case "pmatrix": return .paren
+            case "bmatrix": return .bracket
+            case "vmatrix": return .bar
+            case "cases": return .cases
+            default: return nil
+            }
+        }()
+
+        if let kind = matrixKind {
+            var rows: [[WuMindMathNode]] = []
+            var currentRow: [WuMindMathNode] = []
+            while idx < chars.count && steps < maxSteps {
+                steps += 1
+                if peekEndEnvironment() == envRaw {
+                    consumeEndEnvironment(envRaw)
+                    break
+                }
+                let cell = parseSequenceUntil(["&"], stopAtEndEnv: envRaw)
+                currentRow.append(cell)
+                skipSpaces()
+                if idx < chars.count && chars[idx] == "&" {
+                    idx += 1
+                    continue
+                }
+                if idx < chars.count && chars[idx] == "\\" && idx + 1 < chars.count && chars[idx + 1] == "\\" {
+                    idx += 2
+                    skipOptionalRowSpacing()
+                    rows.append(currentRow)
+                    currentRow = []
+                    continue
+                }
+                if peekEndEnvironment() == envRaw {
+                    consumeEndEnvironment(envRaw)
+                    break
+                }
+                // Guard against stuck loop on unexpected token
+                if idx < chars.count { idx += 1 }
+            }
+            if !currentRow.isEmpty {
+                rows.append(currentRow)
+            }
+            return .matrix(kind: kind, rows: rows)
+        }
+
+        // Aligned / equation / gather environments
+        let lines = parseLines(stopAtEndEnv: envRaw)
+        if lines.isEmpty { return .text("") }
+        if lines.count == 1 { return Self.compactRow(lines[0]) }
+        return .lines(lines)
+    }
+
+    private func peekEndEnvironment() -> String? {
+        let prefix = Array("\\end{")
+        guard idx + prefix.count < chars.count else { return nil }
+        for i in 0..<prefix.count {
+            if chars[idx + i] != prefix[i] { return nil }
+        }
+        var j = idx + prefix.count
+        var name = ""
+        while j < chars.count && chars[j] != "}" {
+            name.append(chars[j])
+            j += 1
+        }
+        guard j < chars.count && chars[j] == "}" else { return nil }
+        return name.trimmingCharacters(in: .whitespaces)
+    }
+
+    private mutating func consumeEndEnvironment(_ expected: String) {
+        if peekEndEnvironment() == expected {
+            idx += 5 // "\end{"
+            while idx < chars.count && chars[idx] != "}" { idx += 1 }
+            if idx < chars.count && chars[idx] == "}" { idx += 1 }
+        }
+    }
+
+    private mutating func skipOptionalRowSpacing() {
+        let saved = idx
+        skipSpaces()
+        if idx < chars.count && chars[idx] == "[" {
+            while idx < chars.count && chars[idx] != "]" { idx += 1 }
+            if idx < chars.count && chars[idx] == "]" { idx += 1 }
+        } else {
+            idx = saved
+        }
+    }
+
+    private mutating func skipSpaces() {
+        while idx < chars.count && chars[idx].isWhitespace { idx += 1 }
+    }
+
+    private static func mergeAdjacentText(_ nodes: [WuMindMathNode]) -> [WuMindMathNode] {
+        var out: [WuMindMathNode] = []
+        for n in nodes {
+            if case .text(let t) = n {
+                if t.isEmpty { continue }
+                if let last = out.last, case .text(let prev) = last {
+                    out[out.count - 1] = .text(prev + t)
+                } else {
+                    out.append(.text(t))
+                }
+            } else {
+                out.append(n)
+            }
+        }
+        return out
+    }
+
+    private static func compactRow(_ nodes: [WuMindMathNode]) -> WuMindMathNode {
+        let merged = mergeAdjacentText(nodes)
+        if merged.isEmpty { return .text("") }
+        if merged.count == 1 { return merged[0] }
+        return .row(merged)
+    }
 }
 
 // MARK: - Native Mermaid Diagram AST & Parser
@@ -480,17 +926,118 @@ public enum WuMindMermaidDiagram: Equatable, Sendable {
         public let value: Double
     }
 
+    public struct ClassBox: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let members: [String]
+
+        public init(id: String, name: String, members: [String]) {
+            self.id = id
+            self.name = name
+            self.members = members
+        }
+    }
+
+    public struct ClassRelation: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let from: String
+        public let to: String
+        public let kind: String
+        public let label: String?
+
+        public init(id: String, from: String, to: String, kind: String, label: String? = nil) {
+            self.id = id
+            self.from = from
+            self.to = to
+            self.kind = kind
+            self.label = label
+        }
+    }
+
+    public struct EREntity: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let attributes: [String]
+
+        public init(id: String, name: String, attributes: [String]) {
+            self.id = id
+            self.name = name
+            self.attributes = attributes
+        }
+    }
+
+    public struct ERRelation: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let from: String
+        public let to: String
+        public let cardinality: String
+        public let label: String
+
+        public init(id: String, from: String, to: String, cardinality: String, label: String) {
+            self.id = id
+            self.from = from
+            self.to = to
+            self.cardinality = cardinality
+            self.label = label
+        }
+    }
+
+    public struct GanttTask: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let title: String
+        public let status: String
+        public let timing: String
+
+        public init(id: String, title: String, status: String, timing: String) {
+            self.id = id
+            self.title = title
+            self.status = status
+            self.timing = timing
+        }
+    }
+
+    public struct GanttSection: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let tasks: [GanttTask]
+
+        public init(id: String, name: String, tasks: [GanttTask]) {
+            self.id = id
+            self.name = name
+            self.tasks = tasks
+        }
+    }
+
+    public struct MindmapNode: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let label: String
+        public let depth: Int
+        public let children: [MindmapNode]
+
+        public init(id: String, label: String, depth: Int, children: [MindmapNode] = []) {
+            self.id = id
+            self.label = label
+            self.depth = depth
+            self.children = children
+        }
+    }
+
     case flowchart(direction: Direction, nodes: [FlowNode], edges: [FlowEdge])
     case sequence(actors: [String], messages: [SequenceMessage])
     case pie(title: String, slices: [PieSlice])
+    case stateDiagram(nodes: [FlowNode], edges: [FlowEdge])
+    case classDiagram(classes: [ClassBox], relations: [ClassRelation])
+    case erDiagram(entities: [EREntity], relations: [ERRelation])
+    case gantt(title: String, sections: [GanttSection])
+    case mindmap(root: MindmapNode)
     case unsupported(kind: String)
 }
 
 public enum WuMindMermaidParser {
     public static func parse(_ source: String) -> WuMindMermaidDiagram {
-        let lines = source.components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("%%") }
+        let rawLines = source.components(separatedBy: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("%%") }
+        let lines = rawLines.map { $0.trimmingCharacters(in: .whitespaces) }
         guard let header = lines.first else {
             return .unsupported(kind: "empty")
         }
@@ -504,6 +1051,21 @@ public enum WuMindMermaidParser {
         }
         if lower.hasPrefix("pie") {
             return parsePie(header: header, lines: Array(lines.dropFirst()))
+        }
+        if lower.hasPrefix("statediagram") {
+            return parseStateDiagram(lines: Array(lines.dropFirst()))
+        }
+        if lower.hasPrefix("classdiagram") {
+            return parseClassDiagram(lines: Array(lines.dropFirst()))
+        }
+        if lower.hasPrefix("erdiagram") {
+            return parseERDiagram(lines: Array(lines.dropFirst()))
+        }
+        if lower.hasPrefix("gantt") {
+            return parseGantt(lines: Array(lines.dropFirst()))
+        }
+        if lower.hasPrefix("mindmap") {
+            return parseMindmap(rawLines: Array(rawLines.dropFirst()))
         }
         return .unsupported(kind: String(header.prefix(32)))
     }
@@ -667,5 +1229,324 @@ public enum WuMindMermaidParser {
         }
         guard !slices.isEmpty else { return .unsupported(kind: "pie") }
         return .pie(title: title.isEmpty ? "占比分布" : title, slices: slices)
+    }
+
+    private static func parseStateDiagram(lines: [String]) -> WuMindMermaidDiagram {
+        var nodeOrder: [String] = []
+        var nodeLabels: [String: (String, WuMindMermaidDiagram.NodeShape)] = [:]
+        var edges: [WuMindMermaidDiagram.FlowEdge] = []
+
+        func register(_ id: String, label: String? = nil, shape: WuMindMermaidDiagram.NodeShape = .rounded) {
+            let clean = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return }
+            if !nodeOrder.contains(clean) { nodeOrder.append(clean) }
+            if let label, !label.isEmpty {
+                nodeLabels[clean] = (label, shape)
+            } else if nodeLabels[clean] == nil {
+                nodeLabels[clean] = (clean, shape)
+            }
+        }
+
+        for line in lines {
+            let low = line.lowercased()
+            if low.hasPrefix("direction ") || low.hasPrefix("note ") || low == "{" || low == "}" || low.hasPrefix("classdef ") || low.hasPrefix("class ") {
+                continue
+            }
+            if low.hasPrefix("state "), let asRange = line.range(of: " as ", options: .caseInsensitive) {
+                let rawLabel = String(line[line.index(line.startIndex, offsetBy: 6)..<asRange.lowerBound])
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+                let id = String(line[asRange.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "{ "))
+                register(id, label: rawLabel.isEmpty ? id : rawLabel, shape: .rounded)
+                continue
+            }
+            let arrow = line.contains("-->") ? "-->" : (line.contains("->") ? "->" : nil)
+            if let arrow, let range = line.range(of: arrow) {
+                var from = String(line[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+                let after = String(line[range.upperBound...])
+                let parts = after.split(separator: ":", maxSplits: 1)
+                var to = String(parts[0]).trimmingCharacters(in: .whitespaces)
+                let edgeLabel = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : nil
+                if from == "[*]" {
+                    from = "__start__"
+                    register(from, label: "● 开始", shape: .circle)
+                } else {
+                    register(from, shape: .rounded)
+                }
+                if to == "[*]" {
+                    to = "__end__"
+                    register(to, label: "◉ 结束", shape: .circle)
+                } else {
+                    register(to, shape: .rounded)
+                }
+                edges.append(.init(from: from, to: to, label: edgeLabel, dashed: false))
+            }
+        }
+
+        // BFS topological layering
+        var inDegree: [String: Int] = Dictionary(uniqueKeysWithValues: nodeOrder.map { ($0, 0) })
+        var adj: [String: [String]] = [:]
+        for e in edges {
+            inDegree[e.to, default: 0] += 1
+            adj[e.from, default: []].append(e.to)
+        }
+        var layers: [String: Int] = [:]
+        var queue = nodeOrder.filter { (inDegree[$0] ?? 0) == 0 }
+        if queue.isEmpty, let first = nodeOrder.first { queue = [first] }
+        for q in queue { layers[q] = 0 }
+        var head = 0
+        while head < queue.count {
+            let cur = queue[head]; head += 1
+            let curLayer = layers[cur] ?? 0
+            for nxt in adj[cur] ?? [] {
+                let candidate = min(12, curLayer + 1)
+                if candidate > (layers[nxt] ?? -1) {
+                    layers[nxt] = candidate
+                    if queue.count < 80 { queue.append(nxt) }
+                }
+            }
+        }
+
+        let nodes = nodeOrder.map { id -> WuMindMermaidDiagram.FlowNode in
+            let info = nodeLabels[id] ?? (id, .rounded)
+            return .init(id: id, label: info.0, shape: info.1, layer: layers[id] ?? 0)
+        }
+        guard !nodes.isEmpty else { return .unsupported(kind: "stateDiagram") }
+        return .stateDiagram(nodes: nodes, edges: edges)
+    }
+
+    private static func parseClassDiagram(lines: [String]) -> WuMindMermaidDiagram {
+        var classOrder: [String] = []
+        var classMembers: [String: [String]] = [:]
+        var relations: [WuMindMermaidDiagram.ClassRelation] = []
+        var currentClass: String? = nil
+
+        func ensureClass(_ name: String) {
+            let clean = name.trimmingCharacters(in: CharacterSet(charactersIn: "\"' `{"))
+            guard !clean.isEmpty else { return }
+            if !classOrder.contains(clean) { classOrder.append(clean) }
+            if classMembers[clean] == nil { classMembers[clean] = [] }
+        }
+
+        let relTokens = ["<|--", "--|>", "<|..", "..|>", "*--", "--*", "o--", "--o", "-->", "<--", "..>", "<..", "--", ".."]
+        for line in lines {
+            if let openClass = currentClass {
+                if line == "}" {
+                    currentClass = nil
+                } else if !line.isEmpty {
+                    classMembers[openClass, default: []].append(line)
+                }
+                continue
+            }
+            let low = line.lowercased()
+            if low.hasPrefix("class ") {
+                let rest = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+                if let braceIdx = rest.firstIndex(of: "{") {
+                    let name = String(rest[..<braceIdx]).trimmingCharacters(in: .whitespaces)
+                    ensureClass(name)
+                    let trailing = String(rest[rest.index(after: braceIdx)...]).trimmingCharacters(in: .whitespaces)
+                    if trailing.hasSuffix("}") {
+                        let inner = String(trailing.dropLast()).trimmingCharacters(in: .whitespaces)
+                        if !inner.isEmpty { classMembers[name, default: []].append(inner) }
+                    } else {
+                        currentClass = name
+                    }
+                } else {
+                    ensureClass(rest)
+                }
+                continue
+            }
+            var matchedRel: (range: Range<String.Index>, tok: String)? = nil
+            for tok in relTokens {
+                if let r = line.range(of: tok) {
+                    matchedRel = (r, tok)
+                    break
+                }
+            }
+            if let rel = matchedRel {
+                let from = String(line[..<rel.range.lowerBound]).trimmingCharacters(in: .whitespaces)
+                let after = String(line[rel.range.upperBound...])
+                let parts = after.split(separator: ":", maxSplits: 1)
+                let to = String(parts[0]).trimmingCharacters(in: .whitespaces)
+                let label = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : nil
+                if !from.isEmpty && !to.isEmpty {
+                    ensureClass(from)
+                    ensureClass(to)
+                    relations.append(.init(id: "\(relations.count)-\(from)-\(to)", from: from, to: to, kind: rel.tok, label: label))
+                }
+                continue
+            }
+            if let colon = line.firstIndex(of: ":") {
+                let name = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+                let member = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty && !member.isEmpty && !name.contains(" ") {
+                    ensureClass(name)
+                    classMembers[name, default: []].append(member)
+                }
+            }
+        }
+
+        let boxes = classOrder.map { name in
+            WuMindMermaidDiagram.ClassBox(id: name, name: name, members: classMembers[name] ?? [])
+        }
+        guard !boxes.isEmpty else { return .unsupported(kind: "classDiagram") }
+        return .classDiagram(classes: boxes, relations: relations)
+    }
+
+    private static func parseERDiagram(lines: [String]) -> WuMindMermaidDiagram {
+        var entityOrder: [String] = []
+        var entityAttrs: [String: [String]] = [:]
+        var relations: [WuMindMermaidDiagram.ERRelation] = []
+        var currentEntity: String? = nil
+
+        func ensureEntity(_ name: String) {
+            let clean = name.trimmingCharacters(in: CharacterSet(charactersIn: "\"' `{"))
+            guard !clean.isEmpty else { return }
+            if !entityOrder.contains(clean) { entityOrder.append(clean) }
+            if entityAttrs[clean] == nil { entityAttrs[clean] = [] }
+        }
+
+        let relRegex = try? NSRegularExpression(pattern: #"^([A-Za-z0-9_\-]+)\s+([\|\}o\{]{1,2}\-\-[\|\}o\{]{1,2})\s+([A-Za-z0-9_\-]+)\s*:\s*(.+)$"#)
+        for line in lines {
+            if let open = currentEntity {
+                if line == "}" {
+                    currentEntity = nil
+                } else if !line.isEmpty {
+                    entityAttrs[open, default: []].append(line)
+                }
+                continue
+            }
+            if let relRegex,
+               let match = relRegex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+               let rFrom = Range(match.range(at: 1), in: line),
+               let rCard = Range(match.range(at: 2), in: line),
+               let rTo = Range(match.range(at: 3), in: line),
+               let rLabel = Range(match.range(at: 4), in: line) {
+                let from = String(line[rFrom])
+                let card = String(line[rCard])
+                let to = String(line[rTo])
+                let label = String(line[rLabel]).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+                ensureEntity(from)
+                ensureEntity(to)
+                relations.append(.init(id: "\(relations.count)-\(from)-\(to)", from: from, to: to, cardinality: card, label: label))
+                continue
+            }
+            if let braceIdx = line.firstIndex(of: "{") {
+                let name = String(line[..<braceIdx]).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty && !name.contains(" ") {
+                    ensureEntity(name)
+                    if !line.hasSuffix("}") {
+                        currentEntity = name
+                    }
+                }
+            }
+        }
+
+        let entities = entityOrder.map { name in
+            WuMindMermaidDiagram.EREntity(id: name, name: name, attributes: entityAttrs[name] ?? [])
+        }
+        guard !entities.isEmpty else { return .unsupported(kind: "erDiagram") }
+        return .erDiagram(entities: entities, relations: relations)
+    }
+
+    private static func parseGantt(lines: [String]) -> WuMindMermaidDiagram {
+        var title = "项目排期"
+        var sections: [WuMindMermaidDiagram.GanttSection] = []
+        var currentName = "主计划"
+        var currentTasks: [WuMindMermaidDiagram.GanttTask] = []
+
+        func flushSection() {
+            if !currentTasks.isEmpty {
+                sections.append(.init(id: "\(sections.count)-\(currentName)", name: currentName, tasks: currentTasks))
+                currentTasks = []
+            }
+        }
+
+        for line in lines {
+            let low = line.lowercased()
+            if low.hasPrefix("title ") {
+                title = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            if low.hasPrefix("dateformat ") || low.hasPrefix("axisformat ") || low.hasPrefix("excludes ") || low.hasPrefix("todaymarker ") {
+                continue
+            }
+            if low.hasPrefix("section ") {
+                flushSection()
+                currentName = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            let parts = line.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let taskTitle = String(parts[0]).trimmingCharacters(in: .whitespaces)
+            let tokens = String(parts[1]).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard !taskTitle.isEmpty else { continue }
+            var status = "normal"
+            var detailTokens: [String] = []
+            for tok in tokens {
+                let tLow = tok.lowercased()
+                if ["done", "active", "crit", "milestone"].contains(tLow) {
+                    status = tLow
+                } else {
+                    detailTokens.append(tok)
+                }
+            }
+            let timing = detailTokens.joined(separator: " · ")
+            currentTasks.append(.init(id: "\(sections.count)-\(currentTasks.count)-\(taskTitle)", title: taskTitle, status: status, timing: timing))
+        }
+        flushSection()
+        guard !sections.isEmpty else { return .unsupported(kind: "gantt") }
+        return .gantt(title: title, sections: sections)
+    }
+
+    private static func parseMindmap(rawLines: [String]) -> WuMindMermaidDiagram {
+        struct FlatNode {
+            let indent: Int
+            let label: String
+        }
+        var items: [FlatNode] = []
+        for raw in rawLines {
+            let expanded = raw.replacingOccurrences(of: "\t", with: "    ")
+            let indent = expanded.prefix(while: { $0 == " " }).count
+            var label = expanded.trimmingCharacters(in: .whitespaces)
+            // Strip common Mermaid mindmap shape delimiters
+            let wrappers: [(String, String)] = [("((", "))"), ("{{", "}}"), ("([", "])"), ("[", "]"), ("(", ")"), (")", "(")]
+            for (open, close) in wrappers where label.hasPrefix(open) && label.hasSuffix(close) && label.count > open.count + close.count {
+                label = String(label.dropFirst(open.count).dropLast(close.count)).trimmingCharacters(in: .whitespaces)
+                break
+            }
+            // Skip `root((...))` prefix word if left over
+            if label.lowercased().hasPrefix("root") {
+                let after = String(label.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+                for (open, close) in wrappers where after.hasPrefix(open) && after.hasSuffix(close) && after.count > open.count + close.count {
+                    label = String(after.dropFirst(open.count).dropLast(close.count)).trimmingCharacters(in: .whitespaces)
+                    break
+                }
+            }
+            guard !label.isEmpty else { continue }
+            items.append(FlatNode(indent: indent, label: label))
+        }
+        guard !items.isEmpty else { return .unsupported(kind: "mindmap") }
+
+        var cursor = 0
+        func buildNode(depth: Int) -> WuMindMermaidDiagram.MindmapNode {
+            let idx = cursor
+            let current = items[idx]
+            cursor += 1
+            var children: [WuMindMermaidDiagram.MindmapNode] = []
+            while cursor < items.count && items[cursor].indent > current.indent {
+                children.append(buildNode(depth: depth + 1))
+            }
+            return .init(id: "mm-\(idx)-\(current.label)", label: current.label, depth: depth, children: children)
+        }
+
+        let root = buildNode(depth: 0)
+        if cursor < items.count {
+            var extra = root.children
+            while cursor < items.count {
+                extra.append(buildNode(depth: 1))
+            }
+            return .mindmap(root: .init(id: root.id, label: root.label, depth: 0, children: extra))
+        }
+        return .mindmap(root: root)
     }
 }

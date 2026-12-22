@@ -16,6 +16,37 @@ public enum AILiveProtocol {
         }
     }
 
+    public struct VoicePersona: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let displayName: String
+        public let subtitle: String
+
+        public init(id: String, displayName: String, subtitle: String) {
+            self.id = id
+            self.displayName = displayName
+            self.subtitle = subtitle
+        }
+
+        public static let all: [VoicePersona] = [
+            VoicePersona(id: "alloy", displayName: "Alloy", subtitle: "平衡自然"),
+            VoicePersona(id: "ash", displayName: "Ash", subtitle: "沉稳磁性"),
+            VoicePersona(id: "ballad", displayName: "Ballad", subtitle: "温暖叙事"),
+            VoicePersona(id: "coral", displayName: "Coral", subtitle: "清亮亲和"),
+            VoicePersona(id: "echo", displayName: "Echo", subtitle: "清晰男声"),
+            VoicePersona(id: "sage", displayName: "Sage", subtitle: "知性干练"),
+            VoicePersona(id: "shimmer", displayName: "Shimmer", subtitle: "柔和明快"),
+            VoicePersona(id: "verse", displayName: "Verse", subtitle: "灵动表达"),
+        ]
+
+        public static func validatedID(_ raw: String) -> String {
+            all.contains(where: { $0.id == raw }) ? raw : "alloy"
+        }
+
+        public static func displayLabel(for id: String) -> String {
+            all.first(where: { $0.id == id })?.displayName ?? "Alloy"
+        }
+    }
+
     public static let models: [Model] = [
         Model(id: "gpt-realtime-2.1", displayName: "GPT Realtime 2.1"),
         Model(id: "gpt-realtime", displayName: "GPT Realtime (OpenAI / AIHubMix)"),
@@ -42,6 +73,7 @@ public enum AILiveProtocol {
         case sessionReady
         case userSpeechStarted
         case userSpeechStopped
+        case userTranscriptCompleted(String)
         case audioChunk(Data, itemID: String, contentIndex: Int)
         /// Network output is complete; the app may still have playback queued.
         case audioDone(itemID: String, contentIndex: Int)
@@ -62,7 +94,7 @@ public enum AILiveProtocol {
     }
 
     /// The user's BYOK credential only authorizes an HTTPS mint, never the WebSocket.
-    public static func tokenRequest(model: Model, apiKey: String) throws -> URLRequest {
+    public static func tokenRequest(model: Model, apiKey: String, voice: String = "alloy", instructions: String? = nil) throws -> URLRequest {
         guard models.contains(model),
               let url = URL(string: "https://api.openai.com/v1/realtime/client_secrets")
         else { throw MultiProviderAIError.unsupportedModel }
@@ -71,7 +103,7 @@ public enum AILiveProtocol {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         try AIProviderToolHTTP.authorize(&request, provider: .openAI, apiKey: apiKey)
-        var session = configuration()
+        var session = configuration(voice: voice, instructions: instructions)
         session["model"] = model.id
         request.httpBody = try encode([
             "expires_after": ["anchor": "created_at", "seconds": mintTTL],
@@ -149,8 +181,8 @@ public enum AILiveProtocol {
     }
 
     /// Send after session.created. Open the microphone only after session.updated.
-    public static func sessionUpdate(omitNoiseReduction: Bool = false) throws -> Data {
-        try encode(["type": "session.update", "session": configuration(omitNoiseReduction: omitNoiseReduction)])
+    public static func sessionUpdate(omitNoiseReduction: Bool = false, voice: String = "alloy", instructions: String? = nil) throws -> Data {
+        try encode(["type": "session.update", "session": configuration(omitNoiseReduction: omitNoiseReduction, voice: voice, instructions: instructions)])
     }
 
     /// Send ONCE after session.updated AND audio playback readiness so AI actively greets the user.
@@ -205,6 +237,13 @@ public enum AILiveProtocol {
             return .sessionReady
         case "input_audio_buffer.speech_started": return .userSpeechStarted
         case "input_audio_buffer.speech_stopped": return .userSpeechStopped
+        case "conversation.item.input_audio_transcription.completed":
+            if let t = try? JSONDecoder().decode(TranscriptCompletedEvent.self, from: message),
+               let clean = t.transcript?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !clean.isEmpty {
+                return .userTranscriptCompleted(clean)
+            }
+            return .unhandled
         case "response.output_audio.delta":
             guard let delta = try? JSONDecoder().decode(DeltaEvent.self, from: message),
                   isItemID(delta.itemID), delta.contentIndex >= 0,
@@ -241,7 +280,7 @@ public enum AILiveProtocol {
         }
     }
 
-    private static func configuration(omitNoiseReduction: Bool = false) -> [String: Any] {
+    private static func configuration(omitNoiseReduction: Bool = false, voice: String = "alloy", instructions: String? = nil) -> [String: Any] {
         let pcm: [String: Any] = ["type": "audio/pcm", "rate": sampleRate]
         let vad: [String: Any] = [
             "type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500,
@@ -251,13 +290,21 @@ public enum AILiveProtocol {
         if !omitNoiseReduction {
             inputAudio["noise_reduction"] = ["type": "near_field"]
         }
+        let baseInstruction = "你是实时语音助手。优先使用用户说话的语言，简明回答。"
+        let trimmedExtra = instructions?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let combinedInstruction: String
+        if trimmedExtra.isEmpty {
+            combinedInstruction = baseInstruction
+        } else {
+            combinedInstruction = baseInstruction + "\n\n" + String(trimmedExtra.prefix(2_000))
+        }
         return [
             "type": "realtime",
             "output_modalities": ["audio"],
-            "instructions": "你是实时语音助手。优先使用用户说话的语言，简明回答。",
+            "instructions": combinedInstruction,
             "audio": [
                 "input": inputAudio,
-                "output": ["format": pcm, "voice": "alloy"],
+                "output": ["format": pcm, "voice": VoicePersona.validatedID(voice)],
             ],
         ]
     }
@@ -295,6 +342,7 @@ public enum AILiveProtocol {
 
     private struct EventHeader: Decodable { let type: String }
     private struct TextDeltaEvent: Decodable { let delta: String }
+    private struct TranscriptCompletedEvent: Decodable { let transcript: String? }
 
     private struct PCMFormat: Decodable, Equatable {
         let type: String

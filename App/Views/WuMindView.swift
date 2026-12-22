@@ -2860,48 +2860,69 @@ private struct WuMindMarkdownView: View {
         let kind: RichSegmentKind
     }
 
+    @State private var canvasPayload: CodeCanvasPayload? = nil
+
+    private struct CodeCanvasPayload: Identifiable {
+        let id = UUID()
+        let language: String
+        let code: String
+    }
+
+    private func isPreviewableLanguage(_ language: String) -> Bool {
+        ["html", "htm", "svg", "xml", "css", "js", "javascript"].contains(language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
     var body: some View {
-        if isStreaming {
-            Text(text)
-                .font(proseFont)
-                .foregroundStyle(.primary)
-                .lineSpacing(5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            let segments = WuMindRichSegmentCache.segments(for: text)
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                    switch segment {
-                    case .prose(let prose):
-                        richProseView(prose)
-                    case .code(let lang, let code):
-                        codeCard(language: lang, code: code, selectable: true)
-                    case .displayMath(let latex, let pretty):
-                        WuMindMathBlockView(
-                            latex: latex,
-                            pretty: pretty,
-                            elevatedSurface: elevatedSurface,
-                            subtleBorder: subtleBorder,
-                            onCopy: onCopyCode
-                        )
-                    case .mermaid(let source, let diagram):
-                        WuMindMermaidDiagramView(
-                            source: source,
-                            diagram: diagram,
-                            elevatedSurface: elevatedSurface,
-                            subtleBorder: subtleBorder,
-                            onCopy: onCopyCode
-                        )
-                    case .table(let headers, let rows):
-                        WuMindMarkdownTableView(
-                            headers: headers,
-                            rows: rows,
-                            elevatedSurface: elevatedSurface,
-                            subtleBorder: subtleBorder
-                        )
+        Group {
+            if isStreaming {
+                Text(text)
+                    .font(proseFont)
+                    .foregroundStyle(.primary)
+                    .lineSpacing(5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                let segments = WuMindRichSegmentCache.segments(for: text)
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                        switch segment {
+                        case .prose(let prose):
+                            richProseView(prose)
+                        case .code(let lang, let code):
+                            codeCard(language: lang, code: code, selectable: true)
+                        case .displayMath(let latex, let pretty):
+                            WuMindMathBlockView(
+                                latex: latex,
+                                pretty: pretty,
+                                elevatedSurface: elevatedSurface,
+                                subtleBorder: subtleBorder,
+                                onCopy: onCopyCode
+                            )
+                        case .mermaid(let source, let diagram):
+                            WuMindMermaidDiagramView(
+                                source: source,
+                                diagram: diagram,
+                                elevatedSurface: elevatedSurface,
+                                subtleBorder: subtleBorder,
+                                onCopy: onCopyCode
+                            )
+                        case .table(let headers, let rows):
+                            WuMindMarkdownTableView(
+                                headers: headers,
+                                rows: rows,
+                                elevatedSurface: elevatedSurface,
+                                subtleBorder: subtleBorder
+                            )
+                        }
                     }
                 }
             }
+        }
+        .sheet(item: $canvasPayload) { payload in
+            WuMindCodeCanvasSheet(
+                language: payload.language,
+                code: payload.code,
+                onCopy: onCopyCode
+            )
         }
     }
 
@@ -2909,6 +2930,8 @@ private struct WuMindMarkdownView: View {
         let lineCount = max(1, code.components(separatedBy: "\n").count)
         let obsidianBg = Color(red: 0.085, green: 0.098, blue: 0.13)
         let obsidianHeader = Color(red: 0.125, green: 0.142, blue: 0.185)
+        let previewable = isPreviewableLanguage(language)
+        let highlighted = WuMindCodeSyntaxHighlighter.highlight(code, language: language)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 HStack(spacing: 5) {
@@ -2923,6 +2946,18 @@ private struct WuMindMarkdownView: View {
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.45))
                 Spacer()
+                Button {
+                    canvasPayload = CodeCanvasPayload(language: language, code: code)
+                } label: {
+                    Label(previewable ? "预览" : "画布", systemImage: previewable ? "play.rectangle.fill" : "rectangle.expand.vertical")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.88))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(DS.Palette.accent.opacity(previewable ? 0.55 : 0.25), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(previewable ? "在画布中预览代码" : "打开代码画布")
                 Button { onCopyCode(code) } label: {
                     Label("复制", systemImage: "doc.on.doc")
                         .font(.system(size: 11, weight: .semibold))
@@ -2932,6 +2967,7 @@ private struct WuMindMarkdownView: View {
                         .background(Color.white.opacity(0.11), in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("复制代码")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -2939,17 +2975,15 @@ private struct WuMindMarkdownView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 if selectable {
-                    Text(code)
+                    Text(highlighted)
                         .font(.system(size: 13.2, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.90, green: 0.93, blue: 0.98))
                         .lineSpacing(4)
                         .textSelection(.enabled)
                         .padding(13)
                         .fixedSize(horizontal: true, vertical: false)
                 } else {
-                    Text(code)
+                    Text(highlighted)
                         .font(.system(size: 13.2, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.90, green: 0.93, blue: 0.98))
                         .lineSpacing(4)
                         .padding(13)
                         .fixedSize(horizontal: true, vertical: false)

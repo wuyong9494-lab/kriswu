@@ -1527,19 +1527,27 @@ private struct WuMindTopBarView: View {
                     WuMindHeaderModelPickerLabel(
                         store: store,
                         compactModelName: compactHeaderModelName,
+                        showBrandPrefix: true,
                         showModel: true
                     )
                     WuMindHeaderModelPickerLabel(
                         store: store,
                         compactModelName: compactHeaderModelName,
+                        showBrandPrefix: false,
+                        showModel: true
+                    )
+                    WuMindHeaderModelPickerLabel(
+                        store: store,
+                        compactModelName: compactHeaderModelName,
+                        showBrandPrefix: true,
                         showModel: false
                     )
-                    Text("WUMIND")
+                    Text(compactHeaderModelName.isEmpty ? "WUMIND" : compactHeaderModelName)
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                        .padding(.horizontal, 5)
+                        .padding(.horizontal, 6)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Capsule())
@@ -1611,29 +1619,32 @@ private struct WuMindTopBarView: View {
 private struct WuMindHeaderModelPickerLabel: View {
     @ObservedObject var store: WuMindStore
     let compactModelName: String
+    var showBrandPrefix: Bool = true
     let showModel: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Image(systemName: store.channel == .managed ? "bolt.shield.fill" : store.activeProviderForDisplay.iconName)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(store.channel == .managed ? Color.indigo : store.activeProviderForDisplay.brandColor)
-            Text("WUMIND")
-                .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(store.channel == .managed ? DS.Palette.accent : store.activeProviderForDisplay.brandColor)
+            if showBrandPrefix {
+                Text("WUMIND")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
             if showModel {
-                Text("· \(compactModelName)")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary)
+                Text(showBrandPrefix ? "· \(compactModelName)" : compactModelName)
+                    .font(.system(size: showBrandPrefix ? 13 : 13.5, weight: showBrandPrefix ? .medium : .semibold, design: .rounded))
+                    .foregroundStyle(showBrandPrefix ? Color.secondary : Color.primary)
                     .lineLimit(1)
             }
             Image(systemName: "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, showModel ? 13 : 8)
+        .padding(.horizontal, showModel ? 11 : 8)
         .fixedSize(horizontal: true, vertical: false)
     }
 }
