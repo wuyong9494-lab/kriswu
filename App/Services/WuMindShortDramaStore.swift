@@ -1878,7 +1878,7 @@ enum WuMindShortDramaComposer {
         }
 
         guard let pngData = image.pngData() else {
-            throw ComposerError.placeholderRenderFailed
+            throw ComposerError.exportFailed("生成平台封面 PNG 失败。")
         }
         try pngData.write(to: outputURL, options: [.atomic, .completeFileProtection])
     }

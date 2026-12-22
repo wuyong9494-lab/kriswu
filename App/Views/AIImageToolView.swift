@@ -255,7 +255,7 @@ struct AIImageToolView: View {
             enabledManagedImageModels: wmStore.enabledManagedImageModels,
             ownPreference: ownConnectionPreference,
             aihubmixConnection: nil,
-            directProviderKeys: [:],
+            directProviderKeys: [],
             directProviderBaseURLs: [:]
         )
     }
@@ -1357,7 +1357,7 @@ struct AIImageToolView: View {
         .padding(.bottom, DS.Space.xs)
         .frame(maxWidth: DS.readableWidth)
         .frame(maxWidth: .infinity)
-        .background(DS.Palette.elevatedSurface)
+        .background(DS.Palette.cardSurface)
         .overlay(alignment: .top) { Divider() }
     }
 

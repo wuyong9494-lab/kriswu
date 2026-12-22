@@ -1079,7 +1079,7 @@ struct AIVideoToolView: View {
         .padding(.bottom, DS.Space.xs)
         .frame(maxWidth: DS.readableWidth)
         .frame(maxWidth: .infinity)
-        .background(DS.Palette.elevatedSurface)
+        .background(DS.Palette.cardSurface)
         .overlay(alignment: .top) { Divider() }
     }
 
