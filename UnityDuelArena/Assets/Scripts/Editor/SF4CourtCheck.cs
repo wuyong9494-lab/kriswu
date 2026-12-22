@@ -1193,6 +1193,26 @@ namespace BladeRift.SF4.Editor
                 var freeHand=Array.Find(skeleton,x=>x.name=="WuView_hand_l");
                 var socket=freeArm!=null ? freeArm.localPosition : Vector3.zero;
                 var grip=Bone("weapon");
+                // Record the visible shoulder against its unmodified animation
+                // sibling, in the live fight camera before any diagnostic cuts.
+                using var shoulderLog = filmBrace ? new StreamWriter(Path.Combine(dir,"shoulder.csv"),false) : null;
+                var sourceArm = filmBrace ? arm.parent.Find("arm_r") : null;
+                shoulderLog?.WriteLine("side,test,t,face,source,motion,shoulderY,headY,rawY,radius,rawRadius,flex,wrist,roll,"+
+                    "sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot");
+                void RecordShoulder(int direction,string kind,int frame,string imageName)
+                {
+                    if (shoulderLog == null) return;
+                    f.SampleDisplayBlade(out var heel,out var point);
+                    g.SampleCrossing(out var otherBase,out var otherTip);
+                    var pivot = arm.parent.position;
+                    shoulderLog.WriteLine(string.Join(",",direction,kind,frame,(int)f.Facing,f.SourceClip,
+                        (int)f.CurrentMove,CourtNumber(arm.position.y),CourtNumber(f.HeadTransform.position.y),
+                        CourtNumber(sourceArm.position.y),CourtNumber(Vector3.Distance(arm.position,pivot)),
+                        CourtNumber(Vector3.Distance(sourceArm.position,pivot)),CourtNumber(Flex(fore)),
+                        CourtNumber(Flex(hand)),CourtNumber(Twist(arm.localRotation)),
+                        CourtPos(arm.position),CourtPos(fore.position),CourtPos(hand.position),CourtPos(heel),
+                        CourtPos(point),CourtPos(otherBase),CourtPos(otherTip),imageName));
+                }
                 Quaternion previous=Quaternion.identity;
                 float Twist(Quaternion q)=>Mathf.DeltaAngle(0f,2f*Mathf.Atan2(q.y,q.w)*Mathf.Rad2Deg);
                 float Flex(Transform x)=>Vector3.Angle(Vector3.up, x.localRotation*Vector3.up);
@@ -1341,6 +1361,8 @@ namespace BladeRift.SF4.Editor
                                 SaveCourtFrame(h,Path.Combine(dir,$"sequence_{direction}_{tick:000}.jpg"),rt,img,false,false);
                         }
                         lastFx=serial;
+                        if (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply"))
+                            RecordShoulder(side,key,tick,"");
                         // Keep the battle camera before the diagnostic cuts below.
                         if (filmBrace && key=="tap" && tick>=4 ||
                             (filmBrace || finishBrace) && key=="combo" && tick>=100)
@@ -1570,6 +1592,27 @@ namespace BladeRift.SF4.Editor
                             prior=arm.localRotation;
                         }
                         recovery.Flush();
+                    }
+                }
+                if (filmBrace)
+                {
+                    foreach (int side in new[]{1,-1})
+                    {
+                        Begin(side,3.2f);
+                        for (int t=0;t<400;t++)
+                        {
+                            // Full idle cadence, walk/stop, hold and release.
+                            Step(new FighterInputState { moveX=t>=240 && t<259 ? side : 0,
+                                guardHeld=t>=289 && t<364 },default);
+                            string shot="";
+                            if (t%30==0 || t==259 || t==263 || t==289 || t==292 || t==364 || t==369 || t==375)
+                            {
+                                shot=$"shoulder_{side}_{t:D3}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                            }
+                            RecordShoulder(side,"stance",t,shot);
+                        }
+                        shoulderLog.Flush();
                     }
                 }
                 if (!defenseOnly)

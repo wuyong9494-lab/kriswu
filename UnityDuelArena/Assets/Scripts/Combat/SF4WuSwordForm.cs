@@ -26,12 +26,14 @@ namespace BladeRift.SF4
         {
             new Pose(0, new Quaternion(-0.141959f,0.865781f,0.479018f,0.028504f), new Quaternion(0.429494f,0.233293f,-0.055274f,0.870663f), new Quaternion(-0.103433f,0.524357f,0.192086f,0.823076f)),
         };
-        // Keep the elbow clear of the cuirass but carry the wrist towards
-        // the opponent's blade plane. Both facings share this single pose.
-        static readonly Pose[] guard =
-        {
-            new Pose(0, new Quaternion(-0.3456461f,0.8775265f,0.1115694f,-0.3130946f), new Quaternion(0.4133453f,0.1241675f,-0.1064485f,0.8957660f), new Quaternion(-0.0667287f,0.2511867f,-0.0001718f,0.9656358f)),
-        };
+        // The attack tracks end at ready. Only the grounded stance lets the
+        // elbow hang below the pauldron, then fold under the hilt on the catch.
+        static readonly Pose relaxed = new Pose(0, new Quaternion(-0.1704799f,0.8785105f,0.4462587f,0.0030064f),
+            new Quaternion(0.3938928f,0.2304852f,-0.0538551f,0.8881580f),
+            new Quaternion(-0.1410238f,0.5239315f,0.1887484f,0.8185244f));
+        static readonly Pose guard = new Pose(0, new Quaternion(-0.3135614f,0.8633647f,0.0816084f,-0.3868084f),
+            new Quaternion(0.5192841f,0.0706025f,-0.1637774f,0.8357849f),
+            new Quaternion(-0.1855607f,0.2073302f,0.0543035f,0.9589747f));
         static readonly Pose[] jab =
         {
             new Pose(0, new Quaternion(-0.00507f,-0.462874f,0.180129f,0.867914f), new Quaternion(0.321042f,-0.11435f,-0.18089f,0.92257f), new Quaternion(-0.202025f,-0.187779f,0.039909f,0.960381f)),
@@ -487,20 +489,30 @@ namespace BladeRift.SF4
             new Pose(39, new Quaternion(-0.233974f,0.918937f,0.313601f,0.049655f), new Quaternion(0.231377f,0.246749f,-0.031009f,0.940541f), new Quaternion(-0.107474f,0.524773f,0.185835f,0.823728f)),
             new Pose(41, new Quaternion(-0.217126f,0.915835f,0.331623f,0.064255f), new Quaternion(0.230771f,0.229498f,-0.035237f,0.944899f), new Quaternion(-0.114432f,0.525418f,0.175056f,0.82474f)),
         };
-        // The hand reaches its brace just before the chest finishes turning.
-        // Blend all three joints together, leaving the hilt in the grip socket.
         internal const float BraceSeconds = 3f / 60f;
         internal const float ChestSeconds = 4f / 60f;
-        internal const float LowerSeconds = .13f;
+        internal const float LowerSeconds = 10f / 60f;
 
-        internal static Pose Sample(MoveId move, int age, float brace)
+        static Pose Stance(float brace, float rest, float elbowFollow)
         {
-            if (move == MoveId.None)
-            {
-                if (brace <= 0f) return ready[0];
-                if (brace >= 1f) return guard[0];
-                return ready[0].Blend(guard[0],brace);
-            }
+            // Ease to zero speed at either end without bunching the three
+            // frames of a fast catch into one. Reversing retraces the same arc.
+            float x = 2f * brace - 1f;
+            float t = brace + brace * (1f - brace) * x * x * x;
+            float bend = t * (1f - t);
+            Pose low = ready[0].Blend(relaxed, rest);
+            // Fold the elbow first. The wrist finishes last and never drives
+            // the sword independently of the fingers.
+            Quaternion upper = Quaternion.Slerp(low.arm, guard.arm, t - .12f * bend);
+            Quaternion fore = Quaternion.Slerp(low.elbow, guard.elbow, t + .32f * bend);
+            Quaternion hand = Quaternion.Slerp(low.wrist, guard.wrist, t - .19f * bend);
+            Vector3 hinge = new Vector3(.925f, 0f, -.38f);
+            return new Pose(0, upper, Quaternion.AngleAxis(elbowFollow, hinge) * fore, hand);
+        }
+
+        internal static Pose Sample(MoveId move, int age, float brace, float rest, float elbowFollow)
+        {
+            if (move == MoveId.None) return Stance(brace, rest, elbowFollow);
             Pose[] arc = move switch
             {
                 MoveId.Jab => jab,

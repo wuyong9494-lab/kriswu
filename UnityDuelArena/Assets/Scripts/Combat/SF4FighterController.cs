@@ -332,7 +332,8 @@ namespace BladeRift.SF4
             public readonly Transform blade;
             readonly Transform arm, hand, sleeve, fore, cuff;
             readonly Transform freeArm;
-            readonly Vector3 freeSocket;
+            readonly Vector3 freeSocket, swordSocket;
+            float restWeight;
             float retraction;
             Quaternion previous, previousHand, previousFore;
             bool tracking;
@@ -343,7 +344,11 @@ namespace BladeRift.SF4
                 foreach (var node in root.GetComponentsInChildren<Transform>(true))
                 {
                     if (node.name == "WuView_weapon_r") blade = node;
-                    if (node.name == "WuView_arm_r") arm = node;
+                    if (node.name == "WuView_arm_r")
+                    {
+                        arm = node;
+                        swordSocket = node.localPosition;
+                    }
                     if (node.name == "WuView_arm_l")
                     {
                         freeArm = node;
@@ -367,6 +372,29 @@ namespace BladeRift.SF4
             float brace;
             float finisherReturn;
             public bool LeavingFinisher => finisherReturn > 0f;
+            // Wu's display arm shares clavicle_r with the combat rig. Swing
+            // only its socket on the bind radius. The idle clip lifts the
+            // outer end much higher than the brace, so follow the actual
+            // clavicle slope through turns instead of offsetting world Y.
+            void SettleShoulder(SF4FighterController f, float dt, bool defending)
+            {
+                bool atRest = f.CurrentMove == MoveId.None && (defending ||
+                    (f.desiredLocomotionClip == "idle" && f.StunTicks == 0 && !f.IsCrouching));
+                float target = atRest ? 1f : 0f;
+                if (!tracking) restWeight = target;
+                else if (!f.hitStopFrozenNow)
+                    restWeight = Mathf.MoveTowards(restWeight, target, Mathf.Max(0f, dt) *
+                        (f.CurrentMove == MoveId.None ? 10f : 20f));
+                if (restWeight <= 0f)
+                {
+                    arm.localPosition = swordSocket;
+                    return;
+                }
+                float slope = (arm.parent.rotation * swordSocket.normalized).y;
+                float angle = Mathf.Clamp(11f + 26f * slope, 8f, 26f);
+                arm.localPosition = Quaternion.AngleAxis(angle * restWeight, Vector3.forward) * swordSocket;
+            }
+
             void FrontForm(SF4FighterController f, float dt, bool defending)
             {
                 // The finisher leaves the trailing shoulder in front. Carry the
@@ -387,7 +415,13 @@ namespace BladeRift.SF4
                         brace = Mathf.MoveTowards(brace,defending ? 1f : 0f,Mathf.Max(0f,dt) /
                             (defending ? SF4WuSwordForm.BraceSeconds : SF4WuSwordForm.LowerSeconds));
                 }
-                var pose=SF4WuSwordForm.Sample(f.CurrentMove,f.MoveAge,brace);
+                SettleShoulder(f, dt, defending);
+                // Follow the torso's existing poise cycle and the actual
+                // contact spring. No autonomous timer or extra impact event.
+                float poise = Mathf.Sin(f.statePulseTime * (2.05f * .82f) + .7f);
+                float give = Mathf.Min(4f, .65f * f.physicsRig.ActiveWeaponDeflectDeg);
+                float follow = restWeight * Mathf.Lerp(1.55f * poise, give, brace);
+                var pose = SF4WuSwordForm.Sample(f.CurrentMove, f.MoveAge, brace, restWeight, follow);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
                 float time=Mathf.Clamp(dt*60f,.25f,1.5f);
                 bool live=frontActive && tracking;
@@ -454,6 +488,7 @@ namespace BladeRift.SF4
                     FrontForm(f,dt,defending);
                     return;
                 }
+                if (frontActive) RestoreShoulder();
                 frontActive=false;
                 finisherReturn=0f;
                 // Guard outcomes, airborne attacks and the ragdoll hand-off can
@@ -545,8 +580,16 @@ namespace BladeRift.SF4
                     sleeve.localRotation *= Quaternion.AngleAxis(-.45f*Mathf.DeltaAngle(start,Twist(best)), Vector3.up);
             }
 
+            void RestoreShoulder()
+            {
+                if (arm != null && restWeight > 0f) arm.localPosition = swordSocket;
+                restWeight = 0f;
+            }
+
             public void Reset()
             {
+                RestoreShoulder();
+                frontActive = false;
                 tracking=false;
                 finisherReturn=0f;
                 if (freeArm!=null && retraction>0f) freeArm.localPosition=freeSocket;
@@ -1359,6 +1402,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float torsoLeanDeg = 0f,
             float opacity = 1f)
         {
+            if (!introPoseActive) wuDisplay?.Reset();
             introPoseActive = true;
             ClearPoseInertialization(clearRenderedFlag: false);
             introRiderWeight = Mathf.Clamp01(riderWeight);
