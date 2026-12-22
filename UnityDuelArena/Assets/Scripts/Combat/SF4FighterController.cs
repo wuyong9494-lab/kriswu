@@ -336,7 +336,7 @@ namespace BladeRift.SF4
             readonly Transform freeArm;
             readonly Vector3 freeSocket, swordSocket;
             float restWeight;
-            float retraction, freeFold, stepFold;
+            float retraction, freeFold;
             Quaternion freeSource, freeResult;
             bool folded;
             Quaternion previous, previousHand, previousFore;
@@ -654,18 +654,9 @@ namespace BladeRift.SF4
                     ? 18f * (1f - Mathf.Cos(Mathf.PI * .25f * tick)) : 0f;
                 if (!f.hitStopFrozenNow)
                     freeFold = Mathf.MoveTowards(freeFold,angle,Mathf.Max(0f,dt)*840f);
-                // On the back step the near sleeve crosses the sword hand.
-                // Draw the free elbow toward its own ribs and slightly out,
-                // without moving the socket or straightening the elbow.
-                float step = f.CurrentMove == MoveId.DashBack && f.StunTicks == 0 ? f.MoveAge + 1f : 0f;
-                float tuck = step > 0f && step < 11f
-                    ? 15f * (1f - Mathf.Cos(2f * Mathf.PI * step / 11f)) : 0f;
-                if (!f.hitStopFrozenNow)
-                    stepFold = Mathf.MoveTowards(stepFold, tuck, Mathf.Max(0f, dt) * 600f);
-                if (freeFold <= 0f && stepFold <= 0f) return;
+                if (freeFold <= 0f) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
-                ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(-.62f*f.Facing,0f,-f.Facing));
                 freeResult = freeArm.localRotation;
                 folded = true;
             }
@@ -777,7 +768,7 @@ namespace BladeRift.SF4
             void RestoreShoulder()
             {
                 RemoveFreeFold();
-                freeFold = stepFold = 0f;
+                freeFold = 0f;
                 if (arm != null && (restWeight > 0f || cutDrop > 0f)) arm.localPosition = swordSocket;
                 restWeight = cutDrop = 0f;
                 lastFormMove = MoveId.None;
