@@ -495,6 +495,21 @@ namespace BladeRift.SF4
             new Pose(40, new Quaternion(0.19843803f,-0.45448524f,0.32203036f,0.80645022f), new Quaternion(0.36520605f,0.02554851f,-0.13831397f,0.92023968f), new Quaternion(-0.23782406f,-0.45495265f,-0.03018888f,0.85764004f)),
             new Pose(42, new Quaternion(0.16750712f,-0.40428886f,0.33480531f,0.83450421f), new Quaternion(0.40172485f,0.01153036f,-0.15906105f,0.90176703f), new Quaternion(-0.23624445f,-0.54104754f,-0.03770961f,0.80624692f)),
         };
+        // The rear step turns the chest before the feet separate. Lead
+        // that turn with the arm so local roll never has to catch up in
+        // a single tick. Age 8 rejoins the normal constrained ready pose.
+        static readonly Pose[] rearStep =
+        {
+            new Pose(0, new Quaternion(-0.14916816f,0.85996776f,0.48735949f,0.02617306f), new Quaternion(0.42893672f,0.23381199f,-0.05497916f,0.87081717f), new Quaternion(-0.09537657f,0.52621382f,0.18673568f,0.82409472f)),
+            new Pose(1, new Quaternion(-0.14834240f,0.88764444f,0.43597440f,0.00286292f), new Quaternion(0.44012658f,0.19007989f,-0.07812114f,0.87410258f), new Quaternion(-0.06721156f,0.53225190f,0.15161859f,0.83018210f)),
+            new Pose(2, new Quaternion(-0.21332544f,0.87060698f,0.44022586f,-0.05231575f), new Quaternion(0.44439881f,0.17874235f,-0.08454653f,0.87373495f), new Quaternion(-0.09124422f,0.52726515f,0.16378372f,0.82875862f)),
+            new Pose(3, new Quaternion(-0.26530194f,0.80008799f,0.51755353f,-0.14701167f), new Quaternion(0.42773383f,0.19431660f,-0.07446931f,0.87962444f), new Quaternion(-0.13801550f,0.51635219f,0.18869940f,0.82384748f)),
+            new Pose(4, new Quaternion(-0.25756200f,0.78290366f,0.53965588f,-0.17174168f), new Quaternion(0.41544868f,0.21903747f,-0.06110598f,0.88073324f), new Quaternion(-0.14001820f,0.51587306f,0.18808337f,0.82395056f)),
+            new Pose(5, new Quaternion(-0.26658604f,0.79625968f,0.50836942f,-0.19095269f), new Quaternion(0.42150134f,0.23513547f,-0.05383105f,0.87415682f), new Quaternion(-0.12643325f,0.51900734f,0.19599492f,0.82233327f)),
+            new Pose(6, new Quaternion(-0.26126723f,0.81664399f,0.46821329f,-0.21356110f), new Quaternion(0.42639310f,0.23138834f,-0.05600509f,0.87264643f), new Quaternion(-0.11811075f,0.52090679f,0.19842657f,0.82178639f)),
+            new Pose(7, new Quaternion(-0.26659506f,0.82682284f,0.43573449f,-0.23542836f), new Quaternion(0.42723333f,0.22911883f,-0.05718612f,0.87275769f), new Quaternion(-0.11271548f,0.52216102f,0.19772782f,0.82191654f)),
+            new Pose(8, new Quaternion(-0.28731936f,0.82965899f,0.40872758f,-0.24910904f), new Quaternion(0.42949400f,0.23329300f,-0.05527400f,0.87066300f), new Quaternion(-0.10343301f,0.52435706f,0.19208602f,0.82307609f)),
+        };
         static readonly Pose[] kickD =
         {
             new Pose(0, new Quaternion(0.081717f,-0.436938f,0.061902f,0.89363f), new Quaternion(0.316104f,-0.016661f,-0.136404f,0.93872f), new Quaternion(-0.140032f,-0.429459f,-0.045236f,0.891016f)),
@@ -514,20 +529,27 @@ namespace BladeRift.SF4
             new Pose(15, new Quaternion(-0.155266f,0.167472f,0.497478f,0.836876f), new Quaternion(0.419284f,-0.21991f,-0.319795f,0.820714f), new Quaternion(-0.238763f,-0.577614f,0.004251f,0.7806f)),
             new Pose(16, new Quaternion(-0.130348f,0.176432f,0.48365f,0.847327f), new Quaternion(0.413747f,-0.221018f,-0.315572f,0.824851f), new Quaternion(-0.237889f,-0.577741f,0.004528f,0.780772f)),
             new Pose(18, new Quaternion(-0.080014f,0.155901f,0.462932f,0.868899f), new Quaternion(0.398102f,-0.224042f,-0.303639f,0.836136f), new Quaternion(-0.232982f,-0.578443f,0.006048f,0.78172f)),
-            new Pose(21, new Quaternion(-0.061874f,0.137119f,0.449056f,0.880749f), new Quaternion(0.453399f,-0.208339f,-0.341444f,0.796518f), new Quaternion(-0.164266f,-0.578902f,-0.008632f,0.798633f)),
-            new Pose(22, new Quaternion(-0.123157f,0.158729f,0.441163f,0.87465f), new Quaternion(0.493328f,-0.201606f,-0.374593f,0.758724f), new Quaternion(-0.086439f,-0.548064f,-0.036011f,0.831178f)),
-            new Pose(23, new Quaternion(-0.208627f,0.189081f,0.427624f,0.858988f), new Quaternion(0.534441f,-0.191633f,-0.407627f,0.715185f), new Quaternion(-0.004017f,-0.462743f,-0.073798f,0.883406f)),
-            new Pose(24, new Quaternion(-0.30462f,0.26236f,0.409859f,0.818773f), new Quaternion(0.567503f,-0.175383f,-0.423206f,0.684162f), new Quaternion(0.085084f,-0.334562f,-0.111207f,0.931913f)),
-            new Pose(25, new Quaternion(-0.392453f,0.37021f,0.353924f,0.763978f), new Quaternion(0.614496f,-0.108545f,-0.373958f,0.686126f), new Quaternion(0.176463f,-0.178027f,-0.12853f,0.959504f)),
-            new Pose(26, new Quaternion(-0.45257f,0.632479f,0.23169f,0.584355f), new Quaternion(0.69144f,0.076514f,-0.198394f,0.690432f), new Quaternion(0.222311f,0.132021f,-0.036892f,0.965291f)),
-            new Pose(27, new Quaternion(-0.397893f,0.826714f,0.152035f,0.367572f), new Quaternion(0.710552f,0.160611f,-0.112098f,0.675836f), new Quaternion(0.171177f,0.338759f,0.076592f,0.921995f)),
-            new Pose(28, new Quaternion(-0.296915f,0.915446f,0.16521f,0.215652f), new Quaternion(0.700801f,0.183149f,-0.09019f,0.68352f), new Quaternion(0.121811f,0.434404f,0.125709f,0.883546f)),
-            new Pose(29, new Quaternion(-0.195768f,0.954879f,0.203551f,0.091916f), new Quaternion(0.676021f,0.189385f,-0.087001f,0.706795f), new Quaternion(0.057638f,0.493079f,0.15211f,0.854642f)),
-            new Pose(30, new Quaternion(-0.140013f,0.956762f,0.254617f,-0.013165f), new Quaternion(0.627123f,0.200514f,-0.080708f,0.748329f), new Quaternion(-0.000299f,0.524342f,0.180269f,0.832207f)),
-            new Pose(31, new Quaternion(-0.117848f,0.942497f,0.300097f,-0.088046f), new Quaternion(0.560916f,0.213453f,-0.072187f,0.796618f), new Quaternion(-0.047533f,0.525913f,0.199184f,0.825519f)),
-            new Pose(32, new Quaternion(-0.125352f,0.927011f,0.330817f,-0.124489f), new Quaternion(0.48732f,0.225423f,-0.062716f,0.841291f), new Quaternion(-0.08043f,0.524387f,0.202525f,0.823123f)),
-            new Pose(33, new Quaternion(-0.143352f,0.91854f,0.345413f,-0.128155f), new Quaternion(0.418979f,0.234592f,-0.053921f,0.875509f), new Quaternion(-0.100325f,0.524519f,0.192206f,0.82333f)),
-            new Pose(36, new Quaternion(-0.185052f,0.91522f,0.349257f,-0.078403f), new Quaternion(0.285975f,0.247827f,-0.036804f,0.924903f), new Quaternion(-0.119748f,0.52585f,0.166814f,0.825419f)),
+            // The sweep is live through age 20. As the planted hip turns
+            // back, open the elbow over the whole rise. Carry the hilt
+            // outboard while the edge passes the head, then lower the hand.
+            new Pose(21, new Quaternion(-0.12592765f,0.17387735f,0.45347905f,0.86502350f), new Quaternion(0.48182185f,-0.20412984f,-0.36539640f,0.76984685f), new Quaternion(-0.12858264f,-0.52469557f,-0.01361202f,0.84141296f)),
+            new Pose(22, new Quaternion(-0.22187282f,0.24059982f,0.43573968f,0.83845996f), new Quaternion(0.52451012f,-0.19294615f,-0.39786488f,0.72757436f), new Quaternion(-0.03978178f,-0.41894511f,-0.01851854f,0.90695064f)),
+            new Pose(23, new Quaternion(-0.31654924f,0.32933651f,0.39678622f,0.79617507f), new Quaternion(0.56157474f,-0.17001145f,-0.40791170f,0.69952696f), new Quaternion(0.05510485f,-0.30138348f,-0.00117741f,0.95190864f)),
+            new Pose(24, new Quaternion(-0.39765696f,0.43059757f,0.31361745f,0.74706009f), new Quaternion(0.60544021f,-0.11851386f,-0.37963612f,0.68940049f), new Quaternion(0.15422002f,-0.18012893f,0.02100828f,0.97125095f)),
+            new Pose(25, new Quaternion(-0.45056566f,0.54862563f,0.18902149f,0.67843303f), new Quaternion(0.64938047f,-0.03855444f,-0.30996192f,0.69335573f), new Quaternion(0.23237953f,-0.04165345f,0.02818545f,0.97132401f)),
+            new Pose(26, new Quaternion(-0.45691260f,0.68032320f,0.08501476f,0.56671308f), new Quaternion(0.69074203f,0.07046287f,-0.20463582f,0.68995262f), new Quaternion(0.23546327f,0.11209170f,-0.01261697f,0.96531514f)),
+            new Pose(27, new Quaternion(-0.46525894f,0.78832485f,0.09459962f,0.39131696f), new Quaternion(0.70192461f,0.18104084f,-0.09216891f,0.68266459f), new Quaternion(0.22771177f,0.26446015f,-0.05454929f,0.93553864f)),
+            new Pose(28, new Quaternion(-0.39685820f,0.87385752f,0.13553718f,0.24598022f), new Quaternion(0.70531738f,0.18016481f,-0.09260673f,0.67933205f), new Quaternion(0.16936399f,0.39466468f,-0.01407166f,0.90297155f)),
+            new Pose(29, new Quaternion(-0.30054879f,0.92582644f,0.19614548f,0.11850224f), new Quaternion(0.70031410f,0.17720813f,-0.09623269f,0.68476033f), new Quaternion(0.10729371f,0.46785114f,0.04579001f,0.87607457f)),
+            new Pose(30, new Quaternion(-0.21301822f,0.94192350f,0.25929970f,0.01292359f), new Quaternion(0.66775758f,0.18146249f,-0.09509324f,0.71563150f), new Quaternion(0.04979979f,0.50395416f,0.10269453f,0.85615654f)),
+            new Pose(31, new Quaternion(-0.15893377f,0.93596349f,0.30789568f,-0.06255117f), new Quaternion(0.60765748f,0.18930160f,-0.09029541f,0.76600524f), new Quaternion(0.00053931f,0.51470475f,0.14396234f,0.84519440f)),
+            new Pose(32, new Quaternion(-0.13992557f,0.92415418f,0.33890893f,-0.10724097f), new Quaternion(0.52892384f,0.19769276f,-0.08186848f,0.82125191f), new Quaternion(-0.03826782f,0.51330888f,0.16415857f,0.84148769f)),
+            new Pose(33, new Quaternion(-0.14397005f,0.91594257f,0.35346072f,-0.12404577f), new Quaternion(0.45128140f,0.20582493f,-0.07111232f,0.86540409f), new Quaternion(-0.06832100f,0.51020787f,0.16999420f,0.84031074f)),
+            new Pose(34, new Quaternion(-0.15717949f,0.91325436f,0.35613387f,-0.12012393f), new Quaternion(0.38709502f,0.21507734f,-0.06002922f,0.89459247f), new Quaternion(-0.09053456f,0.51018723f,0.16998488f,0.83822290f)),
+            new Pose(35, new Quaternion(-0.17137617f,0.91328791f,0.35440373f,-0.10456287f), new Quaternion(0.33648589f,0.22544491f,-0.05006015f,0.91293254f), new Quaternion(-0.10621299f,0.51334158f,0.16761389f,0.83492803f)),
+            new Pose(36, new Quaternion(-0.18307276f,0.91420229f,0.35158931f,-0.08428219f), new Quaternion(0.29811218f,0.23546779f,-0.04209782f,0.92407349f), new Quaternion(-0.11663552f,0.51799079f,0.16432764f,0.83131109f)),
+            new Pose(37, new Quaternion(-0.19156747f,0.91567017f,0.34773274f,-0.06270552f), new Quaternion(0.27113130f,0.24408235f,-0.03632304f,0.93037211f), new Quaternion(-0.12272990f,0.52288297f,0.16082889f,0.82804881f)),
+            new Pose(38, new Quaternion(-0.19809149f,0.91688382f,0.34393368f,-0.04234915f), new Quaternion(0.25138266f,0.24968945f,-0.03252357f,0.93456094f), new Quaternion(-0.12622513f,0.52630542f,0.15675365f,0.82613444f)),
             new Pose(39, new Quaternion(-0.204501f,0.9172f,0.341078f,-0.024295f), new Quaternion(0.23396f,0.250498f,-0.030367f,0.938931f), new Quaternion(-0.129457f,0.526505f,0.151715f,0.826448f)),
             new Pose(42, new Quaternion(-0.207267f,0.914249f,0.347585f,0.019343f), new Quaternion(0.23119f,0.240719f,-0.032493f,0.942099f), new Quaternion(-0.13277f,0.526689f,0.146557f,0.826736f)),
             new Pose(45, new Quaternion(-0.21131f,0.911904f,0.349752f,0.038126f), new Quaternion(0.230379f,0.219333f,-0.037715f,0.94731f), new Quaternion(-0.131445f,0.519214f,0.149749f,0.831092f)),
@@ -604,6 +626,7 @@ namespace BladeRift.SF4
         internal static Pose Sample(MoveId move, int age, float brace, float rest, float elbowFollow)
         {
             if (move == MoveId.None) return Stance(brace, rest, elbowFollow);
+            if (move == MoveId.DashBack && (uint)age < rearStep.Length) return rearStep[age];
             Pose[] arc = move switch
             {
                 MoveId.Jab => jab,

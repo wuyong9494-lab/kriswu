@@ -438,6 +438,10 @@ if (modernSpTTL > 0) modernSpTTL--;
         public int DeflectsForTest => courtDeflects;
         public (Vector3 heel, Vector3 tip, Vector3 otherBase, Vector3 otherTip) DeflectAxesForTest { get; private set; }
         public int BlocksForTest => courtBlocks;
+        // The HUD counters belong to P1. These serials also see the guest,
+        // so a guest block cannot pass a test as a harmless whiff.
+        public int BothBlockSerialForTest { get; private set; }
+        public int BothDeflectSerialForTest { get; private set; }
         public int BreaksForTest => courtBreaks;
         public int CrossingsForTest => courtCrossings;
         public SF4BladeClashDirector ClashForTest => bladeClash20;
@@ -6105,6 +6109,7 @@ return;
             // Capture accepted contact before recoil changes the displayed pose.
             def.SampleCrossing(out var guardBaseTest, out var guardTipTest);
             atk.SampleCrossing(out var attackBaseTest, out var attackTipTest);
+            BothDeflectSerialForTest++;
             DeflectAxesForTest = (guardBaseTest, guardTipTest, attackBaseTest, attackTipTest);
 #endif
             Vector3 spark = CourtGuardContact(def, atk, kick);
@@ -6590,6 +6595,9 @@ if (cornerWallSplat) breaksBlockNow = true;
                 {
                     tempo[defIdx].Pressure();
                     if (defIdx == 0) courtBlocks++;
+#if UNITY_EDITOR
+                    BothBlockSerialForTest++;
+#endif
                     rawDrain = lowBlockedByCrouch ? 80 : heavy ? 285 : 160;
                     if (atk.CourtReply && atk.Hero == HeroId.XuXiao) rawDrain=490;
                 }

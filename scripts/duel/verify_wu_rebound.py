@@ -46,8 +46,14 @@ def verify_choices(path, choices):
         if plan == "brace":
             check(rows[ready]["guard"] == "1" and rows[ready]["parry"] == "0",
                   f"Withdrawal should give a normal held guard {key}")
-        if plan == "cover":
-            check(int(rows[-1]["deflections"]) == 0, f"Free parry from recoil {key}")
+        end = rows[-1]
+        defended = plan in ("brace", "cover")
+        check(int(end["deflections"]) == 0 and int(end["blocks"]) == int(defended),
+              f"Expected ordinary block only against a held guard {key}")
+        check(int(end["loss"]) == 0 and (int(end["otherLoss"]) > 0) == (not defended and plan != "wait"),
+              f"Follow-up outcome {key}")
+        if plans[plan] == "Kick":
+            check(int(end["otherLoss"]) == 210, f"Changed kick damage {key}")
     print(len(records), "post-clash choices on both sides and facings")
 
 

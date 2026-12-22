@@ -18,6 +18,8 @@ MASKS = PARTS + ("weapon",)
 WINDOWS = {name: range(t-4, t+12) for name, t in FIRST_IDLE.items()}
 WINDOWS["forward"] = range(32, FIRST_IDLE["forward"]+12)
 WINDOWS["combo"] = range(52, 69)
+WINDOWS["retreat"] = range(13)
+WINDOWS["kickD"] = range(26, 47)
 WINDOWS["kick"] = range(FIRST_IDLE["kick"]+12)
 WINDOWS["kickU"] = range(39, FIRST_IDLE["kickU"]+12)
 

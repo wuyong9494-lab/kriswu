@@ -37,7 +37,42 @@ def scan(rows, end):
             *(travel(k) for k in ("s", "e", "w", "h", "t", "head")))
 
 
+def verify_recovery(path, images):
+    """Isolate the rear-step pivot and the inactive part of the low sweep."""
+    data = read(path / "ward.csv")
+    for side in (1, -1):
+        direction = "R" if side > 0 else "L"
+        for key, start, end, tip_limit, step_limit in (("retreat", 0, 12, .38, 26),
+                                                       ("kickD", 26, 46, .59, 25)):
+            tag = f"{direction} {key}"
+            rows = [r for r in data if r["test"] == key and int(r["side"]) == side]
+            check([int(r["t"]) for r in rows] == list(range(80)), f"Trace gap {tag}")
+            sweep = key == "kickD"
+            if sweep:
+                check([(r["t"], r["damage"]) for r in rows if int(r["damage"])] == [("13", "250")],
+                      f"Changed sweep contact {tag}")
+            else:
+                check(not any(int(r["damage"]) for r in rows), f"Damaging retreat {tag}")
+            track = rows[start:end+1]
+            for r in track:
+                t = int(r["t"])
+                check(int(r["face"]) == side and int(r["move"]) == (12 if sweep else 20) and
+                      int(r["age"]) == (t-7 if sweep else t), f"Phase or direction {tag} t{t}")
+                check(0 < float(r["viewTipX"]) < 1 and 0 < float(r["viewTipY"]) < 1 and
+                      0 <= float(r["bindError"]) < .005, f"Blade left frame or hand {tag} t{t}")
+                if images:
+                    shot = path / f"return_{direction}_{key}_{t:03}.jpg"
+                    check(shot.is_file() and shot.stat().st_size > 0, f"Missing {shot}")
+            def peak(part):
+                return max(math.dist(point(a, part), point(b, part)) for a, b in zip(track, track[1:]))
+            tip, wrist = peak("t"), peak("w")
+            step = max(float(r["step"]) for r in track)
+            print(tag, "peak point / wrist / arm", round(tip, 4), round(wrist, 4), round(step, 2))
+            check(tip < tip_limit and wrist < .23 and step < step_limit, f"Blade or arm jump {tag}")
+
+
 def verify(path, control=None, images=False):
+    verify_recovery(path, images)
     current = tracks(path)
     if control:
         compare(control, path)
@@ -65,12 +100,14 @@ def verify(path, control=None, images=False):
             before = scan(old, first)
             print(tag, "previous", *(round(x, 4) for x in before))
             check(len(old) == len(rows), f"Missing recovery {tag}")
-            # Every strike, including the second kick, and all recovery
-            # samples must return to the same pose as the original match.
+            # Preserve both contacts and the complete return outside
+            # the inactive arm track for the low sweep (ages 21..37).
             for i, (a, b) in enumerate(zip(old[first:], rows[first:]), first):
                 check(a["move"] == b["move"] and a["age"] == b["age"] and a["damage"] == b["damage"],
                       f"Action timing {tag} t{i}")
-                for k in ("s", "e", "w", "h", "b", "t"):
+                changed = move == "kickD" and 21 <= int(b["age"]) <= 37
+                parts = ("r", "s", "head") if changed else ("s", "e", "w", "h", "b", "t")
+                for k in parts:
                     if not math.dist(point(a, k), point(b, k)) <= .001:
                         problems.append(f"Contact or return {tag} t{i} {k}")
                         break

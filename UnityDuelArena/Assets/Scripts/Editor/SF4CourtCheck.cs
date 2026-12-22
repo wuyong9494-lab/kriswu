@@ -1471,6 +1471,8 @@ namespace BladeRift.SF4.Editor
                         // a blind spot earlier in the recovery stays visible.
                         bool returnProbe = onReturn || (key=="forward" && tick>=32 && tick<56) ||
                             (key=="kick" && tick<38) ||
+                            (key=="retreat" && tick<=12) ||
+                            (key=="kickD" && tick>=26 && tick<=46) ||
                             (key=="kickU" && tick>=39 && tick<46);
                         bool turning = key=="combo" && tick>=52 && tick<=68;
                         bool entrySample = key=="combo" && (tick==4 || tick==27 || tick==54 ||
@@ -1902,7 +1904,7 @@ namespace BladeRift.SF4.Editor
                         int ownLine=plan=="late" ? rival : line;
                         int otherLine=plan=="late" ? line : rival;
                         int crossingStart=engine.CrossingsForTest;
-                        int blockStart=engine.BlocksForTest, deflectStart=engine.DeflectsForTest;
+                        int blockStart=engine.BothBlockSerialForTest, deflectStart=engine.BothDeflectSerialForTest;
                         int initial=player.Health, otherInitial=other.Health;
                         int contact=Math.Max(jab.startup,incoming.startup);
                         for(int tick=0;tick<=contact+34;tick++)
@@ -1944,8 +1946,8 @@ namespace BladeRift.SF4.Editor
                             choices.WriteLine(string.Join(",",facing,me,ownLine,otherLine,plan,after,
                                 engine.CrossingsForTest-crossingStart,player.StunTicks,other.StunTicks,engine.HitStopTicks,
                                 player.CurrentMove,player.MoveAge,player.IsGuarding?1:0,player.ParryWindowTicks,
-                                initial-player.Health,otherInitial-other.Health,engine.BlocksForTest-blockStart,
-                                engine.DeflectsForTest-deflectStart,CourtNumber(Mathf.Abs(f.transform.position.x-g.transform.position.x))));
+                                initial-player.Health,otherInitial-other.Health,engine.BothBlockSerialForTest-blockStart,
+                                engine.BothDeflectSerialForTest-deflectStart,CourtNumber(Mathf.Abs(f.transform.position.x-g.transform.position.x))));
                             if(me==0 && line==1 && (plan=="press" || plan=="change" || plan=="brace") &&
                                (after==0 || after==8 || after==19 || after==29))
                                 SaveCourtFrame(h,Path.Combine(dir,$"choice_{facing}_{plan}_{after:00}.jpg"),rt,img,false,false);
