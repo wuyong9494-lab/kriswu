@@ -12,8 +12,63 @@ namespace BladeRift.SF4
             count++;
             if (!ok) throw new Exception(label);
         }
+        static void TestCrossingChoice()
+        {
+            int before = count;
+            foreach (int side in new[] { 1, -1 })
+            foreach (bool trackGuard in new[] { false, true })
+            foreach (int recovery in new[] { 4, 6, 8, 9, 11 })
+            {
+                var blade = new FighterInputState { weaponPressed=true, moveX=side };
+                var kick = new FighterInputState { kickPressed=true, moveX=-side };
+                var heavy = new FighterInputState { weaponHeldHeavy=true };
+                var guard = new FighterInputState { guardHeld=true };
+                foreach (var second in new[] { blade, kick, heavy, guard })
+                foreach (var first in new[] { blade, kick, heavy })
+                {
+                    var b = new FighterActionBuffer();
+                    b.PushInput(first, 12, trackGuard);
+                    b.ClearOneShots();
+                    b.choosingAfterCrossing=true;
+                    Check(!b.BuildEffectiveInput().weaponPressed, "old blade carried through contact");
+                    b.PushInput(first,12,trackGuard);
+                    b.PushInput(second,12,trackGuard);
+                    for(int i=0;i<recovery;i++)
+                    {
+                        b.PushInput(default,12,trackGuard);
+                        b.TickDecay();
+                    }
+                    var result=b.BuildEffectiveInput();
+                    Check(result.weaponPressed == second.weaponPressed, "stale blade");
+                    Check(result.kickPressed == second.kickPressed, "stale kick");
+                    Check(result.weaponHeldHeavy == second.weaponHeldHeavy, "stale heavy");
+                    Check(!result.weaponPressed || b.weaponX==side, "lost blade direction");
+                    Check(!result.kickPressed || b.kickX==-side, "lost kick direction");
+                    b.ClearAll();
+                    Check(!b.choosingAfterCrossing, "survived reset");
+                    b.PushInput(blade,12,trackGuard);
+                    b.PushInput(kick,12,trackGuard);
+                    Check(b.BuildEffectiveInput().weaponPressed && b.BuildEffectiveInput().kickPressed, "changed normal buffering");
+                }
+                var a = new FighterActionBuffer { choosingAfterCrossing=true };
+                a.PushInput(new FighterInputState { weaponPressed=true,kickPressed=true },12);
+                Check(a.weaponTTL==12 && a.kickTTL==0,"simultaneous attack order");
+                a.PushInput(new FighterInputState { kickPressed=true,impactPressed=true },12);
+                Check(a.impactTTL==12 && a.kickTTL==0 && a.weaponTTL==0,"impact priority");
+                a.PushInput(guard,12,trackGuard);
+                Check(a.impactTTL==0 && a.guardHeld,"defence failed to withdraw heavy");
+                a.PushInput(new FighterInputState { kickPressed=true, guardHeld=true },12,trackGuard);
+                a.PushInput(guard,12,trackGuard);
+                Check(a.kickTTL==12, "held guard cancelled a subsequent deliberate press");
+                a.ClearOneShots();
+                Check(!a.choosingAfterCrossing && a.kickTTL==0, "survived pause");
+            }
+            Console.WriteLine("PASS " + (count-before) + " crossing input checks");
+            count=before;
+        }
         static void Main()
         {
+            TestCrossingChoice();
             var down = new FighterInputState { guardHeld = true };
             var b = new FighterActionBuffer();
             int last = 0;

@@ -104,6 +104,7 @@ public int impactTTL; public int modernSpTTL, modernSpX, modernSpV;
             public int dashTTL, dashDir;
             public bool bindDeflect;
             private bool guardEdge;
+            public bool choosingAfterCrossing;
 
             public void ClearOneShots()
             {
@@ -111,6 +112,7 @@ public int impactTTL; public int modernSpTTL, modernSpX, modernSpV;
                 dashDir = 0;
                 bindDeflect = false;
                 guardEdge = false;
+                choosingAfterCrossing = false;
 impactTTL = modernSpTTL = 0;
             }
 
@@ -127,6 +129,20 @@ assistHeld = false;
             public void PushInput(FighterInputState inp, int ttl, bool trackGuard = false)
             {
                 if (inp.clashDeflectPressed) { bindDeflect = true; return; }
+                // After steel contact, reserve one follow-up until the first
+                // actionable step. Releasing the stick retains the direction
+                // captured on the press. A fresh guard can withdraw the attack
+                // but never shortens stun or awards a parry.
+                if (choosingAfterCrossing && (inp.weaponPressed || inp.kickPressed ||
+                    inp.weaponHeldHeavy || inp.impactPressed || (inp.guardHeld && !guardHeld)))
+                {
+                    weaponTTL = heavyTTL = kickTTL = impactTTL = 0;
+                    // Same-sample chords retain normal heavy > blade > kick priority.
+                    if (inp.weaponHeldHeavy || inp.impactPressed)
+                        inp.weaponPressed = inp.kickPressed = false;
+                    else if (inp.weaponPressed)
+                        inp.kickPressed = false;
+                }
                 moveX = inp.moveX;
                 vertical = inp.vertical;
                 // Local touch/gamepad state can change several times within
@@ -3380,6 +3396,9 @@ p2Burnout = burnoutTicks[1] > 0,
         private void StepFighter(int idx, FighterInputState input)
         {
             var f = fighters[idx];
+            // The first free input has already been sampled, so the choice
+            // can close here even if the player elected to do nothing.
+            if (f.StunTicks == 0) actionBuffers[idx].choosingAfterCrossing = false;
             // Legacy clients may send a separate Impact edge. In Court it is a
             // normal buffered heavy, with no armour charge or posture spend.
             if (CourtActive && input.impactPressed)
@@ -6049,6 +6068,7 @@ return;
                 SF4CourtTempo.Crossing(side == 0 ? line0 : line1, side == 0 ? line1 : line0,
                     out int cost, out int recovery, out float recoil);
                 StopCourtSwing(side, recovery, recoil);
+                actionBuffers[side].choosingAfterCrossing = true;
                 fighter.CourtBladeRecoil = groundedSword;
                 fighter.GuardMeter = Mathf.Max(1, fighter.GuardMeter - cost);
             }

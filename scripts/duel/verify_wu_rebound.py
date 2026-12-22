@@ -18,6 +18,39 @@ def data(directory, side):
     return group("ward.csv", "cross"), group("round_WuYong.csv", "cross"), group("round_WuYong.csv", "open")
 
 
+def verify_choices(path, choices):
+    plans = {"wait": "None", "press": "Jab", "brace": "None", "change": "Kick",
+             "last": "Kick", "return": "WeaponForward", "cover": "Jab", "late": "Kick"}
+    wins = {(1, 0), (0, -1), (-1, 1)}
+    expected = {(side, me, b if name == "late" else a, a if name == "late" else b, name)
+                for side in (1, -1) for me in (0, 1) for a, b in wins for name in plans}
+    records = {}
+    for row in read(path / "cross_choice.csv"):
+        key = tuple(int(row[f]) for f in ("side", "me", "line", "rival")) + (row["plan"],)
+        records.setdefault(key, []).append(row)
+    check(set(records) == expected, "Missing or unexpected post-clash scenarios")
+    for key, rows in records.items():
+        _, _, line, rival, plan = key
+        ready = 4 + choices[line, rival][1]  # three frozen ticks, then full recoil
+        check([int(r["after"]) for r in rows] == list(range(35)), f"Missing response ticks {key}")
+        check(int(rows[0]["stun"]) == ready - 4 and
+              int(rows[0]["otherStun"]) == choices[rival, line][1], f"Wrong recovery {key}")
+        check(all(int(r["clashes"]) == 1 for r in rows), f"Unexpected contact count {key}")
+        for t, r in enumerate(rows[:ready]):
+            check(int(r["stop"]) == max(0, 3-t) and r["move"] == "None", f"Early launch {key} t{t}")
+            check(r["loss"] == r["otherLoss"] == "0", f"Damage during recoil {key}")
+        check(rows[ready]["move"] == plans[plan] and int(rows[ready]["age"]) == 0,
+              f"Expected {plans[plan]} at {ready}, got {rows[ready]['move']} for {key}")
+        if plan in ("wait", "brace"):
+            check(all(r["move"] == "None" for r in rows), f"Unwanted follow-up {key}")
+        if plan == "brace":
+            check(rows[ready]["guard"] == "1" and rows[ready]["parry"] == "0",
+                  f"Withdrawal should give a normal held guard {key}")
+        if plan == "cover":
+            check(int(rows[-1]["deflections"]) == 0, f"Free parry from recoil {key}")
+    print(len(records), "post-clash choices on both sides and facings")
+
+
 def verify_crossing(path):
     tracks = read(path / "cross_input.csv")
     check(len(tracks) == 18, "Missing direction pairs")
@@ -36,6 +69,7 @@ def verify_crossing(path):
         for pair, fields in (((a, b), ("guardCost", "stun", "recoil")), ((b, a), ("foeCost", "foeStun", "foeRecoil"))):
             actual = tuple(float(r[k]) for k in fields)
             check(math.dist(actual, choices[pair]) < .001, f"Wrong crossing response {key} {actual}")
+    verify_choices(path, choices)
     print("18 clean blade contacts across both facings")
 
 

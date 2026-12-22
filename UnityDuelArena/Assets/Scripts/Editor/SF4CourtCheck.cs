@@ -1883,6 +1883,74 @@ namespace BladeRift.SF4.Editor
                             break;
                         }
                     }
+                    // Let the clash play out with the normal input buffer and
+                    // hit stop. Neither fighter is forced into a recovery pose.
+                    using var choices = new StreamWriter(Path.Combine(dir,"cross_choice.csv"),false);
+                    choices.WriteLine("side,me,line,rival,plan,after,clashes,stun,otherStun,stop,move,age,guard,parry,loss,otherLoss,blocks,deflections,gap");
+                    foreach (int facing in new[]{1,-1})
+                    foreach (int me in new[]{0,1})
+                    foreach (int line in new[]{1,0,-1})
+                    foreach (string plan in new[]{"wait","press","change","return","brace","last","cover","late"})
+                    {
+                        Begin(facing,1.30f);
+                        var player=me==0 ? f : g;
+                        var other=me==0 ? g : f;
+                        int sign=me==0 ? facing : -facing;
+                        int rival=line==1 ? 0 : line==0 ? -1 : 1;
+                        // "late" puts the player on the losing side, with the
+                        // longest recovery for each of the three responses.
+                        int ownLine=plan=="late" ? rival : line;
+                        int otherLine=plan=="late" ? line : rival;
+                        int crossingStart=engine.CrossingsForTest;
+                        int blockStart=engine.BlocksForTest, deflectStart=engine.DeflectsForTest;
+                        int initial=player.Health, otherInitial=other.Health;
+                        int contact=Math.Max(jab.startup,incoming.startup);
+                        for(int tick=0;tick<=contact+34;tick++)
+                        {
+                            int after=tick-contact;
+                            var p=new FighterInputState { weaponPressed=tick==contact-jab.startup };
+                            var q=new FighterInputState { weaponPressed=tick==contact-incoming.startup };
+                            if(after>=-2 && after<=0)
+                            {
+                                p.moveX=facing*(me==0 ? ownLine : otherLine);
+                                q.moveX=-facing*(me==0 ? otherLine : ownLine);
+                            }
+                            if(after>0)
+                            {
+                                FighterInputState next=default, answer=default;
+                                if (after==1 && plan!="wait")
+                                {
+                                    if(plan=="return") next.kickPressed=true;
+                                    else next.weaponPressed=true;
+                                }
+                                if ((plan=="change" && after==2) || (plan=="last" && after==7) ||
+                                    (plan=="late" && after==4)) next.kickPressed=true;
+                                if (plan=="return" && after==5)
+                                {
+                                    next.moveX=sign;
+                                    next.weaponPressed=true;
+                                }
+                                if (plan=="brace")
+                                {
+                                    next.guardHeld=after>=3;
+                                    answer.weaponPressed=after==1;
+                                }
+                                if (plan=="cover") answer.guardHeld=true;
+                                p=me==0 ? next : answer;
+                                q=me==0 ? answer : next;
+                            }
+                            Step(p,q);
+                            if(after<0) continue;
+                            choices.WriteLine(string.Join(",",facing,me,ownLine,otherLine,plan,after,
+                                engine.CrossingsForTest-crossingStart,player.StunTicks,other.StunTicks,engine.HitStopTicks,
+                                player.CurrentMove,player.MoveAge,player.IsGuarding?1:0,player.ParryWindowTicks,
+                                initial-player.Health,otherInitial-other.Health,engine.BlocksForTest-blockStart,
+                                engine.DeflectsForTest-deflectStart,CourtNumber(Mathf.Abs(f.transform.position.x-g.transform.position.x))));
+                            if(me==0 && line==1 && (plan=="press" || plan=="change" || plan=="brace") &&
+                               (after==0 || after==8 || after==19 || after==29))
+                                SaveCourtFrame(h,Path.Combine(dir,$"choice_{facing}_{plan}_{after:00}.jpg"),rt,img,false,false);
+                        }
+                    }
                 }
                 // Run the same cut outside reach after the matched bouts, so the
                 // unpaused recovery can be compared by move age in both facings.
