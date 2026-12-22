@@ -74,9 +74,9 @@ namespace BladeRift.SF4
         // The two humeri are almost antipodal at the old join. Guide the
         // elbow through the front half of the arc and the hilt under the chin.
         static readonly Pose stepLink = new Pose(3,
-            new Quaternion(-0.31556295f,0.81455351f,0.48672763f,-0.00433808f),
-            new Quaternion(0.59637180f,0.12258347f,-0.15553790f,0.77789584f),
-            new Quaternion(-0.22505373f,0.38139135f,0.15518593f,0.88306782f));
+            new Quaternion(-0.39803008f,0.85614231f,0.32544023f,0.05177895f),
+            new Quaternion(0.37462782f,0.11727508f,-0.11227881f,0.91284940f),
+            new Quaternion(-0.25798984f,0.40064173f,0.02103309f,0.87891129f));
 
         internal static Pose LinkStepCut(Pose from, int age)
         {

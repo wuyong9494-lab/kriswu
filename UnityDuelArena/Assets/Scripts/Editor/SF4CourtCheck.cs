@@ -1423,6 +1423,12 @@ namespace BladeRift.SF4.Editor
                     using var surfaceAudit = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"grip_surfaces_{side}.csv"),false) : null;
                     surfaceAudit?.WriteLine(surfaceHeader);
+                    using var linkPixels = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"link_pixels_{side}.csv"),false) : null;
+                    linkPixels?.WriteLine(coverageHeader);
+                    using var linkMesh = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"link_surfaces_{side}.csv"),false) : null;
+                    linkMesh?.WriteLine(surfaceHeader);
                     using var turnLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
                     turnLog?.WriteLine(surfaceHeader);
@@ -1496,6 +1502,11 @@ namespace BladeRift.SF4.Editor
                             var audit=MeasureSwordHand(pixelAudit,cam,f,g,grip,key,tick,surfaceAudit,turning ? cloudLog : null);
                             if (turning) turnLog?.WriteLine(audit.faces);
                             if (entrySample) openingLog?.WriteLine(audit.pixels);
+                        }
+                        else if (auditGrip && key=="combo" && tick>=24 && tick<=31)
+                        {
+                            var middle=MeasureSwordHand(linkPixels,cam,f,g,grip,key,tick,linkMesh);
+                            if (entrySample) openingLog?.WriteLine(middle.pixels);
                         }
                         else if (entrySample && filmCuts) MeasureSwordHand(openingLog,cam,f,g,grip,key,tick);
                         // Check the first live cut and the short approach to a

@@ -159,9 +159,17 @@ def audit(root):
                     # This capture records the actual input buffer and hit confirm.
                     # The follow-up may retain the second cut's space, never add to it.
                     current, age = int(r["move"]), int(r["age"])
-                    if current == 1 and stride > 1e-5:
+                    if current == 1:
                         if age <= 11 or (r["queued"], r["confirmed"]) != ("1", "1"):
-                            errors.append((group, t, "unconfirmed link moved"))
+                            # The step cut has its own 18 cm compensation before
+                            # any link. Match that curve exactly, independent of
+                            # the second cut's larger 27 cm allowance.
+                            expected = 0.
+                            if (root / f"opener_body_{side}.csv").is_file():
+                                phase = min(1., age / 7.)
+                                expected = min(previous + .035, .18 * phase**2 * (3 - 2*phase))
+                            if abs(stride - expected) > .00001:
+                                errors.append((group, t, "unconfirmed link moved", stride, expected))
                     elif current == 3:
                         if stride > previous + 1e-5 or (age >= 32 and stride > 1e-5):
                             errors.append((group, t, "unexpected finisher travel", stride))

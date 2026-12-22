@@ -712,11 +712,17 @@ namespace BladeRift.SF4
                     ? Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(15f, 24f, f.MoveAge)) : 0f;
                 if (!f.hitStopFrozenNow)
                     openHandTurn = Mathf.MoveTowards(openHandTurn,open,Mathf.Max(0f,dt)*(open > 0f ? 12f : 9f));
-                if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f) return;
+                // Clear the hilt on the linked second cut. Let the empty
+                // elbow drop before it crosses the grip in the far camera.
+                bool second = stepToCross && f.CurrentMove == MoveId.Cross &&
+                    f.StunTicks == 0 && !f.MoveStartedAirborne && f.MoveAge < 7;
+                float dip = second ? 14f * (1f - Mathf.Cos((f.MoveAge + 1f) * (Mathf.PI / 4f))) : 0f;
+                if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
                 ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(.62f*f.Facing,0f,f.Facing));
                 ApplyWorldDeltaRotation(freeArm,-112f*openHandTurn,Vector3.up);
+                if (dip > 0f) ApplyWorldDeltaRotation(freeArm, -dip, Vector3.forward * f.Facing);
                 // Sweep the free hand under the grip before opening out.
                 // On the far view the two gloves otherwise share a silhouette.
                 if (f.CurrentMove == MoveId.Jab && f.UseStepCut && f.MoveAge < 8)
@@ -3726,7 +3732,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 hasSnapPelvisPos = false;
             }
             poseBlendElapsed = 0f;
-            poseBlendDuration = Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked
+            // The generic 165 ms cap clips the twelve-step planted heavy
+            // before the forward lean settles. Preserve that duration only
+            // for this grounded Wu entry. Other actions retain the normal cap.
+            bool plantedHeavy = wuDisplay != null && UseCourtGuard && !MoveStartedAirborne &&
+                CurrentMove == MoveId.Heavy && durationSec == 12f / 60f;
+            poseBlendDuration = plantedHeavy ? durationSec :
+                Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked
                 ? Mathf.Clamp(durationSec, 1f/60f, 4f/60f) : Mathf.Clamp(durationSec, .048f, .165f);
             poseBlendActive = true;
         }
