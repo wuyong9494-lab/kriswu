@@ -49,6 +49,12 @@ def verify(source):
             else:
                 from verify_wu_lead import verify as verify_lead
             verify_lead(source.parent, images=True)
+        if any(source.parent.glob("rebound_*.jpg")):
+            if __package__:
+                from .verify_wu_rebound import verify as verify_rebound
+            else:
+                from verify_wu_rebound import verify as verify_rebound
+            verify_rebound(source.parent, images=True)
     return bool(errors)
 
 
