@@ -334,7 +334,9 @@ namespace BladeRift.SF4
             readonly Transform freeArm;
             readonly Vector3 freeSocket, swordSocket;
             float restWeight;
-            float retraction;
+            float retraction, freeFold;
+            Quaternion freeSource, freeResult;
+            bool folded;
             Quaternion previous, previousHand, previousFore;
             bool tracking;
 
@@ -551,6 +553,38 @@ namespace BladeRift.SF4
                 freeArm.localPosition = Quaternion.AngleAxis(23f*retraction,Vector3.right) * freeSocket;
             }
 
+            void RemoveFreeFold()
+            {
+                // A paused/repeated sample may still contain our previous pose.
+                // Never overwrite a fresh upper-arm key from the animator.
+                if (folded && freeArm!=null &&
+                    Mathf.Abs(Quaternion.Dot(freeArm.localRotation,freeResult)) > .9999999f)
+                    freeArm.localRotation = freeSource;
+                folded = false;
+            }
+
+            void TuckFreeArm(SF4FighterController f, float dt)
+            {
+                RemoveFreeFold();
+                if (freeArm == null) return;
+                // Bring the loose sleeve to the ribs before the wrists cross.
+                // Rotate at the shoulder, preserving the clavicle, elbow bend
+                // and the entire weapon arm. Do not anticipate an unqueued cut.
+                bool exit = f.CurrentMove == MoveId.Cross && f.MoveConnected && f.QueuedNextCombo;
+                bool enter = f.CurrentMove == MoveId.Finisher && turningFromCross;
+                bool link = (exit || enter) && !f.MoveStartedAirborne && f.StunTicks == 0;
+                float tick = exit ? f.MoveAge - 18f : f.MoveAge + 3f;
+                float angle = link && tick > 0f && tick < 8f
+                    ? 18f * (1f - Mathf.Cos(Mathf.PI * .25f * tick)) : 0f;
+                if (!f.hitStopFrozenNow)
+                    freeFold = Mathf.MoveTowards(freeFold,angle,Mathf.Max(0f,dt)*840f);
+                if (freeFold <= 0f) return;
+                freeSource = freeArm.localRotation;
+                ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
+                freeResult = freeArm.localRotation;
+                folded = true;
+            }
+
             public void CarryClearance(SF4FighterController f, float dt, bool fastCounter, bool defending)
             {
                 ClearFreeShoulder(f,dt);
@@ -559,6 +593,7 @@ namespace BladeRift.SF4
                     f.CurrentMove!=MoveId.RollForward && f.CurrentMove!=MoveId.RollBack &&
                     f.CurrentMove!=MoveId.ThrowForward && f.CurrentMove!=MoveId.ThrowBack)
                 {
+                    TuckFreeArm(f,dt);
                     FrontForm(f,dt,defending);
                     return;
                 }
@@ -656,6 +691,8 @@ namespace BladeRift.SF4
 
             void RestoreShoulder()
             {
+                RemoveFreeFold();
+                freeFold = 0f;
                 if (arm != null && (restWeight > 0f || turnDrop > 0f)) arm.localPosition = swordSocket;
                 restWeight = turnDrop = 0f;
                 lastFormMove = MoveId.None;

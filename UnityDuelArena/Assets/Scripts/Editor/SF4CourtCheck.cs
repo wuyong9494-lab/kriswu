@@ -959,6 +959,7 @@ namespace BladeRift.SF4.Editor
             readonly List<(Vector3[] vertices, int[] indices, byte part)> surfaces =
                 new List<(Vector3[], int[], byte)>();
             readonly Vector3 grip;
+            public float BindError = -1f;
             public SwordGloveProbe(Vector3 center) => grip = center;
             public void Add(Vector3[] points, int[] indices, bool right, byte part)
             {
@@ -1035,8 +1036,30 @@ namespace BladeRift.SF4.Editor
                 if (count>0) contact/=count;
                 log.WriteLine(string.Join(",",tick,total,visible,opponent,hand.Count,candidates,
                     CourtNumber(contact.x),CourtNumber(contact.y),CourtNumber(contact.z),
-                    hits[3],hits[2],hits[4],hits[5],hits[7],hits[8],hits[1]));
+                    hits[3],hits[2],hits[4],hits[5],hits[7],hits[8],hits[1],CourtNumber(BindError)));
             }
+        }
+
+        // Compare rigid glove vertices to a second path using the skin's
+        // inverse binds. A scale mistake here shifts the measured glove away
+        // from its own grip even if the actual sword attachment is correct.
+        static float CheckGloveSpace(SkinnedMeshRenderer skin, Vector3[] baked)
+        {
+            var source=skin.sharedMesh;
+            var rest=source.vertices;
+            var weights=source.boneWeights;
+            var inverse=source.bindposes;
+            var bones=skin.bones;
+            float error=-1f;
+            for (int i=0; i<weights.Length; ++i)
+            {
+                var w=weights[i];
+                if (w.weight0 < .99999f) continue;
+                int b=w.boneIndex0;
+                var world=bones[b].TransformPoint(inverse[b].MultiplyPoint3x4(rest[i]));
+                error=Mathf.Max(error,Vector3.Distance(world,baked[i]));
+            }
+            return error;
         }
 
         // Editor-only depth comparison around the bound right hand. Rasterize
@@ -1063,7 +1086,10 @@ namespace BladeRift.SF4.Editor
                             (skin.sharedMaterial != null ? skin.sharedMaterial.name : "")).ToLowerInvariant();
                         mesh.Clear();
                         skin.BakeMesh(mesh, false);
-                        var toWorld = skin.localToWorldMatrix;
+                        // Like CourtSteel.Sample, BakeMesh(false) already
+                        // includes the skin scale. Apply only the rigid frame.
+                        var toWorld = Matrix4x4.TRS(skin.transform.position,
+                            skin.transform.rotation,Vector3.one);
                         bool right = fighter == owner && tag.Contains("reed_glove") &&
                             (tag.Contains("glove_r") || (!tag.Contains("glove_l ") &&
                             (toWorld.MultiplyPoint3x4(mesh.bounds.center)-grip.position).sqrMagnitude < .04f));
@@ -1076,6 +1102,7 @@ namespace BladeRift.SF4.Editor
                         Vector3[] pts = mesh.vertices;
                         int[] indices = mesh.triangles;
                         for (int i=0; i<pts.Length; ++i) pts[i]=toWorld.MultiplyPoint3x4(pts[i]);
+                        if (right && probe!=null) probe.BindError=CheckGloveSpace(skin,pts);
                         probe?.Add(pts,indices,right,group);
                         for (int i=0; i<pts.Length; ++i)
                         {
@@ -1370,7 +1397,7 @@ namespace BladeRift.SF4.Editor
                     cloudLog?.WriteLine("t,part,xMM,yMM,zMM");
                     using var turnLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
-                    turnLog?.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other");
+                    turnLog?.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError");
                     using var freeLog = gloveLog!=null
                         ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
                     freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
