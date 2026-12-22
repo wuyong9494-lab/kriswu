@@ -209,6 +209,7 @@ private struct DutyChecklistView: View {
 struct DutyHandoffView: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var workLog = WorkLogStore.shared
+    @ObservedObject private var incidentStore = IncidentKnowledgeStore.shared
     @StateObject private var dictation = WuMindDictationController()
     @State private var activeDictationField: DictationField?
     @State private var dictationPrefix = ""
@@ -455,6 +456,17 @@ struct DutyHandoffView: View {
             dictationRow(placeholder: "补记未完成事项", field: .outstanding, text: $memo.outstanding)
             dictationRow(placeholder: "补记本班计划变更", field: .planChanges, text: $memo.planChanges)
             dictationRow(placeholder: "补记接班核对异常", field: .anomalies, text: $memo.anomalies)
+            let openCount = incidentStore.openIncidents.count
+            NavigationLink {
+                IncidentKnowledgeView()
+            } label: {
+                HStack {
+                    Label(openCount > 0 ? "未闭环故障（\(openCount) 条）· 查看/速记" : "查看 / 速记故障知识库",
+                          systemImage: "wrench.and.screwdriver")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(openCount > 0 ? DS.Palette.warning : DS.Palette.accent)
+                }
+            }
             if let status = dictation.statusMessage {
                 Text(status).font(.caption).foregroundStyle(DS.Palette.accent)
             }
@@ -537,7 +549,10 @@ struct DutyHandoffView: View {
             workLogSummary: workLogSummary,
             myOpenMeetingItems: openMeetings,
             workLogHighlights: workLogHighlights,
-            openIncidents: [],
+            openIncidents: incidentStore.openIncidents.prefix(3).map { item in
+                let head = [item.satellite, item.station].filter { !$0.isEmpty }.joined(separator: " ")
+                return head.isEmpty ? item.symptom : "\(head)：\(item.symptom)"
+            },
             passPlanSummary: passSummary
         )
         return DutyIntelligenceEngine.buildWeChatHandoverBrief(input)

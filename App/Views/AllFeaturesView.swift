@@ -70,6 +70,7 @@ struct AllFeaturesView: View {
                                                 end: today.adding(days: 1).date(calendar: .app, hour: store.settings.dutyStart.hour, minute: store.settings.dutyStart.minute))
                     DutyHandoffView(window: window, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
                 },
+                feature("故障速记与知识库", "语音/拍屏速记设备告警，沉淀可搜处置方案", "wrench.and.screwdriver", keywords: "故障 应急 处置 知识库 排障 速记 报错 告警") { IncidentKnowledgeView() },
                 feature("各组工作内容", "组A–组E 各干什么", "list.bullet.rectangle", keywords: "组别 说明 分工") { GroupNotesView() },
                 feature("网站公告", "值班网站上的公告", "pin", keywords: "通知 公告") { SiteNoticesView() },
             ]),

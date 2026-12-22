@@ -301,7 +301,7 @@ struct RootView: View {
     enum RootSheet: String, Identifiable {
         case workLog, record, note, rosterLog, teamChanges, whatsNew, notices
         case meeting, meetingMine, weeklyPlanner, passPlan
-        case site, forecast, restTrend, diagnostics, handoff
+        case site, forecast, restTrend, diagnostics, handoff, incidents
         var id: String { rawValue }
     }
 
@@ -1090,6 +1090,11 @@ private struct RootSheetContentView: View {
                 )
             NavigationStack {
                 DutyHandoffView(window: window, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .incidents:
+            NavigationStack {
+                IncidentKnowledgeView()
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
             }
         }

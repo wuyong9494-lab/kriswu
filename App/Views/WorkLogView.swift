@@ -254,6 +254,12 @@ struct WorkLogView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
+                NavigationLink {
+                    IncidentKnowledgeView()
+                } label: {
+                    Label("故障知识库", systemImage: "wrench.and.screwdriver")
+                }
+                .accessibilityIdentifier("worklog.incidents")
                 Menu {
                     Picker("记录类型", selection: $filter) {
                         Text("全部").tag(WorkLogEntry.Kind?.none)
@@ -413,6 +419,7 @@ struct WorkLogDetailView: View {
     @State private var confirmDelete = false
     @State private var transcribeError: String?
     @State private var promotingToWeekly = false
+    @State private var showingIncidentSheet = false
     /// 识别出的文字，可以手动改（关掉页面时保存）
     @State private var transcriptDraft: String?
 
@@ -526,6 +533,12 @@ struct WorkLogDetailView: View {
                     }
                 }
                 .disabled(promotingToWeekly)
+                Button {
+                    showingIncidentSheet = true
+                } label: {
+                    Label("沉淀到故障知识库", systemImage: "wrench.and.screwdriver")
+                }
+                .accessibilityIdentifier("worklog.detail.promoteIncident")
                 Button("删除这条", role: .destructive) { confirmDelete = true }
             }
         }
@@ -540,6 +553,24 @@ struct WorkLogDetailView: View {
                     dismiss()
                 }
             }
+        }
+        .sheet(isPresented: $showingIncidentSheet) {
+            let combined = [entry.note, transcriptDraft ?? entry.transcript ?? ""]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            let parsed = IncidentKnowledgeMatcher.parseQuickDraft(from: combined)
+            let photo = (entry.kind == .photo) ? url.flatMap { UIImage(contentsOfFile: $0.path) } : nil
+            IncidentEditorSheet(
+                initialDraft: DutyIncident(
+                    satellite: parsed.satellite,
+                    station: parsed.station,
+                    category: parsed.category,
+                    symptom: parsed.symptom.isEmpty ? combined : parsed.symptom,
+                    resolution: parsed.resolution
+                ),
+                initialImage: photo
+            )
         }
         .onAppear { if let url, entry.isAudio { player.load(url) } }
         .onDisappear {
@@ -663,7 +694,10 @@ struct RecorderSheet: View {
 
 /// 记一笔文字
 struct NoteSheet: View {
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var dictation = WuMindDictationController()
+    @State private var dictationPrefix = ""
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -674,6 +708,26 @@ struct NoteSheet: View {
                     .lineLimit(5...20)
                     .focused($focused)
                     .accessibilityIdentifier("worklog.note.text")
+                Section {
+                    Button {
+                        Haptics.tap()
+                        if dictation.isListening {
+                            dictation.stop()
+                        } else {
+                            dictationPrefix = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            dictation.start(vocabulary: store.speechVocabulary, onDeviceOnly: store.settings.speechOnDeviceOnly) { spoken in
+                                text = dictationPrefix.isEmpty ? spoken : "\(dictationPrefix)\n\(spoken)"
+                            }
+                        }
+                    } label: {
+                        Label(dictation.isListening ? "停止语音听写" : "语音口述输入（自动匹配词库）",
+                              systemImage: dictation.isListening ? "waveform.circle.fill" : "mic.circle.fill")
+                            .foregroundStyle(dictation.isListening ? DS.Palette.danger : DS.Palette.accent)
+                    }
+                    if let msg = dictation.statusMessage {
+                        Text(msg).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             .appList()
             .navigationTitle("记一笔")
@@ -694,6 +748,7 @@ struct NoteSheet: View {
                 }
             }
             .onAppear { focused = true }
+            .onDisappear { dictation.stop() }
         }
         .presentationDetents([.medium, .large])
     }
