@@ -1055,7 +1055,7 @@ struct LeavePlannerView: View {
                 Section("这几天有遥测，建议先找人换班") {
                     ForEach(plan.dutyDays, id: \.self) { d in
                         NavigationLink { SwapHelperView(day: d) } label: {
-                            LabeledContent("\(d.dateText) \(d.weekdayText)", value: "找人换班")
+                            LabeledContent(d.dateText, value: "找人换班")
                         }
                     }
                 }
@@ -1065,7 +1065,7 @@ struct LeavePlannerView: View {
                 ForEach(dayList(from: from, to: to), id: \.self) { d in
                     let raw = store.shift(on: d)
                     let status = plan.unknownDays.contains(d) ? "网站还没排" : (plan.needDays.contains(d) ? "要请假" : "不用上班")
-                    LabeledContent("\(d.dateText) \(d.weekdayText) \(raw.map(store.matcher.displayName) ?? "")", value: status)
+                    LabeledContent("\(d.dateText) \(raw.map(store.matcher.displayName) ?? "")", value: status)
                         .foregroundStyle(plan.needDays.contains(d) ? Color.primary : Color.secondary)
                 }
             }
@@ -1084,7 +1084,7 @@ struct LeavePlannerView: View {
 
     private func summary(plan: LeavePlan, from: DayKey, to: DayKey, rest: Int?) -> String {
         func list(_ days: [DayKey]) -> String { days.map { "\($0.month)/\($0.day)" }.joined(separator: "、") }
-        var lines = ["想请假：\(from.dateText)（\(from.weekdayText)）至 \(to.dateText)（\(to.weekdayText)）"]
+        var lines = ["想请假：\(from.dateText) 至 \(to.dateText)"]
         lines.append("实际要请 \(plan.needDays.count) 天" + (plan.needDays.isEmpty ? "" : "（\(list(plan.needDays))）")
                      + (plan.freeDays.isEmpty ? "" : "，其余 \(plan.freeDays.count) 天本来不用上班"))
         if let rest { lines.append("目前待休 \(rest) 天" + (plan.needDays.count > rest ? "，不够 \(plan.needDays.count - rest) 天" : "，够用")) }

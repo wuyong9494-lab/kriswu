@@ -163,7 +163,7 @@ extension AppStore {
         let lineTag = turn.line.map { "（\($0)线）" } ?? ""
         let ahead = turn.ahead == 0 ? "下一个就是你" : "前面还有 \(turn.ahead) 个人"
         await NotificationService.notifyNow(id: "duty-heads-up", title: "🛰️ 快轮到你值遥测了（推算）",
-                                            body: "网站还没排。按遥测顺序\(lineTag)\(ahead)，推算大约在 \(day.dateText)（\(day.weekdayText)）前后。只是推算，以网站为准。",
+                                            body: "网站还没排。按遥测顺序\(lineTag)\(ahead)，推算大约在 \(day.dateText) 前后。只是推算，以网站为准。",
                                             route: "forecast")
     }
 

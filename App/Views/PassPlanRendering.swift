@@ -1,6 +1,99 @@
 import SwiftUI
 import UIKit
 
+/// 发数传计划图片底部提示条样式（高对比琥珀/应急警示红，确保群聊缩略图一眼可见）。
+private enum PassPlanCaptionStyle {
+    static func isUrgent(_ caption: String) -> Bool {
+        caption.contains("应急") || caption.contains("优先")
+    }
+
+    static func formatted(_ caption: String) -> String {
+        let trimmed = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.hasPrefix("⚠️") || trimmed.hasPrefix("📌") || trimmed.hasPrefix("【") {
+            return trimmed
+        }
+        return isUrgent(trimmed) ? "⚠️ \(trimmed)" : "📌 \(trimmed)"
+    }
+
+    static func backgroundColor(urgent: Bool) -> UIColor {
+        urgent
+            ? UIColor(red: 0.996, green: 0.886, blue: 0.886, alpha: 1) // #FEE2E2
+            : UIColor(red: 1.0, green: 0.953, blue: 0.839, alpha: 1)   // #FFF3D6
+    }
+
+    static func borderColor(urgent: Bool) -> UIColor {
+        urgent
+            ? UIColor(red: 0.86, green: 0.15, blue: 0.15, alpha: 1)
+            : UIColor(red: 0.88, green: 0.58, blue: 0.04, alpha: 1)
+    }
+
+    static func stripeColor(urgent: Bool) -> UIColor {
+        urgent
+            ? UIColor(red: 0.725, green: 0.11, blue: 0.11, alpha: 1)
+            : UIColor(red: 0.85, green: 0.47, blue: 0.02, alpha: 1)
+    }
+
+    static func textColor(urgent: Bool) -> UIColor {
+        urgent
+            ? UIColor(red: 0.60, green: 0.106, blue: 0.106, alpha: 1)
+            : UIColor(red: 0.11, green: 0.10, blue: 0.09, alpha: 1)
+    }
+
+    static func drawBanner(
+        in cg: CGContext,
+        rect: CGRect,
+        text: String,
+        font: UIFont,
+        urgent: Bool,
+        cornerRadius: CGFloat,
+        borderWidth: CGFloat,
+        stripeWidth: CGFloat,
+        padX: CGFloat,
+        padY: CGFloat
+    ) {
+        let clipPath = UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius).cgPath
+        cg.saveGState()
+        cg.addPath(clipPath)
+        cg.clip()
+
+        backgroundColor(urgent: urgent).setFill()
+        cg.fill(rect)
+
+        stripeColor(urgent: urgent).setFill()
+        cg.fill(CGRect(x: rect.minX, y: rect.minY, width: stripeWidth, height: rect.height))
+        cg.restoreGState()
+
+        cg.saveGState()
+        cg.addPath(clipPath)
+        borderColor(urgent: urgent).setStroke()
+        cg.setLineWidth(borderWidth)
+        cg.strokePath()
+        cg.restoreGState()
+
+        let textRect = CGRect(
+            x: rect.minX + stripeWidth + padX,
+            y: rect.minY + padY,
+            width: max(1, rect.width - stripeWidth - padX * 2),
+            height: max(1, rect.height - padY * 2)
+        )
+        let box = (text as NSString).boundingRect(
+            with: CGSize(width: textRect.width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font],
+            context: nil
+        )
+        let drawY = textRect.minY + max(0, (textRect.height - ceil(box.height)) / 2)
+        let drawRect = CGRect(x: textRect.minX, y: drawY, width: textRect.width, height: ceil(box.height) + 2)
+        (text as NSString).draw(
+            with: drawRect,
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .foregroundColor: textColor(urgent: urgent)],
+            context: nil
+        )
+    }
+}
+
 /// 离屏高性能 CoreGraphics 表格图渲染器（线程安全、零主线程阻塞、8-bit sRGB + 微信扩展安全像素上限）。
 enum PassPlanSheetRenderer {
     /// 像素面积上限（~12MP = 48MB RGBA），确保 50~100 行超长表交给微信 Share Extension 时零 OOM 且清晰锐利。
@@ -11,6 +104,8 @@ enum PassPlanSheetRenderer {
         guard !table.headers.isEmpty, !table.cells.isEmpty else { return nil }
         let title = PassPlan.title(name: name, rows: rows)
         let urgentColumn = table.headers.firstIndex { $0.contains("应急") }
+        let displayCaption = PassPlanCaptionStyle.formatted(caption)
+        let captionUrgent = PassPlanCaptionStyle.isUrgent(caption)
 
         let outerPad: CGFloat = 24
         let colPadX: CGFloat = 14
@@ -19,7 +114,11 @@ enum PassPlanSheetRenderer {
         let headerFont = UIFont.systemFont(ofSize: 14, weight: .semibold)
         let cellFont = UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
         let urgentFont = UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .bold)
-        let captionFont = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        let captionFont = UIFont.systemFont(ofSize: 20, weight: .bold)
+        let stripeWidth: CGFloat = 7
+        let bannerPadX: CGFloat = 14
+        let bannerPadY: CGFloat = 12
+        let captionTopGap: CGFloat = 14
 
         let colCount = table.headers.count
         var colWidths = Array(repeating: CGFloat(56), count: colCount)
@@ -45,21 +144,23 @@ enum PassPlanSheetRenderer {
         let headerRowHeight = ceil(headerFont.lineHeight) + rowPadY * 2
         let dataRowHeight = ceil(cellFont.lineHeight) + rowPadY * 2
 
-        let captionHeight: CGFloat
-        if caption.isEmpty {
-            captionHeight = 0
+        let bannerHeight: CGFloat
+        if displayCaption.isEmpty {
+            bannerHeight = 0
         } else {
-            let box = (caption as NSString).boundingRect(
-                with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude),
+            let textWidth = max(100, contentWidth - stripeWidth - bannerPadX * 2)
+            let box = (displayCaption as NSString).boundingRect(
+                with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
                 attributes: [.font: captionFont],
                 context: nil
             )
-            captionHeight = ceil(box.height) + 14
+            bannerHeight = ceil(box.height) + bannerPadY * 2
         }
+        let captionSectionHeight = displayCaption.isEmpty ? 0 : (captionTopGap + bannerHeight)
 
         let tableHeight = headerRowHeight + CGFloat(table.cells.count) * dataRowHeight
-        let totalHeight = ceil(outerPad + titleHeight + 14 + tableHeight + captionHeight + outerPad)
+        let totalHeight = ceil(outerPad + titleHeight + 14 + tableHeight + captionSectionHeight + outerPad)
         guard totalWidth > 0, totalHeight > 0 else { return nil }
 
         let area = totalWidth * totalHeight
@@ -149,14 +250,20 @@ enum PassPlanSheetRenderer {
                 cg.fill(CGRect(x: outerPad, y: y, width: tableWidth, height: 1))
             }
 
-            // Footer caption
-            if !caption.isEmpty {
-                let captionRect = CGRect(x: outerPad, y: y + 14, width: contentWidth, height: captionHeight)
-                (caption as NSString).draw(
-                    with: captionRect,
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    attributes: [.font: captionFont, .foregroundColor: UIColor.black],
-                    context: nil
+            // Footer caption banner
+            if !displayCaption.isEmpty {
+                let bannerRect = CGRect(x: outerPad, y: y + captionTopGap, width: contentWidth, height: bannerHeight)
+                PassPlanCaptionStyle.drawBanner(
+                    in: cg,
+                    rect: bannerRect,
+                    text: displayCaption,
+                    font: captionFont,
+                    urgent: captionUrgent,
+                    cornerRadius: 8,
+                    borderWidth: 1.5,
+                    stripeWidth: stripeWidth,
+                    padX: bannerPadX,
+                    padY: bannerPadY
                 )
             }
         }
@@ -173,6 +280,8 @@ struct PassPlanSheet: View {
     var body: some View {
         let table = PassPlan.table(rows, layout: layout)
         let urgentColumn = table.headers.firstIndex { $0.contains("应急") }
+        let displayCaption = PassPlanCaptionStyle.formatted(caption)
+        let captionUrgent = PassPlanCaptionStyle.isUrgent(caption)
         VStack(alignment: .leading, spacing: 12) {
             Text(PassPlan.title(name: name, rows: rows)).font(.system(size: 20, weight: .bold))
             Grid(alignment: .center, horizontalSpacing: 18, verticalSpacing: 0) {
@@ -195,8 +304,24 @@ struct PassPlanSheet: View {
                 }
                 Divider().gridCellUnsizedAxes(.horizontal)
             }
-            if !caption.isEmpty {
-                Text(caption).font(.system(size: 18, weight: .semibold)).padding(.top, 4)
+            if !displayCaption.isEmpty {
+                HStack(spacing: 0) {
+                    Color(uiColor: PassPlanCaptionStyle.stripeColor(urgent: captionUrgent))
+                        .frame(width: 6)
+                    Text(displayCaption)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(Color(uiColor: PassPlanCaptionStyle.textColor(urgent: captionUrgent)))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                }
+                .background(Color(uiColor: PassPlanCaptionStyle.backgroundColor(urgent: captionUrgent)))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color(uiColor: PassPlanCaptionStyle.borderColor(urgent: captionUrgent)), lineWidth: 1.5)
+                )
+                .padding(.top, 6)
             }
         }
         .foregroundStyle(Color.black)
@@ -228,14 +353,27 @@ enum PassPlanOriginal {
         guard width > 0 else { return nil }
         let pad = (width / 50).rounded()
         let titleFont = UIFont.boldSystemFont(ofSize: max(28, width / 36))
-        let captionFont = UIFont.systemFont(ofSize: max(26, width / 40), weight: .semibold)
+        let displayCaption = PassPlanCaptionStyle.formatted(caption)
+        let captionUrgent = PassPlanCaptionStyle.isUrgent(caption)
+        let captionFont = UIFont.systemFont(ofSize: max(36, (width / 25).rounded()), weight: .bold)
+        let stripeWidth = max(10, (width / 110).rounded())
+        let bannerPadX = max(24, (width / 42).rounded())
+        let bannerPadY = max(18, (width / 56).rounded())
+        let cornerRadius = max(12, (width / 80).rounded())
+        let borderWidth = max(2.5, (width / 420).rounded())
+        let bannerWidth = max(100, width - pad * 2)
+
         let heights = strips.map { ($0.size.height * width / max($0.size.width, 1)).rounded() }
         let titleHeight = ceil(titleFont.lineHeight)
-        let captionBox = (caption as NSString).boundingRect(with: CGSize(width: width - pad * 2, height: .greatestFiniteMagnitude),
-                                                            options: .usesLineFragmentOrigin,
-                                                            attributes: [.font: captionFont], context: nil)
-        let captionHeight = caption.isEmpty ? 0 : ceil(captionBox.height) + pad
-        let total = pad + titleHeight + pad + heights.reduce(0, +) + captionHeight + pad
+        let captionBox = (displayCaption as NSString).boundingRect(
+            with: CGSize(width: max(80, bannerWidth - stripeWidth - bannerPadX * 2), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: captionFont],
+            context: nil
+        )
+        let bannerHeight = displayCaption.isEmpty ? 0 : (ceil(captionBox.height) + bannerPadY * 2)
+        let captionSectionHeight = displayCaption.isEmpty ? 0 : (pad + bannerHeight)
+        let total = pad + titleHeight + pad + heights.reduce(0, +) + captionSectionHeight + pad
         guard total > 0 else { return nil }
         let area = width * total
         let safeScale = area > maxTotalPixels ? max(0.35, sqrt(maxTotalPixels / area)) : 1.0
@@ -252,10 +390,20 @@ enum PassPlanOriginal {
                 strip.draw(in: CGRect(x: 0, y: y, width: width, height: height))
                 y += height
             }
-            if !caption.isEmpty {
-                (caption as NSString).draw(with: CGRect(x: pad, y: y + pad, width: width - pad * 2, height: ceil(captionBox.height) + 2),
-                                           options: .usesLineFragmentOrigin,
-                                           attributes: [.font: captionFont, .foregroundColor: UIColor.black], context: nil)
+            if !displayCaption.isEmpty {
+                let bannerRect = CGRect(x: pad, y: y + pad, width: bannerWidth, height: bannerHeight)
+                PassPlanCaptionStyle.drawBanner(
+                    in: ctx.cgContext,
+                    rect: bannerRect,
+                    text: displayCaption,
+                    font: captionFont,
+                    urgent: captionUrgent,
+                    cornerRadius: cornerRadius,
+                    borderWidth: borderWidth,
+                    stripeWidth: stripeWidth,
+                    padX: bannerPadX,
+                    padY: bannerPadY
+                )
             }
         }
     }

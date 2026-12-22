@@ -798,7 +798,7 @@ struct DutyForecastView: View {
                                     }
                                 }
                                 if turn.scheduled, let day = turn.day {
-                                    Text(day == today ? "今天值遥测" : "\(day.dateText)（\(day.weekdayText)）")
+                                    Text(day == today ? "今天值遥测" : day.dateText)
                                         .font(DS.Font.title)
                                         .foregroundStyle(DS.Palette.accent)
                                 } else {

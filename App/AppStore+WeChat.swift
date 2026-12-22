@@ -188,7 +188,7 @@ extension AppStore {
             return "\(d.weekdayText)\(matcher.displayName(raw))"
         }
         let turn = myDutyTurn()
-        let next = turn?.day.flatMap { $0 >= monday ? "\($0.dateText)（\($0.weekdayText)）" : nil }
+        let next = turn?.day.flatMap { $0 >= monday ? $0.dateText : nil }
         let title = "🗓️ 你的一周小结"
         let body = DigestText.personalWeekly(workDays: mine.workDays, dutyDays: mine.dutyDays, rest: settings.restBalance[me],
                                              week: week, nextDuty: next, nextDutyScheduled: turn?.scheduled ?? true)
