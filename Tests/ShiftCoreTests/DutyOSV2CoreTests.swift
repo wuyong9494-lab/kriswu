@@ -508,9 +508,9 @@ final class DutyOSV2CoreTests: XCTestCase {
         )
         XCTAssertEqual(skippedToday.map(\.id), ["task-deadline-2026-12-16"])
 
-        // 4. 校验 64 条系统通知红线（40 主提醒 + 7 过境 + 7 任务截止 + 3 系统提醒 = 57 <= 64）
-        XCTAssertEqual(NotificationPlanner.maxPending, 40)
-        XCTAssertLessThanOrEqual(NotificationPlanner.maxPending + 7 + 7 + 3, 64)
+        // 4. 校验 64 条系统通知红线（34 主提醒 + 7 数传滚动 + 7 任务截止 + 3 系统 + 8 过境倒计时 + 3 延后/二次提醒 = 62 <= 64）
+        XCTAssertEqual(NotificationPlanner.maxPending, 34)
+        XCTAssertLessThanOrEqual(NotificationPlanner.maxPending + 7 + 7 + 3 + 8 + 3, 64)
     }
 
     func testTaskDeadlineComponentsAndBoundary() {
