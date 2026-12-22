@@ -435,7 +435,7 @@ namespace BladeRift.SF4
                     case MoveId.Jab:      joinAge = 2; bodyTicks = 8; break;
                     case MoveId.Cross:
                         stepToCross = lastFormMove == MoveId.Jab && usedStepCut;
-                        joinAge = stepToCross ? 12 : 6;
+                        joinAge = stepToCross ? 16 : 6;
                         bodyTicks = 9;
                         break;
                     // Grounded entries. The old 3-4 tick torso fade took
@@ -728,6 +728,15 @@ namespace BladeRift.SF4
                 ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(.62f*f.Facing,0f,f.Facing));
                 ApplyWorldDeltaRotation(freeArm, -112f * openHandTurn - 38f * clear, Vector3.up);
                 if (dip > 0f) ApplyWorldDeltaRotation(freeArm, -dip, Vector3.forward * f.Facing);
+                // Tuck the cuff through the narrowest part of the pass,
+                // before the opposite forearm extends toward its contact.
+                if (second && f.MoveAge > 3 && f.MoveAge < 9)
+                {
+                    float u = f.MoveAge <= 5 ? (f.MoveAge - 3) * .5f : (9 - f.MoveAge) * .25f;
+                    float tuck = Mathf.SmoothStep(0f, 1f, u);
+                    ApplyWorldDeltaRotation(freeArm, -24f * tuck, Vector3.up);
+                    ApplyWorldDeltaRotation(freeArm, -26f * tuck, Vector3.forward * f.Facing);
+                }
                 // Sweep the free hand under the grip before opening out.
                 // On the far view the two gloves otherwise share a silhouette.
                 if (f.CurrentMove == MoveId.Jab && f.UseStepCut && f.MoveAge < 8)

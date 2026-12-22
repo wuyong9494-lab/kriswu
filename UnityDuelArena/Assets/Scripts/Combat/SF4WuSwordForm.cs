@@ -79,17 +79,22 @@ namespace BladeRift.SF4
             new Quaternion(-0.25798984f,0.40064173f,0.02103309f,0.87891129f));
 
         // Keep the knuckles outside the free shoulder as it rolls under
-        // the second cut. Rejoin the normal Cross on its first live frame.
+        // the second cut. Lower the wrist past the breastplate while keeping
+        // the point on its hit mark, then rejoin the follow-through.
         static readonly Pose[] passSleeve =
         {
             new Pose(4, new Quaternion(-0.40854674f,0.88456354f,0.20397406f,-0.09503420f), new Quaternion(0.26851556f,0.07448695f,-0.10194372f,0.95496522f), new Quaternion(-0.23688732f,0.25361918f,-0.08545136f,0.93394848f)),
             new Pose(5, new Quaternion(-0.40932730f,0.86746262f,0.11223861f,-0.25954241f), new Quaternion(0.22114134f,0.02834402f,-0.09739388f,0.96995235f), new Quaternion(-0.17876558f,0.10534483f,-0.18728649f,0.96014015f)),
             new Pose(6, new Quaternion(-0.38127805f,0.82825844f,0.06648950f,-0.40520876f), new Quaternion(0.24978004f,-0.00947941f,-0.11401634f,0.96151981f), new Quaternion(-0.12324101f,-0.02913542f,-0.22782032f,0.96543290f)),
             new Pose(7, new Quaternion(-0.34718688f,0.79184247f,0.08272143f,-0.49558445f), new Quaternion(0.32629233f,-0.02517834f,-0.14444421f,0.93382827f), new Quaternion(-0.09978865f,-0.11792932f,-0.19028340f,0.96949839f)),
-            new Pose(8, new Quaternion(0.31862685f,-0.76890298f,-0.11359807f,0.54255010f), new Quaternion(0.39322596f,-0.03677746f,-0.18092497f,0.90071467f), new Quaternion(-0.11242936f,-0.16691273f,-0.10455081f,0.97394502f)),
-            new Pose(9, new Quaternion(0.27827313f,-0.75304517f,-0.12532082f,0.58290799f), new Quaternion(0.44615928f,-0.06619202f,-0.22454503f,0.86379398f), new Quaternion(-0.14900157f,-0.19742319f,-0.00127994f,0.96892775f)),
-            new Pose(10, new Quaternion(0.23451293f,-0.73822346f,-0.12589444f,0.61982288f), new Quaternion(0.47919887f,-0.10359424f,-0.27068435f,0.82847249f), new Quaternion(-0.18354262f,-0.20912369f,0.08660161f,0.95659790f)),
-            new Pose(11, new Quaternion(-0.19855435f,0.72506778f,0.11059618f,-0.65009336f), new Quaternion(0.47494693f,-0.14843648f,-0.30481705f,0.81208288f), new Quaternion(-0.20213757f,-0.20962982f,0.13216422f,0.94748528f)),
+            new Pose(8, new Quaternion(0.32258726f,-0.76854895f,-0.10870154f,0.54171390f), new Quaternion(0.38082840f,-0.03779126f,-0.17561208f,0.90702919f), new Quaternion(-0.10448680f,-0.16642390f,-0.10940563f,0.97437980f)),
+            new Pose(9, new Quaternion(0.31329032f,-0.75405362f,-0.09298921f,0.56974146f), new Quaternion(0.34858238f,-0.07210300f,-0.17627847f,0.91772402f), new Quaternion(-0.09194497f,-0.19321686f,-0.04982582f,0.97556689f)),
+            new Pose(10, new Quaternion(0.31544162f,-0.73551358f,-0.05615821f,0.59696115f), new Quaternion(0.27005505f,-0.12347282f,-0.15465269f,0.94228832f), new Quaternion(-0.06984045f,-0.20652059f,-0.03389838f,0.97535760f)),
+            new Pose(11, new Quaternion(-0.29577734f,0.72681409f,0.04610824f,-0.61816752f), new Quaternion(0.25262564f,-0.17057557f,-0.16177322f,0.93857002f), new Quaternion(-0.09506162f,-0.19869158f,-0.01293314f,0.97535516f)),
+            new Pose(12, new Quaternion(-0.28222866f,0.71681626f,0.03703873f,-0.63651360f), new Quaternion(0.21891225f,-0.21906790f,-0.15603168f,0.93794499f), new Quaternion(-0.11418669f,-0.17840966f,-0.02017735f,0.97709993f)),
+            new Pose(13, new Quaternion(-0.30556850f,0.69250739f,0.00927704f,-0.65343351f), new Quaternion(0.19709937f,-0.22561062f,-0.14205880f,0.94343573f), new Quaternion(-0.12374529f,-0.22053688f,-0.08375986f,0.96386455f)),
+            new Pose(14, new Quaternion(-0.28464160f,0.71333729f,0.04749536f,-0.63864956f), new Quaternion(0.26696939f,-0.18566976f,-0.17762857f,0.92881762f), new Quaternion(-0.15621302f,-0.22315035f,-0.07841991f,0.95898474f)),
+            new Pose(15, new Quaternion(-0.23966514f,0.75003900f,0.11881080f,-0.60488521f), new Quaternion(0.38084340f,-0.13881316f,-0.23113062f,0.88445907f), new Quaternion(-0.20936483f,-0.19789950f,-0.02999515f,0.95713241f)),
         };
 
         internal static Pose LinkStepCut(Pose from, int age)
