@@ -508,7 +508,7 @@ struct WuMindShortDramaView: View {
         .background(cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(isLocked ? Color.green.opacity(0.35) : DS.Palette.rim, lineWidth: 0.9)
+                .strokeBorder(isLocked ? Color.green.opacity(0.35) : cardBorder, lineWidth: 0.9)
         )
     }
 
