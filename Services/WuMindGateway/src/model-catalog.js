@@ -33,6 +33,19 @@ export function isOpenAllModelsEnabled(env) {
   return String(env?.OPEN_ALL_MODELS || "").trim().toLowerCase() === "true";
 }
 
+async function runD1StatementsBatched(db, statements, chunkSize = 50) {
+  if (!statements || statements.length === 0) return;
+  if (typeof db.batch === "function") {
+    for (let i = 0; i < statements.length; i += chunkSize) {
+      await db.batch(statements.slice(i, i + chunkSize));
+    }
+    return;
+  }
+  for (const stmt of statements) {
+    await stmt.run();
+  }
+}
+
 function defaultFallbackPricingForCapability(pricingMode = "token", capabilities = []) {
   const mode = String(pricingMode || "token").trim().toLowerCase();
   const caps = Array.isArray(capabilities) ? capabilities : [];
@@ -906,6 +919,7 @@ export async function handleAdminDiscoverModels(request, env, { json, verifyAdmi
         : (data.data || data.models || []);
 
       const seenIDs = new Set();
+      const upsertStmts = [];
       let providerCount = 0;
 
       for (const item of rawItems) {
@@ -922,7 +936,7 @@ export async function handleAdminDiscoverModels(request, env, { json, verifyAdmi
         if (autoOpen) {
           const retiredVideo = isRetiredOfficialVideo(meta.upstreamProvider, meta.modelID);
           const openPricing = resolveOpenAllRetailPricing(meta.modelID, meta.pricingMode, meta.capabilities, official, env);
-          await env.DB.prepare(
+          upsertStmts.push(env.DB.prepare(
             `INSERT INTO model_catalog
              (model_id, upstream_provider, vendor, display_name, capabilities_json, pricing_mode,
               input_price_per_million, output_price_per_million, cache_price_per_million, unit_price_yuan,
@@ -979,9 +993,9 @@ export async function handleAdminDiscoverModels(request, env, { json, verifyAdmi
             retiredVideo ? 1 : 0,
             retiredVideo ? 1 : 0,
             retiredVideo ? 1 : 0
-          ).run();
+          ));
         } else {
-          await env.DB.prepare(
+          upsertStmts.push(env.DB.prepare(
             `INSERT INTO model_catalog
              (model_id, upstream_provider, vendor, display_name, capabilities_json, pricing_mode,
               input_price_per_million, output_price_per_million, cache_price_per_million, unit_price_yuan,
@@ -1019,23 +1033,27 @@ export async function handleAdminDiscoverModels(request, env, { json, verifyAdmi
             meta.supportsThinking ? 1 : 0,
             JSON.stringify(meta.supportedParams),
             supply.modelsURL
-          ).run();
+          ));
         }
       }
+
+      await runD1StatementsBatched(env.DB, upsertStmts, 50);
 
       // Mark models previously discovered from this provider that vanished from live catalog as deprecated & disabled
       if (seenIDs.size > 0) {
         const existingRows = await env.DB.prepare(
           "SELECT model_id FROM model_catalog WHERE upstream_provider = ? AND deprecated = 0"
         ).bind(providerName).all();
+        const depStmts = [];
         for (const r of existingRows.results || []) {
           if (!seenIDs.has(r.model_id)) {
-            await env.DB.prepare(
+            depStmts.push(env.DB.prepare(
               "UPDATE model_catalog SET deprecated = 1, enabled = 0, probe_status = 'deprecated', probe_message = '供应商目录已下线该型号，已自动停用。', updated_at = datetime('now') WHERE model_id = ?"
-            ).bind(r.model_id).run();
+            ).bind(r.model_id));
             totalDeprecated++;
           }
         }
+        await runD1StatementsBatched(env.DB, depStmts, 50);
       }
 
       providerReports.push({
@@ -1888,9 +1906,10 @@ export async function handleAdminApprovePricingSync(request, env, { json, verify
   const latestVerRow = await env.DB.prepare("SELECT MAX(version) AS v FROM pricing_versions").first();
   const newVersion = Number(latestVerRow?.v || insertVer?.meta?.last_row_id || (meta.priceVersion + 1));
 
+  const updateStmts = [];
   for (const item of proposal.diffs) {
     const forceDisable = item.pricingStatus !== "priced";
-    await env.DB.prepare(
+    updateStmts.push(env.DB.prepare(
       `UPDATE model_catalog
        SET input_price_per_million = ?,
            output_price_per_million = ?,
@@ -1926,8 +1945,9 @@ export async function handleAdminApprovePricingSync(request, env, { json, verify
       item.officialReferenceNote,
       forceDisable ? 1 : 0,
       item.id
-    ).run();
+    ));
   }
+  await runD1StatementsBatched(env.DB, updateStmts, 50);
 
   return json({
     ok: true,
