@@ -155,9 +155,22 @@ def audit(root):
                 if not (-1e-5 <= stride <= limit + .00001 and abs(stride-previous) <= .03501):
                     errors.append((group, t, "stride discontinuity", previous, stride))
                 peak = max(peak, abs(stride-previous))
-                if int(r["move"]) != move and abs(stride) > 1e-5:
-                    # Only the first steps of a chained Finisher can inherit
-                    # the residual Cross offset. Never add new travel here.
+                if key == "combo" and "queued" in r:
+                    # This capture records the actual input buffer and hit confirm.
+                    # The follow-up may retain the second cut's space, never add to it.
+                    current, age = int(r["move"]), int(r["age"])
+                    if current == 1 and stride > 1e-5:
+                        if age <= 11 or (r["queued"], r["confirmed"]) != ("1", "1"):
+                            errors.append((group, t, "unconfirmed link moved"))
+                    elif current == 3:
+                        if stride > previous + 1e-5 or (age >= 32 and stride > 1e-5):
+                            errors.append((group, t, "unexpected finisher travel", stride))
+                        if age <= 18 and abs(stride - limit) > .0001:
+                            errors.append((group, t, "lost inherited space", stride))
+                    elif current not in (1, 2) and stride > 1e-5:
+                        errors.append((group, t, "stride outside chain", current, stride))
+                elif int(r["move"]) != move and abs(stride) > 1e-5:
+                    # Historical recordings only carried the first four steps.
                     if not (key == "combo" and int(r["move"]) == 3 and int(r["age"]) <= 4
                             and previous > 0 and abs(previous - stride - .035) <= .00001):
                         errors.append((group, t, "stride outside move", r["move"], stride))
