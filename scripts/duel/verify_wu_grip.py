@@ -18,6 +18,13 @@ MASKS = PARTS + ("weapon",)
 WINDOWS = {name: range(t-4, t+12) for name, t in FIRST_IDLE.items()}
 WINDOWS["forward"] = range(32, FIRST_IDLE["forward"]+12)
 WINDOWS["combo"] = range(52, 69)
+WINDOWS["kick"] = range(30, FIRST_IDLE["kick"]+12)
+WINDOWS["kickU"] = range(39, FIRST_IDLE["kickU"]+12)
+
+# The rear view lost the whole hand as the breastplate turned or the
+# crouch bottomed out. Check the original recovery windows independently
+# of the deeper mesh test. A hidden hand need not intersect anything.
+CARRY = {"forward": range(32, 72), "kick": range(38, 54), "kickU": range(46, 62)}
 
 
 def samples(path, side):
@@ -94,6 +101,13 @@ def verify(path, control=None):
                         check(old[k] == v, f"Different action {label} {k}")
                     else:
                         check(abs(float(old[k])-float(v)) <= .001, f"Different pose or camera {label} {k}")
+            if t in CARRY.get(name, ()):
+                check(int(p["yaw"]) == int(p["pitch"]) == 0, f"Diagnostic camera {label}")
+                check(0 < float(r["viewTipX"]) < 1 and 0 < float(r["viewTipY"]) < 1,
+                      f"Off-screen sword tip {label}")
+                if int(p["visible"]) == 0:
+                    print(label, "hand hidden", {k:p[k] for k in MASKS if int(p[k])})
+                    problems.append(label)
             crossed = {k: int(m[k]) for k in PARTS if int(m[k])}
             if crossed:
                 print(label, "crossed faces", crossed)
@@ -104,7 +118,7 @@ def verify(path, control=None):
             lo, frame, cover = min(group)
             print(side, name, "minimum", f"{lo:.1%}", "at", frame, "leading mask", cover,
                   "fully hidden", sum(v == 0 for v, _, _ in group))
-    check(not problems, f"Glove intersections on {len(problems)} frames. First cases {problems[:5]}")
+    check(not problems, f"Grip visibility or intersection failures ({len(problems)}). First cases {problems[:5]}")
 
 
 if __name__ == "__main__":
