@@ -16,7 +16,7 @@ else:
 PARTS = ("legs", "opponent", "details", "top", "body", "armor", "other")
 MASKS = PARTS + ("weapon",)
 WINDOWS = {name: range(t-4, t+12) for name, t in FIRST_IDLE.items()}
-WINDOWS["forward"] = range(48, FIRST_IDLE["forward"]+12)
+WINDOWS["forward"] = range(32, FIRST_IDLE["forward"]+12)
 WINDOWS["combo"] = range(52, 69)
 
 
@@ -46,7 +46,39 @@ def samples(path, side):
         yield sample, p, m, r
 
 
+def verify_forward(directory):
+    """Check the display socket against the untouched arm on the same clavicle."""
+    shots = read(directory / "forward_shoulder.csv")
+    check(len(shots) == 2*(80 + 64), "Missing forward shoulder tracks")
+    for side in (1, -1):
+        for name, count in (("forward", 80), ("whiff", 64)):
+            track = [r for r in shots if int(r["side"]) == side and r["test"] == name]
+            tag = f"{side:+} {name}"
+            check([int(r["t"]) for r in track] == list(range(count)), f"Missing ticks {tag}")
+            check(all(int(r["face"]) == side for r in track), f"Reversed {tag}")
+            hp = int(track[0]["foeHP"]) - int(track[-1]["foeHP"])
+            pause = max(int(r["stop"]) for r in track)
+            check((hp, pause) == ((245, 8) if name == "forward" else (0, 0)), f"Wrong contact {tag}")
+            active = [r for r in track if int(r["motion"]) != 0]
+            check(len(active) == 52+pause and all(int(r["motion"]) == 5 for r in active), f"Wrong cut {tag}")
+            by_age = {int(r["age"]): r for r in active}
+            check(list(by_age) == list(range(52)), f"Skipped move ages {tag}")
+            for r in active:
+                check(float(r["radius"]) > .1 and abs(float(r["radius"])-float(r["rawRadius"])) < .001,
+                      f"Stretched clavicle {tag} at {r['t']}")
+            drop = [float(r["rawY"]) - float(r["shoulderY"]) for r in by_age.values()]
+            check(all(abs(d) < .002 for d in drop[14:25]+drop[51:]), f"Shoulder changed at contact or exit {tag}")
+            check(all(.023 < d < .046 for d in drop[31:39]), f"Forward shrug {tag}")
+            check(max(abs(drop[i]-drop[i-1]) for i in range(25,52)) < .011, f"Socket snapped {tag}")
+            clearance = min(float(by_age[i]["sy"]) - float(by_age[i]["ey"]) for i in range(40,52))
+            check(clearance > .064, f"High trailing elbow {tag}")
+            print(tag, "peak drop / minimum late elbow clearance (mm)",
+                  round(max(drop[24:])*1000, 1), round(clearance*1000, 1))
+
+
 def verify(path, control=None):
+    if (path / "forward_shoulder.csv").exists() or (path / "return_R_forward_032.jpg").exists():
+        verify_forward(path)
     if control:
         prior = {(int(r["side"]), r["test"], int(r["t"])): r for r in read(control / "ward.csv")
                  if r["test"] in WINDOWS}

@@ -377,7 +377,7 @@ namespace BladeRift.SF4
             float finisherReturn;
             MoveId startingCut, lastFormMove;
             bool turningFromCross;
-            float turnDrop;
+            float cutDrop;
             int joinAge;
             SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
             float releaseSeconds;
@@ -506,18 +506,30 @@ namespace BladeRift.SF4
                 {
                     float fold = Mathf.Clamp01((f.MoveAge + 1f) / 4.5f);
                     float rise = Mathf.Clamp01((f.MoveAge - 4f) / 6f);
-                    turnDrop = 4.5f * (1f - Mathf.Cos(Mathf.PI * fold)) * (1f + Mathf.Cos(Mathf.PI * rise));
+                    cutDrop = 4.5f * (1f - Mathf.Cos(Mathf.PI * fold)) * (1f + Mathf.Cos(Mathf.PI * rise));
+                }
+                else if (f.CurrentMove == MoveId.WeaponForward && !f.MoveStartedAirborne &&
+                         f.StunTicks == 0 && !f.hitStopFrozenNow)
+                {
+                    // The clavicle hikes up as the torso straightens. Let the
+                    // display shoulder settle before the elbow folds in. Use
+                    // recovery age so misses need no hit-stop compensation.
+                    var move = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
+                    int elapsed = f.MoveAge - move.startup - move.active;
+                    float lower = Mathf.SmoothStep(0f, 1f, elapsed / 7f);
+                    float release = Mathf.SmoothStep(0f, 1f, (move.recovery - 1 - elapsed) / 13f);
+                    cutDrop = 12f * lower * release;
                 }
                 else if (!f.hitStopFrozenNow)
-                    turnDrop = Mathf.MoveTowards(turnDrop, 0f, Mathf.Max(0f, dt) * 360f);
-                if (restWeight <= 0f && turnDrop <= 0f)
+                    cutDrop = Mathf.MoveTowards(cutDrop, 0f, Mathf.Max(0f, dt) * 360f);
+                if (restWeight <= 0f && cutDrop <= 0f)
                 {
                     arm.localPosition = swordSocket;
                     return;
                 }
                 float slope = (arm.parent.rotation * swordSocket.normalized).y;
                 float angle = Mathf.Clamp(11f + 26f * slope, 8f, 26f);
-                arm.localPosition = Quaternion.AngleAxis(Mathf.Max(angle * restWeight, turnDrop),
+                arm.localPosition = Quaternion.AngleAxis(Mathf.Max(angle * restWeight, cutDrop),
                     Vector3.forward) * swordSocket;
             }
 
@@ -745,8 +757,8 @@ namespace BladeRift.SF4
             {
                 RemoveFreeFold();
                 freeFold = 0f;
-                if (arm != null && (restWeight > 0f || turnDrop > 0f)) arm.localPosition = swordSocket;
-                restWeight = turnDrop = 0f;
+                if (arm != null && (restWeight > 0f || cutDrop > 0f)) arm.localPosition = swordSocket;
+                restWeight = cutDrop = 0f;
                 lastFormMove = MoveId.None;
                 releaseSeconds = 0f;
                 turningFromCross = false;

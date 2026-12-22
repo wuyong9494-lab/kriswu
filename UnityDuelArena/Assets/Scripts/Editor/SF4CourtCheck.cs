@@ -1354,10 +1354,12 @@ namespace BladeRift.SF4.Editor
                 var grip=Bone("weapon");
                 // Record the visible shoulder against its unmodified animation
                 // sibling, in the live fight camera before any diagnostic cuts.
-                using var shoulderLog = filmBrace ? new StreamWriter(Path.Combine(dir,"shoulder.csv"),false) : null;
-                var sourceArm = filmBrace ? arm.parent.Find("arm_r") : null;
+                string shoulderFile = filmBrace ? "shoulder.csv" : "forward_shoulder.csv";
+                using var shoulderLog = filmBrace || filmCuts
+                    ? new StreamWriter(Path.Combine(dir,shoulderFile),false) : null;
+                var sourceArm = shoulderLog!=null ? arm.parent.Find("arm_r") : null;
                 shoulderLog?.WriteLine("side,test,t,face,source,motion,shoulderY,headY,rawY,radius,rawRadius,flex,wrist,roll,"+
-                    "sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot");
+                    "sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot,age,stop,foeHP");
                 void RecordShoulder(int direction,string kind,int frame,string imageName)
                 {
                     if (shoulderLog == null) return;
@@ -1370,7 +1372,8 @@ namespace BladeRift.SF4.Editor
                         CourtNumber(Vector3.Distance(sourceArm.position,pivot)),CourtNumber(Flex(fore)),
                         CourtNumber(Flex(hand)),CourtNumber(Twist(arm.localRotation)),
                         CourtPos(arm.position),CourtPos(fore.position),CourtPos(hand.position),CourtPos(heel),
-                        CourtPos(point),CourtPos(otherBase),CourtPos(otherTip),imageName));
+                        CourtPos(point),CourtPos(otherBase),CourtPos(otherTip),imageName,
+                        f.MoveAge,h.Engine.HitStopTicks,g.Health));
                 }
                 Quaternion previous=Quaternion.identity;
                 float Twist(Quaternion q)=>Mathf.DeltaAngle(0f,2f*Mathf.Atan2(q.y,q.w)*Mathf.Rad2Deg);
@@ -1462,7 +1465,7 @@ namespace BladeRift.SF4.Editor
                         int firstIdle = key=="kickF" ? 64 : key=="kick" ? 42 : key=="kickU" ? 50 :
                                         key=="forward" ? 60 : key=="back" ? 59 : key=="down" ? 61 : -1;
                         bool onReturn = firstIdle>0 && tick>=firstIdle-4 && tick<firstIdle+12;
-                        bool returnProbe = onReturn || (key=="forward" && tick>=48 && tick<56);
+                        bool returnProbe = onReturn || (key=="forward" && tick>=32 && tick<56);
                         bool turning = key=="combo" && tick>=52 && tick<=68;
                         bool entrySample = key=="combo" && (tick==4 || tick==27 || tick==54 ||
                                                             tick==56 || tick==58 || tick==60 || tick==68);
@@ -1571,7 +1574,8 @@ namespace BladeRift.SF4.Editor
                                 SaveCourtFrame(h,Path.Combine(dir,$"sequence_{direction}_{tick:000}.jpg"),rt,img,false,false);
                         }
                         lastFx=serial;
-                        if (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply"))
+                        if ((filmCuts && key=="forward") ||
+                            (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply")))
                             RecordShoulder(side,key,tick,"");
                         // Keep the battle camera before the diagnostic cuts below.
                         if (filmCuts && ((key=="combo" && tick<=75) || (key=="tap" && tick>=6)))
@@ -1836,6 +1840,22 @@ namespace BladeRift.SF4.Editor
                             prior=arm.localRotation;
                         }
                         recovery.Flush();
+                    }
+                }
+                // Run the same cut outside reach after the matched bouts, so the
+                // unpaused recovery can be compared by move age in both facings.
+                if (filmCuts)
+                {
+                    foreach (int side in new[]{1,-1})
+                    {
+                        Begin(side,4f);
+                        for (int t=0; t<64; ++t)
+                        {
+                            FighterInputState input=default;
+                            if (t==0) { input.weaponPressed=true; input.moveX=side; }
+                            Step(input,default);
+                            RecordShoulder(side,"whiff",t,"");
+                        }
                     }
                 }
                 if (filmBrace)
