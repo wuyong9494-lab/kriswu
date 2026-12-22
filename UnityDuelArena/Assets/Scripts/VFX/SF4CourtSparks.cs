@@ -221,8 +221,10 @@ namespace BladeRift.SF4
             {
                 ref Burst b=ref slots[i];
                 if (!b.active) continue;
-                // Use the final display transforms once. After release, the
-                // particles must travel independently of either fighter.
+                // Track the small spring motion while both blades are locked.
+                // Detach before sampling the first free frame of the rebound.
+                if (b.kind==CourtTouch.Crossing && b.age>0f && !stop)
+                    b.source = b.incoming = null;
                 if (b.source != null)
                 {
                     b.source.SampleCrossing(out var a, out var tip);
@@ -245,7 +247,8 @@ namespace BladeRift.SF4
                             ? Mathf.Atan2(motion.y, motion.x*b.side)
                             : b.edge-Mathf.PI*.5f;
                     }
-                    b.source = b.incoming = null;
+                    if (b.kind!=CourtTouch.Crossing || !stop)
+                        b.source = b.incoming = null;
 #if UNITY_EDITOR
                     if (i == (next+slots.Length-1)%slots.Length) LastPoint = b.point;
 #endif

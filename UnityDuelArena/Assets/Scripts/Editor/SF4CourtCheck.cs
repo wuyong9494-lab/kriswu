@@ -891,6 +891,86 @@ namespace BladeRift.SF4.Editor
             }
         }
 
+        // A positive gap on any projected axis separates the whole helmet
+        // from the opposing blade segment, even between the sampled vertices.
+        // A nonpositive result alone cannot establish a 3D mesh collision.
+        sealed class CourtHelmet : IDisposable
+        {
+            readonly Renderer[] parts;
+            readonly List<Vector3> vertices = new List<Vector3>();
+            readonly Mesh pose = new Mesh();
+            readonly Vector2[] normals = new Vector2[9];
+            readonly float[] low = new float[9], high = new float[9];
+
+            public CourtHelmet(SF4FighterController owner)
+            {
+                var root = Array.Find(owner.GetComponentsInChildren<Transform>(true),
+                    bone => string.Equals(bone.name,"Wu_Headgear",StringComparison.OrdinalIgnoreCase));
+                parts = root != null ? root.GetComponentsInChildren<Renderer>(true) : Array.Empty<Renderer>();
+                for (int j=0; j<8; j++)
+                {
+                    float angle=j*Mathf.PI/8f;
+                    normals[j]=new Vector2(Mathf.Cos(angle),Mathf.Sin(angle));
+                }
+            }
+
+            public float Gap(Camera cam, Vector3 heel, Vector3 tip, out int count)
+            {
+                Vector2 Project(Vector3 pt)
+                {
+                    Vector3 p=cam.WorldToViewportPoint(pt);
+                    return new Vector2(p.x*640f,p.y*360f);
+                }
+                Vector2 a=Project(heel), b=Project(tip);
+                normals[8]=Vector2.Perpendicular(b-a).normalized;
+                count=0;
+                for (int j=0; j<normals.Length; j++)
+                {
+                    low[j]=float.PositiveInfinity;
+                    high[j]=float.NegativeInfinity;
+                }
+                foreach (var part in parts)
+                {
+                    if (!part.enabled || !part.gameObject.activeInHierarchy) continue;
+                    Matrix4x4 matrix=part.localToWorldMatrix;
+                    if (part is SkinnedMeshRenderer skin && skin.sharedMesh!=null)
+                    {
+                        skin.BakeMesh(pose,false);
+                        pose.GetVertices(vertices);
+                        matrix=Matrix4x4.TRS(part.transform.position,part.transform.rotation,Vector3.one);
+                    }
+                    else
+                    {
+                        var filter=part.GetComponent<MeshFilter>();
+                        if (filter==null || filter.sharedMesh==null || !filter.sharedMesh.isReadable) continue;
+                        filter.sharedMesh.GetVertices(vertices);
+                    }
+                    count+=vertices.Count;
+                    foreach (var vertex in vertices)
+                    {
+                        Vector2 point=Project(matrix.MultiplyPoint3x4(vertex));
+                        for (int j=0; j<normals.Length; j++)
+                        {
+                            float v=Vector2.Dot(normals[j],point);
+                            low[j]=Mathf.Min(low[j],v);
+                            high[j]=Mathf.Max(high[j],v);
+                        }
+                    }
+                }
+                if (count==0) return 0f;
+                float gap=float.NegativeInfinity;
+                for (int j=0; j<normals.Length; j++)
+                {
+                    float left=Vector2.Dot(normals[j],a), right=Vector2.Dot(normals[j],b);
+                    float sep=Mathf.Max(Mathf.Min(left,right)-high[j],low[j]-Mathf.Max(left,right));
+                    gap=Mathf.Max(gap,sep);
+                }
+                return gap;
+            }
+
+            public void Dispose() => UnityEngine.Object.DestroyImmediate(pose);
+        }
+
         // Same three skinned odachi vertices as RecordWuBouts. A socket alone
         // cannot detect a reversed edge or a changed inverse bind.
         private sealed class CourtSteel : IDisposable
@@ -1961,12 +2041,13 @@ namespace BladeRift.SF4.Editor
                         recovery.Flush();
                     }
                 }
-                // Keep each sequence in one round. Only restore starting distance
-                // between trials, never the plan or the previous clash result.
                 // Same camera, inputs and time base as actual blade reads. Only
                 // the light fighter's late stick choice changes between takes.
                 void CapturePressure()
                 {
+                    using var helmet = new CourtHelmet(f);
+                    using var clearance = new StreamWriter(Path.Combine(dir,"pressure_clearance.csv"),false);
+                    clearance.WriteLine("side,heavy,plan,t,vertices,gapPx,headX,headY,heelZ,tipZ");
                     using var edges = new StreamWriter(Path.Combine(dir,"pressure_edge.csv"),false);
                     edges.WriteLine("side,heavy,plan,t,ax,ay,bx,by,cx,cy,dx,dy,photoX,photoY");
                     using var log = new StreamWriter(Path.Combine(dir,"pressure.csv"),false);
@@ -2005,6 +2086,14 @@ namespace BladeRift.SF4.Editor
                             g.SampleCrossing(out var fromB,out var tipB);
                             Vector3 a=cam.WorldToViewportPoint(fromA), b=cam.WorldToViewportPoint(tipA);
                             Vector3 c=cam.WorldToViewportPoint(fromB), d=cam.WorldToViewportPoint(tipB);
+                            if (after<=7)
+                            {
+                                var headPoint=cam.WorldToViewportPoint(f.HeadTransform.position);
+                                float clearancePx=helmet.Gap(cam,fromB,tipB,out int sampleCount);
+                                clearance.WriteLine(string.Join(",",face,slot,plan,after,sampleCount,
+                                    CourtNumber(clearancePx),CourtNumber(headPoint.x),CourtNumber(headPoint.y),
+                                    CourtNumber(c.z),CourtNumber(d.z)));
+                            }
                             edges.WriteLine(string.Join(",",face,slot,plan,after,CourtNumber(a.x),CourtNumber(a.y),
                                 CourtNumber(b.x),CourtNumber(b.y),CourtNumber(c.x),CourtNumber(c.y),
                                 CourtNumber(d.x),CourtNumber(d.y),CourtNumber(point.x),CourtNumber(point.y)));
@@ -2020,6 +2109,8 @@ namespace BladeRift.SF4.Editor
                     }
                 }
 
+                // Keep each sequence in one round. Only restore starting distance
+                // between trials, never the plan or the previous clash result.
                 void CaptureBladeReads()
                 {
                     using var log = new StreamWriter(Path.Combine(dir,"blade_read.csv"),false);

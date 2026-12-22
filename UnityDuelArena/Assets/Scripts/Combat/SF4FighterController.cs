@@ -1546,14 +1546,20 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         // Two simultaneous, grounded cuts can be heading for different heights.
         // Shorten the last step and intercept the opposing steel before the
         // authored follow-through. Never move a weapon off its grip socket.
-        private float meetTarget, meetSpace, meetWeight, meetAngle, meetX;
+        private float meetTarget, meetSpace, meetWeight, meetAngle, meetX, meetHeight;
+        private float passingLead;
+        private bool xuRecovering;
         private Transform meetingArm;
         private Quaternion sourceArm, resultArm;
 
         internal void PrepareBladeMeeting(SF4FighterController other, bool free, bool sharedStop)
         {
+            if (!free || StunTicks <= 0 || CurrentMove != MoveId.None)
+                xuRecovering = false;
+            passingLead = 0f;
             if (sharedStop && free && (CourtBladeRecoil || other.CourtBladeRecoil) && meetWeight > 0f)
             {
+                xuRecovering = Hero == HeroId.XuXiao && other.CourtBladeRecoil;
                 meetWeight = 1f;
                 return;
             }
@@ -1571,8 +1577,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             int b = SF4HeroCatalog.FrameData(other.Hero, other.CurrentMove, other.IsBeastForm, other.MoveChargeTicks).startup - other.MoveAge;
             if (a != b || a <= 0 || a > 12) return;
             bool lowPass = Hero == HeroId.XuXiao && CurrentMove == MoveId.Heavy;
-            float room = lowPass ? .63f : Hero == HeroId.WuYong && CurrentMove != MoveId.Heavy ? .44f : .29f;
+            // Xu's diving thrust travels farther than his standing cut.
+            // Brake both steps before planting the feet so they meet on the
+            // middle of the steel, clear of the opposite helmet and glove.
+            bool deep = lowPass || (other.Hero == HeroId.XuXiao && other.CurrentMove == MoveId.Heavy);
+            float room = lowPass ? .98f : Hero == HeroId.WuYong && CurrentMove != MoveId.Heavy ? .82f : .55f;
             float range = Mathf.InverseLerp(1.72f, 1.10f, Mathf.Abs(dx));
+            meetHeight = deep ? 1.095f : 1.13f;
+            if (lowPass)
+                passingLead = range * Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(9f,6f,a)) *
+                              Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1f,3f,a));
             meetTarget = -Mathf.Sign(dx) * room * range;
             meetX = transform.position.x + .5f * dx;
             meetWeight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(7f, 1f, a)) * range;
@@ -1580,18 +1594,18 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         private void MeetBlade()
         {
-            if (meetWeight == 0f && meetAngle == 0f) return;
+            if (meetWeight == 0f && meetAngle == 0f && passingLead == 0f) return;
             var socket = wuDisplay != null ? wuDisplay.SwordArm : upperArmRightBone;
             if (socket == null) return;
             float desired = 0f;
-            if (meetWeight > 0f)
+            if (meetWeight > 0f || passingLead > 0f)
             {
                 // In the fighting plane, intersect the sword with the circle
                 // of shoulder-to-contact radius. The elbow hinge and wrist
                 // flex keep their authored angles as the entire arm swings.
                 SampleDisplayBlade(out var h, out var tip);
                 Vector2 origin = socket.position;
-                Vector2 goal = new Vector2(meetX, 1.23f) - origin;
+                Vector2 goal = new Vector2(meetX, meetHeight) - origin;
                 Vector2 heel = (Vector2)h - origin;
                 Vector2 shaft = tip - h;
                 float len = shaft.magnitude;
@@ -1603,10 +1617,24 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     float cut = Mathf.Clamp(Mathf.Sqrt(Mathf.Max(0f,d)) - along, .10f*len, .87f*len);
                     float turn = Vector2.SignedAngle(heel + dir*cut, goal);
                     desired = meetWeight * Mathf.Clamp(turn, -63f, 63f);
+                    if (passingLead > 0f)
+                    {
+                        // Keep the rising point on the low side of the bind.
+                        // Release this guide before the shared contact sample.
+                        Vector2 radius = (Vector2)tip - origin;
+                        if (radius.x * Facing > .2f)
+                        {
+                            float limit = Mathf.Asin(Mathf.Clamp((meetHeight-origin.y)/radius.magnitude,-1f,1f));
+                            float pitch = Mathf.Atan2(radius.y,radius.x*Facing);
+                            float ceiling = Mathf.Rad2Deg * (limit-pitch);
+                            float aimed = Mathf.Clamp(Mathf.Min(desired*Facing, ceiling),-42f,42f);
+                            desired = Mathf.Lerp(desired, aimed*Facing, passingLead);
+                        }
+                    }
                 }
             }
             float step = Mathf.Clamp(lastVisualDt, 0f, 1f/30f);
-            meetAngle = Mathf.MoveTowards(meetAngle, desired, step * (meetWeight > 0f ? 1020f : 600f));
+            meetAngle = Mathf.MoveTowards(meetAngle, desired, step * (meetWeight > 0f || passingLead > 0f ? 1020f : xuRecovering ? 300f : 600f));
             if (meetAngle == 0f) return;
             meetingArm = socket;
             sourceArm = socket.localRotation;
@@ -1643,7 +1671,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         {
             RemoveDisplayRoom();
             roomX = roomTarget = wuStrideX = wuStrideLimit = 0f;
-            meetSpace = meetTarget = meetWeight = meetAngle = 0f;
+            meetSpace = meetTarget = meetWeight = meetAngle = passingLead = 0f;
+            xuRecovering = false;
             transform.position = pos;
             prevSimPos = pos;
             simPos = pos;
@@ -1941,7 +1970,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         public void TriggerHitRecoil(float directionSign, bool heavy, bool highHit = false, bool lowHit = false, bool armorAbsorbed = false)
         {
-            CourtBladeRecoil = false;
+            CourtBladeRecoil = xuRecovering = false;
             impactFlashColor = armorAbsorbed
                 ? new Color(2.15f, 2.30f, 2.65f, 1f) // Crisp steel-white unbreakable armor flash!
                 : (heavy ? new Color(2.55f, 1.55f, 0.58f, 1f) : new Color(1.95f, 1.38f, 0.62f, 1f));
@@ -2132,7 +2161,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     float ease = 1f - Mathf.Pow(1f - Mathf.Clamp01(elapsed / 14f), 2f);
                     DriveClipNormalized("guard", 0.04f + 0.20f * ease, "idle");
                 }
-                else if (CourtBladeRecoil && UseCourtGuard && wuDisplay != null && transform.position.y <= 0.04f)
+                else if (UseCourtGuard && ((CourtBladeRecoil && wuDisplay != null) || xuRecovering) &&
+                         transform.position.y <= 0.04f)
                 {
                     // The sword already carries the deflection spring. Absorb
                     // the remaining torso turn over the stagger and continue
@@ -3952,7 +3982,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             // Velocity-continuous critically-damped spring decay: preserves angular momentum into the new clip with zero velocity stall!
             float rem = 1f - Mathf.Clamp01(u);
             float snapWeight = rem * rem * (1f + 2.0f * u) * Mathf.Exp(-1.35f * u);
-            if (wuDisplay != null)
+            if (wuDisplay != null || xuRecovering)
                 snapWeight = rem * rem * (1f + 2f * u);
             float velCarrySec = poseBlendElapsed * rem * rem * Mathf.Exp(-2.2f * u) * 0.55f;
             if (snapWeight <= 0.002f)
@@ -4218,8 +4248,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             }
             if (!CanGiveGround) meetSpace = meetWeight = meetAngle = 0f;
             else if (!hitStopFrozenNow)
-                meetSpace = Mathf.MoveTowards(meetSpace, meetTarget,
-                    Mathf.Clamp(lastVisualDt, 0f, .034f) * (meetTarget == 0f ? 2.3f : 4.3f));
+            {
+                // Retire the extra room before a buffered attack can hit.
+                float rate = meetTarget == 0f ? Mathf.Clamp(Mathf.Abs(meetSpace)*6.5f, 3f, 4.6f) :
+                    Mathf.Max(4.3f, Mathf.Abs(meetTarget)*6.1f);
+                meetSpace = Mathf.MoveTowards(meetSpace, meetTarget, Mathf.Clamp(lastVisualDt, 0f, .034f)*rate);
+            }
             roomLocal = transform.InverseTransformVector(Vector3.right * (roomX + wuStrideX + meetSpace));
             if (UseCourtGuard && wuDisplay != null && CurrentMove == MoveId.Heavy &&
                 !introPoseActive && !isDownOrDefeated && !IsGrappleVictim && pelvisBone != null &&
@@ -5066,7 +5100,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         private void UpdateContactShadows()
         {
             Vector3 root=transform.position;
-            root.x+=roomX+wuStrideX;
+            root.x+=roomX+wuStrideX+meetSpace;
             Vector3 left=soleLeftMarker!=null ? soleLeftMarker.position : root-Vector3.right*.18f;
             Vector3 right=soleRightMarker!=null ? soleRightMarker.position : root+Vector3.right*.18f;
             float l=SoleContact(left), r=SoleContact(right);
