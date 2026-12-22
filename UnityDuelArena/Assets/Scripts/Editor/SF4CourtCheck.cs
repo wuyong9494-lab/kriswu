@@ -1895,7 +1895,7 @@ namespace BladeRift.SF4.Editor
                     // compared verbatim across pose revisions.
                     using var links = new StreamWriter(Path.Combine(dir,"cross_pose.csv"),false);
                     links.WriteLine("side,line,plan,t,move,age,face,stop,stun,guard,roll,foreRoll,flex,wrist,upperStep,elbowStep,wristStep,"+
-                        "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,headx,heady,headz,viewTipX,viewTipY,bindError");
+                        "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,headx,heady,headz,viewTipX,viewTipY,bindError,clipSeconds,poseClock,gripOnly");
                     using var choices = new StreamWriter(Path.Combine(dir,"cross_choice.csv"),false);
                     choices.WriteLine("side,me,line,rival,plan,after,clashes,stun,otherStun,stop,move,age,guard,parry,loss,otherLoss,blocks,deflections,gap");
                     foreach (int facing in new[]{1,-1})
@@ -1967,7 +1967,8 @@ namespace BladeRift.SF4.Editor
                                     CourtPos(f.transform.position),CourtPos(arm.position),CourtPos(fore.position),
                                     CourtPos(hand.position),CourtPos(grip.position),CourtPos(heel),CourtPos(point),
                                     CourtPos(f.HeadTransform.position),CourtNumber(projected.x),CourtNumber(projected.y),
-                                    CourtNumber(Vector3.Distance(baked,point))));
+                                    CourtNumber(Vector3.Distance(baked,point)),CourtNumber(f.SourceSeconds),
+                                    CourtNumber(f.PoseClockForTest),gripOnly?1:0));
                                 if(line==1 && after>=5 && after<=20 &&
                                     (plan=="press" || plan=="change" || plan=="brace" || plan=="return"))
                                     SaveCourtFrame(h,Path.Combine(dir,$"follow_{facing}_{plan}_{after:00}.jpg"),rt,img,false,false);

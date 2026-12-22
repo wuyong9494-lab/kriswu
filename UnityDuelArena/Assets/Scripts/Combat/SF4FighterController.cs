@@ -922,6 +922,11 @@ namespace BladeRift.SF4
         private float tremorPhase;
         private float groundModelBaseY;
         private float statePulseTime;
+#if UNITY_EDITOR
+        // Idle breathing and the held guard sample this clock, even when
+        // two recordings start on identical combat ticks.
+        public float PoseClockForTest => statePulseTime;
+#endif
         private Vector3 headLocalUpAxis = Vector3.up;
         private bool hasHeadLocalUpAxis;
 
