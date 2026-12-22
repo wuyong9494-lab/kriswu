@@ -1480,6 +1480,8 @@ namespace BladeRift.SF4.Editor
                         if (gloveLog!=null)
                         {
                             string direction=side>0?"R":"L";
+                            if (defenseOnly && key=="cross" && Mathf.Abs(gap - 1.30f)<.001f && tick>=12 && tick<=32)
+                                SaveCourtFrame(h,Path.Combine(dir,$"rebound_{direction}_{tick:000}.jpg"),rt,img,false,false);
                             // Capture the release into the first authored pose
                             // with the match camera, before any photo changes it.
                             if (defenseOnly && tick<=9 &&

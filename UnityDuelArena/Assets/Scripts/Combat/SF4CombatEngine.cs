@@ -2398,6 +2398,7 @@ p2Burnout = burnoutTicks[1] > 0,
                     if (f.IsBeastForm) f.ResetToBaseForm();
                 }
                 f.UseCourtGuard = CourtActive;
+                f.CourtBladeRecoil = false;
                 f.StrongCatch = f.CourtReply = f.ReplyLanded = false;
             }
         }
@@ -3699,6 +3700,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 }
 
                 if (f.StunTicks > 0) f.StunTicks--;
+                if (f.StunTicks == 0) f.CourtBladeRecoil = false;
                 if (f.StunTicks == 0 && f.DizzyTicks == 0)
                 {
                     // Preserve guard across stun -> neutral transition (eliminates 1-frame unblockable gap!) + throw invuln > 6t throw buffer!
@@ -6000,6 +6002,7 @@ return;
             f.IsManualGuarding = f.IsGuarding = false;
             f.RiposteWindowTicks = f.ParryWindowTicks = f.CatchTicks = 0;
             f.StunTicks = f.StunInitialTicks = stun;
+            f.CourtBladeRecoil = false;
             f.Velocity = Vector3.right * (-f.Facing * speed);
             riftImpactArmed[side] = false;
             riftArmorCharges[side] = 0;
@@ -6038,7 +6041,11 @@ return;
             }
             for (int side = 0; side < 2; side++)
             {
+                var fighter = fighters[side];
+                bool groundedSword = fighter.Hero == HeroId.WuYong && !fighter.MoveStartedAirborne &&
+                                     fighter.transform.position.y <= .04f;
                 StopCourtSwing(side, 6, 1.15f);
+                fighter.CourtBladeRecoil = groundedSword;
                 fighters[side].GuardMeter = Mathf.Max(1, fighters[side].GuardMeter - 48);
             }
             courtCrossings++;
@@ -8731,6 +8738,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 catchTicks = f.CatchTicks, catchCooldown = f.CatchCooldown, replyWindow = f.RiposteWindowTicks,
                 manualGuard = f.IsManualGuarding, strongCatch = f.StrongCatch,
                 courtReply = f.CourtReply, replyLanded = f.ReplyLanded,
+                courtBladeRecoil = f.CourtBladeRecoil,
                 moveConnected = f.MoveConnected
             };
         }
@@ -8767,6 +8775,7 @@ if (cornerWallSplat) breaksBlockNow = true;
             f.StrongCatch = s.strongCatch;
             f.CourtReply = validMove && s.courtReply;
             f.ReplyLanded = validMove && s.replyLanded;
+            f.CourtBladeRecoil = CourtActive && s.courtBladeRecoil && s.stunTicks > 0;
         }
 
         public SF4SimSnapshot CaptureDeterministicSnapshot()

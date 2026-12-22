@@ -61,6 +61,8 @@ namespace BladeRift.SF4
         public int CatchTicks { get; set; }
         internal bool UseCourtGuard { get; set; }
         internal bool CourtReply, ReplyLanded, StrongCatch;
+        // Presentation only. Two blades met without a body hit.
+        internal bool CourtBladeRecoil;
         public int CatchCooldown { get; set; }
         public void SampleCrossing(out Vector3 from, out Vector3 to)
         {
@@ -1407,6 +1409,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         public void ResetTransientVisualState()
         {
+            CourtBladeRecoil = false;
             IsDefeatedNow = false;
             koFallProgress = 0f;
             KnockdownBouncePending = false;
@@ -1639,6 +1642,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         public void TriggerHitRecoil(float directionSign, bool heavy, bool highHit = false, bool lowHit = false, bool armorAbsorbed = false)
         {
+            CourtBladeRecoil = false;
             impactFlashColor = armorAbsorbed
                 ? new Color(2.15f, 2.30f, 2.65f, 1f) // Crisp steel-white unbreakable armor flash!
                 : (heavy ? new Color(2.55f, 1.55f, 0.58f, 1f) : new Color(1.95f, 1.38f, 0.62f, 1f));
@@ -1828,6 +1832,17 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     float elapsed = Mathf.Max(0f, (StunInitialTicks - StunTicks) + subframeTicks);
                     float ease = 1f - Mathf.Pow(1f - Mathf.Clamp01(elapsed / 14f), 2f);
                     DriveClipNormalized("guard", 0.04f + 0.20f * ease, "idle");
+                }
+                else if (CourtBladeRecoil && UseCourtGuard && wuDisplay != null && transform.position.y <= 0.04f)
+                {
+                    // The sword already carries the deflection spring. Absorb
+                    // the remaining torso turn over the stagger and continue
+                    // the same clip as input resumes. Do not enter a block.
+                    if (desiredLocomotionClip != "idle")
+                    {
+                        desiredLocomotionClip = "idle";
+                        PlayNormalizedClip("idle", fade: .15f, forceRestart: true, loop: true);
+                    }
                 }
                 else if (transform.position.y > 0.14f)
                 {

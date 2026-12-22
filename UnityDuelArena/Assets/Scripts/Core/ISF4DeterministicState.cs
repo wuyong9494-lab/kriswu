@@ -36,6 +36,7 @@ namespace BladeRift.SF4
         public bool moveConnected;
         public int catchTicks, catchCooldown, replyWindow;
         public bool manualGuard, strongCatch, courtReply, replyLanded;
+        public bool courtBladeRecoil;
     }
 
     [Serializable]
