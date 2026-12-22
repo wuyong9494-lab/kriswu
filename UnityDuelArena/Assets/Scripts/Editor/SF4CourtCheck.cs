@@ -1466,11 +1466,11 @@ namespace BladeRift.SF4.Editor
                         int firstIdle = key=="kickF" ? 64 : key=="kick" ? 42 : key=="kickU" ? 50 :
                                         key=="forward" ? 60 : key=="back" ? 59 : key=="down" ? 61 : -1;
                         bool onReturn = firstIdle>0 && tick>=firstIdle-4 && tick<firstIdle+12;
-                        // Start on the last unchanged key before each landing,
-                        // including the strike freeze. Check both views, so moving
+                        // Check the whole amended recovery on each landing,
+                        // including the exit from hit stop. Use both views so moving
                         // a blind spot earlier in the recovery stays visible.
                         bool returnProbe = onReturn || (key=="forward" && tick>=32 && tick<56) ||
-                            (key=="kick" && tick>=30 && tick<38) ||
+                            (key=="kick" && tick>=26 && tick<38) ||
                             (key=="kickU" && tick>=39 && tick<46);
                         bool turning = key=="combo" && tick>=52 && tick<=68;
                         bool entrySample = key=="combo" && (tick==4 || tick==27 || tick==54 ||
