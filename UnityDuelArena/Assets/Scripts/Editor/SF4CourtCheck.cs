@@ -1411,6 +1411,15 @@ namespace BladeRift.SF4.Editor
                         ? new StreamWriter(Path.Combine(dir,$"grip_pose_{side}.csv"),false) : null;
                     poseLog?.WriteLine("test,t,face,move,age,rx,ry,rz,hx,hy,hz,wx,wy,wz,camZ,fov,viewTipX,viewTipY");
                     const string surfaceHeader = "t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError";
+                    using var stepGlove = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"opener_glove_{side}.csv"),false) : null;
+                    stepGlove?.WriteLine(coverageHeader);
+                    using var stepMesh = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"opener_mesh_{side}.csv"),false) : null;
+                    stepMesh?.WriteLine(surfaceHeader);
+                    using var stepBody = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"opener_body_{side}.csv"),false) : null;
+                    stepBody?.WriteLine("test,t,age,source,x,y,z,freeX,freeY,freeZ");
                     using var surfaceAudit = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"grip_surfaces_{side}.csv"),false) : null;
                     surfaceAudit?.WriteLine(surfaceHeader);
@@ -1489,7 +1498,18 @@ namespace BladeRift.SF4.Editor
                             if (entrySample) openingLog?.WriteLine(audit.pixels);
                         }
                         else if (entrySample && filmCuts) MeasureSwordHand(openingLog,cam,f,g,grip,key,tick);
-                        if (gripOnly) return;
+                        // Check the first live cut and the short approach to a
+                        // crossing from the game camera, before detail views.
+                        if (auditGrip && freeArm!=null && freeHand!=null && ((key=="jab" && tick<=25) ||
+                            (key=="combo" && tick<=24) ||
+                            (key=="cross" && Mathf.Abs(gap-1.30f)<.001f && tick>=4 && tick<=18)))
+                        {
+                            stepBody.WriteLine(string.Join(",",key,tick,f.MoveAge,f.SourceClip,
+                                CourtPos(arm.position-freeArm.position),CourtPos(freeHand.position-f.transform.position)));
+                            if (key=="jab" && (tick<=10 || tick>=16) || key=="cross")
+                                MeasureSwordHand(stepGlove,cam,f,g,grip,key,tick,stepMesh);
+                        }
+                        if (gripOnly && key!="jab" && key!="combo" && key!="cross" && key!="open") return;
                         // Sample before any diagnostic camera reposition. World
                         // positions distinguish foot sliding from lens motion.
                         if (plant!=null && (key=="jab" || key=="heavy"))
@@ -1527,7 +1547,7 @@ namespace BladeRift.SF4.Editor
                         {
                             string direction=side>0?"R":"L";
                             // Include the whole amended arc for the forward cut.
-                            if (defenseOnly && returnProbe)
+                            if (defenseOnly && !gripOnly && returnProbe)
                                 SaveCourtFrame(h,Path.Combine(dir,$"return_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
                             if (defenseOnly && key=="cross" && Mathf.Abs(gap - 1.30f)<.001f && tick>=12 && tick<=32)
                                 SaveCourtFrame(h,Path.Combine(dir,$"rebound_{direction}_{tick:000}.jpg"),rt,img,false,false);
@@ -1561,7 +1581,7 @@ namespace BladeRift.SF4.Editor
                                         CourtNumber(Vector3.Distance(freeArm.position,grip.position)),
                                         CourtNumber(Vector3.Angle(upper,lower)),CourtPos(freeHand.position)));
                                 }
-                                if (key=="combo" && tick>=30 && tick<=57)
+                                if (!gripOnly && key=="combo" && tick>=30 && tick<=57)
                                     SaveCourtFrame(h,Path.Combine(dir,$"cross_{direction}_{tick:000}.jpg"),rt,img,false,false);
                                 // Project all points before Snapshot replaces the combat camera.
                                 float PixelX(Vector3 a) => cam.WorldToViewportPoint(a).x*640f;
@@ -1594,6 +1614,8 @@ namespace BladeRift.SF4.Editor
                             (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply")))
                             RecordShoulder(side,key,tick,"");
                         // Keep the battle camera before the diagnostic cuts below.
+                        if (gripOnly && key=="combo" && tick<=39)
+                            SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         if (filmCuts && ((key=="combo" && tick<=75) || (key=="tap" && tick>=6)))
                             SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         if (filmBrace && key=="tap" && tick>=4 ||

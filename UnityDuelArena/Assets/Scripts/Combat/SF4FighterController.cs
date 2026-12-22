@@ -474,7 +474,7 @@ namespace BladeRift.SF4
                 return bodyTicks / 60f;
             }
 
-            SF4WuSwordForm.Pose SwordPose(MoveId move, int age, float follow)
+            SF4WuSwordForm.Pose SwordPose(MoveId move, int age, float follow, bool stepCut)
             {
                 if (startingCut != MoveId.None && startingCut == move && age < joinAge)
                 {
@@ -491,7 +491,7 @@ namespace BladeRift.SF4
                         return SF4WuSwordForm.PivotGrip(move, cutOrigin, age, joinAge);
                     // Ages 0 through joinAge lead directly into the authored
                     // upswing. The contact, edge alignment and exit stay intact.
-                    var lift = SF4WuSwordForm.Sample(move, joinAge, 0f, 0f, 0f);
+                    var lift = SF4WuSwordForm.Sample(move, joinAge, 0f, 0f, 0f, stepCut);
                     float t = (age + 1f) / (joinAge + 1f);
                     float eased = Mathf.SmoothStep(0f, 1f, t);
                     // Preserve momentum from the deflection. Rejoin the
@@ -500,7 +500,7 @@ namespace BladeRift.SF4
                 }
                 startingCut = MoveId.None;
                 turningFromCross = false;
-                return SF4WuSwordForm.Sample(move, age, brace, restWeight, follow);
+                return SF4WuSwordForm.Sample(move, age, brace, restWeight, follow, stepCut);
             }
 
             public void WindChest(SF4FighterController f)
@@ -603,7 +603,7 @@ namespace BladeRift.SF4
                 float poise = Mathf.Sin(f.statePulseTime * (2.05f * .82f) + .7f);
                 float give = Mathf.Min(4f, .65f * f.physicsRig.ActiveWeaponDeflectDeg);
                 float follow = restWeight * Mathf.Lerp(1.55f * poise, give, brace);
-                var pose = SwordPose(f.CurrentMove, f.MoveAge, follow);
+                var pose = SwordPose(f.CurrentMove, f.MoveAge, follow, f.CurrentMove == MoveId.Jab && f.UseStepCut);
                 pose = ReleaseGrip(f, pose, defending, dt);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
                 float time=Mathf.Clamp(dt*60f,.25f,1.5f);
@@ -2071,7 +2071,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                          && meta.strikePeakSec > .04f && meta.strikePeakSec < naturalSec-.02f)
                     contact = meta.strikePeakSec;
                 else contact = naturalSec * data.startup / totalTicks;
-                targetSec = Mathf.Clamp(contact + (elapsedTicks - data.startup) / 60f, 0f, naturalSec);
+                // Use the original step clock. The hand lands four ticks
+                // earlier than the full lunge, before the long reach.
+                int sourceHit = CurrentMove == MoveId.Jab && primary == "weapon_forward"
+                    ? SF4HeroCatalog.FrameData(Hero, MoveId.WeaponForward).startup : data.startup;
+                targetSec = Mathf.Clamp(contact + (elapsedTicks - sourceHit) / 60f, 0f, naturalSec);
             }
 
             st.wrapMode = WrapMode.ClampForever;
@@ -2582,11 +2586,17 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             return true;
         }
 
+        // The old grounded opener spun the trunk away from the planted
+        // sword arm. Use the first step of the lunge with its own short
+        // diagonal grip track. Air, other fighters and legacy rigs keep light1.
+        private bool UseStepCut => UseCourtGuard && !MoveStartedAirborne && wuDisplay != null &&
+            clipLookup.ContainsKey("weapon_forward") && wuDisplay.Contact("weapon_forward") > 0f;
+
         private void ResolveMoveClipNames(MoveId move, out string primary, out string fallback)
         {
             primary = move switch
             {
-                MoveId.Jab => "light1",
+                MoveId.Jab => UseStepCut ? "weapon_forward" : "light1",
                 MoveId.Cross => "light2",
                 MoveId.Finisher => "finisher",
                 MoveId.Heavy => "heavy",
