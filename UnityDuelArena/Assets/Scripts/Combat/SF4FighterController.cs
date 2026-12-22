@@ -442,7 +442,10 @@ namespace BladeRift.SF4
                     // almost the whole shoulder turn in two samples. Lead
                     // from the last grip, then let the original clip finish
                     // the lift well before the first possible live frame.
-                    case MoveId.Heavy:         joinAge = 4; bodyTicks = 9; break;
+                    // Carry the trunk into the planted leg over twelve steps.
+                    // Let the hilt rise with it, with ten steps to spare before
+                    // the active frame. Accelerated ripostes retain their fade.
+                    case MoveId.Heavy:         joinAge = 6; bodyTicks = 12; break;
                     case MoveId.WeaponForward: joinAge = 2; bodyTicks = 7; break;
                     case MoveId.WeaponDown:    joinAge = 3; bodyTicks = 7; break;
                     // A catch leaves the sword upright. Carry that actual

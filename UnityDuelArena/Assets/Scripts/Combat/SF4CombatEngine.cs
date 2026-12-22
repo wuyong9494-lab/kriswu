@@ -6069,8 +6069,10 @@ return;
                 var fighter = fighters[side];
                 bool groundedSword = fighter.Hero == HeroId.WuYong && !fighter.MoveStartedAirborne &&
                                      fighter.transform.position.y <= .04f;
-                SF4CourtTempo.Crossing(side == 0 ? line0 : line1, side == 0 ? line1 : line0,
+                int rivalLine = side == 0 ? line1 : line0;
+                SF4CourtTempo.Crossing(side == 0 ? line0 : line1, rivalLine,
                     out int cost, out int recovery, out float recoil);
+                courtPlan[side].ObserveCrossing(rivalLine);
                 StopCourtSwing(side, recovery, recoil);
                 actionBuffers[side].choosingAfterCrossing = true;
                 fighter.CourtBladeRecoil = groundedSword;
@@ -8251,8 +8253,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                     (self.CurrentMove == MoveId.Jab || self.CurrentMove == MoveId.Cross ||
                      self.CurrentMove == MoveId.Heavy))
                 {
-                    int line = self.GuardMeter < 210 ? -1 :
-                        (courtCrossings + (int)self.Hero + level) % 3 - 1;
+                    int line = courtPlan[side].PlanBlade(self.Hero, level, self.GuardMeter);
                     return new FighterInputState { moveX = line * (int)self.Facing };
                 }
                 return default;

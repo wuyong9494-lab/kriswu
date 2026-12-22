@@ -34,7 +34,49 @@ def verify_reply(rows, label):
         print(label, bone, "peak step (m)", round(peak, 3), "arm (deg)", round(step, 2))
 
 
+def verify_reads(path):
+    # The last exchange uses identical attacks and the same AI up to contact.
+    # Only the player's final directional sample can differ between the forks.
+    raw = read(path / "blade_read.csv")
+    expected = 0
+    for side in (1, -1):
+        for level, repeats in ((0, 2), (1, 3), (2, 2)):
+            for last in (1, 0):
+                label = (side, level, last)
+                traces = [r for r in raw if (int(r["side"]), int(r["level"]), int(r["final"])) == label]
+                for turn in range(repeats+1):
+                    rows = [r for r in traces if int(r["pass"]) == turn]
+                    final = turn == repeats
+                    ticks = list(range(-5, 31 if final else 1))
+                    expected += len(ticks)
+                    check([int(r["t"]) for r in rows] == ticks, f"Missing blade read {label} {turn}")
+                    impact = rows[5]
+                    direction = last if final else 1
+                    check(all(r["player"] == "1" and r["clashes"] == "0" for r in rows[:5])
+                          and int(impact["player"]) == direction and impact["clashes"] == "1"
+                          and impact["stop"] == "3" and impact["hp"] == rows[0]["hp"]
+                          and impact["foeHP"] == rows[0]["foeHP"], f"Contact changed {label} {turn}")
+                    if not final:
+                        continue
+                    rival = -1 if level else 0
+                    check(all(int(r["rival"]) == rival for r in rows[:6]), f"Uncommitted read {label}")
+                    recovery = ((11, 4) if last else (4, 8)) if level else ((4, 9) if last else (6, 6))
+                    check((int(impact["stun"]),int(impact["foeStun"])) == recovery,
+                          f"Wrong advantage {label}")
+                    for col, delay in zip(("move", "foeMove"), recovery):
+                        earliest = next((int(r["t"]) for r in rows[5:] if r[col] != "None"), -1)
+                        check(earliest == delay+4, f"Reply timing {label} {col} {earliest}")
+                    if level == 2:
+                        for tick in ticks:
+                            image = path / f"read_{side}_{last}_{tick+5:02}.jpg"
+                            check(image.is_file() and image.stat().st_size, f"Missing {image.name}")
+                    print("Blade read", label, "recovery", recovery, "HP loss",
+                          int(impact["hp"])-int(rows[-1]["hp"]), int(impact["foeHP"])-int(rows[-1]["foeHP"]))
+    check(len(raw) == expected, "Extra blade read ticks")
+
+
 def verify(path):
+    verify_reads(path)
     data = read(path / "ward.csv")
     for side in (1, -1):
         direction = "R" if side > 0 else "L"

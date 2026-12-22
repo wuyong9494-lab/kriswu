@@ -1815,6 +1815,7 @@ namespace BladeRift.SF4.Editor
                 // Keep the time-dependent idle and guard poses at the same
                 // phase in the small grip run and the full defense run.
                 if (filmCuts || gripOnly) CaptureCrossings();
+                if (fullArc && hero==HeroId.WuYong) CaptureBladeReads();
                 if (gripOnly) return;
                 if (defenseOnly && steel != null)
                 {
@@ -1882,6 +1883,60 @@ namespace BladeRift.SF4.Editor
                         }
                         recovery.Flush();
                     }
+                }
+                // Keep each sequence in one round. Only restore starting distance
+                // between trials, never the plan or the previous clash result.
+                void CaptureBladeReads()
+                {
+                    using var log = new StreamWriter(Path.Combine(dir,"blade_read.csv"),false);
+                    log.WriteLine("side,level,final,pass,t,player,rival,clashes,hp,foeHP,stun,foeStun,move,foeMove,age,foeAge,posture,foePosture,stop,gap");
+                    int start = Math.Max(jab.startup,incoming.startup);
+                    foreach (int face in new[]{1,-1})
+                    foreach (int level in new[]{2,1,0})
+                    foreach (int last in new[]{1,0})
+                    {
+                        Begin(face,1.30f);
+                        engine.SetAiDifficultyForTest(level);
+                        int repeats = level==1 ? 3 : 2;
+                        for (int pass=0;pass<=repeats;pass++)
+                        {
+                            if (pass>0)
+                            {
+                                for (int k=0;k<50;k++) Step(default,default);
+                                f.Velocity=g.Velocity=Vector3.zero;
+                                f.SnapSimPosition(new Vector3(-.65f*face,0f,0f));
+                                g.SnapSimPosition(new Vector3(.65f*face,0f,0f));
+                                f.ResetBladeSample();
+                                g.ResetBladeSample();
+                                for (int k=0;k<10;k++) Step(default,default);
+                            }
+                            int first=engine.CrossingsForTest;
+                            bool finish=pass==repeats;
+                            for (int t=0;t<=start+(finish ? 30 : 0);t++)
+                            {
+                                int after=t-start;
+                                var p=new FighterInputState {weaponPressed=t==start-jab.startup};
+                                var q=new FighterInputState {weaponPressed=t==start-incoming.startup};
+                                if (after>=-5 && after<=0)
+                                {
+                                    // Delay the human change until the very last input.
+                                    p.moveX=face*(finish && after==0 ? last : 1);
+                                    q=engine.SampleAiInputForTest();
+                                }
+                                // Both sides ask for exactly the same follow-up.
+                                if (after==1) p.weaponPressed=q.weaponPressed=true;
+                                Step(p,q);
+                                if (after < -5) continue;
+                                log.WriteLine(string.Join(",",face,level,last,pass,after,p.moveX*face,-q.moveX*face,
+                                    engine.CrossingsForTest-first,f.Health,g.Health,f.StunTicks,g.StunTicks,
+                                    f.CurrentMove,g.CurrentMove,f.MoveAge,g.MoveAge,f.GuardMeter,g.GuardMeter,
+                                    engine.HitStopTicks,CourtNumber(Mathf.Abs(f.transform.position.x-g.transform.position.x))));
+                                if (level==2 && finish)
+                                    SaveCourtFrame(h,Path.Combine(dir,$"read_{face}_{last}_{after+5:00}.jpg"),rt,img,false,false);
+                            }
+                        }
+                    }
+                    engine.SetAiDifficultyForTest(1);
                 }
                 void CaptureCrossings()
                 {
