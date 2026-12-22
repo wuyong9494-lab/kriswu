@@ -706,7 +706,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                 idleTick = tick % period
             } else {
                 idleTick = tick % period
-                cascadeur.applyShowroomIdle(progress: Float(idleTick) / Float(period))
+                cascadeur.applyShowroomIdle(progress: Float(idleTick) / Float(period), lobbyLift: 0)
             }
             cascadeur.root.position = SCNVector3(4.7, 0.015, -0.35)
             // Subtle living warrior weight-shift & breathing poise (keeps hero grounded and alive in showroom!)
@@ -864,7 +864,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
             if let cached = DuelCascadeurCharacterAsset.cached(for: hero) {
                 DuelProceduralVFXAssets.startPrewarm()
                 let actor = DuelCascadeurCharacterInstance(cached)
-                actor.applyShowroomIdle(progress: 0)
+                actor.applyShowroomIdle(progress: 0, lobbyLift: 0)
                 actor.setHeadgearVisible(desiredHeadgearWorn, animated: false)
                 actor.root.position = SCNVector3(4.7, 0.015, -0.35)
                 actor.root.eulerAngles.y = initialYaw
@@ -878,7 +878,7 @@ final class DuelLobbySceneView: SCNView, UIGestureRecognizerDelegate {
                           let self, !Task.isCancelled, self.lastRequestedHero == hero,
                           let liveScene = self.scene else { return }
                     let actor = DuelCascadeurCharacterInstance(asset)
-                    actor.applyShowroomIdle(progress: 0)
+                    actor.applyShowroomIdle(progress: 0, lobbyLift: 0)
                     actor.setHeadgearVisible(self.desiredHeadgearWorn, animated: false)
                     actor.root.position = SCNVector3(4.7, 0.015, -0.35)
                     actor.root.eulerAngles.y = initialYaw

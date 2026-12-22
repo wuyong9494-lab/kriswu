@@ -344,7 +344,9 @@ jobs:
               PID=$(xcrun simctl launch "$DEVICE" com.kriswu.bladerift -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -court-trial-picker | awk '{print $NF}')
               [[ "$PID" =~ ^[0-9]+$ ]]
             fi
-            sleep 12
+            # Capture a second phase of the unhelmeted idle about half
+            # a cycle later, without relaunching or moving the camera.
+            if (( i == 3 )); then sleep 1; else sleep 12; fi
             kill -0 "$PID" || { echo "::error::BladeRift exited before capture."; exit 1; }
             SRC="$RUNNER_TEMP/screen-$i.png"
             xcrun simctl io "$DEVICE" screenshot "$SRC" >/dev/null 2>&1
