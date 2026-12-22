@@ -697,10 +697,11 @@ namespace BladeRift.SF4.Editor
         }
 
         public static void CaptureDefense() => RunCourtCapture(collarOnly:false,defenseOnly:true);
+        public static void CaptureGrip() => RunCourtCapture(collarOnly:false,defenseOnly:true,gripOnly:true);
         public static void CaptureCollar() => RunCourtCapture(collarOnly: true);
         public static void CaptureCourt() => RunCourtCapture(collarOnly: false);
 
-        private static void RunCourtCapture(bool collarOnly, bool defenseOnly=false)
+        private static void RunCourtCapture(bool collarOnly, bool defenseOnly=false, bool gripOnly=false)
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 throw new InvalidOperationException("Requires a rendering device.");
@@ -710,7 +711,7 @@ namespace BladeRift.SF4.Editor
             Directory.CreateDirectory(dir);
             if (defenseOnly)
             {
-                CaptureCourtHero(HeroId.WuYong,assets,dir,null,defenseOnly:true);
+                CaptureCourtHero(HeroId.WuYong,assets,dir,null,defenseOnly:true,gripOnly:gripOnly);
                 return;
             }
             if (collarOnly)
@@ -1155,7 +1156,7 @@ namespace BladeRift.SF4.Editor
                 hidden[4],hidden[5],hidden[6],hidden[7],hidden[8],hidden[1],0,0));
         }
 
-        private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false)
+        private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false,bool gripOnly=false)
         {
             // A passive second input avoids AI attacks during long grounding tests.
             using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets);
@@ -1331,7 +1332,7 @@ namespace BladeRift.SF4.Editor
                 bool finishBrace = bracePass == "end";
                 // The ordinary defense pass covers the beginning of each
                 // cut. Keep the longer return study in its own capture pass.
-                bool filmCuts = defenseOnly && !filmBrace && !finishBrace;
+                bool filmCuts = defenseOnly && !filmBrace && !finishBrace && !gripOnly;
                 using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
                 plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
                     "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot");
@@ -1385,8 +1386,9 @@ namespace BladeRift.SF4.Editor
                     using var heavyLog = hero==HeroId.WuYong && !defenseOnly
                         ? new StreamWriter(Path.Combine(dir,$"heavy_motion_{side}.csv"),false) : null;
                     heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot,inclination");
+                    string gripFile = gripOnly ? "grip_pixels" : "glove";
                     using var gloveLog = hero==HeroId.WuYong
-                        ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
+                        ? new StreamWriter(Path.Combine(dir,$"{gripFile}_{side}.csv"),false) : null;
                     const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
                     gloveLog?.WriteLine(coverageHeader);
                     using var openingLog = filmCuts
@@ -1395,8 +1397,12 @@ namespace BladeRift.SF4.Editor
                     using var cloudLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"turn_shape_{side}.csv"),false) : null;
                     cloudLog?.WriteLine("t,part,xMM,yMM,zMM");
-                    using var turnLog = filmCuts
-                        ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
+                    using var poseLog = gripOnly
+                        ? new StreamWriter(Path.Combine(dir,$"grip_pose_{side}.csv"),false) : null;
+                    poseLog?.WriteLine("test,t,face,move,age,rx,ry,rz,hx,hy,hz,wx,wy,wz,camZ,fov,viewTipX,viewTipY");
+                    string surfaceFile = gripOnly ? "grip_surfaces" : "turn";
+                    using var turnLog = filmCuts || gripOnly
+                        ? new StreamWriter(Path.Combine(dir,$"{surfaceFile}_{side}.csv"),false) : null;
                     turnLog?.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError");
                     using var freeLog = gloveLog!=null
                         ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
@@ -1444,6 +1450,23 @@ namespace BladeRift.SF4.Editor
                         var ground=cam.WorldToViewportPoint(f.transform.position);
                         var head=cam.WorldToViewportPoint(f.HeadTransform.position);
                         var enemyHead=cam.WorldToViewportPoint(g.HeadTransform.position);
+                        int firstIdle = key=="kickF" ? 64 : key=="kick" ? 42 : key=="kickU" ? 50 :
+                                        key=="forward" ? 60 : key=="back" ? 59 : key=="down" ? 61 : -1;
+                        bool onReturn = firstIdle>0 && tick>=firstIdle-4 && tick<firstIdle+12;
+                        // Reuse the exact match inputs and camera. This probe
+                        // bakes the surfaces but does not render another movie.
+                        if (gripOnly)
+                        {
+                            if (onReturn || (key=="combo" && tick>=52 && tick<=68))
+                            {
+                                var origin=f.transform.position;
+                                poseLog.WriteLine(string.Join(",",key,tick,(int)f.Facing,(int)f.CurrentMove,
+                                    f.MoveAge,CourtPos(origin),CourtPos(grip.position-origin),CourtPos(hand.position-origin),
+                                    CourtNumber(camZ),CourtNumber(fov),CourtNumber(viewPoint.x),CourtNumber(viewPoint.y)));
+                                MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick,turnLog);
+                            }
+                            return;
+                        }
                         // Sample before any diagnostic camera reposition. World
                         // positions distinguish foot sliding from lens motion.
                         if (plant!=null && (key=="jab" || key=="heavy"))
@@ -1482,9 +1505,7 @@ namespace BladeRift.SF4.Editor
                             string direction=side>0?"R":"L";
                             // Match camera, starting three ticks before the
                             // last attack sample, through the grounded exit.
-                            int firstIdle = key=="kickF" ? 64 : key=="kick" ? 42 : key=="kickU" ? 50 :
-                                            key=="forward" ? 60 : key=="back" ? 59 : key=="down" ? 61 : -1;
-                            if (defenseOnly && firstIdle>0 && tick>=firstIdle-4 && tick<firstIdle+12)
+                            if (defenseOnly && onReturn)
                                 SaveCourtFrame(h,Path.Combine(dir,$"return_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
                             if (defenseOnly && key=="cross" && Mathf.Abs(gap - 1.30f)<.001f && tick>=12 && tick<=32)
                                 SaveCourtFrame(h,Path.Combine(dir,$"rebound_{direction}_{tick:000}.jpg"),rt,img,false,false);
@@ -1747,6 +1768,7 @@ namespace BladeRift.SF4.Editor
                     plant?.Flush();
                     match.Flush();
                 }
+                if (gripOnly) return;
                 if (defenseOnly && steel != null)
                 {
                     // Interrupt the release with real inputs. Keep the normal

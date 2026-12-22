@@ -86,7 +86,7 @@ jobs:
           LOOK_HDR_PAIR: ${{ contains(github.event.head_commit.message, '[hdr-pair]') && '1' || '0' }}
           LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
           LOOK_STAGE: ${{ contains(github.event.head_commit.message, '[frost-only]') && 'FrostBridge' || contains(github.event.head_commit.message, '[garden]') && 'Sanctuary,BambooShrine' || '' }}
-          ENTRY: ${{ contains(github.event.head_commit.message, '[look]') && 'CaptureLook' || contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
+          ENTRY: ${{ contains(github.event.head_commit.message, '[look]') && 'CaptureLook' || contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[grip-depth]') && 'CaptureGrip' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
@@ -171,6 +171,10 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
+          if [[ "$ENTRY" == CaptureGrip ]]; then
+            python3 scripts/duel/verify_wu_grip.py build/sf4-screenshots
+            exit 0
+          fi
           if [[ "$ENTRY" == CaptureLook ]]; then
             if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
             if [[ "$LOOK_GLINT" == finish-resume ]]; then
