@@ -24,8 +24,9 @@ jobs:
     name: Unity 2022.3 URP 实景渲染游戏内自检截图（不上传 TestFlight）
     runs-on: ubuntu-latest
     # The bridge can spend 24+ minutes in its first llvmpipe draw.
-    # The high resolution strike film draws over 350 frames. Allow it longer.
-    timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 64 || contains(github.event.head_commit.message, '[frost-only]') && 49 || 35 }}
+    # Full sword arcs also render both facings and 1,600+ match frames.
+    # Allow time for the second side and reserve four minutes for upload.
+    timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 64 || contains(github.event.head_commit.message, '[frost-only]') && 49 || contains(github.event.head_commit.message, '[sword-arcs]') && 45 || 35 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,7 +78,7 @@ jobs:
 
       - name: Check four rigs, mirrored holds and transitions in Unity
         # Leave time to retain the finished frames if the software renderer stalls.
-        timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || 31 }}
+        timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || contains(github.event.head_commit.message, '[sword-arcs]') && 41 || 31 }}
         env:
           COURT_ARCS: ${{ contains(github.event.head_commit.message, '[sword-arcs]') && '1' || '0' }}
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}

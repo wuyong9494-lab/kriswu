@@ -125,6 +125,11 @@ def verify_directional(path, side, key, lead, shoulder):
     check(all(r["hands"] == "1" and 0 <= int(r["visible"]) <= int(r["total"]) and
               int(r["total"]) > 0 for r in pixels), f"Bad glove projection {name}")
     minimum = min((int(r["visible"])/int(r["total"]), int(r["t"])) for r in pixels)
+    check(minimum[0] >= .20, f"Sleeve hides {name} grip {minimum}")
+    if key == "back":
+        for joint in ("e", "w"):
+            jump = max(math.dist(point(a, joint), point(b, joint)) for a, b in zip(sleeve, sleeve[1:]))
+            check(jump < .23, f"Rear cut free arm {name} {joint} {jump:.3f}")
     print(name, "wrist step", round(peak("w"), 4), "minimum glove", round(100*minimum[0], 1), "t", minimum[1])
 
 

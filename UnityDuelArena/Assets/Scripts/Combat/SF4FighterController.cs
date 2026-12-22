@@ -746,8 +746,18 @@ namespace BladeRift.SF4
                     trail = f.MoveAge == 2 ? -8f : f.MoveAge == 3 ? 13f :
                         Mathf.SmoothStep(16f, 0f, Mathf.InverseLerp(4f, 8f, f.MoveAge));
                 }
+                // On the rear cut the loose elbow passes the hilt as the
+                // rear leg takes the weight. Lead the last part of the pivot
+                // with the elbow, then let the sleeve settle with the chest.
+                float pivot = 0f;
+                if (f.CurrentMove == MoveId.WeaponBack && !f.MoveStartedAirborne &&
+                    f.StunTicks == 0 && f.MoveAge > 1 && f.MoveAge < 7)
+                {
+                    pivot = f.MoveAge == 2 ? 3f :
+                        Mathf.SmoothStep(17f, 0f, Mathf.InverseLerp(3f, 7f, f.MoveAge));
+                }
                 if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
-                    lower <= 0f && clear <= 0f && trail == 0f) return;
+                    lower <= 0f && clear <= 0f && trail == 0f && pivot == 0f) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
                 ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(.62f*f.Facing,0f,f.Facing));
@@ -757,6 +767,7 @@ namespace BladeRift.SF4
                 // Couple the pull to the turn so the hand lags the elbow.
                 // The yaw is shared and the bend mirrors with the facing.
                 if (trail != 0f) ApplyWorldDeltaRotation(freeArm, trail, new Vector3(0f,-1f,-f.Facing));
+                if (pivot > 0f) ApplyWorldDeltaRotation(freeArm, pivot, new Vector3(0f,-.5f,-f.Facing));
                 // Tuck the cuff through the narrowest part of the pass,
                 // before the opposite forearm extends toward its contact.
                 // At age six the clavicle is already pulling back. Carrying
