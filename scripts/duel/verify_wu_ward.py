@@ -31,6 +31,18 @@ def verify(source):
     if contacts != {(side,test) for side in (-1,1) for test in ("block","tap","reply","shadow","break")}:
         errors.append("missing defensive contact")
     print("maxima", maximum, "errors", len(errors), errors[:8])
+    # Only the linked-cut capture records the extra mesh probes. A single
+    # missing side must still fail, without changing older defence captures.
+    if source.name == "ward.csv" and any((source.parent / f"turn_{side}.csv").exists()
+                                         for side in (1, -1)):
+        if __package__:
+            from .verify_wu_cut_entry import verify as verify_entry
+            from .verify_wu_turn import verify as verify_turn
+        else:
+            from verify_wu_cut_entry import verify as verify_entry
+            from verify_wu_turn import verify as verify_turn
+        verify_turn(source.parent)
+        verify_entry(source.parent)
     return bool(errors)
 
 

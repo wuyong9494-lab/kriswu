@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace BladeRift.SF4.Editor
 {
@@ -58,6 +59,642 @@ namespace BladeRift.SF4.Editor
 
         private static string CourtPos(Vector3 v) =>
             CourtNumber(v.x) + "," + CourtNumber(v.y) + "," + CourtNumber(v.z);
+
+        // GPU-rendered gameplay with the production environment, independent of
+        // the fixed-angle pose diagnostics. Never reframe a pose for a capture.
+        public static void CaptureLook()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                throw new InvalidOperationException("A rendering device is required.");
+            SF4iOSFrameworkBuilder.SetupURPAndMainScene();
+            string assets=Path.GetFullPath("../App/Resources/DuelCharacters");
+            string dir=Path.GetFullPath("../build/sf4-screenshots");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir,"blade_view.csv"),"shot,section,x,y,offsetX,offsetY"+Environment.NewLine);
+            string glintPass=Environment.GetEnvironmentVariable("LOOK_GLINT");
+            bool edgeReview=glintPass=="edge";
+            bool resumeFinish=glintPass=="finish-resume";
+            bool reviewFinish=glintPass=="finish" || resumeFinish;
+            using var reach=reviewFinish ? new StreamWriter(Path.Combine(dir,"reach.csv"),false) : null;
+            reach?.WriteLine("side,step,window,count,hp,wristX,wristY,wristZ,handU,handV,gripX,gripY,gripZ,gripU,gripV,"
+                +"heelX,heelY,heelZ,heelU,heelV,pointX,pointY,pointZ,pointU,pointV,"
+                +"foeBaseX,foeBaseY,foeBaseZ,baseU,baseV,foeTipX,foeTipY,foeTipZ,tipU,tipV");
+            using var onCatch=reviewFinish ? new StreamWriter(Path.Combine(dir,"on_catch.csv"),false) : null;
+            onCatch?.WriteLine("side,t,heelX,heelY,heelZ,pointX,pointY,pointZ,foeBaseX,foeBaseY,foeBaseZ,foeTipX,foeTipY,foeTipZ");
+            using var settle=reviewFinish ? new StreamWriter(Path.Combine(dir,"settle.csv"),false) : null;
+            settle?.WriteLine("side,test,t,move,hp,guard,up,roll,elbow,wrist,step,wx,wy,wz,tx,ty,tz,gripMM,file");
+            bool reviewGlint=glintPass=="1" || edgeReview;
+            using var glintLog=reviewGlint ? new StreamWriter(Path.Combine(dir,"glint.csv"),false) : null;
+            glintLog?.WriteLine("side,t,pressed,window,guarding,deflects,hp,glint,shot");
+            bool reviewImpact=Environment.GetEnvironmentVariable("LOOK_IMPACT")=="1";
+            int impactStep=0;
+            int.TryParse(Environment.GetEnvironmentVariable("LOOK_IMPACT_FROM"),out int firstImage);
+            if (reviewImpact && (firstImage<0 || firstImage>=560 || (firstImage&1)!=0))
+                throw new ArgumentOutOfRangeException(nameof(firstImage),"Resume on an even step between 0 and 558.");
+            using var impact=reviewImpact ? new StreamWriter(Path.Combine(dir,"impact.csv"),false) : null;
+            impact?.WriteLine("stage,side,attack,tick,damage,hp,stop,serial,vertices,age,u,v,sweep,bx,by,bz,tx,ty,tz,frame");
+            bool reviewWake=Environment.GetEnvironmentVariable("LOOK_WAKE")=="1";
+            using var wake=reviewWake ? new StreamWriter(Path.Combine(dir,"wake.csv"),false) : null;
+            wake?.WriteLine("stage,side,tick,age,stop,hp,vertices,samples,baseX,baseY,baseZ,tipX,tipY,tipZ,tipU,tipV,frame");
+            using var ground=reviewWake || reviewImpact || reviewFinish ? null : new StreamWriter(Path.Combine(dir,"ground.csv"),false);
+            ground?.WriteLine("stage,hero,side,action,tick,shot,rootY,soleL,soleR,bodyX,bodyZ,width,depth,opacity,leftOpacity,rightOpacity,leftError,rightError,bodyU,bodyV,leftU,leftV,rightU,rightV");
+            using var report=new StreamWriter(Path.Combine(dir,"framing.csv"),false);
+            report.WriteLine("stage,hero,side,shot,width,height,rootX,rootY,headX,headY,tipX,tipY,opponentX,opponentY,cameraZ");
+            bool previousStage=false;
+            Take(StageThemeId.Sanctuary,HeroId.WuYong,HeroId.XuXiao,1280,720);
+            Take(StageThemeId.BambooShrine,HeroId.WuYong,HeroId.SunDeng,1560,720);
+            Take(StageThemeId.CrimsonCliff,HeroId.XuXiao,HeroId.LiuQuanwei,1280,720);
+            Take(StageThemeId.FrostBridge,HeroId.SunDeng,HeroId.WuYong,1560,720);
+
+            void Take(StageThemeId theme,HeroId hero,HeroId enemy,int width,int height)
+            {
+                if (reviewGlint && theme!=StageThemeId.Sanctuary) return;
+                if ((reviewImpact || reviewFinish) && hero!=HeroId.WuYong) return;
+                string selected = Environment.GetEnvironmentVariable("LOOK_STAGE");
+                if (!string.IsNullOrEmpty(selected) && Array.IndexOf(selected.Split(','), theme.ToString()) < 0) return;
+                // Let the previous harness dispose its stage before reclaiming
+                // orphaned imported textures. Never collect between paired views.
+                if (previousStage) UnityEditor.EditorUtility.UnloadUnusedAssetsImmediate();
+                previousStage=true;
+                using var h=new TestHarness(hero,enemy,assets,withAtmosphere:true);
+                var cam=h.Cam;
+                var f=h.P1;
+                var g=h.P2;
+                cam.aspect=(float)width/height;
+                cam.nearClipPlane=.12f;
+                cam.farClipPlane=180f;
+                cam.clearFlags=CameraClearFlags.SolidColor;
+                var sun=CreateDirLight(h.Root.transform,"KeySun",Quaternion.identity,Color.white,1f,true);
+                SF4ArenaBootstrap.ApplyTsushimaStageLighting(theme,sun,cam);
+                h.HitFeel.SetKeySunLight(sun,sun.intensity);
+                h.HitFeel.ApplyGraphicsTier(2);
+                h.HitFeel.ApplyStageColorGrading(theme);
+                h.Atmo.ConfigureForStage(theme,assets);
+                h.Atmo.SimulateParticlesForCapture(1.45f);
+                var root=new GameObject("Stage");
+                root.transform.SetParent(h.Root.transform,false);
+                using var stage=LoadGlbInto(Path.Combine(assets,StageGlbName(theme)),root.transform,
+                    isHero:false,legacyAnim:false,out _,out _);
+                root.transform.position=new Vector3(-5f,0f,0f);
+                root.transform.rotation=Quaternion.Euler(0f,180f,0f);
+                SF4ArenaBootstrap.ConfigureStageShadows(root.transform);
+                h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
+                    playerHero=hero, opponentHero=enemy, glbRootPath=assets, stageTheme=theme,
+                    aiDifficulty=1, courtRules=true, enable20ClashBind=true
+                });
+                // URP inherits the target's format for the camera colour buffer.
+                // Keep lighting and bloom in HDR until after the ACES pass.
+                var target=new RenderTexture(width,height,24,RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear);
+                target.antiAliasing=2;
+                if (!target.Create()) throw new InvalidOperationException("Failed to create HDR camera target");
+                bool compare=Environment.GetEnvironmentVariable("LOOK_HDR_PAIR")=="1";
+                RenderTexture legacyTarget=null;
+                var pixels=new Texture2D(width,height,TextureFormat.RGB24,false);
+                RenderTexture armTarget=null;
+                Texture2D armPixels=null;
+                int count=0;
+                void Step(FighterInputState a,FighterInputState b)
+                {
+                    for(int i=0;i<120;i++)
+                    {
+                        h.HitFeel.Step(1f/60f,f.transform.position,f.Facing,f.Hero,g.transform.position,g.Facing,
+                            g.Hero,false,hitStopActive:h.Engine.HitStopTicks>0);
+                        if(!h.HitFeel.IsTimeFrozen) break;
+                    }
+                    h.Engine.StepDeterministicFixedTick(a,b);
+                    h.HitFeel.FitFinalPoseForCapture();
+                }
+                void Begin(int side,float gap)
+                {
+                    h.Engine.TriggerRematch();
+                    h.PrepareCleanBout(side*gap);
+                    f.Facing=side;
+                    g.Facing=-side;
+                    for(int t=0;t<65;t++) Step(default,default);
+                }
+                // The comparison is on the same final pose. Only replace the three
+                // contact patches while rendering the original distribution.
+                void SampleGround(int side,string action,int tick,string shot)
+                {
+                    var (body,left,right)=f.ContactShadowsForTest;
+                    var soles=f.SolesForTest;
+                    var a=soles.left.position;
+                    var b=soles.right.position;
+                    var origin=f.transform.position;
+                    float Opacity(Transform patch) => patch.GetComponent<Renderer>().sharedMaterial.GetColor("_Color").a;
+                    string Screen(Transform patch)
+                    {
+                        var p=cam.WorldToViewportPoint(patch.position);
+                        return CourtNumber(p.x)+","+CourtNumber(p.y);
+                    }
+                    float Error(Transform patch,Vector3 sole) => Vector3.ProjectOnPlane(patch.position-sole,Vector3.up).magnitude;
+                    ground.WriteLine(string.Join(",",theme,hero,side,action,tick,shot,CourtNumber(origin.y),
+                        CourtNumber(a.y),CourtNumber(b.y),CourtNumber(body.position.x),CourtNumber(body.position.z),
+                        CourtNumber(body.localScale.x),CourtNumber(body.localScale.y),CourtNumber(Opacity(body)),
+                        CourtNumber(Opacity(left)),CourtNumber(Opacity(right)),CourtNumber(Error(left,a)),
+                        CourtNumber(Error(right,b)),Screen(body),Screen(left),Screen(right)));
+                    if (string.IsNullOrEmpty(shot)) return;
+                    ground.Flush();
+                    var patches=new[]{body,left,right};
+                    var scale=Array.ConvertAll(patches,patch=>patch.localScale);
+                    var position=Array.ConvertAll(patches,patch=>patch.position);
+                    var original=Array.ConvertAll(patches,patch=>patch.GetComponent<Renderer>().sharedMaterial);
+                    var legacy=new Material(original[0]);
+                    try
+                    {
+                        var color=legacy.GetColor("_Color");
+                        color.a=.82f;
+                        legacy.SetColor("_Color",color);
+                        legacy.SetFloat("_Softness",.72f);
+                        foreach (var patch in patches) patch.GetComponent<Renderer>().sharedMaterial=legacy;
+                        bool feet=origin.y<.35f;
+                        float x=feet ? .5f*(a.x+b.x) : origin.x+f.DisplayRoomForTest+f.WuStrideForTest;
+                        float z=feet ? Mathf.Lerp(origin.z,.5f*(a.z+b.z),.7f) : origin.z;
+                        float spread=feet ? Mathf.Abs(a.x-b.x) : .55f;
+                        float size=Mathf.Lerp(1.22f,.56f,Mathf.Clamp01(origin.y/2.6f));
+                        body.position=new Vector3(x,.015f,z);
+                        body.localScale=new Vector3(size*Mathf.Clamp(.84f+spread*.42f,.88f,1.36f),size*.78f,1f);
+                        void OldFoot(Transform patch,Vector3 at)
+                        {
+                            float extent=Mathf.Lerp(.41f,0f,Mathf.Clamp01(at.y/.48f));
+                            patch.position=new Vector3(at.x,.019f,at.z);
+                            patch.localScale=new Vector3(1.18f*extent,extent,1f);
+                        }
+                        OldFoot(left,a);
+                        OldFoot(right,b);
+                        SaveCourtFrame(h,Path.Combine(dir,"old_ground_"+shot),target,pixels,false,shot.EndsWith(".png"));
+                    }
+                    finally
+                    {
+                        for(int i=0;i<patches.Length;i++)
+                        {
+                            patches[i].GetComponent<Renderer>().sharedMaterial=original[i];
+                            patches[i].position=position[i];
+                            patches[i].localScale=scale[i];
+                        }
+                        UnityEngine.Object.DestroyImmediate(legacy);
+                    }
+                }
+                const string finishProp="_CourtBladeFinish";
+                var steelMats=new HashSet<Material>();
+                if (reviewFinish || reviewGlint)
+                {
+                    foreach (var renderer in f.GetComponentsInChildren<Renderer>(true))
+                        foreach (var mat in renderer.sharedMaterials)
+                            if (mat!=null && mat.HasProperty("_BladeSteel") && mat.GetFloat("_BladeSteel")>.5f)
+                                steelMats.Add(mat);
+                    if (steelMats.Count==0) throw new InvalidDataException("Missing steel atlas");
+                }
+                void Frame(int side,string name)
+                {
+                    if (resumeFinish && theme==StageThemeId.Sanctuary && side==1) return;
+                    var shot=$"look_{theme}_{side}_{name}.png";
+                    // Render both material responses on one frozen simulation step.
+                    // Keep the original actor, light, lens and random particle states.
+                    bool pair=hero==HeroId.WuYong && (name=="stance" || name=="guard" || name=="contact");
+                    if (reviewFinish)
+                    {
+                        foreach (var mat in steelMats)
+                            if (!mat.HasProperty(finishProp) || mat.GetFloat(finishProp)<.5f)
+                                throw new InvalidDataException($"Missing neutral steel on {shot}");
+                        try
+                        {
+                            foreach (var mat in steelMats) mat.SetFloat(finishProp,0f);
+                            SaveCourtFrame(h,Path.Combine(dir,"before_"+shot),target,pixels,count==0,true);
+                        }
+                        finally { foreach (var mat in steelMats) mat.SetFloat(finishProp,1f); }
+                    }
+                    else if (pair)
+                    {
+                        var lane=Shader.GetGlobalVector("_DuelLaneBounce");
+                        if (lane.w < .99f) throw new InvalidDataException("Missing court lighting profile");
+                        try
+                        {
+                            Shader.SetGlobalVector("_DuelLaneBounce",new Vector4(lane.x,lane.y,lane.z,0f));
+                            SaveCourtFrame(h,Path.Combine(dir,"before_"+shot),target,pixels,count==0,true);
+                        }
+                        finally { Shader.SetGlobalVector("_DuelLaneBounce",lane); }
+                    }
+                    SaveCourtFrame(h,Path.Combine(dir,shot),target,pixels,count++==0 && !pair,true);
+                    if (compare && (name=="stance" || name=="guard" || name=="contact"))
+                    {
+                        if (legacyTarget==null)
+                        {
+                            legacyTarget=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                            legacyTarget.antiAliasing=2;
+                            if (!legacyTarget.Create()) throw new InvalidOperationException("Failed to create control target");
+                        }
+                        SaveCourtFrame(h,Path.Combine(dir,"ldr_"+shot),legacyTarget,pixels,false,true);
+                    }
+                    if (pair || reviewGlint || reviewFinish)
+                    {
+                        // Positions along the curved blade in the bound socket.
+                        // Log the half-width too so the audit can reject edge-on
+                        // projections without thresholding the colour under test.
+                        var socket=Array.Find(f.GetComponentsInChildren<Transform>(true),
+                            node=>node.name=="WuView_weapon_r");
+                        if (socket==null) throw new InvalidDataException("Wu weapon socket missing");
+                        var centers=new[]{new Vector2(.016f,.454f),new Vector2(.026f,.598f),
+                            new Vector2(.039f,.741f),new Vector2(.055f,.885f),
+                            new Vector2(.078f,1.029f),new Vector2(.106f,1.172f)};
+                        using var bladeLog=new StreamWriter(Path.Combine(dir,"blade_view.csv"),true);
+                        for (int j=0;j<centers.Length;j++)
+                        {
+                            Vector3 v=new Vector3(-centers[j].x,-.0033f,-centers[j].y);
+                            Vector3 middle=cam.WorldToViewportPoint(socket.TransformPoint(v));
+                            Vector3 offset=cam.WorldToViewportPoint(socket.TransformPoint(v+Vector3.right*.026f))-middle;
+                            bladeLog.WriteLine(string.Join(",",shot,j,CourtNumber(middle.x),CourtNumber(middle.y),
+                                CourtNumber(offset.x),CourtNumber(offset.y)));
+                        }
+                    }
+                    string Project(Vector3 point)
+                    {
+                        var xy=cam.WorldToViewportPoint(point);
+                        return CourtNumber(xy.x)+","+CourtNumber(xy.y);
+                    }
+                    f.SampleCrossing(out _,out var tip);
+                    report.WriteLine(string.Join(",",theme,hero,side,shot,width,height,Project(f.transform.position),
+                        Project(f.HeadTransform.position),Project(tip),Project(g.HeadTransform.position),CourtNumber(cam.transform.position.z)));
+                    report.Flush();
+                    if(ground!=null && (name=="stance" || name=="guard" || name=="rise"))
+                        SampleGround(side,name,-1,side==1 ? shot : "");
+                }
+                // Old brush, clean scene and live brush use one and the same
+                // mesh, camera and combat tick. Restore all renderer state even
+                // when writing a reference image fails.
+                void CompareWake(SF4BladeRibbonTrail trail, string name)
+                {
+                    var renderer=trail.Root.GetComponent<MeshRenderer>();
+                    var material=renderer.sharedMaterial;
+                    const string mode="_IsRibbonTrail";
+                    if (trail.ActiveVertexCount<4 || !renderer.enabled || !trail.Root.activeInHierarchy ||
+                        !material.HasProperty(mode) || material.GetFloat(mode)!=2f)
+                        throw new InvalidDataException($"Inactive Wu trail on {name}");
+                    try
+                    {
+                        renderer.enabled=false;
+                        SaveCourtFrame(h,Path.Combine(dir,"clean_"+name),target,pixels,false,true);
+                        renderer.enabled=true;
+                        material.SetFloat(mode,1f);
+                        SaveCourtFrame(h,Path.Combine(dir,"wide_"+name),target,pixels,false,true);
+                    }
+                    finally
+                    {
+                        renderer.enabled=true;
+                        material.SetFloat(mode,2f);
+                    }
+                }
+                void Strike(int side)
+                {
+                    Begin(side,1.54f);
+                    int hp=g.Health;
+                    int hit=-1;
+                    bool log=reviewWake && hero==HeroId.WuYong;
+                    for(int t=0;t<55;t++)
+                    {
+                        Step(new FighterInputState {weaponPressed=t==0},default);
+                        bool first=hit<0 && g.Health<hp;
+                        if(first)
+                        {
+                            hit=t;
+                            if(side==1 || reviewFinish) Frame(side,"contact");
+                            if(!log) break;
+                        }
+                        if(!log) continue;
+                        var trail=f.ActiveBladeTrail;
+                        string name="";
+                        int elapsed=t-hit;
+                        bool sequence=theme==StageThemeId.Sanctuary &&
+                            ((hit<0 && t==9) || (hit>=0 &&
+                             (elapsed==3 || elapsed==8 || elapsed==11 || elapsed==15 || elapsed==23)));
+                        if(first || sequence)
+                        {
+                            name=first && side==1 ? $"look_{theme}_1_contact.png" : $"wake_{theme}_{side}_{t:D2}.png";
+                            if(!first || side!=1)
+                                SaveCourtFrame(h,Path.Combine(dir,name),target,pixels,false,true);
+                            if(first) CompareWake(trail,name);
+                        }
+                        f.SampleDisplayBlade(out var grip,out var point);
+                        var projected=cam.WorldToViewportPoint(point);
+                        wake.WriteLine(string.Join(",",theme,side,t,f.MoveAge,h.Engine.HitStopTicks,g.Health,
+                            trail.ActiveVertexCount,trail.TotalSamplesEmitted,CourtPos(grip),CourtPos(point),
+                            CourtNumber(projected.x),CourtNumber(projected.y),name));
+                    }
+                    if(hit<0) throw new InvalidDataException($"No contact for {hero} facing {side}");
+                    wake?.Flush();
+                }
+                void CaptureImpact(int side,bool heavy)
+                {
+                    Begin(side,heavy ? 1.62f : 1.54f);
+                    int hp=g.Health,hit=-1;
+                    string attack=heavy ? "heavy" : "jab";
+                    string prefix=$"cut_{theme}_{side}_{attack}_";
+                    for (int t=0;t<(heavy ? 84 : 56);t++)
+                    {
+                        Step(new FighterInputState {weaponPressed=!heavy&&t==0,weaponHeldHeavy=heavy&&t==0},default);
+                        int damage=hp-g.Health;
+                        hp=g.Health;
+                        var fx=h.Vfx;
+                        if (damage>0)
+                        {
+                            if (hit>=0 || !fx.CourtSteelCutForTest || fx.CourtVerticesForTest==0)
+                                throw new InvalidDataException($"Missing or repeated steel contact {prefix}{t}");
+                            hit=t;
+                        }
+                        int age=hit<0 ? -1 : t-hit;
+                        string frame="";
+                        Vector3 xy=hit<0 ? Vector3.zero : cam.WorldToViewportPoint(fx.CourtPointForTest);
+                        f.SampleDisplayBlade(out var heel,out var tip);
+                        string file=prefix+t.ToString("D2");
+                        // Resume a timed-out film by replaying all inputs and
+                        // skipping only the already archived camera draws.
+                        bool draw=impactStep++>=firstImage;
+                        if (draw && (t&1)==0)
+                        {
+                            frame=file+".jpg";
+                            SaveCourtFrame(h,Path.Combine(dir,frame),target,pixels,count++==0,false);
+                        }
+                        // One lossless set at contact. For motion comparisons replay
+                        // only the particle geometry; never step the simulation twice.
+                        if (draw && age>=0 && fx.CourtVerticesForTest>0 && ((t&1)==0 || age==0))
+                        {
+                            try
+                            {
+                                if (age==0)
+                                {
+                                    SaveCourtFrame(h,Path.Combine(dir,file+".png"),target,pixels,false,true);
+                                    fx.CompareCutForTest(cam,2);
+                                    SaveCourtFrame(h,Path.Combine(dir,"clean_"+file+".png"),target,pixels,false,true);
+                                }
+                                fx.CompareCutForTest(cam,1);
+                                if (age==0)
+                                    SaveCourtFrame(h,Path.Combine(dir,"old_"+file+".png"),target,pixels,false,true);
+                                if (frame!="")
+                                    SaveCourtFrame(h,Path.Combine(dir,"old_"+frame),target,pixels,false,false);
+                            }
+                            finally { fx.CompareCutForTest(cam,0); }
+                        }
+                        impact.WriteLine(string.Join(",",theme,side,attack,t,damage,hp,h.Engine.HitStopTicks,
+                            fx.CourtContactCountForTest,fx.CourtVerticesForTest,CourtNumber(fx.CourtAgeForTest),
+                            CourtNumber(xy.x),CourtNumber(xy.y),CourtNumber(fx.CourtSweepForTest),
+                            CourtPos(heel),CourtPos(tip),frame));
+                        impact.Flush();
+                    }
+                    if (hit<0) throw new InvalidDataException("No blade contact for "+prefix);
+                    Debug.Log($"[SF4VisualSelfCheck] {prefix} contact on {hit}, completed {impactStep}/560 input steps.");
+                }
+                void CaptureJumps()
+                {
+                    if (ground==null) return;
+                    foreach (int side in new[]{1,-1})
+                    {
+                        Begin(side,3.24f);
+                        bool rose=false,landed=false;
+                        for (int t=0;t<80;t++)
+                        {
+                            Step(new FighterInputState {vertical=t<2 ? 1 : 0},default);
+                            float y=f.transform.position.y;
+                            bool landing=rose && !landed && y<=.01f;
+                            if(y>.35f) rose=true;
+                            if(landing) landed=true;
+                            string file="";
+                            if(side==1 && hero==HeroId.WuYong && (t==2 || t==7 || t==18 || landing))
+                            {
+                                file=$"jump_{theme}_{t:00}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,file),target,pixels,false,false);
+                            }
+                            SampleGround(side,"jump",t,file);
+                        }
+                    }
+                    ground.Flush();
+                }
+                // No camera draws are needed for either jump on the bridge.
+                // Flush both traces before the expensive first software draw.
+                bool earlyJumps=theme==StageThemeId.FrostBridge;
+                try
+                {
+                    if (reviewFinish)
+                    {
+                        foreach (int side in new[]{1,-1})
+                        {
+                            Begin(side,3.24f);
+                            Frame(side,"stance");
+                            for (int i=0;i<32;i++) Step(new FighterInputState {guardHeld=true},default);
+                            Frame(side,"guard");
+                            Strike(side);
+                            if (theme!=StageThemeId.Sanctuary) continue;
+
+                            // At arm's length a projected overlap does not imply a 3-D hit.
+                            // Record the final view rig and both displayed blade segments.
+                            Begin(side,1.30f);
+                            var nodes=f.GetComponentsInChildren<Transform>(true);
+                            var wristNode=Array.Find(nodes,x=>x.name=="WuView_hand_r");
+                            var gripNode=Array.Find(nodes,x=>x.name=="WuView_weapon_r");
+                            if (wristNode==null || gripNode==null) throw new InvalidDataException("Missing Wu view rig");
+                            string Location(Vector3 p)
+                            {
+                                var screen=cam.WorldToViewportPoint(p);
+                                return CourtPos(p)+","+CourtNumber(screen.x)+","+CourtNumber(screen.y);
+                            }
+                            var shoulderNode=Array.Find(nodes,x=>x.name=="WuView_arm_r");
+                            var elbowNode=Array.Find(nodes,x=>x.name=="WuView_forearm_r");
+                            if (shoulderNode==null || elbowNode==null) throw new InvalidDataException("Missing arm");
+                            Quaternion lastUpper=shoulderNode.localRotation;
+                            void RecordArm(string test,int tick)
+                            {
+                                f.SampleCrossing(out var baseNow,out var tipNow);
+                                var upper=shoulderNode.localRotation;
+                                var poseRoll=Mathf.DeltaAngle(0f,2f*Mathf.Atan2(upper.y,upper.w)*Mathf.Rad2Deg);
+                                string file=$"arm_{side}_{test}_{tick:D3}.jpg";
+                                settle.WriteLine(string.Join(",",side,test,tick,(int)f.CurrentMove,f.Health,f.IsGuarding?1:0,
+                                    CourtNumber((tipNow-baseNow).normalized.y),CourtNumber(poseRoll),
+                                    CourtNumber(Vector3.Angle(shoulderNode.up,elbowNode.up)),
+                                    CourtNumber(Vector3.Angle(elbowNode.up,wristNode.up)),
+                                    CourtNumber(Quaternion.Angle(upper,lastUpper)),
+                                    CourtPos(wristNode.position-f.transform.position),CourtPos(tipNow-f.transform.position),
+                                    CourtNumber(Vector3.Distance(gripNode.position,wristNode.position)*1000f),file));
+                                lastUpper=upper;
+                                settle.Flush();
+                                // Resume the same fixed-step stream. Keep one overlap
+                                // at t130 and regenerate all pose data to check it.
+                                if (resumeFinish && side==1 && (test=="tap" || tick<130)) return;
+                                // Sequence checks need every step, but only the paired
+                                // material stills need a full 720p render on llvmpipe.
+                                if (armTarget==null)
+                                {
+                                    armTarget=new RenderTexture(640,360,24,RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear);
+                                    armTarget.antiAliasing=2;
+                                    if (!armTarget.Create()) throw new InvalidOperationException("Guard sequence target");
+                                    armPixels=new Texture2D(640,360,TextureFormat.RGB24,false);
+                                }
+                                SaveCourtFrame(h,Path.Combine(dir,file),armTarget,armPixels,false,false);
+                            }
+                            int startHealth=f.Health, startCount=h.Engine.DeflectsForTest;
+                            int firstHit=SF4HeroCatalog.FrameData(enemy,MoveId.Jab).startup;
+                            for (int t=0;t<36;t++)
+                            {
+                                Step(new FighterInputState {guardHeld=t==firstHit-3},new FighterInputState {weaponPressed=t==0});
+                                if (t>=6) RecordArm("tap",t);
+                                if (t<firstHit-4 || t>firstHit+2) continue;
+                                int caught=h.Engine.DeflectsForTest-startCount;
+                                if (f.Health!=startHealth || caught!=(t>=firstHit?1:0))
+                                    throw new InvalidDataException($"Unexpected deflection on {side}, {t}");
+                                f.SampleCrossing(out var heel,out var point);
+                                g.SampleCrossing(out var foeBase,out var foeTip);
+                                reach.WriteLine(string.Join(",",side,t,f.ParryWindowTicks,caught,f.Health,
+                                    Location(wristNode.position),Location(gripNode.position),Location(heel),
+                                    Location(point),Location(foeBase),Location(foeTip)));
+                                if (t==firstHit-2) Frame(side,"meet");
+                                if (t==firstHit)
+                                {
+                                    var axes=h.Engine.DeflectAxesForTest;
+                                    onCatch.WriteLine(string.Join(",",side,t,CourtPos(axes.heel),CourtPos(axes.tip),
+                                        CourtPos(axes.otherBase),CourtPos(axes.otherTip)));
+                                    Frame(side,"deflect");
+                                }
+                            }
+                            reach.Flush();
+                            onCatch.Flush();
+                            Begin(side,1.43f);
+                            bool chained=false,finished=false;
+                            int freeSteps=0;
+                            for (int t=0;t<178 && freeSteps<32;t++)
+                            {
+                                var command=new FighterInputState {weaponPressed=t==0};
+                                if (!chained && f.CurrentMove==MoveId.Jab && f.MoveAge==14)
+                                    chained=command.weaponPressed=true;
+                                if (!finished && f.CurrentMove==MoveId.Cross && f.MoveAge==16)
+                                    finished=command.weaponPressed=true;
+                                if (t>0 && f.CurrentMove==MoveId.None)
+                                    command.guardHeld=++freeSteps<=16;
+                                Step(command,default);
+                                if (t>=105) RecordArm("combo",t);
+                                else lastUpper=shoulderNode.localRotation;
+                            }
+                            settle.Flush();
+                        }
+                        return;
+                    }
+                    if (reviewGlint)
+                    {
+                        // Both draws use the final skin, camera and simulation step.
+                        // Change only the response of the selected odachi atlas.
+                        const string flag="_CourtParryGlint";
+                        var cameraData=cam.GetUniversalAdditionalCameraData();
+                        if (edgeReview)
+                        {
+                            // Exercise both power and refresh-rate changes before capturing.
+                            foreach (var pair in new[]{(2,60),(3,120),(3,90),(3,60),(0,60),(1,60),(2,60)})
+                            {
+                                h.HitFeel.ApplyGraphicsTier(pair.Item1,pair.Item2);
+                                bool high=pair.Item1>=2;
+                                var expected=high && pair.Item2==60
+                                    ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
+                                if (cam.allowMSAA!=high || !cameraData.renderPostProcessing || cameraData.antialiasing!=expected)
+                                    throw new InvalidDataException("Wrong camera anti-aliasing for "+pair);
+                            }
+                        }
+                        int hit=SF4HeroCatalog.FrameData(enemy,MoveId.Jab).startup;
+                        foreach (int side in new[]{1,-1})
+                        {
+                            Begin(side,1.30f);
+                            int initial=f.Health;
+                            int deflections=h.Engine.DeflectsForTest;
+                            for (int t=0;t<=hit+2;t++)
+                            {
+                                bool pressed=t==hit-3;
+                                Step(new FighterInputState {guardHeld=pressed},new FighterInputState {weaponPressed=t==0});
+                                if (t<hit-4) continue;
+                                bool lit=f.ParryWindowTicks>0;
+                                int countNow=h.Engine.DeflectsForTest-deflections;
+                                if (f.Health!=initial || countNow!=(t>=hit?1:0) || lit!=(t>=hit-3 && t<hit))
+                                    throw new InvalidDataException($"Unexpected deflection on {side}, {t}");
+                                string name=$"glint_{t:D2}";
+                                string file=$"look_{theme}_{side}_{name}.png";
+                                foreach (var mat in steelMats)
+                                    if (!mat.HasProperty(flag) || (mat.GetFloat(flag)>.5f)!=lit)
+                                        throw new InvalidDataException($"Wrong glint on {side}, {t}");
+                                Frame(side,name);
+                                if (edgeReview && (lit || t==hit))
+                                {
+                                    var previousAA=cameraData.antialiasing;
+                                    if (previousAA!=AntialiasingMode.FastApproximateAntialiasing)
+                                        throw new InvalidDataException("Missing edge filtering");
+                                    try
+                                    {
+                                        cameraData.antialiasing=AntialiasingMode.None;
+                                        SaveCourtFrame(h,Path.Combine(dir,"aa_off_"+file),target,pixels,false,true);
+                                    }
+                                    finally { cameraData.antialiasing=previousAA; }
+                                }
+                                else if (lit)
+                                {
+                                    try
+                                    {
+                                        foreach (var mat in steelMats) mat.SetFloat(flag,0f);
+                                        SaveCourtFrame(h,Path.Combine(dir,"old_"+file),target,pixels,false,true);
+                                    }
+                                    finally { foreach (var mat in steelMats) mat.SetFloat(flag,1f); }
+                                }
+                                glintLog.WriteLine(string.Join(",",side,t,pressed?1:0,f.ParryWindowTicks,
+                                    f.IsGuarding?1:0,countNow,f.Health,lit?1:0,file));
+                                glintLog.Flush();
+                            }
+                        }
+                        return;
+                    }
+                    if (reviewImpact)
+                    {
+                        foreach (bool heavy in new[]{false,true})
+                            foreach (int face in new[]{1,-1}) CaptureImpact(face,heavy);
+                        return;
+                    }
+                    if (earlyJumps) CaptureJumps();
+                    foreach(int side in new[]{1,-1})
+                    {
+                        Begin(side,3.24f);
+                        Frame(side,"stance");
+                        for(int t=0;t<32;t++) Step(new FighterInputState {guardHeld=true},default);
+                        Frame(side,"guard");
+                        if (hero == HeroId.WuYong)
+                        {
+                            // Strike and follow-through are sampled at the high blade arcs
+                            // measured in the mirrored 60 Hz ward trace, including hit stop.
+                            Begin(side,1.62f);
+                            for(int t=0;t<=24;t++)
+                                Step(new FighterInputState {kickPressed=t==0,vertical=t==0?1:0},default);
+                            Frame(side,"rise");
+                            Begin(side,1.62f);
+                            for(int t=0;t<=60;t++)
+                                Step(new FighterInputState {weaponPressed=t==0,moveX=t==0?side:0},default);
+                            Frame(side,"return");
+                        }
+                    }
+                    Strike(1);
+                    if (reviewWake && hero==HeroId.WuYong) Strike(-1);
+                    if (!earlyJumps) CaptureJumps();
+                    report.Flush();
+                }
+                finally
+                {
+                    cam.targetTexture=null;
+                    if (armTarget!=null)
+                    {
+                        armTarget.Release();
+                        UnityEngine.Object.DestroyImmediate(armTarget);
+                        UnityEngine.Object.DestroyImmediate(armPixels);
+                    }
+                    if (legacyTarget!=null)
+                    {
+                        legacyTarget.Release();
+                        UnityEngine.Object.DestroyImmediate(legacyTarget);
+                    }
+                    target.Release();
+                    UnityEngine.Object.DestroyImmediate(target);
+                    UnityEngine.Object.DestroyImmediate(pixels);
+                }
+            }
+        }
 
         public static void CaptureDefense() => RunCourtCapture(collarOnly:false,defenseOnly:true);
         public static void CaptureCollar() => RunCourtCapture(collarOnly: true);
@@ -115,12 +752,22 @@ namespace BladeRift.SF4.Editor
             var cam=h.Cam;
             var active=RenderTexture.active;
             var previous=cam.targetTexture;
+            var previousWrite=GL.sRGBWrite;
+            RenderTexture display=null;
             try
             {
                 cam.targetTexture=target;
                 if(warmup) cam.Render();
                 cam.Render();
-                RenderTexture.active=target;
+                if (target.format==RenderTextureFormat.ARGBHalf)
+                {
+                    // Resolve into the same sRGB byte format used by PNG and JPG.
+                    display=RenderTexture.GetTemporary(target.width,target.height,0,
+                        RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                    GL.sRGBWrite=true;
+                    Graphics.Blit(target,display);
+                }
+                RenderTexture.active=display!=null ? display : target;
                 pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
                 pixels.Apply(false);
                 File.WriteAllBytes(path,png ? pixels.EncodeToPNG() : pixels.EncodeToJPG(83));
@@ -129,6 +776,8 @@ namespace BladeRift.SF4.Editor
             {
                 cam.targetTexture=previous;
                 RenderTexture.active=active;
+                GL.sRGBWrite=previousWrite;
+                if (display!=null) RenderTexture.ReleaseTemporary(display);
             }
         }
 
@@ -241,6 +890,271 @@ namespace BladeRift.SF4.Editor
             }
         }
 
+        // Same three skinned odachi vertices as RecordWuBouts. A socket alone
+        // cannot detect a reversed edge or a changed inverse bind.
+        private sealed class CourtSteel : IDisposable
+        {
+            readonly SkinnedMeshRenderer steel;
+            readonly Mesh mesh;
+            readonly List<Vector3> vertices = new List<Vector3>(1611);
+            public CourtSteel(SF4FighterController fighter)
+            {
+                foreach(var sk in fighter.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    if(sk.sharedMesh!=null && sk.sharedMesh.vertexCount==1611 &&
+                        (sk.name.IndexOf("Shogun",StringComparison.OrdinalIgnoreCase)>=0 ||
+                         sk.sharedMesh.name.IndexOf("Shogun",StringComparison.OrdinalIgnoreCase)>=0)) steel=sk;
+                if(steel==null) throw new InvalidDataException("Wu odachi skin missing");
+                mesh=new Mesh();
+            }
+            public void Sample(out Vector3 tip,out Vector3 cut,out Vector3 edge)
+            {
+                steel.BakeMesh(mesh,false);
+                mesh.GetVertices(vertices);
+                Vector3 Vertex(int i)=>steel.transform.position+steel.transform.rotation*vertices[i];
+                tip=Vertex(1126);
+                cut=Vertex(1232);
+                edge=(cut-Vertex(1143)).normalized;
+            }
+            public void Dispose()=>UnityEngine.Object.DestroyImmediate(mesh);
+        }
+
+        // Projected coverage cannot tell if a glove is behind another mesh
+        // or cutting through it. Test transverse triangle crossings in 3D,
+        // separately from the depth mask. Shared edges, coplanar faces and
+        // complete containment are not classified as crossings.
+        sealed class SwordGloveProbe
+        {
+            readonly struct Face
+            {
+                public readonly Vector3 a, b, c;
+                public readonly Bounds box;
+                public readonly byte part;
+                public Face(Vector3 a, Vector3 b, Vector3 c, Bounds box, byte part)
+                {
+                    this.a=a; this.b=b; this.c=c; this.box=box; this.part=part;
+                }
+
+                bool PiercedBy(Vector3 u, Vector3 v)
+                {
+                    Vector3 edge=b-a, across=c-a, dir=v-u;
+                    Vector3 h=Vector3.Cross(dir,across);
+                    float det=Vector3.Dot(edge,h);
+                    if (Mathf.Abs(det)<1e-12f) return false;
+                    Vector3 r=u-a;
+                    float x=Vector3.Dot(r,h)/det;
+                    if (x<=0f || x>=1f) return false;
+                    Vector3 q=Vector3.Cross(r,edge);
+                    float y=Vector3.Dot(dir,q)/det;
+                    if (y<=0f || x+y>=1f) return false;
+                    float t=Vector3.Dot(across,q)/det;
+                    return t>0.00001f && t<0.99999f;
+                }
+
+                public bool Crosses(Face f) => box.Intersects(f.box) &&
+                    (PiercedBy(f.a,f.b) || PiercedBy(f.b,f.c) || PiercedBy(f.c,f.a) ||
+                     f.PiercedBy(a,b) || f.PiercedBy(b,c) || f.PiercedBy(c,a));
+            }
+
+            readonly List<Face> hand = new List<Face>();
+            readonly List<(Vector3[] vertices, int[] indices, byte part)> surfaces =
+                new List<(Vector3[], int[], byte)>();
+            readonly Vector3 grip;
+            public float BindError = -1f;
+            public SwordGloveProbe(Vector3 center) => grip = center;
+            public void Add(Vector3[] points, int[] indices, bool right, byte part)
+            {
+                if (part == 6) return; // Intentional contact with Wu's own grip.
+                // Keep world vertices until we know the full glove bounds.
+                // Renderer enumeration order is independent of the skeleton.
+                if (!right)
+                {
+                    surfaces.Add(((Vector3[])points.Clone(),indices,part));
+                    return;
+                }
+                for (int i=0; i<indices.Length; i+=3)
+                    hand.Add(MakeFace(points, indices, i, 0));
+            }
+
+            static Face MakeFace(Vector3[] points, int[] indices, int i, byte part)
+            {
+                Vector3 a=points[indices[i]], b=points[indices[i+1]], c=points[indices[i+2]];
+                Bounds box=new Bounds(a,Vector3.zero);
+                box.Encapsulate(b);
+                box.Encapsulate(c);
+                return new Face(a,b,c,box,part);
+            }
+
+            public void Write(StreamWriter log, int tick, int total, int visible, int opponent,
+                StreamWriter cloud=null)
+            {
+                if (hand.Count==0) throw new InvalidDataException("Missing sword glove surface");
+                Bounds bounds=hand[0].box;
+                foreach (var face in hand) bounds.Encapsulate(face.box);
+                // A compact, grip-relative point cloud for offline pose fitting.
+                // Quantization is never used by the intersection test.
+                var saved=new HashSet<Vector3Int>();
+                void Save(Vector3 v, int part)
+                {
+                    if (cloud==null) return;
+                    Vector3Int mm=Vector3Int.RoundToInt((v-grip)*1000f);
+                    if (saved.Add(mm)) cloud.WriteLine(string.Join(",",tick,part,mm.x,mm.y,mm.z));
+                }
+                if (cloud!=null)
+                    foreach (var triangle in hand)
+                    {
+                        Save(triangle.a,0);
+                        Save(triangle.b,0);
+                        Save(triangle.c,0);
+                    }
+                int candidates=0;
+                var hits=new int[9];
+                Vector3 contact=Vector3.zero;
+                int count=0;
+                foreach (var surface in surfaces)
+                {
+                    if (cloud!=null)
+                    {
+                        saved.Clear();
+                        foreach (var v in surface.vertices)
+                            if (bounds.SqrDistance(v)<.04f) Save(v,surface.part);
+                    }
+                    for (int i=0; i<surface.indices.Length; i+=3)
+                    {
+                        var face=MakeFace(surface.vertices,surface.indices,i,surface.part);
+                        if (!bounds.Intersects(face.box)) continue;
+                        ++candidates;
+                        foreach (var triangle in hand)
+                        {
+                            if (!triangle.Crosses(face)) continue;
+                            ++hits[face.part];
+                            contact+=(triangle.a+triangle.b+triangle.c)/3f - bounds.center;
+                            ++count;
+                            break;
+                        }
+                    }
+                }
+                if (count>0) contact/=count;
+                log.WriteLine(string.Join(",",tick,total,visible,opponent,hand.Count,candidates,
+                    CourtNumber(contact.x),CourtNumber(contact.y),CourtNumber(contact.z),
+                    hits[3],hits[2],hits[4],hits[5],hits[7],hits[8],hits[1],CourtNumber(BindError)));
+            }
+        }
+
+        // Compare rigid glove vertices to a second path using the skin's
+        // inverse binds. A scale mistake here shifts the measured glove away
+        // from its own grip even if the actual sword attachment is correct.
+        static float CheckGloveSpace(SkinnedMeshRenderer skin, Vector3[] baked)
+        {
+            var source=skin.sharedMesh;
+            var rest=source.vertices;
+            var weights=source.boneWeights;
+            var inverse=source.bindposes;
+            var bones=skin.bones;
+            float error=-1f;
+            for (int i=0; i<weights.Length; ++i)
+            {
+                var w=weights[i];
+                if (w.weight0 < .99999f) continue;
+                int b=w.boneIndex0;
+                var world=bones[b].TransformPoint(inverse[b].MultiplyPoint3x4(rest[i]));
+                error=Mathf.Max(error,Vector3.Distance(world,baked[i]));
+            }
+            return error;
+        }
+
+        // Editor-only depth comparison around the bound right hand. Rasterize
+        // both fighters' skinned geometry in a small crop of the live camera.
+        // This is opaque geometry coverage, independent of colour and sparks.
+        private static void MeasureSwordHand(StreamWriter log, Camera camera, SF4FighterController owner,
+            SF4FighterController opponent, Transform grip, string action, int tick, StreamWriter surfaces=null, StreamWriter cloud=null)
+        {
+            var probe = surfaces==null ? null : new SwordGloveProbe(grip.position);
+            const int samples = 3, size = 72*samples;
+            Vector3 center = camera.WorldToViewportPoint(grip.position);
+            float[] glove = new float[size*size], others = new float[size*size];
+            byte[] occluder = new byte[size*size];
+            var mesh = new Mesh();
+            int hands = 0;
+            try
+            {
+                void Draw(SF4FighterController fighter)
+                {
+                    foreach (var skin in fighter.GetComponentsInChildren<SkinnedMeshRenderer>())
+                    {
+                        if (!skin.enabled || skin.sharedMesh == null) continue;
+                        string tag = (skin.name+" "+skin.sharedMesh.name+" "+
+                            (skin.sharedMaterial != null ? skin.sharedMaterial.name : "")).ToLowerInvariant();
+                        mesh.Clear();
+                        skin.BakeMesh(mesh, false);
+                        // Like CourtSteel.Sample, BakeMesh(false) already
+                        // includes the skin scale. Apply only the rigid frame.
+                        var toWorld = Matrix4x4.TRS(skin.transform.position,
+                            skin.transform.rotation,Vector3.one);
+                        bool right = fighter == owner && tag.Contains("reed_glove") &&
+                            (tag.Contains("glove_r") || (!tag.Contains("glove_l ") &&
+                            (toWorld.MultiplyPoint3x4(mesh.bounds.center)-grip.position).sqrMagnitude < .04f));
+                        if (right) ++hands;
+                        byte group = (byte)(fighter != owner ? 3 : tag.Contains("flame_legs") ? 2 :
+                            tag.Contains("flame_details") ? 4 : tag.Contains("flame_top") ? 5 :
+                            tag.Contains("wpn_") ? 6 : tag.Contains("flame_body") ? 7 :
+                            tag.Contains("flame_armor") ? 8 : 1);
+                        float[] buffer = right ? glove : others;
+                        Vector3[] pts = mesh.vertices;
+                        int[] indices = mesh.triangles;
+                        for (int i=0; i<pts.Length; ++i) pts[i]=toWorld.MultiplyPoint3x4(pts[i]);
+                        if (right && probe!=null) probe.BindError=CheckGloveSpace(skin,pts);
+                        probe?.Add(pts,indices,right,group);
+                        for (int i=0; i<pts.Length; ++i)
+                        {
+                            Vector3 v = camera.WorldToViewportPoint(pts[i]);
+                            pts[i] = new Vector3(size*.5f + (v.x-center.x)*640f*samples,
+                                size*.5f + (v.y-center.y)*360f*samples, v.z>0f ? 1f/v.z : 0f);
+                        }
+                        for (int i=0; i<indices.Length; i+=3)
+                        {
+                            Vector3 a=pts[indices[i]], b=pts[indices[i+1]], c=pts[indices[i+2]];
+                            float x0=Mathf.Min(a.x,Mathf.Min(b.x,c.x)), x1=Mathf.Max(a.x,Mathf.Max(b.x,c.x));
+                            float y0=Mathf.Min(a.y,Mathf.Min(b.y,c.y)), y1=Mathf.Max(a.y,Mathf.Max(b.y,c.y));
+                            if (x0>=size || y0>=size || x1<0f || y1<0f) continue;
+                            Vector3 u=b-a, v=c-a;
+                            float det=u.x*v.y-u.y*v.x;
+                            if (Mathf.Abs(det)<.00001f) continue;
+                            int endX=Mathf.Min(size,Mathf.CeilToInt(x1)), endY=Mathf.Min(size,Mathf.CeilToInt(y1));
+                            for (int y=Mathf.Max(0,(int)y0);y<endY;++y)
+                            for (int x=Mathf.Max(0,(int)x0);x<endX;++x)
+                            {
+                                float dx=x+.5f-a.x, dy=y+.5f-a.y;
+                                float s=(dx*v.y-dy*v.x)/det, t=(dy*u.x-dx*u.y)/det;
+                                if (s<0f || t<0f || s+t>1f) continue;
+                                int k=y*size+x;
+                                float z=a.z+s*u.z+t*v.z;
+                                if (z<=buffer[k]) continue;
+                                buffer[k]=z;
+                                if (!right) occluder[k]=group;
+                            }
+                        }
+                    }
+                }
+                Draw(owner);
+                Draw(opponent);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(mesh); }
+
+            int total=0, visible=0;
+            var hidden = new int[9];
+            for (int i=0; i<glove.Length; ++i)
+            {
+                if (glove[i]<=0f) continue;
+                ++total;
+                if (glove[i]>=others[i]) ++visible;
+                else ++hidden[occluder[i]];
+            }
+            probe?.Write(surfaces,tick,total,visible,hidden[3],cloud);
+            log?.WriteLine(string.Join(",",action,tick,hands,CourtNumber(center.x*640f),
+                CourtNumber((1f-center.y)*360f),total,visible,hidden[2],hidden[3],
+                hidden[4],hidden[5],hidden[6],hidden[7],hidden[8],hidden[1],0,0));
+        }
+
         private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false)
         {
             // A passive second input avoids AI attacks during long grounding tests.
@@ -259,27 +1173,33 @@ namespace BladeRift.SF4.Editor
                 isHero:false, legacyAnim:false, out _,out _);
             stage.transform.position=new Vector3(-5f,0f,0f);
             stage.transform.rotation=Quaternion.Euler(0f,180f,0f);
-            CreateDirLight(h.Root.transform,"Rim",Quaternion.Euler(34f,151f,0f),new Color(.61f,.82f,1f),1.75f,false);
+            var rim=CreateDirLight(h.Root.transform,"Rim",Quaternion.Euler(34f,151f,0f),new Color(.61f,.82f,1f),1.75f,false);
             RenderSettings.ambientMode=AmbientMode.Flat;
             RenderSettings.ambientLight=new Color(.45f,.46f,.49f);
             cam.clearFlags=CameraClearFlags.SolidColor;
             cam.backgroundColor=new Color(.09f,.14f,.19f);
+            cam.aspect=16f/9f;
             var rt=new RenderTexture(640,360,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
             rt.Create();
             var img=new Texture2D(rt.width,rt.height,TextureFormat.RGB24,false);
-            h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
+            void SetTrial(bool active) => h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
                 playerHero=hero, opponentHero=g.Hero, glbRootPath=assets, stageTheme=StageThemeId.Sanctuary,
-                aiDifficulty=1, courtRules=true, enable20ClashBind=true
+                aiDifficulty=1, courtRules=true, enable20ClashBind=true, courtTrial=active, roundsToWin=active ? 1 : 2
             });
+            SetTrial(false);
             // Always retain every tick. Optional contact sheets can omit redundant
             // software renders when CI is checking a physics-only change.
             bool compact = Environment.GetEnvironmentVariable("COURT_COMPACT") == "1";
             int pics=0;
-            void Snapshot(string shot,bool pair=false)
+            void Snapshot(string shot,bool pair=false,bool frontView=false)
             {
-                float cx=pair?(f.transform.position.x+g.transform.position.x)*.5f:f.transform.position.x;
-                cam.transform.position=new Vector3(cx,1.16f,-4.40f);
-                cam.transform.LookAt(new Vector3(cx,1f,0f));
+                // One consistent crop for raised swords, strikes and the vertical guard.
+                // Aiming slightly ahead includes both the high tip and the planted boots.
+                float cx=frontView ? f.transform.position.x+.32f*f.Facing :
+                    pair ? (f.transform.position.x+g.transform.position.x)*.5f : f.transform.position.x;
+                float cy=frontView ? 1.47f : 1f;
+                cam.transform.position=new Vector3(cx,cy+.16f,frontView ? -5.60f : -4.40f);
+                cam.transform.LookAt(new Vector3(cx,cy,0f));
                 cam.fieldOfView=34.8f;
                 SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,pics==0,png:false);
                 pics++;
@@ -294,6 +1214,16 @@ namespace BladeRift.SF4.Editor
                     if(!h.HitFeel.IsTimeFrozen) break;
                 }
                 h.Engine.StepDeterministicFixedTick(p,q);
+                h.HitFeel.FitFinalPoseForCapture();
+            }
+            FighterInputState ChainInput(int tick,ref bool second,ref bool third)
+            {
+                var p=new FighterInputState {weaponPressed=tick==0};
+                if (!second && f.CurrentMove==MoveId.Jab && f.MoveAge==14)
+                    second=p.weaponPressed=true;
+                if (!third && f.CurrentMove==MoveId.Cross && f.MoveAge==16)
+                    third=p.weaponPressed=true;
+                return p;
             }
             void Begin(int side,float gap,int energy=0)
             {
@@ -389,56 +1319,319 @@ namespace BladeRift.SF4.Editor
                     csv.Flush();
                     Debug.Log($"[Court] {hero}/{side}/{tag} crouch={duck} guard={block} moves={string.Join(" ",seen)} shots={pics}");
                 }
+                SetTrial(true);
                 using var match=new StreamWriter(Path.Combine(dir,$"round_{hero}.csv"),false);
                 match.WriteLine("hero,side,test,gap,t,move,age,source,seconds,held,cooldown,bind,stun,guard,hp,otherhp,"+
                     "bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot,face,othermove,otherage,myguard,riposte,dizzy,"+
-                    "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy");
+                    "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy,verticalIn,legacy,ward,precision,replyHits,breakCredit");
                 using var armLog=hero==HeroId.WuYong ? new StreamWriter(Path.Combine(dir,"ward.csv"),false) : null;
-                armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot");
+                using var steel=armLog!=null ? new CourtSteel(f) : null;
+                string bracePass = defenseOnly ? Environment.GetEnvironmentVariable("COURT_BRACE") : null;
+                bool filmBrace = bracePass == "1";
+                bool finishBrace = bracePass == "end";
+                // The ordinary defense pass covers the beginning of each
+                // cut. Keep the longer return study in its own capture pass.
+                bool filmCuts = defenseOnly && !filmBrace && !finishBrace;
+                using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
+                plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
+                    "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot");
+                armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot,"+
+                    "move,age,start,active,total,face,phase,guardShoulder,tipShoulder,handShoulder,bladeUp,"+
+                    "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,"+
+                    "cx,cy,cz,nx,ny,nz,damage,edgeDot,travel,bindError,guardHeld,guarding,stop,px,py,pz,pw,headx,heady,headz,chx,chy,chz,"+
+                    "camZ,fov,viewTipX,viewTipY,viewRootY,viewHeadY,otherHeadY");
                 var skeleton=f.GetComponentsInChildren<Transform>(true);
                 Transform Bone(string name) => Array.Find(skeleton,x => x.name=="WuView_"+name+"_r");
                 var arm=Bone("arm");var fore=Bone("forearm");var hand=Bone("hand");
+                var freeArm=Array.Find(skeleton,x=>x.name=="WuView_arm_l");
+                var freeFore=Array.Find(skeleton,x=>x.name=="WuView_forearm_l");
+                var freeHand=Array.Find(skeleton,x=>x.name=="WuView_hand_l");
+                var socket=freeArm!=null ? freeArm.localPosition : Vector3.zero;
+                var grip=Bone("weapon");
+                // Record the visible shoulder against its unmodified animation
+                // sibling, in the live fight camera before any diagnostic cuts.
+                using var shoulderLog = filmBrace ? new StreamWriter(Path.Combine(dir,"shoulder.csv"),false) : null;
+                var sourceArm = filmBrace ? arm.parent.Find("arm_r") : null;
+                shoulderLog?.WriteLine("side,test,t,face,source,motion,shoulderY,headY,rawY,radius,rawRadius,flex,wrist,roll,"+
+                    "sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,obx,oby,obz,otx,oty,otz,shot");
+                void RecordShoulder(int direction,string kind,int frame,string imageName)
+                {
+                    if (shoulderLog == null) return;
+                    f.SampleDisplayBlade(out var heel,out var point);
+                    g.SampleCrossing(out var otherBase,out var otherTip);
+                    var pivot = arm.parent.position;
+                    shoulderLog.WriteLine(string.Join(",",direction,kind,frame,(int)f.Facing,f.SourceClip,
+                        (int)f.CurrentMove,CourtNumber(arm.position.y),CourtNumber(f.HeadTransform.position.y),
+                        CourtNumber(sourceArm.position.y),CourtNumber(Vector3.Distance(arm.position,pivot)),
+                        CourtNumber(Vector3.Distance(sourceArm.position,pivot)),CourtNumber(Flex(fore)),
+                        CourtNumber(Flex(hand)),CourtNumber(Twist(arm.localRotation)),
+                        CourtPos(arm.position),CourtPos(fore.position),CourtPos(hand.position),CourtPos(heel),
+                        CourtPos(point),CourtPos(otherBase),CourtPos(otherTip),imageName));
+                }
                 Quaternion previous=Quaternion.identity;
                 float Twist(Quaternion q)=>Mathf.DeltaAngle(0f,2f*Mathf.Atan2(q.y,q.w)*Mathf.Rad2Deg);
                 float Flex(Transform x)=>Vector3.Angle(Vector3.up, x.localRotation*Vector3.up);
+                bool LegacyEffect(SF4FighterController x) =>
+                    x.IsBeastForm || x.IsMonkeyPerched || x.IaidoChargeTicks>0 || x.MonkeyAuraTicks>0 ||
+                    x.ShadowEmpowerTicks>0 || x.IsHyperArmored || x.StaffStretch>1.001f ||
+                    x.OniMarkStacks+x.WarSpiritStacks+x.MonkeyComboHits+x.SoulRendStacks>0;
                 var engine=h.Engine;
                 var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
                 foreach (int side in new[]{1,-1})
                 {
+                    using var fxLog = new StreamWriter(Path.Combine(dir,$"fx_{hero}_{side}.csv"),false);
+                    fxLog.WriteLine("key,gap,tick,serial,kind,vertices,age,x,y,bladePx,otherPx,zoneRadius,axisDistance,zoneAX,zoneAY,zoneAZ,zoneBX,zoneBY,zoneBZ");
+                    using var heavyLog = hero==HeroId.WuYong && !defenseOnly
+                        ? new StreamWriter(Path.Combine(dir,$"heavy_motion_{side}.csv"),false) : null;
+                    heavyLog?.WriteLine("tick,age,stop,headGap,torsoGap,sole,opponentHP,shot,inclination");
+                    using var gloveLog = hero==HeroId.WuYong
+                        ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
+                    const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
+                    gloveLog?.WriteLine(coverageHeader);
+                    using var openingLog = filmCuts
+                        ? new StreamWriter(Path.Combine(dir,$"entry_grip_{side}.csv"),false) : null;
+                    openingLog?.WriteLine(coverageHeader);
+                    using var cloudLog = filmCuts
+                        ? new StreamWriter(Path.Combine(dir,$"turn_shape_{side}.csv"),false) : null;
+                    cloudLog?.WriteLine("t,part,xMM,yMM,zMM");
+                    using var turnLog = filmCuts
+                        ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
+                    turnLog?.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError");
+                    using var freeLog = gloveLog!=null
+                        ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
+                    freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
+                    using var spaceLog = hero==HeroId.WuYong
+                        ? new StreamWriter(Path.Combine(dir,$"space_{side}.csv"),false) : null;
+                    spaceLog?.WriteLine("test,t,move,age,stop,rootGap,stride,heelX,gripX,headX,tipX,flashX,sole,queued,confirmed");
+                    // Evaluate the glint after final posing, independently of the
+                    // runtime solver. Error is measured on the 640 x 360 image.
+                    float BladeDistance(Vector3 p, Vector3 a, Vector3 b)
+                    {
+                        Vector2 Pixel(Vector3 v) => new Vector2(v.x*rt.width,v.y*rt.height);
+                        Vector2 u=Pixel(cam.WorldToViewportPoint(a));
+                        Vector2 shaft=Pixel(cam.WorldToViewportPoint(b))-u;
+                        Vector2 delta=Pixel(p)-u;
+                        float t=Mathf.Clamp01(Vector2.Dot(delta,shaft)/Mathf.Max(.001f,shaft.sqrMagnitude));
+                        return (delta-t*shaft).magnitude;
+                    }
+                    int lastFx=0;
+                    var seenFx=new HashSet<string>();
                     int deflects=0,blocks=0,breaks=0,crossings=0;
+                    Vector3 lastCut=default;
+                    int lastHp=0,rest=0;
+                    bool raised=false,struck=false,recovered=false;
                     void StartExchange(float gap,int energy=0)
                     {
                         Begin(side,gap,energy);
+                        lastFx=h.Vfx.CourtContactCountForTest;
+                        if(steel!=null) steel.Sample(out _,out lastCut,out _);
+                        lastHp=g.Health;
+                        rest=0;
+                        raised=struck=recovered=false;
                         deflects=engine.DeflectsForTest;
                         blocks=engine.BlocksForTest;
                         breaks=engine.BreaksForTest;
                         crossings=engine.CrossingsForTest;
                     }
-                    void Trace(string key,float gap,int tick,FighterInputState p,FighterInputState q,bool photo)
+                    void Trace(string key,float gap,int tick,FighterInputState p,FighterInputState q,bool photo,bool wardOnly=false)
                     {
                         f.SampleCrossing(out var b,out var tip);
                         g.SampleCrossing(out var ob,out var otip);
+                        var viewPoint=cam.WorldToViewportPoint(tip);
+                        var camZ=cam.transform.position.z;
+                        var fov=cam.fieldOfView;
+                        var ground=cam.WorldToViewportPoint(f.transform.position);
+                        var head=cam.WorldToViewportPoint(f.HeadTransform.position);
+                        var enemyHead=cam.WorldToViewportPoint(g.HeadTransform.position);
+                        // Sample before any diagnostic camera reposition. World
+                        // positions distinguish foot sliding from lens motion.
+                        if (plant!=null && (key=="jab" || key=="heavy"))
+                        {
+                            f.SampleDisplayBlade(out _,out var point);
+                            var xy=cam.WorldToViewportPoint(point);
+                            string file="";
+                            if (defenseOnly && (key=="jab" ? tick>=6 && tick<=22 : tick>=17 && tick<=38))
+                            {
+                                file=$"plant_{key}_{(side>0?"R":"L")}_{tick:000}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,file),rt,img,false,false);
+                            }
+                            plant.WriteLine(string.Join(",",side,key,tick,f.MoveAge,engine.HitStopTicks,
+                                engine.IsFighterHitStopFrozen(0)?1:0,f.Health,g.Health,CourtPos(f.transform.position),
+                                CourtPos(f.FootLeftTransform.position),CourtPos(f.FootRightTransform.position),
+                                CourtNumber(f.GetLowestSoleWorldY()),CourtPos(hand.position),CourtPos(point),
+                                CourtPos(cam.transform.position),CourtNumber(xy.x),CourtNumber(xy.y),
+                                CourtPos(g.ChestTransform.position),file));
+                        }
+                        int serial=h.Vfx.CourtContactCountForTest;
+                        string kind=h.Vfx.CourtContactForTest;
+                        Vector3 flash=serial>0 ? cam.WorldToViewportPoint(h.Vfx.CourtPointForTest) : Vector3.zero;
+                        // Measure the actual 3D segment against the original
+                        // struck volume independently of camera and spark.
+                        var zone = serial>lastFx ? h.Vfx.CourtZoneForTest : default;
+                        float axisDistance = zone.radius>0f
+                            ? SF4BladeClashDirector.SubFrameCapsuleSweepDistance(
+                                b,tip,b,tip,zone.a,zone.b,zone.a,zone.b,out _) : -1f;
+                        fxLog.WriteLine(string.Join(",",key,CourtNumber(gap),tick,serial,kind,h.Vfx.CourtVerticesForTest,
+                            CourtNumber(h.Vfx.CourtAgeForTest),CourtNumber(flash.x),CourtNumber(flash.y),
+                            CourtNumber(serial>lastFx ? BladeDistance(flash,b,tip) : -1f),
+                            CourtNumber(serial>lastFx ? BladeDistance(flash,ob,otip) : -1f),
+                            CourtNumber(zone.radius),CourtNumber(axisDistance),CourtPos(zone.a),CourtPos(zone.b)));
+                        if (gloveLog!=null)
+                        {
+                            string direction=side>0?"R":"L";
+                            if (key=="forward" || key=="combo")
+                            {
+                                if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
+                                                   : (tick==32 || tick==35 || tick==36 || tick==45 || tick==49))
+                                    MeasureSwordHand(gloveLog,cam,f,g,grip,key,tick);
+                                if (openingLog!=null && key=="combo")
+                                {
+                                    bool sample=tick==4 || tick==27 || tick==54 || tick==56 ||
+                                                tick==58 || tick==60 || tick==68;
+                                    bool turning=tick>=52 && tick<=68;
+                                    if (sample || turning)
+                                        MeasureSwordHand(sample ? openingLog : null,cam,f,g,grip,key,tick,
+                                            turning ? turnLog : null,turning ? cloudLog : null);
+                                }
+                                if (key=="combo" && freeArm!=null && freeFore!=null && freeHand!=null)
+                                {
+                                    Vector3 upper=freeFore.position-freeArm.position;
+                                    Vector3 lower=freeHand.position-freeFore.position;
+                                    freeLog.WriteLine(string.Join(",",tick,(int)f.CurrentMove,f.MoveAge,engine.HitStopTicks,
+                                        CourtNumber(Vector3.Distance(freeArm.parent.position,freeArm.position)),
+                                        CourtNumber(upper.magnitude),CourtNumber(lower.magnitude),
+                                        CourtNumber(Vector3.Angle(freeArm.localPosition,socket)),
+                                        CourtNumber(Vector3.Distance(freeArm.position,grip.position)),
+                                        CourtNumber(Vector3.Angle(upper,lower)),CourtPos(freeHand.position)));
+                                }
+                                if (key=="combo" && tick>=30 && tick<=57)
+                                    SaveCourtFrame(h,Path.Combine(dir,$"cross_{direction}_{tick:000}.jpg"),rt,img,false,false);
+                                // Project all points before Snapshot replaces the combat camera.
+                                float PixelX(Vector3 a) => cam.WorldToViewportPoint(a).x*640f;
+                                spaceLog.WriteLine(string.Join(",",key,tick,(int)f.CurrentMove,f.MoveAge,engine.HitStopTicks,
+                                    CourtNumber((g.transform.position.x-f.transform.position.x)*side),
+                                    CourtNumber(-side*f.WuStrideForTest),CourtNumber(PixelX(b)),
+                                    CourtNumber(PixelX(grip.position)),CourtNumber(head.x*640f),
+                                    CourtNumber(viewPoint.x*640f),CourtNumber(serial>lastFx?flash.x*640f:-1f),
+                                    CourtNumber(f.GetLowestSoleWorldY()),f.QueuedNextCombo?1:0,f.MoveConnected?1:0));
+                            }
+                            if (!defenseOnly && serial>lastFx && kind=="Cut" && key!="open" && key!="combo")
+                                SaveCourtFrame(h,Path.Combine(dir,$"live_{direction}_{key}_{tick}.jpg"),rt,img,false,false);
+                            if (!defenseOnly && serial>lastFx && seenFx.Add(kind))
+                                SaveCourtFrame(h,Path.Combine(dir,$"touch_{direction}_{kind}.png"),rt,img,false,true);
+                            if (heavyLog!=null && key=="heavy")
+                            {
+                                string frameName=$"sweep_{direction}_{tick:000}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,frameName),rt,img,false,false);
+                                heavyLog.WriteLine(string.Join(",",tick,f.MoveAge,engine.HitStopTicks,
+                                    CourtNumber((g.PelvisTransform.position.x-f.HeadTransform.position.x)*side),
+                                    CourtNumber((g.ChestTransform.position.x-f.ChestTransform.position.x)*side),
+                                    CourtNumber(f.GetLowestSoleWorldY()),g.Health,frameName,
+                                    CourtNumber(Vector3.Angle(f.HeadTransform.position-f.ChestTransform.position,Vector3.up))));
+                            }
+                            if (!defenseOnly && key=="reply" && tick<72)
+                                SaveCourtFrame(h,Path.Combine(dir,$"sequence_{direction}_{tick:000}.jpg"),rt,img,false,false);
+                        }
+                        lastFx=serial;
+                        if (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply"))
+                            RecordShoulder(side,key,tick,"");
+                        // Keep the battle camera before the diagnostic cuts below.
+                        if (filmCuts && ((key=="combo" && tick<=75) || (key=="tap" && tick>=6)))
+                            SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
+                        if (filmBrace && key=="tap" && tick>=4 ||
+                            (filmBrace || finishBrace) && key=="combo" && tick>=100)
+                            SaveCourtFrame(h,Path.Combine(dir,$"brace_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
+                        // Save the unmodified combat view before the fixed framing used for diagnostics.
+                        if(armLog!=null && (key=="block" && tick==14 || key=="combo" && (g.Health<lastHp ||
+                            tick==92 || tick==125) || key=="kickD" && tick==33 ||
+                            key=="kickB" && (tick==1 || tick==5)))
+                        {
+                            var file=$"live_{(side>0?"R":"L")}_{key}_{tick}.jpg";
+                            SaveCourtFrame(h,Path.Combine(dir,file),rt,img,pics==0,png:false);
+                            pics++;
+                        }
                         string path=photo?$"match_{hero}_{side}_{key}_{tick}.jpg":"";
-                        if(armLog!=null)
+                        bool attack=key=="jab"||key=="heavy"||key=="up"||key=="down"||
+                            key=="forward"||key=="back"||key=="reply";
+                        if(photo)Snapshot(path,q.weaponPressed||g.CurrentMove!=MoveId.None||
+                            engine.DeflectsForTest>deflects||engine.CrossingsForTest>crossings,
+                            frontView:armLog!=null && (attack||key=="block"));
+                        if(armLog!=null && key!="strong")
                         {
                             var rot=arm.localRotation;
+                            var root=f.transform.position;
+                            var shoulder=arm.position;
+                            float face=f.Facing;
+                            int damage=lastHp-g.Health;
+                            lastHp=g.Health;
+                            steel.Sample(out var point,out var cut,out var edge);
+                            var travel=cut-lastCut;
+                            lastCut=cut;
+                            var fd=SF4HeroCatalog.FrameData(hero,f.CurrentMove,f.IsBeastForm,f.MoveChargeTicks);
+                            int age=f.MoveAge;
+                            // The heavy and reply already have full sequences.
+                            // Sample the other slashes around impact using move age
+                            // so hit-stop cannot consume a recovery sample.
+                            if (!defenseOnly && f.CurrentMove!=MoveId.None &&
+                                (key=="jab" || key=="forward" || key=="up" || key=="back" ||
+                                 key=="down" || key=="combo"))
+                            {
+                                int relative=age-fd.startup;
+                                if (relative==-4 || relative==-1 || relative==2 || relative==6)
+                                    SaveCourtFrame(h,Path.Combine(dir,$"arc_{(side>0?"R":"L")}_{key}_{tick}.jpg"),rt,img,false,false);
+                            }
+                            // 1 raise, 2 impact, 3 recovery, 4 settled idle, 5 standing guard.
+                            int phase=0;
+                            if(attack && f.CurrentMove!=MoveId.None)
+                            {
+                                if(!raised && age>=fd.startup*2/3 && age<fd.startup) { phase=1; raised=true; }
+                                if(!struck && (damage>0 || age>=fd.startup)) { phase=2; struck=true; }
+                                if(!recovered && age>=fd.startup+fd.active+fd.recovery/2)
+                                    { phase=3; recovered=true; }
+                            }
+                            if(attack && struck && f.CurrentMove==MoveId.None && ++rest==12 &&
+                                (key=="jab"||key=="reply")) phase=4;
+                            if(key=="block" && tick==14) phase=5;
+                            string shot=path;
+                            if(phase!=0)
+                            {
+                                string tag=phase==1?"raise":phase==2?"impact":phase==3?"recover":phase==4?"idle":"guard";
+                                shot=$"front_{(side>0?"R":"L")}_{key}_{tag}.jpg";
+                                if(photo) File.Copy(Path.Combine(dir,path),Path.Combine(dir,shot),true);
+                                else Snapshot(shot,frontView:true);
+                            }
+                            // All joint positions are world offsets from the root. The wrist
+                            // is the hand joint, while the grip socket lies inside the palm.
+                            var basis=arm.parent.rotation;
                             armLog.WriteLine(string.Join(",",side,key,tick,CourtNumber(Twist(rot)),
                                 CourtNumber(Twist(fore.localRotation)),CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
                                 CourtNumber(tick==0?0:Quaternion.Angle(previous,rot)),
-                                CourtNumber((b.x-f.transform.position.x)*f.Facing), CourtNumber((tip.x-f.transform.position.x)*f.Facing),
-                                CourtNumber(tip.y),CourtNumber(b.y),engine.DeflectsForTest-deflects,engine.BlocksForTest-blocks,path));
+                                CourtNumber((b.x-root.x)*face), CourtNumber((point.x-root.x)*face),
+                                CourtNumber(point.y),CourtNumber(b.y),engine.DeflectsForTest-deflects,engine.BlocksForTest-blocks,shot,
+                                (int)f.CurrentMove,age,fd.startup,fd.active,fd.TotalDuration,(int)face,phase,
+                                CourtNumber((b.x-shoulder.x)*face),CourtNumber((point.x-shoulder.x)*face),
+                                CourtNumber((grip.position.x-shoulder.x)*face),CourtNumber((point-b).normalized.y),
+                                CourtPos(root),CourtPos(shoulder-root),CourtPos(fore.position-root),CourtPos(hand.position-root),
+                                CourtPos(grip.position-root),CourtPos(b-root),CourtPos(point-root),CourtPos(cut-root),CourtPos(edge),
+                                damage,CourtNumber(Vector3.Dot(edge,travel.normalized)),CourtNumber(travel.magnitude),
+                                CourtNumber(Vector3.Distance(point,tip)),p.guardHeld?1:0,f.IsGuarding?1:0,engine.HitStopTicks,
+                                CourtNumber(basis.x),CourtNumber(basis.y),CourtNumber(basis.z),CourtNumber(basis.w),
+                                CourtPos(f.HeadTransform.position-root),CourtPos(f.ChestTransform.position-root),
+                                CourtNumber(camZ),CourtNumber(fov),CourtNumber(viewPoint.x),CourtNumber(viewPoint.y),
+                                CourtNumber(ground.y),CourtNumber(head.y),CourtNumber(enemyHead.y)));
                             previous=rot;
                         }
-                        if(photo)Snapshot(path,q.weaponPressed||g.CurrentMove!=MoveId.None||
-                            engine.DeflectsForTest>deflects||engine.CrossingsForTest>crossings);
+                        if(wardOnly) return;
                         match.WriteLine(string.Join(",",hero,side,key,CourtNumber(gap),tick,f.CurrentMove,f.MoveAge,
                             f.SourceClip,CourtNumber(f.SourceSeconds),f.CatchTicks,f.CatchCooldown,engine.ClashForTest.RemainingBindTicks,
                             g.StunTicks,g.GuardMeter,f.Health,g.Health,CourtPos(b),CourtPos(tip),CourtPos(ob),CourtPos(otip),
                             path,(int)f.Facing,g.CurrentMove,g.MoveAge,f.GuardMeter,f.RiposteWindowTicks,g.DizzyTicks,
                             p.guardHeld?1:0,p.shadowPressed?1:0,p.weaponPressed?1:0,q.weaponPressed?1:0,
                             engine.DeflectsForTest-deflects,engine.BlocksForTest-blocks,engine.BreaksForTest-breaks,
-                            engine.CrossingsForTest-crossings,engine.HitStopTicks,f.Energy));
+                            engine.CrossingsForTest-crossings,engine.HitStopTicks,f.Energy,p.vertical,
+                            LegacyEffect(f)||LegacyEffect(g)?1:0,CourtNumber(f.CourtWardForTest),
+                            engine.LastHudSnapshot.precisionP1,engine.LastHudSnapshot.replyHitsP1,engine.LastHudSnapshot.breakP1));
                     }
                     foreach(string key in new[]{"jab","heavy","up","down","forward","back","kick","kickF","kickB","kickU","kickD","probe","retreat","miss","full"})
                     {
@@ -452,7 +1645,7 @@ namespace BladeRift.SF4.Editor
                             if(t==0)
                             {
                                 p.moveX=key=="forward"||key=="kickF"?side:key=="back"||key=="kickB"?-side:0;
-                                p.vertical=key=="up"||key=="kickU"||key=="full"?1:key=="down"||key=="kickD"?-1:0;
+                                p.vertical=key=="up"||key=="kickU"?1:key=="down"||key=="kickD"?-1:0;
                                 if(miss)p.shadowPressed=true;
                                 else if(key=="probe" || key=="retreat"){p.rangedPressed=true;p.moveX=key=="retreat"?-side:0;}
                                 else if(key.StartsWith("kick"))p.kickPressed=true;
@@ -465,13 +1658,19 @@ namespace BladeRift.SF4.Editor
                             got|=contact;
                             Trace(key,gap,t,p,default,compact ? contact && key=="jab" : contact||miss&&t==10);
                         }
+                        // Keep the historical match trace length. Watch the longer
+                        // heavy recovery until the arm has settled back to idle.
+                        if(armLog!=null && key=="heavy")
+                            for(int t=80;t<104;t++) { Step(default,default); Trace(key,gap,t,default,default,false,true); }
                     }
                     // All contacts originate in normal input. Synchronize the two
                     // startup frames for a clash, never force overlap or a hit.
                     bool photographedCrossing=false;
                     void Exchange(string key,float gap)
                     {
-                        StartExchange(gap);
+                        StartExchange(gap,key=="strong"?100:0);
+                        // Leave room to observe the posture transfer on a landed counter.
+                        if(key=="reply" && hero==HeroId.LiuQuanwei) f.GuardMeter=600;
                         bool cross=key=="cross";
                         int attack=cross?Math.Max(0,jab.startup-incoming.startup):key=="block"?16:0;
                         int active=attack+incoming.startup;
@@ -482,7 +1681,7 @@ namespace BladeRift.SF4.Editor
                             FighterInputState p=default,q=default;
                             q.weaponPressed=t==attack;
                             p.guardHeld=key=="block"||((key=="tap"||key=="reply"||key=="break")&&t==active-3);
-                            p.shadowPressed=key=="shadow"&&t==active-6;
+                            p.shadowPressed=(key=="shadow"||key=="strong")&&t==active-6;
                             p.weaponPressed=cross&&t==active-jab.startup;
                             if(key=="reply"&&!replied&&engine.DeflectsForTest>deflects&&engine.HitStopTicks==0)
                             {
@@ -498,15 +1697,250 @@ namespace BladeRift.SF4.Editor
                             photographed|=photo;
                             photographedCrossing|=photo&&cross;
                         }
+                        // Continue past the fixed legacy trace only until the
+                        // shorter upward response has returned to a settled idle.
+                        if(armLog!=null && key=="reply")
+                            for(int t=active+60;t<active+92 && rest<16;t++)
+                                { Step(default,default); Trace(key,gap,t,default,default,false,true); }
                     }
                     // The undefended control proves the same attack can actually
                     // hit at this range. Far controls must never deflect or clash.
                     foreach(string key in new[]{"open","tap","shadow","block","reply","break"}) Exchange(key,1.30f);
                     Exchange("shadow",4f);
+                    // Extra full-meter comparison is recorded only in the round trace.
+                    if(!defenseOnly) Exchange("strong",1.30f);
                     foreach(float gap in new[]{1.30f,1.05f,1.55f,1.80f,2.05f,4f}) Exchange("cross",gap);
+                    // Ward-only transition study. Keep one continuous history for
+                    // Jab -> Cross -> Finisher -> held guard -> release. The existing
+                    // block/tap cases cover opponent contact independently.
+                    if(armLog!=null)
+                    {
+                        const float gap=1.43f;
+                        StartExchange(gap);
+                        bool second=false,third=false;
+                        int freeTicks=0;
+                        for(int t=0;t<178 && freeTicks<32;t++)
+                        {
+                            var p=ChainInput(t,ref second,ref third);
+                            if(t>0 && f.CurrentMove==MoveId.None)
+                                p.guardHeld=++freeTicks<=16;
+                            Step(p,default);
+                            Trace("combo",gap,t,p,default,false,wardOnly:true);
+                        }
+                    }
+                    // Retain the last row of each side before any costly stage rendering.
+                    armLog?.Flush();
+                    plant?.Flush();
                     match.Flush();
                 }
+                if (defenseOnly && steel != null)
+                {
+                    // Let a real incoming Jab land. Hold guard during hit-stun or
+                    // release before recovery. No edits to either fighter's state.
+                    using var recovery=new StreamWriter(Path.Combine(dir,"brace.csv"),false);
+                    recovery.WriteLine("side,held,t,hp,stun,stop,input,guard,parry,source,face,roll,flex,wrist,step,guardX,tipX,tipY,bladeUp,bindError,wx,wy,wz,tx,ty,tz,shot");
+                    foreach (int side in new[]{1,-1})
+                    foreach (bool held in new[]{true,false})
+                    {
+                        Begin(side,1.30f);
+                        int initialHp=f.Health;
+                        Quaternion prior=arm.localRotation;
+                        for (int t=0;t<86;t++)
+                        {
+                            bool pressing=f.Health<initialHp && (held ? t<72 : f.StunTicks>8);
+                            Step(new FighterInputState {guardHeld=pressing},new FighterInputState {weaponPressed=t==0});
+                            var origin=f.transform.position;
+                            f.SampleDisplayBlade(out var heel,out var tip);
+                            steel.Sample(out var point,out _,out _);
+                            string shot="";
+                            if (held && (filmBrace && t>=8 || finishBrace && t>=70))
+                            {
+                                shot=$"brace_{side}_hit_{t:D3}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                            }
+                            recovery.WriteLine(string.Join(",",side,held?1:0,t,f.Health,f.StunTicks,engine.HitStopTicks,
+                                pressing?1:0,f.IsGuarding?1:0,f.ParryWindowTicks,f.SourceClip,(int)f.Facing,
+                                CourtNumber(Twist(arm.localRotation)),CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
+                                CourtNumber(Quaternion.Angle(prior,arm.localRotation)),CourtNumber((heel.x-origin.x)*side),
+                                CourtNumber((point.x-origin.x)*side),CourtNumber(point.y),CourtNumber((point-heel).normalized.y),
+                                CourtNumber(Vector3.Distance(point,tip)),CourtPos(hand.position-origin),CourtPos(point-origin),shot));
+                            prior=arm.localRotation;
+                        }
+                        recovery.Flush();
+                    }
+                }
+                if (filmBrace)
+                {
+                    foreach (int side in new[]{1,-1})
+                    {
+                        Begin(side,3.2f);
+                        for (int t=0;t<400;t++)
+                        {
+                            // Full idle cadence, walk/stop, hold and release.
+                            Step(new FighterInputState { moveX=t>=240 && t<259 ? side : 0,
+                                guardHeld=t>=289 && t<364 },default);
+                            string shot="";
+                            if (t%30==0 || t==259 || t==263 || t==289 || t==292 || t==364 || t==369 || t==375)
+                            {
+                                shot=$"shoulder_{side}_{t:D3}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                            }
+                            RecordShoulder(side,"stance",t,shot);
+                        }
+                        shoulderLog.Flush();
+                    }
+                }
+                if (!defenseOnly)
+                {
+                    // Export the actual Unity packets consumed by native scoring.
+                    // Resolve the match via the clock after a real parry and reply.
+                    using var trial = new StreamWriter(Path.Combine(dir,$"trial_{hero}.jsonl"),false);
+                    void Packet() => trial.WriteLine(JsonUtility.ToJson(engine.LastHudSnapshot));
+                    Begin(1,1.30f);
+                    engine.SetP1AutoPilot(true);
+                    Packet();
+                    bool sent=false;
+                    for (int t=0;t<100;t++)
+                    {
+                        FighterInputState p=default,q=default;
+                        q.weaponPressed=t==0;
+                        if(t==incoming.startup-3)
+                        {
+                            // Both samples arrive before one simulation tick.
+                            engine.PushHostSampleForTest(new FighterInputState { guardHeld=true });
+                            engine.PushHostSampleForTest(default);
+                        }
+                        if(!sent && engine.DeflectsForTest>0 && engine.HitStopTicks==0)
+                            sent=p.weaponPressed=true;
+                        Step(p,q);
+                    }
+                    Packet();
+                    engine.SetRoundTimerTicks(2);
+                    for(int t=0;t<220 && !engine.IsMatchOver;t++) Step(default,default);
+                    Packet();
+                    var end=engine.LastHudSnapshot;
+                    Begin(1,1.30f);
+                    Packet();
+                    if(!end.matchOver || end.winnerIndex!=0 || end.p1Wins!=1 || end.p1AutoPilotActive ||
+                        end.precisionP1!=1 || end.replyHitsP1!=1 || engine.LastHudSnapshot.precisionP1!=0 ||
+                        engine.LastHudSnapshot.replyHitsP1!=0 || engine.LastHudSnapshot.matchOver)
+                        Debug.LogError($"[Court] {hero} invalid trial result: {end.p1Wins}, {end.precisionP1}, {end.replyHitsP1}");
+                    SetTrial(false);
+                    using var duel = new StreamWriter(Path.Combine(dir,$"spar_{hero}.csv"),false);
+                    duel.WriteLine("side,t,gap,a,b,hp,otherhp,posture,otherposture,blocks,parries,clashes,catch,legacy,room,torso");
+                    foreach (int side in new[] { 1, -1 })
+                    {
+                        Begin(side,3.45f);
+                        int oldHp=f.Health+g.Health;
+                        int def=engine.DeflectsForTest, crossed=engine.CrossingsForTest, block=engine.BlocksForTest;
+                        bool recorded=false;
+                        for (int t=0;t<480 && !engine.IsMatchOver;t++)
+                        {
+                            bool stopped=engine.HitStopTicks>0;
+                            var a=stopped ? default(FighterInputState) : engine.SampleCourtLeadForTest();
+                            var b=stopped ? default(FighterInputState) : engine.SampleAiInputForTest();
+                            Step(a,b);
+                            float gap=Mathf.Abs(f.transform.position.x-g.transform.position.x);
+                            duel.WriteLine(string.Join(",",side,t,CourtNumber(gap),f.CurrentMove,g.CurrentMove,
+                                f.Health,g.Health,f.GuardMeter,g.GuardMeter,engine.BlocksForTest-block,
+                                engine.DeflectsForTest-def,engine.CrossingsForTest-crossed,
+                                a.shadowPressed||b.shadowPressed ? 1:0,LegacyEffect(f)||LegacyEffect(g)?1:0,
+                                CourtNumber((g.DisplayRoomForTest-f.DisplayRoomForTest)*side),
+                                CourtNumber((g.ChestTransform.position.x-f.ChestTransform.position.x)*side)));
+                            if (!recorded && (f.Health+g.Health<oldHp || engine.DeflectsForTest>def ||
+                                engine.BlocksForTest>block || engine.CrossingsForTest>crossed))
+                            {
+                                SaveCourtFrame(h,Path.Combine(dir,$"spar_{hero}_{side}.jpg"),rt,img,pics==0,png:false);
+                                recorded=true;
+                            }
+                        }
+                    }
+                }
                 if(hero==HeroId.WuYong && !defenseOnly) RecordCollar(h,dir,Begin,Step);
+                if(!defenseOnly)
+                {
+                    // Preserve the diagnostic captures above. Record a second pass with
+                    // the stage light, the gameplay lens and no artificial inspection rim.
+                    rim.gameObject.SetActive(false);
+                    SF4ArenaBootstrap.ApplyTsushimaStageLighting(StageThemeId.Sanctuary,sun,cam);
+                    SF4ArenaBootstrap.ConfigureStageShadows(stage.transform);
+                    h.HitFeel.SetKeySunLight(sun,sun.intensity);
+                    h.HitFeel.ApplyGraphicsTier(2);
+                    h.HitFeel.ApplyStageColorGrading(StageThemeId.Sanctuary);
+                    SetTrial(false);
+                    var hd=new RenderTexture(1280,720,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
+                    // Software rendering of the atmospheric pass is much slower
+                    // than pose capture. Compact CI keeps its original lighting.
+                    // CaptureLook remains the dedicated full-stage review.
+                    if (!compact)
+                    {
+                        sun.shadows=LightShadows.Soft;
+                        var atmo=new GameObject("CourtStageAtmosphere").AddComponent<SF4StageAtmosphere>();
+                        atmo.transform.SetParent(h.Root.transform,false);
+                        atmo.ConfigureForStage(StageThemeId.Sanctuary,assets);
+                        atmo.SimulateParticlesForCapture(1.45f);
+                        hd.antiAliasing=2;
+                    }
+                    hd.Create();
+                    var rgb=new Texture2D(hd.width,hd.height,TextureFormat.RGB24,false);
+                    void Shot(string name,bool warm=false) =>
+                        SaveCourtFrame(h,Path.Combine(dir,$"duel_{hero}_{name}.png"),hd,rgb,warm,true);
+                    try
+                    {
+                        Begin(1,3.24f);
+                        for(int t=0;t<45;t++) Step(default,default);
+                        Shot("stance",true);
+                        for(int t=0;t<32;t++) Step(new FighterInputState {guardHeld=true},default);
+                        Shot("guard");
+                        Begin(1,1.54f);
+                        int beforeHit=g.Health;
+                        for(int t=0;t<55;t++)
+                        {
+                            Step(new FighterInputState {weaponPressed=t==0},default);
+                            if(g.Health<beforeHit) { Shot("contact");break; }
+                        }
+                        if (hero==HeroId.WuYong)
+                        {
+                            foreach (int facing in new[]{1,-1})
+                            {
+                                string prefix=facing>0?"R_":"L_";
+                                Begin(facing,1.62f);
+                                for (int tick=0;tick<=37;tick++)
+                                {
+                                    Step(new FighterInputState {weaponHeldHeavy=tick==0},default);
+                                    if (tick==12 || tick==22 || tick==37) Shot(prefix+"heavy_"+tick);
+                                }
+                                Begin(facing,1.43f);
+                                bool second=false,third=false;
+                                for (int tick=0;tick<=49;tick++)
+                                {
+                                    Step(ChainInput(tick,ref second,ref third),default);
+                                    if (tick==36 || tick==45 || tick==49) Shot(prefix+"combo_"+tick);
+                                }
+                                Begin(facing,1.30f);
+                                bool replied=false;
+                                int initial=engine.DeflectsForTest;
+                                int last=h.Vfx.CourtContactCountForTest;
+                                for (int tick=0;tick<incoming.startup+60;tick++)
+                                {
+                                    bool counter=!replied && engine.DeflectsForTest>initial && engine.HitStopTicks==0;
+                                    replied|=counter;
+                                    Step(new FighterInputState { guardHeld=tick==incoming.startup-3, weaponPressed=counter },
+                                         new FighterInputState { weaponPressed=tick==0 });
+                                    if (h.Vfx.CourtContactCountForTest<=last) continue;
+                                    last=h.Vfx.CourtContactCountForTest;
+                                    Shot((facing>0?"R_":"L_")+h.Vfx.CourtContactForTest);
+                                }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        hd.Release();
+                        UnityEngine.Object.DestroyImmediate(hd);
+                        UnityEngine.Object.DestroyImmediate(rgb);
+                    }
+                }
             }
             finally
             {

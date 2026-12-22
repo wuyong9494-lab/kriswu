@@ -108,8 +108,20 @@ namespace BladeRift.SF4
             material.SetVector(EdgeColorProp, new Vector4(activeEdgeColor.r, activeEdgeColor.g, activeEdgeColor.b, 1f));
         }
 
-        public void SetStyle(Color hdrEdgeColor, float lifetimeSec, Color? coreOverride = null)
+        private bool tipOnly;
+        private bool tapered;
+        public void SetStyle(Color hdrEdgeColor, float lifetimeSec, Color? coreOverride = null,
+            bool narrow = false, bool taper = false)
         {
+            tipOnly = narrow;
+            // This renderer also handles the rider intro. Restore its original
+            // brush when a court round ends or a new intro starts.
+            if (tapered != taper)
+            {
+                tapered = taper;
+                if (material.HasProperty(IsRibbonProp))
+                    material.SetFloat(IsRibbonProp, taper ? 2f : 1f);
+            }
             // Keep HDR edge peak cleanly saturated under true HDR ACES tonemapping
             float maxC = Mathf.Max(1f, Mathf.Max(hdrEdgeColor.r, Mathf.Max(hdrEdgeColor.g, hdrEdgeColor.b)));
             float cap = maxC > 2.65f ? (2.65f / maxC) : 1f;
@@ -161,6 +173,19 @@ namespace BladeRift.SF4
             };
             if (sampleCount < MaxSamples) sampleCount++;
             TotalSamplesEmitted++;
+        }
+
+        // Read the display sweep at the part of the blade that touched the
+        // target. Sampling collision history here would advance the next hit test.
+        internal Vector3 CutTravel(Vector3 contact)
+        {
+            if (sampleCount < 2 || samples[0].age > .05f || samples[1].age > .10f)
+                return Vector3.zero;
+            var now = samples[0];
+            var then = samples[1];
+            Vector3 axis = now.tipPos - now.basePos;
+            float t = Mathf.Clamp01(Vector3.Dot(contact-now.basePos, axis) / Mathf.Max(.0001f, axis.sqrMagnitude));
+            return Vector3.Lerp(now.basePos-then.basePos, now.tipPos-then.tipPos, t);
         }
 
         public void Clear()
@@ -228,7 +253,7 @@ namespace BladeRift.SF4
                     float smoothFade = Mathf.Pow(lifeFade, 1.35f);
                     // Auto-clamp double-ended polearms (Sun Deng 1.87m staff) to leading half so spins NEVER collapse into bowties!
                     float span = Vector3.Distance(bPos, tPos);
-                    float innerFrac = span > 1.55f ? 0.54f : 0.22f;
+                    float innerFrac = span > 1.55f ? 0.54f : (tipOnly ? 0.48f : 0.22f);
                     Vector3 wakeInner = Vector3.Lerp(bPos, tPos, innerFrac);
 
                     int vi = ringCount * 2;

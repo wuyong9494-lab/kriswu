@@ -20,6 +20,30 @@ final class DuelSourceControlsTests: XCTestCase {
                        y: layout.joystick.midY - CGFloat(y) * 180 * layout.scale)
     }
 
+    func testCourtShortcutSharesShadowDownUpAndKeepsItsOwnDragZone() throws {
+        let view = Controls(images: [:], showsTsushimaSeals: true)
+        view.courtShadowAssist = true
+        view.frame = CGRect(x: 0, y: 0, width: 956, height: 440)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        let short = center(view.layoutSnapshot.stance)
+        let primary = center(try XCTUnwrap(view.layoutSnapshot.actions[.shadow]))
+        var events = [String]()
+        view.onAction = { events.append("\($0):\($1)") }
+        view.onStanceMorph = { XCTFail("An assisted catch switched stance") }
+        view.beginPointers([.init(id: "shortcut", location: short)])
+        view.movePointers([.init(id: "shortcut", location: CGPoint(x: short.x+4, y: short.y-3))])
+        XCTAssertEqual(events, ["shadow:true"])
+        view.beginPointers([.init(id: "primary", location: primary)])
+        view.endPointers(["shortcut"])
+        XCTAssertEqual(events, ["shadow:true"])
+        view.endPointers(["primary"])
+        XCTAssertEqual(events, ["shadow:true","shadow:false"])
+        view.beginPointers([.init(id: "shortcut", location: short)])
+        view.cancelPointers(["shortcut"])
+        XCTAssertEqual(events, ["shadow:true","shadow:false","shadow:true","shadow:false"])
+    }
+
     func testProjectedOverlapOnlyFadesIntersectingArtworkWithoutChangingTouch() throws {
         let view = controls()
         let original = view.layoutSnapshot

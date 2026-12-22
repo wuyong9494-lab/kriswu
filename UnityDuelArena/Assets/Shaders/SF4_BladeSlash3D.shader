@@ -10,7 +10,7 @@ Shader "BladeRift/URP/SF4_BladeSlash3D"
         _ArcLength ("Arc Trail Span", Range(0.15, 1.0)) = 0.62
         _DissolveSoftness ("Noise Dissolve Softness", Range(0.02, 0.4)) = 0.14
         _ScrollSpeed ("UV Scroll Speed", Vector) = (-2.4, 0.25, 0, 0)
-        _IsRibbonTrail ("1 = Live Weapon Ribbon Trail (No Window Slice)", Float) = 0.0
+        _IsRibbonTrail ("0 = Arc, 1 = Ribbon, 2 = Tapered steel", Float) = 0.0
     }
 
     SubShader
@@ -71,6 +71,30 @@ Shader "BladeRift/URP/SF4_BladeSlash3D"
 
             half4 frag(Varyings IN) : SV_Target
             {
+                // Wu's court trail. The mesh carries the measured point path,
+                // with u=1 at the live blade and v=1 along the outer edge.
+                // No wall-clock scroll: the brush must hold still during stop.
+                if (_IsRibbonTrail > 1.5h)
+                {
+                    float u = saturate(IN.uv.x);
+                    float v = saturate(IN.uv.y);
+                    float aa = clamp(fwidth(v) * .65, .002, .028);
+                    half2 grain = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex,
+                        IN.uv * float2(1.8, 1.1)).rg;
+                    float reach = smoothstep(.03, .85, u);
+                    float radius = lerp(.004, .018, reach);
+                    float dist = abs(v - (.988 - radius));
+                    float filament = 1.0 - smoothstep(max(0.0, radius - aa), radius + aa, dist);
+                    float fringe = 1.0 - smoothstep(0.0, .020 + .085 * reach, dist);
+                    half bristles = smoothstep(.28h, .80h, grain.x * .7h + grain.y * .3h);
+                    half envelope = (half)(smoothstep(.015, .54, u) *
+                        (1.0 - smoothstep(.93, 1.0, u))) * IN.color.a;
+                    half core = (half)filament * (.31h + .18h * bristles);
+                    half haze = (half)fringe * (.035h + .095h * bristles);
+                    half ink = (half)fringe * .12h * envelope;
+                    half3 reflection = _CoreColor.rgb * core + _EdgeColor.rgb * haze;
+                    return half4(_InkColor.rgb * ink + reflection * IN.color.rgb * envelope, ink);
+                }
                 // U runs along the curved 3D blade sweep [0..1]; V runs inner wake (0) -> razor outer blade edge (1).
                 float flowT = (_IsRibbonTrail > 0.5h) ? _Time.y * 0.95 : (float)_Progress;
                 float2 scrollUV1 = IN.uv * float2(1.85, 1.05) + _ScrollSpeed.xy * flowT;

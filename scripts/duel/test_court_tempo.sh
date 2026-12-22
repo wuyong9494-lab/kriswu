@@ -16,9 +16,17 @@ fi
 # Extract the current input contract instead of maintaining a second copy.
 {
     printf 'namespace BladeRift.SF4 {\n'
-    sed -n -e '/public enum HeroId$/,/^    }$/p' -e '/public struct FighterInputState$/,/^    }$/p' "$src/Core/SF4CombatTypes.cs"
+    sed -n -e '/public enum MoveId$/,/^    }$/p' -e '/public enum HeroId$/,/^    }$/p' -e '/public struct FighterInputState$/,/^    }$/p' "$src/Core/SF4CombatTypes.cs"
     printf '}\n'
 } > "$scratch/Types.cs"
 "${compiler[@]}" -langversion:latest -out:"$scratch/ClashTests.exe" \
     "$src/Combat/SF4CourtTempo.cs" "$scratch/Types.cs" "$here/CourtTempoTests.cs"
 "${runtime[@]}" "$scratch/ClashTests.exe"
+"${compiler[@]}" -langversion:latest -out:"$scratch/OpponentTests.exe" \
+    "$src/Combat/SF4CourtOpponent.cs" "$scratch/Types.cs" "$here/CourtOpponentTests.cs"
+"${runtime[@]}" "$scratch/OpponentTests.exe"
+
+sed -n '/private struct FighterActionBuffer$/,/^        }$/p' "$src/Combat/SF4CombatEngine.cs" > "$scratch/Buffer.cs"
+sed "/PRODUCTION_BUFFER/r $scratch/Buffer.cs" "$here/CourtInputTests.cs" > "$scratch/GuardInput.cs"
+"${compiler[@]}" -langversion:latest -out:"$scratch/GuardInput.exe" "$scratch/Types.cs" "$scratch/GuardInput.cs"
+"${runtime[@]}" "$scratch/GuardInput.exe"

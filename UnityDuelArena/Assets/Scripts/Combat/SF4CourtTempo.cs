@@ -32,29 +32,41 @@ namespace BladeRift.SF4
             return braced ? rate : rate / 2;
         }
 
-        public void Deflected(HeroId hero, bool heavy, bool assisted, int own, int other,
+        // Posture is taken on steel contact. The attacks are earned separately:
+        // no teleport, bonus hit or unconditional health damage on a successful guard.
+        public void Deflected(HeroId hero, bool heavy, bool assisted, bool strong, int own, int other,
                               out int gain, out int damage, out int stun, out float push, out string label)
         {
             recentPress = repeat = 0;
-            int baseLoss = (heavy ? 260 : 205) - (assisted ? 45 : 0);
-            int missing = Math.Max(0, 1000 - own);
-            int transfer = Math.Min(125, Math.Min(missing, Math.Max(0, other - baseLoss)));
-            gain = Math.Min(missing, 55);
-            damage = baseLoss;
-            stun = 15;
-            push = 1.15f;
+            damage = Math.Min(other, (heavy ? 270 : 220) - (assisted ? 55 : 0) + (strong ? 100 : 0));
+            gain = Math.Min(Math.Max(0, 1000-own), assisted ? 25 : 60);
             switch (hero)
             {
                 case HeroId.WuYong:
-                    label = "回锋"; stun = 25; push = .60f; break;
+                    label = "断潮"; stun = 19; push = .85f; break;
                 case HeroId.XuXiao:
-                    label = "摧城"; damage += 95; break;
+                    label = "沉山"; stun = 16; push = 1.6f; break;
                 case HeroId.SunDeng:
-                    label = "游龙"; gain = Math.Min(missing, 185); push = 3.9f; break;
+                    label = "回澜"; stun = 16; push = 3.6f; break;
                 default:
-                    label = "擒刃"; gain = transfer; damage += transfer; push = .35f; break;
+                    label = "贴身"; stun = 14; push = .35f; break;
             }
-            damage = Math.Min(other, damage);
         }
+
+        // Contact distance is in stage metres. Hitting with the haft buys room
+        // but cannot inflict the damage of the staff tip.
+        public static float ReplyPower(HeroId hero, float gap)
+        {
+            switch (hero)
+            {
+                case HeroId.WuYong: return .86f;
+                case HeroId.XuXiao: return 1.10f;
+                case HeroId.SunDeng: return .70f + .57f*Math.Min(1f,Math.Max(0f,(gap-.95f)/.75f));
+                default: return .84f;
+            }
+        }
+
+        public static int TakePosture(int own, int other) =>
+            Math.Max(0, Math.Min(130, Math.Min(1000-own,other-1)));
     }
 }

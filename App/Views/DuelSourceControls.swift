@@ -93,6 +93,12 @@ final class DuelSourceControlsView: UIView {
     var onShutdown: (() -> Void)?
     let peripheralInput = DuelPeripheralInput()
     private(set) var isShutdown = false
+    // Match-local. Only unclaimed space outside the regular input zones is eligible.
+    var courtShadowAssist = false {
+        didSet {
+            if oldValue != courtShadowAssist { refreshTsushimaTacticalButtons() }
+        }
+    }
     var inputEnabled = true {
         didSet {
             if isShutdown { inputEnabled = false }
@@ -168,7 +174,7 @@ final class DuelSourceControlsView: UIView {
     let showsTsushimaSeals: Bool
     private(set) var loadedSpriteNames: Set<String> = []
 
-    private enum Contact: Equatable { case joystick, action(Action), deflect, impact, stance }
+    private enum Contact: Equatable { case joystick, action(Action, shortcut: Bool = false), deflect, impact, stance }
     private var contacts: [AnyHashable: Contact] = [:]
     private var joystickOwner: AnyHashable?
     private var floatingJoystickOrigin: CGPoint?
@@ -416,6 +422,7 @@ final class DuelSourceControlsView: UIView {
             )
             stanceButton.activate = { [weak self] in
                 guard let self, self.inputEnabled, !self.isShutdown else { return false }
+                if self.courtShadowAssist { return self.activateAction(.shadow) }
                 self.onStanceMorph?()
                 return true
             }
@@ -846,7 +853,7 @@ final class DuelSourceControlsView: UIView {
         return inTsushimaSeals ||
             layoutSnapshot.joystickTouch.contains(point) ||
             layoutSnapshot.actionTouch.values.contains { $0.contains(point) } ||
-            isFloatingJoystickCandidate(point)
+            isFloatingJoystickCandidate(point) || isCourtShadowMargin(point)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -918,6 +925,19 @@ final class DuelSourceControlsView: UIView {
                 }
                 if layoutSnapshot.stance.contains(pointer.location)
                     || (layoutSnapshot.stanceTouch.contains(pointer.location) && action(at: pointer.location) == nil) {
+                    // A second thumb position for the SAME physical action, not
+                    // a second cooldown. Both contacts release as one button.
+                    if courtShadowAssist {
+                        guard state(for: .shadow).enabled else { continue }
+                        let alreadyDown = isHeld(.shadow)
+                        contacts[pointer.id] = .action(.shadow, shortcut: true)
+                        refresh(.shadow)
+                        if !alreadyDown {
+                            if window != nil { DuelHapticsEngine.shared.play(.uiTick, intensity: 0.52) }
+                            onAction?(.shadow, true)
+                        }
+                        continue
+                    }
                     contacts[pointer.id] = .stance
                     refreshTsushimaTacticalButtons()
                     if window != nil { DuelHapticsEngine.shared.play(.chargeLock, intensity: 0.72) }
@@ -965,7 +985,13 @@ final class DuelSourceControlsView: UIView {
                     release(pointer.id, cancelled: true)
                 }
                 continue
-            case .action(let owned):
+            case .action(let owned, let shortcut):
+                if shortcut {
+                    if !layoutSnapshot.stanceTouch.insetBy(dx: -18, dy: -18).contains(pointer.location) {
+                        release(pointer.id, cancelled: true)
+                    }
+                    continue
+                }
                 guard let frame = layoutSnapshot.actionTouch[owned] else { continue }
                 action = owned
                 zone = frame
@@ -1068,14 +1094,27 @@ final class DuelSourceControlsView: UIView {
         return accepted
     }
 
+    private func isCourtShadowMargin(_ point: CGPoint) -> Bool {
+        guard courtShadowAssist, state(for: .shadow).enabled,
+              let zone = layoutSnapshot.actionTouch[.shadow],
+              zone.insetBy(dx: -6, dy: -6).contains(point),
+              !layoutSnapshot.deflectTouch.contains(point),
+              !layoutSnapshot.impactTouch.contains(point),
+              !layoutSnapshot.stanceTouch.contains(point),
+              !layoutSnapshot.joystickTouch.contains(point),
+              !layoutSnapshot.actions.contains(where: { $0.key != .shadow && $0.value.contains(point) }) else { return false }
+        return true
+    }
+
     private func action(at point: CGPoint) -> Action? {
         // Source touch rectangles overlap. Resolve overlap by the nearest icon,
         // making a single touch own exactly one action for its entire lifetime.
-        Action.allCases.filter { layoutSnapshot.actionTouch[$0]?.contains(point) == true }
+        let direct = Action.allCases.filter { layoutSnapshot.actionTouch[$0]?.contains(point) == true }
             .min { first, second in
                 guard let a = layoutSnapshot.actions[first], let b = layoutSnapshot.actions[second] else { return false }
                 return hypot(point.x - a.midX, point.y - a.midY) < hypot(point.x - b.midX, point.y - b.midY)
             }
+        return direct ?? (isCourtShadowMargin(point) ? .shadow : nil)
     }
 
     @objc func toggleAccessibilityGuard() -> Bool {
@@ -1121,7 +1160,7 @@ final class DuelSourceControlsView: UIView {
             refreshTsushimaTacticalButtons()
         case .impact, .stance:
             refreshTsushimaTacticalButtons()
-        case .action(let action):
+        case .action(let action, _):
             if !isHeld(action) {
                 if cancelled { onActionCancelled?(action) }
                 onAction?(action, false)
@@ -1135,12 +1174,12 @@ final class DuelSourceControlsView: UIView {
     private var isStanceHeld: Bool { contacts.values.contains(.stance) }
 
     private func isHeld(_ action: Action) -> Bool {
-        contacts.values.contains { if case .action(let value) = $0 { return value == action }; return false }
+        contacts.values.contains { if case .action(let value, _) = $0 { return value == action }; return false }
     }
 
     private func releaseAction(_ action: Action) {
         let ids = contacts.compactMap { id, value -> AnyHashable? in
-            if case .action(let held) = value, held == action { return id }; return nil
+            if case .action(let held, _) = value, held == action { return id }; return nil
         }
         for id in ids { contacts.removeValue(forKey: id) }
         if !ids.isEmpty {
@@ -1164,7 +1203,15 @@ final class DuelSourceControlsView: UIView {
 
         applySealState(deflectButton, backdrop: deflectBackdrop, held: isDeflectHeld, accent: goldAccent, baseFade: baseFade, scalePref: scalePref)
         applySealState(impactButton, backdrop: impactBackdrop, held: isImpactHeld, accent: crimsonAccent, baseFade: baseFade * 0.92, scalePref: scalePref)
-        applySealState(stanceButton, backdrop: stanceBackdrop, held: isStanceHeld, accent: jadeAccent, baseFade: baseFade * 0.90, scalePref: scalePref)
+        let catchKey = state(for: .shadow)
+        let caption = courtShadowAssist ? (catchKey.ultimateReady ? "强接" : "接刃") : "变式"
+        if stanceTitleLabel.text != caption { stanceTitleLabel.text = caption }
+        stanceButton.accessibilityLabel = courtShadowAssist ? catchKey.description : "切换流派变式"
+        let available = !courtShadowAssist || catchKey.ready
+        applySealState(stanceButton, backdrop: stanceBackdrop,
+                       held: courtShadowAssist ? isHeld(.shadow) : isStanceHeld,
+                       accent: courtShadowAssist && catchKey.ultimateReady ? goldAccent : jadeAccent,
+                       baseFade: baseFade * (available ? 0.90 : 0.43), scalePref: scalePref)
     }
 
     private func applySealState(
@@ -1197,6 +1244,7 @@ final class DuelSourceControlsView: UIView {
     }
 
     private func refresh(_ action: Action) {
+        if courtShadowAssist && action == .shadow { refreshTsushimaTacticalButtons() }
         guard let button = buttons[action] else { return }
         let state = state(for: action)
         let enabled = inputEnabled && state.enabled

@@ -2681,7 +2681,34 @@ final class DuelCascadeurCharacterInstance {
         return lowest
     }
 
-    func applyShowroomIdle(progress: Float = 0, alternateForm: Bool = false) {
+    // The lobby uses SceneKit's original glTF axes. These local rotations
+    // are fitted to the same grip and two guards as the match renderer.
+    // A salute lifts the blade in front, never seeking through a combat clip.
+    private lazy var wuSalute: [(Int, simd_quatf, simd_quatf)] = {
+        guard asset.hero == .wuYong, asset.config.wuView != nil else { return [] }
+        let y = SIMD3<Float>(0, 1, 0)
+        let poses: [(String, simd_quatf, simd_quatf)] = [
+            ("WuView_arm_r",
+             simd_quatf(ix: 0.759840, iy: 0.240890, iz: 0.436497, r: 0.417234),
+             simd_quatf(ix: 0.879495, iy: 0.050405, iz: 0.043627, r: 0.471215)),
+            ("WuView_forearm_r",
+             simd_quatf(ix: 0.420175, iy: -0.234446, iz: 0.054074, r: 0.874965),
+             simd_quatf(ix: 0.410243, iy: -0.195697, iz: 0.071622, r: 0.887848)),
+            ("WuView_hand_r",
+             simd_quatf(ix: -0.102890, iy: -0.524299, iz: -0.192925, r: 0.822985),
+             simd_quatf(ix: -0.127322, iy: -0.431847, iz: -0.014121, r: 0.892803)),
+            ("WuView_biceps_twist_r", simd_quatf(angle: -0.47, axis: y), simd_quatf(angle: -0.094, axis: y)),
+            ("WuView_forearm_twist_r", simd_quatf(angle: -0.785, axis: y), simd_quatf(angle: -0.672, axis: y))
+        ]
+        var keys: [(Int, simd_quatf, simd_quatf)] = []
+        for (name, low, high) in poses {
+            guard let index = instance.nodes.firstIndex(where: { $0.name == name }) else { return [] }
+            keys.append((index, low, high))
+        }
+        return keys
+    }()
+
+    func applyShowroomIdle(progress: Float = 0, alternateForm: Bool = false, salute: Float = 0) {
         let useAlt = alternateForm && alternateInstance != nil
         showingAlternateForm = useAlt
         instance.root.isHidden = useAlt
@@ -2696,6 +2723,9 @@ final class DuelCascadeurCharacterInstance {
         } else {
             sample(.idle, progress: progress, into: &pose, alternate: false)
             sanitizeRigPose(&pose, role: .idle, model: asset.model)
+            for (joint, low, high) in wuSalute {
+                pose.rotation[joint] = simd_slerp(low, high, salute)
+            }
             for nodeIndex in asset.model.animated {
                 instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
             }
@@ -2707,8 +2737,13 @@ final class DuelCascadeurCharacterInstance {
     }
 
     /// Plays a brief weapon salute / combat flourish when the user taps the 3D hero in the lobby courtyard.
-    func applyShowroomFlourish(progress: Float) {
+    func applyShowroomFlourish(progress: Float, idleProgress: Float = 0) {
         let clamped = min(1.0, max(0.0, progress))
+        if !wuSalute.isEmpty {
+            let lift = sin(clamped * Float.pi)
+            applyShowroomIdle(progress: idleProgress, salute: lift * lift)
+            return
+        }
         sample(.weaponForward, progress: clamped, into: &pose, alternate: false)
         if clamped > 0.78 {
             let returnWeight = (clamped - 0.78) / 0.22

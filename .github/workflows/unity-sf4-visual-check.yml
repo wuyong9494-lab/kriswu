@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: blade-ward-check-${{ github.ref }}
+  group: blade-ward-check-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[ward]') && 'ward' || contains(github.event.head_commit.message, '[lobby-only]') && 'lobby' || contains(github.event.head_commit.message, '[look]') && 'look' || 'bouts' }}
   cancel-in-progress: true
 
 permissions:
@@ -23,7 +23,9 @@ jobs:
     if: "!contains(github.event.head_commit.message, '[lobby-only]')"
     name: Unity 2022.3 URP 实景渲染游戏内自检截图（不上传 TestFlight）
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # The bridge can spend 24+ minutes in its first llvmpipe draw.
+    # The high resolution strike film draws over 350 frames. Allow it longer.
+    timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 64 || contains(github.event.head_commit.message, '[frost-only]') && 49 || 35 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,18 +76,38 @@ jobs:
             unity-sf4-ios-2022.3.55f1-
 
       - name: Check four rigs, mirrored holds and transitions in Unity
+        # Leave time to retain the finished frames if the software renderer stalls.
+        timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || 31 }}
         env:
-          ENTRY: ${{ contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
+          CAPTURE_NOTE: ${{ github.event.head_commit.message }}
+          COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace-end]') && 'end' || contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
+          LOOK_GLINT: ${{ contains(github.event.head_commit.message, '[blade-resume]') && 'finish-resume' || contains(github.event.head_commit.message, '[blade-finish]') && 'finish' || contains(github.event.head_commit.message, '[edge-aa]') && 'edge' || contains(github.event.head_commit.message, '[glint]') && '1' || '0' }}
+          LOOK_IMPACT: ${{ contains(github.event.head_commit.message, '[impact]') && '1' || '0' }}
+          LOOK_HDR_PAIR: ${{ contains(github.event.head_commit.message, '[hdr-pair]') && '1' || '0' }}
+          LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
+          LOOK_STAGE: ${{ contains(github.event.head_commit.message, '[frost-only]') && 'FrostBridge' || contains(github.event.head_commit.message, '[garden]') && 'Sanctuary,BambooShrine' || '' }}
+          ENTRY: ${{ contains(github.event.head_commit.message, '[look]') && 'CaptureLook' || contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
           set -euo pipefail
+          LOOK_IMPACT_FROM=0
+          if [[ "$LOOK_IMPACT" == 1 && "$CAPTURE_NOTE" =~ \[impact-from=([0-9]{1,3})\] ]]; then
+            LOOK_IMPACT_FROM="${BASH_REMATCH[1]}"
+          fi
           mkdir -p build/sf4-screenshots
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace \
             -e COURT_COMPACT=1 \
+            -e COURT_BRACE="$COURT_BRACE" \
+            -e LOOK_GLINT="$LOOK_GLINT" \
+            -e LOOK_IMPACT_FROM="$LOOK_IMPACT_FROM" \
+            -e LOOK_IMPACT="$LOOK_IMPACT" \
+            -e LOOK_HDR_PAIR="$LOOK_HDR_PAIR" \
+            -e LOOK_WAKE="$LOOK_WAKE" \
+            -e LOOK_STAGE="$LOOK_STAGE" \
             -e ENTRY="$ENTRY" \
             -e UNITY_LICENSE="$UNITY_LICENSE" \
             -e UNITY_EMAIL="$UNITY_EMAIL" \
@@ -149,18 +171,58 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
-          if [[ "$ENTRY" != CaptureCollar ]]; then
-            python3 scripts/duel/verify_wu_ward.py build/sf4-screenshots/ward.csv
+          if [[ "$ENTRY" == CaptureLook ]]; then
+            if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
+            if [[ "$LOOK_GLINT" == finish-resume ]]; then
+              python3 scripts/duel/verify_framing.py build/sf4-screenshots --finish-resume
+              exit 0
+            fi
+            if [[ "$LOOK_GLINT" == finish ]]; then
+              python3 scripts/duel/verify_framing.py build/sf4-screenshots --finish
+              exit 0
+            fi
+            if [[ "$LOOK_GLINT" == edge ]]; then
+              python3 scripts/duel/verify_parry_glint.py build/sf4-screenshots --edge
+              exit 0
+            fi
+            if [[ "$LOOK_GLINT" == 1 ]]; then
+              python3 scripts/duel/verify_parry_glint.py build/sf4-screenshots
+              exit 0
+            fi
+            if [[ "$LOOK_IMPACT" == 1 ]]; then
+              python3 scripts/duel/verify_wu_impact.py build/sf4-screenshots --first-image "$LOOK_IMPACT_FROM"
+              exit 0
+            fi
+            extra=()
+            if [[ -n "$LOOK_STAGE" ]]; then
+              IFS=, read -ra selected <<< "$LOOK_STAGE"
+              for stage in "${selected[@]}"; do extra+=(--stage "$stage"); done
+            fi
+            python3 scripts/duel/verify_framing.py build/sf4-screenshots "${extra[@]}"
+            cat build/sf4-screenshots/framing.csv
+            exit 0
           fi
-          if [[ "$ENTRY" == CaptureDefense ]]; then exit 0; fi
+          rc=0
+          if [[ "$ENTRY" != CaptureCollar ]]; then
+            python3 scripts/duel/verify_wu_ward.py build/sf4-screenshots/ward.csv || rc=1
+            python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --require-images || rc=1
+          fi
+          if [[ "$ENTRY" == CaptureDefense ]]; then
+            python3 scripts/duel/verify_wu_brace.py build/sf4-screenshots || rc=1
+            exit "$rc"
+          fi
           test "$(wc -l <build/sf4-screenshots/collar.csv)" -eq 25
           if [[ "$ENTRY" == CaptureCollar ]]; then exit 0; fi
           test -s build/sf4-screenshots/court.csv
           grep -F '[Court]' build/sf4-screenshots/unity_visual_check.log
           wc -l build/sf4-screenshots/court.csv
-          rc=0
+          python3 scripts/duel/verify_framing.py build/sf4-screenshots || rc=1
           python3 scripts/duel/verify_court_stances.py build/sf4-screenshots/court.csv --strict || rc=1
           python3 scripts/duel/verify_court_timing.py build/sf4-screenshots || rc=1
+          python3 scripts/duel/verify_sparring.py build/sf4-screenshots || rc=1
+          if command -v swift >/dev/null; then
+            python3 scripts/duel/test_court_trials.py build/sf4-screenshots || rc=1
+          fi
           python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv || rc=1
           exit "$rc"
 
@@ -173,6 +235,7 @@ jobs:
             build/sf4-screenshots/*.jpg
             build/sf4-screenshots/*.png
             build/sf4-screenshots/*.csv
+            build/sf4-screenshots/*.jsonl
           retention-days: 1
   standalone-lobby:
     if: "!contains(github.event.head_commit.message, '[unity-only]')"
@@ -267,10 +330,14 @@ jobs:
           [[ "$PID" =~ ^[0-9]+$ ]]
           OUT="$RUNNER_TEMP/lobby-frames"
           mkdir -p "$OUT"
-          for i in 1 2 3; do
+          for i in 1 2 3 4; do
             if (( i == 2 )); then
               xcrun simctl terminate "$DEVICE" com.kriswu.bladerift
               PID=$(xcrun simctl launch "$DEVICE" com.kriswu.bladerift -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -com.kriswu.bladerift.pref.headgearHiddenMask 1 | awk '{print $NF}')
+              [[ "$PID" =~ ^[0-9]+$ ]]
+            elif (( i == 4 )); then
+              xcrun simctl terminate "$DEVICE" com.kriswu.bladerift
+              PID=$(xcrun simctl launch "$DEVICE" com.kriswu.bladerift -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -court-trial-picker | awk '{print $NF}')
               [[ "$PID" =~ ^[0-9]+$ ]]
             fi
             sleep 12

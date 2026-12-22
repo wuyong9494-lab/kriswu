@@ -4,6 +4,70 @@ import QuartzCore
 import AVFoundation
 import Combine
 
+// One local round per attempt. Records never carry over to a different
+// fighter, difficulty, or objective. Each seal belongs to the same attempt.
+enum DuelCourtTrial: String, CaseIterable, Identifiable, Sendable {
+    case precision, riposte, fracture
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .precision: return "听锋"
+        case .riposte: return "回刃"
+        case .fracture: return "摧势"
+        }
+    }
+    var task: String {
+        switch self {
+        case .precision: return "点御弹刀 2 次，接刃不计"
+        case .riposte: return "弹刀后追击命中 1 次"
+        case .fracture: return "打崩对方架势 1 次"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .precision: return "shield.lefthalf.filled"
+        case .riposte: return "arrow.uturn.backward.circle"
+        case .fracture: return "bolt.fill"
+        }
+    }
+    var target: Int { self == .precision ? 2 : 1 }
+
+    func progress(_ snap: DuelUnityHudSnapshot) -> Int {
+        guard snap.courtRules, !snap.p1AutoPilotActive else { return 0 }
+        let count: Int
+        switch self {
+        case .precision: count = snap.precisionP1
+        case .riposte: count = snap.replyHitsP1
+        case .fracture: count = snap.breakP1
+        }
+        return max(0, min(target, count))
+    }
+
+    func seals(_ snap: DuelUnityHudSnapshot) -> Int {
+        guard snap.matchOver, snap.roundNumber == 1, snap.p1MaxHp > 0,
+              progress(snap) == target else { return 0 }
+        if snap.winnerIndex == 1 && snap.p2Wins == 1 { return 1 }
+        guard snap.winnerIndex == 0, snap.p1Wins == 1 else { return 0 }
+        return Double(snap.p1Hp) >= Double(snap.p1MaxHp) * 0.60 ? 3 : 2
+    }
+
+    private func key(_ hero: DuelGame.Hero, _ difficulty: DuelGame.Difficulty) -> String {
+        "com.kriswu.bladerift.court.seals.v1.\(hero.rawValue).\(difficulty.rawValue).\(rawValue)"
+    }
+    func best(hero: DuelGame.Hero, difficulty: DuelGame.Difficulty,
+              store: UserDefaults = .standard) -> Int {
+        min(3, max(0, store.integer(forKey: key(hero, difficulty))))
+    }
+    @discardableResult
+    func record(_ snap: DuelUnityHudSnapshot, hero: DuelGame.Hero, difficulty: DuelGame.Difficulty,
+                store: UserDefaults = .standard) -> Int {
+        let old = best(hero: hero, difficulty: difficulty, store: store)
+        let score = seals(snap)
+        if score > old { store.set(score, forKey: key(hero, difficulty)) }
+        return max(old, score)
+    }
+}
+
 struct DuelSetup: Identifiable {
     let id = UUID()
     let hero: DuelGame.Hero
@@ -23,6 +87,7 @@ struct DuelSetup: Identifiable {
     let roundsToWin: Int
     let p2ControlMode: Int
     let localPlayerSeat: Int
+    let courtTrial: DuelCourtTrial?
     init(hero: DuelGame.Hero, difficulty: DuelGame.Difficulty, mode: DuelGame.Mode,
          originalWeapons: Bool = false, opponentHero: DuelGame.Hero? = nil,
          matchFormat: DuelMatchFormat = .solo1v1,
@@ -34,7 +99,8 @@ struct DuelSetup: Identifiable {
          enemyHealthBps: Int = 10000,
          enemyDamageBps: Int = 10000,
          initialPlayerHealthRatioBps: Int = 10000,
-         roundsToWin: Int = 2, p2ControlMode: Int = 0, localPlayerSeat: Int = 0) {
+         roundsToWin: Int = 2, p2ControlMode: Int = 0, localPlayerSeat: Int = 0,
+         courtTrial: DuelCourtTrial? = nil) {
         self.opponentHero = opponentHero ?? (hero == .liu ? .ember : .liu)
         self.hero = hero; self.difficulty = difficulty; self.mode = mode; self.originalWeapons = originalWeapons
         self.matchFormat = originalWeapons ? .solo1v1 : matchFormat
@@ -49,7 +115,11 @@ struct DuelSetup: Identifiable {
         self.enemyHealthBps = enemyHealthBps
         self.enemyDamageBps = enemyDamageBps
         self.initialPlayerHealthRatioBps = initialPlayerHealthRatioBps
-        self.roundsToWin = max(1, roundsToWin)
+        let trialAllowed = mode == .versus && matchFormat == .solo1v1 && !originalWeapons &&
+            towerFloor == nil && playerRelics.isEmpty && p2ControlMode == 0 && localPlayerSeat == 0 &&
+            enemyHealthBps == 10000 && enemyDamageBps == 10000 && initialPlayerHealthRatioBps == 10000
+        self.courtTrial = trialAllowed ? courtTrial : nil
+        self.roundsToWin = self.courtTrial == nil ? max(1, roundsToWin) : 1
         self.p2ControlMode = p2ControlMode
         self.localPlayerSeat = localPlayerSeat
     }
@@ -5281,11 +5351,10 @@ struct DuelWeaponControls: UIViewRepresentable {
 
     private func updateUnityArenaReadiness(_ view: DuelSourceControlsView, hero: DuelGame.Hero, snap: DuelUnityHudSnapshot?) {
         let courtRules = snap?.courtRules ?? session.setup.usesCourtRules
-        let catching = (snap?.catchP1 ?? 0) > 0
+        view.courtShadowAssist = courtRules
+        let catchState = DuelCourtCatchState(snap)
         let replyTicks = courtRules ? min(24, max(0, snap?.replyP1 ?? 0)) : 0
         let finisher = courtRules && (snap?.p2PostureBroken ?? false)
-        let cooldown = max(0, snap?.catchCooldownP1 ?? 0)
-        let tenths = (cooldown + 5) / 6
         let energy = snap?.p1Energy ?? 0
         let ultReady = snap?.p1UltReady ?? false
         let rangedCdPct = snap?.p1RangedCd ?? 0
@@ -5307,10 +5376,11 @@ struct DuelWeaponControls: UIViewRepresentable {
             sig &*= 1099511628211
         }
         mix(courtRules ? 1 : 0)
-        mix(catching ? 1 : 0)
+        mix(catchState.active ? 1 : 0)
+        mix(catchState.recovering ? 1 : 0)
         mix(replyTicks)
         mix(finisher ? 1 : 0)
-        mix(tenths)
+        mix(catchState.tenths)
         mix(1001) // Distinguish Unity mode from SceneKit mode
         switch hero {
         case .wuYong: mix(1)
@@ -5388,7 +5458,7 @@ struct DuelWeaponControls: UIViewRepresentable {
             } else if replyTicks > 0 {
                 let art = DuelCourtArt.route(hero)
                 dynamicWeaponBadge = art.name
-                dynamicWeaponDesc = "弹反成功，按武器反击。\(art.name) · \(art.effect)"
+                dynamicWeaponDesc = "弹刀成功，按武器追击。\(art.name) · \(art.effect)"
                 dynamicWeaponAccent = shadowIceCyan
                 dynamicWeaponProgress = CGFloat(replyTicks) / 24
             } else if iaidoPct > 0 {
@@ -5448,19 +5518,16 @@ struct DuelWeaponControls: UIViewRepresentable {
                 badgeText: "探步"
             ), for: .ranged)
 
-            let available = !matchOver && !catching && cooldown == 0
-            let enhanced = available && energy >= 100
-            let timer = "\(tenths / 10).\(tenths % 10)"
-            let badge = catching ? "接刃中" : cooldown > 0 ? timer : enhanced ? "↑强化" : "接刃"
-            let hint = catching ? "接刃中" : cooldown > 0 ? "接刃冷却 \(timer) 秒" : enhanced ? "影接刃 · 上加影强化" : "敌刃将至时按影接刃"
+            let available = !matchOver && catchState.ready
+            let enhanced = available && catchState.enhanced
             view.setState(.init(
                 enabled: !matchOver,
                 ready: available,
-                description: hint,
-                accessibilityLabel: "接刃",
+                description: catchState.hint,
+                accessibilityLabel: enhanced ? "强化接刃" : "接刃",
                 accentColor: available ? shadowIceCyan : nil,
-                progress: 1 - CGFloat(min(65, cooldown)) / 65,
-                badgeText: badge,
+                progress: 1 - CGFloat(min(65, catchState.cooldown)) / 65,
+                badgeText: catchState.badge,
                 ultimateReady: enhanced,
                 ultimateAccent: enhanced ? iaidoGold : nil
             ), for: .shadow)

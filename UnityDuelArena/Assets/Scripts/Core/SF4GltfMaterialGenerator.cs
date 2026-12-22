@@ -43,6 +43,7 @@ namespace BladeRift.SF4
         private static readonly int SkinWrapId = Shader.PropertyToID("_SkinWrap");
         private static readonly int RimIntensityId = Shader.PropertyToID("_RimIntensity");
         private static readonly int IsStageId = Shader.PropertyToID("_IsStage");
+        private static readonly int BambooWindId = Shader.PropertyToID("_BambooWind");
         private static readonly int FloorSheenId = Shader.PropertyToID("_FloorSheen");
 
         public SF4GltfMaterialGenerator(bool isHero)
@@ -84,11 +85,17 @@ namespace BladeRift.SF4
                 || lower.Contains("sky")
                 || lower.Contains("panorama");
 
-            if (isSkyOrUnlit && unlitShader != null)
+            // Luminous paper has its own falloff. It must not receive the
+            // inverse-square point light cast by the lantern itself.
+            bool isPaper = !isHero && lower == "mat_shrinelanternpaper";
+            if ((isSkyOrUnlit || isPaper) && unlitShader != null)
             {
                 var unlitMat = new UnityEngine.Material(unlitShader) { name = matName };
                 Color baseCol = ReadSafeBaseColor(gltfMaterial.PbrMetallicRoughness);
                 unlitMat.SetColor(BaseColorId, baseCol);
+                if (isPaper) unlitMat.SetFloat("_LanternPaper", 1f);
+                if (!isHero && (lower.Contains("sky") || lower.Contains("panorama")) && unlitMat.HasProperty("_SkyBackdrop"))
+                    unlitMat.SetFloat("_SkyBackdrop", 1f);
                 if (gltfMaterial.PbrMetallicRoughness?.BaseColorTexture != null)
                 {
                     AssignTexture(unlitMat, BaseMapId, gltfMaterial.PbrMetallicRoughness.BaseColorTexture.index, gltf, applyST: true);
@@ -163,20 +170,23 @@ namespace BladeRift.SF4
             bool isWeapon = lower.Contains("wpn") || lower.Contains("staff") || lower.Contains("pillar");
             bool isCloak = lower.Contains("cloak") || lower.Contains("tie");
             bool isEmperorCloak = isPacked && lower.Contains("emperor_cloak");
+            bool isBodyAtlas = isHero && hasMRTex && (lower.StartsWith("flame_") || lower.StartsWith("body_"));
             if (isPacked)
             {
-                float metalMax = isWeapon ? 0.30f : (lower.Contains("legion") && !isCloak ? 0.32f : 0.38f);
+                // A blade is only a few pixels wide at combat distance. Preserve
+                // the smoothness pattern, but avoid subpixel mirror highlights.
+                float metalMax = isWeapon ? 0.36f : 0.40f;
                 mat.SetVector(LobbySurfaceId, new Vector4(isBeast ? 2f : 1f,
-                    isWeapon ? 0.12f : 0.14f, metalMax, isCloak ? 1f : 0f));
+                    isWeapon ? 0.24f : 0.27f, metalMax, isCloak ? 1f : 0f));
             }
-            else if (isHero && hasMRTex && (lower.StartsWith("flame_") || lower.StartsWith("body_")))
+            else if (isBodyAtlas)
             {
                 mat.SetVector(LobbySurfaceId, new Vector4(-1f, 0f, 0f, 0f));
             }
             bool isWarhorseHideOrLeather = isHero && (lower == "main" || lower == "reins");
             bool isStageFloor = !isHero && (
                 lower.Contains("floor") || lower.Contains("slate") || lower.Contains("basalt")
-                || lower.Contains("deck") || lower.Contains("flagstone") || lower.Contains("ground")
+                || lower.Contains("deck") || lower.Contains("flagstone") || lower == "mat_ground"
             );
 
             if (isSkin)
@@ -229,6 +239,10 @@ namespace BladeRift.SF4
                 roughness = hasMRTex ? 1.0f : Mathf.Clamp(roughness, 0.52f, 0.74f);
             }
 
+            // Keep the grain and dark seams in Wu's leather, particularly on
+            // the far hand. Do not tint the shared armour, skin or glove alpha.
+            if (isHero && lower == "reed_glove_leather")
+                baseColor *= new Color(1.18f, 1.24f, 1.26f, 1f);
             mat.SetColor(BaseColorId, baseColor);
             mat.SetFloat(MetallicId, metallic);
             mat.SetFloat(RoughnessId, roughness);
@@ -240,8 +254,12 @@ namespace BladeRift.SF4
                     appliedST = true;
                     mat.SetFloat(HasNormalMapId, 1f);
                     float normalScale = gltfMaterial.NormalTexture.scale;
-                    if (isPacked)
-                        normalScale = Mathf.Max(normalScale, isWeapon ? 1.28f : (isCloak ? 1.06f : 1.22f));
+                    // The shipped atlases already carry high-contrast relief.
+                    // Keep cloth, portraits and glove detail at their authored scale.
+                    if (!isHero)
+                        normalScale = Mathf.Min(normalScale, 1f);
+                    else if ((isBodyAtlas && metallic > 0.05f) || (isPacked && !isCloak && !isBeast))
+                        normalScale = Mathf.Min(normalScale, isWeapon ? 0.85f : 0.90f);
                     mat.SetFloat(BumpScaleId, Mathf.Clamp(normalScale, 0.1f, 2.2f));
                     if (isHero && (lower.Contains("monkey_king_staff") || lower.Contains("legion_king_cloak")
                         || lower.Contains("tripo_mat_2d054047")))
@@ -276,7 +294,11 @@ namespace BladeRift.SF4
             }
             else if (hasEmissiveColor)
             {
-                float boost = isFireOrLantern ? 1.65f : (isMonkeyPillar ? 0.55f : 0.90f);
+                // glTFast 6.6 does not expose KHR_materials_emissive_strength.
+                // Sanctuary's untextured brazier declares 2.0; other stages
+                // use the default 1.0. Keep the separate character effect scale.
+                float boost = !isHero ? (lower == "mat_brazierember" ? 2f : 1f)
+                    : isFireOrLantern ? 1.65f : (isMonkeyPillar ? 0.55f : 0.90f);
                 mat.SetVector(EmissionColorId, new Vector4(emissive.r * boost, emissive.g * boost, emissive.b * boost, 1f));
             }
             else
@@ -306,9 +328,14 @@ namespace BladeRift.SF4
             mat.SetFloat("_PreserveOutwardNormal", isWarhorseOutward ? 1.0f : 0.0f);
             mat.SetFloat(IsStageId, isHero ? 0.0f : 1.0f);
             mat.SetFloat(UseLobbyLookId, isHero ? 1.0f : 0.0f);
+            // Grip, guard and blade share the same atlas. The shader isolates
+            // neutral metal with the existing metal and albedo channels.
+            if (isPacked && lower == "mat_shogun_wpn") mat.SetFloat("_BladeSteel", 1f);
             // This untextured neck guard carries its lacquer and trim in glTF COLOR_0.
             mat.SetFloat("_UseGorgetColor", isHero && lower == "flame_gorget" ? 1f : 0f);
             mat.SetFloat(FloorSheenId, isStageFloor ? 0.75f : 0.0f);
+            if (!isHero && lower == "mat_bambooleaves")
+                mat.SetFloat(BambooWindId, .048f);
 
             // Sculptural SF4 hero enhancements (subtle in normal combat; crisp rim surges during Shadow World)
             if (isHero)
@@ -316,7 +343,7 @@ namespace BladeRift.SF4
                 mat.SetFloat(SkinWrapId, isSkin ? 0.34f : 0.0f);
                 // Let glints follow the normal map; don't bake grey lines into dark metal.
                 mat.SetFloat(EdgeWearId, isSkin ? 0.0f : 0.08f);
-                mat.SetFloat(AnisoId, isSkin ? 0.0f : 0.20f);
+                mat.SetFloat(AnisoId, isSkin ? 0.0f : isWeapon ? 0.15f : 0.10f);
                 mat.SetFloat(RimIntensityId, isSkin ? 0.02f : (isBeast ? 0.22f : 0.16f));
             }
             else
