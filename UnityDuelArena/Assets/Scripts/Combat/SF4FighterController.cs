@@ -399,11 +399,11 @@ namespace BladeRift.SF4
                     case MoveId.Heavy:         joinAge = 7; bodyTicks = 9; break;
                     case MoveId.WeaponForward:
                     case MoveId.WeaponDown:    joinAge = 5; bodyTicks = 7; break;
-                    // The sword hand stays on the same hilt during
-                    // kicks. Give the low drop and rear pivot one extra beat.
+                    // The rear pivot and low sweep pass through their own
+                    // intermediate grips before rejoining the contact pose.
                     case MoveId.KickForward:   joinAge = 4; bodyTicks = 6; break;
-                    case MoveId.KickDown:
-                    case MoveId.KickBack:      joinAge = 5; bodyTicks = 7; break;
+                    case MoveId.KickDown:      joinAge = 12; bodyTicks = 8; break;
+                    case MoveId.KickBack:      joinAge = 9; bodyTicks = 7; break;
                     case MoveId.Finisher:
                         turningFromCross = lastFormMove == MoveId.Cross;
                         joinAge = turningFromCross ? SF4WuSwordForm.TurnTicks : 5;
@@ -423,6 +423,8 @@ namespace BladeRift.SF4
                 if (startingCut != MoveId.None && startingCut == move && age < joinAge)
                 {
                     if (turningFromCross) return SF4WuSwordForm.TurnFromCross(cutOrigin, age);
+                    if (move == MoveId.KickDown || move == MoveId.KickBack)
+                        return SF4WuSwordForm.PivotGrip(move, cutOrigin, age, joinAge);
                     // Ages 0 through joinAge lead directly into the authored
                     // upswing. The contact, edge alignment and exit stay intact.
                     var lift = SF4WuSwordForm.Sample(move, joinAge, 0f, 0f, 0f);
@@ -3580,7 +3582,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             // moving target before its fastest part, especially on cut three.
             // Both curves preserve the endpoints of the original blend.
             if (wuDisplay != null && UseCourtGuard && !MoveStartedAirborne && StunTicks == 0 &&
-                (CurrentMove == MoveId.Jab || CurrentMove == MoveId.Cross || CurrentMove == MoveId.Finisher))
+                (CurrentMove == MoveId.Jab || CurrentMove == MoveId.Cross || CurrentMove == MoveId.Finisher ||
+                 CurrentMove == MoveId.Heavy || CurrentMove == MoveId.KickDown))
             {
                 float bias = CurrentMove == MoveId.Finisher ? 1f - .4f * u : .7f - u;
                 u += u * (1f - u) * bias;

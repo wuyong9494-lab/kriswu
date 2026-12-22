@@ -553,6 +553,27 @@ namespace BladeRift.SF4
             return new Pose(0, upper, Quaternion.AngleAxis(elbowFollow, hinge) * fore, hand);
         }
 
+        // A straight interpolation across the low pivot picks opposite
+        // winding directions for the humerus and wrist. Pass through the
+        // entry grip first, then follow the authored turn down to the floor.
+        internal static Pose PivotGrip(MoveId move, Pose from, int age, int joinAge)
+        {
+            if (move == MoveId.KickBack)
+            {
+                Pose high = Sample(move, 5, 0f, 0f, 0f);
+                if (age <= 4) return from.Blend(high, Mathf.SmoothStep(0f, 1f, (age + 1f) / 5f));
+                Pose exit = Sample(move, joinAge, 0f, 0f, 0f);
+                return high.Blend(exit, (age - 4f) / (joinAge - 4f));
+            }
+            if (age <= 2) return from.Blend(kickD[0], (age + 1f) / 3f);
+            // Slow the flip to half speed, then catch up over the settled
+            // part of the track. The original pose is reached at age 12.
+            float clock = age <= 6 ? .5f * (age - 2) : age <= 8 ? age - 4 : 2 * age - joinAge;
+            int tick = Mathf.FloorToInt(clock);
+            Pose a = Sample(move, tick, 0f, 0f, 0f);
+            return clock == tick ? a : a.Blend(Sample(move, tick + 1, 0f, 0f, 0f), clock - tick);
+        }
+
         internal static Pose Sample(MoveId move, int age, float brace, float rest, float elbowFollow)
         {
             if (move == MoveId.None) return Stance(brace, rest, elbowFollow);
