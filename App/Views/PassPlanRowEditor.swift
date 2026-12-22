@@ -32,6 +32,8 @@ struct PassPlanRowEditor: View {
     private let originalStatus: String
     private let originalTestStatusDetected: Bool?
     let isNew: Bool
+    let reviewProgress: (current: Int, total: Int)?
+    var onConfirmAndNext: ((PassPlanRow) -> Void)?
     var onDone: (PassPlanRow?) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -42,6 +44,8 @@ struct PassPlanRowEditor: View {
          sortedRuleNames: [String] = [],
          canBatchRoute: Bool = false,
          onBatchRoute: ((String) -> Void)? = nil,
+         reviewProgress: (current: Int, total: Int)? = nil,
+         onConfirmAndNext: ((PassPlanRow) -> Void)? = nil,
          onDone: @escaping (PassPlanRow?) -> Void) {
         var r = row
         if let layout, r.cells.count < layout.slots.count {
@@ -64,6 +68,8 @@ struct PassPlanRowEditor: View {
         self.originalStatus = row.status
         self.originalTestStatusDetected = row.testStatusDetected
         self.isNew = isNew
+        self.reviewProgress = reviewProgress
+        self.onConfirmAndNext = onConfirmAndNext
         self.onDone = onDone
     }
 
@@ -150,12 +156,16 @@ struct PassPlanRowEditor: View {
         }
     }
 
-    private func commitConfirmedRow() {
+    private func commitConfirmedRow(advance: Bool = false) {
         row.start = PassPlan.normalizedTime(row.start)
         row.end = PassPlan.normalizedTime(row.end)
         row = PassPlan.confirmedDeliveryReview(row, format: .recognizedContent)
-        onDone(row)
-        dismiss()
+        if advance, let onConfirmAndNext {
+            onConfirmAndNext(row)
+        } else {
+            onDone(row)
+            dismiss()
+        }
     }
 
     @ViewBuilder
@@ -264,6 +274,24 @@ struct PassPlanRowEditor: View {
         let issues = PassPlan.deliveryProblems(row, format: deliveryFormat, rules: rules, layout: layout)
         let rowStrip = visualEvidence?.rowStrip ?? sourceImage
         Form {
+            if let p = reviewProgress {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checklist.checked")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.Palette.accent)
+                        Text("连续核对模式")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text("第 \(p.current) / \(p.total) 条")
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(DS.Palette.accentSoft, in: Capsule())
+                            .foregroundStyle(DS.Palette.accent)
+                    }
+                }
+            }
             if let rowStrip {
                 Section {
                     let width = max(900, rowStrip.size.width)
@@ -369,11 +397,12 @@ struct PassPlanRowEditor: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if !isNew {
+                        let willAdvance = onConfirmAndNext != nil
                         Button {
                             Haptics.success()
-                            commitConfirmedRow()
+                            commitConfirmedRow(advance: willAdvance)
                         } label: {
-                            Label("核对无误 · 标为已核对", systemImage: "checkmark.seal.fill")
+                            Label(willAdvance ? "核对无误 · 下一条" : "核对无误 · 标为已核对", systemImage: willAdvance ? "arrow.right.circle.fill" : "checkmark.seal.fill")
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
@@ -485,12 +514,13 @@ struct PassPlanRowEditor: View {
 
             if !isNew {
                 Section {
+                    let willAdvance = onConfirmAndNext != nil
                     if !editedTextManually {
                         Button {
                             Haptics.success()
-                            commitConfirmedRow()
+                            commitConfirmedRow(advance: willAdvance)
                         } label: {
-                            Label("已核对，无误", systemImage: "checkmark.seal.fill")
+                            Label(willAdvance ? "已核对 · 下一条" : "已核对，无误", systemImage: willAdvance ? "arrow.right.circle.fill" : "checkmark.seal.fill")
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
@@ -504,9 +534,9 @@ struct PassPlanRowEditor: View {
                     } else {
                         Button {
                             Haptics.success()
-                            commitConfirmedRow()
+                            commitConfirmedRow(advance: willAdvance)
                         } label: {
-                            Label("保存修改并标为已核对", systemImage: "checkmark.circle.fill")
+                            Label(willAdvance ? "保存并下一条" : "保存修改并标为已核对", systemImage: willAdvance ? "arrow.right.circle.fill" : "checkmark.circle.fill")
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
@@ -581,13 +611,14 @@ struct PassPlanRowEditor: View {
             .presentationDetents([.height(260), .medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .navigationTitle(isNew ? "手动补一条" : "核对与修改计划")
+        .navigationTitle(isNew ? "手动补一条" : (reviewProgress.map { "核对（\($0.current)/\($0.total)）" } ?? "核对与修改计划"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button(isNew ? "添加" : (editedTextManually ? "保存修改" : "已核对")) {
-                    commitConfirmedRow()
+                let willAdvance = !isNew && onConfirmAndNext != nil
+                Button(isNew ? "添加" : (willAdvance ? (editedTextManually ? "保存并下一条" : "已核对·下一条") : (editedTextManually ? "保存修改" : "已核对"))) {
+                    commitConfirmedRow(advance: willAdvance)
                 }
                 .fontWeight(.semibold)
                 .disabled(!canConfirmRow)

@@ -74,6 +74,41 @@ extension AppStore {
         await task.value
     }
 
+    /// 核对后的过境计划提醒：过境前 N 分钟推送（最多 8 条/24h）并同步刷新灵动岛倒计时。
+    func scheduleUpcomingPassRemindersNow() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.scheduleUpcomingPassReminders()
+            if self.role != .manager {
+                DutyActivityManager.update(schedule: self.mySchedule, matcher: self.matcher, enabled: self.settings.liveActivity)
+            }
+        }
+    }
+
+    func scheduleUpcomingPassReminders() async {
+        guard settings.passUpcomingReminder, !Self.isDemo, role != .manager else {
+            await NotificationService.scheduleUpcomingPassReminders([], calendar: .app)
+            return
+        }
+        let passes = PassPlanSchedule.extractUpcomingPasses(
+            from: activeOrRecentPassPlanRows(),
+            referenceDate: Date(),
+            calendar: .app
+        )
+        let planned = NotificationPlanner.planUpcomingPassReminders(
+            passes: passes,
+            leadMinutes: settings.passUpcomingLeadMinutes,
+            now: Date(),
+            maxCount: 8,
+            calendar: .app
+        )
+        await NotificationService.scheduleUpcomingPassReminders(
+            planned,
+            timeSensitive: settings.dutyTimeSensitive,
+            calendar: .app
+        )
+    }
+
     private func performTaskDeadlineScheduleOnce() async {
         guard settings.taskDeadlineReminder, !Self.isDemo, role != .manager else {
             let result = await NotificationService.scheduleTaskDeadlineReminders([], calendar: .app)
@@ -101,6 +136,7 @@ extension AppStore {
         let result = await NotificationService.scheduleTaskDeadlineReminders(
             planned,
             timeSensitive: settings.dutyTimeSensitive,
+            includeFollowUp: settings.taskDeadlineFollowUp,
             calendar: .app
         )
         applyTaskDeadlineStatus(result)
@@ -135,6 +171,7 @@ extension AppStore {
             if hasDebounce {
                 await self?.scheduleTaskDeadlineReminder()
                 await self?.schedulePlanReminder()
+                await self?.scheduleUpcomingPassReminders()
                 await self?.rescheduleNotifications()
             } else {
                 await self?.taskDeadlineTask?.value
@@ -188,6 +225,7 @@ extension AppStore {
         updateWidget()
         await scheduleMeetingReminder()
         await schedulePlanReminder()
+        await scheduleUpcomingPassReminders()
         // TestFlight 版不需要 SideStore 续签提醒
         await NotificationService.scheduleSigningReminder(expiry: SigningInfo.isTestFlight ? nil : SigningInfo.expirationDate)
         // App 一直没机会运行（后台刷新被系统停掉）时，到点由系统弹出提醒

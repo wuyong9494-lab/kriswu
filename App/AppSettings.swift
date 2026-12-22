@@ -117,6 +117,11 @@ struct AppSettings: Codable, Equatable, Sendable {
     var passPlanReminder = false
     var passPlanReminderTime = ClockTime(hour: 15, minute: 0)
     var passPlanSentDay: DayKey?
+    /// 核对后的过境计划：过境前 N 分钟提醒（最多 8 条/24h）
+    var passUpcomingReminder = false
+    var passUpcomingLeadMinutes = 10
+    /// 今日未完成任务截止提醒：若 5 分钟内未点完成，再推送一次二次提醒（仅最近 2 天）
+    var taskDeadlineFollowUp = true
     /// 今天页卡片的顺序、藏起来的卡片（TodayCard 的名字；空 = 默认顺序）
     var todayCardOrder: [String] = []
     var hiddenTodayCards: [String] = []

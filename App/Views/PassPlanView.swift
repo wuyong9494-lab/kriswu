@@ -60,6 +60,12 @@ struct PassPlanView: View {
     @State private var confirmingDedup = false
     @State private var isViewVisible = false
     @State private var scrollTargetOperator: String?
+    @State private var showingHistoryDiff = false
+    @State private var deltaFilterOperators: Set<String>? = nil
+    @State private var latestImportDiff: PassPlanBatchDiff? = nil
+    @State private var reviewQueueIndices: [Int] = []
+    @State private var reviewQueueTotal = 0
+    @State private var reviewQueueCompleted = 0
 
     private var pendingAutoNextOperator: String? {
         autoAdvanceState.pending?.targetOperator
@@ -530,6 +536,8 @@ struct PassPlanView: View {
                     captureCard
                         .padding(.bottom, DS.Space.m)
                     if !rows.isEmpty {
+                        lifecycleBanner(snap)
+                            .padding(.bottom, DS.Space.s)
                         sequentialDispatchCard(snap)
                             .padding(.bottom, DS.Space.m)
                         planCards(snap)
@@ -555,6 +563,135 @@ struct PassPlanView: View {
         }
         .accessibilityIdentifier("passplan.scroll")
         .appBackground()
+    }
+
+    @ViewBuilder
+    private func lifecycleBanner(_ snap: DerivedPlanSnapshot) -> some View {
+        let auditIndices = snap.audit.keys.sorted()
+        let opAudits = PassPlan.operationalAudits(rows, layout: layout)
+        let opAuditCount = opAudits.values.reduce(0) { $0 + $1.count }
+
+        if (latestImportDiff.map { !$0.isEmpty } ?? false) || deltaFilterOperators != nil || !auditIndices.isEmpty || opAuditCount > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+                if let diff = latestImportDiff, !diff.isEmpty {
+                    let affected = diff.affectedOperators(rules: rules, batchRoutes: store.passPlan.batchRoutes)
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .foregroundStyle(DS.Palette.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("检测到相对上一批有变更：\(diff.summaryText)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.Palette.textPrimary)
+                            Text("受影响运营商：\(affected.sorted().joined(separator: "、"))")
+                                .font(.caption2)
+                                .foregroundStyle(DS.Palette.textSecondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            latestImportDiff = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(DS.Palette.textMuted)
+                                .padding(6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    HStack(spacing: 8) {
+                        Button("查看明细") { showingHistoryDiff = true }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                        if !affected.isEmpty {
+                            Button("复制 \(affected.count) 家变更通知") {
+                                let text = affected.sorted().map {
+                                    diff.deltaMessage(forOperator: $0, rules: rules, batchRoutes: store.passPlan.batchRoutes)
+                                }.joined(separator: "\n\n")
+                                UIPasteboard.general.string = text
+                                Haptics.success()
+                                ToastCenter.shared.show("已复制 \(affected.count) 家变更通知", style: .success)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderedProminent)
+                            .tint(DS.Palette.accentFill)
+                        }
+                    }
+                }
+
+                if let filter = deltaFilterOperators {
+                    HStack {
+                        Label("已筛选受影响厂家：\(filter.sorted().joined(separator: "、"))", systemImage: "line.3.horizontal.decrease.circle.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(DS.Palette.accent)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("显示全部") { deltaFilterOperators = nil }
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+
+                if !auditIndices.isEmpty {
+                    Button {
+                        startContinuousReview(indices: auditIndices)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checklist.checked")
+                                .foregroundStyle(.white)
+                            Text("连续核对（\(auditIndices.count) 条待核对）")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Color.white.opacity(0.85))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(DS.Palette.accentFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityIdentifier("passplan.continuousReview")
+                }
+
+                if opAuditCount > 0 {
+                    let preview = opAudits.sorted(by: { $0.key < $1.key }).prefix(2)
+                        .compactMap { idx, list -> String? in
+                            guard rows.indices.contains(idx), let first = list.first else { return nil }
+                            let sat = rows[idx].satellite.isEmpty ? rows[idx].satelliteID : rows[idx].satellite
+                            return "· \(sat)（\(rows[idx].station)）：\(first.message)"
+                        }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("业务体检提示 \(opAuditCount) 项（不拦截发送）", systemImage: "stethoscope")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DS.Palette.warning)
+                        ForEach(Array(preview.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.caption2)
+                                .foregroundStyle(DS.Palette.textSecondary)
+                                .lineLimit(2)
+                        }
+                        if opAuditCount > preview.count {
+                            Text("点击任意计划行可核对细节。")
+                                .font(.caption2)
+                                .foregroundStyle(DS.Palette.textMuted)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DS.Palette.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .card(padding: DS.Space.s)
+        }
+    }
+
+    private func startContinuousReview(indices: [Int]) {
+        let valid = indices.filter { rows.indices.contains($0) && !PassPlan.isExcludedFromSending(rows[$0]) }
+        guard let first = valid.first else { return }
+        reviewQueueIndices = Array(valid.dropFirst())
+        reviewQueueTotal = valid.count
+        reviewQueueCompleted = 0
+        edit(rows[first], at: first, sourceID: store.passPlan.sourceID)
     }
 
     /// 底部常驻「连发下一家」操作栏（预混合实心高对比表面，零毛玻璃逐帧重绘，滚动丝滑）：
@@ -1404,7 +1541,9 @@ struct PassPlanView: View {
         }
 
         let visibleSendable = grouped.sendable.enumerated().compactMap { offset, group -> IndexedOperatorGroup? in
-            (!onlyReview || !(snap.reviewIndexedByOperator[group.name]?.isEmpty ?? true))
+            let matchesReview = !onlyReview || !(snap.reviewIndexedByOperator[group.name]?.isEmpty ?? true)
+            let matchesDelta = deltaFilterOperators.map { $0.contains(group.name) } ?? true
+            return (matchesReview && matchesDelta)
                 ? IndexedOperatorGroup(orderNumber: offset + 1, group: group)
                 : nil
         }
@@ -1980,6 +2119,18 @@ struct PassPlanView: View {
                         .font(.subheadline)
                 }
 
+                Toggle("过境倒计时强提醒", isOn: $store.settings.passUpcomingReminder)
+                    .font(.subheadline.weight(.medium))
+                if store.settings.passUpcomingReminder {
+                    Picker("提前提醒", selection: $store.settings.passUpcomingLeadMinutes) {
+                        Text("5 分钟前").tag(5)
+                        Text("10 分钟前").tag(10)
+                        Text("15 分钟前").tag(15)
+                        Text("30 分钟前").tag(30)
+                    }
+                    .font(.subheadline)
+                }
+
                 Divider()
 
                 Button {
@@ -2023,9 +2174,13 @@ struct PassPlanView: View {
             .navigationTitle("发数传计划")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !rows.isEmpty {
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("清空", role: .destructive) { clearing = true }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 12) {
+                        Button("历史") { showingHistoryDiff = true }
+                            .accessibilityIdentifier("passplan.toolbar.history")
+                        if !rows.isEmpty {
+                            Button("清空", role: .destructive) { clearing = true }
+                        }
                     }
                 }
             }
@@ -2266,12 +2421,45 @@ struct PassPlanView: View {
                                                 .commaSeparatedText, .tabSeparatedText, .plainText]) { result in
                 readImportedFile(result)
             }
-            .sheet(item: $editing) { target in editorView(target) }
+            .sheet(item: $editing, onDismiss: {
+                if editing == nil {
+                    reviewQueueIndices = []
+                    reviewQueueTotal = 0
+                    reviewQueueCompleted = 0
+                }
+            }) { target in editorView(target) }
             .sheet(item: $sharePreview, onDismiss: { pendingReceipt = nil }) { request in
                 sharePreviewView(request)
             }
             .sheet(isPresented: $showingCloudKey, onDismiss: loadCloudKeyStatus) {
                 DeepSeekPlanKeyView()
+            }
+            .sheet(isPresented: $showingHistoryDiff) {
+                PassPlanHistoryDiffView(
+                    currentRows: rows,
+                    currentLayout: layout,
+                    currentBatchRoutes: store.passPlan.batchRoutes,
+                    onLoadSnapshot: { snap in
+                        restoreReminderIfNeeded()
+                        store.passPlan = PassPlanSession(
+                            fromPhotos: false,
+                            fromDeepSeek: false,
+                            rows: snap.rows,
+                            layout: snap.layout,
+                            delivery: snap.ledger,
+                            batchRoutes: snap.batchRoutes
+                        )
+                        latestImportDiff = nil
+                        deltaFilterOperators = nil
+                        store.scheduleUpcomingPassRemindersNow()
+                        ToastCenter.shared.show("已载入历史批次「\(snap.label)」", style: .success)
+                    },
+                    onApplyDeltaFilter: { diff, ops in
+                        latestImportDiff = diff
+                        deltaFilterOperators = ops
+                        ToastCenter.shared.show("已高亮 \(ops.count) 家受影响运营商", style: .info)
+                    }
+                )
             }
     }
 
@@ -2302,7 +2490,27 @@ struct PassPlanView: View {
     }
 
     private func editorView(_ target: EditingRow) -> some View {
-        NavigationStack {
+        let hasQueue = target.index != nil && reviewQueueTotal > 0
+        let progress: (current: Int, total: Int)? = hasQueue
+            ? (current: min(reviewQueueTotal, reviewQueueCompleted + 1), total: reviewQueueTotal)
+            : nil
+        let nextHandler: ((PassPlanRow) -> Void)? = (hasQueue && !reviewQueueIndices.isEmpty) ? { saved in
+            saveEditedRow(saved, for: target)
+            reviewQueueCompleted += 1
+            while let nextIdx = reviewQueueIndices.first {
+                reviewQueueIndices.removeFirst()
+                if rows.indices.contains(nextIdx), !PassPlan.isExcludedFromSending(rows[nextIdx]) {
+                    edit(rows[nextIdx], at: nextIdx, sourceID: store.passPlan.sourceID)
+                    return
+                }
+            }
+            editing = nil
+            reviewQueueTotal = 0
+            reviewQueueCompleted = 0
+            ToastCenter.shared.show("全部待核对项已完成", style: .success)
+        } : nil
+
+        return NavigationStack {
             PassPlanRowEditor(
                 sourceID: target.sourceID,
                 row: target.row,
@@ -2319,10 +2527,22 @@ struct PassPlanView: View {
                 canBatchRoute: target.canBatchRoute,
                 onBatchRoute: { chosenName in
                     pendingRoute = PendingRoute(sourceID: target.sourceID, station: target.row.station, name: chosenName)
-                }
+                },
+                reviewProgress: progress,
+                onConfirmAndNext: nextHandler
             ) { saved in
                 saveEditedRow(saved, for: target)
+                if hasQueue {
+                    reviewQueueCompleted += 1
+                    if reviewQueueIndices.isEmpty {
+                        ToastCenter.shared.show("全部待核对项已完成", style: .success)
+                    }
+                    reviewQueueIndices = []
+                    reviewQueueTotal = 0
+                    reviewQueueCompleted = 0
+                }
             }
+            .id(target.id)
         }
     }
 
@@ -2339,10 +2559,14 @@ struct PassPlanView: View {
             let old = store.passPlan.rows[i]
             if let saved {
                 store.passPlan.rows[i] = saved
+                let learned = store.recordPassPlanCorrection(before: old, after: saved)
                 // 如果用户手动修正了文字内容，而当前开着「发原图」，提醒用户自动切回重绘表格或保持文字更新
                 if editedTextFields(old, saved), store.settings.passPlanOriginal, store.passPlan.fromPhotos {
                     store.settings.passPlanOriginal = false
                     ToastCenter.shared.show("已保存修改，并自动切换为重绘表格图以体现修改内容", style: .success)
+                } else if !learned.isEmpty {
+                    let first = learned[0]
+                    ToastCenter.shared.show("已保存并记住纠偏：\(first.from) → \(first.to)", style: .success)
                 } else if !editedTextFields(old, saved),
                           old.recognitionIssues != nil, saved.recognitionIssues == nil {
                     ToastCenter.shared.show("已标为已核对", style: .success)
@@ -2361,6 +2585,8 @@ struct PassPlanView: View {
         if let saved, let name = resolved(saved.station), target.index == nil || editedPayload(target.row, saved) {
             invalidateDelivery(name)
         }
+        store.savePassPlanSnapshot()
+        store.scheduleUpcomingPassRemindersNow()
     }
 
     // MARK: - 拍照与选图流程（默认 iOS 系统原相机，不强制扫描，支持多页与相册连选）
@@ -2670,7 +2896,14 @@ struct PassPlanView: View {
             do {
                 let (result, sourcePages) = try await work()
                 guard readingGeneration == generation, store.passPlan.sourceID == sourceID else { return }
-                let found = result.rows
+                let aliasApplied = store.passPlanAliases.apply(to: result.rows)
+                let found = aliasApplied.rows
+                let priorSnapshot = store.passPlanHistory.first.flatMap {
+                    Date().timeIntervalSince($0.createdAt) < 24 * 3600 ? $0 : nil
+                }
+                let batchDiff = priorSnapshot.map {
+                    PassPlanBatchDiff.compare(previous: $0.rows, current: found, layout: result.layout ?? $0.layout)
+                }
                 restoreReminderIfNeeded()
                 withAnimation(DS.Motion.snappy) {
                     store.passPlan = PassPlanSession(
@@ -2684,7 +2917,11 @@ struct PassPlanView: View {
                         strips: result.strips
                     )
                     onlyReview = false
+                    deltaFilterOperators = nil
+                    latestImportDiff = (batchDiff?.isEmpty == false) ? batchDiff : nil
                 }
+                store.savePassPlanSnapshot(sourceSummary: fromDeepSeek ? "DeepSeek识别" : (result.header != nil ? "拍照识别" : "表格导入"))
+                store.scheduleUpcomingPassRemindersNow()
                 refreshDerivedIfNeeded()
                 let snap = currentDerived
                 let doubtful = snap.grouped.doubtful
@@ -2693,7 +2930,9 @@ struct PassPlanView: View {
                 let families = snap.grouped.all.filter { $0.name != PassPlan.unassigned }.count
                 var message = "\(fromDeepSeek ? "DeepSeek " : "")识别出 \(found.count) 条，分成 \(families) 家"
                 if result.mergedDuplicateCount > 0 { message += "（已自动合并 \(result.mergedDuplicateCount) 条重复）" }
+                if aliasApplied.appliedCount > 0 { message += "（自动纠偏 \(aliasApplied.appliedCount) 处）" }
                 if excluded > 0 { message += "（已排除 \(excluded) 条 test）" }
+                if let d = batchDiff, !d.isEmpty { message += "；变更：\(d.summaryText)" }
                 if lost > 0 { message += "；\(lost) 条待选归属" } else if doubtful > 0 { message += "；\(doubtful) 条标黄待核对" }
                 ToastCenter.shared.show(message, style: doubtful > 0 || lost > 0 ? .warning : .success)
             } catch {

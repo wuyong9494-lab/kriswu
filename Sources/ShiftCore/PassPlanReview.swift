@@ -103,14 +103,104 @@ extension PassPlan {
         return result
     }
 
+    /// 非阻塞业务体检：检测紧邻圈次（间隔 < 5 分钟）、单圈时长异常（> 3 小时疑似跨日）及同星圈号跳变。
+    /// 不修改原有 reviewIssues，避免真实紧凑计划被误拦截。
+    public static func operationalAudits(_ rows: [PassPlanRow], layout: Layout? = nil) -> [Int: [ReviewIssue]] {
+        var result: [Int: [ReviewIssue]] = [:]
+        func add(_ issue: ReviewIssue, at index: Int) {
+            if result[index]?.contains(issue) != true {
+                result[index, default: []].append(issue)
+            }
+        }
+        let cal = Calendar(identifier: .gregorian)
+        struct TimedRow {
+            let index: Int
+            let row: PassPlanRow
+            let start: Date
+            let end: Date?
+            let stationKey: String
+            let resourceKey: String
+            let satKey: String
+        }
+        var timed: [TimedRow] = []
+        for (index, row) in rows.enumerated() where !isExcludedFromSending(row) {
+            guard let start = PassPlanSchedule.parseTimestamp(row.start, referenceDate: Date(), calendar: cal) else { continue }
+            var end = PassPlanSchedule.parseTimestamp(row.end, referenceDate: start, calendar: cal)
+            if let e = end, e < start, row.end.count <= 8 {
+                end = cal.date(byAdding: .day, value: 1, to: e)
+            }
+            if let e = end, e.timeIntervalSince(start) > 10_800 {
+                add(.init(category: .time, message: "单圈时长超过 3 小时，疑似跨日或起止时间有误"), at: index)
+            }
+            let stationKey = normalizedStationAlias(row.station)
+            let satRaw = row.satelliteID.isEmpty ? row.satellite : row.satelliteID
+            let satKey = PassPlanBurstEngine.satelliteCompactKey(satRaw)
+            let info = row.info.filter { !$0.isWhitespace }
+            let resourceKey = info.isEmpty ? "星:\(satKey)" : "通道:\(info)"
+            timed.append(TimedRow(index: index, row: row, start: start, end: end,
+                                  stationKey: stationKey, resourceKey: resourceKey, satKey: satKey))
+        }
+
+        // 1. 同站同资源紧邻圈次间隔 < 5 分钟
+        let byResource = Dictionary(grouping: timed.filter { !$0.stationKey.isEmpty }) { "\($0.stationKey)|\($0.resourceKey)" }
+        for group in byResource.values where group.count > 1 {
+            let sorted = group.sorted { $0.start == $1.start ? $0.index < $1.index : $0.start < $1.start }
+            for idx in 1..<sorted.count {
+                let prev = sorted[idx - 1]
+                let curr = sorted[idx]
+                guard let prevEnd = prev.end, prevEnd <= curr.start else { continue }
+                let gap = curr.start.timeIntervalSince(prevEnd)
+                if gap > 0 && gap < 300 {
+                    let minutes = max(1, Int((gap / 60).rounded()))
+                    let issue = ReviewIssue(category: .time, message: "同站紧邻圈次间隔仅 \(minutes) 分钟，请确认天线切换时间")
+                    add(issue, at: prev.index)
+                    add(issue, at: curr.index)
+                }
+            }
+        }
+
+        // 2. 同星同日圈号倒退或异常跳变 (> 20)
+        let bySatDay = Dictionary(grouping: timed.filter { !$0.satKey.isEmpty }) { item -> String in
+            let c = cal.dateComponents([.year, .month, .day], from: item.start)
+            return "\(item.satKey)|\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+        }
+        for group in bySatDay.values where group.count > 1 {
+            let sorted = group.sorted { $0.start == $1.start ? $0.index < $1.index : $0.start < $1.start }
+            var prevOrbit: Int?
+            for item in sorted {
+                let digits = item.row.orbit.filter(\.isNumber)
+                guard !digits.isEmpty, let num = Int(digits) else { continue }
+                if let prev = prevOrbit {
+                    if num < prev || num - prev > 20 {
+                        add(.init(category: .other, message: "同星圈号跳变（\(prev) → \(num)），请核对"), at: item.index)
+                    }
+                }
+                prevOrbit = num
+            }
+        }
+        _ = layout
+        return result
+    }
+
     /// Sharing is neither recipient selection nor proof of receipt. Only explicit manual verification
     /// adds a timestamp suitable for handover; new content invalidates that timestamp.
-    public struct DeliveryLedger: Equatable, Sendable {
+    public struct DeliveryLedger: Codable, Equatable, Sendable {
         public private(set) var requested: Set<String> = []
         public private(set) var handedOff: Set<String> = []
         public private(set) var confirmedReceipts: [String: Date] = [:]
 
         public init() {}
+
+        enum CodingKeys: String, CodingKey {
+            case requested, handedOff, confirmedReceipts
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            requested = try c.decodeIfPresent(Set<String>.self, forKey: .requested) ?? []
+            handedOff = try c.decodeIfPresent(Set<String>.self, forKey: .handedOff) ?? []
+            confirmedReceipts = try c.decodeIfPresent([String: Date].self, forKey: .confirmedReceipts) ?? [:]
+        }
 
         public mutating func requestShare(_ operatorName: String) { requested.insert(operatorName) }
 
