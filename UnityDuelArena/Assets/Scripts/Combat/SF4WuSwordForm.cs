@@ -29,7 +29,8 @@ namespace BladeRift.SF4
         // Keep the elbow clear of the cuirass but carry the wrist towards
         // the opponent's blade plane. Both facings share this single pose.
         static readonly Pose[] guard =
-        new Pose(0, new Quaternion(-0.3456461f,0.8775265f,0.1115694f,-0.3130946f), new Quaternion(0.4133453f,0.1241675f,-0.1064485f,0.8957660f), new Quaternion(-0.0667287f,0.2511867f,-0.0001718f,0.9656358f)),
+        {
+            new Pose(0, new Quaternion(-0.3456461f,0.8775265f,0.1115694f,-0.3130946f), new Quaternion(0.4133453f,0.1241675f,-0.1064485f,0.8957660f), new Quaternion(-0.0667287f,0.2511867f,-0.0001718f,0.9656358f)),
         };
         static readonly Pose[] jab =
         {
