@@ -1198,7 +1198,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         private float WuStrideTarget()
         {
             if (!UseCourtGuard || wuDisplay == null || MoveStartedAirborne ||
-                wuStrideLimit == 0f || IsGrappleVictim || introPoseActive) return 0f;
+                IsGrappleVictim || introPoseActive || KnockdownTicks > 0) return 0f;
+            // The defender can leave the floor before the attacker's last
+            // stop frame. Losing the ground pair must not move a planted hand.
+            if (CurrentMove == MoveId.Finisher && MoveConnected && MoveAge <= 18 &&
+                wuStrideX * Facing < 0f) return wuStrideX;
+            if (wuStrideLimit == 0f) return 0f;
             const float chainRoom = .27f;
             switch (CurrentMove)
             {
