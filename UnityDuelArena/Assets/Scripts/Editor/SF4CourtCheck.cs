@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace BladeRift.SF4.Editor
 {
@@ -70,7 +71,9 @@ namespace BladeRift.SF4.Editor
             string dir=Path.GetFullPath("../build/sf4-screenshots");
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir,"blade_view.csv"),"shot,section,x,y,offsetX,offsetY"+Environment.NewLine);
-            bool reviewGlint=Environment.GetEnvironmentVariable("LOOK_GLINT")=="1";
+            string glintPass=Environment.GetEnvironmentVariable("LOOK_GLINT");
+            bool edgeReview=glintPass=="edge";
+            bool reviewGlint=glintPass=="1" || edgeReview;
             using var glintLog=reviewGlint ? new StreamWriter(Path.Combine(dir,"glint.csv"),false) : null;
             glintLog?.WriteLine("side,t,pressed,window,guarding,deflects,hp,glint,shot");
             bool reviewImpact=Environment.GetEnvironmentVariable("LOOK_IMPACT")=="1";
@@ -446,6 +449,20 @@ namespace BladeRift.SF4.Editor
                                 if (mat!=null && mat.HasProperty("_BladeSteel") && mat.GetFloat("_BladeSteel")>.5f)
                                     steelMats.Add(mat);
                         if (steelMats.Count==0) throw new InvalidDataException("Missing steel atlas");
+                        var cameraData=cam.GetUniversalAdditionalCameraData();
+                        if (edgeReview)
+                        {
+                            // Exercise both power and refresh-rate changes before capturing.
+                            foreach (var pair in new[]{(2,60),(3,120),(3,90),(3,60),(0,60),(1,60),(2,60)})
+                            {
+                                h.HitFeel.ApplyGraphicsTier(pair.Item1,pair.Item2);
+                                bool high=pair.Item1>=2;
+                                var expected=high && pair.Item2==60
+                                    ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
+                                if (cam.allowMSAA!=high || !cameraData.renderPostProcessing || cameraData.antialiasing!=expected)
+                                    throw new InvalidDataException("Wrong camera anti-aliasing for "+pair);
+                            }
+                        }
                         int hit=SF4HeroCatalog.FrameData(enemy,MoveId.Jab).startup;
                         foreach (int side in new[]{1,-1})
                         {
@@ -467,7 +484,19 @@ namespace BladeRift.SF4.Editor
                                     if (!mat.HasProperty(flag) || (mat.GetFloat(flag)>.5f)!=lit)
                                         throw new InvalidDataException($"Wrong glint on {side}, {t}");
                                 Frame(side,name);
-                                if (lit)
+                                if (edgeReview && (lit || t==hit))
+                                {
+                                    var selected=cameraData.antialiasing;
+                                    if (selected!=AntialiasingMode.FastApproximateAntialiasing)
+                                        throw new InvalidDataException("Missing edge filtering");
+                                    try
+                                    {
+                                        cameraData.antialiasing=AntialiasingMode.None;
+                                        SaveCourtFrame(h,Path.Combine(dir,"aa_off_"+file),target,pixels,false,true);
+                                    }
+                                    finally { cameraData.antialiasing=selected; }
+                                }
+                                else if (lit)
                                 {
                                     try
                                     {

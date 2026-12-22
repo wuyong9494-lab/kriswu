@@ -143,7 +143,7 @@ namespace BladeRift.SF4
 
             var camData = MainCamera.GetUniversalAdditionalCameraData();
             camData.renderPostProcessing = true;
-            // Hardware 2x MSAA is enabled on URP pipeline; skip redundant full-screen FXAA blur pass for crisp textures & 120Hz headroom!
+            // Tier and frame-rate selection follow camera initialisation.
             camData.antialiasing = AntialiasingMode.None;
 
             Shader.SetGlobalFloat(GlobalShadowWorldProp, 0f);
@@ -201,7 +201,7 @@ namespace BladeRift.SF4
         }
 
         /// <summary>Live 4-tier mobile graphics quality control driven by Swift Settings & thermal state (0=ThermalSafe .. 3=Ultra).</summary>
-        public void ApplyGraphicsTier(int tier)
+        public void ApplyGraphicsTier(int tier, int targetFps = 60)
         {
             int t = Mathf.Clamp(tier, 0, 3);
             if (bloom != null)
@@ -218,6 +218,12 @@ namespace BladeRift.SF4
             if (MainCamera != null)
             {
                 MainCamera.allowMSAA = (t >= 2);
+                // MSAA resolves geometry. At 60 Hz the final colour pass also
+                // filters thin specular lines and leaf cutouts inside triangles.
+                // No history buffer or jitter on turns. The native HUD is separate.
+                MainCamera.GetUniversalAdditionalCameraData().antialiasing = t >= 2 && targetFps == 60
+                    ? AntialiasingMode.FastApproximateAntialiasing
+                    : AntialiasingMode.None;
             }
         }
 

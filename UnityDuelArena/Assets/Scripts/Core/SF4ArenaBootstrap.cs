@@ -58,7 +58,7 @@ namespace BladeRift.SF4
             EnsureBridge();
             SetupCameraAndLighting();
             SetupSubsystems();
-            hitFeel?.ApplyGraphicsTier(activeGraphicsTier);
+            hitFeel?.ApplyGraphicsTier(activeGraphicsTier, Application.targetFrameRate);
 
             SF4NativeBridge.Instance.OnLaunchRequested += HandleLaunchRequested;
             SF4NativeBridge.Instance.OnUnloadRequested += HandleUnloadRequested;
@@ -86,6 +86,8 @@ namespace BladeRift.SF4
                 target = thermalTargetFpsCap >= 110 ? 120 : 90;
             }
             Application.targetFrameRate = target;
+            // Launch and thermal changes may switch cadence without a new tier.
+            hitFeel?.ApplyGraphicsTier(activeGraphicsTier, target);
         }
 
         private bool currentMatchTvCast60Mode;
@@ -100,7 +102,7 @@ namespace BladeRift.SF4
         private void HandleGraphicsTierChanged(int tier)
         {
             activeGraphicsTier = Mathf.Clamp(tier, 0, 3);
-            hitFeel?.ApplyGraphicsTier(activeGraphicsTier);
+            hitFeel?.ApplyGraphicsTier(activeGraphicsTier, Application.targetFrameRate);
             UpdateRenderScaleForScreen(currentMatchTvCast60Mode, thermalThrottled: activeGraphicsTier <= 1);
         }
 

@@ -19,7 +19,7 @@ def read(path):
         yield from csv.DictReader(stream)
 
 
-def verify(base):
+def verify(base, edge=False):
     views = defaultdict(dict)
     for r in read(base/'blade_view.csv'):
         name, index = r['shot'], int(r['section'])
@@ -41,7 +41,12 @@ def verify(base):
         require(not live or int(r['guarding']) == 1, f'No guard {name}')
         require(len(views[name]) == 6, f'Missing sections {name}')
         health.add(int(r['hp']))
-        for prefix in ('', 'old_') if live else ('',):
+        prefixes = ['']
+        if edge and 11 <= tick <= 14:
+            prefixes.append('aa_off_')
+        elif live:
+            prefixes.append('old_')
+        for prefix in prefixes:
             with (base/(prefix+name)).open('rb') as frame:
                 header = frame.read(24)
                 require(header[:8] == b'\x89PNG\r\n\x1a\n' and
@@ -51,7 +56,7 @@ def verify(base):
     expected = {f'look_Sanctuary_{side}_glint_{i:02}.png' for side in (1,-1) for i in range(10,17)}
     require(set(views) == titles == expected, 'Incomplete timelines')
     require(len(health) == 1 and min(health) > 0, 'Unexpected damage')
-    print('14 live frames, 6 paired redraws, one deflection at step 14 per side')
+    print('14 live frames,', 8 if edge else 6, 'paired redraws, one deflection at step 14 per side')
     return views
 
 
@@ -84,15 +89,16 @@ def sample(image, sections):
     return used,len(values),round(median(values),2),round(q(.9)-q(.1),2),sum(y>=235 for y in values)
 
 
-def measure(base, views, output):
+def measure(base, views, output, edge=False):
+    control = 'aa_off_' if edge else 'old_'
     from PIL import Image
     with output.open('w', encoding='utf8', newline='') as stream:
         writer = csv.writer(stream)
         writer.writerow(('file','sections','samples','median','p90_p10','above235'))
         for name,sections in sorted(views.items()):
-            if not (base/('old_'+name)).is_file():
+            if not (base/(control+name)).is_file():
                 continue
-            for prefix in ('old_', ''):
+            for prefix in (control, ''):
                 with Image.open(base/(prefix+name)) as im:
                     row = sample(im, sections)
                 writer.writerow((prefix+name, *row))
@@ -103,7 +109,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory',type=Path)
     parser.add_argument('--csv',type=Path, help='Measure display RGB values with Pillow')
+    parser.add_argument('--edge', action='store_true', help='Compare the same frame without the final colour AA pass')
     args = parser.parse_args()
-    sections = verify(args.directory)
+    sections = verify(args.directory, args.edge)
     if args.csv:
-        measure(args.directory, sections, args.csv)
+        measure(args.directory, sections, args.csv, args.edge)
