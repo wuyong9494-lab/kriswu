@@ -14,11 +14,17 @@ def read(base, filename):
         return list(csv.DictReader(src))
 
 
-def projections(base):
+def projections(base, finish=False):
     expected = {f"look_{stage}_{side}_{pose}.png": (stage, str(side), width)
                 for stage, width in (("BambooShrine", 1560), ("Sanctuary", 1280))
                 for side, pose in ((1, "stance"), (-1, "stance"), (1, "guard"),
                                    (-1, "guard"), (1, "contact"))}
+    if finish:
+        for stage,width in (("Sanctuary",1280),("BambooShrine",1560)):
+            expected[f"look_{stage}_-1_contact.png"] = (stage,"-1",width)
+        for side in ("1","-1"):
+            for pose in ("meet","deflect"):
+                expected[f"look_Sanctuary_{side}_{pose}.png"] = ("Sanctuary",side,1280)
     frames = {}
     for row in read(base, "framing.csv"):
         name = row["shot"]
@@ -75,8 +81,8 @@ def sample(pixels, size, section, tangent, radius):
     return center, edge, inner[round(.9*(len(inner)-1))] - inner[round(.1*(len(inner)-1))]
 
 
-def audit(base):
-    for name, size, line in projections(base):
+def audit(base, finish=False):
+    for name, size, line in projections(base, finish):
         with Image.open(base / ("before_"+name)) as a, Image.open(base / name) as b:
             if any(im.size != size or im.format != "PNG" or im.mode != "RGB" for im in (a, b)):
                 raise ValueError(f"Expected two RGB PNGs of size {size}: {name}")
@@ -107,14 +113,17 @@ def main():
     parser.add_argument("--csv", type=Path)
     parser.add_argument("--strict", action="store_true",
                         help="Fail on large losses in local separation or blade detail")
+    parser.add_argument("--finish", action="store_true",
+                        help="Inspect blade finish with both contacts and close deflections")
     args = parser.parse_args()
-    results = list(audit(args.folder))
+    results = list(audit(args.folder, args.finish))
     if args.csv:
         with args.csv.open("w", newline="", encoding="utf-8") as dst:
             out = csv.writer(dst)
             out.writerow("shot,section,radius,oldY,newY,oldSurroundDelta,newSurroundDelta,oldRange,newRange".split(","))
             out.writerows(results)
-    print(f"10 render pairs, 60 projections. Sampled {len(results)}/48 non-contact sections.")
+    pairs = 16 if args.finish else 10
+    print(f"{pairs} render pairs, {pairs*6} projections. Sampled {len(results)}/{72 if args.finish else 48} non-contact sections.")
     print("Medians in display code values (0-255). Surround delta is unsigned.")
     regressions = []
     for name in [*dict.fromkeys(row[0] for row in results), "ALL"]:

@@ -78,6 +78,10 @@ namespace BladeRift.SF4.Editor
             reach?.WriteLine("side,step,window,count,hp,wristX,wristY,wristZ,handU,handV,gripX,gripY,gripZ,gripU,gripV,"
                 +"heelX,heelY,heelZ,heelU,heelV,pointX,pointY,pointZ,pointU,pointV,"
                 +"foeBaseX,foeBaseY,foeBaseZ,baseU,baseV,foeTipX,foeTipY,foeTipZ,tipU,tipV");
+            using var onCatch=reviewFinish ? new StreamWriter(Path.Combine(dir,"on_catch.csv"),false) : null;
+            onCatch?.WriteLine("side,t,heelX,heelY,heelZ,pointX,pointY,pointZ,foeBaseX,foeBaseY,foeBaseZ,foeTipX,foeTipY,foeTipZ");
+            using var settle=reviewFinish ? new StreamWriter(Path.Combine(dir,"settle.csv"),false) : null;
+            settle?.WriteLine("side,test,t,move,hp,guard,up,roll,elbow,wrist,step,wx,wy,wz,tx,ty,tz,gripMM,file");
             bool reviewGlint=glintPass=="1" || edgeReview;
             using var glintLog=reviewGlint ? new StreamWriter(Path.Combine(dir,"glint.csv"),false) : null;
             glintLog?.WriteLine("side,t,pressed,window,guarding,deflects,hp,glint,shot");
@@ -488,12 +492,33 @@ namespace BladeRift.SF4.Editor
                                 var screen=cam.WorldToViewportPoint(p);
                                 return CourtPos(p)+","+CourtNumber(screen.x)+","+CourtNumber(screen.y);
                             }
+                            var shoulderNode=Array.Find(nodes,x=>x.name=="WuView_arm_r");
+                            var elbowNode=Array.Find(nodes,x=>x.name=="WuView_forearm_r");
+                            if (shoulderNode==null || elbowNode==null) throw new InvalidDataException("Missing arm");
+                            Quaternion lastUpper=shoulderNode.localRotation;
+                            void RecordArm(string test,int tick)
+                            {
+                                f.SampleCrossing(out var baseNow,out var tipNow);
+                                var upper=shoulderNode.localRotation;
+                                var poseRoll=Mathf.DeltaAngle(0f,2f*Mathf.Atan2(upper.y,upper.w)*Mathf.Rad2Deg);
+                                string file=$"arm_{side}_{test}_{tick:D3}.jpg";
+                                settle.WriteLine(string.Join(",",side,test,tick,(int)f.CurrentMove,f.Health,f.IsGuarding?1:0,
+                                    CourtNumber((tipNow-baseNow).normalized.y),CourtNumber(poseRoll),
+                                    CourtNumber(Vector3.Angle(shoulderNode.up,elbowNode.up)),
+                                    CourtNumber(Vector3.Angle(elbowNode.up,wristNode.up)),
+                                    CourtNumber(Quaternion.Angle(upper,lastUpper)),
+                                    CourtPos(wristNode.position-f.transform.position),CourtPos(tipNow-f.transform.position),
+                                    CourtNumber(Vector3.Distance(gripNode.position,wristNode.position)*1000f),file));
+                                lastUpper=upper;
+                                SaveCourtFrame(h,Path.Combine(dir,file),target,pixels,false,false);
+                            }
                             int startHealth=f.Health, startCount=h.Engine.DeflectsForTest;
                             int firstHit=SF4HeroCatalog.FrameData(enemy,MoveId.Jab).startup;
-                            for (int t=0;t<=firstHit+2;t++)
+                            for (int t=0;t<36;t++)
                             {
                                 Step(new FighterInputState {guardHeld=t==firstHit-3},new FighterInputState {weaponPressed=t==0});
-                                if (t<firstHit-4) continue;
+                                if (t>=6) RecordArm("tap",t);
+                                if (t<firstHit-4 || t>firstHit+2) continue;
                                 int caught=h.Engine.DeflectsForTest-startCount;
                                 if (f.Health!=startHealth || caught!=(t>=firstHit?1:0))
                                     throw new InvalidDataException($"Unexpected deflection on {side}, {t}");
@@ -503,9 +528,33 @@ namespace BladeRift.SF4.Editor
                                     Location(wristNode.position),Location(gripNode.position),Location(heel),
                                     Location(point),Location(foeBase),Location(foeTip)));
                                 if (t==firstHit-2) Frame(side,"meet");
-                                if (t==firstHit) Frame(side,"deflect");
+                                if (t==firstHit)
+                                {
+                                    var axes=h.Engine.DeflectAxesForTest;
+                                    onCatch.WriteLine(string.Join(",",side,t,CourtPos(axes.heel),CourtPos(axes.tip),
+                                        CourtPos(axes.otherBase),CourtPos(axes.otherTip)));
+                                    Frame(side,"deflect");
+                                }
                             }
                             reach.Flush();
+                            onCatch.Flush();
+                            Begin(side,1.43f);
+                            bool chained=false,finished=false;
+                            int freeSteps=0;
+                            for (int t=0;t<178 && freeSteps<32;t++)
+                            {
+                                var command=new FighterInputState {weaponPressed=t==0};
+                                if (!chained && f.CurrentMove==MoveId.Jab && f.MoveAge==14)
+                                    chained=command.weaponPressed=true;
+                                if (!finished && f.CurrentMove==MoveId.Cross && f.MoveAge==16)
+                                    finished=command.weaponPressed=true;
+                                if (t>0 && f.CurrentMove==MoveId.None)
+                                    command.guardHeld=++freeSteps<=16;
+                                Step(command,default);
+                                if (t>=105) RecordArm("combo",t);
+                                else lastUpper=shoulderNode.localRotation;
+                            }
+                            settle.Flush();
                         }
                         return;
                     }

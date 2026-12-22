@@ -420,6 +420,7 @@ if (modernSpTTL > 0) modernSpTTL--;
 #if UNITY_EDITOR
         public void PushHostSampleForTest(FighterInputState sample) => HandleHostInput(sample);
         public int DeflectsForTest => courtDeflects;
+        public (Vector3 heel, Vector3 tip, Vector3 otherBase, Vector3 otherTip) DeflectAxesForTest { get; private set; }
         public int BlocksForTest => courtBlocks;
         public int BreaksForTest => courtBreaks;
         public int CrossingsForTest => courtCrossings;
@@ -6065,6 +6066,12 @@ return;
         {
             var atk = fighters[attacker];
             var def = fighters[defender];
+#if UNITY_EDITOR
+            // Capture accepted contact before recoil changes the displayed pose.
+            def.SampleCrossing(out var guardBaseTest, out var guardTipTest);
+            atk.SampleCrossing(out var attackBaseTest, out var attackTipTest);
+            DeflectAxesForTest = (guardBaseTest, guardTipTest, attackBaseTest, attackTipTest);
+#endif
             Vector3 spark = CourtGuardContact(def, atk, kick);
             bool assisted = def.CatchTicks > 0;
             bool strong = assisted && def.StrongCatch;

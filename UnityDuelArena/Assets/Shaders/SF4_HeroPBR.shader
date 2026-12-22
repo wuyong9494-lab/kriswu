@@ -468,11 +468,12 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                         half sky = smoothstep(.32h, 2.15h, reflectedY);
                         half skyStrip = 1.0h - smoothstep(.045h, .42h, abs(reflectedY - 1.54h));
                         half polish = lerp(.5h, 1.0h, smoothness);
-                        half roll = lerp(.46h, .90h, sky) + .14h * bevel;
+                        half roll = lerp(.65h, .91h, sky) + .10h * bevel;
                         response *= lerp(1.0h, roll, blade);
                         // Reduce the old uniform fill before adding the broad
                         // reflection. Preserve the bevel and limit direct sun.
-                        half catchLight = skyStrip * polish * (.48h + .22h * upright);
+                        // Keep a low carry legible against bright stone and rain.
+                        half catchLight = skyStrip * polish * (.105h + .485h * upright);
                         fillBounce += half3(.225h, .266h, .315h)
                             * (blade * garment * catchLight * headroom);
                     }
@@ -551,7 +552,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // Dedicated weapon-only emissive glow (Iaido charge heat, parry silver glint, low-guard crimson pulse, Shadow blade blaze)
                 half weaponGlow = max(0.0h, (half)_WeaponGlow);
                 half3 cappedWeaponCol = min((half3)_WeaponGlowColor.rgb, half3(3.8h, 3.8h, 3.8h));
-                half weaponResponse = (0.38h - .19h * plainFlat) + 0.82h * fresnel;
+                half weaponResponse = (0.38h - .14h * plainFlat) + 0.82h * fresnel;
                 if (_BladeSteel > .5 && _CourtParryGlint > .5)
                 {
                     // Only the polished grind carries the cold parry signal.
