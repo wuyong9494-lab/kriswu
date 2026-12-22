@@ -730,10 +730,11 @@ namespace BladeRift.SF4
                 if (dip > 0f) ApplyWorldDeltaRotation(freeArm, -dip, Vector3.forward * f.Facing);
                 // Tuck the cuff through the narrowest part of the pass,
                 // before the opposite forearm extends toward its contact.
-                if (second && f.MoveAge > 3 && f.MoveAge < 9)
+                // At age six the clavicle is already pulling back. Carrying
+                // the extra elbow turn into it would scoop the cuff back up.
+                if (second && (f.MoveAge == 4 || f.MoveAge == 5))
                 {
-                    float u = f.MoveAge <= 5 ? (f.MoveAge - 3) * .5f : (9 - f.MoveAge) * .25f;
-                    float tuck = Mathf.SmoothStep(0f, 1f, u);
+                    float tuck = (f.MoveAge - 3) * .5f;
                     ApplyWorldDeltaRotation(freeArm, -24f * tuck, Vector3.up);
                     ApplyWorldDeltaRotation(freeArm, -26f * tuck, Vector3.forward * f.Facing);
                 }
