@@ -1245,7 +1245,7 @@ namespace BladeRift.SF4.Editor
                     freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
                     using var spaceLog = hero==HeroId.WuYong
                         ? new StreamWriter(Path.Combine(dir,$"space_{side}.csv"),false) : null;
-                    spaceLog?.WriteLine("test,t,move,age,stop,rootGap,stride,heelX,gripX,headX,tipX,flashX,sole");
+                    spaceLog?.WriteLine("test,t,move,age,stop,rootGap,stride,heelX,gripX,headX,tipX,flashX,sole,queued,confirmed");
                     // Evaluate the glint after final posing, independently of the
                     // runtime solver. Error is measured on the 640 x 360 image.
                     float BladeDistance(Vector3 p, Vector3 a, Vector3 b)
@@ -1350,7 +1350,7 @@ namespace BladeRift.SF4.Editor
                                     CourtNumber(-side*f.WuStrideForTest),CourtNumber(PixelX(b)),
                                     CourtNumber(PixelX(grip.position)),CourtNumber(head.x*640f),
                                     CourtNumber(viewPoint.x*640f),CourtNumber(serial>lastFx?flash.x*640f:-1f),
-                                    CourtNumber(f.GetLowestSoleWorldY())));
+                                    CourtNumber(f.GetLowestSoleWorldY()),f.QueuedNextCombo?1:0,f.MoveConnected?1:0));
                             }
                             if (!defenseOnly && serial>lastFx && kind=="Cut" && key!="open" && key!="combo")
                                 SaveCourtFrame(h,Path.Combine(dir,$"live_{direction}_{key}_{tick}.jpg"),rt,img,false,false);

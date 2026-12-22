@@ -1192,22 +1192,38 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         internal bool CanGiveGround => !IsGrappleVictim && !introPoseActive && KnockdownTicks == 0 &&
             transform.position.y < .05f && CurrentMove != MoveId.RollForward && CurrentMove != MoveId.RollBack &&
             CurrentMove != MoveId.ThrowForward && CurrentMove != MoveId.ThrowBack;
-        // Forward and the middle link also advance the hips while the rules
-        // move the root. Keep enough space to read the hand and the guard.
-        // Distances are in world metres. A zero dx means no display room.
+        // Room is display-only and is removed before each rules tick.
+        // The captured hips advance through the whole three-cut sequence.
+        // Returning the room between cuts buries the glove in the opponent.
         private float WuStrideTarget()
         {
             if (!UseCourtGuard || wuDisplay == null || MoveStartedAirborne ||
                 wuStrideLimit == 0f || IsGrappleVictim || introPoseActive) return 0f;
-            bool forward = CurrentMove == MoveId.WeaponForward;
-            if (!forward && CurrentMove != MoveId.Cross) return 0f;
-
-            float enter = Mathf.SmoothStep(0f, 1f, MoveAge / (forward ? 12f : 10f));
-            float leave = forward ? Mathf.InverseLerp(16f, 36f, MoveAge)
-                                  // Carry the cut past the opponent before closing the gap.
-                                  // The bounded return finishes during the next wind-up on a chain.
-                                  : Mathf.InverseLerp(17f, 25f, MoveAge);
-            return wuStrideLimit * (forward ? .235f : .27f) * enter * Mathf.SmoothStep(1f, 0f, leave);
+            const float chainRoom = .27f;
+            switch (CurrentMove)
+            {
+                case MoveId.WeaponForward:
+                    return wuStrideLimit * .235f * Mathf.SmoothStep(0f, 1f, MoveAge / 12f) *
+                           Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(16f, 36f, MoveAge));
+                case MoveId.Jab:
+                    // Only make room after a confirmed hit with a queued link.
+                    if (!MoveConnected || !QueuedNextCombo) return 0f;
+                    return wuStrideLimit * chainRoom *
+                           Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(11f, 18f, MoveAge));
+                case MoveId.Cross:
+                    float enter = Mathf.SmoothStep(0f, 1f, (MoveAge + 5f) / 8f);
+                    float leave = QueuedNextCombo ? 0f : Mathf.InverseLerp(17f, 25f, MoveAge);
+                    return wuStrideLimit * chainRoom * enter * Mathf.SmoothStep(1f, 0f, leave);
+                case MoveId.Finisher:
+                    // Inherit only the room already present on the same side.
+                    // No extra step on a standalone finisher or a facing change.
+                    if (wuStrideX * wuStrideLimit <= 0f) return 0f;
+                    float retained = Mathf.Abs(wuStrideLimit) * chainRoom *
+                        Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(18f, 32f, MoveAge));
+                    return Mathf.Sign(wuStrideX) * Mathf.Min(Mathf.Abs(wuStrideX), retained);
+                default:
+                    return 0f;
+            }
         }
 
         internal void SetDisplayRoom(float dx)
