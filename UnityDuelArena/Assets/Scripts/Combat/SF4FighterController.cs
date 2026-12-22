@@ -731,13 +731,26 @@ namespace BladeRift.SF4
                 // the crossing. Keep the blade and the struck point fixed.
                 float clear = second ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 6f, f.MoveAge)) *
                     Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(12f, 18f, f.MoveAge)) : 0f;
-                if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f && lower <= 0f && clear <= 0f) return;
+                // Let the empty elbow trail the chest on a planted heavy.
+                // The glove passes behind that sleeve at ages two and three.
+                // Keep both the elbow hinge and the weapon chain untouched.
+                float trail = 0f;
+                if (f.CurrentMove == MoveId.Heavy && !f.MoveStartedAirborne && !f.RiposteArmed &&
+                    f.StunTicks == 0 && f.MoveAge > 1 && f.MoveAge < 8)
+                {
+                    float leadOut = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(3f, 8f, f.MoveAge));
+                    trail = f.MoveAge == 2 ? 16f : 24f * leadOut;
+                }
+                if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
+                    lower <= 0f && clear <= 0f && trail <= 0f) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
                 ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(.62f*f.Facing,0f,f.Facing));
                 ApplyWorldDeltaRotation(freeArm, -112f * openHandTurn - 38f * clear, Vector3.up);
                 if (dip > 0f) ApplyWorldDeltaRotation(freeArm, -dip, Vector3.forward * f.Facing);
                 if (lower > 0f) ApplyWorldDeltaRotation(freeArm, lower, Vector3.right * f.Facing);
+                // A slight outward component keeps the cuff off the flank.
+                if (trail > 0f) ApplyWorldDeltaRotation(freeArm, -trail * f.Facing, new Vector3(.26f,0f,1f));
                 // Tuck the cuff through the narrowest part of the pass,
                 // before the opposite forearm extends toward its contact.
                 // At age six the clavicle is already pulling back. Carrying

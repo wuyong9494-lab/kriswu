@@ -79,6 +79,24 @@ def verify_reads(path):
     check(len(raw) == expected, "Extra blade read ticks")
 
 
+def verify_empty_arm(path, side):
+    # Check the actual empty sleeve in the same camera as the sword hand.
+    # A correction at the shoulder must not stretch the elbow or simply move
+    # the occlusion to an adjacent sample.
+    pixels = read(path / f"lift_pixels_{side}.csv")
+    track = read(path / f"lift_free_{side}.csv")
+    check([int(r["t"]) for r in track] == list(range(23)) and
+          all(r["age"] == r["t"] for r in track), f"Missing heavy free arm {side}")
+    for a, b in (("s", "e"), ("e", "w")):
+        size = [math.dist(point(row, a), point(row, b)) for row in track]
+        check(min(size) > .2 and max(size) - min(size) < .001, f"Stretched free arm {side} {a}")
+    visible = min(int(r["visible"])/int(r["total"]) for r in pixels[:10])
+    check(visible >= .2, f"Heavy sleeve hides grip {side} {visible:.1%}")
+    speed = max(math.dist(point(a, "w"), point(b, "w")) for a, b in zip(track[:9], track[1:10]))
+    check(speed < .27, f"Free wrist snapped during lift {side} {speed:.3f}")
+    print(side, "heavy lift minimum visible", round(100*visible, 1), "free wrist peak", round(speed, 4))
+
+
 def verify(path):
     verify_reads(path)
     check(not depth_errors(path), "Blade separated from the struck volume")
@@ -87,6 +105,7 @@ def verify(path):
         direction = "R" if side > 0 else "L"
         reply = [r for r in data if int(r["side"]) == side and r["test"] == "reply"]
         verify_glove(path, side, "heavy")
+        verify_empty_arm(path, side)
         verify_glove(path, side, "combo")
         verify_reply(reply, f"{direction} reply")
         for t in range(10, 43):

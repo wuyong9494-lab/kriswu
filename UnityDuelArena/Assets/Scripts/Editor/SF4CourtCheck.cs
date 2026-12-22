@@ -1435,6 +1435,9 @@ namespace BladeRift.SF4.Editor
                     using var heavyMesh = fullArc
                         ? new StreamWriter(Path.Combine(dir,$"lift_surfaces_{side}.csv"),false) : null;
                     heavyMesh?.WriteLine(surfaceHeader);
+                    using var freeLift = fullArc
+                        ? new StreamWriter(Path.Combine(dir,$"lift_free_{side}.csv"),false) : null;
+                    freeLift?.WriteLine("t,age,sx,sy,sz,ex,ey,ez,wx,wy,wz,flex");
                     using var inspectSleeve = gripOnly && side==1
                         ? new StreamWriter(Path.Combine(dir,"sleeve_angles.csv"),false) : null;
                     inspectSleeve?.WriteLine("yaw,pitch,"+surfaceHeader);
@@ -1515,6 +1518,15 @@ namespace BladeRift.SF4.Editor
                         else if (heavyPixels!=null && key=="heavy" && tick<=22)
                         {
                             MeasureSwordHand(heavyPixels,cam,f,g,grip,key,tick,heavyMesh);
+                            if (freeArm != null && freeFore != null && freeHand != null)
+                            {
+                                var rootPos = f.transform.position;
+                                freeLift.WriteLine(string.Join(",",tick,f.MoveAge,
+                                    CourtPos(freeArm.position-rootPos),CourtPos(freeFore.position-rootPos),
+                                    CourtPos(freeHand.position-rootPos),
+                                    CourtNumber(Vector3.Angle(freeFore.position-freeArm.position,
+                                        freeHand.position-freeFore.position))));
+                            }
                         }
                         else if (auditGrip && key=="combo" && tick>=22 && tick<=36)
                         {
