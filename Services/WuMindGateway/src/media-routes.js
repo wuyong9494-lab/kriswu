@@ -282,29 +282,28 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
     reservationID = reserve.reservationID;
   }
 
-  const workID = `WRK-${randomCode(12)}`;
+  let workID = `WRK-${randomCode(12)}`;
   const workParams = { size, aspectRatio, quality, outputFormat, n, hasReferenceImage };
   const refMeta = hasReferenceImage ? [{ filename: String(refObj?.filename || "reference.png").slice(0, 64), mimeType: String(refObj?.mimeType || "image/png") }] : [];
-  await upsertWorkFromGatewayTask(env, {
-    id: workID,
-    userID: user.id,
-    workType: "image",
-    title: prompt.slice(0, 48),
-    prompt,
-    modelID: model.id,
-    params: workParams,
-    referenceAssets: refMeta,
-    status: "in_progress",
-    progress: 15,
-    idempotencyKey,
-  });
-
   const gatewaySubmitMs = Math.max(1, Date.now() - requestStartMs);
   const upstreamStartMs = Date.now();
   let targetURL = "";
   let routeLabel = "managed_gateway:openai_images";
 
   try {
+    workID = (await upsertWorkFromGatewayTask(env, {
+      id: workID,
+      userID: user.id,
+      workType: "image",
+      title: prompt.slice(0, 48),
+      prompt,
+      modelID: model.id,
+      params: workParams,
+      referenceAssets: refMeta,
+      status: "in_progress",
+      progress: 15,
+      idempotencyKey,
+    })) || workID;
     let upstreamRes;
     let rawText = "";
     const modelProtocol = model.supportedParams?.protocol || "";
@@ -581,7 +580,9 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
   } catch (err) {
     if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "upstream_exception" });
     const msg = `生图请求异常（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 160)}），本次未扣费。`;
-    await upsertWorkFromGatewayTask(env, { id: workID, userID: user.id, workType: "image", title: prompt.slice(0, 48), prompt, modelID: model.id, params: workParams, status: "failed", progress: 0, errorMessage: msg });
+    try {
+      await upsertWorkFromGatewayTask(env, { id: workID, userID: user.id, workType: "image", title: prompt.slice(0, 48), prompt, modelID: model.id, params: workParams, status: "failed", progress: 0, errorMessage: msg });
+    } catch {}
     return json({
       error: msg,
       code: "upstream_network_error",

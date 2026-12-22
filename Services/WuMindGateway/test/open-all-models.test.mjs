@@ -159,3 +159,91 @@ test("resolveCatalogModelForExecution allows uncatalogued passthrough models wit
   assert.ok(!vidRes.error, `expected success, got ${vidRes.error}`);
   assert.ok(vidRes.model.unitPriceYuan > 0);
 });
+
+test("image generation reuses pre-created work ID with matching idempotencyKey and settles reservation cleanly", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(schemaSql);
+  const env = makeEnv(sqlite);
+  const originalFetch = globalThis.fetch;
+
+  const regRes = await worker.fetch(new Request("https://gw.test/v1/account/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ displayName: "ImageTestUser" }),
+  }), env);
+  assert.equal(regRes.status, 200);
+  const regData = await regRes.json();
+  const userID = regData.userID;
+  const userToken = regData.userToken;
+
+  // Give user ¥10.00 balance
+  sqlite.prepare("UPDATE users SET balance_micros = 10000000, reserved_micros = 0 WHERE id = ?").run(userID);
+
+  const idemKey = "img-PRECREATED-001";
+  const preWorkID = "WRK-PRECREATED-001";
+  const workRes = await worker.fetch(new Request("https://gw.test/v1/works", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${userToken}`,
+    },
+    body: JSON.stringify({
+      id: preWorkID,
+      workType: "image",
+      title: "预建作品",
+      prompt: "test prompt",
+      modelID: "gemini-3.1-flash-image-preview",
+      status: "in_progress",
+      idempotencyKey: idemKey,
+    }),
+  }), env);
+  assert.equal(workRes.status, 200);
+
+  const tinyPngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("generateContent")) {
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: {
+            parts: [{
+              inlineData: { mimeType: "image/png", data: tinyPngB64 },
+            }],
+          },
+        }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("unexpected: " + u, { status: 500 });
+  };
+
+  try {
+    const imgRes = await worker.fetch(new Request("https://gw.test/v1/images/generations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${userToken}`,
+        "Idempotency-Key": idemKey,
+      },
+      body: JSON.stringify({
+        model: "gemini-3.1-flash-image-preview",
+        prompt: "黄金时刻窗边柔和逆光人像特写",
+        n: 1,
+        size: "1024x1024",
+        quality: "high",
+        outputFormat: "png",
+        idempotencyKey: idemKey,
+      }),
+    }), env);
+    assert.equal(imgRes.status, 200);
+    const imgData = await imgRes.json();
+    assert.equal(imgData.ok, true);
+    assert.equal(imgData.workID, preWorkID);
+    assert.equal(imgData.billingResult, "settled");
+
+    const userRow = sqlite.prepare("SELECT balance_micros, reserved_micros FROM users WHERE id = ?").get(userID);
+    assert.equal(Number(userRow.reserved_micros), 0);
+    assert.ok(Number(userRow.balance_micros) < 10000000);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

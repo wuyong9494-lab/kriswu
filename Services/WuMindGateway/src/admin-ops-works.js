@@ -932,6 +932,16 @@ export async function upsertWorkFromGatewayTask(env, {
   timing = null,
   assetSyncState = null,
 }) {
+  let targetID = id;
+  if (idempotencyKey) {
+    const existingByIdem = await env.DB.prepare(
+      "SELECT id FROM user_works WHERE user_id = ? AND idempotency_key = ? LIMIT 1"
+    ).bind(userID, idempotencyKey).first();
+    if (existingByIdem?.id) {
+      targetID = existingByIdem.id;
+    }
+  }
+
   const safePreview = previewBase64 && previewBase64.length <= D1_MAX_PREVIEW_B64
     ? previewBase64
     : (assetBase64 && assetBase64.length <= D1_MAX_PREVIEW_B64 ? assetBase64 : null);
@@ -953,7 +963,7 @@ export async function upsertWorkFromGatewayTask(env, {
     if (isWorksObjectStorageConfigured(env)) {
       const stored = await storeWorkBinaryInR2(env, {
         userID,
-        workID: id,
+        workID: targetID,
         bytes: rawBytes,
         mimeType: assetMime || "application/octet-stream",
         kind: "asset",
@@ -986,7 +996,7 @@ export async function upsertWorkFromGatewayTask(env, {
     } else if (isWorksObjectStorageConfigured(env)) {
       const storedProj = await storeWorkBinaryInR2(env, {
         userID,
-        workID: id,
+        workID: targetID,
         bytes: projBytes,
         mimeType: "application/json",
         kind: "project",
@@ -1033,7 +1043,7 @@ export async function upsertWorkFromGatewayTask(env, {
        updated_at = datetime('now')
      WHERE user_works.user_id = excluded.user_id`
   ).bind(
-    id,
+    targetID,
     userID,
     workType,
     String(title || "").slice(0, 120),
@@ -1058,6 +1068,8 @@ export async function upsertWorkFromGatewayTask(env, {
     projectSizeBytes,
     timing ? JSON.stringify(timing) : null
   ).run();
+
+  return targetID;
 }
 
 export async function handleListUserWorks(request, env, { json, authenticateUser }) {
