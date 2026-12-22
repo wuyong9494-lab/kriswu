@@ -560,7 +560,7 @@ private struct WuMindWorksMainListContentView: View {
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     Button("重试") {
-                        Task { await refreshWorks() }
+                        Task { await worksStore.syncFromCloud(type: selectedFilter) }
                     }
                     .font(.caption2.weight(.semibold))
                     .buttonStyle(.bordered)

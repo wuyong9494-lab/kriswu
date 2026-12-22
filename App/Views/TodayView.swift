@@ -216,7 +216,7 @@ private struct DateHeader: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: "\(day.month)月")
                         .font(DS.Font.title)
-                        .foregroundStyle(DS.Palette.textPrimary)
+                        .foregroundStyle(DS.Palette.accent.blended(with: DS.Palette.textPrimary, 0.22))
                         .accessibilityAddTraits(.isHeader)
                     Text(day.weekdayText)
                         .font(DS.Font.callout)
@@ -293,34 +293,39 @@ private struct TodayHero: View {
             Button(action: onToday) {
                 VStack(alignment: .leading, spacing: DS.Space.s) {
                     HStack {
-                        Label(isOvernightCarry ? "跨日值班中" : "今天", systemImage: heroDisplay?.symbol ?? "calendar")
+                        HStack(spacing: 4) {
+                            Image(systemName: heroDisplay?.symbol ?? "calendar")
+                                .foregroundStyle(Color(red: 0.66, green: 0.88, blue: 1.0))
+                            Text(isOvernightCarry ? "跨日值班中" : "今天")
+                                .foregroundStyle(Color(white: 0.95))
+                        }
                             .font(DS.Font.caption.weight(.semibold))
                             .padding(.horizontal, DS.Space.xs)
                             .padding(.vertical, DS.Space.xxs)
-                            .background(Color.black.opacity(0.24), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+                            .background(Color.white.opacity(0.11), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
                         Spacer()
                         if store.settings.morningEnabled {
                             Label("每天 \(store.settings.morning.text)", systemImage: "bell")
                                 .font(DS.Font.caption)
-                                .foregroundStyle(Color.white.opacity(0.92))
+                                .foregroundStyle(Color(red: 0.80, green: 0.87, blue: 0.96))
                         }
                     }
                     VStack(alignment: .leading, spacing: DS.Space.xxs) {
                         Text(heroDisplay?.name ?? "暂无数据")
                             .font(DS.Font.hero)
-                            .foregroundStyle(Color(white: 0.99))
+                            .foregroundStyle(Color(red: 0.95, green: 0.97, blue: 1.0))
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                         if isOvernightCarry {
                             let afterText = display.map { " · 交班后：\($0.name)" } ?? ""
                             Text("昨班值守至今日 \(store.settings.dutyStart.text)\(afterText)")
                                 .font(DS.Font.callout)
-                                .foregroundStyle(Color.white.opacity(0.94))
+                                .foregroundStyle(Color(red: 0.82, green: 0.89, blue: 0.97))
                         } else if isDutyToday {
                             Text("值班到明天 \(store.settings.dutyStart.text)")
                                 .font(DS.Font.callout)
-                                .foregroundStyle(Color.white.opacity(0.94))
+                                .foregroundStyle(Color(red: 0.82, green: 0.89, blue: 0.97))
                         }
                     }
                     if let progress {
@@ -328,18 +333,24 @@ private struct TodayHero: View {
                             HStack {
                                 Text(activeDuty != nil ? "值班进度" : "当班进度")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Color.white.opacity(0.88))
+                                    .foregroundStyle(Color(red: 0.76, green: 0.84, blue: 0.94))
                                 Spacer()
                                 Text(progress.label)
                                     .font(.caption2.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(Color.white.opacity(0.95))
+                                    .foregroundStyle(Color(red: 0.66, green: 0.88, blue: 1.0))
                             }
                             GeometryReader { geo in
                                 Capsule()
-                                    .fill(Color.white.opacity(0.26))
+                                    .fill(Color.white.opacity(0.18))
                                     .overlay(alignment: .leading) {
                                         Capsule()
-                                            .fill(Color.white.opacity(0.95))
+                                            .fill(
+                                                LinearGradient(
+                                                    colors: [Color(red: 0.48, green: 0.78, blue: 1.0), Color(red: 0.88, green: 0.95, blue: 1.0)],
+                                                    startPoint: .leading,
+                                                    endPoint: .trailing
+                                                )
+                                            )
                                             .frame(width: geo.size.width * CGFloat(progress.fraction))
                                     }
                             }
@@ -354,7 +365,7 @@ private struct TodayHero: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("today.shift.current")
 
-            // 这个组要干什么（深色半透明衬底提升白字可读性，避免双重白雾发糊）
+            // 这个组要干什么（柔和磨砂衬底 + 冰蓝标题 + 暖琥珀注意事项，层次分明且克制）
             if !notes.isEmpty {
                 VStack(alignment: .leading, spacing: DS.Space.s) {
                     ForEach(notes, id: \.group) { item in
@@ -362,7 +373,7 @@ private struct TodayHero: View {
                         GroupNoteView(
                             group: notes.count > 1 ? item.group : nil,
                             note: item.note,
-                            cautionBackground: Color.black.opacity(0.30),
+                            cautionBackground: Color(red: 0.96, green: 0.72, blue: 0.28).opacity(0.13),
                             previousNote: diffCtx.previous,
                             changedAt: diffCtx.changedAt,
                             onDarkCard: true
@@ -371,18 +382,24 @@ private struct TodayHero: View {
                 }
                 .padding(DS.Space.s)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
             }
 
             Button(action: onTomorrow) {
                 VStack(alignment: .leading, spacing: DS.Space.xxs) {
                     HStack(spacing: DS.Space.xs) {
-                        Text("明天").font(DS.Font.caption.weight(.semibold)).foregroundStyle(Color.white.opacity(0.88))
+                        Text("明天")
+                            .font(DS.Font.caption.weight(.semibold))
+                            .foregroundStyle(Color(red: 0.74, green: 0.82, blue: 0.92))
                         if let nextDisplay {
-                            Image(systemName: nextDisplay.symbol).font(.system(size: 12, weight: .semibold))
-                            Text(nextDisplay.name).font(DS.Font.callout.weight(.semibold))
+                            Image(systemName: nextDisplay.symbol)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(nextDisplay.color.blended(with: .white, 0.35))
+                            Text(nextDisplay.name)
+                                .font(DS.Font.callout.weight(.semibold))
+                                .foregroundStyle(Color(red: 0.94, green: 0.96, blue: 1.0))
                         } else {
                             Text("—").font(DS.Font.callout)
                         }
@@ -390,18 +407,18 @@ private struct TodayHero: View {
                         if store.settings.eveningEnabled {
                             Text("今晚 \(store.settings.evening.text) 提醒")
                                 .font(DS.Font.caption)
-                                .foregroundStyle(Color.white.opacity(0.86))
+                                .foregroundStyle(Color(red: 0.95, green: 0.84, blue: 0.62))
                         }
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.80))
+                            .foregroundStyle(Color(red: 0.74, green: 0.82, blue: 0.92))
                     }
                     if let first = tomorrowNotes.first {
                         let work = GroupNotes.displayLines(GroupNotes.split(first.note).work).joined(separator: " ")
                         if !work.isEmpty {
                             Text(tomorrowNotes.count > 1 ? "\(first.group)：\(work)" : work)
                                 .font(DS.Font.caption)
-                                .foregroundStyle(Color.white.opacity(0.86))
+                                .foregroundStyle(Color(red: 0.78, green: 0.85, blue: 0.94))
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
@@ -409,13 +426,13 @@ private struct TodayHero: View {
                 }
                 .padding(.top, DS.Space.s)
                 .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.24)).frame(height: 0.5) }
+                .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.16)).frame(height: 0.5) }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("today.shift.tomorrow")
         }
-        .foregroundStyle(Color(white: 0.98))
+        .foregroundStyle(Color(red: 0.93, green: 0.95, blue: 0.98))
         .padding(DS.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {

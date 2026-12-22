@@ -425,7 +425,7 @@ public struct AIImageTool: Sendable {
     ) async throws -> GenerationResult {
         let path = "/ai/v1/images/generations"
         let url = try model.provider.toolURL(path: path, baseURL: options.customBaseURL)
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -480,7 +480,7 @@ public struct AIImageTool: Sendable {
                 ? "/gemini/v1beta/models/\(model.id):generateContent"
                 : "/v1beta/models/\(model.id):generateContent"
             let url = try model.provider.toolURL(path: path, baseURL: options.customBaseURL)
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -543,7 +543,7 @@ public struct AIImageTool: Sendable {
         let path = "/v1/images/edits"
         let url = try model.provider.toolURL(path: path, baseURL: options.customBaseURL)
         let boundary = "WuMindBoundary-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -630,7 +630,7 @@ public struct AIImageTool: Sendable {
         if isAIHubMixGemini {
             let path = "/gemini/v1beta/models/\(model.id):generateContent"
             let url = try model.provider.toolURL(path: path, baseURL: options.customBaseURL)
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -723,7 +723,7 @@ public struct AIImageTool: Sendable {
         }
 
         let url = try model.provider.toolURL(path: path, baseURL: options.customBaseURL)
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -831,7 +831,7 @@ public struct AIImageTool: Sendable {
                 } else if allowSameOriginUnifiedContentURL,
                           let rawContentURL = out.contentURL,
                           let contentURL = URL(string: rawContentURL) {
-                    var dlReq = URLRequest(url: contentURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
+                    var dlReq = URLRequest(url: contentURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
                     dlReq.httpMethod = "GET"
                     // Strictly same-origin pinned against options.customBaseURL (blocks SSRF/off-origin URLs!)
                     try AIProviderToolHTTP.authorizeRelay(&dlReq, provider: model.provider, apiKey: apiKey, baseURL: options.customBaseURL, forceBearer: true)

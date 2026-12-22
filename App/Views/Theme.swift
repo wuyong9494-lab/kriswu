@@ -40,15 +40,15 @@ enum DS {
         static let danger = Color(light: 0xE5484D, dark: 0xFF6369)
         static let info = Color(light: 0x0E9AA7, dark: 0x3DD1DB)
 
-        /// 页面背景：暗色为纯粹黑曜石磨砂底面，浅色为温润瓷白，避免旧版灰蓝浑浊感
-        static let background = Color(light: 0xF5F6F9, dark: 0x07080B)
-        static let backgroundBottom = Color(light: 0xECEFF4, dark: 0x0D0E13)
+        /// 页面背景：柔和石墨深空底面，浅色为温润瓷白，避免纯黑与刺眼纯白的高反差疲劳
+        static let background = Color(light: 0xF5F6F9, dark: 0x0E1117)
+        static let backgroundBottom = Color(light: 0xECEFF4, dark: 0x131720)
         static let backgroundGlowA = Color(light: 0x5B8DEF, dark: 0x5A7BFF, opacity: 0.055)
         static let backgroundGlowB = Color(light: 0x8E7CF0, dark: 0x9C78FF, opacity: 0.04)
-        /// 卡片表面（预混合不透明黑曜石石墨底色，彻底避免滚动中逐卡毛玻璃离屏渲染掉帧）
-        static let cardSurface = Color(light: 0xFFFFFF, dark: 0x14161D)
-        static let cardElevated = Color(light: 0xF7F8FB, dark: 0x1B1E27)
-        static let surface = Color(light: 0xFFFFFF, dark: 0x15171F, opacity: 0.96)
+        /// 卡片表面（预混合不透明石墨灰蓝底色，彻底避免滚动中逐卡毛玻璃离屏渲染掉帧）
+        static let cardSurface = Color(light: 0xFFFFFF, dark: 0x181C26)
+        static let cardElevated = Color(light: 0xF7F8FB, dark: 0x202534)
+        static let surface = Color(light: 0xFFFFFF, dark: 0x191D28, opacity: 0.96)
         static let surfaceSunken = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.05)
         /// 图标方块：玻璃感的单色底
         static let glass = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.065)
@@ -57,12 +57,12 @@ enum DS {
         static let rimBottom = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.045)
         /// 二级 / 三级菜单卡片统一的铂金顶光渐变描边（替代旧版单色 hairline 描边）
         static let rim = LinearGradient(colors: [rimTop, rimBottom], startPoint: .top, endPoint: .bottom)
-        /// 图标、标签栏与正文墨色层级（深色模式提亮副文案，避免发灰发糊）
+        /// 图标、标签栏与正文墨色层级（柔和铂金主色 + 清爽雾蓝灰副文案，避免刺眼纯白）
         static let iconPrimary = Color(light: 0x2C2C30, dark: 0xECEEF2)
         static let iconSecondary = Color(light: 0x8A8A93, dark: 0x8E929E)
-        static let textPrimary = Color(light: 0x14171F, dark: 0xF4F6FA)
-        static let textSecondary = Color(light: 0x4E5566, dark: 0xB2B8C7)
-        static let textMuted = Color(light: 0x7A8294, dark: 0x858C9E)
+        static let textPrimary = Color(light: 0x1A1E29, dark: 0xE8EDF5)
+        static let textSecondary = Color(light: 0x525B6E, dark: 0x9FAAC0)
+        static let textMuted = Color(light: 0x7A8294, dark: 0x768097)
         static let textTertiary = Color(uiColor: .tertiaryLabel)
         static let shadow = Color(light: 0x1B1F3B, dark: 0x000000, opacity: 0.14)
 
@@ -130,10 +130,10 @@ enum Theme {
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
-    /// 首页主卡专用沉稳渐变：大幅压低亮色班次（绿/黄/橙/青）的顶部亮度，保证白字高对比且不刺眼
+    /// 首页主卡专用沉稳渐变：适度压低亮度保留班次气质与层次，避免过暗死黑与高反差刺眼
     static func heroGradient(_ color: Color, darkMode: Bool) -> LinearGradient {
-        let topDark = darkMode ? 0.56 : 0.44
-        let bottomDark = darkMode ? 0.78 : 0.66
+        let topDark = darkMode ? 0.34 : 0.18
+        let bottomDark = darkMode ? 0.58 : 0.42
         return LinearGradient(
             colors: [color.blended(with: .black, topDark), color.blended(with: .black, bottomDark)],
             startPoint: .topLeading,

@@ -1155,7 +1155,7 @@ extension WuMindGatewayClient {
     ) async throws -> WuMindManagedImageResponse {
         let path = referenceImage != nil ? "/v1/images/edits" : "/v1/images/generations"
         let url = try makeURL(base: gatewayURL, path: path)
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")

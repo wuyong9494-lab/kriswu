@@ -20,7 +20,7 @@ export const UPSTREAM_TIMEOUTS = Object.freeze({
   poll: 30_000,         // async job status polls
   download: 60_000,     // fetching generated media bytes
   chat: 120_000,        // time-to-headers for chat completions (reasoning models)
-  media: 180_000,       // synchronous image / video submit endpoints
+  media: 300_000,       // synchronous image / video submit endpoints
 });
 
 export class UpstreamTimeoutError extends Error {

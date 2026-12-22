@@ -45,7 +45,9 @@ struct DutyWorkbenchCard: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DS.Palette.accent)
                     Text("遥测").font(.caption).foregroundStyle(DS.Palette.textSecondary)
-                    Text(todayTelemetry ?? "—").font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.textPrimary)
+                    Text(todayTelemetry ?? "—")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.Palette.accent.blended(with: DS.Palette.textPrimary, 0.35))
                     if let tomorrowTelemetry {
                         Text("· 明日").font(.caption).foregroundStyle(DS.Palette.textSecondary)
                         Text(tomorrowTelemetry).font(.subheadline.weight(.medium)).foregroundStyle(DS.Palette.textSecondary)
@@ -60,7 +62,7 @@ struct DutyWorkbenchCard: View {
                 compactRow(icon: "clock.badge.checkmark", title: "当前值班时段",
                            value: "\(dutyStamp(active.start)) – \(dutyStamp(active.end))")
             } else if let first = tasks?.todo.first {
-                compactRow(icon: "list.bullet.rectangle", title: "待办", value: first)
+                compactRow(icon: "list.bullet.rectangle", title: "待办", value: first, iconColor: DS.Palette.warning)
             } else if let next {
                 compactRow(icon: "clock", title: "下次接班",
                            value: "\(dutyStamp(next.start)) · \(next.label)")
@@ -162,11 +164,11 @@ struct DutyWorkbenchCard: View {
         return !recipients.isEmpty && recipients.isSubset(of: verified)
     }
 
-    private func compactRow(icon: String, title: String, value: String) -> some View {
+    private func compactRow(icon: String, title: String, value: String, iconColor: Color = DS.Palette.accent) -> some View {
         HStack(spacing: DS.Space.xs) {
             Image(systemName: icon)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(DS.Palette.accent)
+                .foregroundStyle(iconColor)
             Text(title).font(.caption).foregroundStyle(DS.Palette.textSecondary)
             Text(value).font(.subheadline.weight(.medium))
                 .foregroundStyle(DS.Palette.textPrimary)

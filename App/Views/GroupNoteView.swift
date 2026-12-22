@@ -118,37 +118,51 @@ struct GroupNoteView: View {
                 }
             }
             if !shownWork.isEmpty {
-                diffLines(shownWork)
+                diffLines(shownWork, isCaution: false)
             }
             if !shownCaution.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     Label("注意事项", systemImage: "exclamationmark.triangle.fill")
                         .font(DS.Font.caption.weight(.semibold))
-                    diffLines(shownCaution)
+                        .foregroundStyle(onDarkCard ? Color(red: 0.98, green: 0.80, blue: 0.42) : DS.Palette.warning)
+                    diffLines(shownCaution, isCaution: true)
                 }
                 .padding(DS.Space.xs)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(cautionBackground, in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous)
+                        .strokeBorder(onDarkCard ? Color(red: 0.98, green: 0.78, blue: 0.38).opacity(0.32) : DS.Palette.warning.opacity(0.28),
+                                      lineWidth: 0.75)
+                )
             }
             if long {
                 Button(expanded ? "收起" : "展开全部（\(workDiffs.count + cautionDiffs.count) 条）") {
                     withAnimation(DS.Motion.spring) { expanded.toggle() }
                 }
                 .font(DS.Font.caption.weight(.semibold))
+                .foregroundStyle(onDarkCard ? Color(red: 0.66, green: 0.88, blue: 1.0) : DS.Palette.accent)
                 .buttonStyle(.plain)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func diffLines(_ items: [GroupNoteDiffLine]) -> some View {
+    private func diffLines(_ items: [GroupNoteDiffLine], isCaution: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
                 let isHeader = GroupNotes.isSectionHeader(item.text)
                 switch item.kind {
                 case .unchanged:
                     Text(item.text)
-                        .font(isHeader ? DS.Font.body.weight(.semibold) : DS.Font.body)
+                        .font(isHeader ? DS.Font.callout.weight(.semibold) : DS.Font.body)
+                        .foregroundStyle(
+                            isHeader
+                                ? (onDarkCard ? Color(red: 0.66, green: 0.88, blue: 1.0) : DS.Palette.accent)
+                                : (isCaution
+                                    ? (onDarkCard ? Color(red: 0.97, green: 0.93, blue: 0.85) : DS.Palette.textPrimary)
+                                    : (onDarkCard ? Color(red: 0.91, green: 0.94, blue: 0.98) : DS.Palette.textPrimary))
+                        )
                         .padding(.top, isHeader && idx > 0 ? 4 : 0)
                         .fixedSize(horizontal: false, vertical: true)
                 case .added:

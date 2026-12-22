@@ -198,7 +198,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
       kind: hasReferenceImage ? "image_edit" : "image",
       modelID: model.id,
       reserveMicros,
-      ttlSeconds: 300,
+      ttlSeconds: 360,
       randomCode,
     });
 
