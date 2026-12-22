@@ -302,3 +302,17 @@ python3 scripts/duel/verify_shrine_lights.py build/sf4-screenshots --control pat
 python3 scripts/duel/verify_wu_impact.py build/sf4-screenshots
 python3 scripts/duel/verify_wu_impact.py build/impact-full --combine build/part-a build/part-b build/part-c
 ```
+
+### 吴庸点御、收招转防和受击后转防
+
+单挑使用吴庸的原始持刀挂点。在无攻击动作时按同一权重插值上臂、前臂和手腕的准备与格挡姿态。正常抬刀的目标时间为 3/60 秒，躯干为 4/60 秒。地面第三刀结束后的 0.10 秒内转防，躯干转动延长至 7/60 秒。松手回落约 0.13 秒。实际各关节仍遵守角速度与扭转限制。接触已成立的紧急格挡可以直接以立刀为目标。开始反击或其他攻击时，立即交由该招的原动作曲线驱动。单挑在受击结束及自然起身那一步，站立动画跟随引擎已判定的防守状态，避免等待手动防守标志更新。不改变弹刀输入窗口或无敌时间。
+
+使用 `[ward] [brace] [unity-only]` 复验。点御和三连斩之后的转防使用原有 `ward.csv`。新增 `brace.csv` 包含徐骁正常攻击命中吴庸后，吴庸在硬直中按御并保持、或提前松开两种输入，各朝向各 86 步。记录 `source` 代表全身驱动动画的名称，实际姿势另由 `bladeUp` 和关节记录检查。可选的 `[brace]` 会在诊断镜头切换前保存 640 × 360 的游戏相机画面。提前松开组只留数值。用以下命令复核，未录制逐帧画面时去掉 `--images`，无旧版记录时去掉 `--control` 和其路径。
+
+```sh
+python3 scripts/duel/verify_wu_brace.py build/sf4-screenshots --control path/to/previous-ward --images
+```
+
+位移按同一武者根节点下的三维坐标计算，角度为上臂相对父骨的旋转差。在每秒 60 步的固定测试输入中分别检查抬刀 5 步和回落 10 步。阈值用于发现同一测试中的突跳。检查不会将遮挡、手指接触、受力表现或 iPhone 帧率自动判定为合格。
+
+`[ward] [brace-end] [unity-only]` 重新模拟所有输入，另录三连斩收尾两侧和受击后第 70 步起的举刀、松手过程，适合只改动收招时检查。它仍保存完整数值，使用默认的数值检查。只在整套逐帧图像齐全时使用 `--images`。

@@ -956,7 +956,9 @@ namespace BladeRift.SF4.Editor
                     "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy,verticalIn,legacy,ward,precision,replyHits,breakCredit");
                 using var armLog=hero==HeroId.WuYong ? new StreamWriter(Path.Combine(dir,"ward.csv"),false) : null;
                 using var steel=armLog!=null ? new CourtSteel(f) : null;
-                bool filmBrace = defenseOnly && Environment.GetEnvironmentVariable("COURT_BRACE") == "1";
+                string bracePass = defenseOnly ? Environment.GetEnvironmentVariable("COURT_BRACE") : null;
+                bool filmBrace = bracePass == "1";
+                bool finishBrace = bracePass == "end";
                 using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
                 plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
                     "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot");
@@ -1122,7 +1124,8 @@ namespace BladeRift.SF4.Editor
                         }
                         lastFx=serial;
                         // Keep the battle camera before the diagnostic cuts below.
-                        if (filmBrace && (key=="tap" && tick>=4 || key=="combo" && tick>=100))
+                        if (filmBrace && key=="tap" && tick>=4 ||
+                            (filmBrace || finishBrace) && key=="combo" && tick>=100)
                             SaveCourtFrame(h,Path.Combine(dir,$"brace_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         // Save the unmodified combat view before the fixed framing used for diagnostics.
                         if(armLog!=null && (key=="block" && tick==14 || key=="combo" && (g.Health<lastHp ||
@@ -1312,6 +1315,7 @@ namespace BladeRift.SF4.Editor
                     }
                     // Retain the last row of each side before any costly stage rendering.
                     armLog?.Flush();
+                    plant?.Flush();
                     match.Flush();
                 }
                 if (defenseOnly && steel != null)
@@ -1334,7 +1338,7 @@ namespace BladeRift.SF4.Editor
                             f.SampleDisplayBlade(out var heel,out var tip);
                             steel.Sample(out var point,out _,out _);
                             string shot="";
-                            if (filmBrace && held && t>=8)
+                            if (held && (filmBrace && t>=8 || finishBrace && t>=70))
                             {
                                 shot=$"brace_{side}_hit_{t:D3}.jpg";
                                 SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
@@ -1347,6 +1351,7 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(Vector3.Distance(point,tip)),CourtPos(hand.position-origin),CourtPos(point-origin),shot));
                             prior=arm.localRotation;
                         }
+                        recovery.Flush();
                     }
                 }
                 if (!defenseOnly)

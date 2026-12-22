@@ -80,7 +80,7 @@ jobs:
         timeout-minutes: ${{ contains(github.event.head_commit.message, '[impact]') && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || 31 }}
         env:
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
-          COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
+          COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace-end]') && 'end' || contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
           LOOK_IMPACT: ${{ contains(github.event.head_commit.message, '[impact]') && '1' || '0' }}
           LOOK_HDR_PAIR: ${{ contains(github.event.head_commit.message, '[hdr-pair]') && '1' || '0' }}
           LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
@@ -189,7 +189,10 @@ jobs:
             python3 scripts/duel/verify_wu_ward.py build/sf4-screenshots/ward.csv || rc=1
             python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --require-images || rc=1
           fi
-          if [[ "$ENTRY" == CaptureDefense ]]; then exit "$rc"; fi
+          if [[ "$ENTRY" == CaptureDefense ]]; then
+            python3 scripts/duel/verify_wu_brace.py build/sf4-screenshots || rc=1
+            exit "$rc"
+          fi
           test "$(wc -l <build/sf4-screenshots/collar.csv)" -eq 25
           if [[ "$ENTRY" == CaptureCollar ]]; then exit 0; fi
           test -s build/sf4-screenshots/court.csv

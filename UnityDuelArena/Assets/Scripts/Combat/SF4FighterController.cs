@@ -365,8 +365,14 @@ namespace BladeRift.SF4
             bool frontActive;
             float priorFacing;
             float brace;
+            float finisherReturn;
+            public bool LeavingFinisher => finisherReturn > 0f;
             void FrontForm(SF4FighterController f, float dt, bool defending)
             {
+                // The finisher leaves the trailing shoulder in front. Carry the
+                // longer torso turn only into an immediate return to guard.
+                finisherReturn = f.CurrentMove == MoveId.Finisher && !f.MoveStartedAirborne ? .10f :
+                    f.CurrentMove == MoveId.None && f.StunTicks == 0 ? Mathf.Max(0f,finisherReturn-dt) : 0f;
                 // Reversing a tap continues from the current grip. An attack takes
                 // its own track immediately. Never play a release over a counter.
                 if (f.CurrentMove != MoveId.None || !frontActive || !tracking)
@@ -449,6 +455,7 @@ namespace BladeRift.SF4
                     return;
                 }
                 frontActive=false;
+                finisherReturn=0f;
                 // Guard outcomes, airborne attacks and the ragdoll hand-off can
                 // skip normal clip blending. Limit only a discontinuous joint.
                 // Store local rotations so a flash step never twists the wrist.
@@ -541,6 +548,7 @@ namespace BladeRift.SF4
             public void Reset()
             {
                 tracking=false;
+                finisherReturn=0f;
                 if (freeArm!=null && retraction>0f) freeArm.localPosition=freeSocket;
                 retraction=0f;
             }
@@ -2216,7 +2224,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     {
                         float blendDur = string.Equals(primary, "guard", StringComparison.OrdinalIgnoreCase) ? 0.050f : 0.068f;
                         if (wuDisplay != null && UseCourtGuard && primary == "guard" && StunTicks == 0)
-                            blendDur = SF4WuSwordForm.ChestSeconds;
+                            blendDur = wuDisplay.LeavingFinisher ? 7f / 60f : SF4WuSwordForm.ChestSeconds;
                         if (Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked)
                             blendDur = MoveAge < UltimateCatalog.WuYongFirstSlashTick ? 2f / 60f : 4f / 60f;
                         CapturePoseInertialization(blendDur);
