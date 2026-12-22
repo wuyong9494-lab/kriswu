@@ -1429,6 +1429,12 @@ namespace BladeRift.SF4.Editor
                     using var linkMesh = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"link_surfaces_{side}.csv"),false) : null;
                     linkMesh?.WriteLine(surfaceHeader);
+                    using var heavyPixels = fullArc
+                        ? new StreamWriter(Path.Combine(dir,$"lift_pixels_{side}.csv"),false) : null;
+                    heavyPixels?.WriteLine(coverageHeader);
+                    using var heavyMesh = fullArc
+                        ? new StreamWriter(Path.Combine(dir,$"lift_surfaces_{side}.csv"),false) : null;
+                    heavyMesh?.WriteLine(surfaceHeader);
                     using var inspectSleeve = gripOnly && side==1
                         ? new StreamWriter(Path.Combine(dir,"sleeve_angles.csv"),false) : null;
                     inspectSleeve?.WriteLine("yaw,pitch,"+surfaceHeader);
@@ -1506,7 +1512,11 @@ namespace BladeRift.SF4.Editor
                             if (turning) turnLog?.WriteLine(audit.faces);
                             if (entrySample) openingLog?.WriteLine(audit.pixels);
                         }
-                        else if (auditGrip && key=="combo" && tick>=24 && tick<=36)
+                        else if (heavyPixels!=null && key=="heavy" && tick<=22)
+                        {
+                            MeasureSwordHand(heavyPixels,cam,f,g,grip,key,tick,heavyMesh);
+                        }
+                        else if (auditGrip && key=="combo" && tick>=22 && tick<=36)
                         {
                             var middle=MeasureSwordHand(linkPixels,cam,f,g,grip,key,tick,linkMesh);
                             if (entrySample) openingLog?.WriteLine(middle.pixels);

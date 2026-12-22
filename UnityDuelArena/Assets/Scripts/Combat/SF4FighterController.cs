@@ -718,16 +718,26 @@ namespace BladeRift.SF4
                     f.StunTicks == 0 && !f.MoveStartedAirborne;
                 float phase = f.MoveAge < 3 ? (f.MoveAge + 1f) / 3f : (7f - f.MoveAge) / 4f;
                 float dip = second && f.MoveAge < 7 ? 14f * (1f - Mathf.Cos(phase * Mathf.PI)) : 0f;
+                // The near forearm used to cross the hilt a tick before
+                // the second lift. Lead with the empty elbow on a confirmed
+                // buffer only. The lateral axis follows the half-turn of the
+                // fighter. Leave the animated forearm hinge alone.
+                bool preparing = f.CurrentMove == MoveId.Jab && f.UseStepCut && f.MoveConnected &&
+                    f.QueuedNextCombo && f.StunTicks == 0 && !f.MoveStartedAirborne;
+                float lower = preparing && f.MoveAge == 17 ? 8f : 0f;
+                if (second && f.MoveAge < 3)
+                    lower = f.MoveAge == 0 ? 31f : f.MoveAge == 1 ? 24f : 10f;
                 // As the hilt comes back, lead the empty shoulder away from
                 // the crossing. Keep the blade and the struck point fixed.
                 float clear = second ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 6f, f.MoveAge)) *
                     Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(12f, 18f, f.MoveAge)) : 0f;
-                if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f && clear <= 0f) return;
+                if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f && lower <= 0f && clear <= 0f) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
                 ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(.62f*f.Facing,0f,f.Facing));
                 ApplyWorldDeltaRotation(freeArm, -112f * openHandTurn - 38f * clear, Vector3.up);
                 if (dip > 0f) ApplyWorldDeltaRotation(freeArm, -dip, Vector3.forward * f.Facing);
+                if (lower > 0f) ApplyWorldDeltaRotation(freeArm, lower, Vector3.right * f.Facing);
                 // Tuck the cuff through the narrowest part of the pass,
                 // before the opposite forearm extends toward its contact.
                 // At age six the clavicle is already pulling back. Carrying

@@ -14,7 +14,7 @@ else:
 
 # Startup ticks and minimum change in elevation from apex to impact.
 # The rising cut dips and then lifts, so its range uses the low point.
-ARCS = dict(jab=(10, 26), heavy=(22, 39), forward=(14, 38),
+ARCS = dict(jab=(10, 26), heavy=(22, 54), forward=(14, 38),
             up=(15, 10), back=(16, 41), down=(16, 55))
 
 
@@ -106,6 +106,15 @@ def verify(path):
             for bone, limit in (("e", .222), ("w", .236), ("t", .54)):
                 peak = max(math.dist(point(a, bone), point(b, bone)) for a, b in zip(lead, lead[1:]))
                 check(peak <= limit, f"Jump {tag} {bone} {peak:.3f}")
+            if key == "heavy":
+                # Check the hand itself. A smooth shoulder can still send
+                # the wrist sideways too quickly during the grounded turn.
+                drift = max(math.dist(point(a, "w"), point(b, "w")) for a, b in zip(lead, lead[1:]))
+                check(drift < .17 and shoulder < 26, f"Heavy entry jump {tag} {drift} {shoulder}")
+                check(all(0 < float(r["viewTipX"]) < 1 and 0 < float(r["viewTipY"]) < 1 and
+                          float(r["bindError"]) < .005 for r in lead), f"Lost blade on {tag}")
+                check(float(lead[-1]["edgeDot"]) > .9 and int(lead[-1]["damage"]) == 439,
+                      f"Heavy contact changed {tag}")
             print(tag, "elevation range / upper arm step", round(swing, 1), round(shoulder, 1))
 
 

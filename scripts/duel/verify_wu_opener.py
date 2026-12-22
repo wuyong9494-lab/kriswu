@@ -61,7 +61,7 @@ def attack(side, name, rows, body, effects):
 def verify_link(path, side):
     masks = read(path / f"link_pixels_{side}.csv")
     mesh = read(path / f"link_surfaces_{side}.csv")
-    ticks = list(range(24, 37))
+    ticks = list(range(22, 37))
     for r, m in zip(masks, mesh):
         tick = int(r["t"])
         check(r["test"] == "combo" and r["t"] == m["t"] and int(r["hands"]) == 1,
