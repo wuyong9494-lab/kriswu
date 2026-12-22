@@ -713,6 +713,13 @@ namespace BladeRift.SF4
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
                 ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(.62f*f.Facing,0f,f.Facing));
                 ApplyWorldDeltaRotation(freeArm,-112f*openHandTurn,Vector3.up);
+                // Sweep the free hand under the grip before opening out.
+                // On the far view the two gloves otherwise share a silhouette.
+                if (f.CurrentMove == MoveId.Jab && f.UseStepCut && f.MoveAge < 8)
+                {
+                    float low = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(3f, 8f, f.MoveAge));
+                    ApplyWorldDeltaRotation(freeArm, -54f * low * openHandTurn, Vector3.forward * f.Facing);
+                }
                 freeResult = freeArm.localRotation;
                 folded = true;
             }
@@ -1429,7 +1436,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     {
                         float plant = Mathf.SmoothStep(0f, 1f, MoveAge / 7f);
                         float exit = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(14f, 29f, MoveAge));
-                        float room = .18f * plant * exit;
+                        float close = Mathf.InverseLerp(.084f, .115f, Mathf.Abs(roomTarget));
+                        float room = (.18f + .115f * close) * plant * exit;
                         if (MoveConnected && QueuedNextCombo)
                             room = Mathf.Lerp(room, chainRoom, Mathf.InverseLerp(12f, 18f, MoveAge));
                         return wuStrideLimit * room;
