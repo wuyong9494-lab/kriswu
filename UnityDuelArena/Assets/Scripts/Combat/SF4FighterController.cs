@@ -392,6 +392,18 @@ namespace BladeRift.SF4
                 {
                     case MoveId.Jab:      joinAge = 4; bodyTicks = 8; break;
                     case MoveId.Cross:    joinAge = 6; bodyTicks = 9; break;
+                    // Grounded entries. The old 3-4 tick torso fade took
+                    // almost the whole shoulder turn in two samples. Lead
+                    // from the last grip, then let the original clip finish
+                    // the lift well before the first possible live frame.
+                    case MoveId.Heavy:         joinAge = 7; bodyTicks = 9; break;
+                    case MoveId.WeaponForward:
+                    case MoveId.WeaponDown:    joinAge = 5; bodyTicks = 7; break;
+                    // The sword hand stays on the same hilt during
+                    // kicks. Give the low drop and rear pivot one extra beat.
+                    case MoveId.KickForward:   joinAge = 4; bodyTicks = 6; break;
+                    case MoveId.KickDown:
+                    case MoveId.KickBack:      joinAge = 5; bodyTicks = 7; break;
                     case MoveId.Finisher:
                         turningFromCross = lastFormMove == MoveId.Cross;
                         joinAge = turningFromCross ? SF4WuSwordForm.TurnTicks : 5;
