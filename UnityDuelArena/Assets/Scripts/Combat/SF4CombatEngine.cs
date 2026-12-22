@@ -720,6 +720,7 @@ if (modernSpTTL > 0) modernSpTTL--;
                 bool free = CourtActive && !AnyChoreographyActive && !koSequenceActive && !matchOver &&
                     self.CanGiveGround && opp.CanGiveGround;
                 self.SetDisplayRoom(free ? opp.transform.position.x - self.transform.position.x : 0f);
+                self.PrepareBladeMeeting(opp, free, hitStopTicks > 0 && hitStopAttackerIdx == -1);
             }
         }
 

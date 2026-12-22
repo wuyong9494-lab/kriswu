@@ -1967,6 +1967,8 @@ namespace BladeRift.SF4.Editor
                 // the light fighter's late stick choice changes between takes.
                 void CapturePressure()
                 {
+                    using var edges = new StreamWriter(Path.Combine(dir,"pressure_edge.csv"),false);
+                    edges.WriteLine("side,heavy,plan,t,ax,ay,bx,by,cx,cy,dx,dy,photoX,photoY");
                     using var log = new StreamWriter(Path.Combine(dir,"pressure.csv"),false);
                     log.WriteLine("side,heavy,plan,t,clashes,loss,foeLoss,cost,foeCost,stun,foeStun,recoil,foeRecoil,stop,move,foeMove,kind,outcome,vertices,x,y,age");
                     foreach (int face in new[]{1,-1})
@@ -1999,6 +2001,13 @@ namespace BladeRift.SF4.Editor
                             if (after < -6) continue;
                             var fx=h.Vfx;
                             var point=cam.WorldToViewportPoint(fx.CourtPointForTest);
+                            f.SampleCrossing(out var fromA,out var tipA);
+                            g.SampleCrossing(out var fromB,out var tipB);
+                            Vector3 a=cam.WorldToViewportPoint(fromA), b=cam.WorldToViewportPoint(tipA);
+                            Vector3 c=cam.WorldToViewportPoint(fromB), d=cam.WorldToViewportPoint(tipB);
+                            edges.WriteLine(string.Join(",",face,slot,plan,after,CourtNumber(a.x),CourtNumber(a.y),
+                                CourtNumber(b.x),CourtNumber(b.y),CourtNumber(c.x),CourtNumber(c.y),
+                                CourtNumber(d.x),CourtNumber(d.y),CourtNumber(point.x),CourtNumber(point.y)));
                             log.WriteLine(string.Join(",",face,slot,plan,after,engine.CrossingsForTest-first,
                                 hp-f.Health,otherHP-g.Health,guard-f.GuardMeter,otherGuard-g.GuardMeter,
                                 f.StunTicks,g.StunTicks,CourtNumber(-face*f.Velocity.x),CourtNumber(face*g.Velocity.x),
