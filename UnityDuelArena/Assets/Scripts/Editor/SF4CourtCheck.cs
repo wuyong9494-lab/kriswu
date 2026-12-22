@@ -1177,6 +1177,9 @@ namespace BladeRift.SF4.Editor
                 string bracePass = defenseOnly ? Environment.GetEnvironmentVariable("COURT_BRACE") : null;
                 bool filmBrace = bracePass == "1";
                 bool finishBrace = bracePass == "end";
+                // The ordinary defense pass covers the beginning of each
+                // cut. Keep the longer return study in its own capture pass.
+                bool filmCuts = defenseOnly && !filmBrace && !finishBrace;
                 using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
                 plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
                     "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot");
@@ -1364,6 +1367,8 @@ namespace BladeRift.SF4.Editor
                         if (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply"))
                             RecordShoulder(side,key,tick,"");
                         // Keep the battle camera before the diagnostic cuts below.
+                        if (filmCuts && ((key=="combo" && tick<=75) || (key=="tap" && tick>=6)))
+                            SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         if (filmBrace && key=="tap" && tick>=4 ||
                             (filmBrace || finishBrace) && key=="combo" && tick>=100)
                             SaveCourtFrame(h,Path.Combine(dir,$"brace_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);

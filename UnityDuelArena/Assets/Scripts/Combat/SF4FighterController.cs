@@ -371,6 +371,46 @@ namespace BladeRift.SF4
             float priorFacing;
             float brace;
             float finisherReturn;
+            MoveId startingCut;
+            int joinAge;
+            SF4WuSwordForm.Pose cutOrigin;
+
+            // Take one snapshot per input, including buffered second/third
+            // cuts. Store it in the facing-independent space used by Sample.
+            // Return the torso blend duration, never the strike timing.
+            public float BeginCut(MoveId move, float fallback)
+            {
+                startingCut = MoveId.None;
+                if (!tracking || !frontActive) return fallback;
+                int bodyTicks;
+                switch (move)
+                {
+                    case MoveId.Jab:      joinAge = 4; bodyTicks = 8; break;
+                    case MoveId.Cross:    joinAge = 6; bodyTicks = 9; break;
+                    case MoveId.Finisher: joinAge = 5; bodyTicks = 9; break;
+                    default: return fallback;
+                }
+                Quaternion upper = priorFacing < 0f
+                    ? Quaternion.AngleAxis(180f, Vector3.up) * priorWorld : priorWorld;
+                cutOrigin = new SF4WuSwordForm.Pose(0, upper, previousFore, previousHand);
+                startingCut = move;
+                return bodyTicks / 60f;
+            }
+
+            SF4WuSwordForm.Pose SwordPose(MoveId move, int age, float follow)
+            {
+                if (startingCut != MoveId.None && startingCut == move && age < joinAge)
+                {
+                    // Ages 0 through joinAge lead directly into the authored
+                    // upswing. The contact, edge alignment and exit stay intact.
+                    var lift = SF4WuSwordForm.Sample(move, joinAge, 0f, 0f, 0f);
+                    float t = (age + 1f) / (joinAge + 1f);
+                    return cutOrigin.Blend(lift, Mathf.SmoothStep(0f, 1f, t));
+                }
+                startingCut = MoveId.None;
+                return SF4WuSwordForm.Sample(move, age, brace, restWeight, follow);
+            }
+
             public bool LeavingFinisher => finisherReturn > 0f;
             // Wu's display arm shares clavicle_r with the combat rig. Swing
             // only its socket on the bind radius. The idle clip lifts the
@@ -421,7 +461,7 @@ namespace BladeRift.SF4
                 float poise = Mathf.Sin(f.statePulseTime * (2.05f * .82f) + .7f);
                 float give = Mathf.Min(4f, .65f * f.physicsRig.ActiveWeaponDeflectDeg);
                 float follow = restWeight * Mathf.Lerp(1.55f * poise, give, brace);
-                var pose = SF4WuSwordForm.Sample(f.CurrentMove, f.MoveAge, brace, restWeight, follow);
+                var pose = SwordPose(f.CurrentMove, f.MoveAge, follow);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
                 float time=Mathf.Clamp(dt*60f,.25f,1.5f);
                 bool live=frontActive && tracking;
@@ -584,6 +624,7 @@ namespace BladeRift.SF4
             {
                 if (arm != null && restWeight > 0f) arm.localPosition = swordSocket;
                 restWeight = 0f;
+                startingCut = MoveId.None;
             }
 
             public void Reset()
@@ -1567,6 +1608,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         {
             ResolveMoveClipNames(move, out string primary, out string fallback);
             float fade = (move == MoveId.Jab || SF4HeroCatalog.IsKickMove(move)) ? 0.05f : 0.07f;
+            if (UseCourtGuard && wuDisplay != null && !MoveStartedAirborne)
+                fade = wuDisplay.BeginCut(move, fade);
             PlayNormalizedClip(primary, fade: fade, forceRestart: true, loop: false, fallback: fallback);
         }
 
@@ -3414,6 +3457,17 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 poseBlendActive = false;
                 return;
+            }
+
+            // Spread the ordinary guard turn across all three preparation
+            // steps. Keep the exact same pose at the first possible catch,
+            // including when hit stop holds that sample. The longer turn
+            // after a finisher and the arm's independent timing are untouched.
+            if (wuDisplay != null && UseCourtGuard && CurrentMove == MoveId.None &&
+                desiredLocomotionClip == "guard" && duration == SF4WuSwordForm.ChestSeconds)
+            {
+                float lead = Mathf.Max(0f, SF4WuSwordForm.BraceSeconds / duration - u);
+                u += 1.3f * u * lead * lead;
             }
 
             // Velocity-continuous critically-damped spring decay: preserves angular momentum into the new clip with zero velocity stall!
