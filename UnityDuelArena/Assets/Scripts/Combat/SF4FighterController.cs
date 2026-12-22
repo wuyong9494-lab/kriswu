@@ -1547,7 +1547,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         // Shorten the last step and intercept the opposing steel before the
         // authored follow-through. Never move a weapon off its grip socket.
         private float meetTarget, meetSpace, meetWeight, meetAngle, meetX, meetHeight;
-        private float passingLead;
+        private float passingLead, plantedRoom, releaseTime;
         private bool xuRecovering;
         private Transform meetingArm;
         private Quaternion sourceArm, resultArm;
@@ -1560,6 +1560,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (sharedStop && free && (CourtBladeRecoil || other.CourtBladeRecoil) && meetWeight > 0f)
             {
                 xuRecovering = Hero == HeroId.XuXiao && other.CourtBladeRecoil;
+                plantedRoom = meetSpace;
+                releaseTime = 0f;
                 meetWeight = 1f;
                 return;
             }
@@ -1586,7 +1588,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             meetHeight = deep ? 1.095f : 1.13f;
             if (lowPass)
                 passingLead = range * Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(9f,6f,a)) *
-                              Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1f,3f,a));
+                              Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1f,2f,a));
             meetTarget = -Mathf.Sign(dx) * room * range;
             meetX = transform.position.x + .5f * dx;
             meetWeight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(7f, 1f, a)) * range;
@@ -1624,7 +1626,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                         Vector2 radius = (Vector2)tip - origin;
                         if (radius.x * Facing > .2f)
                         {
-                            float limit = Mathf.Asin(Mathf.Clamp((meetHeight-origin.y)/radius.magnitude,-1f,1f));
+                            float limit = Mathf.Asin(Mathf.Clamp((meetHeight-.025f-origin.y)/radius.magnitude,-1f,1f));
                             float pitch = Mathf.Atan2(radius.y,radius.x*Facing);
                             float ceiling = Mathf.Rad2Deg * (limit-pitch);
                             float aimed = Mathf.Clamp(Mathf.Min(desired*Facing, ceiling),-42f,42f);
@@ -1672,6 +1674,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             RemoveDisplayRoom();
             roomX = roomTarget = wuStrideX = wuStrideLimit = 0f;
             meetSpace = meetTarget = meetWeight = meetAngle = passingLead = 0f;
+            plantedRoom = releaseTime = 0f;
             xuRecovering = false;
             transform.position = pos;
             prevSimPos = pos;
@@ -4246,13 +4249,26 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 // flipping the whole correction with the new facing.
                 wuStrideX = Mathf.MoveTowards(wuStrideX, WuStrideTarget(), 2.10f * roomDt);
             }
-            if (!CanGiveGround) meetSpace = meetWeight = meetAngle = 0f;
+            if (!CanGiveGround) meetSpace = meetWeight = meetAngle = plantedRoom = 0f;
             else if (!hitStopFrozenNow)
             {
-                // Retire the extra room before a buffered attack can hit.
-                float rate = meetTarget == 0f ? Mathf.Clamp(Mathf.Abs(meetSpace)*6.5f, 3f, 4.6f) :
-                    Mathf.Max(4.3f, Mathf.Abs(meetTarget)*6.1f);
-                meetSpace = Mathf.MoveTowards(meetSpace, meetTarget, Mathf.Clamp(lastVisualDt, 0f, .034f)*rate);
+                float meetingDt = Mathf.Clamp(lastVisualDt, 0f, .034f);
+                if (plantedRoom != 0f && meetTarget == 0f)
+                {
+                    // After a confirmed bind the point rises past the brow.
+                    // Keep the plant for two ticks, then ease back to the
+                    // authored stride before the earliest buffered jab hits.
+                    releaseTime += meetingDt;
+                    float u = Mathf.InverseLerp(2f/60f, 15f/60f, releaseTime);
+                    meetSpace = Mathf.SmoothStep(plantedRoom, 0f, u);
+                    if (u >= 1f) plantedRoom = 0f;
+                }
+                else
+                {
+                    plantedRoom = 0f;
+                    float rate = meetTarget == 0f ? 4f : Mathf.Max(4.3f, Mathf.Abs(meetTarget)*6.1f);
+                    meetSpace = Mathf.MoveTowards(meetSpace, meetTarget, meetingDt*rate);
+                }
             }
             roomLocal = transform.InverseTransformVector(Vector3.right * (roomX + wuStrideX + meetSpace));
             if (UseCourtGuard && wuDisplay != null && CurrentMove == MoveId.Heavy &&
