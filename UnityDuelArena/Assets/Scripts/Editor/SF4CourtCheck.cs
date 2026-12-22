@@ -956,6 +956,7 @@ namespace BladeRift.SF4.Editor
                     "guardIn,shadowIn,weaponIn,otherIn,deflects,blocks,breaks,crossings,stop,energy,verticalIn,legacy,ward,precision,replyHits,breakCredit");
                 using var armLog=hero==HeroId.WuYong ? new StreamWriter(Path.Combine(dir,"ward.csv"),false) : null;
                 using var steel=armLog!=null ? new CourtSteel(f) : null;
+                bool filmBrace = defenseOnly && Environment.GetEnvironmentVariable("COURT_BRACE") == "1";
                 using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
                 plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
                     "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot");
@@ -1120,6 +1121,9 @@ namespace BladeRift.SF4.Editor
                                 SaveCourtFrame(h,Path.Combine(dir,$"sequence_{direction}_{tick:000}.jpg"),rt,img,false,false);
                         }
                         lastFx=serial;
+                        // Keep the battle camera before the diagnostic cuts below.
+                        if (filmBrace && (key=="tap" && tick>=4 || key=="combo" && tick>=100))
+                            SaveCourtFrame(h,Path.Combine(dir,$"brace_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         // Save the unmodified combat view before the fixed framing used for diagnostics.
                         if(armLog!=null && (key=="block" && tick==14 || key=="combo" && (g.Health<lastHp ||
                             tick==92 || tick==125) || key=="kickD" && tick==33 ||
@@ -1309,6 +1313,41 @@ namespace BladeRift.SF4.Editor
                     // Retain the last row of each side before any costly stage rendering.
                     armLog?.Flush();
                     match.Flush();
+                }
+                if (defenseOnly && steel != null)
+                {
+                    // Let a real incoming Jab land. Hold guard during hit-stun or
+                    // release before recovery. No edits to either fighter's state.
+                    using var recovery=new StreamWriter(Path.Combine(dir,"brace.csv"),false);
+                    recovery.WriteLine("side,held,t,hp,stun,stop,input,guard,parry,source,face,roll,flex,wrist,step,guardX,tipX,tipY,bladeUp,bindError,wx,wy,wz,tx,ty,tz,shot");
+                    foreach (int side in new[]{1,-1})
+                    foreach (bool held in new[]{true,false})
+                    {
+                        Begin(side,1.30f);
+                        int initialHp=f.Health;
+                        Quaternion prior=arm.localRotation;
+                        for (int t=0;t<86;t++)
+                        {
+                            bool pressing=f.Health<initialHp && (held ? t<72 : f.StunTicks>8);
+                            Step(new FighterInputState {guardHeld=pressing},new FighterInputState {weaponPressed=t==0});
+                            var origin=f.transform.position;
+                            f.SampleDisplayBlade(out var heel,out var tip);
+                            steel.Sample(out var point,out _,out _);
+                            string shot="";
+                            if (filmBrace && held && t>=8)
+                            {
+                                shot=$"brace_{side}_hit_{t:D3}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                            }
+                            recovery.WriteLine(string.Join(",",side,held?1:0,t,f.Health,f.StunTicks,engine.HitStopTicks,
+                                pressing?1:0,f.IsGuarding?1:0,f.ParryWindowTicks,f.SourceClip,(int)f.Facing,
+                                CourtNumber(Twist(arm.localRotation)),CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
+                                CourtNumber(Quaternion.Angle(prior,arm.localRotation)),CourtNumber((heel.x-origin.x)*side),
+                                CourtNumber((point.x-origin.x)*side),CourtNumber(point.y),CourtNumber((point-heel).normalized.y),
+                                CourtNumber(Vector3.Distance(point,tip)),CourtPos(hand.position-origin),CourtPos(point-origin),shot));
+                            prior=arm.localRotation;
+                        }
+                    }
                 }
                 if (!defenseOnly)
                 {

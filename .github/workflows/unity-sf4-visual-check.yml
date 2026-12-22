@@ -80,6 +80,7 @@ jobs:
         timeout-minutes: ${{ contains(github.event.head_commit.message, '[impact]') && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || 31 }}
         env:
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
+          COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
           LOOK_IMPACT: ${{ contains(github.event.head_commit.message, '[impact]') && '1' || '0' }}
           LOOK_HDR_PAIR: ${{ contains(github.event.head_commit.message, '[hdr-pair]') && '1' || '0' }}
           LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
@@ -99,6 +100,7 @@ jobs:
             -v "$PWD:/workspace" \
             -w /workspace \
             -e COURT_COMPACT=1 \
+            -e COURT_BRACE="$COURT_BRACE" \
             -e LOOK_IMPACT_FROM="$LOOK_IMPACT_FROM" \
             -e LOOK_IMPACT="$LOOK_IMPACT" \
             -e LOOK_HDR_PAIR="$LOOK_HDR_PAIR" \

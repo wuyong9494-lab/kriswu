@@ -364,9 +364,24 @@ namespace BladeRift.SF4
             Quaternion priorWorld;
             bool frontActive;
             float priorFacing;
+            float brace;
             void FrontForm(SF4FighterController f, float dt, bool defending)
             {
-                var pose=SF4WuSwordForm.Sample(f.CurrentMove,f.MoveAge,defending);
+                // Reversing a tap continues from the current grip. An attack takes
+                // its own track immediately. Never play a release over a counter.
+                if (f.CurrentMove != MoveId.None || !frontActive || !tracking)
+                    brace = 0f;
+                if (f.CurrentMove == MoveId.None)
+                {
+                    // A last-instant block can be confirmed before the next draw.
+                    // Retain the existing per-joint limits even on that frame.
+                    if (defending && (f.RiposteWindowTicks == SF4CourtTempo.ReplyTicks || f.StunTicks > 0))
+                        brace = 1f;
+                    else
+                        brace = Mathf.MoveTowards(brace,defending ? 1f : 0f,Mathf.Max(0f,dt) /
+                            (defending ? SF4WuSwordForm.BraceSeconds : SF4WuSwordForm.LowerSeconds));
+                }
+                var pose=SF4WuSwordForm.Sample(f.CurrentMove,f.MoveAge,brace);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
                 float time=Mathf.Clamp(dt*60f,.25f,1.5f);
                 bool live=frontActive && tracking;
@@ -1654,7 +1669,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 DriveClipNormalized("guard", .055f, "idle");
                 return;
             }
-            bool manualGuardActive = IsGuarding && IsManualGuarding && GuardLockoutTicks == 0;
+            // Court has no passive guard. On the first free step after a hit or
+            // get-up the engine has restored IsGuarding, but the manual flag
+            // still belongs to the previous state. Follow the same flag as the arm.
+            bool manualGuardActive = IsGuarding && (IsManualGuarding || UseCourtGuard) && GuardLockoutTicks == 0;
             if (manualGuardActive)
             {
                 desiredLocomotionClip = "guard";
@@ -2197,6 +2215,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     else
                     {
                         float blendDur = string.Equals(primary, "guard", StringComparison.OrdinalIgnoreCase) ? 0.050f : 0.068f;
+                        if (wuDisplay != null && UseCourtGuard && primary == "guard" && StunTicks == 0)
+                            blendDur = SF4WuSwordForm.ChestSeconds;
                         if (Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked)
                             blendDur = MoveAge < UltimateCatalog.WuYongFirstSlashTick ? 2f / 60f : 4f / 60f;
                         CapturePoseInertialization(blendDur);

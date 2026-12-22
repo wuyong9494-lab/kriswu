@@ -485,9 +485,20 @@ namespace BladeRift.SF4
             new Pose(39, new Quaternion(-0.233974f,0.918937f,0.313601f,0.049655f), new Quaternion(0.231377f,0.246749f,-0.031009f,0.940541f), new Quaternion(-0.107474f,0.524773f,0.185835f,0.823728f)),
             new Pose(41, new Quaternion(-0.217126f,0.915835f,0.331623f,0.064255f), new Quaternion(0.230771f,0.229498f,-0.035237f,0.944899f), new Quaternion(-0.114432f,0.525418f,0.175056f,0.82474f)),
         };
-        internal static Pose Sample(MoveId move, int age, bool defending)
+        // The hand reaches its brace just before the chest finishes turning.
+        // Blend all three joints together, leaving the hilt in the grip socket.
+        internal const float BraceSeconds = 3f / 60f;
+        internal const float ChestSeconds = 4f / 60f;
+        internal const float LowerSeconds = .13f;
+
+        internal static Pose Sample(MoveId move, int age, float brace)
         {
-            if (defending) return guard[0];
+            if (move == MoveId.None)
+            {
+                if (brace <= 0f) return ready[0];
+                if (brace >= 1f) return guard[0];
+                return ready[0].Blend(guard[0],brace);
+            }
             Pose[] arc = move switch
             {
                 MoveId.Jab => jab,
