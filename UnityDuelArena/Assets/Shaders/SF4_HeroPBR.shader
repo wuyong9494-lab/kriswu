@@ -26,6 +26,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         _RimPower ("Rim Power", Range(1.2, 6.0)) = 3.6
         _RimIntensity ("Rim Intensity", Range(0, 2.0)) = 0.0
         _IsStage ("Is Stage Environment", Float) = 0.0
+        [HideInInspector] _CourtBladeFinish ("Wu steel in court light", Float) = 0.0
         [HideInInspector] _CourtParryGlint ("Wu parry glint", Float) = 0.0
         [HideInInspector] _BladeSteel ("Steel response on Wu's weapon atlas", Float) = 0.0
         [HideInInspector] _UseGorgetColor ("Linear collar vertex color", Float) = 0.0
@@ -93,6 +94,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _IsStage;
             float  _BladeSteel;
             float  _CourtParryGlint;
+            float  _CourtBladeFinish;
             float  _UseLobbyLook;
             float  _UseGorgetColor;
             float4 _LobbySurface;
@@ -431,6 +433,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 half garment = laneResponse * (1.0h - isSkinMask) * isHeroMask * effHeroAO;
                 half3 archSky = half3(.19h, .245h, .32h);
                 half groundEdge = 0.0h;
+                half plainFlat = 0.0h;
                 if (_BladeSteel > .5)
                 {
                     // The atlas tangent runs along the tempered flats. Let the
@@ -449,6 +452,30 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                     // and erases the separation of the bevel in bright guards.
                     half litSteel = dot(lit.rgb, half3(.2126h, .7152h, .0722h));
                     half headroom = rcp(1.0h + 6.0h * max(0.0h, litSteel));
+                    if (_CourtBladeFinish > .5)
+                    {
+                        // The two long grind islands occupy the bottom of the
+                        // glTF atlas. glTFast inverts V on ordinary Unity textures.
+                        half atlasV = _BaseMap_ST.y > 0 ? 1.0h - (half)IN.uv.y : (half)IN.uv.y;
+                        half blade = steel * smoothstep(.837h, .848h, atlasV);
+                        plainFlat = blade * (1.0h - bevel) * laneResponse;
+
+                        // Approximate the open side of the lane as a finite sky
+                        // strip. The reflected height changes with view and roll.
+                        // Use the broad geometry normal so subpixel scratches
+                        // cannot turn the reflection on and off between frames.
+                        half reflectedY = (half)IN.positionWS.y + .96h * reflect(-V, geoN).y;
+                        half sky = smoothstep(.32h, 2.15h, reflectedY);
+                        half skyStrip = 1.0h - smoothstep(.045h, .42h, abs(reflectedY - 1.54h));
+                        half polish = lerp(.5h, 1.0h, smoothness);
+                        half roll = lerp(.46h, .90h, sky) + .14h * bevel;
+                        response *= lerp(1.0h, roll, blade);
+                        // Reduce the old uniform fill before adding the broad
+                        // reflection. Preserve the bevel and limit direct sun.
+                        half catchLight = skyStrip * polish * (.48h + .22h * upright);
+                        fillBounce += half3(.225h, .266h, .315h)
+                            * (blade * garment * catchLight * headroom);
+                    }
                     fillBounce += archSky * (steel * garment * response * headroom);
                 }
                 else
@@ -524,7 +551,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                 // Dedicated weapon-only emissive glow (Iaido charge heat, parry silver glint, low-guard crimson pulse, Shadow blade blaze)
                 half weaponGlow = max(0.0h, (half)_WeaponGlow);
                 half3 cappedWeaponCol = min((half3)_WeaponGlowColor.rgb, half3(3.8h, 3.8h, 3.8h));
-                half weaponResponse = 0.38h + 0.82h * fresnel;
+                half weaponResponse = (0.38h - .19h * plainFlat) + 0.82h * fresnel;
                 if (_BladeSteel > .5 && _CourtParryGlint > .5)
                 {
                     // Only the polished grind carries the cold parry signal.

@@ -581,6 +581,7 @@ namespace BladeRift.SF4
         private float lastAppliedRimInt = -1f;
         private float lastAppliedWeaponGlow = -1f;
         private bool lastAppliedParryGlint;
+        private bool lastAppliedBladeFinish;
         private Vector4 lastAppliedWeaponGlowCol;
         private float lastAppliedVeinPulse = -1f;
 
@@ -734,6 +735,7 @@ namespace BladeRift.SF4
         private static readonly int ShadowBlendProp = Shader.PropertyToID("_ShadowWorldBlend");
         private static readonly int RimColorProp = Shader.PropertyToID("_RimColor");
         private static readonly int RimIntensityProp = Shader.PropertyToID("_RimIntensity");
+        private static readonly int BladeFinishProp = Shader.PropertyToID("_CourtBladeFinish");
         private static readonly int ParryGlintProp = Shader.PropertyToID("_CourtParryGlint");
         private static readonly int WeaponGlowProp = Shader.PropertyToID("_WeaponGlow");
         private static readonly int WeaponGlowColorProp = Shader.PropertyToID("_WeaponGlowColor");
@@ -2914,11 +2916,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             // parry colours below and leave the green vambraces untouched.
             bool courtSteel = UseCourtGuard && wuDisplay != null && forgeSteelIndex <= 0 && !dualStanceIsB;
             bool parryGlint = false;
-            if (courtSteel)
-            {
-                weaponGlow = .115f;
-                weaponGlowCol = new Color(1.04f, 1.20f, 1.36f, 1f);
-            }
+            bool bladeFinish = false;
             if (Hero == HeroId.WuYong && IaidoChargeTicks > 0)
             {
                 float chargeFrac = Mathf.Clamp01(IaidoChargeTicks / 30f);
@@ -2928,6 +2926,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             else if (ParryWindowTicks > 0)
             {
                 parryGlint = courtSteel;
+                bladeFinish = courtSteel;
                 weaponGlow = 1.45f;
                 weaponGlowCol = new Color(1.55f, 2.35f, 3.10f, 1f);
             }
@@ -2945,6 +2944,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 weaponGlow = 0.55f + 0.45f * pulse;
                 weaponGlowCol = new Color(2.60f, 0.35f, 0.18f, 1f);
+            }
+            else if (courtSteel)
+            {
+                bladeFinish = true;
+                weaponGlow = .115f;
+                weaponGlowCol = new Color(1.04f, 1.20f, 1.36f, 1f);
             }
 
             float veinPulse = IsBeastForm ? (0.95f + 0.35f * Mathf.Sin(statePulseTime * 5.8f)) : 0f;
@@ -2982,8 +2987,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             Vector4 wGlowVec = new Vector4(weaponGlowCol.r, weaponGlowCol.g, weaponGlowCol.b, 1f);
             if (activeWeaponMaterials.Count > 0 &&
-                (parryGlint != lastAppliedParryGlint || Mathf.Abs(weaponGlow - lastAppliedWeaponGlow) > 0.004f || (wGlowVec - lastAppliedWeaponGlowCol).sqrMagnitude > 1e-4f))
+                (bladeFinish != lastAppliedBladeFinish || parryGlint != lastAppliedParryGlint ||
+                 Mathf.Abs(weaponGlow - lastAppliedWeaponGlow) > 0.004f || (wGlowVec - lastAppliedWeaponGlowCol).sqrMagnitude > 1e-4f))
             {
+                lastAppliedBladeFinish = bladeFinish;
                 lastAppliedParryGlint = parryGlint;
                 lastAppliedWeaponGlow = weaponGlow;
                 lastAppliedWeaponGlowCol = wGlowVec;
@@ -2991,6 +2998,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 {
                     Material mat = activeWeaponMaterials[i];
                     if (mat == null) continue;
+                    if (wuDisplay != null && mat.HasProperty(BladeFinishProp))
+                        mat.SetFloat(BladeFinishProp, bladeFinish ? 1f : 0f);
                     if (wuDisplay != null && mat.HasProperty(ParryGlintProp))
                         mat.SetFloat(ParryGlintProp, parryGlint ? 1f : 0f);
                     mat.SetFloat(WeaponGlowProp, weaponGlow);

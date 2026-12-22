@@ -28,15 +28,19 @@ def top_gap(path):
     return max((len(list(group)) for dark, group in spans if dark), default=0) / 256
 
 
-def check_look(base, sky, errors, stages):
+def check_look(base, sky, errors, stages, finish=False):
     sample = rows(base, "framing.csv")
     expected = set()
     for stage in stages:
         for side in (1, -1):
             poses = ["stance", "guard"]
-            if stage in ("Sanctuary", "BambooShrine"):
+            if finish:
+                poses.append("contact")
+                if stage == "Sanctuary":
+                    poses.extend(("meet", "deflect"))
+            elif stage in ("Sanctuary", "BambooShrine"):
                 poses.extend(("rise", "return"))
-            if side == 1:
+            if side == 1 and not finish:
                 poses.append("contact")
             expected.update(f"look_{stage}_{side}_{pose}.png" for pose in poses)
     seen = set()
@@ -55,6 +59,11 @@ def check_look(base, sky, errors, stages):
         for field in ("rootX", "rootY", "headX", "headY", "tipX", "tipY", "opponentX", "opponentY"):
             if not 0 <= float(row[field]) <= 1:
                 errors.append(f"{name} {field} outside viewport")
+        if finish:
+            with (base / ("before_" + name)).open("rb") as f:
+                control = struct.unpack(">8s8xII", f.read(24))
+            if control != (magic, w, h):
+                errors.append(f"Reference dimensions differ on {name}")
         if sky and row["stage"] == "Sanctuary":
             band = top_gap(path)
             top.append(band)
@@ -112,11 +121,14 @@ def main():
     parser.add_argument("folder", type=Path)
     parser.add_argument("--sky",action="store_true",help="Inspect Sanctuary sky with ImageMagick 7")
     parser.add_argument("--stage", action="append", choices=sorted(STAGES), help="Verify a selected stage (repeatable)")
+    parser.add_argument("--finish",action="store_true",help="Verify paired Wu steel captures")
     args = parser.parse_args()
     errors = []
     if (args.folder / "framing.csv").exists():
         stages = set(args.stage or STAGES)
-        check_look(args.folder, args.sky, errors, stages)
+        if args.finish:
+            stages = {"Sanctuary", "BambooShrine"}
+        check_look(args.folder, args.sky, errors, stages, args.finish)
         # Older and wake-only captures don't contain contact samples.
         if (args.folder / "ground.csv").is_file():
             if __package__:

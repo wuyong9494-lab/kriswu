@@ -73,6 +73,11 @@ namespace BladeRift.SF4.Editor
             File.WriteAllText(Path.Combine(dir,"blade_view.csv"),"shot,section,x,y,offsetX,offsetY"+Environment.NewLine);
             string glintPass=Environment.GetEnvironmentVariable("LOOK_GLINT");
             bool edgeReview=glintPass=="edge";
+            bool reviewFinish=glintPass=="finish";
+            using var reach=reviewFinish ? new StreamWriter(Path.Combine(dir,"reach.csv"),false) : null;
+            reach?.WriteLine("side,step,window,count,hp,wristX,wristY,wristZ,handU,handV,gripX,gripY,gripZ,gripU,gripV,"
+                +"heelX,heelY,heelZ,heelU,heelV,pointX,pointY,pointZ,pointU,pointV,"
+                +"foeBaseX,foeBaseY,foeBaseZ,baseU,baseV,foeTipX,foeTipY,foeTipZ,tipU,tipV");
             bool reviewGlint=glintPass=="1" || edgeReview;
             using var glintLog=reviewGlint ? new StreamWriter(Path.Combine(dir,"glint.csv"),false) : null;
             glintLog?.WriteLine("side,t,pressed,window,guarding,deflects,hp,glint,shot");
@@ -86,7 +91,7 @@ namespace BladeRift.SF4.Editor
             bool reviewWake=Environment.GetEnvironmentVariable("LOOK_WAKE")=="1";
             using var wake=reviewWake ? new StreamWriter(Path.Combine(dir,"wake.csv"),false) : null;
             wake?.WriteLine("stage,side,tick,age,stop,hp,vertices,samples,baseX,baseY,baseZ,tipX,tipY,tipZ,tipU,tipV,frame");
-            using var ground=reviewWake || reviewImpact ? null : new StreamWriter(Path.Combine(dir,"ground.csv"),false);
+            using var ground=reviewWake || reviewImpact || reviewFinish ? null : new StreamWriter(Path.Combine(dir,"ground.csv"),false);
             ground?.WriteLine("stage,hero,side,action,tick,shot,rootY,soleL,soleR,bodyX,bodyZ,width,depth,opacity,leftOpacity,rightOpacity,leftError,rightError,bodyU,bodyV,leftU,leftV,rightU,rightV");
             using var report=new StreamWriter(Path.Combine(dir,"framing.csv"),false);
             report.WriteLine("stage,hero,side,shot,width,height,rootX,rootY,headX,headY,tipX,tipY,opponentX,opponentY,cameraZ");
@@ -99,7 +104,7 @@ namespace BladeRift.SF4.Editor
             void Take(StageThemeId theme,HeroId hero,HeroId enemy,int width,int height)
             {
                 if (reviewGlint && theme!=StageThemeId.Sanctuary) return;
-                if (reviewImpact && hero!=HeroId.WuYong) return;
+                if ((reviewImpact || reviewFinish) && hero!=HeroId.WuYong) return;
                 string selected = Environment.GetEnvironmentVariable("LOOK_STAGE");
                 if (!string.IsNullOrEmpty(selected) && Array.IndexOf(selected.Split(','), theme.ToString()) < 0) return;
                 // Let the previous harness dispose its stage before reclaiming
@@ -223,13 +228,35 @@ namespace BladeRift.SF4.Editor
                         UnityEngine.Object.DestroyImmediate(legacy);
                     }
                 }
+                const string finishProp="_CourtBladeFinish";
+                var steelMats=new HashSet<Material>();
+                if (reviewFinish || reviewGlint)
+                {
+                    foreach (var renderer in f.GetComponentsInChildren<Renderer>(true))
+                        foreach (var mat in renderer.sharedMaterials)
+                            if (mat!=null && mat.HasProperty("_BladeSteel") && mat.GetFloat("_BladeSteel")>.5f)
+                                steelMats.Add(mat);
+                    if (steelMats.Count==0) throw new InvalidDataException("Missing steel atlas");
+                }
                 void Frame(int side,string name)
                 {
                     var shot=$"look_{theme}_{side}_{name}.png";
                     // Render both material responses on one frozen simulation step.
                     // Keep the original actor, light, lens and random particle states.
                     bool pair=hero==HeroId.WuYong && (name=="stance" || name=="guard" || name=="contact");
-                    if (pair)
+                    if (reviewFinish)
+                    {
+                        foreach (var mat in steelMats)
+                            if (!mat.HasProperty(finishProp) || mat.GetFloat(finishProp)<.5f)
+                                throw new InvalidDataException($"Missing neutral steel on {shot}");
+                        try
+                        {
+                            foreach (var mat in steelMats) mat.SetFloat(finishProp,0f);
+                            SaveCourtFrame(h,Path.Combine(dir,"before_"+shot),target,pixels,count==0,true);
+                        }
+                        finally { foreach (var mat in steelMats) mat.SetFloat(finishProp,1f); }
+                    }
+                    else if (pair)
                     {
                         var lane=Shader.GetGlobalVector("_DuelLaneBounce");
                         if (lane.w < .99f) throw new InvalidDataException("Missing court lighting profile");
@@ -251,7 +278,7 @@ namespace BladeRift.SF4.Editor
                         }
                         SaveCourtFrame(h,Path.Combine(dir,"ldr_"+shot),legacyTarget,pixels,false,true);
                     }
-                    if (pair || reviewGlint)
+                    if (pair || reviewGlint || reviewFinish)
                     {
                         // Positions along the curved blade in the bound socket.
                         // Log the half-width too so the audit can reject edge-on
@@ -322,7 +349,7 @@ namespace BladeRift.SF4.Editor
                         if(first)
                         {
                             hit=t;
-                            if(side==1) Frame(side,"contact");
+                            if(side==1 || reviewFinish) Frame(side,"contact");
                             if(!log) break;
                         }
                         if(!log) continue;
@@ -438,17 +465,55 @@ namespace BladeRift.SF4.Editor
                 bool earlyJumps=theme==StageThemeId.FrostBridge;
                 try
                 {
+                    if (reviewFinish)
+                    {
+                        foreach (int side in new[]{1,-1})
+                        {
+                            Begin(side,3.24f);
+                            Frame(side,"stance");
+                            for (int i=0;i<32;i++) Step(new FighterInputState {guardHeld=true},default);
+                            Frame(side,"guard");
+                            Strike(side);
+                            if (theme!=StageThemeId.Sanctuary) continue;
+
+                            // At arm's length a projected overlap does not imply a 3-D hit.
+                            // Record the final view rig and both displayed blade segments.
+                            Begin(side,1.30f);
+                            var nodes=f.GetComponentsInChildren<Transform>(true);
+                            var wristNode=Array.Find(nodes,x=>x.name=="WuView_hand_r");
+                            var gripNode=Array.Find(nodes,x=>x.name=="WuView_weapon_r");
+                            if (wristNode==null || gripNode==null) throw new InvalidDataException("Missing Wu view rig");
+                            string Location(Vector3 p)
+                            {
+                                var screen=cam.WorldToViewportPoint(p);
+                                return CourtPos(p)+","+CourtNumber(screen.x)+","+CourtNumber(screen.y);
+                            }
+                            int startHealth=f.Health, startCount=h.Engine.DeflectsForTest;
+                            int firstHit=SF4HeroCatalog.FrameData(enemy,MoveId.Jab).startup;
+                            for (int t=0;t<=firstHit+2;t++)
+                            {
+                                Step(new FighterInputState {guardHeld=t==firstHit-3},new FighterInputState {weaponPressed=t==0});
+                                if (t<firstHit-4) continue;
+                                int caught=h.Engine.DeflectsForTest-startCount;
+                                if (f.Health!=startHealth || caught!=(t>=firstHit?1:0))
+                                    throw new InvalidDataException($"Unexpected deflection on {side}, {t}");
+                                f.SampleCrossing(out var heel,out var point);
+                                g.SampleCrossing(out var foeBase,out var foeTip);
+                                reach.WriteLine(string.Join(",",side,t,f.ParryWindowTicks,caught,f.Health,
+                                    Location(wristNode.position),Location(gripNode.position),Location(heel),
+                                    Location(point),Location(foeBase),Location(foeTip)));
+                                if (t==firstHit-2) Frame(side,"meet");
+                                if (t==firstHit) Frame(side,"deflect");
+                            }
+                            reach.Flush();
+                        }
+                        return;
+                    }
                     if (reviewGlint)
                     {
                         // Both draws use the final skin, camera and simulation step.
                         // Change only the response of the selected odachi atlas.
                         const string flag="_CourtParryGlint";
-                        var steelMats=new HashSet<Material>();
-                        foreach (var renderer in f.GetComponentsInChildren<Renderer>(true))
-                            foreach (var mat in renderer.sharedMaterials)
-                                if (mat!=null && mat.HasProperty("_BladeSteel") && mat.GetFloat("_BladeSteel")>.5f)
-                                    steelMats.Add(mat);
-                        if (steelMats.Count==0) throw new InvalidDataException("Missing steel atlas");
                         var cameraData=cam.GetUniversalAdditionalCameraData();
                         if (edgeReview)
                         {
