@@ -1480,6 +1480,12 @@ namespace BladeRift.SF4.Editor
                         if (gloveLog!=null)
                         {
                             string direction=side>0?"R":"L";
+                            // Match camera, starting three ticks before the
+                            // last attack sample, through the grounded exit.
+                            int firstIdle = key=="kickF" ? 64 : key=="kick" ? 42 : key=="kickU" ? 50 :
+                                            key=="forward" ? 60 : key=="back" ? 59 : key=="down" ? 61 : -1;
+                            if (defenseOnly && firstIdle>0 && tick>=firstIdle-4 && tick<firstIdle+12)
+                                SaveCourtFrame(h,Path.Combine(dir,$"return_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
                             if (defenseOnly && key=="cross" && Mathf.Abs(gap - 1.30f)<.001f && tick>=12 && tick<=32)
                                 SaveCourtFrame(h,Path.Combine(dir,$"rebound_{direction}_{tick:000}.jpg"),rt,img,false,false);
                             // Capture the release into the first authored pose
@@ -1743,6 +1749,37 @@ namespace BladeRift.SF4.Editor
                 }
                 if (defenseOnly && steel != null)
                 {
+                    // Interrupt the release with real inputs. Keep the normal
+                    // round trace and fixed comparison cases unchanged.
+                    using var interrupts=new StreamWriter(Path.Combine(dir,"release_input.csv"),false);
+                    interrupts.WriteLine("side,input,t,face,move,age,clip,guard,baseX,tipX,tipY,rise,bindError,step");
+                    foreach (int side in new[]{1,-1})
+                    foreach (string action in new[]{"guard","attack","walk"})
+                    {
+                        Begin(side,1.62f);
+                        Quaternion prevArm=arm.localRotation;
+                        for (int t=0;t<82;t++)
+                        {
+                            FighterInputState input=default;
+                            if (t==0) { input.kickPressed=true; input.moveX=side; }
+                            if (action=="guard") input.guardHeld=t>=66 && t<76;
+                            if (action=="attack") input.weaponPressed=t==66;
+                            if (action=="walk" && t>=66 && t<76) input.moveX=side;
+                            Step(input,default);
+                            if (t>=63)
+                            {
+                                f.SampleDisplayBlade(out var basePos,out var tipPos);
+                                steel.Sample(out var point,out _,out _);
+                                interrupts.WriteLine(string.Join(",",side,action,t,(int)f.Facing,f.CurrentMove,
+                                    f.MoveAge,f.SourceClip,f.IsGuarding?1:0,
+                                    CourtNumber(side*(basePos.x-f.transform.position.x)),
+                                    CourtNumber(side*(tipPos.x-f.transform.position.x)),CourtNumber(tipPos.y),
+                                    CourtNumber((tipPos-basePos).normalized.y),CourtNumber(Vector3.Distance(point,tipPos)),
+                                    CourtNumber(Quaternion.Angle(prevArm,arm.localRotation))));
+                            }
+                            prevArm=arm.localRotation;
+                        }
+                    }
                     // Let a real incoming Jab land. Hold guard during hit-stun or
                     // release before recovery. No edits to either fighter's state.
                     using var recovery=new StreamWriter(Path.Combine(dir,"brace.csv"),false);

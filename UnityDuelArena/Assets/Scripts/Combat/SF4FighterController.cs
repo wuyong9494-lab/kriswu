@@ -379,7 +379,44 @@ namespace BladeRift.SF4
             bool turningFromCross;
             float turnDrop;
             int joinAge;
-            SF4WuSwordForm.Pose cutOrigin;
+            SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
+            float releaseSeconds;
+
+            // Capture the solved joints, including any local roll limits, in
+            // the same facing space used by the authored poses.
+            SF4WuSwordForm.Pose LastGrip()
+            {
+                Quaternion upper = priorFacing < 0f
+                    ? Quaternion.AngleAxis(180f, Vector3.up) * priorWorld : priorWorld;
+                return new SF4WuSwordForm.Pose(0, upper, previousFore, previousHand);
+            }
+
+            // The front kick and these five tracks end on a grip different
+            // from ready. Bring that grip home with the torso, never during
+            // a live strike, a guard, a clash or a hit response.
+            SF4WuSwordForm.Pose ReleaseGrip(SF4FighterController f, SF4WuSwordForm.Pose target,
+                                            bool defending, float dt)
+            {
+                if (f.CurrentMove != MoveId.None || !tracking || !frontActive || defending ||
+                    f.StunTicks > 0 || f.DizzyTicks > 0 || f.desiredLocomotionClip != "idle")
+                {
+                    releaseSeconds = 0f;
+                    return target;
+                }
+                const float duration = 9f / 60f;
+                if (lastFormMove == MoveId.KickForward || lastFormMove == MoveId.Kick ||
+                    lastFormMove == MoveId.KickUp || lastFormMove == MoveId.WeaponForward ||
+                    lastFormMove == MoveId.WeaponBack || lastFormMove == MoveId.WeaponDown)
+                {
+                    releaseOrigin = LastGrip();
+                    releaseSeconds = duration;
+                }
+                if (releaseSeconds <= 0f) return target;
+                if (!f.hitStopFrozenNow)
+                    releaseSeconds = Mathf.Max(0f, releaseSeconds - Mathf.Max(0f, dt));
+                float u = Mathf.SmoothStep(0f, 1f, 1f - releaseSeconds / duration);
+                return releaseOrigin.Blend(target, u);
+            }
 
             // Take one snapshot per input, including buffered second/third
             // cuts. Store it in the facing-independent space used by Sample.
@@ -413,9 +450,7 @@ namespace BladeRift.SF4
                         break;
                     default: return fallback;
                 }
-                Quaternion upper = priorFacing < 0f
-                    ? Quaternion.AngleAxis(180f, Vector3.up) * priorWorld : priorWorld;
-                cutOrigin = new SF4WuSwordForm.Pose(0, upper, previousFore, previousHand);
+                cutOrigin = LastGrip();
                 startingCut = move;
                 return bodyTicks / 60f;
             }
@@ -513,6 +548,7 @@ namespace BladeRift.SF4
                 float give = Mathf.Min(4f, .65f * f.physicsRig.ActiveWeaponDeflectDeg);
                 float follow = restWeight * Mathf.Lerp(1.55f * poise, give, brace);
                 var pose = SwordPose(f.CurrentMove, f.MoveAge, follow);
+                pose = ReleaseGrip(f, pose, defending, dt);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
                 float time=Mathf.Clamp(dt*60f,.25f,1.5f);
                 bool live=frontActive && tracking;
@@ -712,6 +748,7 @@ namespace BladeRift.SF4
                 if (arm != null && (restWeight > 0f || turnDrop > 0f)) arm.localPosition = swordSocket;
                 restWeight = turnDrop = 0f;
                 lastFormMove = MoveId.None;
+                releaseSeconds = 0f;
                 turningFromCross = false;
                 startingCut = MoveId.None;
             }
