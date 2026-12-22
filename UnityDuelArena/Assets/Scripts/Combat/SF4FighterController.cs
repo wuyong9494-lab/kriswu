@@ -3741,6 +3741,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     float dz = lp.z - pelvisRestLocalPos.z;
                     bool isCombatAttack = CurrentMove != MoveId.None && !introPoseActive;
                     float zCap = introPoseActive ? 0.08f : (isCombatAttack ? 0.48f : 0.14f);
+                    // Preserve the attacker's existing hip reach during the
+                    // shared impact pause. Release it as the spring unwinds.
+                    // This is a cap on the display skeleton, never added travel.
+                    if (CourtBladeRecoil && !introPoseActive && !isCombatAttack && wuDisplay != null)
+                        zCap = Mathf.SmoothStep(.14f, .48f, Mathf.Clamp01(StunTicks / 6f));
                     lp.z = pelvisRestLocalPos.z + Mathf.Clamp(dz, -zCap, zCap);
                 }
                 if ((transform.position.y > 0.08f && CurrentMove == MoveId.None && !IsGrappleVictim) || introRiderWeight > 0.01f)
