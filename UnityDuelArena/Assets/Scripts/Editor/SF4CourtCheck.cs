@@ -1336,6 +1336,7 @@ namespace BladeRift.SF4.Editor
                 // The ordinary defense pass covers the beginning of each
                 // cut. Keep the longer return study in its own capture pass.
                 bool filmCuts = defenseOnly && !filmBrace && !finishBrace && !gripOnly;
+                bool fullArc = filmCuts && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
                 using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
                 plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
                     "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot");
@@ -1525,9 +1526,15 @@ namespace BladeRift.SF4.Editor
                                 SaveCourtFrame(h,Path.Combine(dir,$"rebound_{direction}_{tick:000}.jpg"),rt,img,false,false);
                             // Capture the release into the first authored pose
                             // with the match camera, before any photo changes it.
-                            if (defenseOnly && (tick<=9 || (key=="forward" && tick<=24)) &&
-                                (key=="heavy" || key=="forward" || key=="down" ||
-                                 key=="kickF" || key=="kickB" || key=="kickD"))
+                            // Record the wind-up, contact and the first recoil
+                            // samples of every normal sword move at match speed.
+                            int lastLead = key=="jab" ? 20 : key=="heavy" ? 32 :
+                                           key=="forward" ? 24 : key=="up" ? 25 :
+                                           key=="back" || key=="down" ? 26 :
+                                           key=="kickF" || key=="kickB" || key=="kickD" ? 9 : -1;
+                            if (!fullArc && key!="forward")
+                                lastLead = key=="jab" || key=="back" || key=="up" ? -1 : Math.Min(lastLead,9);
+                            if (defenseOnly && tick<=lastLead)
                                 SaveCourtFrame(h,Path.Combine(dir,$"lead_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
                             if (key=="forward" || key=="combo")
                             {

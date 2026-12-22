@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: blade-ward-check-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[ward]') && 'ward' || contains(github.event.head_commit.message, '[lobby-only]') && 'lobby' || contains(github.event.head_commit.message, '[look]') && 'look' || 'bouts' }}
+  group: blade-ward-check-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[sword-arcs]') && 'arcs' || contains(github.event.head_commit.message, '[ward]') && 'ward' || contains(github.event.head_commit.message, '[lobby-only]') && 'lobby' || contains(github.event.head_commit.message, '[look]') && 'look' || 'bouts' }}
   cancel-in-progress: true
 
 permissions:
@@ -79,6 +79,7 @@ jobs:
         # Leave time to retain the finished frames if the software renderer stalls.
         timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || 31 }}
         env:
+          COURT_ARCS: ${{ contains(github.event.head_commit.message, '[sword-arcs]') && '1' || '0' }}
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
           COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace-end]') && 'end' || contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
           LOOK_GLINT: ${{ contains(github.event.head_commit.message, '[blade-resume]') && 'finish-resume' || contains(github.event.head_commit.message, '[blade-finish]') && 'finish' || contains(github.event.head_commit.message, '[edge-aa]') && 'edge' || contains(github.event.head_commit.message, '[glint]') && '1' || '0' }}
@@ -100,7 +101,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace \
-            -e COURT_COMPACT=1 \
+            -e COURT_ARCS -e COURT_COMPACT=1 \
             -e COURT_BRACE="$COURT_BRACE" \
             -e LOOK_GLINT="$LOOK_GLINT" \
             -e LOOK_IMPACT_FROM="$LOOK_IMPACT_FROM" \
@@ -212,6 +213,9 @@ jobs:
             python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --require-images || rc=1
           fi
           if [[ "$ENTRY" == CaptureDefense ]]; then
+            if [[ "$COURT_ARCS" == 1 ]]; then
+              python3 scripts/duel/verify_wu_arcs.py build/sf4-screenshots || rc=1
+            fi
             python3 scripts/duel/verify_wu_brace.py build/sf4-screenshots || rc=1
             exit "$rc"
           fi

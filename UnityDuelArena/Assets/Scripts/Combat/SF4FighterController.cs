@@ -429,15 +429,15 @@ namespace BladeRift.SF4
                 int bodyTicks;
                 switch (move)
                 {
-                    case MoveId.Jab:      joinAge = 4; bodyTicks = 8; break;
+                    case MoveId.Jab:      joinAge = 2; bodyTicks = 8; break;
                     case MoveId.Cross:    joinAge = 6; bodyTicks = 9; break;
                     // Grounded entries. The old 3-4 tick torso fade took
                     // almost the whole shoulder turn in two samples. Lead
                     // from the last grip, then let the original clip finish
                     // the lift well before the first possible live frame.
-                    case MoveId.Heavy:         joinAge = 7; bodyTicks = 9; break;
+                    case MoveId.Heavy:         joinAge = 4; bodyTicks = 9; break;
                     case MoveId.WeaponForward: joinAge = 2; bodyTicks = 7; break;
-                    case MoveId.WeaponDown:    joinAge = 5; bodyTicks = 7; break;
+                    case MoveId.WeaponDown:    joinAge = 3; bodyTicks = 7; break;
                     // The rear pivot and low sweep pass through their own
                     // intermediate grips before rejoining the contact pose.
                     case MoveId.KickForward:   joinAge = 4; bodyTicks = 6; break;
