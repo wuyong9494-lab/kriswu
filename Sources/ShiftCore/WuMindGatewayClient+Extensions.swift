@@ -1269,7 +1269,7 @@ extension WuMindGatewayClient {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         req.httpMethod = "GET"
         req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        return try await performJSON(req, maxBytes: 16 * 1024 * 1024)
+        return try await performJSON(req, maxBytes: 16 * 1024 * 1024, retryOnTransientNetworkError: true)
     }
 
     public func listWorks(
@@ -1431,6 +1431,9 @@ extension WuMindGatewayClient {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                if Self.isCancellationError(error) {
+                    throw CancellationError()
+                }
                 throw GatewayError.network
             }
             return try Self.decodeAssetUploadResponse(data: responseData, response: response)
@@ -1504,6 +1507,9 @@ extension WuMindGatewayClient {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            if Self.isCancellationError(error) {
+                throw CancellationError()
+            }
             throw GatewayError.network
         }
         return try Self.decodeAssetUploadResponse(data: data, response: response)

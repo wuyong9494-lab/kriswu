@@ -437,4 +437,59 @@ final class WuMindGatewayAndAttachmentTests: XCTestCase {
         WuMindGatewayDiagnostics.clearNetworkError()
         XCTAssertNil(WuMindGatewayDiagnostics.lastNetworkErrorHint)
     }
+
+    func testPerformJSONTreatsURLErrorCancelledAsCancellationAndDoesNotRecordDiagnostic() async {
+        WuMindGatewayDiagnostics.clearNetworkError()
+        let client = WuMindGatewayClient(
+            dataTransport: { _ in
+                throw URLError(.cancelled)
+            },
+            streamTransport: { _, _, _ in fatalError("Not expected") }
+        )
+        do {
+            _ = try await client.listWorksPage(
+                gatewayURL: "https://api.wumind.test",
+                userToken: "wm_live_demo"
+            )
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+        XCTAssertNil(WuMindGatewayDiagnostics.lastNetworkErrorHint)
+    }
+
+    func testListWorksPageRetriesOnceOnTransientNetworkError() async throws {
+        actor AttemptCounter {
+            private(set) var count = 0
+            func next() -> Int {
+                count += 1
+                return count
+            }
+        }
+        let counter = AttemptCounter()
+        let client = WuMindGatewayClient(
+            dataTransport: { request in
+                let attempt = await counter.next()
+                if attempt == 1 {
+                    throw URLError(.networkConnectionLost)
+                }
+                let url = request.url ?? URL(string: "https://api.wumind.test/v1/works")!
+                let body = Data(#"{"ok":true,"works":[],"total":0,"hasMore":false}"#.utf8)
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (body, response)
+            },
+            streamTransport: { _, _, _ in fatalError("Not expected") }
+        )
+
+        let page = try await client.listWorksPage(
+            gatewayURL: "https://api.wumind.test",
+            userToken: "wm_live_demo"
+        )
+        let attempts = await counter.count
+        XCTAssertEqual(attempts, 2)
+        XCTAssertTrue(page.ok)
+        XCTAssertTrue(page.works.isEmpty)
+    }
 }

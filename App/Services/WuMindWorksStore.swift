@@ -90,6 +90,7 @@ final class WuMindWorksStore: ObservableObject {
     private var migratedOwners: Set<String> = []
     private var pendingDeletes = WuMindPendingDeleteQueue()
     private var cloudRepairQueuedIDs: Set<String> = []
+    private var activeSyncGeneration: Int = 0
 
     private init() {
         reloadForCurrentAccount()
@@ -550,9 +551,15 @@ final class WuMindWorksStore: ObservableObject {
               let token = wmStore.managedSessionToken, !token.isEmpty else {
             return
         }
+        activeSyncGeneration += 1
+        let syncGen = activeSyncGeneration
         isSyncing = true
         lastSyncError = nil
-        defer { isSyncing = false }
+        defer {
+            if syncGen == activeSyncGeneration {
+                isSyncing = false
+            }
+        }
 
         // 1. Always flush pending-delete tombstones FIRST so deleted works are purged on server & never reappear!
         await flushPendingDeletes()
@@ -564,7 +571,9 @@ final class WuMindWorksStore: ObservableObject {
             let pageLimit = 80
             let maxPages = 15
             for _ in 0..<maxPages {
-                guard gateway == wmStore.gatewayBaseURL, token == wmStore.managedSessionToken else { return }
+                guard syncGen == activeSyncGeneration,
+                      gateway == wmStore.gatewayBaseURL,
+                      token == wmStore.managedSessionToken else { return }
                 let page = try await client.listWorksPage(
                     gatewayURL: gateway,
                     userToken: token,
@@ -572,7 +581,10 @@ final class WuMindWorksStore: ObservableObject {
                     limit: pageLimit,
                     offset: offset
                 )
-                guard !Task.isCancelled, currentOwnerID == owner, activeOwnerID == owner else { return }
+                guard syncGen == activeSyncGeneration,
+                      !Task.isCancelled,
+                      currentOwnerID == owner,
+                      activeOwnerID == owner else { return }
                 for rw in page.works {
                     if pendingDeletes.shouldSkipRemoteWork(rw.id) { continue }
                     mergeRemoteWork(rw, owner: owner)
@@ -581,10 +593,15 @@ final class WuMindWorksStore: ObservableObject {
                 guard hasMore, !page.works.isEmpty else { break }
                 offset = page.nextOffset ?? (offset + page.works.count)
             }
+            guard syncGen == activeSyncGeneration else { return }
             works.removeAll { pendingDeletes.shouldSkipRemoteWork($0.id) }
             works.sort { $0.updatedAt > $1.updatedAt }
             saveIndex(for: owner)
         } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                return
+            }
+            guard syncGen == activeSyncGeneration else { return }
             lastSyncError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }

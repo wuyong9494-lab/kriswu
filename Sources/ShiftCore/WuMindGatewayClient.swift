@@ -894,7 +894,11 @@ public struct WuMindGatewayClient: Sendable {
                 } catch let err as GatewayError {
                     continuation.finish(throwing: err)
                 } catch {
-                    continuation.finish(throwing: GatewayError.network)
+                    if Self.isCancellationError(error) {
+                        continuation.finish(throwing: CancellationError())
+                    } else {
+                        continuation.finish(throwing: GatewayError.network)
+                    }
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -949,6 +953,9 @@ public struct WuMindGatewayClient: Sendable {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            if Self.isCancellationError(error) {
+                throw CancellationError()
+            }
             throw GatewayError.network
         }
         guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
@@ -1029,7 +1036,11 @@ public struct WuMindGatewayClient: Sendable {
                 } catch let err as GatewayError {
                     continuation.finish(throwing: err)
                 } catch {
-                    continuation.finish(throwing: GatewayError.network)
+                    if Self.isCancellationError(error) {
+                        continuation.finish(throwing: CancellationError())
+                    } else {
+                        continuation.finish(throwing: GatewayError.network)
+                    }
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -1385,6 +1396,9 @@ public struct WuMindGatewayClient: Sendable {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                if Self.isCancellationError(error) {
+                    throw CancellationError()
+                }
                 if attempt < maxAttempts, Self.isTransientNetworkError(error) {
                     try? await Task.sleep(nanoseconds: 650_000_000)
                     continue
@@ -1404,6 +1418,11 @@ public struct WuMindGatewayClient: Sendable {
             return decoded
         }
         throw Self.mapHTTPError(statusCode: http.statusCode, data: data)
+    }
+
+    internal static func isCancellationError(_ error: Error) -> Bool {
+        if Task.isCancelled || error is CancellationError { return true }
+        return (error as? URLError)?.code == .cancelled
     }
 
     internal static func isTransientNetworkError(_ error: Error) -> Bool {

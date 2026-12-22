@@ -558,7 +558,14 @@ private struct WuMindWorksMainListContentView: View {
                     Text("云端同步提示：\(err)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Spacer()
+                    Spacer(minLength: 4)
+                    Button("重试") {
+                        Task { await refreshWorks() }
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(worksStore.isSyncing)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
