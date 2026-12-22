@@ -8,6 +8,7 @@ import FoundationNetworking
 public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendable {
     public var supportsVision: Bool?
     public var supportsInputReference: Bool?
+    public var supportsNativeAudio: Bool?
     public var sizes: [String]?
     public var qualities: [String]?
     public var seconds: [Int]?
@@ -19,6 +20,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
     enum CodingKeys: String, CodingKey {
         case supportsVision
         case supportsInputReference
+        case supportsNativeAudio
         case sizes
         case qualities
         case seconds
@@ -31,6 +33,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
     public init(
         supportsVision: Bool? = nil,
         supportsInputReference: Bool? = nil,
+        supportsNativeAudio: Bool? = nil,
         sizes: [String]? = nil,
         qualities: [String]? = nil,
         seconds: [Int]? = nil,
@@ -41,6 +44,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
     ) {
         self.supportsVision = supportsVision
         self.supportsInputReference = supportsInputReference
+        self.supportsNativeAudio = supportsNativeAudio
         self.sizes = sizes
         self.qualities = qualities
         self.seconds = seconds
@@ -54,6 +58,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.supportsVision = try? c.decode(Bool.self, forKey: .supportsVision)
         self.supportsInputReference = try? c.decode(Bool.self, forKey: .supportsInputReference)
+        self.supportsNativeAudio = try? c.decode(Bool.self, forKey: .supportsNativeAudio)
         self.sizes = try? c.decode([String].self, forKey: .sizes)
         self.qualities = try? c.decode([String].self, forKey: .qualities)
         if let intArr = try? c.decode([Int].self, forKey: .seconds) {

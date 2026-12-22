@@ -836,53 +836,103 @@ export async function handleManagedVideoCreate(request, env, {
     ? rawInputRef
     : null;
   const soundSetting = body.sound === "off" ? "off" : "on";
+  const wantAudio = soundSetting === "on";
+  const lowerModelID = model.id.toLowerCase();
+  const stripAudioFields = (obj) => {
+    if (!obj || typeof obj !== "object") return { stripped: obj, changed: false };
+    let changed = false;
+    const copy = { ...obj };
+    for (const k of ["sound", "audio", "generate_audio", "generateAudio"]) {
+      if (k in copy) {
+        delete copy[k];
+        changed = true;
+      }
+    }
+    if (copy.extra_body && typeof copy.extra_body === "object") {
+      const nested = stripAudioFields(copy.extra_body);
+      if (nested.changed) {
+        copy.extra_body = nested.stripped;
+        changed = true;
+      }
+    }
+    if (copy.parameters && typeof copy.parameters === "object") {
+      const nested = stripAudioFields(copy.parameters);
+      if (nested.changed) {
+        copy.parameters = nested.stripped;
+        changed = true;
+      }
+    }
+    return { stripped: copy, changed };
+  };
   let submitURL = "";
   let storedVideoBase = supply.baseOrigin;
 
   try {
     let upstreamRes;
     let rawText = "";
+    let lastHeaders = null;
+    let lastBodyObj = null;
     if (protocol === "gemini_interactions" && supply.style === "gemini") {
       submitURL = `${supply.baseOrigin}/v1beta/interactions`;
       storedVideoBase = submitURL;
+      lastHeaders = { "Content-Type": "application/json", "x-goog-api-key": supply.key };
+      lastBodyObj = {
+        model: model.id,
+        input: prompt,
+        response_format: {
+          type: "video",
+          delivery: "uri",
+          resolution,
+          aspect_ratio: aspectRatio,
+          duration: `${paramCheck.seconds}s`,
+        },
+        background: true,
+        store: true,
+        stream: false,
+      };
       upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": supply.key },
-        body: JSON.stringify({
-          model: model.id,
-          input: prompt,
-          response_format: {
-            type: "video",
-            delivery: "uri",
-            resolution,
-            aspect_ratio: aspectRatio,
-            duration: `${paramCheck.seconds}s`,
-          },
-          background: true,
-          store: true,
-          stream: false,
-        }),
+        headers: lastHeaders,
+        body: JSON.stringify(lastBodyObj),
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
     } else if (protocol === "gemini_veo" && supply.style === "gemini") {
       submitURL = `${supply.chatURL}/${encodeURIComponent(model.id)}:predictLongRunning`;
+      const veoInstance = { prompt };
+      if (safeInputRef && /^data:image\//i.test(safeInputRef)) {
+        const match = safeInputRef.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/is);
+        if (match) {
+          veoInstance.image = {
+            mimeType: match[1].toLowerCase(),
+            bytesBase64Encoded: match[2].replace(/\s+/g, ""),
+          };
+        }
+      }
+      const veoParameters = { aspectRatio, durationSeconds: paramCheck.seconds, resolution };
+      if (!lowerModelID.startsWith("veo-2")) {
+        veoParameters.generateAudio = wantAudio;
+      }
+      lastHeaders = { "Content-Type": "application/json", "x-goog-api-key": supply.key };
+      lastBodyObj = {
+        instances: [veoInstance],
+        parameters: veoParameters,
+      };
       upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": supply.key },
-        body: JSON.stringify({
-          instances: [{ prompt }],
-          parameters: { aspectRatio, durationSeconds: paramCheck.seconds, resolution },
-        }),
+        headers: lastHeaders,
+        body: JSON.stringify(lastBodyObj),
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
     } else if (protocol === "grok_videos" && supply.provider === "grok") {
       submitURL = supply.videosURL;
       const grokBody = { model: model.id, prompt, duration: paramCheck.seconds, aspect_ratio: aspectRatio, resolution };
       if (safeInputRef) grokBody.image = { url: safeInputRef };
+      lastHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${supply.key}` };
+      lastBodyObj = grokBody;
       upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${supply.key}` },
-        body: JSON.stringify(grokBody),
+        headers: lastHeaders,
+        body: JSON.stringify(lastBodyObj),
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
     } else {
@@ -892,8 +942,11 @@ export async function handleManagedVideoCreate(request, env, {
         Authorization: `Bearer ${supply.key}`,
         ...(supply.extraHeaders || {}),
       };
+      lastHeaders = headers;
       const primaryVideosURL = supply.videosURL || `${supply.baseOrigin}/v1/videos`;
       const asyncVideosURL = `${supply.baseOrigin}/ai/v1/videos`;
+      const seedanceSupportsAudio = /seedance[._-]?(1[._-]?5|2)/i.test(lowerModelID);
+      const veo3SupportsAudio = /^veo-3/i.test(lowerModelID);
       let wireBody;
       let fallbackRequest = null;
 
@@ -911,6 +964,7 @@ export async function handleManagedVideoCreate(request, env, {
       } else if (protocol === "aihubmix_seedance") {
         submitURL = storedVideoBase = asyncVideosURL;
         wireBody = { model: model.id, prompt, duration: paramCheck.seconds, aspect_ratio: aspectRatio, resolution };
+        if (seedanceSupportsAudio) wireBody.generate_audio = wantAudio;
         if (safeInputRef) wireBody.image = safeInputRef;
         fallbackRequest = {
           url: primaryVideosURL,
@@ -920,7 +974,13 @@ export async function handleManagedVideoCreate(request, env, {
             prompt,
             seconds: paramCheck.secondsStr,
             size: paramCheck.size,
-            extra_body: { ratio: aspectRatio, duration: paramCheck.seconds, resolution, watermark: false },
+            extra_body: {
+              ratio: aspectRatio,
+              duration: paramCheck.seconds,
+              resolution,
+              watermark: false,
+              ...(seedanceSupportsAudio ? { generate_audio: wantAudio } : {}),
+            },
             ...(safeInputRef ? { input_reference: safeInputRef } : {}),
           },
         };
@@ -934,6 +994,9 @@ export async function handleManagedVideoCreate(request, env, {
         };
         if (supply.provider === "aihubmix") {
           wireBody.aspect_ratio = aspectRatio;
+        }
+        if (veo3SupportsAudio) {
+          wireBody.generate_audio = wantAudio;
         }
         if (safeInputRef) {
           wireBody.input_reference = safeInputRef;
@@ -949,19 +1012,21 @@ export async function handleManagedVideoCreate(request, env, {
               aspect_ratio: aspectRatio,
               resolution,
               size: paramCheck.size,
+              ...(veo3SupportsAudio ? { generate_audio: wantAudio } : {}),
               ...(safeInputRef ? { image: safeInputRef } : {}),
             },
           };
         }
       }
 
-      const wanRequest = buildAIHubMixWan26VideoRequest(supply, model.id, prompt, paramCheck.seconds, paramCheck.size, safeInputRef);
+      const wanRequest = buildAIHubMixWan26VideoRequest(supply, model.id, prompt, paramCheck.seconds, paramCheck.size, safeInputRef, wantAudio);
       if (wanRequest) {
         submitURL = storedVideoBase = wanRequest.url;
         wireBody = wanRequest.payload;
         fallbackRequest = null;
       }
 
+      lastBodyObj = wireBody;
       upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
         headers,
@@ -980,7 +1045,27 @@ export async function handleManagedVideoCreate(request, env, {
           upstreamRes = retryRes;
           rawText = retryText;
           submitURL = storedVideoBase = fallbackRequest.url;
+          lastBodyObj = fallbackRequest.body;
         }
+      }
+    }
+
+    // Safety net: if an upstream model strictly rejects an optional audio parameter (400/422), strip it and retry once.
+    if (!upstreamRes.ok
+      && (upstreamRes.status === 400 || upstreamRes.status === 422)
+      && /unknown|unrecognized|unsupported|invalid|extra_forbidden|not allowed/i.test(rawText)
+      && /\b(sound|audio|generate_audio|generateAudio)\b/i.test(rawText)
+      && lastBodyObj && lastHeaders) {
+      const { stripped, changed } = stripAudioFields(lastBodyObj);
+      if (changed) {
+        const stripRetryRes = await upstreamFetch(submitURL, {
+          method: "POST",
+          headers: lastHeaders,
+          body: JSON.stringify(stripped),
+        }, UPSTREAM_TIMEOUTS.media);
+        const stripRetryText = await stripRetryRes.text();
+        upstreamRes = stripRetryRes;
+        rawText = stripRetryText;
       }
     }
 

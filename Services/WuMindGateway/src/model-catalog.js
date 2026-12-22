@@ -468,6 +468,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       sizes: ["1280x720", "720x1280"],
       defaultSize: "1280x720",
       supportsInputReference: false,
+      supportsNativeAudio: false,
       protocol: upstreamProvider === "aihubmix" ? "aihubmix_videos" : "openai_videos",
     };
     if (isSora) {
@@ -477,6 +478,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         sizes: ["1280x720", "720x1280", "1792x1024", "1024x1792"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsNativeAudio: true,
         protocol: upstreamProvider === "aihubmix" ? "aihubmix_videos" : "openai_videos",
       };
     } else if (isGeminiOmni) {
@@ -486,6 +488,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsNativeAudio: true,
         protocol: upstreamProvider === "gemini" ? "gemini_interactions" : "aihubmix_videos",
       };
     } else if (isVeo) {
@@ -496,6 +499,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsNativeAudio: !isVeo2,
         protocol: upstreamProvider === "gemini" ? "gemini_veo" : "aihubmix_videos",
       };
     } else if (isWanVideo) {
@@ -506,6 +510,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
         defaultSize: "1280x720",
         supportsInputReference: lower.includes("i2v") || lower.includes("r2v"),
+        supportsNativeAudio: isWan26Plus,
         protocol: "aihubmix_videos",
       };
     } else if (isKling) {
@@ -515,6 +520,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsNativeAudio: /v2[._-]?6|v3|o1|omni/i.test(lower),
         protocol: "aihubmix_kling",
       };
     } else if (isSeedance) {
@@ -524,6 +530,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         sizes: ["1280x720", "720x1280"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsNativeAudio: /seedance[._-]?(1[._-]?5|2)/i.test(lower),
         protocol: "aihubmix_seedance",
       };
     } else if (isMiniMaxVideo || isRunway || isLuma) {
@@ -533,6 +540,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsNativeAudio: false,
         protocol: "aihubmix_videos",
       };
     } else if (isGrokVideo) {
@@ -542,6 +550,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         sizes: ["1280x720", "720x1280"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsNativeAudio: true,
         protocol: upstreamProvider === "grok" ? "grok_videos" : "aihubmix_videos",
       };
     }
@@ -1153,9 +1162,9 @@ function isRetiredOfficialVideo(provider, model) {
   return String(provider).toLowerCase() === "openai" && /^sora-2(?:-|$)/i.test(String(model));
 }
 
-export function buildAIHubMixWan26VideoRequest(supply, model, prompt, duration, size, inputReference = null) {
+export function buildAIHubMixWan26VideoRequest(supply, model, prompt, duration, size, inputReference = null, soundEnabled = true) {
   if (supply.provider !== "aihubmix" || !/^wan(2\.[6-9]|3\.)/i.test(String(model))) return null;
-  const payload = { model, prompt, duration: Number(duration), size };
+  const payload = { model, prompt, duration: Number(duration), size, audio: Boolean(soundEnabled) };
   if (inputReference) payload.image = inputReference;
   return {
     url: `${supply.baseOrigin}/ai/v1/videos`,

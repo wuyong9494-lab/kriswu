@@ -396,6 +396,136 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(WuMindShortDramaEngine.exportKind(for: project), .finalMaster)
         XCTAssertEqual(WuMindShortDramaEngine.totalTrimmedDuration(for: project), 36.0, accuracy: 0.01)
     }
+
+    func testCharacterLockPromptsAndAudioDirectives() {
+        let project = WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: .seedance)
+        let lin = project.characters[0]
+        let shot = project.shots[0]
+
+        XCTAssertFalse(project.visualStyleAnchor.isEmpty)
+        XCTAssertTrue(project.autoLockCharacterPortraits)
+        XCTAssertEqual(project.audioMode, .smartAuto)
+
+        let portraitPrompt = WuMindShortDramaEngine.characterPortraitPrompt(for: lin, project: project)
+        XCTAssertTrue(portraitPrompt.contains("3:4 竖版角色定妆照"))
+        XCTAssertTrue(portraitPrompt.contains(lin.name))
+        XCTAssertTrue(portraitPrompt.contains(lin.appearanceTag))
+        XCTAssertTrue(portraitPrompt.contains(project.visualStyleAnchor))
+
+        let kfPrompt = WuMindShortDramaEngine.shotKeyframePrompt(
+            for: shot,
+            character: lin,
+            project: project,
+            reshootInstruction: "改为近景特写"
+        )
+        XCTAssertTrue(kfPrompt.contains("严格锁脸锁装"))
+        XCTAssertTrue(kfPrompt.contains(lin.appearanceTag))
+        XCTAssertTrue(kfPrompt.contains("改为近景特写"))
+        XCTAssertTrue(kfPrompt.contains(project.visualStyleAnchor))
+
+        let genPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: shot,
+            character: lin,
+            project: project,
+            hasReferenceImage: true,
+            requestNativeAudio: true
+        )
+        XCTAssertTrue(genPrompt.contains("统一画风锁定"))
+        XCTAssertTrue(genPrompt.contains("【角色严格锁定｜禁止换脸换装】"))
+        XCTAssertTrue(genPrompt.contains("【首帧参考图锁定】"))
+        XCTAssertTrue(genPrompt.contains("【原生中文对白与同期声】"))
+        XCTAssertTrue(genPrompt.contains(shot.dialogue))
+
+        let noNativeAudioPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: shot,
+            character: lin,
+            project: project,
+            hasReferenceImage: false,
+            requestNativeAudio: false
+        )
+        XCTAssertFalse(noNativeAudioPrompt.contains("【首帧参考图锁定】"))
+        XCTAssertFalse(noNativeAudioPrompt.contains("【原生中文对白与同期声】"))
+    }
+
+    func testLegacyProjectCodableMigrationAndManagedReferenceSupport() throws {
+        let legacyJSON = """
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "title": "旧版短剧",
+          "premise": "测试旧存档兼容",
+          "genre": "悬疑反转",
+          "targetDurationSeconds": 36,
+          "characters": [
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "name": "林岚",
+              "roleSummary": "主角",
+              "appearanceTag": "深蓝外套",
+              "voicePreset": "brightFemale"
+            }
+          ],
+          "shots": [
+            {
+              "id": "33333333-3333-3333-3333-333333333333",
+              "title": "第1镜",
+              "cameraFraming": "medium",
+              "cameraMovement": "缓推",
+              "visualPrompt": "暴雨监控室",
+              "dialogue": "信号断了",
+              "subtitleText": "信号断了",
+              "characterID": "22222222-2222-2222-2222-222222222222",
+              "durationSeconds": 6,
+              "trimStartSeconds": 0,
+              "trimEndSeconds": 6,
+              "preferredEngine": "sora2",
+              "takes": [
+                {
+                  "id": "44444444-4444-4444-4444-444444444444",
+                  "takeNumber": 1,
+                  "engine": "sora2",
+                  "modelID": "sora-2",
+                  "promptUsed": "p",
+                  "revisionNote": "首版",
+                  "videoFilename": "shot_1.mp4",
+                  "durationSeconds": 8,
+                  "estimatedCostYuan": 5.0,
+                  "usedReferenceImage": false,
+                  "createdAt": 0
+                }
+              ],
+              "activeTakeID": "44444444-4444-4444-4444-444444444444",
+              "subtitleEnabled": true
+            }
+          ],
+          "globalSubtitlesEnabled": true,
+          "globalVoiceoverEnabled": false,
+          "totalGenerations": 1,
+          "singleShotReshoots": 0,
+          "estimatedTotalCostYuan": 5.0,
+          "createdAt": 0,
+          "updatedAt": 0
+        }
+        """
+        let decoded = try JSONDecoder().decode(WuMindShortDramaProject.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.visualStyleAnchor, "")
+        XCTAssertTrue(decoded.autoLockCharacterPortraits)
+        XCTAssertEqual(decoded.audioMode, .smartAuto)
+        XCTAssertTrue(decoded.shots[0].voiceoverEnabled)
+        XCTAssertNil(decoded.shots[0].keyframeImageBase64)
+        XCTAssertNil(decoded.shots[0].takes[0].hasNativeAudio)
+        XCTAssertFalse(decoded.shots[0].takes[0].hasDubbedAudio)
+        XCTAssertFalse(decoded.shots[0].takes[0].usedKeyframeAnchor)
+
+        // Managed override clears reference-image warning for Sora/Veo/Runway when gateway supports input_reference
+        let managedPlan = WuMindDramaVideoEngine.sora2.generationPlan(
+            timelineSeconds: 6.0,
+            aspectRatio: .portrait9x16,
+            hasReferenceImage: true,
+            customSupportsReferenceImage: true
+        )
+        XCTAssertTrue(managedPlan.referenceImageSupported)
+        XCTAssertNil(managedPlan.referenceImageWarning)
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {
