@@ -141,18 +141,25 @@ def audit(root):
                     free_shoulder(root, side, arm, errors)
             previous = 0.
             peak = 0.
-            # Compare the fixed exchange against its authored travel. Earlier
-            # captures used a shorter step on Cross and no hand depth test.
-            cross_travel = .27 if float(samples[hit]["stride"]) > .19 else .19
-            limit = .235 if key == "forward" else cross_travel
-            if abs(float(samples[hit]["stride"]) - limit) > .0001:
+            # Reserve 45 mm only during the close second cut. The third
+            # cut must inherit the same 270 mm of space as before.
+            limit = .235 if key == "forward" else .27
+            contact_limit = .235 if key == "forward" else .315
+            if abs(float(samples[hit]["stride"]) - contact_limit) > .0001:
                 errors.append((group, "wrong impact stride", samples[hit]["stride"]))
             for t, (r, bone) in enumerate(zip(samples, arm)):
                 if int(r["t"]) != t or any(r[k] != bone[k] for k in ("t", "age", "move", "stop")):
                     errors.append((group, t, "mismatched ticks"))
                 stride = float(r["stride"])
+                cap = limit
+                if key == "combo" and int(r["move"]) == 2 and 6 <= int(r["age"]) <= 18:
+                    age = int(r["age"])
+                    u = min(1., (age - 6) / 5., (18 - age) / 6.)
+                    cap += .045 * u**2 * (3 - 2*u)
+                    if abs(stride - cap) > .00001:
+                        errors.append((group, t, "wrong second step", stride, cap))
                 # Limit per-step correction at 60 Hz and allow for decimal rounding.
-                if not (-1e-5 <= stride <= limit + .00001 and abs(stride-previous) <= .03501):
+                if not (-1e-5 <= stride <= cap + .00001 and abs(stride-previous) <= .03501):
                     errors.append((group, t, "stride discontinuity", previous, stride))
                 peak = max(peak, abs(stride-previous))
                 if key == "combo" and "queued" in r:

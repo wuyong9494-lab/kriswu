@@ -1493,7 +1493,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 case MoveId.Cross:
                     float enter = Mathf.SmoothStep(0f, 1f, (MoveAge + 5f) / 8f);
                     float leave = QueuedNextCombo ? 0f : Mathf.InverseLerp(17f, 25f, MoveAge);
-                    return wuStrideLimit * chainRoom * enter * Mathf.SmoothStep(1f, 0f, leave);
+                    // Absorb the last 45 mm of a close step through the
+                    // stance, so the wrist stays outside the sleeve. Return
+                    // to the inherited spacing before the third cut begins.
+                    float checkStep = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(6f, 11f, MoveAge))
+                                    * Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(12f, 18f, MoveAge));
+                    return wuStrideLimit * (chainRoom + .045f * checkStep) * enter *
+                           Mathf.SmoothStep(1f, 0f, leave);
                 case MoveId.Finisher:
                     // Inherit only the room already present on the same side.
                     // No extra step on a standalone finisher or a facing change.

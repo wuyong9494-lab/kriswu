@@ -5,10 +5,12 @@ import sys
 from pathlib import Path
 
 if __package__:
+    from .verify_wu_depth import audit as depth_errors
     from .verify_wu_opener import verify_glove
     from .verify_wu_brace import read, check
     from .verify_wu_cut_entry import point
 else:
+    from verify_wu_depth import audit as depth_errors
     from verify_wu_opener import verify_glove
     from verify_wu_brace import read, check
     from verify_wu_cut_entry import point
@@ -79,6 +81,7 @@ def verify_reads(path):
 
 def verify(path):
     verify_reads(path)
+    check(not depth_errors(path), "Blade separated from the struck volume")
     data = read(path / "ward.csv")
     for side in (1, -1):
         direction = "R" if side > 0 else "L"
