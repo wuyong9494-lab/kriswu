@@ -4352,6 +4352,7 @@ export default {
           loadCommercialConfig,
           parseAIHubMixAllowlist,
           randomCode,
+          ctx,
         });
       }
       if (request.method === "POST" && path === "/v1/images/edits") {
@@ -4361,6 +4362,7 @@ export default {
           loadCommercialConfig,
           parseAIHubMixAllowlist,
           randomCode,
+          ctx,
         });
       }
       if (request.method === "POST" && path === "/v1/videos") {

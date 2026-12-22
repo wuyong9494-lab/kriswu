@@ -99,6 +99,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
   loadCommercialConfig,
   parseAIHubMixAllowlist,
   randomCode,
+  ctx = null,
 }) {
   const requestID = `REQ-${randomCode(10)}`;
   const user = await authenticateUser(request, env);
@@ -290,6 +291,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
   let targetURL = "";
   let routeLabel = "managed_gateway:openai_images";
 
+  const executionPromise = (async () => {
   try {
     workID = (await upsertWorkFromGatewayTask(env, {
       id: workID,
@@ -594,6 +596,11 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
       billingResult: "released_no_charge",
     }, 502);
   }
+  })();
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(executionPromise.then(() => {}, () => {}));
+  }
+  return await executionPromise;
 }
 
 /**

@@ -1633,8 +1633,8 @@ private enum WuMindGatewaySession {
         config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
-        config.timeoutIntervalForRequest = 25
-        config.timeoutIntervalForResource = 60
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 240
         #if canImport(Darwin)
         config.allowsConstrainedNetworkAccess = true
         config.allowsExpensiveNetworkAccess = true
