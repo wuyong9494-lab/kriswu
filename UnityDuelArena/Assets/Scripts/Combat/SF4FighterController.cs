@@ -446,8 +446,13 @@ namespace BladeRift.SF4
                     // Let the hilt rise with it, with ten steps to spare before
                     // the active frame. Accelerated ripostes retain their fade.
                     case MoveId.Heavy:         joinAge = 6; bodyTicks = 12; break;
-                    case MoveId.WeaponForward: joinAge = 2; bodyTicks = 7; break;
-                    case MoveId.WeaponDown:    joinAge = 3; bodyTicks = 7; break;
+                    // Give the shoulder time to travel with the chest. The
+                    // arm rejoins the lift early, before the body settles.
+                    case MoveId.WeaponForward: joinAge = 2; bodyTicks = 9; break;
+                    case MoveId.WeaponDown:    joinAge = 3; bodyTicks = 9; break;
+                    // The rear pivot already has a complete opening track.
+                    // Blend only the body, leaving the first grip key intact.
+                    case MoveId.WeaponBack: return 6f / 60f;
                     // A catch leaves the sword upright. Carry that actual
                     // grip through the dip instead of snapping to the low
                     // entry used by an ordinary rising cut. The engine sets

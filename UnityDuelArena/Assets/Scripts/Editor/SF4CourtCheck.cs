@@ -1429,6 +1429,12 @@ namespace BladeRift.SF4.Editor
                     using var linkMesh = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"link_surfaces_{side}.csv"),false) : null;
                     linkMesh?.WriteLine(surfaceHeader);
+                    using var leadPixels = fullArc
+                        ? new StreamWriter(Path.Combine(dir,$"lead_pixels_{side}.csv"),false) : null;
+                    leadPixels?.WriteLine(coverageHeader);
+                    using var leadFree = fullArc
+                        ? new StreamWriter(Path.Combine(dir,$"lead_free_{side}.csv"),false) : null;
+                    leadFree?.WriteLine("test,t,sx,sy,sz,ex,ey,ez,wx,wy,wz");
                     using var heavyPixels = fullArc
                         ? new StreamWriter(Path.Combine(dir,$"lift_pixels_{side}.csv"),false) : null;
                     heavyPixels?.WriteLine(coverageHeader);
@@ -1514,6 +1520,16 @@ namespace BladeRift.SF4.Editor
                             var audit=MeasureSwordHand(pixelAudit,cam,f,g,grip,key,tick,surfaceAudit,turning ? cloudLog : null);
                             if (turning) turnLog?.WriteLine(audit.faces);
                             if (entrySample) openingLog?.WriteLine(audit.pixels);
+                        }
+                        else if (leadPixels!=null && tick<=8 && (key=="forward" || key=="down" || key=="back"))
+                        {
+                            MeasureSwordHand(leadPixels,cam,f,g,grip,key,tick);
+                            if (freeArm != null && freeFore != null && freeHand != null)
+                            {
+                                var origin=f.transform.position;
+                                leadFree.WriteLine(string.Join(",",key,tick,CourtPos(freeArm.position-origin),
+                                    CourtPos(freeFore.position-origin),CourtPos(freeHand.position-origin)));
+                            }
                         }
                         else if (heavyPixels!=null && key=="heavy" && tick<=22)
                         {

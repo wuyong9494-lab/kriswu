@@ -99,6 +99,35 @@ def verify_empty_arm(path, side):
     print(side, "heavy lift minimum visible", round(100*visible, 1), "free wrist peak", round(speed, 4))
 
 
+def verify_directional(path, side, key, lead, shoulder):
+    # Include the seam after the last adjusted key. A smoother local arm
+    # angle can still hide a large shift of the torso or the wrist.
+    name = f"{key} {side}"
+    turn, reach = {"forward": (28, .15), "down": (25, .115), "back": (27, .13)}[key]
+
+    def peak(bone):
+        return max(math.dist(point(a, bone), point(b, bone)) for a, b in zip(lead[:9], lead[1:10]))
+
+    check(shoulder < turn, f"Upper arm turn {name} {shoulder:.2f}")
+    check(peak("w") < reach and peak("s") < .165, f"Hand or shoulder jump {name}")
+    check(all(float(r["bindError"]) < .005 for r in lead), f"Lost sword {name}")
+
+    def load(prefix):
+        rows = [r for r in read(path / f"lead_{prefix}_{side}.csv") if r["test"] == key]
+        check([int(r["t"]) for r in rows] == list(range(9)), f"Missing {prefix} {name}")
+        return rows
+
+    sleeve = load("free")
+    pixels = load("pixels")
+    for a, b in (("s", "e"), ("e", "w")):
+        size = [math.dist(point(r, a), point(r, b)) for r in sleeve]
+        check(min(size) > .2 and max(size) - min(size) < .001, f"Stretch {name}")
+    check(all(r["hands"] == "1" and 0 <= int(r["visible"]) <= int(r["total"]) and
+              int(r["total"]) > 0 for r in pixels), f"Bad glove projection {name}")
+    minimum = min((int(r["visible"])/int(r["total"]), int(r["t"])) for r in pixels)
+    print(name, "wrist step", round(peak("w"), 4), "minimum glove", round(100*minimum[0], 1), "t", minimum[1])
+
+
 def verify(path):
     verify_reads(path)
     check(not depth_errors(path), "Blade separated from the struck volume")
@@ -134,6 +163,8 @@ def verify(path):
             for bone, limit in (("e", .222), ("w", .236), ("t", .54)):
                 peak = max(math.dist(point(a, bone), point(b, bone)) for a, b in zip(lead, lead[1:]))
                 check(peak <= limit, f"Jump {tag} {bone} {peak:.3f}")
+            if key in ("forward", "down", "back"):
+                verify_directional(path, side, key, lead, shoulder)
             if key == "heavy":
                 # Check the hand itself. A smooth shoulder can still send
                 # the wrist sideways too quickly during the grounded turn.
