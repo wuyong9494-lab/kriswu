@@ -1165,7 +1165,7 @@ struct WuMindModelHubSheet: View {
                 ForEach(AIVideoTool.models) { item in
                     Button {
                         Haptics.tap()
-                        UserDefaults.standard.set(item.id, forKey: "wumind.videoStudio.modelID")
+                        UserDefaults.standard.set(item.id, forKey: "wumind.video.lastModelID")
                         onOpenTool(.video)
                     } label: {
                         HStack(spacing: 12) {

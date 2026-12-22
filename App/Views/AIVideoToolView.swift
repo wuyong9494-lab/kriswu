@@ -71,7 +71,7 @@ struct AIVideoToolView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var wmStore = WuMindStore.shared
     @ObservedObject private var sessionStore = AIVideoStudioSessionStore.shared
-    @State private var studioMode: StudioMode = .shortDrama
+    @State private var studioMode: StudioMode = .singleClip
     @State private var showingDramaAPIConfig = false
     @State private var showingHistory = false
     @State private var showingGenerationStage = false
@@ -196,6 +196,16 @@ struct AIVideoToolView: View {
     }
 
     private var validAspects: [AIVideoTool.AspectRatio] {
+        if useManagedGateway, let sizes = activeManagedVideoModel?.supportedParams?.sizes, !sizes.isEmpty {
+            var out: [AIVideoTool.AspectRatio] = []
+            if sizes.contains(where: { $0 == "1280x720" || $0 == "1920x1080" || $0 == "1792x1024" }) {
+                out.append(.landscape16x9)
+            }
+            if sizes.contains(where: { $0 == "720x1280" || $0 == "1080x1920" || $0 == "1024x1792" }) {
+                out.append(.portrait9x16)
+            }
+            if !out.isEmpty { return out }
+        }
         if activeModelID.lowercased().contains("sora") {
             return [.landscape16x9, .portrait9x16]
         }
@@ -1217,7 +1227,7 @@ struct WuMindVideoGenerationStage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
     @State private var isPlaying = false
-    @State private var muted = false
+    @State private var muted = true
     @State private var confirmingStop = false
 
     private var estimate: Int? {

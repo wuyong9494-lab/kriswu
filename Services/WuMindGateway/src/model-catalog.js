@@ -228,6 +228,8 @@ export const VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD = {
   "wan2.6-t2v": { mode: "per_second", unitUSD: 0.06 },
   "grok-imagine-video": { mode: "per_second", unitUSD: 0.05 },
   "gemini-omni-1.2-flash": { mode: "per_second", unitUSD: 0.08 },
+  "minimax-hailuo-02": { mode: "per_second", unitUSD: 0.06 },
+  "runway-gen4-turbo": { mode: "per_second", unitUSD: 0.08 },
   // Realtime Voice (USD per minute)
   "gpt-realtime": { mode: "per_minute", unitUSD: 0.24 },
   "gpt-realtime-mini": { mode: "per_minute", unitUSD: 0.08 },
@@ -456,8 +458,10 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
   const isKling = lower.startsWith("kling-");
   const isGrokVideo = lower.includes("grok-imagine-video");
   const isMiniMaxVideo = lower.startsWith("minimax-h") || lower.includes("hailuo");
+  const isRunway = !lower.includes("imagen") && (lower.includes("runway") || /(?:^|[-_])gen-?[34](?:$|[-_])/.test(lower));
+  const isLuma = lower.includes("luma") || lower.startsWith("ray-2");
 
-  if (isSora || isVeo || isGeminiOmni || isWanVideo || isSeedance || isKling || isGrokVideo || isMiniMaxVideo || lower.includes("-video") || lower.includes("t2v") || lower.includes("i2v")) {
+  if (isSora || isVeo || isGeminiOmni || isWanVideo || isSeedance || isKling || isGrokVideo || isMiniMaxVideo || isRunway || isLuma || lower.includes("-video") || lower.includes("t2v") || lower.includes("i2v")) {
     let supportedParams = {
       seconds: ["5", "8"],
       defaultSeconds: "5",
@@ -522,13 +526,22 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         supportsInputReference: true,
         protocol: "aihubmix_seedance",
       };
+    } else if (isMiniMaxVideo || isRunway || isLuma) {
+      supportedParams = {
+        seconds: ["5", "6", "10"],
+        defaultSeconds: "5",
+        sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
+        defaultSize: "1280x720",
+        supportsInputReference: true,
+        protocol: "aihubmix_videos",
+      };
     } else if (isGrokVideo) {
       supportedParams = {
         seconds: ["4", "5", "8", "10"],
         defaultSeconds: "5",
         sizes: ["1280x720", "720x1280"],
         defaultSize: "1280x720",
-        supportsInputReference: false,
+        supportsInputReference: true,
         protocol: upstreamProvider === "grok" ? "grok_videos" : "aihubmix_videos",
       };
     }
@@ -1140,11 +1153,13 @@ function isRetiredOfficialVideo(provider, model) {
   return String(provider).toLowerCase() === "openai" && /^sora-2(?:-|$)/i.test(String(model));
 }
 
-export function buildAIHubMixWan26VideoRequest(supply, model, prompt, duration, size) {
-  if (supply.provider !== "aihubmix" || String(model).toLowerCase() !== "wan2.6-t2v") return null;
+export function buildAIHubMixWan26VideoRequest(supply, model, prompt, duration, size, inputReference = null) {
+  if (supply.provider !== "aihubmix" || !/^wan(2\.[6-9]|3\.)/i.test(String(model))) return null;
+  const payload = { model, prompt, duration: Number(duration), size };
+  if (inputReference) payload.image = inputReference;
   return {
     url: `${supply.baseOrigin}/ai/v1/videos`,
-    payload: { model, prompt, duration: Number(duration), size },
+    payload,
   };
 }
 

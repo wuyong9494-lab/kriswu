@@ -1040,6 +1040,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var trimStartSeconds: Double
     public var trimEndSeconds: Double
     public var preferredEngine: WuMindDramaVideoEngine
+    public var preferredManagedModelID: String?
     public var takes: [WuMindShotTake]
     public var activeTakeID: UUID?
     public var subtitleEnabled: Bool
@@ -1058,10 +1059,11 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         trimStartSeconds: Double = 0.0,
         trimEndSeconds: Double? = nil,
         preferredEngine: WuMindDramaVideoEngine = .seedance,
+        preferredManagedModelID: String? = nil,
         takes: [WuMindShotTake] = [],
         activeTakeID: UUID? = nil,
         subtitleEnabled: Bool = true,
-        voiceoverEnabled: Bool = true
+        voiceoverEnabled: Bool = false
     ) {
         let safeDur = max(2.0, min(12.0, durationSeconds))
         let safeStart = max(0.0, min(safeDur - 1.0, trimStartSeconds))
@@ -1080,6 +1082,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         self.trimStartSeconds = safeStart
         self.trimEndSeconds = safeEnd
         self.preferredEngine = preferredEngine
+        self.preferredManagedModelID = preferredManagedModelID
         self.takes = takes
         self.activeTakeID = activeTakeID ?? takes.last?.id
         self.subtitleEnabled = subtitleEnabled
@@ -1141,7 +1144,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         characters: [WuMindDramaCharacter],
         shots: [WuMindDramaShot],
         globalSubtitlesEnabled: Bool = true,
-        globalVoiceoverEnabled: Bool = true,
+        globalVoiceoverEnabled: Bool = false,
         totalGenerations: Int = 0,
         singleShotReshoots: Int = 0,
         estimatedTotalCostYuan: Double = 0,
@@ -1571,6 +1574,39 @@ public enum WuMindShortDramaEngine {
         let total = project.shots.count
         guard total > 0 else { return .roughCutPreview }
         return renderedShotCount(for: project) == total ? .finalMaster : .roughCutPreview
+    }
+
+    public static func exportScriptMarkdown(for project: WuMindShortDramaProject) -> String {
+        var lines: [String] = [
+            "# \(project.title)",
+            "",
+            "- **题材**：\(project.genre.displayName)",
+            "- **目标时长**：\(project.targetDurationSeconds) 秒",
+            "- **故事梗概**：\(project.premise)",
+            "",
+        ]
+        if !project.characters.isEmpty {
+            lines.append("## 角色设定")
+            lines.append("")
+            for c in project.characters {
+                lines.append("- **\(c.name)**（\(c.roleLabel) · \(c.voicePreset.displayName)）：\(c.appearanceDescription)")
+            }
+            lines.append("")
+        }
+        lines.append("## 分镜脚本（共 \(project.shots.count) 镜）")
+        lines.append("")
+        for (idx, shot) in project.shots.enumerated() {
+            let speaker = project.character(for: shot)?.name ?? "旁白"
+            let modelTag = shot.preferredManagedModelID ?? shot.preferredEngine.displayName
+            lines.append("### 第 \(idx + 1) 镜 · \(shot.title)（\(Int(shot.durationSeconds))s · \(shot.cameraFraming.displayName) · \(shot.cameraMovement)）")
+            lines.append("- **模型**：\(modelTag)")
+            lines.append("- **画面**：\(shot.visualPrompt)")
+            if !shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lines.append("- **台词（\(speaker)）**：\(shot.dialogue)")
+            }
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
     }
 
     public static func estimatedRemainingCostYuan(for project: WuMindShortDramaProject) -> Double {

@@ -7,6 +7,7 @@ import FoundationNetworking
 
 public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendable {
     public var supportsVision: Bool?
+    public var supportsInputReference: Bool?
     public var sizes: [String]?
     public var qualities: [String]?
     public var seconds: [Int]?
@@ -17,6 +18,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
 
     enum CodingKeys: String, CodingKey {
         case supportsVision
+        case supportsInputReference
         case sizes
         case qualities
         case seconds
@@ -28,6 +30,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
 
     public init(
         supportsVision: Bool? = nil,
+        supportsInputReference: Bool? = nil,
         sizes: [String]? = nil,
         qualities: [String]? = nil,
         seconds: [Int]? = nil,
@@ -37,6 +40,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         protocolName: String? = nil
     ) {
         self.supportsVision = supportsVision
+        self.supportsInputReference = supportsInputReference
         self.sizes = sizes
         self.qualities = qualities
         self.seconds = seconds
@@ -49,6 +53,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.supportsVision = try? c.decode(Bool.self, forKey: .supportsVision)
+        self.supportsInputReference = try? c.decode(Bool.self, forKey: .supportsInputReference)
         self.sizes = try? c.decode([String].self, forKey: .sizes)
         self.qualities = try? c.decode([String].self, forKey: .qualities)
         if let intArr = try? c.decode([Int].self, forKey: .seconds) {
@@ -1195,7 +1200,9 @@ extension WuMindGatewayClient {
         prompt: String,
         seconds: Int,
         size: String,
-        idempotencyKey: String? = nil
+        idempotencyKey: String? = nil,
+        inputReference: String? = nil,
+        soundEnabled: Bool? = nil
     ) async throws -> WuMindManagedVideoJob {
         let url = try makeURL(base: gatewayURL, path: "/v1/videos")
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
@@ -1213,6 +1220,12 @@ extension WuMindGatewayClient {
         ]
         if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
             body["idempotencyKey"] = String(idem.prefix(96))
+        }
+        if let ref = inputReference?.trimmingCharacters(in: .whitespacesAndNewlines), !ref.isEmpty {
+            body["input_reference"] = ref
+        }
+        if let soundEnabled {
+            body["sound"] = soundEnabled ? "on" : "off"
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try await performJSON(req)

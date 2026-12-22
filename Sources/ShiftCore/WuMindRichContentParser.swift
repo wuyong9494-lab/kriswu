@@ -673,13 +673,21 @@ private struct WuMindMathASTParser {
         skipSpaces()
         guard idx < chars.count && chars[idx] == "[" else { idx = saved; return nil }
         idx += 1
-        let inner = parseSequenceUntil(["]"])
-        if idx < chars.count && chars[idx] == "]" {
-            idx += 1
-            return inner
+        let start = idx
+        var depth = 1
+        while idx < chars.count && depth > 0 {
+            if chars[idx] == "[" { depth += 1 }
+            else if chars[idx] == "]" { depth -= 1 }
+            if depth > 0 { idx += 1 }
         }
-        idx = saved
-        return nil
+        guard depth == 0 && idx < chars.count && chars[idx] == "]" else {
+            idx = saved
+            return nil
+        }
+        let innerStr = String(chars[start..<idx])
+        idx += 1
+        var subParser = WuMindMathASTParser(source: innerStr)
+        return subParser.parseDocument()
     }
 
     private mutating func parseCommand() -> WuMindMathNode? {

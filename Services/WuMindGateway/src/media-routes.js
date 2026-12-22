@@ -776,8 +776,13 @@ export async function handleManagedVideoCreate(request, env, {
   const workID = `WRK-${randomCode(12)}`;
   const workParams = { seconds: paramCheck.seconds, size: paramCheck.size };
   const protocol = model.supportedParams?.protocol || "aihubmix_videos";
-  const aspectRatio = paramCheck.size === "720x1280" || paramCheck.size === "1080x1920" ? "9:16" : "16:9";
+  const aspectRatio = paramCheck.size === "720x1280" || paramCheck.size === "1080x1920" || paramCheck.size === "1024x1792" ? "9:16" : "16:9";
   const resolution = paramCheck.size.includes("1920") ? "1080p" : "720p";
+  const rawInputRef = typeof body.input_reference === "string" ? body.input_reference.trim() : "";
+  const safeInputRef = rawInputRef && rawInputRef.length <= 6_000_000 && (/^https:\/\//i.test(rawInputRef) || /^data:image\//i.test(rawInputRef))
+    ? rawInputRef
+    : null;
+  const soundSetting = body.sound === "off" ? "off" : "on";
   let submitURL = "";
   let storedVideoBase = supply.baseOrigin;
 
@@ -819,51 +824,91 @@ export async function handleManagedVideoCreate(request, env, {
       rawText = await upstreamRes.text();
     } else if (protocol === "grok_videos" && supply.provider === "grok") {
       submitURL = supply.videosURL;
+      const grokBody = { model: model.id, prompt, duration: paramCheck.seconds, aspect_ratio: aspectRatio, resolution };
+      if (safeInputRef) grokBody.image = { url: safeInputRef };
       upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${supply.key}` },
-        body: JSON.stringify({ model: model.id, prompt, duration: paramCheck.seconds, aspect_ratio: aspectRatio, resolution }),
+        body: JSON.stringify(grokBody),
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
     } else {
-      // OpenAI / AIHubMix unified POST /v1/videos (with Kling/Seedance schemas)
-      submitURL = supply.videosURL || `${supply.baseOrigin}/v1/videos`;
-      storedVideoBase = submitURL;
+      // OpenAI / AIHubMix unified POST /v1/videos & /ai/v1/videos with automatic protocol fallback
+      const headers = {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${supply.key}`,
+        ...(supply.extraHeaders || {}),
+      };
+      const primaryVideosURL = supply.videosURL || `${supply.baseOrigin}/v1/videos`;
+      const asyncVideosURL = `${supply.baseOrigin}/ai/v1/videos`;
       let wireBody;
+      let fallbackRequest = null;
+
       if (protocol === "aihubmix_kling") {
+        submitURL = storedVideoBase = primaryVideosURL;
         wireBody = {
           model: model.id,
           prompt,
           duration: paramCheck.secondsStr,
           aspect_ratio: aspectRatio,
           mode: resolution === "1080p" ? "pro" : "std",
-          sound: "on",
+          sound: soundSetting,
         };
+        if (safeInputRef) wireBody.image = safeInputRef;
       } else if (protocol === "aihubmix_seedance") {
-        submitURL = storedVideoBase = `${supply.baseOrigin}/ai/v1/videos`;
+        submitURL = storedVideoBase = asyncVideosURL;
         wireBody = { model: model.id, prompt, duration: paramCheck.seconds, aspect_ratio: aspectRatio, resolution };
+        if (safeInputRef) wireBody.image = safeInputRef;
+        fallbackRequest = {
+          url: primaryVideosURL,
+          statuses: [400, 403, 404, 422],
+          body: {
+            model: model.id,
+            prompt,
+            seconds: paramCheck.secondsStr,
+            size: paramCheck.size,
+            extra_body: { ratio: aspectRatio, duration: paramCheck.seconds, resolution, watermark: false },
+            ...(safeInputRef ? { input_reference: safeInputRef } : {}),
+          },
+        };
       } else {
+        submitURL = storedVideoBase = primaryVideosURL;
         wireBody = {
           model: model.id,
           prompt,
           seconds: paramCheck.secondsStr,
           size: paramCheck.size,
         };
-        if (body.input_reference) {
-          wireBody.input_reference = body.input_reference;
+        if (supply.provider === "aihubmix") {
+          wireBody.aspect_ratio = aspectRatio;
+        }
+        if (safeInputRef) {
+          wireBody.input_reference = safeInputRef;
+        }
+        if (supply.provider === "aihubmix") {
+          fallbackRequest = {
+            url: asyncVideosURL,
+            statuses: [400, 404, 405, 422],
+            body: {
+              model: model.id,
+              prompt,
+              duration: paramCheck.seconds,
+              aspect_ratio: aspectRatio,
+              resolution,
+              size: paramCheck.size,
+              ...(safeInputRef ? { image: safeInputRef } : {}),
+            },
+          };
         }
       }
 
-      const wanRequest = buildAIHubMixWan26VideoRequest(supply, model.id, prompt, paramCheck.seconds, paramCheck.size);
+      const wanRequest = buildAIHubMixWan26VideoRequest(supply, model.id, prompt, paramCheck.seconds, paramCheck.size, safeInputRef);
       if (wanRequest) {
         submitURL = storedVideoBase = wanRequest.url;
         wireBody = wanRequest.payload;
+        fallbackRequest = null;
       }
-      const headers = {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${supply.key}`,
-        ...(supply.extraHeaders || {}),
-      };
+
       upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
         headers,
@@ -871,7 +916,19 @@ export async function handleManagedVideoCreate(request, env, {
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
 
-
+      if (!upstreamRes.ok && fallbackRequest && fallbackRequest.statuses.includes(upstreamRes.status)) {
+        const retryRes = await upstreamFetch(fallbackRequest.url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(fallbackRequest.body),
+        }, UPSTREAM_TIMEOUTS.media);
+        const retryText = await retryRes.text();
+        if (retryRes.ok || retryRes.status < 500) {
+          upstreamRes = retryRes;
+          rawText = retryText;
+          submitURL = storedVideoBase = fallbackRequest.url;
+        }
+      }
     }
 
     if (!upstreamRes.ok) {
@@ -1269,7 +1326,7 @@ export async function handleManagedVideoContent(request, env, jobID, { json, aut
 
   const videoBase = String(job.upstream_base_url || "").includes("/videos")
     ? String(job.upstream_base_url).replace(/\/+$/, "")
-    : (supply.videosURL || `${supply.baseOrigin}/v1/videos`);
+    : (supply.videoPollBaseURL || supply.videosURL || `${supply.baseOrigin}/v1/videos`);
   const contentURL = job.download_url && /^https:\/\//i.test(job.download_url)
     ? job.download_url
     : `${videoBase}/${encodeURIComponent(job.upstream_job_id)}/content`;
