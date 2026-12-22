@@ -44,11 +44,11 @@ struct DutyWorkbenchCard: View {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DS.Palette.accent)
-                    Text("遥测").font(.caption).foregroundStyle(.secondary)
-                    Text(todayTelemetry ?? "—").font(.subheadline.weight(.semibold))
+                    Text("遥测").font(.caption).foregroundStyle(DS.Palette.textSecondary)
+                    Text(todayTelemetry ?? "—").font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.textPrimary)
                     if let tomorrowTelemetry {
-                        Text("· 明日").font(.caption).foregroundStyle(.secondary)
-                        Text(tomorrowTelemetry).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                        Text("· 明日").font(.caption).foregroundStyle(DS.Palette.textSecondary)
+                        Text(tomorrowTelemetry).font(.subheadline.weight(.medium)).foregroundStyle(DS.Palette.textSecondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -78,7 +78,7 @@ struct DutyWorkbenchCard: View {
                         Label(active == nil ? "上一班交班卡" : "准备交班", systemImage: "list.clipboard")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(DS.Palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DS.Palette.accentFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .foregroundStyle(.white)
                     }
                     .buttonStyle(PressableStyle())
@@ -90,7 +90,7 @@ struct DutyWorkbenchCard: View {
                         Label(store.passPlan.rows.isEmpty ? "导入数传计划" : "复核数传计划", systemImage: "paperplane")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(DS.Palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DS.Palette.accentFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .foregroundStyle(.white)
                     }
                     .buttonStyle(PressableStyle())
@@ -105,8 +105,9 @@ struct DutyWorkbenchCard: View {
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
                             .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
-                            .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundStyle(.primary)
+                            .background(DS.Palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 1))
+                            .foregroundStyle(DS.Palette.textPrimary)
                     }
                     .buttonStyle(PressableStyle())
                     .accessibilityIdentifier("today.workbench.handoff")
@@ -118,8 +119,9 @@ struct DutyWorkbenchCard: View {
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
                             .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
-                            .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundStyle(.primary)
+                            .background(DS.Palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 1))
+                            .foregroundStyle(DS.Palette.textPrimary)
                     }
                     .buttonStyle(PressableStyle())
                 }
@@ -165,8 +167,9 @@ struct DutyWorkbenchCard: View {
             Image(systemName: icon)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(DS.Palette.accent)
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(DS.Palette.textSecondary)
             Text(value).font(.subheadline.weight(.medium))
+                .foregroundStyle(DS.Palette.textPrimary)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             Spacer(minLength: 0)
         }
@@ -180,9 +183,10 @@ struct DutyWorkbenchCard: View {
             HStack {
                 Label(title, systemImage: image)
                     .font(DS.Font.callout)
+                    .foregroundStyle(DS.Palette.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: DS.Space.xs)
-                Image(systemName: "chevron.right").font(DS.Font.caption).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(DS.Font.caption).foregroundStyle(DS.Palette.textMuted)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())

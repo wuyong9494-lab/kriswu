@@ -248,16 +248,16 @@ private struct WorkspaceLauncherCard: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title)
-                            .font(.system(size: titleFontSize, weight: .regular, design: .default))
-                            .tracking(0.25)
-                            .foregroundStyle(Color.white.opacity(0.95))
+                            .font(.system(size: titleFontSize, weight: .semibold, design: .default))
+                            .tracking(0.2)
+                            .foregroundStyle(Color(white: 0.97))
                             .lineLimit(1)
                             .minimumScaleFactor(0.78)
 
                         if let microStatus, !microStatus.isEmpty {
                             Text(microStatus)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.48))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.80))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }

@@ -16,11 +16,11 @@ struct WorkLogCard: View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             NavigationLink { WorkLogView() } label: {
                 HStack {
-                    Text("工作留痕").font(DS.Font.overline).kerning(0.6).foregroundStyle(.secondary)
+                    Text("工作留痕").font(DS.Font.overline).kerning(0.6).foregroundStyle(DS.Palette.textSecondary)
                     Spacer()
                     let n = log.count(on: day)
-                    Text(n == 0 ? "今天还没有记录" : "今天 \(n) 条").font(DS.Font.caption).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    Text(n == 0 ? "今天还没有记录" : "今天 \(n) 条").font(DS.Font.caption).foregroundStyle(DS.Palette.textSecondary)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(DS.Palette.textMuted)
                 }
                 .contentShape(Rectangle())
             }
@@ -64,8 +64,8 @@ struct WorkLogCard: View {
             run()
         } label: {
             VStack(spacing: DS.Space.xxs + 2) {
-                IconBadge(icon: icon, size: 44)
-                Text(title).font(DS.Font.caption).foregroundStyle(.primary)
+                IconBadge(icon: icon, color: DS.Palette.textPrimary, size: 44, restrained: true)
+                Text(title).font(DS.Font.caption).foregroundStyle(DS.Palette.textPrimary)
             }
             .frame(maxWidth: .infinity)
         }
