@@ -486,15 +486,15 @@ namespace BladeRift.SF4.Editor
                                 Frame(side,name);
                                 if (edgeReview && (lit || t==hit))
                                 {
-                                    var selected=cameraData.antialiasing;
-                                    if (selected!=AntialiasingMode.FastApproximateAntialiasing)
+                                    var previousAA=cameraData.antialiasing;
+                                    if (previousAA!=AntialiasingMode.FastApproximateAntialiasing)
                                         throw new InvalidDataException("Missing edge filtering");
                                     try
                                     {
                                         cameraData.antialiasing=AntialiasingMode.None;
                                         SaveCourtFrame(h,Path.Combine(dir,"aa_off_"+file),target,pixels,false,true);
                                     }
-                                    finally { cameraData.antialiasing=selected; }
+                                    finally { cameraData.antialiasing=previousAA; }
                                 }
                                 else if (lit)
                                 {
