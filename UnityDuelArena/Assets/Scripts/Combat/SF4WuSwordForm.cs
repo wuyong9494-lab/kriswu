@@ -500,14 +500,14 @@ namespace BladeRift.SF4
         // a single tick. Age 8 rejoins the normal constrained ready pose.
         static readonly Pose[] rearStep =
         {
-            new Pose(0, new Quaternion(-0.14916816f,0.85996776f,0.48735949f,0.02617306f), new Quaternion(0.42893672f,0.23381199f,-0.05497916f,0.87081717f), new Quaternion(-0.09537657f,0.52621382f,0.18673568f,0.82409472f)),
-            new Pose(1, new Quaternion(-0.14834240f,0.88764444f,0.43597440f,0.00286292f), new Quaternion(0.44012658f,0.19007989f,-0.07812114f,0.87410258f), new Quaternion(-0.06721156f,0.53225190f,0.15161859f,0.83018210f)),
-            new Pose(2, new Quaternion(-0.21332544f,0.87060698f,0.44022586f,-0.05231575f), new Quaternion(0.44439881f,0.17874235f,-0.08454653f,0.87373495f), new Quaternion(-0.09124422f,0.52726515f,0.16378372f,0.82875862f)),
-            new Pose(3, new Quaternion(-0.26530194f,0.80008799f,0.51755353f,-0.14701167f), new Quaternion(0.42773383f,0.19431660f,-0.07446931f,0.87962444f), new Quaternion(-0.13801550f,0.51635219f,0.18869940f,0.82384748f)),
-            new Pose(4, new Quaternion(-0.25756200f,0.78290366f,0.53965588f,-0.17174168f), new Quaternion(0.41544868f,0.21903747f,-0.06110598f,0.88073324f), new Quaternion(-0.14001820f,0.51587306f,0.18808337f,0.82395056f)),
-            new Pose(5, new Quaternion(-0.26658604f,0.79625968f,0.50836942f,-0.19095269f), new Quaternion(0.42150134f,0.23513547f,-0.05383105f,0.87415682f), new Quaternion(-0.12643325f,0.51900734f,0.19599492f,0.82233327f)),
-            new Pose(6, new Quaternion(-0.26126723f,0.81664399f,0.46821329f,-0.21356110f), new Quaternion(0.42639310f,0.23138834f,-0.05600509f,0.87264643f), new Quaternion(-0.11811075f,0.52090679f,0.19842657f,0.82178639f)),
-            new Pose(7, new Quaternion(-0.26659506f,0.82682284f,0.43573449f,-0.23542836f), new Quaternion(0.42723333f,0.22911883f,-0.05718612f,0.87275769f), new Quaternion(-0.11271548f,0.52216102f,0.19772782f,0.82191654f)),
+            new Pose(0, new Quaternion(-0.16143136f,0.85625935f,0.48967988f,0.03120012f), new Quaternion(0.43472667f,0.22026737f,-0.06219023f,0.87099219f), new Quaternion(-0.08191679f,0.52920443f,0.17673870f,0.82583034f)),
+            new Pose(1, new Quaternion(-0.22596419f,0.88870471f,0.39763390f,0.03211552f), new Quaternion(0.40056750f,0.17895061f,-0.07807466f,0.89522439f), new Quaternion(-0.06682980f,0.53209936f,0.13246802f,0.83358040f)),
+            new Pose(2, new Quaternion(-0.36275074f,0.86017455f,0.35843109f,0.00622930f), new Quaternion(0.35507328f,0.18076838f,-0.06999830f,0.91451954f), new Quaternion(-0.12018266f,0.52056444f,0.13636156f,0.83425075f)),
+            new Pose(3, new Quaternion(-0.47310470f,0.78228907f,0.40301820f,-0.04209609f), new Quaternion(0.29684750f,0.21935114f,-0.04721311f,0.92819048f), new Quaternion(-0.18968036f,0.50300755f,0.13755208f,0.83191597f)),
+            new Pose(4, new Quaternion(-0.48394182f,0.77901267f,0.39503605f,-0.05372228f), new Quaternion(0.28624461f,0.24917480f,-0.03640888f,0.92447300f), new Quaternion(-0.20208911f,0.49932682f,0.12434341f,0.83328953f)),
+            new Pose(5, new Quaternion(-0.46587193f,0.79943388f,0.36688398f,-0.09625466f), new Quaternion(0.29753704f,0.24824633f,-0.03785058f,0.92109326f), new Quaternion(-0.18524480f,0.50427841f,0.14237958f,0.83133369f)),
+            new Pose(6, new Quaternion(-0.39022149f,0.82548586f,0.37635583f,-0.15702411f), new Quaternion(0.34376359f,0.23315754f,-0.04793298f,0.90838680f), new Quaternion(-0.14650901f,0.51444895f,0.16370000f,0.82890270f)),
+            new Pose(7, new Quaternion(-0.32015096f,0.83261839f,0.39845841f,-0.21326247f), new Quaternion(0.39424143f,0.22765379f,-0.05515762f,0.88865352f), new Quaternion(-0.11820815f,0.52113297f,0.18224529f,0.82536896f)),
             new Pose(8, new Quaternion(-0.28731936f,0.82965899f,0.40872758f,-0.24910904f), new Quaternion(0.42949400f,0.23329300f,-0.05527400f,0.87066300f), new Quaternion(-0.10343301f,0.52435706f,0.19208602f,0.82307609f)),
         };
         static readonly Pose[] kickD =
@@ -529,6 +529,8 @@ namespace BladeRift.SF4
             new Pose(15, new Quaternion(-0.155266f,0.167472f,0.497478f,0.836876f), new Quaternion(0.419284f,-0.21991f,-0.319795f,0.820714f), new Quaternion(-0.238763f,-0.577614f,0.004251f,0.7806f)),
             new Pose(16, new Quaternion(-0.130348f,0.176432f,0.48365f,0.847327f), new Quaternion(0.413747f,-0.221018f,-0.315572f,0.824851f), new Quaternion(-0.237889f,-0.577741f,0.004528f,0.780772f)),
             new Pose(18, new Quaternion(-0.080014f,0.155901f,0.462932f,0.868899f), new Quaternion(0.398102f,-0.224042f,-0.303639f,0.836136f), new Quaternion(-0.232982f,-0.578443f,0.006048f,0.78172f)),
+            // Pin the old interpolated pose at the last live sample.
+            new Pose(20, new Quaternion(-0.06792857f,0.14339610f,0.45373274f,0.87689787f), new Quaternion(0.43526723f,-0.21372425f,-0.32906988f,0.81029464f), new Quaternion(-0.18728452f,-0.57908523f,-0.00373989f,0.79345498f)),
             // The sweep is live through age 20. As the planted hip turns
             // back, open the elbow over the whole rise. Carry the hilt
             // outboard while the edge passes the head, then lower the hand.

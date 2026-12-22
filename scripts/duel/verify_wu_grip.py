@@ -30,7 +30,7 @@ WINDOWS["kickU"] = range(39, FIRST_IDLE["kickU"]+12)
 # during extension. Check actual geometry at every step, and require
 # a readable hand as the foot descends back into the stance.
 CARRY = {"forward": WINDOWS["forward"], "kick": range(30, FIRST_IDLE["kick"]+12),
-         "kickU": WINDOWS["kickU"]}
+         "kickU": WINDOWS["kickU"], "kickD": WINDOWS["kickD"], "retreat": WINDOWS["retreat"]}
 
 
 def samples(path, side):
