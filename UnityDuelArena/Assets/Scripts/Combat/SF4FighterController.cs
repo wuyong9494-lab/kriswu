@@ -977,6 +977,7 @@ namespace BladeRift.SF4
         private float currentAnimSpeed = 1f;
         private bool hitStopFrozenNow;
         private bool holdCutOnStop;
+        private bool holdCutLook;
         private float tremorPhase;
         private float groundModelBaseY;
         private float statePulseTime;
@@ -1461,6 +1462,14 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             const float chainRoom = .27f;
             switch (CurrentMove)
             {
+                case MoveId.Heavy:
+                    // At close range the planted lunge takes the hilt into
+                    // the defender's thigh before the blade arrives. Absorb
+                    // the final part of that stride before foot IK. Keep the
+                    // display planted through impact, then release the step.
+                    float sink = Mathf.SmoothStep(0f, 1f, MoveAge / 16f);
+                    float rise = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(26f, 46f, MoveAge));
+                    return wuStrideLimit * .41f * sink * rise;
                 case MoveId.WeaponForward:
                     return wuStrideLimit * .235f * Mathf.SmoothStep(0f, 1f, MoveAge / 12f) *
                            Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(16f, 36f, MoveAge));
@@ -2392,7 +2401,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 targetPitch = Mathf.Clamp(Mathf.Atan2(LookTarget.y - hp.y, dx) * Mathf.Rad2Deg, -20f, 20f);
                 if (CurrentMove != MoveId.None) targetPitch *= 0.5f;
             }
-            lookPitchSmoothed = Mathf.Lerp(lookPitchSmoothed, targetPitch, 1f - Mathf.Exp(-dt * 9f));
+            if (!holdCutLook)
+                lookPitchSmoothed = Mathf.Lerp(lookPitchSmoothed, targetPitch, 1f - Mathf.Exp(-dt * 9f));
             if (Mathf.Abs(lookPitchSmoothed) > 0.2f && !isDownOrDefeated)
             {
                 if (chestBone != null) ApplyWorldDeltaRotation(chestBone, -0.30f * lookPitchSmoothed, pitchAxis);
@@ -3162,6 +3172,9 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         public void UpdateVisuals(float dt, float shadowWorldBlend, bool hitStopFrozen, float animTimeScale,
             bool landedCut = false)
         {
+            // The impact sample still looks at the defender. Once planted,
+            // keep its pitch even as the target recoils during hit stop.
+            holdCutLook = holdCutOnStop && hitStopFrozen && landedCut;
             holdCutOnStop = hitStopFrozen && landedCut;
             bool enteringHitStop = hitStopFrozen && !wasHitStopFrozen;
             wasHitStopFrozen = hitStopFrozen;

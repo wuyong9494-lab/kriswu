@@ -5,9 +5,11 @@ import sys
 from pathlib import Path
 
 if __package__:
+    from .verify_wu_opener import verify_glove
     from .verify_wu_brace import read, check
     from .verify_wu_cut_entry import point
 else:
+    from verify_wu_opener import verify_glove
     from verify_wu_brace import read, check
     from verify_wu_cut_entry import point
 
@@ -81,6 +83,8 @@ def verify(path):
     for side in (1, -1):
         direction = "R" if side > 0 else "L"
         reply = [r for r in data if int(r["side"]) == side and r["test"] == "reply"]
+        verify_glove(path, side, "heavy")
+        verify_glove(path, side, "combo")
         verify_reply(reply, f"{direction} reply")
         for t in range(10, 43):
             shot = path / f"reply_{direction}_{t:03}.jpg"
