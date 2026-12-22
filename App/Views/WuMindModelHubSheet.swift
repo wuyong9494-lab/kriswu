@@ -62,6 +62,8 @@ struct WuMindModelHubSheet: View {
     @State private var managedVendorFilter = "全部"
     @State private var managedQuickFilter: ManagedQuickFilter = .all
     @State private var sortManagedByPrice = false
+    @State private var cachedManagedList: [WuMindPricingItem] = []
+    @State private var showAllManagedModels = false
 
     init(
         store: WuMindStore,
@@ -97,12 +99,17 @@ struct WuMindModelHubSheet: View {
         let filtered = q.isEmpty ? base : base.filter {
             $0.displayName.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q)
         }
+        let activeProvider = store.selectedProvider
+        let activeID = store.selectedModelID
+        let passedIDs = Set(filtered.compactMap { m in
+            store.smokeRecord(for: m.provider, modelID: m.id)?.status == .passed ? "\(m.provider.rawValue):\(m.id)" : nil
+        })
         return filtered.sorted { lhs, rhs in
-            let lActive = (store.selectedProvider == lhs.provider && store.selectedModelID == lhs.id)
-            let rActive = (store.selectedProvider == rhs.provider && store.selectedModelID == rhs.id)
+            let lActive = (activeProvider == lhs.provider && activeID == lhs.id)
+            let rActive = (activeProvider == rhs.provider && activeID == rhs.id)
             if lActive != rActive { return lActive }
-            let lPassed = store.smokeRecord(for: lhs.provider, modelID: lhs.id)?.status == .passed
-            let rPassed = store.smokeRecord(for: rhs.provider, modelID: rhs.id)?.status == .passed
+            let lPassed = passedIDs.contains("\(lhs.provider.rawValue):\(lhs.id)")
+            let rPassed = passedIDs.contains("\(rhs.provider.rawValue):\(rhs.id)")
             if lPassed != rPassed { return lPassed }
             return false
         }
@@ -272,12 +279,71 @@ struct WuMindModelHubSheet: View {
                 }
             }
             .task {
+                recomputeManagedList()
                 if store.hasGatewayURL {
                     await store.autoEnsureManagedAccountIfNeeded()
                     await refreshManagedModels(silent: true)
+                    recomputeManagedList()
                 }
             }
+            .onAppear {
+                recomputeManagedList()
+            }
+            .onChange(of: managedQuery) { _ in recomputeManagedList() }
+            .onChange(of: managedVendorFilter) { _ in recomputeManagedList() }
+            .onChange(of: managedQuickFilter) { _ in recomputeManagedList() }
+            .onChange(of: sortManagedByPrice) { _ in recomputeManagedList() }
+            .onChange(of: favoriteManagedRaw) { _ in recomputeManagedList() }
+            .onChange(of: store.managedCatalogModels.count) { _ in recomputeManagedList() }
+            .onChange(of: store.managedSelectedModelID) { _ in recomputeManagedList() }
         }
+    }
+
+    private func isFeaturedFlagshipModel(_ item: WuMindPricingItem) -> Bool {
+        let lower = item.id.lowercased()
+        let keys = ["gpt-5", "gpt-4.1", "o3", "claude-4", "claude-sonnet-4", "claude-opus-4", "gemini-2.5", "deepseek-r1", "deepseek-v3", "deepseek-chat", "deepseek-reasoner", "grok-4", "qwen3"]
+        return keys.contains(where: { lower.contains($0) })
+    }
+
+    private func recomputeManagedList() {
+        let allManaged = store.enabledManagedModels
+        let favs = favoriteManagedIDs
+        let activeID = store.activeManagedModel?.id
+        let trimmedQuery = managedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var filtered = allManaged.filter { item in
+            if managedVendorFilter != "全部" && managedVendorLabel(item) != managedVendorFilter {
+                return false
+            }
+            switch managedQuickFilter {
+            case .all: break
+            case .thinking: if !item.supportsThinking { return false }
+            case .favorites: if !favs.contains(item.id) { return false }
+            }
+            if !trimmedQuery.isEmpty {
+                return item.displayName.lowercased().contains(trimmedQuery)
+                    || item.id.lowercased().contains(trimmedQuery)
+                    || item.provider.lowercased().contains(trimmedQuery)
+            }
+            return true
+        }
+        filtered.sort { lhs, rhs in
+            let lAct = (activeID == lhs.id)
+            let rAct = (activeID == rhs.id)
+            if lAct != rAct { return lAct }
+            let lFav = favs.contains(lhs.id)
+            let rFav = favs.contains(rhs.id)
+            if lFav != rFav { return lFav }
+            if sortManagedByPrice {
+                if lhs.outputPricePerMillion != rhs.outputPricePerMillion {
+                    return lhs.outputPricePerMillion < rhs.outputPricePerMillion
+                }
+            }
+            let lFeat = isFeaturedFlagshipModel(lhs)
+            let rFeat = isFeaturedFlagshipModel(rhs)
+            if lFeat != rFeat { return lFeat }
+            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+        }
+        cachedManagedList = filtered
     }
 
     private func refreshManagedModels(silent: Bool) async {
@@ -322,41 +388,17 @@ struct WuMindModelHubSheet: View {
     private var managedChatSection: some View {
         let allManaged = store.enabledManagedModels
         let favs = favoriteManagedIDs
+        let activeID = store.activeManagedModel?.id
         let vendorChoices = ["全部", "OpenAI", "Claude", "Gemini", "DeepSeek", "Qwen", "Grok", "其他"]
         let trimmedQuery = managedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var filtered = allManaged.filter { item in
-            if managedVendorFilter != "全部" && managedVendorLabel(item) != managedVendorFilter {
-                return false
-            }
-            switch managedQuickFilter {
-            case .all: break
-            case .thinking: if !item.supportsThinking { return false }
-            case .favorites: if !favs.contains(item.id) { return false }
-            }
-            if !trimmedQuery.isEmpty {
-                return item.displayName.lowercased().contains(trimmedQuery)
-                    || item.id.lowercased().contains(trimmedQuery)
-                    || item.provider.lowercased().contains(trimmedQuery)
-            }
-            return true
-        }
-        filtered.sort { lhs, rhs in
-            let lFav = favs.contains(lhs.id)
-            let rFav = favs.contains(rhs.id)
-            if lFav != rFav { return lFav }
-            if sortManagedByPrice {
-                if lhs.outputPricePerMillion != rhs.outputPricePerMillion {
-                    return lhs.outputPricePerMillion < rhs.outputPricePerMillion
-                }
-            }
-            let lAct = store.activeManagedModel?.id == lhs.id
-            let rAct = store.activeManagedModel?.id == rhs.id
-            if lAct != rAct { return lAct }
-            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
-        }
-        let managedList = filtered
+        let isDefaultUnfiltered = trimmedQuery.isEmpty && managedVendorFilter == "全部" && managedQuickFilter == .all
+        let managedList = cachedManagedList
+        let visibleList: [WuMindPricingItem] = (isDefaultUnfiltered && !showAllManagedModels && managedList.count > 24)
+            ? Array(managedList.prefix(24))
+            : managedList
+        let hiddenCount = max(0, managedList.count - visibleList.count)
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return LazyVStack(alignment: .leading, spacing: 12) {
             Button {
                 Haptics.tap()
                 onOpenWallet()
@@ -461,14 +503,19 @@ struct WuMindModelHubSheet: View {
             }
 
             HStack {
-                Text("内置文字模型（\(managedList.count) / \(allManaged.count)）")
+                Text(hiddenCount > 0
+                     ? "精选推荐 \(visibleList.count) 个（共 \(managedList.count) 个可用）"
+                     : "内置文字模型（\(managedList.count) / \(allManaged.count)）")
                     .font(DS.Font.overline)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if store.hasGatewayURL {
                     Button {
                         Haptics.tap()
-                        Task { await refreshManagedModels(silent: false) }
+                        Task {
+                            await refreshManagedModels(silent: false)
+                            recomputeManagedList()
+                        }
                     } label: {
                         HStack(spacing: 5) {
                             if managedRefreshing {
@@ -484,7 +531,7 @@ struct WuMindModelHubSheet: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(DS.Palette.cardElevated, in: Capsule())
-                        .overlay(Capsule().strokeBorder(rimStroke, lineWidth: 0.75))
+                        .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
                     .disabled(managedRefreshing)
@@ -500,8 +547,8 @@ struct WuMindModelHubSheet: View {
                     .padding(.horizontal, 4)
             }
 
-            ForEach(managedList) { item in
-                let active = store.activeManagedModel?.id == item.id
+            ForEach(visibleList) { item in
+                let active = activeID == item.id
                 let isFav = favs.contains(item.id)
                 HStack(spacing: 8) {
                     Button {
@@ -562,16 +609,42 @@ struct WuMindModelHubSheet: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 11)
-                .background(active ? DS.Palette.cardElevated : cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(active ? DS.Palette.cardElevated : cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(
-                            active
-                                ? LinearGradient(colors: [DS.Palette.accent.opacity(0.75), DS.Palette.accent.opacity(0.28)], startPoint: .top, endPoint: .bottom)
-                                : rimStroke,
-                            lineWidth: active ? 1.35 : 0.85
-                        )
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(active ? DS.Palette.accent.opacity(0.68) : cardBorder, lineWidth: active ? 1.3 : 0.8)
                 )
+            }
+
+            if hiddenCount > 0 {
+                Button {
+                    Haptics.tap()
+                    showAllManagedModels = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.down.circle")
+                        Text("展开全部 \(managedList.count) 个模型（还有 \(hiddenCount) 个）")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(DS.Palette.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(DS.Palette.accent.opacity(0.32), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            } else if isDefaultUnfiltered && showAllManagedModels && managedList.count > 24 {
+                Button {
+                    Haptics.tap()
+                    showAllManagedModels = false
+                } label: {
+                    Text("仅显示精选推荐（收起列表）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.plain)
             }
 
             if managedList.isEmpty {
@@ -582,14 +655,17 @@ struct WuMindModelHubSheet: View {
                     if trimmedQuery.isEmpty && managedVendorFilter == "全部" && managedQuickFilter == .all && store.hasGatewayURL {
                         Button {
                             Haptics.tap()
-                            Task { await refreshManagedModels(silent: false) }
+                            Task {
+                                await refreshManagedModels(silent: false)
+                                recomputeManagedList()
+                            }
                         } label: {
                             Label("刷新目录", systemImage: "arrow.clockwise")
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(DS.Palette.cardElevated, in: Capsule())
-                                .overlay(Capsule().strokeBorder(rimStroke, lineWidth: 0.85))
+                                .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.85))
                         }
                         .buttonStyle(.plain)
                         .disabled(managedRefreshing)
@@ -624,7 +700,7 @@ struct WuMindModelHubSheet: View {
         let verifiedCount = store.verifiedModelCount(for: viewingProvider)
         let totalChatCount = allProviderModels.filter(\.supportsTextChat).count
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return LazyVStack(alignment: .leading, spacing: 12) {
             // Provider Status & Honest Separation Card (Catalog Readable vs Smoke Verified)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {

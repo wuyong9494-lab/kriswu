@@ -1569,7 +1569,7 @@ struct WuMindIsolatedComposerBar: View {
             .padding(.bottom, expanded ? 12 : 7)
             .background {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(.regularMaterial)
+                    .fill(elevatedSurface)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -2243,166 +2243,182 @@ private struct WuMindTurnCompleteFooterView: View {
     let onQuoteFollowUp: ((String) -> Void)?
     let onEditAndBranch: (() -> Void)?
 
+    @State private var showTurnDetails = false
+
+    private var hasDetails: Bool {
+        (turn.actualChannelLabel?.isEmpty == false)
+            || turn.callTrace != nil
+            || turn.firstTokenMs != nil
+            || turn.totalLatencyMs != nil
+            || turn.costYuan != nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    Button { onCopy(turn.answer) } label: {
-                        Label("复制", systemImage: "doc.on.doc")
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                Button { onCopy(turn.answer) } label: {
+                    Label("复制", systemImage: "doc.on.doc")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(elevatedSurface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
+                }
+                .buttonStyle(.plain)
+
+                if let onQuoteFollowUp, !turn.answer.isEmpty {
+                    Button { onQuoteFollowUp(turn.answer) } label: {
+                        Label("追问", systemImage: "quote.bubble")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
                             .background(elevatedSurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
+                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("wumind.turn.quote")
+                }
 
-                    if let onQuoteFollowUp, !turn.answer.isEmpty {
-                        Button { onQuoteFollowUp(turn.answer) } label: {
-                            Label("引用追问", systemImage: "quote.bubble")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(elevatedSurface, in: Capsule())
-                                .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
+                if let onCompare {
+                    Button(action: onCompare) {
+                        Label("对比", systemImage: "rectangle.split.2x1")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DS.Palette.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(DS.Palette.accent.opacity(0.11), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("对比/复核")
+                    .accessibilityIdentifier("wumind.turn.compare")
+                }
+
+                if let onEditAndBranch {
+                    Button(action: onEditAndBranch) {
+                        Label("改问", systemImage: "pencil.line")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(elevatedSurface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("wumind.turn.editBranch")
+                }
+
+                if isLast {
+                    Button(action: onRegenerate) {
+                        Label("重答", systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(elevatedSurface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if hasDetails {
+                    Button {
+                        showTurnDetails = true
+                    } label: {
+                        Label("详情", systemImage: "info.circle")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(elevatedSurface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("查看回复详情与用量")
+                    .accessibilityIdentifier("wumind.turn.details")
+                }
+            }
+        }
+        .padding(.top, 2)
+        .sheet(isPresented: $showTurnDetails) {
+            NavigationStack {
+                List {
+                    if let channelInfo = turn.actualChannelLabel, !channelInfo.isEmpty {
+                        let allowVerifiedBadge = WuMindToolTruthfulnessPolicy.canShowCapabilityVerifiedBadge(
+                            baseBadge: turn.modelCapabilityBadge,
+                            agentCitations: turn.agentCitations ?? [],
+                            failureNotices: turn.toolFailureNotices ?? []
+                        )
+                        Section("调用通道") {
+                            LabeledContent("实际通道", value: channelInfo)
+                            if allowVerifiedBadge, let badge = turn.modelCapabilityBadge, !badge.isEmpty {
+                                LabeledContent("能力状态") {
+                                    Text(badge)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(badge == "目录可见" ? DS.Palette.warning : DS.Palette.success)
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("wumind.turn.quote")
                     }
 
-                    if let onCompare {
-                        Button(action: onCompare) {
-                            Label("对比/复核", systemImage: "rectangle.split.2x1")
-                                .font(DS.Font.caption.weight(.semibold))
-                                .foregroundStyle(DS.Palette.accent)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.indigo.opacity(0.11), in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                    if let trace = turn.callTrace {
+                        Section("性能与路由") {
+                            Text("\(trace.modelDiagnosticSummary) · \(trace.upstreamRoute) · \(trace.timing.compactSummary)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("wumind.turn.latencyMetrics")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("wumind.turn.compare")
+                    } else if turn.firstTokenMs != nil || turn.totalLatencyMs != nil {
+                        Section("响应耗时") {
+                            if let ttft = turn.firstTokenMs {
+                                LabeledContent("首字延迟", value: ttft < 1000 ? "\(ttft) ms" : String(format: "%.1f s", Double(ttft) / 1000.0))
+                            }
+                            if let total = turn.totalLatencyMs {
+                                LabeledContent("总耗时", value: total < 1000 ? "\(total) ms" : String(format: "%.1f s", Double(total) / 1000.0))
+                                    .accessibilityIdentifier("wumind.turn.latencyMetrics")
+                            }
+                        }
+                    }
+
+                    if let cost = turn.costYuan {
+                        let inTok = turn.promptTokens ?? 0
+                        let outTok = (turn.completionTokens ?? 0) + (turn.reasoningTokens ?? 0)
+                        Section("用量与结算") {
+                            LabeledContent("输入 Token", value: WuMindAccountStatus.formatTokens(inTok))
+                            LabeledContent("输出 Token", value: WuMindAccountStatus.formatTokens(outTok))
+                            LabeledContent("本轮扣费", value: "¥\(String(format: "%.4f", cost))")
+                            Button {
+                                showTurnDetails = false
+                                onOpenWallet()
+                            } label: {
+                                Label("查看钱包余额与流水", systemImage: "creditcard")
+                                    .foregroundStyle(DS.Palette.accent)
+                            }
+                        }
                     }
 
                     if !turn.reasoning.isEmpty {
-                        Button { onCopy(turn.reasoning) } label: {
-                            Label("思考", systemImage: "brain")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(elevatedSurface, in: Capsule())
-                                .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
+                        Section("思考内容") {
+                            Button {
+                                onCopy(turn.reasoning)
+                                showTurnDetails = false
+                            } label: {
+                                Label("复制思考过程", systemImage: "brain")
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
-
-                    if let onEditAndBranch {
-                        Button(action: onEditAndBranch) {
-                            Label("改问", systemImage: "pencil.line")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(elevatedSurface, in: Capsule())
-                                .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("wumind.turn.editBranch")
-                    }
-
-                    if isLast {
-                        Button(action: onRegenerate) {
-                            Label("重答", systemImage: "arrow.clockwise")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(elevatedSurface, in: Capsule())
-                                .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.9))
-                        }
-                        .buttonStyle(.plain)
+                }
+                .navigationTitle("回复详情")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showTurnDetails = false }
                     }
                 }
             }
-
-            if let channelInfo = turn.actualChannelLabel, !channelInfo.isEmpty {
-                let allowVerifiedBadge = WuMindToolTruthfulnessPolicy.canShowCapabilityVerifiedBadge(
-                    baseBadge: turn.modelCapabilityBadge,
-                    agentCitations: turn.agentCitations ?? [],
-                    failureNotices: turn.toolFailureNotices ?? []
-                )
-                HStack(spacing: 4) {
-                    Image(systemName: allowVerifiedBadge ? "checkmark.shield" : "exclamationmark.shield")
-                        .font(.system(size: 9))
-                    Text("实际通道：\(channelInfo)")
-                        .font(.caption2)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if allowVerifiedBadge, let badge = turn.modelCapabilityBadge, !badge.isEmpty {
-                        Text("· \(badge)")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(badge == "目录可见" ? .orange : .green)
-                    }
-                }
-                .foregroundStyle(.secondary)
-            }
-
-            if let trace = turn.callTrace {
-                HStack(spacing: 4) {
-                    Image(systemName: "speedometer")
-                        .font(.system(size: 9))
-                    Text("\(trace.modelDiagnosticSummary) · \(trace.upstreamRoute) · \(trace.timing.compactSummary)")
-                        .font(.caption2.monospacedDigit())
-                        .lineLimit(2)
-                }
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("wumind.turn.latencyMetrics")
-            } else if turn.firstTokenMs != nil || turn.totalLatencyMs != nil {
-                let parts: [String] = {
-                    var list: [String] = []
-                    if let ttft = turn.firstTokenMs {
-                        list.append(ttft < 1000 ? "首字 \(ttft)ms" : String(format: "首字 %.1fs", Double(ttft) / 1000.0))
-                    }
-                    if let total = turn.totalLatencyMs {
-                        list.append(total < 1000 ? "总计 \(total)ms" : String(format: "总计 %.1fs", Double(total) / 1000.0))
-                    }
-                    return list
-                }()
-                if !parts.isEmpty {
-                    HStack(spacing: 4) {
-                        Image(systemName: "speedometer")
-                            .font(.system(size: 9))
-                        Text(parts.joined(separator: " · "))
-                            .font(.caption2.monospacedDigit())
-                    }
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("wumind.turn.latencyMetrics")
-                }
-            }
-
-            if let cost = turn.costYuan {
-                let inTok = turn.promptTokens ?? 0
-                let outTok = (turn.completionTokens ?? 0) + (turn.reasoningTokens ?? 0)
-                Button(action: onOpenWallet) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chart.bar.fill")
-                            .font(.system(size: 9.5))
-                        Text("输入 \(WuMindAccountStatus.formatTokens(inTok)) · 输出 \(WuMindAccountStatus.formatTokens(outTok)) · 扣费 ¥\(String(format: "%.4f", cost)) · 查看余额")
-                            .font(.caption2.monospacedDigit().weight(.medium))
-                    }
-                    .foregroundStyle(.indigo)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.indigo.opacity(0.09), in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
+            .presentationDetents([.medium])
         }
-        .padding(.top, 4)
     }
 }
 
@@ -2694,20 +2710,22 @@ private struct WuMindTurnAnswerBlockView: View {
 
     var body: some View {
         let longAnswer = (!isGenerating || !streamSmoothMode) && WuMindTranscriptPresentation.shouldFoldAnswer(turn.answer)
-        let expanded = answerExpansionOverride ?? (isGenerating || !longAnswer)
+        let expanded = answerExpansionOverride ?? true
         VStack(alignment: .leading, spacing: 8) {
-            Button {
-                answerExpansionOverride = !expanded
-            } label: {
-                WuMindTurnDisclosureLabel(
-                    title: expanded ? "收起回复" : "展开回复",
-                    expanded: expanded,
-                    disclosureSize: disclosureSize
-                )
+            if !expanded {
+                Button {
+                    answerExpansionOverride = true
+                } label: {
+                    WuMindTurnDisclosureLabel(
+                        title: "展开回复",
+                        expanded: false,
+                        disclosureSize: disclosureSize
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("wumind.answer.toggle")
+                .accessibilityValue("已收起")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("wumind.answer.toggle")
-            .accessibilityValue(expanded ? "已展开" : "已收起")
             if expanded {
                 if let liveAnswer, streamSmoothMode || longAnswer, !liveAnswer.completeBlocks.isEmpty {
                     // Sealed blocks (>= 768 bytes each) never change again, so only the
@@ -3128,11 +3146,34 @@ private struct WuMindMarkdownView: View {
         return segments
     }
 
+    private static let maxInlineCacheEntries = 180
+    @MainActor private static var inlineMarkdownCache: [String: AttributedString] = [:]
+    @MainActor private static var inlineMarkdownOrder: [String] = []
+
+    @MainActor
     private func markdownText(_ source: String) -> Text {
+        let key = "\(source.utf8.count)|\(source.hashValue)"
+        if let cached = Self.inlineMarkdownCache[key] {
+            var copy = cached
+            let codeRanges = copy.runs.compactMap { run in
+                run[AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute.self]?.contains(.code) == true ? run.range : nil
+            }
+            for range in codeRanges {
+                copy[range][AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] = inlineCodeTint
+            }
+            return Text(copy)
+        }
         if var attributed = try? AttributedString(
             markdown: source,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) {
+            if Self.inlineMarkdownOrder.count >= Self.maxInlineCacheEntries, let oldest = Self.inlineMarkdownOrder.first {
+                Self.inlineMarkdownOrder.removeFirst()
+                Self.inlineMarkdownCache.removeValue(forKey: oldest)
+            }
+            Self.inlineMarkdownCache[key] = attributed
+            Self.inlineMarkdownOrder.append(key)
+
             let codeRanges = attributed.runs.compactMap { run in
                 run[AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute.self]?.contains(.code) == true ? run.range : nil
             }

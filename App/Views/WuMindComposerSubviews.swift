@@ -84,7 +84,7 @@ struct WuMindComposerAttachmentsStrip: View {
                     .padding(.horizontal, 9)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
-                    .background(Color.indigo.opacity(0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .background(DS.Palette.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("wumind.sharedMaterials.pill")
@@ -92,11 +92,11 @@ struct WuMindComposerAttachmentsStrip: View {
 
             if !cleanedDraft.isEmpty || !store.pendingAttachments.isEmpty || store.agentModeEnabled {
                 let preFlight = store.preFlightEstimate(draftText: cleanedDraft, historyTokens: liveEstimatedTokens)
-                if preFlight.isHighCost || (store.channel == .managed && !preFlight.bannerText.isEmpty) {
+                if preFlight.isHighCost {
                     HStack(spacing: 5) {
-                        Image(systemName: preFlight.isHighCost ? "gauge.with.dots.needle.67percent" : "yensign.circle")
+                        Image(systemName: "gauge.with.dots.needle.67percent")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(preFlight.isHighCost ? .orange : DS.Palette.accent)
+                            .foregroundStyle(.orange)
                         Text(preFlight.bannerText)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.secondary)
@@ -576,6 +576,34 @@ struct WuMindComposerActionButtons: View {
         .accessibilityIdentifier("wumind.webSearch.toggle")
     }
 
+    private var deepThinkingQuickButton: some View {
+        let enabled = store.deepThinking
+        let supported = store.activeSupportsDeepThinking
+        return Button {
+            Haptics.select()
+            store.toggleDeepThinking()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "brain")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("思考")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(enabled ? activeAccentColor : Color.secondary)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(enabled ? activeAccentColor.opacity(0.16) : Color.secondary.opacity(0.10), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!supported)
+        .opacity(supported ? 1 : 0.45)
+        .accessibilityLabel(enabled ? "深度思考已开启" : "开启深度思考")
+        .accessibilityAddTraits(enabled ? .isSelected : [])
+        .accessibilityIdentifier("wumind.deepThinking.quickToggle")
+    }
+
     private var primaryActionRow: some View {
         HStack(spacing: 7) {
             Button(action: onOpenConnectors) {
@@ -612,6 +640,7 @@ struct WuMindComposerActionButtons: View {
                 .accessibilityLabel("对话选项")
                 .accessibilityValue(expandedOptions ? "已展开" : "已收起")
                 .accessibilityIdentifier("wumind.composer.options")
+                deepThinkingQuickButton
                 webSearchButton
             }
 

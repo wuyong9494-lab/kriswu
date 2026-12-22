@@ -19,7 +19,7 @@ final class WuMindStore: ObservableObject {
     @Published var selectedProvider: WuMindProvider = .deepSeek
     @Published var selectedModelID: String = DeepSeekChatClient.Model.pro.rawValue
     @Published var selectedModelName: String = "DeepSeek V4 Pro"
-    @Published var deepThinking: Bool = true
+    @Published var deepThinking: Bool = false
     @Published var cachedModels: [WuMindProvider: [WuMindModelOption]] = [
         .deepSeek: WuMindModelOption.deepSeekDefaults
     ]
@@ -41,6 +41,7 @@ final class WuMindStore: ObservableObject {
     @Published var preferences: WuMindPreferences = WuMindPreferences()
     @Published var agentModeEnabled: Bool = false
     @Published var webSearchEnabled: Bool = false
+    var resetWebSearchAfterNextTurn: Bool = false
     @Published var runningScheduleID: UUID? = nil
 
     // Background-resilient generation lifecycle state (persists across view close / tab switch / iOS backgrounding)
@@ -63,11 +64,25 @@ final class WuMindStore: ObservableObject {
     @Published var registeredRole: String = ""
     @Published var managedBalanceYuan: Double? = nil
     @Published var managedAccountStatus: WuMindAccountStatus? = nil
-    @Published var managedSelectedModelID: String = ""
-    @Published var managedConfig = WuMindCommercialConfig(pricing: [])
-    @Published var managedCatalogModels: [WuMindCatalogModel] = []
+    @Published var managedSelectedModelID: String = "" {
+        didSet { updateActiveManagedModelCache() }
+    }
+    @Published var managedConfig = WuMindCommercialConfig(pricing: []) {
+        didSet { rebuildManagedCatalogCache() }
+    }
+    @Published var managedCatalogModels: [WuMindCatalogModel] = [] {
+        didSet { rebuildManagedCatalogCache() }
+    }
     @Published var managedPaymentOrders: [WuMindPaymentOrder] = []
     @Published var lastUpstreamBalanceNotice: String? = nil
+
+    // Cached O(1) catalog snapshots (rebuilt only when catalog/config/selection changes)
+    private var _cachedCallableCatalogModels: [WuMindCatalogModel] = []
+    private var _cachedEnabledManagedModels: [WuMindPricingItem] = []
+    private var _cachedEnabledManagedImageModels: [WuMindCatalogModel] = []
+    private var _cachedEnabledManagedImageEditModels: [WuMindCatalogModel] = []
+    private var _cachedEnabledManagedVideoModels: [WuMindCatalogModel] = []
+    private var _cachedActiveManagedModel: WuMindPricingItem? = nil
 
     // Cross-Device Zero-Knowledge Sync state
     @Published var isSyncingCloud: Bool = false
@@ -138,7 +153,7 @@ final class WuMindStore: ObservableObject {
 
     var pendingToolFailures: [WuMindToolFailureNotice] = []
     var streamDirty = false
-    private(set) var activeStorageOwnerID: String = "local"
+    var activeStorageOwnerID: String = "local"
     var pendingDutyHandoffDraft: String? = nil
 
     private func setInlineStatus(_ kind: WuMindStreamBuffer.InlineStatusKind?, text: String?) {
@@ -241,19 +256,22 @@ final class WuMindStore: ObservableObject {
         }
         #endif
         load()
+        rebuildManagedCatalogCache()
     }
 
-    /// Callable catalog models advertised by Gateway (do not hide models client-side if server enabled them).
-    var callableCatalogModels: [WuMindCatalogModel] {
+    private func updateActiveManagedModelCache() {
+        _cachedActiveManagedModel = _cachedEnabledManagedModels.first(where: { $0.id == managedSelectedModelID })
+            ?? _cachedEnabledManagedModels.first
+    }
+
+    func rebuildManagedCatalogCache() {
         let source = managedCatalogModels.isEmpty ? (managedConfig.callableModels ?? []) : managedCatalogModels
-        return source.filter { $0.enabled && !$0.isDeprecated }
-    }
+        let callable = source.filter { $0.enabled && !$0.isDeprecated }
+        _cachedCallableCatalogModels = callable
 
-    /// Strictly CHAT-capable managed models (never exposes image-only or video-only models in Chat picker!).
-    var enabledManagedModels: [WuMindPricingItem] {
-        let chatCatalog = callableCatalogModels.filter(\.supportsChat)
+        let chatCatalog = callable.filter(\.supportsChat)
         if !chatCatalog.isEmpty {
-            return chatCatalog.map { m in
+            _cachedEnabledManagedModels = chatCatalog.map { m in
                 WuMindPricingItem(
                     id: m.id,
                     provider: m.resolvedProvider,
@@ -265,28 +283,45 @@ final class WuMindStore: ObservableObject {
                     enabled: true
                 )
             }
+        } else if managedConfig.callableModels == nil, managedCatalogModels.isEmpty {
+            _cachedEnabledManagedModels = managedConfig.pricing.filter(\.enabled)
+        } else {
+            _cachedEnabledManagedModels = []
         }
-        guard managedConfig.callableModels == nil, managedCatalogModels.isEmpty else { return [] }
-        return managedConfig.pricing.filter(\.enabled)
+
+        _cachedEnabledManagedImageModels = callable.filter { $0.supportsTextToImage || $0.supportsImageEdit }
+        _cachedEnabledManagedImageEditModels = callable.filter(\.supportsImageEdit)
+        _cachedEnabledManagedVideoModels = callable.filter(\.supportsVideo)
+        updateActiveManagedModelCache()
     }
 
-    /// Strictly IMAGE-capable managed models (text-to-image + reference-image edit).
+    /// Callable catalog models advertised by Gateway (cached O(1); do not hide models client-side if server enabled them).
+    var callableCatalogModels: [WuMindCatalogModel] {
+        _cachedCallableCatalogModels
+    }
+
+    /// Strictly CHAT-capable managed models (cached O(1); never exposes image-only or video-only models in Chat picker!).
+    var enabledManagedModels: [WuMindPricingItem] {
+        _cachedEnabledManagedModels
+    }
+
+    /// Strictly IMAGE-capable managed models (cached O(1); text-to-image + reference-image edit).
     var enabledManagedImageModels: [WuMindCatalogModel] {
-        callableCatalogModels.filter { $0.supportsTextToImage || $0.supportsImageEdit }
+        _cachedEnabledManagedImageModels
     }
 
-    /// Strictly REFERENCE-IMAGE-EDIT-capable managed models.
+    /// Strictly REFERENCE-IMAGE-EDIT-capable managed models (cached O(1)).
     var enabledManagedImageEditModels: [WuMindCatalogModel] {
-        callableCatalogModels.filter(\.supportsImageEdit)
+        _cachedEnabledManagedImageEditModels
     }
 
-    /// Strictly VIDEO-capable managed models.
+    /// Strictly VIDEO-capable managed models (cached O(1)).
     var enabledManagedVideoModels: [WuMindCatalogModel] {
-        callableCatalogModels.filter(\.supportsVideo)
+        _cachedEnabledManagedVideoModels
     }
 
     var activeManagedModel: WuMindPricingItem? {
-        enabledManagedModels.first(where: { $0.id == managedSelectedModelID }) ?? enabledManagedModels.first
+        _cachedActiveManagedModel
     }
 
     var activeModelDisplayName: String {
@@ -1063,6 +1098,9 @@ final class WuMindStore: ObservableObject {
 
     func startNewConversation() {
         activeConversationID = nil
+        webSearchEnabled = false
+        agentModeEnabled = false
+        resetWebSearchAfterNextTurn = false
     }
 
     func openConversation(_ id: UUID) {
@@ -1072,6 +1110,8 @@ final class WuMindStore: ObservableObject {
         selectedModelID = convo.modelID
         selectedModelName = convo.modelDisplayName
         deepThinking = convo.deepThinking
+        webSearchEnabled = false
+        resetWebSearchAfterNextTurn = false
         activeProjectID = convo.projectID
         scheduleSave()
     }
@@ -3442,6 +3482,10 @@ final class WuMindStore: ObservableObject {
         pendingToolFailures = []
         streamDirty = false
         streamBuffer.reset()
+        if resetWebSearchAfterNextTurn {
+            webSearchEnabled = false
+            resetWebSearchAfterNextTurn = false
+        }
 
         saveNow()
         if state == .complete && preferences.backgroundNotificationsEnabled && UIApplication.shared.applicationState != .active {

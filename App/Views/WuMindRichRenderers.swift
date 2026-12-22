@@ -989,7 +989,18 @@ enum WuMindCodeSyntaxHighlighter {
     private static let commentRegex = try? NSRegularExpression(pattern: commentPattern)
     private static let typeRegex = try? NSRegularExpression(pattern: typePattern)
 
+    @MainActor private static var cache: [String: AttributedString] = [:]
+    @MainActor private static var cacheOrder: [String] = []
+    private static let maxCacheEntries = 96
+
+    @MainActor
     static func highlight(_ code: String, language: String) -> AttributedString {
+        let lowerLang = language.lowercased()
+        let key = "\(lowerLang)|\(code.utf8.count)|\(code.hashValue)"
+        if let hit = cache[key] {
+            return hit
+        }
+
         let baseColor = Color(red: 0.90, green: 0.93, blue: 0.98)
         var attributed = AttributedString(code)
         attributed.foregroundColor = baseColor
@@ -997,7 +1008,6 @@ enum WuMindCodeSyntaxHighlighter {
         guard code.utf8.count <= 24_000 else { return attributed }
 
         let nsRange = NSRange(code.startIndex..., in: code)
-        let lowerLang = language.lowercased()
 
         func paint(_ regex: NSRegularExpression?, color: Color) {
             guard let regex else { return }
@@ -1019,6 +1029,13 @@ enum WuMindCodeSyntaxHighlighter {
         if lowerLang != "css" && lowerLang != "html" && lowerLang != "xml" {
             paint(commentRegex, color: Color(red: 0.55, green: 0.61, blue: 0.70))
         }
+
+        if cacheOrder.count >= maxCacheEntries, let oldest = cacheOrder.first {
+            cacheOrder.removeFirst()
+            cache.removeValue(forKey: oldest)
+        }
+        cache[key] = attributed
+        cacheOrder.append(key)
         return attributed
     }
 }

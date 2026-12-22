@@ -465,7 +465,7 @@ struct WuMindConversation: Codable, Identifiable, Equatable, Sendable {
          provider: WuMindProvider = .deepSeek,
          modelID: String = DeepSeekChatClient.Model.pro.rawValue,
          modelDisplayName: String = "DeepSeek V4 Pro",
-         deepThinking: Bool = true,
+         deepThinking: Bool = false,
          isPinned: Bool = false,
          createdAt: Date = Date(),
          updatedAt: Date = Date(),

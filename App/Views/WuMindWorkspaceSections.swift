@@ -854,6 +854,7 @@ private struct WuMindMainTabContentView: View {
                         store.selectSkill(skill)
                     }
                     store.webSearchEnabled = true
+                    store.resetWebSearchAfterNextTurn = true
                     store.agentModeEnabled = true
                     selectedChatBuild = nil
                     selectedMainTab = .chat
@@ -1994,7 +1995,7 @@ private struct WuMindTranscriptColumnStack: View {
                     )
                     .frame(minHeight: max(0, viewportHeight - 44))
                 } else {
-                    if !isTemporaryChat {
+                    if !isTemporaryChat && turns.count >= 3 {
                         WuMindTranscriptUtilityBarView(
                             turnCount: turns.count,
                             elevatedSurface: elevatedSurface,
@@ -2465,6 +2466,7 @@ private struct WuMindWelcomeCanvasView: View {
                             subtleBorder: subtleBorder
                         ) {
                             store.webSearchEnabled = true
+                            store.resetWebSearchAfterNextTurn = true
                             draftState.setText("请帮我联网查证并整理最新进展，标注原文来源：")
                             composerFocused.wrappedValue = true
                         }
@@ -2507,6 +2509,7 @@ private struct WuMindWelcomeCanvasView: View {
                             subtleBorder: subtleBorder
                         ) {
                             store.webSearchEnabled = true
+                            store.resetWebSearchAfterNextTurn = true
                             store.agentModeEnabled = true
                             draftState.setText("请联网深度调研以下主题并附原始链接：")
                             composerFocused.wrappedValue = true
