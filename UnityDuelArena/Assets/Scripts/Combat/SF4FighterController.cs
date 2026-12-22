@@ -374,7 +374,9 @@ namespace BladeRift.SF4
             bool frontActive;
             float priorFacing;
             float brace;
-            float finisherReturn;
+            float finisherReturn, recoilReturn;
+            public bool LeavingCrossing => recoilReturn > 0f;
+            const float RecoilLift = 5f / 60f;
             MoveId startingCut, lastFormMove;
             bool turningFromCross;
             float cutDrop;
@@ -449,6 +451,14 @@ namespace BladeRift.SF4
                         break;
                     // The rear pivot and low sweep pass through their own
                     // intermediate grips before rejoining the contact pose.
+                    case MoveId.Kick:
+                        // A short recoil can end with the rib cage still
+                        // turning. Keep that grip through the pivot and finish
+                        // the chest turn before the foot becomes active.
+                        if (!LeavingCrossing) return fallback;
+                        joinAge = 4;
+                        bodyTicks = 8;
+                        break;
                     case MoveId.KickForward:   joinAge = 4; bodyTicks = 6; break;
                     case MoveId.KickDown:      joinAge = 12; bodyTicks = 8; break;
                     case MoveId.KickBack:      joinAge = 9; bodyTicks = 7; break;
@@ -469,6 +479,14 @@ namespace BladeRift.SF4
                 if (startingCut != MoveId.None && startingCut == move && age < joinAge)
                 {
                     if (turningFromCross) return SF4WuSwordForm.TurnFromCross(cutOrigin, age);
+                    if (move == MoveId.Kick)
+                    {
+                        // Follow each key in order. The later upper-arm
+                        // keys pass 180 degrees from ready, so interpolating
+                        // straight to one of them can wind the wrong way.
+                        var pivot = SF4WuSwordForm.Sample(move, age, 0f, 0f, 0f);
+                        return cutOrigin.Blend(pivot, (age + 1f) / (joinAge + 1f));
+                    }
                     if (move == MoveId.KickDown || move == MoveId.KickBack)
                         return SF4WuSwordForm.PivotGrip(move, cutOrigin, age, joinAge);
                     // Ages 0 through joinAge lead directly into the authored
@@ -551,6 +569,14 @@ namespace BladeRift.SF4
                 // longer torso turn only into an immediate return to guard.
                 finisherReturn = f.CurrentMove == MoveId.Finisher && !f.MoveStartedAirborne ? .10f :
                     f.CurrentMove == MoveId.None && f.StunTicks == 0 ? Mathf.Max(0f,finisherReturn-dt) : 0f;
+                // Only the displayed arm needs a little more time after
+                // a grounded blade crossing. Do not extend stun or guard
+                // lockout. A confirmed block still takes the fast path below.
+                if (f.CourtBladeRecoil) recoilReturn = .10f;
+                else if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.DizzyTicks > 0)
+                    recoilReturn = 0f;
+                else if (!f.hitStopFrozenNow)
+                    recoilReturn = Mathf.Max(0f, recoilReturn - dt);
                 // Reversing a tap continues from the current grip. An attack takes
                 // its own track immediately. Never play a release over a counter.
                 if (f.CurrentMove != MoveId.None || !frontActive || !tracking)
@@ -562,8 +588,11 @@ namespace BladeRift.SF4
                     if (defending && (f.RiposteWindowTicks == SF4CourtTempo.ReplyTicks || f.StunTicks > 0))
                         brace = 1f;
                     else
-                        brace = Mathf.MoveTowards(brace,defending ? 1f : 0f,Mathf.Max(0f,dt) /
-                            (defending ? SF4WuSwordForm.BraceSeconds : SF4WuSwordForm.LowerSeconds));
+                    {
+                        float lift = LeavingCrossing && f.CatchTicks == 0 ? RecoilLift : SF4WuSwordForm.BraceSeconds;
+                        brace = Mathf.MoveTowards(brace, defending ? 1f : 0f, Mathf.Max(0f,dt) /
+                            (defending ? lift : SF4WuSwordForm.LowerSeconds));
+                    }
                 }
                 SettleShoulder(f, dt, defending);
                 // Follow the torso's existing poise cycle and the actual
@@ -777,7 +806,7 @@ namespace BladeRift.SF4
             void RestoreShoulder()
             {
                 RemoveFreeFold();
-                freeFold = stepFold = 0f;
+                freeFold = stepFold = recoilReturn = 0f;
                 if (arm != null && (restWeight > 0f || cutDrop > 0f)) arm.localPosition = swordSocket;
                 restWeight = cutDrop = 0f;
                 lastFormMove = MoveId.None;
@@ -2508,7 +2537,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     {
                         float blendDur = string.Equals(primary, "guard", StringComparison.OrdinalIgnoreCase) ? 0.050f : 0.068f;
                         if (wuDisplay != null && UseCourtGuard && primary == "guard" && StunTicks == 0)
-                            blendDur = wuDisplay.LeavingFinisher ? 7f / 60f : SF4WuSwordForm.ChestSeconds;
+                            blendDur = wuDisplay.LeavingFinisher || (wuDisplay.LeavingCrossing && CatchTicks == 0)
+                                ? 7f / 60f : SF4WuSwordForm.ChestSeconds;
                         if (Hero == HeroId.WuYong && CurrentMove == MoveId.Phase2Ultimate && ShunGokuLocked)
                             blendDur = MoveAge < UltimateCatalog.WuYongFirstSlashTick ? 2f / 60f : 4f / 60f;
                         CapturePoseInertialization(blendDur);

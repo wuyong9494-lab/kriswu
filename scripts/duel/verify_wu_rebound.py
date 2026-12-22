@@ -57,6 +57,72 @@ def verify_choices(path, choices):
     print(len(records), "post-clash choices on both sides and facings")
 
 
+def verify_followups(path, control=None):
+    """Compare the handoff from recoil at each actual recovery time."""
+    rows = read(path / "cross_pose.csv")
+    choices = read(path / "cross_choice.csv")
+    keys = ("side", "line", "plan")
+    def group(records, tick):
+        return {tuple(r[k] for k in keys) + (int(r[tick]),): r for r in records}
+
+    inputs = group((r for r in choices if r["me"] == "0"), "after")
+    poses = group(rows, "t")
+    check(len(poses) == len(rows) == 48 * 35 and poses.keys() == inputs.keys(),
+          "Incomplete Wu follow-up capture")
+    if control:
+        check(choices == read(control / "cross_choice.csv"), "Changed clash or follow-up gameplay")
+        previous = group(read(control / "cross_pose.csv"), "t")
+        check(previous.keys() == poses.keys(), "Mismatched control")
+    for key, r in poses.items():
+        check(all(math.isfinite(float(v)) for k, v in r.items() if k not in ("plan", "move")),
+              f"Invalid pose {key}")
+        check(all(r[k] == inputs[key][k] for k in ("move", "age", "guard", "stun", "stop")),
+              f"Wrong input record {key}")
+        check(r["face"] == r["side"] and 0 <= float(r["bindError"]) <= .005 and
+              all(0 < float(r[k]) < 1 for k in ("viewTipX", "viewTipY")), f"Lost blade {key}")
+        check(19 <= float(r["flex"]) <= 100 and 0 <= float(r["wrist"]) <= 32 and
+              abs(float(r["roll"])) <= 72.1 and abs(float(r["foreRoll"])) <= 36, f"Arm limit {key}")
+
+    def xyz(row, prefix):
+        return tuple(float(row[prefix+k]) - float(row["r"+k]) for k in "xyz")
+
+    def peaks(track, start):
+        # Measure relative to the player so the slide off the clash cannot
+        # hide a snap in the upper arm. Both endpoints count.
+        return [max(math.dist(xyz(track[t-1], bone), xyz(track[t], bone))
+                    for t in range(start, start+8)) for bone in "sewht"]
+
+    maxima = {}
+    for base in sorted({k[:-1] for k in poses}):
+        side, line, plan = base
+        track = [poses[base+(t,)] for t in range(35)]
+        ready = int(track[0]["stun"]) + 4
+        guard = plan == "brace"
+        kick = plan in ("change", "last", "late")
+        first = ready-1 if guard else ready
+        if control:
+            old = [previous[base+(t,)] for t in range(35)]
+            # Only the opening of the actual follow-up may differ. Include
+            # the last two wind-up samples and the full live contact.
+            for i, (before, after) in enumerate(zip(old, track)):
+                if (kick or guard) and first <= i < first+9:
+                    continue
+                check(all(math.dist(xyz(before,k), xyz(after,k)) < .002 for k in "sewhbt"),
+                      f"Unrelated joint or contact changed {base} t{i}")
+        if not kick and not guard:
+            continue
+        if guard:
+            check(all(float(r["ty"]) - float(r["by"]) > 1.40 for r in track[first+4:first+10]),
+                  f"Guard not upright {base}")
+        label = "guard" if guard else ("late kick" if plan == "late" else "kick")
+        values = peaks(track, first)
+        maxima[label] = [max(a,b) for a,b in zip(maxima.get(label, values), values)]
+        limits = (.24,.25,.26,.27,.68) if guard else (.265,.27,.27,.28,.59)
+        check(all(a < b for a,b in zip(values, limits)), f"Follow-up jump {base} {values}")
+    for label, stats in maxima.items():
+        print(label, "peak shoulder / elbow / wrist / grip / point", *(round(v,4) for v in stats))
+
+
 def verify_crossing(path):
     tracks = read(path / "cross_input.csv")
     check(len(tracks) == 18, "Missing direction pairs")
@@ -100,6 +166,7 @@ def verify_forward_arc(path):
 def verify(directory, control=None, images=False):
     if (directory / "cross_input.csv").exists() or (directory / "lead_R_forward_024.jpg").exists():
         verify_crossing(directory)
+        verify_followups(directory, control if control and (control / "cross_pose.csv").exists() else None)
         verify_forward_arc(directory)
     if control:
         compare(control, directory)
