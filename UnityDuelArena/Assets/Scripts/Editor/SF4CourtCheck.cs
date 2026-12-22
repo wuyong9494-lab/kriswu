@@ -980,13 +980,25 @@ namespace BladeRift.SF4.Editor
                 Bounds bounds=hand[0].box;
                 foreach (var face in hand) bounds.Encapsulate(face.box);
                 var hits=new int[9];
+                Vector3 contact=Vector3.zero;
+                int count=0;
                 foreach (var face in nearby)
                 {
                     if (!bounds.Intersects(face.box)) continue;
                     foreach (var triangle in hand)
-                        if (triangle.Crosses(face)) { ++hits[face.part]; break; }
+                    {
+                        if (!triangle.Crosses(face)) continue;
+                        ++hits[face.part];
+                        // Approximate the affected patch of glove, in world axes.
+                        // These are diagnostics only, never gameplay contacts.
+                        contact+=(triangle.a+triangle.b+triangle.c)/3f - bounds.center;
+                        ++count;
+                        break;
+                    }
                 }
+                if (count>0) contact/=count;
                 log.WriteLine(string.Join(",",tick,total,visible,opponent,hand.Count,nearby.Count,
+                    CourtNumber(contact.x),CourtNumber(contact.y),CourtNumber(contact.z),
                     hits[3],hits[2],hits[4],hits[5],hits[7],hits[8],hits[1]));
             }
         }
@@ -1319,7 +1331,7 @@ namespace BladeRift.SF4.Editor
                     openingLog?.WriteLine(coverageHeader);
                     using var turnLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"turn_{side}.csv"),false) : null;
-                    turnLog?.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,opponent,legs,details,top,body,armor,other");
+                    turnLog?.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other");
                     using var freeLog = gloveLog!=null
                         ? new StreamWriter(Path.Combine(dir,$"free_{side}.csv"),false) : null;
                     freeLog?.WriteLine("t,move,age,stop,clavicle,upper,lower,turn,gap,elbow,wx,wy,wz");
