@@ -1503,7 +1503,7 @@ namespace BladeRift.SF4.Editor
                             if (turning) turnLog?.WriteLine(audit.faces);
                             if (entrySample) openingLog?.WriteLine(audit.pixels);
                         }
-                        else if (auditGrip && key=="combo" && tick>=24 && tick<=31)
+                        else if (auditGrip && key=="combo" && tick>=24 && tick<=36)
                         {
                             var middle=MeasureSwordHand(linkPixels,cam,f,g,grip,key,tick,linkMesh);
                             if (entrySample) openingLog?.WriteLine(middle.pixels);

@@ -58,6 +58,26 @@ def attack(side, name, rows, body, effects):
           round(yaw[10], 2), round(sweep, 2), round(min(edges), 3), impact[0]["axisDistance"])
 
 
+def verify_link(path, side):
+    masks = read(path / f"link_pixels_{side}.csv")
+    mesh = read(path / f"link_surfaces_{side}.csv")
+    ticks = list(range(24, 37))
+    for r, m in zip(masks, mesh):
+        tick = int(r["t"])
+        check(r["test"] == "combo" and r["t"] == m["t"] and int(r["hands"]) == 1,
+              f"Bad second cut probe {side} {tick}")
+        check(0 < int(r["visible"]) <= int(r["total"]) and float(m["gloveBindError"]) <= .005,
+              f"Hidden or unbound second cut {side} {tick}")
+        if tick == 27:
+            check(4 * int(r["visible"]) >= int(r["total"]), f"Obscured grip {side} {tick}")
+        hits = {k: int(m[k]) for k in ("top", "body", "armor", "legs", "details", "opponent", "other")
+                if int(m[k])}
+        check(not hits, f"Crossed glove on second cut {side} {tick} {hits}")
+    check([int(r["t"]) for r in masks] == [int(m["t"]) for m in mesh] == ticks,
+          f"Incomplete second cut {side}")
+    print(side, "second cut mesh samples", len(mesh))
+
+
 def verify(path):
     data = read(path / "ward.csv")
     timeline = read(path / "round_WuYong.csv")
@@ -68,6 +88,8 @@ def verify(path):
                                          r["otherhp"] == distant[0]["otherhp"] and
                                          r["crossings"] == "0" for r in distant),
               f"Four metre whiff changed {side}")
+        if (path / "link_pixels_1.csv").exists():
+            verify_link(path, side)
         body = read(path / f"opener_body_{side}.csv")
         effects = read(path / f"fx_WuYong_{side}.csv")
         for key in ("jab", "combo"):

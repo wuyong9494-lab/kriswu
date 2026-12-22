@@ -435,7 +435,7 @@ namespace BladeRift.SF4
                     case MoveId.Jab:      joinAge = 2; bodyTicks = 8; break;
                     case MoveId.Cross:
                         stepToCross = lastFormMove == MoveId.Jab && usedStepCut;
-                        joinAge = stepToCross ? 7 : 6;
+                        joinAge = stepToCross ? 12 : 6;
                         bodyTicks = 9;
                         break;
                     // Grounded entries. The old 3-4 tick torso fade took
@@ -716,7 +716,8 @@ namespace BladeRift.SF4
                 // elbow drop before it crosses the grip in the far camera.
                 bool second = stepToCross && f.CurrentMove == MoveId.Cross &&
                     f.StunTicks == 0 && !f.MoveStartedAirborne && f.MoveAge < 7;
-                float dip = second ? 14f * (1f - Mathf.Cos((f.MoveAge + 1f) * (Mathf.PI / 4f))) : 0f;
+                float phase = f.MoveAge < 3 ? (f.MoveAge + 1f) / 3f : (7f - f.MoveAge) / 4f;
+                float dip = second ? 14f * (1f - Mathf.Cos(phase * Mathf.PI)) : 0f;
                 if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));

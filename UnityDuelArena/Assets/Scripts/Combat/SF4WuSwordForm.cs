@@ -78,12 +78,26 @@ namespace BladeRift.SF4
             new Quaternion(0.37462782f,0.11727508f,-0.11227881f,0.91284940f),
             new Quaternion(-0.25798984f,0.40064173f,0.02103309f,0.87891129f));
 
+        // Keep the knuckles outside the free shoulder as it rolls under
+        // the second cut. Rejoin the normal Cross on its first live frame.
+        static readonly Pose[] passSleeve =
+        {
+            new Pose(4, new Quaternion(-0.40854674f,0.88456354f,0.20397406f,-0.09503420f), new Quaternion(0.26851556f,0.07448695f,-0.10194372f,0.95496522f), new Quaternion(-0.23688732f,0.25361918f,-0.08545136f,0.93394848f)),
+            new Pose(5, new Quaternion(-0.40932730f,0.86746262f,0.11223861f,-0.25954241f), new Quaternion(0.22114134f,0.02834402f,-0.09739388f,0.96995235f), new Quaternion(-0.17876558f,0.10534483f,-0.18728649f,0.96014015f)),
+            new Pose(6, new Quaternion(-0.38127805f,0.82825844f,0.06648950f,-0.40520876f), new Quaternion(0.24978004f,-0.00947941f,-0.11401634f,0.96151981f), new Quaternion(-0.12324101f,-0.02913542f,-0.22782032f,0.96543290f)),
+            new Pose(7, new Quaternion(-0.34718688f,0.79184247f,0.08272143f,-0.49558445f), new Quaternion(0.32629233f,-0.02517834f,-0.14444421f,0.93382827f), new Quaternion(-0.09978865f,-0.11792932f,-0.19028340f,0.96949839f)),
+            new Pose(8, new Quaternion(0.31862685f,-0.76890298f,-0.11359807f,0.54255010f), new Quaternion(0.39322596f,-0.03677746f,-0.18092497f,0.90071467f), new Quaternion(-0.11242936f,-0.16691273f,-0.10455081f,0.97394502f)),
+            new Pose(9, new Quaternion(0.27827313f,-0.75304517f,-0.12532082f,0.58290799f), new Quaternion(0.44615928f,-0.06619202f,-0.22454503f,0.86379398f), new Quaternion(-0.14900157f,-0.19742319f,-0.00127994f,0.96892775f)),
+            new Pose(10, new Quaternion(0.23451293f,-0.73822346f,-0.12589444f,0.61982288f), new Quaternion(0.47919887f,-0.10359424f,-0.27068435f,0.82847249f), new Quaternion(-0.18354262f,-0.20912369f,0.08660161f,0.95659790f)),
+            new Pose(11, new Quaternion(-0.19855435f,0.72506778f,0.11059618f,-0.65009336f), new Quaternion(0.47494693f,-0.14843648f,-0.30481705f,0.81208288f), new Quaternion(-0.20213757f,-0.20962982f,0.13216422f,0.94748528f)),
+        };
+
         internal static Pose LinkStepCut(Pose from, int age)
         {
+            if (age >= 4) return passSleeve[age - 4];
             float t = (age + 1f) / 8f;
             float u = t + .22f * t * (1f - t) * (2f * t - 1f);
-            if (u <= .5f) return from.Blend(stepLink, 2f * u);
-            return stepLink.Blend(Sample(MoveId.Cross, 7, 0f, 0f, 0f), 2f * u - 1f);
+            return from.Blend(stepLink, 2f * u);
         }
 
         static readonly Pose[] jab =
