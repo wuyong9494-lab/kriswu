@@ -7,7 +7,7 @@ import sys
 
 
 MOVES = {"jab": 1, "heavy": 4, "forward": 5, "back": 8, "down": 7, "up": 6, "kickD": 12, "combo": 2}
-RATES = [(60, 0), (120, 0), (30, 0), (30, 1)]
+RATES = [(60, 0), (90, 0), (120, 0), (30, 0), (30, 1)]
 
 
 def rows(path):

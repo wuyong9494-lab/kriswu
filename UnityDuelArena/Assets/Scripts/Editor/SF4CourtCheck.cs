@@ -1432,9 +1432,10 @@ namespace BladeRift.SF4.Editor
             var rt=new RenderTexture(640,360,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
             rt.Create();
             var img=new Texture2D(rt.width,rt.height,TextureFormat.RGB24,false);
-            void SetTrial(bool active) => h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
+            void SetTrial(bool active, bool practice=false) => h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
                 playerHero=hero, opponentHero=g.Hero, glbRootPath=assets, stageTheme=StageThemeId.Sanctuary,
-                aiDifficulty=1, courtRules=true, enable20ClashBind=true, courtTrial=active, roundsToWin=active ? 1 : 2
+                aiDifficulty=1, courtRules=true, enable20ClashBind=true, courtTrial=active, roundsToWin=active ? 1 : 2,
+                practiceMode=practice, practiceDummyMode=0
             });
             SetTrial(false);
             // Always retain every tick. Optional contact sheets can omit redundant
@@ -1697,15 +1698,12 @@ namespace BladeRift.SF4.Editor
                 {
                     // Drive the host input and render-frame accumulator, including
                     // frames with zero and two combat ticks. Keep P2 stationary.
-                    engine.SetLaunchConfigForTest(new MatchLaunchConfig {
-                        playerHero=hero, opponentHero=g.Hero, stageTheme=StageThemeId.Sanctuary,
-                        aiDifficulty=1, glbRootPath=assets, p2ControlMode=1
-                    });
+                    SetTrial(false,practice:true);
                     using var probes = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"cadence_steel.csv"));
                     using var output = new StreamWriter(Path.Combine(dir,"cadence.csv"),false);
                     output.WriteLine("side,test,t,move,age,stop,hp,roll,flex,wrist,bind,u,v,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz");
                     foreach (int face in new[]{1,-1})
-                    foreach (int hz in new[]{60,120,30})
+                    foreach (int hz in new[]{60,90,120,30})
                     foreach (int phase in hz==30 ? new[]{0,1} : new[]{0})
                     foreach (string sample in new[]{"jab","heavy","forward","back","down","up","kickD","combo"})
                     {
