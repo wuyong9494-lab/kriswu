@@ -399,3 +399,12 @@ python3 scripts/duel/verify_court_edges.py build/sf4-screenshots --strict --csv 
 - `python3 scripts/duel/verify_wu_fit.py 本次目录` 核对 18 组动作。右向角色的骨骼用于重建，左右两边的刀具都用对局里实际蒙皮的三角形检查。招式、翻滚与投技、受击分别记录在 `form_steel.csv`、`pivot_steel.csv`、`flinch_steel.csv`。招式测试还会检查刀尖出画、刀刃命中方向、连招转向和后踢的关节速度。
 - 带录像时运行 `python3 scripts/duel/verify_wu_steel.py 本次目录/ward.csv`、`python3 scripts/duel/verify_front_guard.py 本次目录/ward.csv --require-images` 和 `python3 scripts/duel/verify_wu_flinch.py 本次目录`。刀身、刀镡和柄尾的网格按每秒 60 个模拟步取样。步间检查用胸、头、髋部的简化形体估计，柄尾步间距离只作预警。
 - 对照文件名为 `form_R_kickD_033.jpg` 和 `form_L_kickD_033.jpg`，编号包含命中停顿。下扫腿逐步录制，其余十二组每两步录一张。翻滚和投技每四步录一张，另外记录首次转防。受击录像从第 12 步到第 69 步。录屏用于观察画面，碰撞计数以当次 CSV 为准。
+
+### 吴庸低位刀身反光
+
+用 `[low-steel] [steel-fit] [unity-only]` 触发 Unity 检查，解压 `court-bouts`。在装有 NumPy 和 Pillow 的环境运行
+`python3 scripts/duel/verify_low_steel.py 本次目录 --csv steel.csv`，同时保留 `verify_wu_cadence.py` 的对局回归。
+
+- 每个采样点使用同一台 640 × 360 对局相机和同一模拟帧。先将材质的 `_CourtLowReflection` 临时设为零，拍摄 `base_*.png`，再恢复并拍摄 `lit_*.png`。竖刀碰撞时两次渲染之间仍可能出现特效变化，因此格挡样本只供人工核对。
+- 脚本以刀镡到刀尖的投影为轴线，排除两端。从颜色变化达到 5 个等级的像素中提取每个横截面的刀身中位亮度，与原帧两侧 9 至 11 像素处的背景比较。两侧背景中位亮度均不超过 82、各自极差不超过 36 才计入。单位是 8 位 sRGB 亮度差，数值不代表整刀可见率。
+- `stroke` 为有效横截面至少 30 条的挥刀帧，`sparse` 为样本较少的挥刀帧，`lift` 为提刀对照，`impact` 为格挡特效帧。每个动作和朝向分别检查对比度增量、过曝及刀身外的大幅变化。采集场地为 Sanctuary，竹林祠和手机显示仍需分别检查。
