@@ -182,7 +182,11 @@ jobs:
               python3 scripts/duel/verify_wu_third.py build/sf4-screenshots
               exit 0
             fi
-            if [[ "$COURT_SWINGS" == cadence || "$COURT_SWINGS" == return || "$COURT_SWINGS" == reflect || "$COURT_SWINGS" == contact || "$COURT_SWINGS" == posture ]]; then
+            if [[ "$COURT_SWINGS" == posture ]]; then
+              python3 scripts/duel/verify_wu_posture_arc.py build/sf4-screenshots
+              exit 0
+            fi
+            if [[ "$COURT_SWINGS" == cadence || "$COURT_SWINGS" == return || "$COURT_SWINGS" == reflect || "$COURT_SWINGS" == contact ]]; then
               python3 scripts/duel/verify_wu_cadence.py build/sf4-screenshots
               exit 0
             fi

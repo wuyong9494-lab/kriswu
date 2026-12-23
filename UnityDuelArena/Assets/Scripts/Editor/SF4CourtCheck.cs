@@ -1779,7 +1779,10 @@ namespace BladeRift.SF4.Editor
                         SaveCourtFrame(h,Path.Combine(dir,$"touch_{action}_{side}_{tick:D3}.jpg"),rt,img,firstContactPicture,false);
                         firstContactPicture=false;
                     }
-                    var cases = thirdStudy ? new[]{"16","19","22","31","37"} :
+                    // The posture pass below has its own two-player setup and
+                    // host playback. Avoid duplicating the full cadence sweep.
+                    var cases = postureArc ? Array.Empty<string>() :
+                        thirdStudy ? new[]{"16","19","22","31","37"} :
                         new[]{"jab","heavy","forward","back","down","up","kickD","combo","combo16","combo17"};
                     foreach (int face in new[]{1,-1})
                     foreach (int hz in new[]{60,90,120,30})
@@ -1887,7 +1890,8 @@ namespace BladeRift.SF4.Editor
                     // A stationary dummy cannot expose premature clashes. Line
                     // up the advancing blade and an opposing heavy on the same
                     // active tick, then vary the spacing and reverse the court.
-                    if (!thirdStudy)
+                    if (postureArc) SetTrial(false);
+                    else if (!thirdStudy)
                     {
                         SetTrial(false);
                         using var clashes = new StreamWriter(Path.Combine(dir,"stride_duel.csv"),false);

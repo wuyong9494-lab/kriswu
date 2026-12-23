@@ -11,9 +11,9 @@ import math
 from pathlib import Path
 
 if __package__:
-    from .verify_wu_cadence import rows, verify as verify_cadence
+    from .verify_wu_cadence import check_finish, rows, verify as verify_cadence
 else:
-    from verify_wu_cadence import rows, verify as verify_cadence
+    from verify_wu_cadence import check_finish, rows, verify as verify_cadence
 
 
 def timeline(folder):
@@ -57,12 +57,14 @@ def verify_ko(folder):
         print("KO", side, "light at 37 / 45", frames[37]["light"], frames[45]["light"])
 
 
-def compare(folder, baseline):
+def compare(folder, baseline, *, posture_only=False):
     columns = {
         "cadence.csv": "side test t move age stop hp press path zone bladeFraction gap",
         "last_cut.csv": "side test t move age stop hp foeHP posture enemyPosture "
                         "blocks deflects breaks dizzy reply input effect",
     }
+    if posture_only:
+        del columns["cadence.csv"]
     for name, keys in columns.items():
         actual = list(rows(folder / name))
         old = list(rows(baseline / name))
@@ -73,8 +75,11 @@ def compare(folder, baseline):
         print("Compared", name, len(actual), "frames")
 
 
-def verify(folder, output=None):
-    verify_cadence(folder)
+def verify(folder, output=None, *, posture_only=False):
+    if posture_only:
+        check_finish(folder)
+    else:
+        verify_cadence(folder)
     tracks = timeline(folder)
     expected = Counter()
     for filename in ("cadence.csv", "last_cut.csv"):
@@ -146,7 +151,8 @@ def verify(folder, output=None):
             measured.append(dict(side=side, case=case, hz=hz, frame=i, loss=loss, stop=r["stop"],
                                  spark=r["kind"], vertices=r["vertices"], load=load, odachi=sounds,
                                  body=r["body"] if steel else "", light=r["light"], offset=offset))
-    require((counts["steel"], counts["guard"], counts["kick"], counts["peak"]) == (122, 6, 10, 16),
+    coverage = (2, 6, 0, 6) if posture_only else (122, 6, 10, 16)
+    require((counts["steel"], counts["guard"], counts["kick"], counts["peak"]) == coverage,
             f"Unexpected coverage {counts}")
     print("Contacts", len(measured), dict(counts))
     if output:
