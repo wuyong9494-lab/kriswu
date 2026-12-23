@@ -2055,6 +2055,7 @@ namespace BladeRift.SF4.Editor
                 {
                     CaptureBladeReads();
                     CapturePressure();
+                    if (gripOnly) CaptureLines();
                 }
                 if (gripOnly) return;
                 if (defenseOnly && steel != null)
@@ -2126,6 +2127,50 @@ namespace BladeRift.SF4.Editor
                 }
                 // Same camera, inputs and time base as actual blade reads. Only
                 // the light fighter's late stick choice changes between takes.
+                // Start the direction well before contact, then try a late
+                // reversal. This is separate from the two-tick pressure cases.
+                void CaptureLines()
+                {
+                    using var log = new StreamWriter(Path.Combine(dir,"lines.csv"),false);
+                    log.WriteLine("side,plan,t,input,move,age,posture,loss,foeLoss,clashes,outcome,roll,foreRoll,flex,wrist,step,hx,hy,bx,by,tx,ty,shot");
+                    int jabStart = SF4HeroCatalog.FrameData(f.Hero,MoveId.Jab).startup;
+                    int heavyStart = SF4HeroCatalog.FrameData(g.Hero,MoveId.Heavy).startup;
+                    foreach (int face in new[]{1,-1})
+                    foreach (string plan in new[]{"press","yield","hold","switch"})
+                    {
+                        Begin(face,1.30f);
+                        int first = engine.CrossingsForTest, hp = f.Health, otherHP = g.Health;
+                        Quaternion prior = arm.localRotation;
+                        string prefix=$"line_{face}_{plan}";
+                        using var mesh = new StreamWriter(Path.Combine(dir,prefix+".csv"),false);
+                        mesh.WriteLine("t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError");
+                        for (int t=-heavyStart;t<=0;++t)
+                        {
+                            int line = plan=="hold" ? 0 : plan=="yield" || (plan=="switch" && t>=-4) ? -1 : 1;
+                            var p=new FighterInputState { weaponPressed=t==-jabStart, moveX=t>=-8 ? face*line : 0 };
+                            var q=new FighterInputState { weaponHeldHeavy=t==-heavyStart, moveX=t>=-2 ? -face : 0 };
+                            Step(p,q);
+                            if (t>=-9)
+                            {
+                                f.SampleCrossing(out var heel,out var tip);
+                                var palm=cam.WorldToViewportPoint(grip.position);
+                                var blade=cam.WorldToViewportPoint(heel);
+                                var point=cam.WorldToViewportPoint(tip);
+                                string shot=$"{prefix}_{t+9:00}.jpg";
+                                log.WriteLine(string.Join(",",face,plan,t,p.moveX,f.CurrentMove,f.MoveAge,
+                                    f.GuardMeter,hp-f.Health,otherHP-g.Health,engine.CrossingsForTest-first,
+                                    h.Vfx.CourtCrossingForTest,CourtNumber(Twist(arm.localRotation)),
+                                    CourtNumber(Twist(fore.localRotation)),CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
+                                    CourtNumber(Quaternion.Angle(prior,arm.localRotation)),CourtNumber(palm.x),CourtNumber(palm.y),
+                                    CourtNumber(blade.x),CourtNumber(blade.y),CourtNumber(point.x),CourtNumber(point.y),shot));
+                                MeasureSwordHand(null,cam,f,g,grip,plan,t,mesh);
+                                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                            }
+                            prior=arm.localRotation;
+                        }
+                    }
+                }
+
                 void CapturePressure()
                 {
                     using var helmet = new CourtHelmet(f);

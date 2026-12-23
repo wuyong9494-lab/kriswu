@@ -63,6 +63,7 @@ namespace BladeRift.SF4
         internal bool CourtReply, ReplyLanded, StrongCatch;
         // Presentation only. Two blades met without a body hit.
         internal bool CourtBladeRecoil;
+        private int courtSwingLine;
         public int CatchCooldown { get; set; }
         public void SampleCrossing(out Vector3 from, out Vector3 to)
         {
@@ -339,6 +340,7 @@ namespace BladeRift.SF4
             float restWeight;
             float retraction, freeFold, stepFold, openHandTurn;
             bool usedStepCut;
+            float lineWeight;
             Quaternion freeSource, freeResult;
             bool folded;
             Quaternion previous, previousHand, previousFore;
@@ -626,6 +628,20 @@ namespace BladeRift.SF4
                 float follow = restWeight * Mathf.Lerp(1.55f * poise, give, brace);
                 usedStepCut = f.CurrentMove == MoveId.Jab && f.UseStepCut;
                 var pose = SwordPose(f.CurrentMove, f.MoveAge, follow, usedStepCut);
+                // Only the display track anticipates the held line. Reversing
+                // goes through neutral. A stop cannot advance the preparation.
+                if (!usedStepCut || f.MoveAge < 2 || f.MoveAge >= 10 ||
+                    f.StunTicks > 0 || f.CourtReply || f.RiposteArmed)
+                    lineWeight = 0f;
+                else
+                {
+                    if (!f.hitStopFrozenNow)
+                    {
+                        if (lineWeight * f.courtSwingLine < 0f) lineWeight = 0f;
+                        else lineWeight = Mathf.MoveTowards(lineWeight, f.courtSwingLine, Mathf.Max(0f, dt) * 36f);
+                    }
+                    pose = SF4WuSwordForm.ShowLine(pose, f.MoveAge, lineWeight);
+                }
                 pose = ReleaseGrip(f, pose, defending, dt);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
                 float time=Mathf.Clamp(dt*60f,.25f,1.5f);
@@ -905,7 +921,7 @@ namespace BladeRift.SF4
                 freeFold = stepFold = recoilReturn = openHandTurn = 0f;
                 usedStepCut = stepToCross = false;
                 if (arm != null && (restWeight > 0f || cutDrop > 0f)) arm.localPosition = swordSocket;
-                restWeight = cutDrop = 0f;
+                lineWeight = restWeight = cutDrop = 0f;
                 lastFormMove = MoveId.None;
                 releaseSeconds = 0f;
                 turningFromCross = riseFromReady = false;
@@ -2077,6 +2093,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         {
             if (introPoseActive) return;
 
+            // Use the same direction and posture cutoff as a real crossing.
+            // Neither the opponent's input nor the result is available here.
+            courtSwingLine = CurrentMove == MoveId.Jab && UseStepCut
+                ? SF4CourtTempo.SwordLine(moveX, Facing, GuardMeter) : 0;
             IsDefeatedNow = isDefeated;
             if (isVictory)
             {
