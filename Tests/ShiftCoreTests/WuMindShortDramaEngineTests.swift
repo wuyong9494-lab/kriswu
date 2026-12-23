@@ -525,6 +525,81 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         )
         XCTAssertTrue(managedPlan.referenceImageSupported)
         XCTAssertNil(managedPlan.referenceImageWarning)
+        XCTAssertNil(decoded.defaultManagedModelID)
+        XCTAssertEqual(decoded.transitionStyle, .hardCut)
+        XCTAssertEqual(decoded.subtitleStyle, .dramaPill)
+        XCTAssertNil(decoded.shots[0].endKeyframeImageBase64)
+        XCTAssertNil(decoded.shots[0].cameraPreset)
+        XCTAssertFalse(decoded.shots[0].userDidCustomTrim)
+        XCTAssertFalse(decoded.shots[0].takes[0].usedLastFrame)
+        XCTAssertFalse(decoded.shots[0].takes[0].usedSubjectReference)
+        XCTAssertEqual(decoded.shots[0].effectiveClipDuration, 8.0, accuracy: 0.01)
+        XCTAssertEqual(decoded.shots[0].effectiveExportDuration, 8.0, accuracy: 0.01)
+    }
+
+    func testFlagshipFullClipExportTrimResetAndSegmentSubtitles() {
+        var project = WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: .kling)
+        let shot0 = project.shots[0]
+        XCTAssertEqual(shot0.durationSeconds, 6.0, accuracy: 0.01)
+
+        // Apply a 10s Kling take: storyboard timeline stays 6.0s, but full-clip export preserves ALL 10.0s!
+        let take10 = WuMindShotTake(
+            takeNumber: 1,
+            engine: .kling,
+            modelID: "kling-v3-omni",
+            promptUsed: "kling full clip",
+            revisionNote: "首拍",
+            videoFilename: "shot0_kling.mp4",
+            durationSeconds: 10.0,
+            estimatedCostYuan: 9.2,
+            usedReferenceImage: true,
+            hasNativeAudio: true,
+            usedKeyframeAnchor: true,
+            usedLastFrame: true,
+            usedSubjectReference: true
+        )
+        project = WuMindShortDramaEngine.applySingleShotTake(project: project, shotID: shot0.id, take: take10)
+        XCTAssertEqual(project.shots[0].durationSeconds, 6.0, accuracy: 0.01)
+        XCTAssertEqual(project.shots[0].effectiveClipDuration, 10.0, accuracy: 0.01)
+        XCTAssertEqual(project.shots[0].effectiveExportDuration, 10.0, accuracy: 0.01)
+        XCTAssertEqual(WuMindShortDramaEngine.totalExportDuration(for: project, renderedOnly: true), 10.0, accuracy: 0.01)
+
+        // Custom user trim allows trimming across the full 10.0s range
+        project = WuMindShortDramaEngine.updateTrim(project: project, shotID: shot0.id, trimStart: 1.5, trimEnd: 8.5)
+        XCTAssertTrue(project.shots[0].userDidCustomTrim)
+        XCTAssertEqual(project.shots[0].effectiveExportDuration, 7.0, accuracy: 0.01)
+
+        // Reset restores 100% of the 10.0s clip
+        project = WuMindShortDramaEngine.resetTrimToFullClip(project: project, shotID: shot0.id)
+        XCTAssertFalse(project.shots[0].userDidCustomTrim)
+        XCTAssertEqual(project.shots[0].effectiveExportDuration, 10.0, accuracy: 0.01)
+
+        // Exact measured segment timings drive subtitle cues with zero drift
+        let cues = WuMindShortDramaEngine.subtitleCues(
+            for: project,
+            segmentTimings: [
+                (shotIndex: 0, startSeconds: 0.0, endSeconds: 9.96),
+                (shotIndex: 1, startSeconds: 9.61, endSeconds: 15.22),
+            ]
+        )
+        XCTAssertEqual(cues.count, 2)
+        XCTAssertEqual(cues[0].endSeconds, 9.96, accuracy: 0.01)
+        XCTAssertEqual(cues[1].startSeconds, 9.61, accuracy: 0.01)
+        XCTAssertEqual(cues[1].endSeconds, 15.22, accuracy: 0.01)
+
+        // Camera motion preset & last-frame directive appear in generated prompt
+        var customShot = project.shots[0]
+        customShot.cameraPreset = .dollyZoom
+        let prompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: customShot,
+            character: project.character(for: customShot),
+            project: project,
+            hasReferenceImage: true,
+            hasLastFrame: true,
+            requestNativeAudio: true
+        )
+        XCTAssertTrue(prompt.contains("希区柯克变焦"))
+        XCTAssertTrue(prompt.contains("【首尾帧过渡锁定】"))
     }
 }
 

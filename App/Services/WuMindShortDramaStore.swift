@@ -19,6 +19,13 @@ enum WuMindShortDramaAudioSession {
 /// Handles storyboard generation, selective single-shot generation/reshoot via official APIs
 /// (Volcengine Ark Seedance · Kling Open Platform · Grok · Sora 2 · Veo 3),
 /// per-character reference portraits & voices, multi-track timeline edits, and real 9:16 MP4 export.
+struct WuMindShortDramaExportSummary: Equatable, Sendable {
+    let url: URL
+    let includedShotCount: Int
+    let totalShotCount: Int
+    let verifiedDurationSeconds: Double
+}
+
 @MainActor
 final class WuMindShortDramaStore: ObservableObject {
     static let shared = WuMindShortDramaStore()
@@ -51,6 +58,8 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var generatingCharacterIDs: Set<UUID> = []
     @Published var isGeneratingAllPortraits = false
     @Published var generatingKeyframeShotID: UUID?
+    @Published var takeThumbnails: [UUID: UIImage] = [:]
+    @Published var lastExportSummary: WuMindShortDramaExportSummary?
 
     @Published var arkModelID: String {
         didSet { persistSetting(arkModelID, prefix: DefaultsKey.arkModelID) }
@@ -154,6 +163,8 @@ final class WuMindShortDramaStore: ObservableObject {
 
         activeOwnerID = normalized
         exportedMP4URL = nil
+        lastExportSummary = nil
+        takeThumbnails.removeAll()
         storyboardStatus = ""
         exportStatus = ""
         isPolishingPlatformCopy = false
@@ -291,6 +302,11 @@ final class WuMindShortDramaStore: ObservableObject {
            let exact = videoModels.first(where: { $0.id == customID }) {
             return exact
         }
+        if let projectDefault = project.defaultManagedModelID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !projectDefault.isEmpty,
+           let exact = videoModels.first(where: { $0.id == projectDefault }) {
+            return exact
+        }
         return managedCatalogModel(for: shot.preferredEngine) ?? videoModels.first
     }
 
@@ -378,8 +394,169 @@ final class WuMindShortDramaStore: ObservableObject {
         project.audioMode = mode
         project.globalVoiceoverEnabled = (mode == .unifiedNeuralDubbing)
         exportedMP4URL = nil
+        lastExportSummary = nil
         project.updatedAt = Date()
         persistProject()
+    }
+
+    func setTransitionStyle(_ style: WuMindDramaTransitionStyle) {
+        project.transitionStyle = style
+        exportedMP4URL = nil
+        lastExportSummary = nil
+        project.updatedAt = Date()
+        persistProject()
+    }
+
+    func setSubtitleStyle(_ style: WuMindDramaSubtitleStyle) {
+        project.subtitleStyle = style
+        exportedMP4URL = nil
+        lastExportSummary = nil
+        project.updatedAt = Date()
+        persistProject()
+    }
+
+    func applyDefaultManagedModelToAllShots(_ modelID: String, includeRendered: Bool = false) {
+        let cleanID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty else { return }
+        project.defaultManagedModelID = cleanID
+        let mappedEngine: WuMindDramaVideoEngine = {
+            let lower = cleanID.lowercased()
+            if lower.contains("kling") { return .kling }
+            if lower.contains("grok") { return .grok }
+            if lower.contains("sora") { return .sora2 }
+            if lower.contains("veo") || lower.contains("gemini") { return .veo3 }
+            return .seedance
+        }()
+        var updatedCount = 0
+        for i in project.shots.indices {
+            if includeRendered || !project.shots[i].isRendered {
+                project.shots[i].preferredManagedModelID = cleanID
+                project.shots[i].preferredEngine = mappedEngine
+                updatedCount += 1
+            }
+        }
+        project.updatedAt = Date()
+        persistProject()
+        let display = WuMindStore.shared.enabledManagedVideoModels.first(where: { $0.id == cleanID })?.displayName ?? cleanID
+        lastError = nil
+        lastNotice = "已将「\(display)」应用到 \(updatedCount) 个镜头（后续新拍与重拍均按此模型执行）。"
+        Haptics.success()
+    }
+
+    func updateShotEndKeyframeImage(shotID: UUID, jpegBase64: String?) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        project.shots[idx].endKeyframeImageBase64 = jpegBase64
+        project.updatedAt = Date()
+        persistProject()
+    }
+
+    func updateShotCameraPreset(shotID: UUID, preset: WuMindCameraMotionPreset?) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        project.shots[idx].cameraPreset = preset
+        if let preset {
+            project.shots[idx].cameraMovement = preset.label
+        }
+        project.updatedAt = Date()
+        persistProject()
+    }
+
+    func updateShotFraming(shotID: UUID, framing: WuMindDramaCameraFraming) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        project.shots[idx].cameraFraming = framing
+        project.updatedAt = Date()
+        persistProject()
+    }
+
+    func resetShotTrimToFull(shotID: UUID) {
+        project = WuMindShortDramaEngine.resetTrimToFullClip(project: project, shotID: shotID)
+        exportedMP4URL = nil
+        lastExportSummary = nil
+        persistProject()
+        Haptics.tap()
+    }
+
+    /// Extracts the final frame of the previous rendered shot as this shot's first-frame anchor for seamless scene continuity.
+    func inheritPreviousShotLastFrameAsFirstFrame(shotID: UUID) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }), idx > 0 else {
+            lastError = "当前是第 1 镜，没有上一镜可继承。"
+            return
+        }
+        let prevShot = project.shots[idx - 1]
+        guard let prevTake = prevShot.activeTake,
+              let videoURL = mediaURL(for: prevTake) else {
+            lastError = "上一镜尚未出片，请先拍摄第 \(idx) 镜后再继承尾帧。"
+            return
+        }
+        Task { @MainActor [weak self] in
+            let b64 = await Self.extractVideoFrameBase64(url: videoURL, atFraction: 0.96, maxSide: 768)
+            guard let self else { return }
+            if let b64, !b64.isEmpty {
+                self.updateShotKeyframeImage(shotID: shotID, jpegBase64: b64)
+                self.lastError = nil
+                self.lastNotice = "已将第 \(idx) 镜尾帧设为本镜首帧锚点，可实现无缝连续转场。"
+                Haptics.success()
+            } else {
+                self.lastError = "提取上一镜尾帧失败，请稍后重试或手动上传首帧。"
+            }
+        }
+    }
+
+    func ensureTakeThumbnail(for take: WuMindShotTake) {
+        if takeThumbnails[take.id] != nil { return }
+        guard let url = mediaURL(for: take) else { return }
+        let takeID = take.id
+        Task { @MainActor [weak self] in
+            let image = await Self.extractVideoThumbnail(url: url, atSeconds: 0.25, maxSide: 420)
+            guard let self, let image else { return }
+            self.takeThumbnails[takeID] = image
+        }
+    }
+
+    nonisolated private static func extractVideoThumbnail(url: URL, atSeconds: Double, maxSide: CGFloat) async -> UIImage? {
+        await Task.detached(priority: .utility) { () -> UIImage? in
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: maxSide, height: maxSide)
+            let target = CMTime(seconds: max(0.0, atSeconds), preferredTimescale: 600)
+            guard let cgImage = try? generator.copyCGImage(at: target, actualTime: nil) else {
+                return nil
+            }
+            return UIImage(cgImage: cgImage)
+        }.value
+    }
+
+    nonisolated private static func extractVideoFrameBase64(url: URL, atFraction: Double, maxSide: CGFloat) async -> String? {
+        await Task.detached(priority: .userInitiated) { () -> String? in
+            let asset = AVURLAsset(url: url)
+            let rawDur = (try? await asset.load(.duration)) ?? CMTime(seconds: 1.0, preferredTimescale: 600)
+            let durSec = max(0.2, CMTimeGetSeconds(rawDur))
+            let targetSec = max(0.0, min(durSec - 0.12, durSec * atFraction))
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: maxSide, height: maxSide)
+            let target = CMTime(seconds: targetSec, preferredTimescale: 600)
+            guard let cgImage = try? generator.copyCGImage(at: target, actualTime: nil) else {
+                return nil
+            }
+            return UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.82)?.base64EncodedString()
+        }.value
+    }
+
+    nonisolated private static func measureActualVideoDurationSeconds(url: URL) async -> Double? {
+        await Task.detached(priority: .userInitiated) { () -> Double? in
+            let asset = AVURLAsset(url: url)
+            if let videoTrack = try? await asset.loadTracks(withMediaType: .video).first,
+               let range = try? await videoTrack.load(.timeRange) {
+                let s = CMTimeGetSeconds(range.duration)
+                if s.isFinite && s > 0.2 { return (s * 100).rounded() / 100 }
+            }
+            if let dur = try? await asset.load(.duration) {
+                let s = CMTimeGetSeconds(dur)
+                if s.isFinite && s > 0.2 { return (s * 100).rounded() / 100 }
+            }
+            return nil
+        }.value
     }
 
     func preferredManagedImageModel(requireEdit: Bool) -> WuMindCatalogModel? {
@@ -597,7 +774,8 @@ final class WuMindShortDramaStore: ObservableObject {
             updateShotKeyframeImage(shotID: shotID, jpegBase64: compressedB64)
             return compressedB64
         } catch {
-            // Do not abort video shooting if keyframe anchor fails; fall back cleanly to character portrait.
+            let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            lastNotice = "本镜首帧锚点生成未成功（\(msg)），将改用角色定妆照直接锁脸出片。"
             return existing.isEmpty ? nil : existing
         }
     }
@@ -1125,30 +1303,47 @@ final class WuMindShortDramaStore: ObservableObject {
                 }
 
                 try Task.checkCancellation()
-                let passInputRef = modelSupportsRef ? formatDataURI(chosenRefBase64) : nil
-                let hasRefLocked = (passInputRef != nil)
+                let latestShot = self.project.shots.first(where: { $0.id == shotID }) ?? shot
+                let latestChar = self.project.character(for: latestShot) ?? character
+                let passFirstFrame = modelSupportsRef ? formatDataURI(chosenRefBase64) : nil
+                let passLastFrame = (modelSupportsRef && (managedModel?.supportedParams?.supportsFirstLastFrame ?? true))
+                    ? formatDataURI(latestShot.endKeyframeImageBase64)
+                    : nil
+                let passPortraitURI = modelSupportsRef ? formatDataURI(latestChar?.referenceImageBase64) : nil
+                let subjectRefURIs: [String] = {
+                    guard modelSupportsRef,
+                          (managedModel?.supportedParams?.supportsSubjectReference ?? true),
+                          let portraitURI = passPortraitURI else {
+                        return []
+                    }
+                    return [portraitURI]
+                }()
+                let passInputRef = passFirstFrame
+                let hasRefLocked = (passFirstFrame != nil || !subjectRefURIs.isEmpty)
                 let finalPlan: WuMindShortDramaEngine.ReshootPlan = isReshoot
                     ? WuMindShortDramaEngine.composeReshootPrompt(
-                        shot: shot,
+                        shot: latestShot,
                         instruction: cleanInstruction,
                         keepDialogueAndVoice: keepDialogueAndVoice,
-                        character: character,
+                        character: latestChar,
                         project: self.project,
                         hasReferenceImage: hasRefLocked,
+                        hasLastFrame: passLastFrame != nil,
                         requestNativeAudio: requestNativeAudio
                     )
                     : WuMindShortDramaEngine.ReshootPlan(
-                        updatedFraming: shot.cameraFraming,
-                        updatedVisualPrompt: shot.visualPrompt,
+                        updatedFraming: latestShot.cameraFraming,
+                        updatedVisualPrompt: latestShot.visualPrompt,
                         finalGenerationPrompt: WuMindShortDramaEngine.composeGenerationPrompt(
-                            for: shot,
-                            character: character,
+                            for: latestShot,
+                            character: latestChar,
                             project: self.project,
                             hasReferenceImage: hasRefLocked,
+                            hasLastFrame: passLastFrame != nil,
                             requestNativeAudio: requestNativeAudio
                         ),
-                        preservedDialogue: shot.dialogue,
-                        preservedVoiceLabel: character?.voicePreset.displayName
+                        preservedDialogue: latestShot.dialogue,
+                        preservedVoiceLabel: latestChar?.voicePreset.displayName
                     )
 
                 var mp4Data: Data
@@ -1179,6 +1374,9 @@ final class WuMindShortDramaStore: ObservableObject {
                         size: portraitSize,
                         idempotencyKey: idempotencyKey,
                         inputReference: passInputRef,
+                        firstFrame: passFirstFrame,
+                        lastFrame: passLastFrame,
+                        referenceImages: subjectRefURIs,
                         soundEnabled: requestNativeAudio
                     )
                     submittedJobID = submitted.id
@@ -1376,6 +1574,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     }
                 }
 
+                let measuredDuration = await Self.measureActualVideoDurationSeconds(url: fileURL) ?? Double(durationInt)
                 let take = WuMindShotTake(
                     takeNumber: nextTakeNumber,
                     engine: engine,
@@ -1383,12 +1582,14 @@ final class WuMindShortDramaStore: ObservableObject {
                     promptUsed: finalPlan.finalGenerationPrompt,
                     revisionNote: cleanInstruction.isEmpty ? "首版生成" : cleanInstruction,
                     videoFilename: filename,
-                    durationSeconds: Double(durationInt),
+                    durationSeconds: measuredDuration,
                     estimatedCostYuan: estimatedCost,
                     usedReferenceImage: hasRefLocked,
                     hasNativeAudio: hasNativeAudio,
                     hasDubbedAudio: hasDubbedAudio,
-                    usedKeyframeAnchor: usedKeyframeAnchor && hasRefLocked
+                    usedKeyframeAnchor: usedKeyframeAnchor && hasRefLocked,
+                    usedLastFrame: passLastFrame != nil,
+                    usedSubjectReference: !subjectRefURIs.isEmpty
                 )
 
                 let beforeSnapshot = self.project
@@ -1416,7 +1617,9 @@ final class WuMindShortDramaStore: ObservableObject {
                     remoteWorkID: remoteWorkID
                 )
                 self.exportedMP4URL = nil
+                self.lastExportSummary = nil
                 self.persistProject()
+                self.ensureTakeThumbnail(for: take)
                 let renderedNow = WuMindShortDramaEngine.renderedShotCount(for: self.project)
                 let totalNow = self.project.shots.count
                 let trimNote = genPlan.needsTrimToTimeline
@@ -1545,7 +1748,7 @@ final class WuMindShortDramaStore: ObservableObject {
             }
             do {
                 let ttsToken: String? = useManagedTTS ? (try? await WuMindStore.shared.ensureManagedAccount()) : nil
-                let outputURL = try await WuMindShortDramaComposer.exportVerticalMP4(
+                let summary = try await WuMindShortDramaComposer.exportVerticalMP4WithSummary(
                     project: snapshot,
                     mediaDirectory: mediaDir,
                     gatewayURL: useManagedTTS ? gatewayBaseURL : nil,
@@ -1558,9 +1761,11 @@ final class WuMindShortDramaStore: ObservableObject {
                 }
                 try Task.checkCancellation()
                 guard let self else { return }
+                let outputURL = summary.url
                 self.exportedMP4URL = outputURL
-                let rendered = WuMindShortDramaEngine.renderedShotCount(for: snapshot)
-                let total = snapshot.shots.count
+                self.lastExportSummary = summary
+                let rendered = summary.includedShotCount
+                let total = summary.totalShotCount
                 // Archive real finished MP4 into WuMindWorksStore so user can revisit/share it anytime
                 if let mp4Data = try? Data(contentsOf: outputURL), !mp4Data.isEmpty {
                     let archiveItem = WuMindWorksStore.shared.recordSubmittedTask(
@@ -1586,10 +1791,11 @@ final class WuMindShortDramaStore: ObservableObject {
                         assetExtension: "mp4"
                     )
                 }
+                let durText = String(format: "%.1f", summary.verifiedDurationSeconds)
                 if rendered == total {
-                    self.lastNotice = "9:16 短剧成片导出完成（全 \(total) 镜均已出片），已归档至作品库，支持预览与分享。"
+                    self.lastNotice = "9:16 完整成片导出完成（\(rendered)/\(total) 镜 · 实测 \(durText) 秒），已归档至作品库。"
                 } else {
-                    self.lastNotice = "9:16 粗剪 MP4 已导出（仅包含已出片的 \(rendered)/\(total) 个镜头，跳过未拍摄镜），已归档至作品库。"
+                    self.lastNotice = "9:16 粗剪 MP4 已导出（已纳入 \(rendered)/\(total) 镜 · 实测 \(durText) 秒，跳过未拍镜），已归档至作品库。"
                 }
                 Haptics.success()
             } catch is CancellationError {
@@ -2033,6 +2239,30 @@ enum WuMindShortDramaComposer {
         gatewayUserToken: String? = nil,
         onProgress: @escaping @Sendable (String) async -> Void
     ) async throws -> URL {
+        try await exportVerticalMP4WithSummary(
+            project: project,
+            mediaDirectory: mediaDirectory,
+            aiDisclosure: aiDisclosure,
+            filenamePrefix: filenamePrefix,
+            gatewayURL: gatewayURL,
+            gatewayUserToken: gatewayUserToken,
+            onProgress: onProgress
+        ).url
+    }
+
+    /// Exports a real 9:16 H.264 MP4 preserving 100% of every rendered clip unless the user explicitly trimmed it,
+    /// using alternating A/B video tracks for transitions, real measured CMTime segment alignment for subtitles,
+    /// safe AAC audio clamping, and post-export duration verification.
+    @MainActor
+    static func exportVerticalMP4WithSummary(
+        project: WuMindShortDramaProject,
+        mediaDirectory: URL,
+        aiDisclosure: WuMindAIGeneratedDisclosure = WuMindAIGeneratedDisclosure(),
+        filenamePrefix: String? = nil,
+        gatewayURL: String? = nil,
+        gatewayUserToken: String? = nil,
+        onProgress: @escaping @Sendable (String) async -> Void
+    ) async throws -> WuMindShortDramaExportSummary {
         guard !project.shots.isEmpty else { throw ComposerError.emptyShots }
 
         let tempWorkDir = FileManager.default.temporaryDirectory
@@ -2040,13 +2270,18 @@ enum WuMindShortDramaComposer {
         try FileManager.default.createDirectory(at: tempWorkDir, withIntermediateDirectories: true)
 
         let composition = AVMutableComposition()
-        guard let videoTrack = composition.addMutableTrack(
+        guard let videoTrackA = composition.addMutableTrack(
+            withMediaType: .video,
+            preferredTrackID: kCMPersistentTrackID_Invalid
+        ),
+        let videoTrackB = composition.addMutableTrack(
             withMediaType: .video,
             preferredTrackID: kCMPersistentTrackID_Invalid
         ) else {
             try? FileManager.default.removeItem(at: tempWorkDir)
             throw ComposerError.exportSessionUnavailable
         }
+        let videoTracksPool = [videoTrackA, videoTrackB]
         let originalAudioTrack = composition.addMutableTrack(
             withMediaType: .audio,
             preferredTrackID: kCMPersistentTrackID_Invalid
@@ -2056,7 +2291,15 @@ enum WuMindShortDramaComposer {
             preferredTrackID: kCMPersistentTrackID_Invalid
         )
 
-        var layerInstructions: [AVMutableVideoCompositionInstruction] = []
+        struct InsertedSegment {
+            let trackIndex: Int
+            let startTime: CMTime
+            let endTime: CMTime
+            let transform: CGAffineTransform
+            let shotIndex: Int
+        }
+
+        var insertedSegments: [InsertedSegment] = []
         var renderedShots: [WuMindDramaShot] = []
         var duckRanges: [CMTimeRange] = []
         var cursor = CMTime.zero
@@ -2064,6 +2307,8 @@ enum WuMindShortDramaComposer {
         var hasOriginalAudio = false
         var hasVoiceoverAudio = false
         let audioMode = project.audioMode
+        let transitionStyle = project.transitionStyle
+        let rawTransSec = transitionStyle.durationSeconds
 
         for (index, shot) in project.shots.enumerated() {
             try Task.checkCancellation()
@@ -2071,36 +2316,58 @@ enum WuMindShortDramaComposer {
             let clipURL = mediaDirectory.appendingPathComponent(take.videoFilename)
             guard FileManager.default.fileExists(atPath: clipURL.path) else { continue }
 
-            await onProgress("1/3 正在处理第 \(index + 1)/\(totalCount) 镜画面与裁剪窗口…")
+            await onProgress("1/3 正在处理第 \(index + 1)/\(totalCount) 镜完整画面与音轨…")
 
             let character = project.character(for: shot)
             let asset = AVURLAsset(url: clipURL)
-            let assetDuration = try await asset.load(.duration)
-            let assetSeconds = max(0.5, CMTimeGetSeconds(assetDuration))
             let videoTracks = try await asset.loadTracks(withMediaType: .video)
             guard let srcVideo = videoTracks.first else { continue }
 
-            let startSec = min(shot.trimStartSeconds, max(0, assetSeconds - 0.5))
-            let desiredDur = min(shot.trimmedDuration, max(0.5, assetSeconds - startSec))
-            let srcRange = CMTimeRange(
-                start: CMTime(seconds: startSec, preferredTimescale: 600),
-                duration: CMTime(seconds: desiredDur, preferredTimescale: 600)
-            )
-            let destRange = CMTimeRange(start: cursor, duration: srcRange.duration)
-            try videoTrack.insertTimeRange(srcRange, of: srcVideo, at: cursor)
-            renderedShots.append(shot)
+            let srcTimeRange = (try? await srcVideo.load(.timeRange))
+                ?? CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+            let trackDurationSec = max(0.5, CMTimeGetSeconds(srcTimeRange.duration))
 
-            let clipAudible = await clipHasAudibleAudioTrack(url: clipURL)
-
-            // Preserve original video audio (ducked per-shot ONLY when a new voiceover track overlays it)
-            if let originalAudioTrack,
-               let srcAudio = try? await asset.loadTracks(withMediaType: .audio).first {
-                if (try? originalAudioTrack.insertTimeRange(srcRange, of: srcAudio, at: cursor)) != nil {
-                    hasOriginalAudio = true
-                }
+            // CRITICAL FIX: default to 100% of the actual rendered clip unless the user explicitly trimmed it!
+            let startSec: Double
+            let desiredDur: Double
+            if shot.userDidCustomTrim {
+                startSec = max(0.0, min(shot.trimStartSeconds, max(0.0, trackDurationSec - 0.5)))
+                let requestedEnd = min(trackDurationSec, max(startSec + 0.5, shot.trimEndSeconds))
+                desiredDur = max(0.5, requestedEnd - startSec)
+            } else {
+                startSec = 0.0
+                desiredDur = trackDurationSec
             }
 
-            // Normalize transform so any aspect ratio fits cleanly inside 720x1280 9:16 frame
+            let srcStart = CMTimeAdd(srcTimeRange.start, CMTime(seconds: startSec, preferredTimescale: 600))
+            let maxAvail = CMTimeSubtract(CMTimeAdd(srcTimeRange.start, srcTimeRange.duration), srcStart)
+            let requestedDurCM = CMTime(seconds: desiredDur, preferredTimescale: 600)
+            let safeDurCM = CMTimeMinimum(requestedDurCM, maxAvail)
+            guard CMTimeGetSeconds(safeDurCM) > 0.1 else { continue }
+            let srcRange = CMTimeRange(start: srcStart, duration: safeDurCM)
+
+            // Alternate A/B video tracks so cross-dissolve transitions overlap seamlessly without black frames
+            let useOverlap = (transitionStyle == .crossDissolve && !insertedSegments.isEmpty && rawTransSec > 0.05)
+            let overlapCM: CMTime = {
+                guard useOverlap, let prev = insertedSegments.last else { return .zero }
+                let prevDur = CMTimeGetSeconds(CMTimeSubtract(prev.endTime, prev.startTime))
+                let curDur = CMTimeGetSeconds(safeDurCM)
+                let clamped = min(rawTransSec, min(prevDur, curDur) * 0.25)
+                return clamped > 0.05 ? CMTime(seconds: clamped, preferredTimescale: 600) : .zero
+            }()
+            let insertAt = CMTimeSubtract(cursor, overlapCM)
+            let trackIdx = insertedSegments.count % 2
+            let targetTrack = videoTracksPool[trackIdx]
+
+            let prevEnd = targetTrack.timeRange.end
+            try targetTrack.insertTimeRange(srcRange, of: srcVideo, at: insertAt)
+            let measuredEnd = targetTrack.timeRange.end
+            let actualEnd: CMTime = (CMTimeCompare(measuredEnd, insertAt) > 0 && CMTimeCompare(measuredEnd, prevEnd) >= 0)
+                ? CMTimeMinimum(measuredEnd, CMTimeAdd(insertAt, safeDurCM))
+                : CMTimeAdd(insertAt, safeDurCM)
+            let actualInsertedDur = CMTimeSubtract(actualEnd, insertAt)
+            guard CMTimeGetSeconds(actualInsertedDur) > 0.1 else { continue }
+
             let naturalSize = try await srcVideo.load(.naturalSize)
             let preferredTransform = try await srcVideo.load(.preferredTransform)
             let fitTransform = aspectFillTransform(
@@ -2108,12 +2375,43 @@ enum WuMindShortDramaComposer {
                 preferredTransform: preferredTransform,
                 targetSize: renderSize
             )
-            let layerInst = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
-            layerInst.setTransform(fitTransform, at: cursor)
-            let inst = AVMutableVideoCompositionInstruction()
-            inst.timeRange = destRange
-            inst.layerInstructions = [layerInst]
-            layerInstructions.append(inst)
+            insertedSegments.append(InsertedSegment(
+                trackIndex: trackIdx,
+                startTime: insertAt,
+                endTime: actualEnd,
+                transform: fitTransform,
+                shotIndex: renderedShots.count
+            ))
+            renderedShots.append(shot)
+
+            let clipAudible = await clipHasAudibleAudioTrack(url: clipURL)
+
+            // Safe audio range clamped strictly to actual source audio duration
+            if let originalAudioTrack,
+               let srcAudio = try? await asset.loadTracks(withMediaType: .audio).first,
+               let srcAudioRange = try? await srcAudio.load(.timeRange) {
+                let audioStart = CMTimeMaximum(srcStart, srcAudioRange.start)
+                let audioEndLimit = CMTimeAdd(srcAudioRange.start, srcAudioRange.duration)
+                let desiredAudioEnd = CMTimeMinimum(CMTimeAdd(srcStart, actualInsertedDur), audioEndLimit)
+                let safeAudioDur = CMTimeSubtract(desiredAudioEnd, audioStart)
+                if CMTimeGetSeconds(safeAudioDur) > 0.08 {
+                    let audioSrcRange = CMTimeRange(start: audioStart, duration: safeAudioDur)
+                    // Avoid overlapping audio collisions on the single originalAudioTrack during dissolve
+                    let audioInsertAt = CMTimeMaximum(insertAt, hasOriginalAudio ? originalAudioTrack.timeRange.end : .zero)
+                    if CMTimeCompare(audioInsertAt, actualEnd) < 0 {
+                        let clippedAudioDur = CMTimeMinimum(safeAudioDur, CMTimeSubtract(actualEnd, audioInsertAt))
+                        if CMTimeGetSeconds(clippedAudioDur) > 0.08 {
+                            if (try? originalAudioTrack.insertTimeRange(
+                                CMTimeRange(start: audioSrcRange.start, duration: clippedAudioDur),
+                                of: srcAudio,
+                                at: audioInsertAt
+                            )) != nil {
+                                hasOriginalAudio = true
+                            }
+                        }
+                    }
+                }
+            }
 
             // Smart audio synthesis: never double-dub already-dubbed clips; auto-dub silent clips in smartAuto mode.
             let cleanDialogue = shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2146,13 +2444,15 @@ enum WuMindShortDramaComposer {
                     let voAsset = AVURLAsset(url: voURL)
                     if let voTrack = try? await voAsset.loadTracks(withMediaType: .audio).first,
                        let voDur = try? await voAsset.load(.duration) {
-                        let clippedDur = CMTimeMinimum(voDur, srcRange.duration)
+                        let voInsertAt = CMTimeMaximum(insertAt, hasVoiceoverAudio ? voiceoverTrack.timeRange.end : .zero)
+                        let room = CMTimeSubtract(actualEnd, voInsertAt)
+                        let clippedDur = CMTimeMinimum(voDur, room)
                         if CMTimeGetSeconds(clippedDur) > 0.1 {
                             let voRange = CMTimeRange(start: .zero, duration: clippedDur)
-                            if (try? voiceoverTrack.insertTimeRange(voRange, of: voTrack, at: cursor)) != nil {
+                            if (try? voiceoverTrack.insertTimeRange(voRange, of: voTrack, at: voInsertAt)) != nil {
                                 hasVoiceoverAudio = true
                                 if audioMode == .unifiedNeuralDubbing && clipAudible {
-                                    duckRanges.append(destRange)
+                                    duckRanges.append(CMTimeRange(start: voInsertAt, duration: clippedDur))
                                 }
                             }
                         }
@@ -2160,15 +2460,65 @@ enum WuMindShortDramaComposer {
                 }
             }
 
-            cursor = CMTimeAdd(cursor, srcRange.duration)
+            cursor = actualEnd
         }
 
-        guard !renderedShots.isEmpty, CMTimeGetSeconds(cursor) > 0.05 else {
+        guard !insertedSegments.isEmpty, CMTimeGetSeconds(cursor) > 0.05 else {
             try? FileManager.default.removeItem(at: tempWorkDir)
             throw ComposerError.noRenderedShots
         }
 
-        // Remove unused empty audio tracks cleanly so AVAssetExportSession never fails on empty tracks
+        // Build mathematically gap-free AVMutableVideoCompositionInstruction list covering [0, cursor]
+        var videoInstructions: [AVMutableVideoCompositionInstruction] = []
+        for i in insertedSegments.indices {
+            let cur = insertedSegments[i]
+            let prev = i > 0 ? insertedSegments[i - 1] : nil
+            let next = i + 1 < insertedSegments.count ? insertedSegments[i + 1] : nil
+
+            let hasLeadingOverlap = prev.map { CMTimeCompare($0.endTime, cur.startTime) > 0 } ?? false
+            let hasTrailingOverlap = next.map { CMTimeCompare(cur.endTime, $0.startTime) > 0 } ?? false
+
+            if hasLeadingOverlap, let prev {
+                let ovRange = CMTimeRange(start: cur.startTime, duration: CMTimeSubtract(prev.endTime, cur.startTime))
+                let inst = AVMutableVideoCompositionInstruction()
+                inst.timeRange = ovRange
+                let incoming = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTracksPool[cur.trackIndex])
+                incoming.setTransform(cur.transform, at: ovRange.start)
+                incoming.setOpacityRamp(fromStartOpacity: 0.0, toEndOpacity: 1.0, timeRange: ovRange)
+                let outgoing = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTracksPool[prev.trackIndex])
+                outgoing.setTransform(prev.transform, at: ovRange.start)
+                outgoing.setOpacityRamp(fromStartOpacity: 1.0, toEndOpacity: 0.0, timeRange: ovRange)
+                inst.layerInstructions = [incoming, outgoing]
+                videoInstructions.append(inst)
+            }
+
+            let soloStart = hasLeadingOverlap ? (prev?.endTime ?? cur.startTime) : cur.startTime
+            let soloEnd = hasTrailingOverlap ? (next?.startTime ?? cur.endTime) : cur.endTime
+            if CMTimeCompare(soloEnd, soloStart) > 0 {
+                let soloRange = CMTimeRange(start: soloStart, duration: CMTimeSubtract(soloEnd, soloStart))
+                let inst = AVMutableVideoCompositionInstruction()
+                inst.timeRange = soloRange
+                inst.backgroundColor = UIColor.black.cgColor
+                let layerInst = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTracksPool[cur.trackIndex])
+                layerInst.setTransform(cur.transform, at: soloStart)
+                if transitionStyle == .dipToBlack {
+                    let dipDur = CMTime(seconds: min(0.18, CMTimeGetSeconds(soloRange.duration) * 0.2), preferredTimescale: 600)
+                    if i > 0, CMTimeGetSeconds(dipDur) > 0.04 {
+                        layerInst.setOpacityRamp(fromStartOpacity: 0.0, toEndOpacity: 1.0, timeRange: CMTimeRange(start: soloStart, duration: dipDur))
+                    }
+                    if i + 1 < insertedSegments.count, CMTimeGetSeconds(dipDur) > 0.04 {
+                        layerInst.setOpacityRamp(fromStartOpacity: 1.0, toEndOpacity: 0.0, timeRange: CMTimeRange(start: CMTimeSubtract(soloEnd, dipDur), duration: dipDur))
+                    }
+                }
+                inst.layerInstructions = [layerInst]
+                videoInstructions.append(inst)
+            }
+        }
+
+        // Remove unused empty tracks cleanly so AVAssetExportSession never fails on empty tracks
+        if CMTimeGetSeconds(videoTrackB.timeRange.duration) <= 0.01 {
+            composition.removeTrack(videoTrackB)
+        }
         if let originalAudioTrack, !hasOriginalAudio {
             composition.removeTrack(originalAudioTrack)
         }
@@ -2195,12 +2545,15 @@ enum WuMindShortDramaComposer {
         let videoComposition = AVMutableVideoComposition()
         videoComposition.renderSize = renderSize
         videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
-        videoComposition.instructions = layerInstructions
+        videoComposition.instructions = videoInstructions
 
-        // Align subtitle timestamps strictly to the rendered-only timeline
+        // Align subtitle cues strictly to measured AVComposition segment timings
         var renderedOnlyProject = project
         renderedOnlyProject.shots = renderedShots
-        let cues = WuMindShortDramaEngine.subtitleCues(for: renderedOnlyProject)
+        let segmentTimings = insertedSegments.map { seg in
+            (shotIndex: seg.shotIndex, startSeconds: CMTimeGetSeconds(seg.startTime), endSeconds: CMTimeGetSeconds(seg.endTime))
+        }
+        let cues = WuMindShortDramaEngine.subtitleCues(for: renderedOnlyProject, segmentTimings: segmentTimings)
         if !cues.isEmpty || aiDisclosure.enabled {
             let parentLayer = CALayer()
             parentLayer.frame = CGRect(origin: .zero, size: renderSize)
@@ -2209,7 +2562,7 @@ enum WuMindShortDramaComposer {
             parentLayer.addSublayer(videoLayer)
 
             if !cues.isEmpty {
-                let overlayLayer = makeSubtitleOverlayLayer(cues: cues, canvasSize: renderSize)
+                let overlayLayer = makeSubtitleOverlayLayer(cues: cues, canvasSize: renderSize, style: project.subtitleStyle)
                 parentLayer.addSublayer(overlayLayer)
             }
             if aiDisclosure.enabled {
@@ -2222,7 +2575,7 @@ enum WuMindShortDramaComposer {
             )
         }
 
-        await onProgress("3/3 正在封装 9:16 H.264 MP4 并写入 AI 标识元数据…")
+        await onProgress("3/3 正在封装 9:16 H.264 MP4 并校验成片时长…")
         let safeTitle = sanitizedFilename(project.title)
         let prefix = filenamePrefix.map { "\(sanitizedFilename($0))_" } ?? ""
         let outputURL = FileManager.default.temporaryDirectory
@@ -2255,7 +2608,23 @@ enum WuMindShortDramaComposer {
         guard exporter.status == .completed else {
             throw ComposerError.exportFailed(exporter.error?.localizedDescription ?? "MP4 编码器异常退出（status=\(exporter.status.rawValue)）。")
         }
-        return outputURL
+
+        let expectedSec = max(0.5, CMTimeGetSeconds(cursor))
+        let verifiedSec: Double = await Task.detached(priority: .userInitiated) {
+            let outAsset = AVURLAsset(url: outputURL)
+            if let dur = try? await outAsset.load(.duration) {
+                let s = CMTimeGetSeconds(dur)
+                if s.isFinite && s > 0.1 { return (s * 10).rounded() / 10 }
+            }
+            return (expectedSec * 10).rounded() / 10
+        }.value
+
+        return WuMindShortDramaExportSummary(
+            url: outputURL,
+            includedShotCount: renderedShots.count,
+            totalShotCount: project.shots.count,
+            verifiedDurationSeconds: verifiedSec
+        )
     }
 
     /// Renders a platform-proportioned cover PNG (3:4 Xiaohongshu / 16:9 Bilibili / 9:16 Douyin, Kuaishou, WeChat)
@@ -2436,7 +2805,7 @@ enum WuMindShortDramaComposer {
     // MARK: - CoreAnimation Vertical Subtitle Layer
 
     @MainActor
-    private static func makeSubtitleOverlayLayer(cues: [WuMindSubtitleCue], canvasSize: CGSize) -> CALayer {
+    private static func makeSubtitleOverlayLayer(cues: [WuMindSubtitleCue], canvasSize: CGSize, style: WuMindDramaSubtitleStyle = .dramaPill) -> CALayer {
         let container = CALayer()
         container.frame = CGRect(origin: .zero, size: canvasSize)
         container.isGeometryFlipped = false
@@ -2450,18 +2819,41 @@ enum WuMindShortDramaComposer {
             let boxHeight: CGFloat = 128
             // CoreAnimation bottom-left origin in AVVideoCompositionCoreAnimationTool
             pill.frame = CGRect(x: 36, y: 118, width: boxWidth, height: boxHeight)
-            pill.backgroundColor = UIColor.black.withAlphaComponent(0.66).cgColor
-            pill.cornerRadius = 20
-            pill.borderWidth = 1.5
-            pill.borderColor = UIColor.white.withAlphaComponent(0.20).cgColor
-            pill.opacity = 0
-
-            let textLayer = CATextLayer()
             let displayLine = cue.speakerName.map { "\($0)：\(cue.text)" } ?? cue.text
-            textLayer.string = displayLine
-            textLayer.font = UIFont.systemFont(ofSize: 30, weight: .bold)
-            textLayer.fontSize = 30
-            textLayer.foregroundColor = UIColor.white.cgColor
+            let textLayer = CATextLayer()
+            switch style {
+            case .dramaPill:
+                pill.backgroundColor = UIColor.black.withAlphaComponent(0.68).cgColor
+                pill.cornerRadius = 20
+                pill.borderWidth = 1.5
+                pill.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+                textLayer.string = displayLine
+                textLayer.font = UIFont.systemFont(ofSize: 30, weight: .bold)
+                textLayer.fontSize = 30
+                textLayer.foregroundColor = UIColor.white.cgColor
+            case .cinemaOutline:
+                pill.backgroundColor = UIColor.clear.cgColor
+                pill.borderWidth = 0
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 32, weight: .heavy),
+                    .foregroundColor: UIColor.white,
+                    .strokeColor: UIColor.black,
+                    .strokeWidth: -3.5,
+                ]
+                textLayer.string = NSAttributedString(string: displayLine, attributes: attrs)
+            case .viralGold:
+                pill.backgroundColor = UIColor.black.withAlphaComponent(0.45).cgColor
+                pill.cornerRadius = 14
+                pill.borderWidth = 0
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 33, weight: .black),
+                    .foregroundColor: UIColor(red: 1.0, green: 0.85, blue: 0.22, alpha: 1.0),
+                    .strokeColor: UIColor.black,
+                    .strokeWidth: -3.0,
+                ]
+                textLayer.string = NSAttributedString(string: displayLine, attributes: attrs)
+            }
+            pill.opacity = 0
             textLayer.alignmentMode = .center
             textLayer.isWrapped = true
             textLayer.contentsScale = 2.0
@@ -2625,7 +3017,7 @@ enum WuMindShortDramaComposer {
         }
         try dstVO.insertTimeRange(CMTimeRange(start: .zero, duration: voClipDur), of: srcVO, at: .zero)
 
-        let presetName = (origAudioTrack != nil) ? AVAssetExportPresetHighestQuality : AVAssetExportPresetPassthrough
+        let presetName = AVAssetExportPresetHighestQuality
         guard let exporter = AVAssetExportSession(asset: composition, presetName: presetName) else {
             throw ComposerError.exportSessionUnavailable
         }
@@ -2677,20 +3069,20 @@ enum WuMindShortDramaComposer {
         // 1. Primary: Cloud Neural TTS via WUMIND gateway (1 retry on transient error)
         if let gw = gatewayURL?.trimmingCharacters(in: .whitespacesAndNewlines), !gw.isEmpty,
            let token = gatewayUserToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
-            let mp3URL = tempDir.appendingPathComponent("vo_\(shotIndex).mp3")
+            let aacURL = tempDir.appendingPathComponent("vo_\(shotIndex).aac")
             for attempt in 0..<2 {
-                try? FileManager.default.removeItem(at: mp3URL)
+                try? FileManager.default.removeItem(at: aacURL)
                 if let result = try? await WuMindGatewayClient().synthesizeManagedSpeech(
                     gatewayURL: gw,
                     userToken: token,
                     text: text,
                     voice: neuralVoiceName(for: preset),
                     model: "gpt-4o-mini-tts",
-                    format: "mp3"
+                    format: "aac"
                 ), !result.audioData.isEmpty {
                     do {
-                        try result.audioData.write(to: mp3URL, options: [.atomic])
-                        return mp3URL
+                        try result.audioData.write(to: aacURL, options: [.atomic])
+                        return aacURL
                     } catch {
                         break
                     }

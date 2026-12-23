@@ -1015,6 +1015,102 @@ public enum WuMindDramaAudioMode: String, CaseIterable, Codable, Identifiable, S
     }
 }
 
+public enum WuMindCameraMotionPreset: String, CaseIterable, Codable, Identifiable, Sendable, Hashable {
+    case staticLock
+    case slowPushIn
+    case slowPullOut
+    case panLeft
+    case panRight
+    case orbit
+    case lowAngle
+    case handheld
+    case dollyZoom
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .staticLock: return "固定机位"
+        case .slowPushIn: return "缓慢推镜"
+        case .slowPullOut: return "缓慢拉远"
+        case .panLeft: return "向左横摇"
+        case .panRight: return "向右横摇"
+        case .orbit: return "环绕运镜"
+        case .lowAngle: return "低角仰拍"
+        case .handheld: return "手持跟拍"
+        case .dollyZoom: return "希区柯克变焦"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .staticLock: return "camera.viewfinder"
+        case .slowPushIn: return "arrow.up.left.and.down.right.magnifyingglass"
+        case .slowPullOut: return "arrow.down.right.and.arrow.up.left"
+        case .panLeft: return "arrow.left"
+        case .panRight: return "arrow.right"
+        case .orbit: return "arrow.triangle.2.circlepath.camera"
+        case .lowAngle: return "arrow.up.forward"
+        case .handheld: return "waveform.path"
+        case .dollyZoom: return "scope"
+        }
+    }
+
+    public var promptDirective: String {
+        switch self {
+        case .staticLock: return "locked-off tripod static camera shot, steady cinematic composition (固定机位稳定构图)"
+        case .slowPushIn: return "slow smooth cinematic dolly push-in towards the subject (缓慢推镜聚焦主体情绪)"
+        case .slowPullOut: return "smooth slow pull-out revealing the surrounding environment (缓慢拉远交代环境氛围)"
+        case .panLeft: return "smooth controlled horizontal pan left (平稳向左横摇)"
+        case .panRight: return "smooth controlled horizontal pan right (平稳向右横摇)"
+        case .orbit: return "cinematic 180-degree orbital arc tracking around the character (电影感环绕运镜)"
+        case .lowAngle: return "dramatic low-angle upward shot enhancing tension and authority (低角仰拍强化压迫感)"
+        case .handheld: return "subtle realistic handheld follow-cam with cinematic micro-shake (纪实手持微晃跟拍)"
+        case .dollyZoom: return "dramatic Hitchcock dolly zoom vertigo effect locking the subject face (希区柯克变焦戏剧冲击)"
+        }
+    }
+}
+
+public enum WuMindDramaTransitionStyle: String, CaseIterable, Codable, Identifiable, Sendable, Hashable {
+    case hardCut
+    case crossDissolve
+    case dipToBlack
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .hardCut: return "硬切（节奏紧凑）"
+        case .crossDissolve: return "电影叠化 (0.35s)"
+        case .dipToBlack: return "闪黑转场 (0.30s)"
+        }
+    }
+
+    public var durationSeconds: Double {
+        switch self {
+        case .hardCut: return 0.0
+        case .crossDissolve: return 0.35
+        case .dipToBlack: return 0.30
+        }
+    }
+}
+
+public enum WuMindDramaSubtitleStyle: String, CaseIterable, Codable, Identifiable, Sendable, Hashable {
+    case dramaPill
+    case cinemaOutline
+    case viralGold
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .dramaPill: return "短剧黑底胶囊"
+        case .cinemaOutline: return "电影白字描边"
+        case .viralGold: return "抖音金黄爆款"
+        }
+    }
+}
+
 public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var takeNumber: Int
@@ -1030,6 +1126,8 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
     public var hasNativeAudio: Bool?
     public var hasDubbedAudio: Bool
     public var usedKeyframeAnchor: Bool
+    public var usedLastFrame: Bool
+    public var usedSubjectReference: Bool
     public var createdAt: Date
 
     public init(
@@ -1046,6 +1144,8 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         hasNativeAudio: Bool? = nil,
         hasDubbedAudio: Bool = false,
         usedKeyframeAnchor: Bool = false,
+        usedLastFrame: Bool = false,
+        usedSubjectReference: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -1061,13 +1161,15 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.hasNativeAudio = hasNativeAudio
         self.hasDubbedAudio = hasDubbedAudio
         self.usedKeyframeAnchor = usedKeyframeAnchor
+        self.usedLastFrame = usedLastFrame
+        self.usedSubjectReference = usedSubjectReference
         self.createdAt = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, takeNumber, engine, modelID, promptUsed, revisionNote
         case videoFilename, durationSeconds, estimatedCostYuan
-        case usedReferenceImage, hasNativeAudio, hasDubbedAudio, usedKeyframeAnchor, createdAt
+        case usedReferenceImage, hasNativeAudio, hasDubbedAudio, usedKeyframeAnchor, usedLastFrame, usedSubjectReference, createdAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -1085,6 +1187,8 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.hasNativeAudio = try c.decodeIfPresent(Bool.self, forKey: .hasNativeAudio)
         self.hasDubbedAudio = try c.decodeIfPresent(Bool.self, forKey: .hasDubbedAudio) ?? false
         self.usedKeyframeAnchor = try c.decodeIfPresent(Bool.self, forKey: .usedKeyframeAnchor) ?? false
+        self.usedLastFrame = try c.decodeIfPresent(Bool.self, forKey: .usedLastFrame) ?? false
+        self.usedSubjectReference = try c.decodeIfPresent(Bool.self, forKey: .usedSubjectReference) ?? false
         self.createdAt = try c.decode(Date.self, forKey: .createdAt)
     }
 }
@@ -1099,6 +1203,9 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var subtitleText: String
     public var characterID: UUID?
     public var keyframeImageBase64: String?
+    public var endKeyframeImageBase64: String?
+    public var cameraPreset: WuMindCameraMotionPreset?
+    public var userDidCustomTrim: Bool
     public var durationSeconds: Double
     public var trimStartSeconds: Double
     public var trimEndSeconds: Double
@@ -1119,6 +1226,9 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         subtitleText: String? = nil,
         characterID: UUID? = nil,
         keyframeImageBase64: String? = nil,
+        endKeyframeImageBase64: String? = nil,
+        cameraPreset: WuMindCameraMotionPreset? = nil,
+        userDidCustomTrim: Bool = false,
         durationSeconds: Double = 6.0,
         trimStartSeconds: Double = 0.0,
         trimEndSeconds: Double? = nil,
@@ -1129,10 +1239,11 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         subtitleEnabled: Bool = true,
         voiceoverEnabled: Bool = true
     ) {
-        let safeDur = max(2.0, min(12.0, durationSeconds))
-        let safeStart = max(0.0, min(safeDur - 1.0, trimStartSeconds))
+        let safeDur = max(2.0, min(30.0, durationSeconds))
+        let maxTrimBound = max(safeDur, takes.first(where: { $0.id == activeTakeID })?.durationSeconds ?? takes.last?.durationSeconds ?? safeDur)
+        let safeStart = max(0.0, min(maxTrimBound - 1.0, trimStartSeconds))
         let rawEnd = trimEndSeconds ?? safeDur
-        let safeEnd = max(safeStart + 1.0, min(safeDur, rawEnd))
+        let safeEnd = max(safeStart + 1.0, min(maxTrimBound, rawEnd))
 
         self.id = id
         self.title = title
@@ -1143,6 +1254,9 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         self.subtitleText = subtitleText ?? dialogue
         self.characterID = characterID
         self.keyframeImageBase64 = keyframeImageBase64
+        self.endKeyframeImageBase64 = endKeyframeImageBase64
+        self.cameraPreset = cameraPreset
+        self.userDidCustomTrim = userDidCustomTrim
         self.durationSeconds = safeDur
         self.trimStartSeconds = safeStart
         self.trimEndSeconds = safeEnd
@@ -1156,7 +1270,8 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, cameraFraming, cameraMovement, visualPrompt, dialogue, subtitleText
-        case characterID, keyframeImageBase64, durationSeconds, trimStartSeconds, trimEndSeconds
+        case characterID, keyframeImageBase64, endKeyframeImageBase64, cameraPreset, userDidCustomTrim
+        case durationSeconds, trimStartSeconds, trimEndSeconds
         case preferredEngine, preferredManagedModelID, takes, activeTakeID, subtitleEnabled, voiceoverEnabled
     }
 
@@ -1171,6 +1286,9 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         let subtitleText = try c.decodeIfPresent(String.self, forKey: .subtitleText)
         let characterID = try c.decodeIfPresent(UUID.self, forKey: .characterID)
         let keyframe = try c.decodeIfPresent(String.self, forKey: .keyframeImageBase64)
+        let endKeyframe = try c.decodeIfPresent(String.self, forKey: .endKeyframeImageBase64)
+        let camPreset = try c.decodeIfPresent(WuMindCameraMotionPreset.self, forKey: .cameraPreset)
+        let customTrim = try c.decodeIfPresent(Bool.self, forKey: .userDidCustomTrim) ?? false
         let duration = try c.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 6.0
         let trimStart = try c.decodeIfPresent(Double.self, forKey: .trimStartSeconds) ?? 0.0
         let trimEnd = try c.decodeIfPresent(Double.self, forKey: .trimEndSeconds)
@@ -1191,6 +1309,9 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             subtitleText: subtitleText,
             characterID: characterID,
             keyframeImageBase64: keyframe,
+            endKeyframeImageBase64: endKeyframe,
+            cameraPreset: camPreset,
+            userDidCustomTrim: customTrim,
             durationSeconds: duration,
             trimStartSeconds: trimStart,
             trimEndSeconds: trimEnd,
@@ -1214,6 +1335,22 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
 
     public var trimmedDuration: Double {
         max(1.0, trimEndSeconds - trimStartSeconds)
+    }
+
+    /// Actual duration of the active rendered video take, falling back to storyboard timeline duration.
+    public var effectiveClipDuration: Double {
+        max(1.0, activeTake?.durationSeconds ?? durationSeconds)
+    }
+
+    /// True exported duration: preserves 100% of the rendered clip unless the user explicitly applied a custom trim.
+    public var effectiveExportDuration: Double {
+        let full = effectiveClipDuration
+        if !userDidCustomTrim {
+            return full
+        }
+        let clampedStart = max(0.0, min(full - 1.0, trimStartSeconds))
+        let clampedEnd = max(clampedStart + 1.0, min(full, trimEndSeconds))
+        return max(1.0, clampedEnd - clampedStart)
     }
 }
 
@@ -1242,6 +1379,9 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
     public var visualStyleAnchor: String
     public var autoLockCharacterPortraits: Bool
     public var audioMode: WuMindDramaAudioMode
+    public var defaultManagedModelID: String?
+    public var transitionStyle: WuMindDramaTransitionStyle
+    public var subtitleStyle: WuMindDramaSubtitleStyle
     public var characters: [WuMindDramaCharacter]
     public var shots: [WuMindDramaShot]
     public var globalSubtitlesEnabled: Bool
@@ -1261,6 +1401,9 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         visualStyleAnchor: String = "",
         autoLockCharacterPortraits: Bool = true,
         audioMode: WuMindDramaAudioMode = .smartAuto,
+        defaultManagedModelID: String? = nil,
+        transitionStyle: WuMindDramaTransitionStyle = .hardCut,
+        subtitleStyle: WuMindDramaSubtitleStyle = .dramaPill,
         characters: [WuMindDramaCharacter],
         shots: [WuMindDramaShot],
         globalSubtitlesEnabled: Bool = true,
@@ -1279,6 +1422,9 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         self.visualStyleAnchor = visualStyleAnchor
         self.autoLockCharacterPortraits = autoLockCharacterPortraits
         self.audioMode = audioMode
+        self.defaultManagedModelID = defaultManagedModelID
+        self.transitionStyle = transitionStyle
+        self.subtitleStyle = subtitleStyle
         self.characters = characters
         self.shots = shots
         self.globalSubtitlesEnabled = globalSubtitlesEnabled
@@ -1292,7 +1438,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
 
     private enum CodingKeys: String, CodingKey {
         case id, title, premise, genre, targetDurationSeconds
-        case visualStyleAnchor, autoLockCharacterPortraits, audioMode
+        case visualStyleAnchor, autoLockCharacterPortraits, audioMode, defaultManagedModelID, transitionStyle, subtitleStyle
         case characters, shots, globalSubtitlesEnabled, globalVoiceoverEnabled
         case totalGenerations, singleShotReshoots, estimatedTotalCostYuan, createdAt, updatedAt
     }
@@ -1310,6 +1456,9 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         let globalVO = try c.decodeIfPresent(Bool.self, forKey: .globalVoiceoverEnabled) ?? false
         let audioMode = try c.decodeIfPresent(WuMindDramaAudioMode.self, forKey: .audioMode)
             ?? (globalVO ? .unifiedNeuralDubbing : .smartAuto)
+        let defaultManagedID = try c.decodeIfPresent(String.self, forKey: .defaultManagedModelID)
+        let transitionStyle = try c.decodeIfPresent(WuMindDramaTransitionStyle.self, forKey: .transitionStyle) ?? .hardCut
+        let subtitleStyle = try c.decodeIfPresent(WuMindDramaSubtitleStyle.self, forKey: .subtitleStyle) ?? .dramaPill
         let characters = try c.decodeIfPresent([WuMindDramaCharacter].self, forKey: .characters) ?? []
         let shots = try c.decodeIfPresent([WuMindDramaShot].self, forKey: .shots) ?? []
         let totalGen = try c.decodeIfPresent(Int.self, forKey: .totalGenerations) ?? 0
@@ -1327,6 +1476,9 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
             visualStyleAnchor: styleAnchor,
             autoLockCharacterPortraits: autoLock,
             audioMode: audioMode,
+            defaultManagedModelID: defaultManagedID,
+            transitionStyle: transitionStyle,
+            subtitleStyle: subtitleStyle,
             characters: characters,
             shots: shots,
             globalSubtitlesEnabled: globalSub,
@@ -1626,6 +1778,7 @@ public enum WuMindShortDramaEngine {
         character: WuMindDramaCharacter?,
         project: WuMindShortDramaProject,
         hasReferenceImage: Bool = false,
+        hasLastFrame: Bool = false,
         requestNativeAudio: Bool = true
     ) -> String {
         let style = project.visualStyleAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1634,13 +1787,16 @@ public enum WuMindShortDramaEngine {
             "9:16 竖屏电影感短剧，题材：\(project.genre.rawValue)。",
             "统一画风锁定：\(resolvedStyle)。",
             "景别要求：\(shot.cameraFraming.label)（\(shot.cameraFraming.promptDirective)）。",
-            "运镜：\(shot.cameraMovement)。",
+            "运镜：\(shot.cameraPreset?.promptDirective ?? shot.cameraMovement)。",
         ]
         if let character {
             segments.append("【角色严格锁定｜禁止换脸换装】出镜角色「\(character.name)」固定外形：\(character.appearanceTag)。")
         }
         if hasReferenceImage {
             segments.append("【首帧参考图锁定】严格延续参考图中人物的五官、发型、肤色、服装与场景光影自然演绎动作，禁止变脸或服装突变。")
+        }
+        if hasLastFrame {
+            segments.append("【首尾帧过渡锁定】从首帧自然平滑运动并精准衔接至尾帧构图与人物姿态，避免跳切与人脸变形。")
         }
         segments.append("画面内容：\(shot.visualPrompt)")
         let cleanDialogue = shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1689,6 +1845,7 @@ public enum WuMindShortDramaEngine {
         character: WuMindDramaCharacter?,
         project: WuMindShortDramaProject,
         hasReferenceImage: Bool = false,
+        hasLastFrame: Bool = false,
         requestNativeAudio: Bool = true
     ) -> ReshootPlan {
         let cleanInst = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1708,6 +1865,7 @@ public enum WuMindShortDramaEngine {
             character: character,
             project: project,
             hasReferenceImage: hasReferenceImage,
+            hasLastFrame: hasLastFrame,
             requestNativeAudio: requestNativeAudio
         )
         if keepDialogueAndVoice {
@@ -1811,13 +1969,37 @@ public enum WuMindShortDramaEngine {
         guard let idx = next.shots.firstIndex(where: { $0.id == shotID }) else {
             return next
         }
-        let dur = next.shots[idx].durationSeconds
+        let dur = max(next.shots[idx].durationSeconds, next.shots[idx].activeTake?.durationSeconds ?? 0)
         let clampedStart = max(0.0, min(dur - 1.0, trimStart))
         let clampedEnd = max(clampedStart + 1.0, min(dur, trimEnd))
         next.shots[idx].trimStartSeconds = (clampedStart * 10).rounded() / 10
         next.shots[idx].trimEndSeconds = (clampedEnd * 10).rounded() / 10
+        next.shots[idx].userDidCustomTrim = true
         next.updatedAt = Date()
         return next
+    }
+
+    /// Restores a shot to export 100% of its actual rendered video clip without trimming.
+    public static func resetTrimToFullClip(
+        project: WuMindShortDramaProject,
+        shotID: UUID
+    ) -> WuMindShortDramaProject {
+        var next = project
+        guard let idx = next.shots.firstIndex(where: { $0.id == shotID }) else {
+            return next
+        }
+        let full = max(next.shots[idx].durationSeconds, next.shots[idx].activeTake?.durationSeconds ?? 0)
+        next.shots[idx].trimStartSeconds = 0.0
+        next.shots[idx].trimEndSeconds = (full * 10).rounded() / 10
+        next.shots[idx].userDidCustomTrim = false
+        next.updatedAt = Date()
+        return next
+    }
+
+    public static func totalExportDuration(for project: WuMindShortDramaProject, renderedOnly: Bool = true) -> Double {
+        let pool = renderedOnly ? project.shots.filter(\.isRendered) : project.shots
+        let sum = pool.reduce(0.0) { $0 + $1.effectiveExportDuration }
+        return (sum * 10).rounded() / 10
     }
 
     public static func totalTrimmedDuration(for project: WuMindShortDramaProject) -> Double {
@@ -1895,6 +2077,30 @@ public enum WuMindShortDramaEngine {
                 text: text,
                 startSeconds: (start * 100).rounded() / 100,
                 endSeconds: (end * 100).rounded() / 100
+            ))
+        }
+        return cues
+    }
+
+    /// Builds subtitle cues aligned strictly to measured AVComposition segment timings (zero drift).
+    public static func subtitleCues(
+        for project: WuMindShortDramaProject,
+        segmentTimings: [(shotIndex: Int, startSeconds: Double, endSeconds: Double)]
+    ) -> [WuMindSubtitleCue] {
+        guard project.globalSubtitlesEnabled else { return [] }
+        var cues: [WuMindSubtitleCue] = []
+        for seg in segmentTimings {
+            guard project.shots.indices.contains(seg.shotIndex) else { continue }
+            let shot = project.shots[seg.shotIndex]
+            let text = shot.subtitleText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard shot.subtitleEnabled, !text.isEmpty, seg.endSeconds > seg.startSeconds + 0.05 else { continue }
+            let speaker = project.character(for: shot)?.name
+            cues.append(WuMindSubtitleCue(
+                shotIndex: seg.shotIndex,
+                speakerName: speaker,
+                text: text,
+                startSeconds: (max(0.0, seg.startSeconds) * 100).rounded() / 100,
+                endSeconds: (seg.endSeconds * 100).rounded() / 100
             ))
         }
         return cues

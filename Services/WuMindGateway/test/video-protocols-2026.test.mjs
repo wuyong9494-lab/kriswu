@@ -142,6 +142,14 @@ try {
     // 3. AIHubMix unified /ai/v1/videos
     if (url === "https://aihubmix.com/ai/v1/videos" && method === "POST") {
       const parsed = JSON.parse(bodyText);
+      if (parsed.model === "kling-v3-omni") {
+        if (parsed.prompt === "模拟提交后连接中断") {
+          return new Response("Unexpected disconnect after forwarding to /ai/v1/videos", { status: 502 });
+        }
+        assert.equal(parsed.duration, 5);
+        assert.equal(parsed.aspect_ratio, "16:9");
+        return Response.json({ id: "kling_99", status: "completed" });
+      }
       if (parsed.model === "wan2.6-t2v") {
         assert.equal(parsed.duration, 5);
         assert.equal(parsed.size, "1280x720");
@@ -175,7 +183,7 @@ try {
     if (url === "https://aihubmix.com/ai/v1/videos/v2_seed_42/content" && method === "GET") {
       return new Response(SAMPLE_MP4, { status: 200, headers: { "Content-Type": "video/mp4" } });
     }
-    if (url === "https://aihubmix.com/v1/videos/kling_99/content" && method === "GET") {
+    if ((url === "https://aihubmix.com/v1/videos/kling_99/content" || url === "https://aihubmix.com/ai/v1/videos/kling_99/content") && method === "GET") {
       return new Response(SAMPLE_MP4, { status: 200, headers: { "Content-Type": "video/mp4" } });
     }
 
@@ -264,7 +272,7 @@ try {
   }, { ...authHdr, "Idempotency-Key": "kling-ambiguous" });
   assert.ok(ambiguousSubmit.status >= 400);
   assert.deepEqual(observedCalls.slice(beforeAmbiguousSubmit).filter(call => call.method === "POST").map(call => call.url),
-    ["https://aihubmix.com/v1/videos"]);
+    ["https://aihubmix.com/ai/v1/videos"]);
 
   // Execute end-to-end Google Gemini Omni 1.2 Flash video flow
   const omniCreate = await call("POST", "/v1/videos", {

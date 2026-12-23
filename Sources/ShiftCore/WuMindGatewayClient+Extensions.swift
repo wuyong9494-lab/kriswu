@@ -9,6 +9,8 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
     public var supportsVision: Bool?
     public var supportsInputReference: Bool?
     public var supportsNativeAudio: Bool?
+    public var supportsFirstLastFrame: Bool?
+    public var supportsSubjectReference: Bool?
     public var sizes: [String]?
     public var qualities: [String]?
     public var seconds: [Int]?
@@ -21,6 +23,8 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         case supportsVision
         case supportsInputReference
         case supportsNativeAudio
+        case supportsFirstLastFrame
+        case supportsSubjectReference
         case sizes
         case qualities
         case seconds
@@ -34,6 +38,8 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         supportsVision: Bool? = nil,
         supportsInputReference: Bool? = nil,
         supportsNativeAudio: Bool? = nil,
+        supportsFirstLastFrame: Bool? = nil,
+        supportsSubjectReference: Bool? = nil,
         sizes: [String]? = nil,
         qualities: [String]? = nil,
         seconds: [Int]? = nil,
@@ -45,6 +51,8 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         self.supportsVision = supportsVision
         self.supportsInputReference = supportsInputReference
         self.supportsNativeAudio = supportsNativeAudio
+        self.supportsFirstLastFrame = supportsFirstLastFrame
+        self.supportsSubjectReference = supportsSubjectReference
         self.sizes = sizes
         self.qualities = qualities
         self.seconds = seconds
@@ -59,6 +67,8 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         self.supportsVision = try? c.decode(Bool.self, forKey: .supportsVision)
         self.supportsInputReference = try? c.decode(Bool.self, forKey: .supportsInputReference)
         self.supportsNativeAudio = try? c.decode(Bool.self, forKey: .supportsNativeAudio)
+        self.supportsFirstLastFrame = try? c.decode(Bool.self, forKey: .supportsFirstLastFrame)
+        self.supportsSubjectReference = try? c.decode(Bool.self, forKey: .supportsSubjectReference)
         self.sizes = try? c.decode([String].self, forKey: .sizes)
         self.qualities = try? c.decode([String].self, forKey: .qualities)
         if let intArr = try? c.decode([Int].self, forKey: .seconds) {
@@ -1207,6 +1217,9 @@ extension WuMindGatewayClient {
         size: String,
         idempotencyKey: String? = nil,
         inputReference: String? = nil,
+        firstFrame: String? = nil,
+        lastFrame: String? = nil,
+        referenceImages: [String] = [],
         soundEnabled: Bool? = nil
     ) async throws -> WuMindManagedVideoJob {
         let url = try makeURL(base: gatewayURL, path: "/v1/videos")
@@ -1226,8 +1239,20 @@ extension WuMindGatewayClient {
         if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
             body["idempotencyKey"] = String(idem.prefix(96))
         }
-        if let ref = inputReference?.trimmingCharacters(in: .whitespacesAndNewlines), !ref.isEmpty {
+        let cleanFirst = firstFrame?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanInput = inputReference?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ref = (cleanFirst?.isEmpty == false ? cleanFirst : cleanInput), !ref.isEmpty {
             body["input_reference"] = ref
+            body["first_frame"] = ref
+        }
+        if let end = lastFrame?.trimmingCharacters(in: .whitespacesAndNewlines), !end.isEmpty {
+            body["last_frame"] = end
+        }
+        let cleanRefs = referenceImages
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !cleanRefs.isEmpty {
+            body["reference_images"] = Array(cleanRefs.prefix(4))
         }
         if let soundEnabled {
             body["sound"] = soundEnabled ? "on" : "off"

@@ -344,14 +344,15 @@ try {
       if (!payload.prompt) {
         return new Response(JSON.stringify({ error: { message: "prompt is required" } }), { status: 400 });
       }
-      assert.ok(["4", "8", "12"].includes(String(payload.seconds)), `Upstream Sora 2 only accepts 4/8/12s, got ${payload.seconds}`);
+      const reqDur = payload.seconds ?? payload.duration;
+      assert.ok(["4", "8", "12"].includes(String(reqDur)), `Upstream Sora 2 only accepts 4/8/12s, got ${reqDur}`);
       const jobId = `vid_up_${++mockVideoCounter}`;
       mockVideoStates.set(jobId, {
         id: jobId,
         model: payload.model,
         status: "queued",
         progress: 10,
-        seconds: String(payload.seconds),
+        seconds: String(reqDur),
         size: payload.size,
       });
       return new Response(JSON.stringify(mockVideoStates.get(jobId)), {

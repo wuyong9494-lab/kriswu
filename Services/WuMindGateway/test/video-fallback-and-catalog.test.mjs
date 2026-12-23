@@ -5,7 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import worker from "../src/index.js";
-import { buildAIHubMixWan26VideoRequest } from "../src/model-catalog.js";
+import {
+  buildAIHubMixNativeVideoPayload,
+  buildAIHubMixWan26VideoRequest,
+  isRetiredVideoModel,
+} from "../src/model-catalog.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const schemaSql = fs.readFileSync(path.join(__dirname, "../schema.sql"), "utf8");
@@ -52,20 +56,139 @@ function makeDB(sqlite) {
   };
 }
 
-test("AIHubMix video fallback, Kling sound/input_reference, and Runway vs Imagen classification", async () => {
+test("buildAIHubMixNativeVideoPayload matches exact live AIHubMix /ai/v1/videos schemas", () => {
+  const first = "data:image/jpeg;base64,/9j/FIRST==";
+  const last = "data:image/jpeg;base64,/9j/LAST==";
+  const ref = "data:image/jpeg;base64,/9j/REF==";
+
+  // Kling 3.0 Omni: frame_images + input_references + integer duration + generate_audio
+  const kling = buildAIHubMixNativeVideoPayload("kling-v3-omni", {
+    prompt: "kling test",
+    seconds: 5,
+    size: "720x1280",
+    aspectRatio: "9:16",
+    resolution: "720p",
+    firstFrame: first,
+    lastFrame: last,
+    referenceImages: [ref],
+    wantAudio: true,
+  });
+  assert.equal(kling.duration, 5);
+  assert.equal(kling.aspect_ratio, "9:16");
+  assert.equal(kling.resolution, "720p");
+  assert.equal(kling.generate_audio, true);
+  assert.equal(kling.image, undefined);
+  assert.equal(kling.frame_images.length, 2);
+  assert.equal(kling.frame_images[0].frame_type, "first_frame");
+  assert.equal(kling.frame_images[0].image_url.url, first);
+  assert.equal(kling.frame_images[1].frame_type, "last_frame");
+  assert.equal(kling.frame_images[1].image_url.url, last);
+  assert.deepEqual(kling.input_references, [{ type: "image_url", url: ref }]);
+
+  // Sora 2: STRICTLY size + duration (NO aspect_ratio, NO resolution)
+  const sora = buildAIHubMixNativeVideoPayload("sora-2", {
+    prompt: "sora test",
+    seconds: 8,
+    size: "720x1280",
+    aspectRatio: "9:16",
+    resolution: "720p",
+    firstFrame: first,
+    wantAudio: true,
+  });
+  assert.equal(sora.size, "720x1280");
+  assert.equal(sora.duration, 8);
+  assert.equal(sora.generate_audio, true);
+  assert.equal("aspect_ratio" in sora, false);
+  assert.equal("resolution" in sora, false);
+  assert.equal(sora.frame_images[0].image_url.url, first);
+
+  // Gemini Omni 1.2 & Veo 3.1 Fast: NO generate_audio
+  const omni = buildAIHubMixNativeVideoPayload("gemini-omni-1.2-flash", {
+    prompt: "omni test",
+    seconds: 6,
+    aspectRatio: "9:16",
+    resolution: "720p",
+    firstFrame: first,
+    referenceImages: [ref],
+    wantAudio: true,
+  });
+  assert.equal("generate_audio" in omni, false);
+  assert.equal(omni.frame_images[0].frame_type, "first_frame");
+  assert.equal(omni.input_references[0].url, ref);
+
+  // MiniMax H3: uppercase 768P / 2K and NO generate_audio
+  const h3 = buildAIHubMixNativeVideoPayload("minimax-h3", {
+    prompt: "h3 test",
+    seconds: 6,
+    aspectRatio: "9:16",
+    resolution: "720p",
+    firstFrame: first,
+    wantAudio: true,
+  });
+  assert.equal(h3.resolution, "768P");
+  assert.equal("generate_audio" in h3, false);
+
+  const h3HD = buildAIHubMixNativeVideoPayload("minimax-h3", {
+    prompt: "h3 hd test",
+    seconds: 6,
+    aspectRatio: "9:16",
+    resolution: "1080p",
+  });
+  assert.equal(h3HD.resolution, "2K");
+
+  // Wan 2.6 I2V: frame_images + resolution ONLY (no aspect_ratio, no generate_audio)
+  const wan26i = buildAIHubMixNativeVideoPayload("wan2.6-i2v", {
+    prompt: "wan26 i2v",
+    seconds: 5,
+    aspectRatio: "9:16",
+    resolution: "720p",
+    firstFrame: first,
+    referenceImages: [ref],
+    wantAudio: true,
+  });
+  assert.equal("aspect_ratio" in wan26i, false);
+  assert.equal("generate_audio" in wan26i, false);
+  assert.equal("input_references" in wan26i, false);
+  assert.equal(wan26i.frame_images.length, 1);
+
+  // Wan 2.6 T2V: model + prompt + duration + size ONLY
+  const wan26t = buildAIHubMixWan26VideoRequest(
+    { provider: "aihubmix", baseOrigin: "https://aihubmix.com" },
+    "wan2.6-t2v",
+    "rainy night alley",
+    5,
+    "720x1280",
+    first,
+    true
+  );
+  assert.equal(wan26t.url, "https://aihubmix.com/ai/v1/videos");
+  assert.equal(wan26t.payload.size, "720x1280");
+  assert.equal("audio" in wan26t.payload, false);
+  assert.equal("frame_images" in wan26t.payload, false);
+
+  // Retired check
+  assert.equal(isRetiredVideoModel("aihubmix", "veo-3.1-generate-preview"), true);
+  assert.equal(isRetiredVideoModel("aihubmix", "veo-3.1-fast-generate-preview"), false);
+  assert.equal(isRetiredVideoModel("openAI", "sora-2"), true);
+  assert.equal(isRetiredVideoModel("aihubmix", "sora-2"), false);
+});
+
+test("AIHubMix unified /ai/v1/videos routing, face-lock retry, real-person error, and pending->completed polling", async () => {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(schemaSql);
   const DB = makeDB(sqlite);
-  const calls = [];
   const originalFetch = globalThis.fetch;
 
-  let seedanceStripAttempts = 0;
+  let seedanceComboCalls = 0;
+  let klingPayload = null;
+  let soraPayload = null;
+  let happyWanPayload = null;
+  let statusPolls = 0;
 
   globalThis.fetch = async (input, init = {}) => {
     const url = typeof input === "string" ? input : input.url;
     const method = (init.method || "GET").toUpperCase();
     const bodyText = init.body ? String(init.body) : "";
-    calls.push({ url, method, body: bodyText });
 
     if (url === "https://aihubmix.com/v1/models" && method === "GET") {
       return Response.json({
@@ -73,51 +196,64 @@ test("AIHubMix video fallback, Kling sound/input_reference, and Runway vs Imagen
           { id: "runway-gen4-turbo" },
           { id: "imagen-3.0-generate-002" },
           { id: "sora-2" },
-          { id: "veo-3" },
+          { id: "gemini-omni-1.2-flash" },
           { id: "doubao-seedance-2-0-fast-260128" },
           { id: "kling-v3-omni" },
+          { id: "happywan" },
+          { id: "wan3.0-video" },
+          { id: "minimax-h3" },
         ],
       });
     }
 
-    if (url === "https://aihubmix.com/v1/videos" && method === "POST") {
-      const parsed = JSON.parse(bodyText);
-      if (parsed.model === "sora-2") {
-        // Simulate legacy route 404 -> must fall back to /ai/v1/videos
-        return Response.json({ error: { message: "route not found" } }, { status: 404 });
-      }
-      if (parsed.model === "doubao-seedance-2-0-fast-260128") {
-        if (parsed.prompt === "seedance strip retry") {
-          seedanceStripAttempts += 1;
-          if ("generate_audio" in (parsed.extra_body || {})) {
-            return Response.json({ error: { message: "unknown field generate_audio" } }, { status: 422 });
-          }
-          return Response.json({ id: "seed_stripped_ok", status: "in_progress" });
-        }
-        assert.equal(parsed.extra_body?.generate_audio, true);
-        // Seedance fallback destination succeeds
-        return Response.json({ id: "seed_fallback_1", status: "in_progress" });
-      }
-      if (parsed.model === "kling-v3-omni") {
-        assert.equal(parsed.sound, "on");
-        assert.equal(parsed.image, "data:image/jpeg;base64,/9j/4AAQSkZJRg==");
-        return Response.json({ id: "kling_snd_1", status: "completed" });
-      }
-      return Response.json({ error: "unexpected v1/videos" }, { status: 400 });
-    }
-
     if (url === "https://aihubmix.com/ai/v1/videos" && method === "POST") {
       const parsed = JSON.parse(bodyText);
+      if (parsed.model === "kling-v3-omni") {
+        klingPayload = parsed;
+        return Response.json({ id: "kling_native_1", status: "pending" });
+      }
       if (parsed.model === "sora-2") {
-        // Fallback destination succeeds
-        return Response.json({ id: "sora_fallback_1", status: "in_progress" });
+        soraPayload = parsed;
+        return Response.json({ id: "sora_native_1", status: "in_progress" });
+      }
+      if (parsed.model === "happywan") {
+        happyWanPayload = parsed;
+        return Response.json({ id: "happywan_1", status: "pending" });
       }
       if (parsed.model === "doubao-seedance-2-0-fast-260128") {
-        assert.equal(parsed.generate_audio, true);
-        // Simulate /ai/v1/videos 422 -> must fall back to /v1/videos
-        return Response.json({ error: { message: "unsupported schema" } }, { status: 422 });
+        if (parsed.prompt === "combo retry") {
+          seedanceComboCalls += 1;
+          if (parsed.frame_images && parsed.input_references) {
+            return Response.json({
+              error: { code: "unsupported_input_combination", message: "unsupported_input_combination" },
+            }, { status: 400 });
+          }
+          assert.ok(parsed.frame_images?.length === 1, "must keep first_frame lock on retry");
+          assert.equal(parsed.input_references, undefined);
+          return Response.json({ id: "seed_retry_ok", status: "in_progress" });
+        }
+        if (parsed.prompt === "real person test") {
+          return Response.json({
+            error: { code: "doubao_real_person_required", message: "This request uses a real-person image." },
+          }, { status: 400 });
+        }
+        assert.equal(parsed.image, undefined);
+        return Response.json({ id: "seed_ok_1", status: "in_progress" });
       }
-      return Response.json({ error: "unexpected ai/v1/videos" }, { status: 400 });
+      return Response.json({ error: `unexpected model ${parsed.model}` }, { status: 400 });
+    }
+
+    if (url === "https://aihubmix.com/ai/v1/videos/kling_native_1" && method === "GET") {
+      statusPolls += 1;
+      return Response.json({
+        id: "kling_native_1",
+        status: "completed",
+        output: [{ index: 0, type: "file", content_url: "https://aihubmix.com/ai/v1/videos/kling_native_1/content" }],
+      });
+    }
+
+    if (url === "https://aihubmix.com/v1/videos" && method === "POST") {
+      return Response.json({ error: "should NOT hit legacy /v1/videos" }, { status: 500 });
     }
 
     return Response.json({ error: `unexpected ${method} ${url}` }, { status: 404 });
@@ -144,95 +280,113 @@ test("AIHubMix video fallback, Kling sound/input_reference, and Runway vs Imagen
 
   try {
     const adminHdr = { "X-WuMind-Admin-Secret": "adm_secret_2026" };
-    const reg = await call("POST", "/v1/account/register", { displayName: "Fallback测试" });
+    const reg = await call("POST", "/v1/account/register", { displayName: "Flagship测试" });
     const authHdr = { Authorization: `Bearer ${reg.data.userToken}` };
     await call("POST", "/v1/admin/topup", {
       userID: reg.data.userID,
-      amountYuan: 50,
+      amountYuan: 100,
       environment: "production",
-      idempotencyKey: "fb-fund",
+      idempotencyKey: "flagship-fund",
     }, adminHdr);
 
     const disc = await call("POST", "/v1/admin/models/discover", { providers: ["aihubmix"] }, adminHdr);
     assert.equal(disc.status, 200);
+    const kling = disc.data.models.find((m) => m.id === "kling-v3-omni");
+    const happywan = disc.data.models.find((m) => m.id === "happywan");
+    const wan3 = disc.data.models.find((m) => m.id === "wan3.0-video");
+    const h3 = disc.data.models.find((m) => m.id === "minimax-h3");
     const runway = disc.data.models.find((m) => m.id === "runway-gen4-turbo");
     const imagen = disc.data.models.find((m) => m.id === "imagen-3.0-generate-002");
-    const sora = disc.data.models.find((m) => m.id === "sora-2");
-    const veo3 = disc.data.models.find((m) => m.id === "veo-3");
-    const kling = disc.data.models.find((m) => m.id === "kling-v3-omni");
-    const seedance = disc.data.models.find((m) => m.id === "doubao-seedance-2-0-fast-260128");
-    assert.ok(runway && runway.capabilities.includes("video"), "runway-gen4-turbo must be classified as video");
-    assert.equal(runway.supportedParams.supportsInputReference, true);
+    assert.equal(kling.displayName, "可灵 3.0 Omni");
+    assert.equal(kling.supportedParams.supportsFirstLastFrame, true);
+    assert.equal(kling.supportedParams.supportsSubjectReference, true);
+    assert.equal(happywan.displayName, "阿里 HappyWan");
+    assert.ok(happywan.capabilities.includes("video"));
+    assert.equal(wan3.supportedParams.supportsSubjectReference, true);
+    assert.equal(h3.supportedParams.supportsNativeAudio, true);
     assert.equal(runway.supportedParams.supportsNativeAudio, false);
-    assert.equal(sora.supportedParams.supportsNativeAudio, true);
-    assert.equal(veo3.supportedParams.supportsNativeAudio, true);
-    assert.equal(kling.supportedParams.supportsNativeAudio, true);
-    assert.equal(seedance.supportedParams.supportsNativeAudio, true);
-    assert.ok(imagen && !imagen.capabilities.includes("video"), "imagen-3.0-generate-002 must NOT be classified as video");
-    assert.ok(imagen.capabilities.includes("text_to_image"));
+    assert.ok(!imagen.capabilities.includes("video"));
 
-    // Wan 2.6 helper sets audio: true
-    const wanReq = buildAIHubMixWan26VideoRequest(
-      { provider: "aihubmix", baseOrigin: "https://aihubmix.com" },
-      "wan2.6-t2v",
-      "rainy night alley",
-      5,
-      "720x1280",
-      null,
-      true
-    );
-    assert.equal(wanReq.payload.audio, true);
-    assert.equal(wanReq.url, "https://aihubmix.com/ai/v1/videos");
-
-    // Mark models verified and enabled directly in DB for deterministic submit tests
     await DB.prepare(`
       UPDATE model_catalog
-      SET enabled = 1, probe_status = 'verified', pricing_status = 'verified', unit_price_yuan = 0.5, pricing_mode = 'per_second'
-      WHERE model_id IN ('sora-2', 'doubao-seedance-2-0-fast-260128', 'kling-v3-omni')
+      SET enabled = 1, probe_status = 'verified', pricing_status = 'priced', unit_price_yuan = 0.5, pricing_mode = 'per_second'
+      WHERE model_id IN ('sora-2', 'doubao-seedance-2-0-fast-260128', 'kling-v3-omni', 'happywan')
     `).run();
 
-    // 1. Sora 2 falls back from /v1/videos (404) -> /ai/v1/videos (200)
-    const soraRes = await call("POST", "/v1/videos", {
-      model: "sora-2",
-      prompt: "fallback test sora",
-      seconds: "4",
-      size: "720x1280",
-    }, { ...authHdr, "Idempotency-Key": "sora-fb-1" });
-    assert.equal(soraRes.status, 200);
-    assert.equal(soraRes.data.endpoint, "https://aihubmix.com/ai/v1/videos");
-
-    // 2. Seedance falls back from /ai/v1/videos (422) -> /v1/videos (200) and forwards generate_audio: true
-    const seedRes = await call("POST", "/v1/videos", {
-      model: "doubao-seedance-2-0-fast-260128",
-      prompt: "fallback test seedance",
-      seconds: "5",
-      size: "720x1280",
-      sound: "on",
-    }, { ...authHdr, "Idempotency-Key": "seed-fb-1" });
-    assert.equal(seedRes.status, 200);
-    assert.equal(seedRes.data.endpoint, "https://aihubmix.com/v1/videos");
-
-    // 3. Seedance strips unknown generate_audio field and retries once on 422
-    const seedStripRes = await call("POST", "/v1/videos", {
-      model: "doubao-seedance-2-0-fast-260128",
-      prompt: "seedance strip retry",
-      seconds: "5",
-      size: "720x1280",
-      sound: "on",
-    }, { ...authHdr, "Idempotency-Key": "seed-strip-1" });
-    assert.equal(seedStripRes.status, 200);
-    assert.equal(seedanceStripAttempts, 2);
-
-    // 4. Kling forwards sound: "on" and image (from input_reference)
+    // 1. Kling 3.0 Omni routes to /ai/v1/videos with frame_images + input_references (NEVER legacy ignored image)
     const klingRes = await call("POST", "/v1/videos", {
       model: "kling-v3-omni",
-      prompt: "kling sound & ref",
+      prompt: "kling native lock test",
       seconds: "5",
       size: "720x1280",
       sound: "on",
-      input_reference: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
-    }, { ...authHdr, "Idempotency-Key": "kling-snd-1" });
+      first_frame: "data:image/jpeg;base64,/9j/KF==",
+      last_frame: "data:image/jpeg;base64,/9j/END==",
+      reference_images: ["data:image/jpeg;base64,/9j/PORTRAIT=="],
+    }, { ...authHdr, "Idempotency-Key": "kling-native-1" });
     assert.equal(klingRes.status, 200);
+    assert.equal(klingRes.data.endpoint, "https://aihubmix.com/ai/v1/videos");
+    assert.equal(klingRes.data.status, "queued");
+    assert.equal(klingPayload.frame_images.length, 2);
+    assert.equal(klingPayload.input_references.length, 1);
+    assert.equal(klingPayload.generate_audio, true);
+    assert.equal(klingPayload.image, undefined);
+
+    // Poll status picks up output[0].content_url
+    const pollRes = await call("GET", `/v1/videos/${klingRes.data.id}`, null, authHdr);
+    assert.equal(pollRes.status, 200);
+    assert.equal(pollRes.data.status, "completed");
+    assert.equal(statusPolls, 1);
+
+    // 2. Sora 2 uses size + duration + frame_images (NO aspect_ratio / resolution)
+    const soraRes = await call("POST", "/v1/videos", {
+      model: "sora-2",
+      prompt: "sora native test",
+      seconds: "4",
+      size: "720x1280",
+      input_reference: "data:image/jpeg;base64,/9j/SORA==",
+    }, { ...authHdr, "Idempotency-Key": "sora-native-1" });
+    assert.equal(soraRes.status, 200);
+    assert.equal("aspect_ratio" in soraPayload, false);
+    assert.equal("resolution" in soraPayload, false);
+    assert.equal(soraPayload.size, "720x1280");
+    assert.equal(soraPayload.frame_images[0].image_url.url, "data:image/jpeg;base64,/9j/SORA==");
+
+    // 3. Seedance unsupported_input_combination retry preserves frame_images!
+    const seedRetry = await call("POST", "/v1/videos", {
+      model: "doubao-seedance-2-0-fast-260128",
+      prompt: "combo retry",
+      seconds: "5",
+      size: "720x1280",
+      first_frame: "data:image/jpeg;base64,/9j/KF2==",
+      reference_images: ["data:image/jpeg;base64,/9j/REF2=="],
+    }, { ...authHdr, "Idempotency-Key": "seed-combo-1" });
+    assert.equal(seedRetry.status, 200);
+    assert.equal(seedanceComboCalls, 2);
+
+    // 4. Seedance real-person rejection returns clear Chinese guidance
+    const seedRP = await call("POST", "/v1/videos", {
+      model: "doubao-seedance-2-0-fast-260128",
+      prompt: "real person test",
+      seconds: "5",
+      size: "720x1280",
+      first_frame: "data:image/jpeg;base64,/9j/REAL==",
+    }, { ...authHdr, "Idempotency-Key": "seed-rp-1" });
+    assert.equal(seedRP.status, 400);
+    assert.equal(seedRP.data.code, "doubao_real_person_required");
+    assert.ok(seedRP.data.error.includes("可灵 3.0 Omni"));
+
+    // 5. HappyWan native call
+    const hwRes = await call("POST", "/v1/videos", {
+      model: "happywan",
+      prompt: "happywan drama shot",
+      seconds: "5",
+      size: "720x1280",
+      first_frame: "data:image/jpeg;base64,/9j/HW==",
+    }, { ...authHdr, "Idempotency-Key": "hw-1" });
+    assert.equal(hwRes.status, 200);
+    assert.equal(happyWanPayload.generate_audio, true);
+    assert.equal(happyWanPayload.frame_images[0].image_url.url, "data:image/jpeg;base64,/9j/HW==");
   } finally {
     globalThis.fetch = originalFetch;
   }

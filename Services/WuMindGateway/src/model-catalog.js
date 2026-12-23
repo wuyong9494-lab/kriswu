@@ -218,16 +218,27 @@ export const VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD = {
   "gemini-3-pro-image": { mode: "per_image", unitUSD: 0.134 },
   "gemini-3-pro-image-preview": { mode: "per_image", unitUSD: 0.134 },
   "grok-imagine-image-2.0": { mode: "per_image", unitUSD: 0.04 },
-  // Video (USD per second)
+  // Video (USD per second — verified against live AIHubMix catalog)
   "sora-2": { mode: "per_second", unitUSD: 0.10 },
   "sora-2-pro": { mode: "per_second", unitUSD: 0.30 },
   "veo-3.1-fast-generate-preview": { mode: "per_second", unitUSD: 0.15 },
-  "veo-3.1-generate-preview": { mode: "per_second", unitUSD: 0.35 },
-  "kling-v3-omni": { mode: "per_second", unitUSD: 0.07 },
-  "doubao-seedance-2-0-fast-260128": { mode: "per_second", unitUSD: 0.05 },
+  "kling-v3-omni": { mode: "per_second", unitUSD: 0.0845 },
+  "kling-video-o1": { mode: "per_second", unitUSD: 0.0845 },
+  "doubao-seedance-2-0-fast-260128": { mode: "per_second", unitUSD: 0.055 },
+  "doubao-seedance-2-0-260128": { mode: "per_second", unitUSD: 0.071 },
+  "doubao-seedance-2-0-mini-260615": { mode: "per_second", unitUSD: 0.0344 },
+  "doubao-seedance-2-5-260628": { mode: "per_second", unitUSD: 0.09 },
+  "wan3.0-video": { mode: "per_second", unitUSD: 0.08 },
+  "happywan": { mode: "per_second", unitUSD: 0.0971 },
+  "wan2.6-i2v": { mode: "per_second", unitUSD: 0.0904 },
   "wan2.6-t2v": { mode: "per_second", unitUSD: 0.06 },
-  "grok-imagine-video": { mode: "per_second", unitUSD: 0.05 },
+  "wan2.7-i2v": { mode: "per_second", unitUSD: 0.0904 },
+  "wan2.7-r2v": { mode: "per_second", unitUSD: 0.0904 },
   "gemini-omni-1.2-flash": { mode: "per_second", unitUSD: 0.08 },
+  "gemini-omni-1.1-flash": { mode: "per_second", unitUSD: 0.06 },
+  "minimax-h3": { mode: "per_second", unitUSD: 0.0774 },
+  "minimax-h3-max": { mode: "per_second", unitUSD: 0.124 },
+  "muse-video-2": { mode: "per_second", unitUSD: 0.09 },
   "minimax-hailuo-02": { mode: "per_second", unitUSD: 0.06 },
   "runway-gen4-turbo": { mode: "per_second", unitUSD: 0.08 },
   // Realtime Voice (USD per minute)
@@ -398,10 +409,11 @@ export function inferVendorFromModelID(modelID, upstreamProvider = "aihubmix") {
   if (id.includes("gemini") || id.includes("imagen") || id.includes("veo-")) return "Google";
   if (id.includes("deepseek")) return "DeepSeek";
   if (id.includes("grok")) return "xAI";
-  if (id.includes("qwen") || id.startsWith("wan") || id.includes("happyhorse")) return "Qwen";
+  if (id.includes("qwen") || id.startsWith("wan") || id.includes("happyhorse") || id.startsWith("happywan")) return "Qwen";
   if (id.includes("doubao") || id.includes("seedance") || id.includes("jimeng")) return "ByteDance";
   if (id.includes("kling")) return "Kling";
-  if (id.includes("minimax")) return "MiniMax";
+  if (id.includes("minimax") || id.startsWith("mm-minimax")) return "MiniMax";
+  if (id.includes("muse-video") || id.includes("meta-muse-video")) return "Meta";
   if (id.includes("flux")) return "BlackForestLabs";
   switch (upstreamProvider) {
     case "openAI": return "OpenAI";
@@ -412,6 +424,30 @@ export function inferVendorFromModelID(modelID, upstreamProvider = "aihubmix") {
     default: return "Other";
   }
 }
+
+export const FRIENDLY_VIDEO_DISPLAY_NAMES = {
+  "kling-v3-omni": "可灵 3.0 Omni",
+  "kling-video-o1": "可灵 Video O1",
+  "doubao-seedance-2-0-fast-260128": "即梦 Seedance 2.0 Fast",
+  "doubao-seedance-2-0-260128": "即梦 Seedance 2.0 Pro",
+  "doubao-seedance-2-0-mini-260615": "即梦 Seedance 2.0 Mini",
+  "doubao-seedance-2-5-260628": "即梦 Seedance 2.5",
+  "gemini-omni-1.2-flash": "Gemini Omni 1.2",
+  "gemini-omni-1.1-flash": "Gemini Omni 1.1",
+  "veo-3.1-fast-generate-preview": "Google Veo 3.1 Fast",
+  "sora-2": "OpenAI Sora 2",
+  "sora-2-pro": "OpenAI Sora 2 Pro",
+  "wan3.0-video": "通义万相 Wan 3.0",
+  "wan3.0-video-prime": "通义万相 Wan 3.0 Prime",
+  "happywan": "阿里 HappyWan",
+  "wan2.6-i2v": "通义万相 Wan 2.6 图生",
+  "wan2.6-t2v": "通义万相 Wan 2.6 文生",
+  "wan2.7-i2v": "通义万相 Wan 2.7 图生",
+  "wan2.7-r2v": "通义万相 Wan 2.7 参考生",
+  "minimax-h3": "海螺 MiniMax H3",
+  "minimax-h3-max": "海螺 MiniMax H3 Max",
+  "muse-video-2": "Meta Muse Video 2",
+};
 
 /**
  * Classifies a provider model ID into exact capabilities, pricing mode, thinking support, and valid parameter constraints.
@@ -427,7 +463,10 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
   if (excludedTokens.some((tok) => lower.includes(tok))) return null;
 
   const vendor = inferVendorFromModelID(id, upstreamProvider);
-  const displayName = String(rawMeta.display_name || rawMeta.displayName || id).trim();
+  const rawDisplay = String(rawMeta.display_name || rawMeta.displayName || "").trim();
+  const displayName = (rawDisplay && rawDisplay !== id)
+    ? rawDisplay
+    : (FRIENDLY_VIDEO_DISPLAY_NAMES[lower] || id);
 
   // 0. Realtime Voice models
   if (lower.includes("realtime") || lower.includes("native-audio")) {
@@ -453,21 +492,26 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
   const isSora = lower === "sora-2" || lower === "sora-2-pro" || lower.startsWith("sora-2-");
   const isVeo = lower.startsWith("veo-");
   const isGeminiOmni = lower.startsWith("gemini-omni-");
-  const isWanVideo = /^wan\d/.test(lower) || lower.includes("happyhorse");
+  const isHappyWan = lower === "happywan" || lower.startsWith("happywan");
+  const isWanVideo = /^wan\d/.test(lower) || lower.includes("happyhorse") || isHappyWan;
   const isSeedance = lower.includes("seedance");
   const isKling = lower.startsWith("kling-");
   const isGrokVideo = lower.includes("grok-imagine-video");
-  const isMiniMaxVideo = lower.startsWith("minimax-h") || lower.includes("hailuo");
+  const isMiniMaxVideo = lower.startsWith("minimax-h") || lower.startsWith("mm-minimax-h") || lower.includes("hailuo");
+  const isMuseVideo = lower.includes("muse-video");
   const isRunway = !lower.includes("imagen") && (lower.includes("runway") || /(?:^|[-_])gen-?[34](?:$|[-_])/.test(lower));
   const isLuma = lower.includes("luma") || lower.startsWith("ray-2");
 
-  if (isSora || isVeo || isGeminiOmni || isWanVideo || isSeedance || isKling || isGrokVideo || isMiniMaxVideo || isRunway || isLuma || lower.includes("-video") || lower.includes("t2v") || lower.includes("i2v")) {
+  if (isSora || isVeo || isGeminiOmni || isWanVideo || isSeedance || isKling || isGrokVideo || isMiniMaxVideo || isMuseVideo || isRunway || isLuma || lower.includes("-video") || lower.includes("t2v") || lower.includes("i2v")) {
     let supportedParams = {
       seconds: ["5", "8"],
       defaultSeconds: "5",
       sizes: ["1280x720", "720x1280"],
       defaultSize: "1280x720",
       supportsInputReference: false,
+      supportsFirstLastFrame: false,
+      supportsSubjectReference: false,
+      maxRefImages: 0,
       supportsNativeAudio: false,
       protocol: upstreamProvider === "aihubmix" ? "aihubmix_videos" : "openai_videos",
     };
@@ -475,19 +519,26 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: ["4", "8", "12"],
         defaultSeconds: "4",
-        sizes: ["1280x720", "720x1280", "1792x1024", "1024x1792"],
+        sizes: ["720x1280", "1280x720", "1024x1792", "1792x1024"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsFirstLastFrame: true,
+        supportsSubjectReference: true,
+        maxRefImages: 3,
         supportsNativeAudio: true,
         protocol: upstreamProvider === "aihubmix" ? "aihubmix_videos" : "openai_videos",
       };
     } else if (isGeminiOmni) {
+      const isOmni12 = lower.includes("1.2");
       supportedParams = {
-        seconds: ["3", "4", "5", "8", "10", "15"],
+        seconds: isOmni12 ? ["3", "4", "5", "8", "10", "15"] : ["3", "4", "5", "8", "10"],
         defaultSeconds: "5",
-        sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
+        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsFirstLastFrame: true,
+        supportsSubjectReference: true,
+        maxRefImages: 3,
         supportsNativeAudio: true,
         protocol: upstreamProvider === "gemini" ? "gemini_interactions" : "aihubmix_videos",
       };
@@ -496,50 +547,109 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: isVeo2 ? ["5", "6", "7", "8"] : ["4", "6", "8"],
         defaultSeconds: "8",
-        sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
+        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsFirstLastFrame: !isVeo2,
+        supportsSubjectReference: !isVeo2,
+        maxRefImages: 3,
         supportsNativeAudio: !isVeo2,
         protocol: upstreamProvider === "gemini" ? "gemini_veo" : "aihubmix_videos",
       };
-    } else if (isWanVideo) {
-      const isWan26Plus = lower.startsWith("wan2.6") || lower.startsWith("wan2.7") || lower.startsWith("wan3.");
+    } else if (isHappyWan) {
       supportedParams = {
-        seconds: isWan26Plus ? ["4", "5", "8", "10", "15"] : ["5", "10"],
+        seconds: ["4", "5", "6", "8", "10", "12", "15"],
         defaultSeconds: "5",
-        sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
+        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
         defaultSize: "1280x720",
-        supportsInputReference: lower.includes("i2v") || lower.includes("r2v"),
-        supportsNativeAudio: isWan26Plus,
+        supportsInputReference: true,
+        supportsFirstLastFrame: true,
+        supportsSubjectReference: true,
+        maxRefImages: 4,
+        supportsNativeAudio: true,
+        protocol: "aihubmix_videos",
+      };
+    } else if (isWanVideo) {
+      const isWan3 = lower.startsWith("wan3.");
+      const isWan27R2V = lower.includes("wan2.7-r2v");
+      const isWan27I2V = lower.includes("wan2.7-i2v");
+      const isWan26I2V = lower.includes("wan2.6-i2v");
+      const isWan26Plus = isWan3 || lower.startsWith("wan2.6") || lower.startsWith("wan2.7");
+      const supportsRef = isWan3 || isWan27R2V || isWan27I2V || isWan26I2V || lower.includes("i2v") || lower.includes("r2v");
+      supportedParams = {
+        seconds: isWan3 ? ["4", "5", "6", "8", "10", "15"] : (isWan26Plus ? ["4", "5", "8", "10", "15"] : ["5", "10"]),
+        defaultSeconds: "5",
+        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
+        defaultSize: "1280x720",
+        supportsInputReference: supportsRef,
+        supportsFirstLastFrame: isWan3 || isWan27I2V || isWan26I2V || isWan27R2V,
+        supportsSubjectReference: isWan3 || isWan27R2V,
+        maxRefImages: (isWan3 || isWan27R2V) ? 4 : (supportsRef ? 1 : 0),
+        supportsNativeAudio: isWan3 || isWan27I2V || isWan27R2V,
         protocol: "aihubmix_videos",
       };
     } else if (isKling) {
       supportedParams = {
         seconds: ["5", "10"],
         defaultSeconds: "5",
-        sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
+        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsFirstLastFrame: true,
+        supportsSubjectReference: true,
+        maxRefImages: 4,
         supportsNativeAudio: /v2[._-]?6|v3|o1|omni/i.test(lower),
         protocol: "aihubmix_kling",
       };
     } else if (isSeedance) {
       supportedParams = {
-        seconds: ["4", "5", "8", "10", "12"],
+        seconds: lower.includes("2-5") ? ["4", "5", "6", "8", "10", "12", "15"] : ["4", "5", "6", "8", "10", "12"],
         defaultSeconds: "5",
-        sizes: ["1280x720", "720x1280"],
+        sizes: ["720x1280", "1280x720"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsFirstLastFrame: true,
+        supportsSubjectReference: true,
+        maxRefImages: 4,
         supportsNativeAudio: /seedance[._-]?(1[._-]?5|2)/i.test(lower),
         protocol: "aihubmix_seedance",
       };
-    } else if (isMiniMaxVideo || isRunway || isLuma) {
+    } else if (isMiniMaxVideo) {
+      supportedParams = {
+        seconds: ["4", "5", "6", "8", "10", "12", "15"],
+        defaultSeconds: "5",
+        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
+        defaultSize: "1280x720",
+        supportsInputReference: true,
+        supportsFirstLastFrame: true,
+        supportsSubjectReference: true,
+        maxRefImages: 4,
+        supportsNativeAudio: lower.includes("h3"),
+        protocol: "aihubmix_videos",
+      };
+    } else if (isMuseVideo) {
+      supportedParams = {
+        seconds: ["4", "5", "6", "8", "10", "15"],
+        defaultSeconds: "5",
+        sizes: ["720x1280", "1280x720"],
+        defaultSize: "1280x720",
+        supportsInputReference: true,
+        supportsFirstLastFrame: true,
+        supportsSubjectReference: true,
+        maxRefImages: 4,
+        supportsNativeAudio: true,
+        protocol: "aihubmix_videos",
+      };
+    } else if (isRunway || isLuma) {
       supportedParams = {
         seconds: ["5", "6", "10"],
         defaultSeconds: "5",
-        sizes: ["1280x720", "720x1280", "1920x1080", "1080x1920"],
+        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsFirstLastFrame: false,
+        supportsSubjectReference: false,
+        maxRefImages: 1,
         supportsNativeAudio: false,
         protocol: "aihubmix_videos",
       };
@@ -547,9 +657,12 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: ["4", "5", "8", "10"],
         defaultSeconds: "5",
-        sizes: ["1280x720", "720x1280"],
+        sizes: ["720x1280", "1280x720"],
         defaultSize: "1280x720",
         supportsInputReference: true,
+        supportsFirstLastFrame: false,
+        supportsSubjectReference: false,
+        maxRefImages: 1,
         supportsNativeAudio: true,
         protocol: upstreamProvider === "grok" ? "grok_videos" : "aihubmix_videos",
       };
@@ -1158,17 +1271,189 @@ function base64ToUint8Array(b64) {
 /**
  * Probes one specific catalog model against its REAL upstream endpoint, capability protocol & key permission.
  */
+export function isRetiredVideoModel(provider, model) {
+  const p = String(provider || "").toLowerCase();
+  const m = String(model || "").toLowerCase();
+  if (p === "openai" && /^sora-2(?:-|$)/i.test(m)) return true;
+  if (m === "veo-3.1-generate-preview") return true;
+  return false;
+}
+
 function isRetiredOfficialVideo(provider, model) {
-  return String(provider).toLowerCase() === "openai" && /^sora-2(?:-|$)/i.test(String(model));
+  return isRetiredVideoModel(provider, model);
+}
+
+/**
+ * Schema-verified payload builder for AIHubMix unified native POST /ai/v1/videos.
+ * Matches live /call/schema/models/{id}/endpoints contracts so reference faces (frame_images / input_references)
+ * are NEVER silently dropped and model-forbidden parameters (e.g. aspect_ratio on Sora, audio on Gemini Omni/Veo/Wan2.6)
+ * are NEVER sent.
+ */
+export function buildAIHubMixNativeVideoPayload(modelID, {
+  prompt,
+  seconds,
+  size = "720x1280",
+  aspectRatio = "9:16",
+  resolution = "720p",
+  firstFrame = null,
+  lastFrame = null,
+  referenceImages = [],
+  wantAudio = true,
+} = {}) {
+  const model = String(modelID || "").trim();
+  const lower = model.toLowerCase();
+  const dur = Math.max(1, Number(seconds) || 5);
+  const cleanRefs = Array.isArray(referenceImages)
+    ? referenceImages.map((u) => String(u || "").trim()).filter(Boolean)
+    : [];
+  const resTier = resolution === "1080p" ? "1080p" : "720p";
+
+  const frameImages = [];
+  if (firstFrame) {
+    frameImages.push({ frame_type: "first_frame", image_url: { url: firstFrame } });
+  }
+  if (lastFrame) {
+    frameImages.push({ frame_type: "last_frame", image_url: { url: lastFrame } });
+  }
+  const attachMedia = (payload, { allowFrames = true, allowRefs = true, maxRefs = 4 } = {}) => {
+    if (allowFrames && frameImages.length > 0) {
+      payload.frame_images = frameImages;
+    }
+    if (allowRefs && cleanRefs.length > 0) {
+      payload.input_references = cleanRefs.slice(0, maxRefs).map((url) => ({
+        type: "image_url",
+        url,
+      }));
+    }
+    return payload;
+  };
+
+  // Kling 3.0 Omni / Kling Video O1
+  if (lower.startsWith("kling-")) {
+    return attachMedia({
+      model,
+      prompt,
+      duration: dur,
+      aspect_ratio: aspectRatio,
+      resolution: resTier,
+      generate_audio: Boolean(wantAudio),
+    }, { allowFrames: true, allowRefs: true, maxRefs: 4 });
+  }
+
+  // ByteDance Doubao Seedance 2.0 / 2.5
+  if (lower.includes("seedance")) {
+    const seedRes = (lower.includes("fast") || lower.includes("mini")) ? "720p" : resTier;
+    return attachMedia({
+      model,
+      prompt,
+      duration: dur,
+      aspect_ratio: aspectRatio,
+      resolution: seedRes,
+      generate_audio: Boolean(wantAudio),
+    }, { allowFrames: true, allowRefs: true, maxRefs: 9 });
+  }
+
+  // OpenAI Sora 2 / Sora 2 Pro (STRICTLY size + duration; NO aspect_ratio or resolution!)
+  if (lower === "sora-2" || lower === "sora-2-pro" || lower.startsWith("sora-2-")) {
+    return attachMedia({
+      model,
+      prompt,
+      duration: dur,
+      size,
+      generate_audio: Boolean(wantAudio),
+    }, { allowFrames: true, allowRefs: true, maxRefs: 3 });
+  }
+
+  // Google Gemini Omni & Veo (NO generate_audio in /ai/v1/videos schema!)
+  if (lower.startsWith("gemini-omni-") || lower.startsWith("veo-")) {
+    return attachMedia({
+      model,
+      prompt,
+      duration: dur,
+      aspect_ratio: aspectRatio,
+      resolution: resTier,
+    }, { allowFrames: true, allowRefs: true, maxRefs: 3 });
+  }
+
+  // Alibaba HappyWan / Wan 3.0 / Wan 2.7 R2V
+  if (lower === "happywan" || lower.startsWith("happywan") || lower.startsWith("wan3.") || lower.includes("wan2.7-r2v")) {
+    return attachMedia({
+      model,
+      prompt,
+      duration: dur,
+      aspect_ratio: aspectRatio,
+      resolution: resTier,
+      generate_audio: Boolean(wantAudio),
+    }, { allowFrames: true, allowRefs: true, maxRefs: 4 });
+  }
+
+  // Wan 2.7 I2V (frame_images + resolution + generate_audio; NO aspect_ratio or input_references)
+  if (lower.includes("wan2.7-i2v")) {
+    return attachMedia({
+      model,
+      prompt,
+      duration: dur,
+      resolution: resTier,
+      generate_audio: Boolean(wantAudio),
+    }, { allowFrames: true, allowRefs: false });
+  }
+
+  // Wan 2.6 I2V (frame_images + resolution ONLY; NO aspect_ratio, NO generate_audio)
+  if (lower.includes("wan2.6-i2v")) {
+    return attachMedia({
+      model,
+      prompt,
+      duration: dur,
+      resolution: resTier,
+    }, { allowFrames: true, allowRefs: false });
+  }
+
+  // Wan 2.6 T2V (strictly model + prompt + duration + size; NO audio, NO image)
+  if (lower.includes("wan2.6-t2v")) {
+    return {
+      model,
+      prompt,
+      duration: dur,
+      size,
+    };
+  }
+
+  // MiniMax H3 / H3 Max (uppercase 768P / 2K; NO generate_audio)
+  if (lower.startsWith("minimax-h") || lower.startsWith("mm-minimax-h")) {
+    return attachMedia({
+      model,
+      prompt,
+      duration: dur,
+      aspect_ratio: aspectRatio,
+      resolution: resolution === "1080p" ? "2K" : "768P",
+    }, { allowFrames: true, allowRefs: true, maxRefs: 9 });
+  }
+
+  // Generic / Meta Muse Video 2 / other AIHubMix /ai/v1/videos models
+  return attachMedia({
+    model,
+    prompt,
+    duration: dur,
+    aspect_ratio: aspectRatio,
+    resolution: resTier,
+  }, { allowFrames: true, allowRefs: true, maxRefs: 4 });
 }
 
 export function buildAIHubMixWan26VideoRequest(supply, model, prompt, duration, size, inputReference = null, soundEnabled = true) {
-  if (supply.provider !== "aihubmix" || !/^wan(2\.[6-9]|3\.)/i.test(String(model))) return null;
-  const payload = { model, prompt, duration: Number(duration), size, audio: Boolean(soundEnabled) };
-  if (inputReference) payload.image = inputReference;
+  if (supply.provider !== "aihubmix" || !/^(wan(2\.[6-9]|3\.)|happywan)/i.test(String(model))) return null;
+  const aspectRatio = (size === "720x1280" || size === "1080x1920" || size === "1024x1792") ? "9:16" : "16:9";
+  const resolution = String(size || "").includes("1920") ? "1080p" : "720p";
   return {
     url: `${supply.baseOrigin}/ai/v1/videos`,
-    payload,
+    payload: buildAIHubMixNativeVideoPayload(model, {
+      prompt,
+      seconds: duration,
+      size,
+      aspectRatio,
+      resolution,
+      firstFrame: inputReference,
+      wantAudio: soundEnabled,
+    }),
   };
 }
 

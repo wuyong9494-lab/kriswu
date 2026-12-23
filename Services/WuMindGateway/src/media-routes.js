@@ -16,6 +16,7 @@ import {
 import {
   resolveCatalogModelForExecution,
   buildUpstreamSupplyEndpoints,
+  buildAIHubMixNativeVideoPayload,
   buildAIHubMixWan26VideoRequest,
   getPublicCallableModels,
 } from "./model-catalog.js";
@@ -831,10 +832,26 @@ export async function handleManagedVideoCreate(request, env, {
   const protocol = model.supportedParams?.protocol || "aihubmix_videos";
   const aspectRatio = paramCheck.size === "720x1280" || paramCheck.size === "1080x1920" || paramCheck.size === "1024x1792" ? "9:16" : "16:9";
   const resolution = paramCheck.size.includes("1920") ? "1080p" : "720p";
-  const rawInputRef = typeof body.input_reference === "string" ? body.input_reference.trim() : "";
-  const safeInputRef = rawInputRef && rawInputRef.length <= 6_000_000 && (/^https:\/\//i.test(rawInputRef) || /^data:image\//i.test(rawInputRef))
-    ? rawInputRef
-    : null;
+  const sanitizeImageURI = (raw) => {
+    const s = typeof raw === "string" ? raw.trim() : "";
+    if (!s || s.length > 6_000_000) return null;
+    if (/^https:\/\//i.test(s) || /^data:image\//i.test(s)) return s;
+    return null;
+  };
+  const safeInputRef = sanitizeImageURI(body.input_reference);
+  const safeFirstFrame = sanitizeImageURI(body.first_frame) || safeInputRef;
+  const safeLastFrame = sanitizeImageURI(body.last_frame);
+  const rawRefList = Array.isArray(body.reference_images) ? body.reference_images : [];
+  const safeRefImages = [];
+  for (const item of rawRefList) {
+    if (safeRefImages.length >= 4) break;
+    const candidate = typeof item === "string"
+      ? sanitizeImageURI(item)
+      : (item && typeof item === "object" ? sanitizeImageURI(item.url || item.image_url?.url) : null);
+    if (candidate && !safeRefImages.includes(candidate)) {
+      safeRefImages.push(candidate);
+    }
+  }
   const soundSetting = body.sound === "off" ? "off" : "on";
   const wantAudio = soundSetting === "on";
   const lowerModelID = model.id.toLowerCase();
@@ -936,7 +953,7 @@ export async function handleManagedVideoCreate(request, env, {
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
     } else {
-      // OpenAI / AIHubMix unified POST /v1/videos & /ai/v1/videos with automatic protocol fallback
+      // Unified native AIHubMix POST /ai/v1/videos (schema-verified) or OpenAI POST /v1/videos
       const headers = {
         "Content-Type": "application/json",
         Authorization: `Bearer ${supply.key}`,
@@ -945,43 +962,32 @@ export async function handleManagedVideoCreate(request, env, {
       lastHeaders = headers;
       const primaryVideosURL = supply.videosURL || `${supply.baseOrigin}/v1/videos`;
       const asyncVideosURL = `${supply.baseOrigin}/ai/v1/videos`;
-      const seedanceSupportsAudio = /seedance[._-]?(1[._-]?5|2)/i.test(lowerModelID);
-      const veo3SupportsAudio = /^veo-3/i.test(lowerModelID);
       let wireBody;
       let fallbackRequest = null;
 
-      if (protocol === "aihubmix_kling") {
-        submitURL = storedVideoBase = primaryVideosURL;
-        wireBody = {
-          model: model.id,
-          prompt,
-          duration: paramCheck.secondsStr,
-          aspect_ratio: aspectRatio,
-          mode: resolution === "1080p" ? "pro" : "std",
-          sound: soundSetting,
-        };
-        if (safeInputRef) wireBody.image = safeInputRef;
-      } else if (protocol === "aihubmix_seedance") {
+      if (supply.provider === "aihubmix") {
         submitURL = storedVideoBase = asyncVideosURL;
-        wireBody = { model: model.id, prompt, duration: paramCheck.seconds, aspect_ratio: aspectRatio, resolution };
-        if (seedanceSupportsAudio) wireBody.generate_audio = wantAudio;
-        if (safeInputRef) wireBody.image = safeInputRef;
+        wireBody = buildAIHubMixNativeVideoPayload(model.id, {
+          prompt,
+          seconds: paramCheck.seconds,
+          size: paramCheck.size,
+          aspectRatio,
+          resolution,
+          firstFrame: safeFirstFrame,
+          lastFrame: safeLastFrame,
+          referenceImages: safeRefImages,
+          wantAudio,
+        });
+        // Only fall back to legacy /v1/videos on 404/405/async_not_enabled, with strictly valid legacy fields!
         fallbackRequest = {
           url: primaryVideosURL,
-          statuses: [400, 403, 404, 422],
+          statuses: [404, 405],
           body: {
             model: model.id,
             prompt,
             seconds: paramCheck.secondsStr,
             size: paramCheck.size,
-            extra_body: {
-              ratio: aspectRatio,
-              duration: paramCheck.seconds,
-              resolution,
-              watermark: false,
-              ...(seedanceSupportsAudio ? { generate_audio: wantAudio } : {}),
-            },
-            ...(safeInputRef ? { input_reference: safeInputRef } : {}),
+            ...(safeFirstFrame ? { input_reference: safeFirstFrame } : {}),
           },
         };
       } else {
@@ -992,38 +998,9 @@ export async function handleManagedVideoCreate(request, env, {
           seconds: paramCheck.secondsStr,
           size: paramCheck.size,
         };
-        if (supply.provider === "aihubmix") {
-          wireBody.aspect_ratio = aspectRatio;
+        if (safeFirstFrame) {
+          wireBody.input_reference = safeFirstFrame;
         }
-        if (veo3SupportsAudio) {
-          wireBody.generate_audio = wantAudio;
-        }
-        if (safeInputRef) {
-          wireBody.input_reference = safeInputRef;
-        }
-        if (supply.provider === "aihubmix") {
-          fallbackRequest = {
-            url: asyncVideosURL,
-            statuses: [400, 404, 405, 422],
-            body: {
-              model: model.id,
-              prompt,
-              duration: paramCheck.seconds,
-              aspect_ratio: aspectRatio,
-              resolution,
-              size: paramCheck.size,
-              ...(veo3SupportsAudio ? { generate_audio: wantAudio } : {}),
-              ...(safeInputRef ? { image: safeInputRef } : {}),
-            },
-          };
-        }
-      }
-
-      const wanRequest = buildAIHubMixWan26VideoRequest(supply, model.id, prompt, paramCheck.seconds, paramCheck.size, safeInputRef, wantAudio);
-      if (wanRequest) {
-        submitURL = storedVideoBase = wanRequest.url;
-        wireBody = wanRequest.payload;
-        fallbackRequest = null;
       }
 
       lastBodyObj = wireBody;
@@ -1033,6 +1010,54 @@ export async function handleManagedVideoCreate(request, env, {
         body: JSON.stringify(wireBody),
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
+
+      // Smart media-combination retry on /ai/v1/videos (NEVER silently drop face lock!):
+      // 1) If BOTH frame_images and input_references failed with unsupported_input_combination/schema_violation,
+      //    retry with frame_images ONLY (preserving first/last frame lock).
+      // 2) If frame_images alone failed on an R2V-only model, retry with input_references ONLY (preserving face image).
+      if (!upstreamRes.ok
+        && supply.provider === "aihubmix"
+        && (upstreamRes.status === 400 || upstreamRes.status === 422)
+        && /unsupported_input_combination|schema_violation|frame_images|input_references/i.test(rawText)
+        && wireBody && (wireBody.frame_images || wireBody.input_references)) {
+        if (wireBody.frame_images && wireBody.input_references) {
+          const framesOnly = { ...wireBody };
+          delete framesOnly.input_references;
+          const r1 = await upstreamFetch(submitURL, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(framesOnly),
+          }, UPSTREAM_TIMEOUTS.media);
+          const t1 = await r1.text();
+          if (r1.ok || r1.status < 500) {
+            upstreamRes = r1;
+            rawText = t1;
+            lastBodyObj = framesOnly;
+          }
+        }
+        if (!upstreamRes.ok
+          && (upstreamRes.status === 400 || upstreamRes.status === 422)
+          && /unsupported_input_combination|schema_violation|frame_images/i.test(rawText)
+          && lastBodyObj?.frame_images && (safeRefImages.length > 0 || safeFirstFrame)) {
+          const refsOnly = { ...lastBodyObj };
+          const fallbackRefs = safeRefImages.length > 0
+            ? safeRefImages
+            : [safeFirstFrame].filter(Boolean);
+          delete refsOnly.frame_images;
+          refsOnly.input_references = fallbackRefs.slice(0, 4).map((url) => ({ type: "image_url", url }));
+          const r2 = await upstreamFetch(submitURL, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(refsOnly),
+          }, UPSTREAM_TIMEOUTS.media);
+          const t2 = await r2.text();
+          if (r2.ok || r2.status < 500) {
+            upstreamRes = r2;
+            rawText = t2;
+            lastBodyObj = refsOnly;
+          }
+        }
+      }
 
       if (!upstreamRes.ok && fallbackRequest && fallbackRequest.statuses.includes(upstreamRes.status)) {
         const retryRes = await upstreamFetch(fallbackRequest.url, {
@@ -1075,11 +1100,14 @@ export async function handleManagedVideoCreate(request, env, {
       const upstreamOutOfFunds = isUpstreamBalanceError(upstreamRes.status, rawText);
       const asyncDisabled = supply.provider === "aihubmix" && upstreamRes.status === 403
         && /async_not_enabled|does not support asynchronous calls/i.test(rawText);
+      const isDoubaoRealPerson = /doubao_real_person_required|real[-_ ]?person/i.test(rawText);
       const errMsg = upstreamOutOfFunds
         ? "上游 API 余额不足，请管理员前往上游控制台充值（非 App 钱包余额问题）。"
-        : asyncDisabled
-          ? "本内置通道所用的 AIHubMix 账号尚未开启异步任务，请管理员检查上游设置。本次未扣费。"
-          : `上游视频接口拒绝提交（${clean}），本次未扣费。`;
+        : isDoubaoRealPerson
+          ? "即梦 Seedance 检测到真人照片素材，需先在火山方舟完成真人认证；建议本镜改选「可灵 3.0 Omni」「通义万相 Wan 3.0」「阿里 HappyWan」或「海螺 H3」直接锁脸出片，本次未扣费。"
+          : asyncDisabled
+            ? "本内置通道所用的 AIHubMix 账号尚未开启异步任务，请管理员检查上游设置。本次未扣费。"
+            : `上游视频接口拒绝提交（${clean}），本次未扣费。`;
       await upsertWorkFromGatewayTask(env, {
         id: workID,
         userID: user.id,
@@ -1094,7 +1122,7 @@ export async function handleManagedVideoCreate(request, env, {
       });
       return json({
         error: errMsg,
-        code: upstreamOutOfFunds ? "upstream_balance_insufficient" : (asyncDisabled ? "upstream_async_not_enabled" : (code || `upstream_http_${upstreamRes.status}`)),
+        code: upstreamOutOfFunds ? "upstream_balance_insufficient" : (isDoubaoRealPerson ? "doubao_real_person_required" : (asyncDisabled ? "upstream_async_not_enabled" : (code || `upstream_http_${upstreamRes.status}`))),
         workID,
         modelID: model.id,
         endpoint: submitURL,
@@ -1115,9 +1143,10 @@ export async function handleManagedVideoCreate(request, env, {
     }
 
     const localJobID = `VID-${randomCode(12)}`;
-    const initialStatus = String(created.status || "queued").toLowerCase();
+    const rawInitSt = String(created.status || "queued").toLowerCase();
+    const initialStatus = rawInitSt === "pending" ? "queued" : rawInitSt;
     const initialProgress = Number(created.progress || 0);
-    const createdOutputURL = created.url || created.output?.find?.((o) => o?.url)?.url || null;
+    const createdOutputURL = created.output?.[0]?.content_url || created.output?.find?.((o) => o?.content_url || o?.url)?.content_url || created.url || created.output?.find?.((o) => o?.url)?.url || null;
 
     await env.DB.prepare(
       `INSERT INTO video_jobs
@@ -1260,7 +1289,7 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
   let status = "in_progress";
   let progress = Number(data.progress || job.progress || 10);
   let errorMsg = null;
-  let downloadURL = data.url || data.video?.url || data.output?.find?.((o) => o?.url)?.url || job.download_url || null;
+  let downloadURL = data.output?.[0]?.content_url || data.output?.find?.((o) => o?.content_url || o?.url)?.content_url || data.url || data.video?.url || data.output?.find?.((o) => o?.url)?.url || job.download_url || null;
 
   if (isGeminiInteractions) {
     const rawSt = String(data.status || "in_progress").toLowerCase();
@@ -1273,7 +1302,7 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
       progress = 100;
       if (part?.uri) downloadURL = part.uri;
     } else {
-      status = rawSt === "queued" ? "queued" : "in_progress";
+      status = (rawSt === "queued" || rawSt === "pending") ? "queued" : "in_progress";
     }
   } else if (supply.style === "gemini") {
     if (data.done) {
@@ -1297,7 +1326,7 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
         ? data.error
         : (data.error?.message || "上游视频渲染失败。");
     } else {
-      status = rawSt === "queued" ? "queued" : "in_progress";
+      status = (rawSt === "queued" || rawSt === "pending") ? "queued" : "in_progress";
     }
   }
 
