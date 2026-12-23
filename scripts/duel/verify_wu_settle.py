@@ -53,7 +53,65 @@ def tracks(ward):
     return rows
 
 
-def compare_tracks(old, new):
+def verify_footwork(samples, rows, previous=None):
+    # The live rig is scaled. Compare the game's world samples with each
+    # other, not directly with the pelvis translation in clip-local metres.
+    def steps(source, side):
+        block = [p for p in source if p["test"] == "jab" and int(p["side"]) == side]
+        check([int(p["t"]) for p in block] == list(range(80)), f"Missing step on side {side}")
+        return block
+
+    shifts = {}
+    fields = "hp otherhp stop frozen age x y z camX camY camZ victimX victimY victimZ".split()
+    start = CASES["jab"][0]
+    for side in (1, -1):
+        block = steps(samples, side)
+        prior = steps(previous, side) if previous is not None else None
+        for t, p in enumerate(block):
+            tag = f"{side} jab t{t}"
+            amount = float(p["stepReturn"])
+            check(math.isfinite(amount) and 0 <= amount < .08, f"Invalid stride {tag}")
+            if start <= t < start+3:
+                # Follow only the excess above the ordinary local idle limit.
+                raw = float(p["cleanAdvance"])
+                check(math.isfinite(raw) and abs(amount - max(0, raw-.14)) < .00001, f"Wrong hip return {tag}")
+            else:
+                check(amount == 0, f"Late or premature step {tag}")
+            if prior is None:
+                continue
+            old = prior[t]
+            check(all(abs(float(p[k])-float(old[k])) < .0001 for k in fields), f"Changed state or view {tag}")
+            dx = float(p["leftX"])-float(old["leftX"])
+            if amount == 0:
+                check(abs(dx) < .0001, f"Unrelated foot movement {tag}")
+            else:
+                check(amount-.0001 < side*dx < 1.2*amount+.0001, f"Mismatched step {tag}")
+                shifts[side, "jab", t] = dx
+            for bone in ("left", "right", "palm", "tip"):
+                for axis in "XYZ":
+                    delta = float(p[bone+axis])-float(old[bone+axis])
+                    check(abs(delta - (dx if axis == "X" else 0)) < .0001, f"Changed {bone} arc {tag}")
+
+        window = range(start, start+12)
+
+        def travel(field):
+            return [side*(float(block[t][field])-float(block[t-1][field])) for t in window]
+
+        foot, sole = travel("leftX"), travel("leftSoleX")
+        rear = travel("rightX")
+        shoulder = [math.dist(point(rows[side, "jab", t-1], "s"), point(rows[side, "jab", t], "s")) for t in window]
+        check(all(math.isfinite(v) for v in foot+sole+rear+shoulder), f"Missing joint position {side}")
+        check(max(map(abs, foot)) < .025 and max(foot) < .005, f"Lead foot slid or rebounded {side}")
+        check(max(map(abs, sole)) < .03 and max(map(abs, rear)) < .035, f"Foot jump {side}")
+        check(shoulder[0] < .045 and max(shoulder) < .065, f"Shoulder jump {side}")
+        check(all(-.005 <= float(block[t]["sole"]) <= .012 for t in window), f"Lost ground {side}")
+        print(side, "first step / max ankle, max sole, first / max shoulder (mm)",
+              *(round(abs(v)*1000, 2) for v in (foot[0], max(map(abs, foot)), max(map(abs, sole)),
+                                               shoulder[0], max(shoulder))))
+    return shifts if previous is not None else None
+
+
+def compare_tracks(old, new, shifts=None):
     check(len(old) == len(new), "Different ward timelines")
     fields = "side test t face move age start active total damage stop guarding guardHeld blocks deflects".split()
     # Six crossing distances share a name and restart the clock. Pair in capture order.
@@ -64,10 +122,13 @@ def compare_tracks(old, new):
         returning = name in CASES and 0 <= t - CASES[name][0] < 8
         # The ninth step must already match the ordinary idle.
         bones = ("r", "s", "head", "ch")
-        if not returning:
+        if not returning or shifts is not None:
             bones += tuple("ewhbt")
         for k in bones:
-            check(math.dist(point(prev, k), point(row, k)) < .0001, f"Unexpected motion {key} {k}")
+            x, y, z = point(prev, k)
+            if shifts is not None and k != "r":
+                x += shifts.get(key, 0)
+            check(math.dist((x, y, z), point(row, k)) < .0001, f"Unexpected motion {key} {k}")
     print(len(new), "matching ward steps outside release, including contacts and linked cuts")
 
 
@@ -98,12 +159,19 @@ def visibility(path, side):
     return ratios
 
 
-def verify(path, control=None):
+def verify(path, control=None, step_control=None):
     ward = read(path / "ward.csv")
     rows = tracks(ward)
+    plant = read(path / "plant.csv")
+    check(plant, "No footwork samples")
+    shifts = None
+    if step_control or "stepReturn" in plant[0] or "cleanAdvance" in plant[0]:
+        previous = read(step_control / "plant.csv") if step_control else None
+        shifts = verify_footwork(plant, rows, previous)
+    control = step_control or control
     if control:
         compare(control, path)
-        compare_tracks(read(control / "ward.csv"), ward)
+        compare_tracks(read(control / "ward.csv"), ward, shifts)
     for side in (1, -1):
         ratios = visibility(path, side)
         for name, (start, move, strike, damage) in CASES.items():
@@ -147,6 +215,8 @@ def verify(path, control=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path)
-    parser.add_argument("--control", type=Path, help="Matching CaptureGrip before this change")
+    baseline = parser.add_mutually_exclusive_group()
+    baseline.add_argument("--control", type=Path, help="Only the arm changed")
+    baseline.add_argument("--step-control", type=Path, help="Before the display-only hip correction")
     args = parser.parse_args()
-    verify(args.capture, args.control)
+    verify(args.capture, args.control, args.step_control)

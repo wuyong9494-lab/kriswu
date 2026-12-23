@@ -89,6 +89,9 @@ python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
 检查时用腕骨、握点与刀镡确定手掌朝向，避免只看刀尖而漏掉绕柄翻腕。
 用 `python3 scripts/duel/verify_wu_settle.py 本次目录 --control 修改前目录` 比较两次同输入录制。
 该对照用于只调整收刀的改动，要求接触帧、连段、躯干及回稳后的骨骼位置保持一致。
+进步斩回位的脚步修正可单独用 `python3 scripts/duel/verify_wu_settle.py 本次目录 --step-control 脚步修正前目录` 检查。
+`plant.csv` 的 `cleanAdvance` 和 `stepReturn` 是骨盆局部坐标里的前伸量与保留量。脚、腕和刀尖位于世界坐标系。
+脚步对照仅允许显示模型在回位初段沿对局横轴整体移动。检查程序从前脚实测偏移推算其余关节位置，同时核对场上根节点、镜头和对手位置不变。
 
 使用 `[ward]` 单独录制吴庸三连击时，`verify_wu_ward.py` 会一并检查起手、转身和握柄可见率。在本地运行
 `python3 scripts/duel/verify_wu_turn.py 本次目录 --control 上次目录`
