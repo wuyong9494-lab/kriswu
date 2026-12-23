@@ -397,6 +397,7 @@ namespace BladeRift.SF4
             bool lowSweep;
             float sweepTick;
             SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
+            public const float ReleaseDuration = 9f / 60f;
             float releaseSeconds;
             bool rearLanding;
 
@@ -431,7 +432,7 @@ namespace BladeRift.SF4
                     releaseSeconds = 0f;
                     return target;
                 }
-                const float duration = 9f / 60f;
+                const float duration = ReleaseDuration;
                 if (carryBladeHome || lastFormMove == MoveId.KickForward || lastFormMove == MoveId.Kick ||
                     lastFormMove == MoveId.KickBack ||
                     lastFormMove == MoveId.KickUp || lastFormMove == MoveId.WeaponForward ||
@@ -590,7 +591,11 @@ namespace BladeRift.SF4
             // ordinary attack. Its last active frame is already a high grip.
             public bool LeavingRise { get; private set; }
             public float RiseFacing => LeavingRise ? priorFacing : 0f;
-            public float StepExitFacing => usedStepCut && carryBladeHome ? priorFacing : 0f;
+            // Both grounded cuts can leave forward reach on the pelvis.
+            // Only the unqueued Cross sets carryBladeHome in GuideLinkedShoulder.
+            public bool LeavingSecondCut => carryBladeHome && stepToCross && lastFormMove == MoveId.Cross;
+            public float StepExitFacing =>
+                ((usedStepCut && carryBladeHome) || LeavingSecondCut) ? priorFacing : 0f;
             // Wu's display arm shares clavicle_r with the combat rig. Swing
             // only its socket on the bind radius. The idle clip lifts the
             // outer end much higher than the brace, so follow the actual
@@ -4767,10 +4772,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 riseExitFacing = wuDisplay.RiseFacing;
             else if (!poseBlendActive || desiredLocomotionClip != "idle" || CurrentMove != MoveId.None)
                 riseExitFacing = 0f;
-            // Only a direct ground step-to-idle transition may keep the
-            // outgoing hip travel. A walk, block or fresh cut replaces it.
+            // Keep the outgoing hip travel only on a direct step or linked
+            // second cut to idle. A walk, block or fresh cut replaces it.
             stepExitFacing = CurrentMove == MoveId.None && desiredLocomotionClip == "idle" &&
                 UseCourtGuard && wuDisplay != null ? wuDisplay.StepExitFacing : 0f;
+            // Match the hip release to the grip instead of finishing the
+            // reach early. A follow-up or change of facing owns its own fade.
+            if (stepExitFacing * Facing > 0f && wuDisplay != null && wuDisplay.LeavingSecondCut &&
+                StunTicks == 0 && DizzyTicks == 0 && !IsGuarding && !IsGrappleVictim)
+                durationSec = WuDisplayPose.ReleaseDuration;
             poseBlendElapsed = 0f;
             // The generic 165 ms cap clips the twelve-step planted heavy
             // before the forward lean settles. Preserve that duration only

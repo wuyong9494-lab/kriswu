@@ -15,22 +15,51 @@ def rows(path):
         yield from csv.DictReader(stream)
 
 
+def point(row, joint):
+    return tuple(float(row[joint+axis]) for axis in "xyz")
+
+
+def second_cut(data):
+    """Measure the last part of the stroke, excluding the initial lift and stop."""
+    contact = next(i for i, r in enumerate(data) if r["move"] == "2" and r["age"] == "12")
+    # A 30 Hz render may show 6, 8, 10, 12 instead of 7, 9, 11, 12.
+    loaded = next(r for r in data[:contact] if r["move"] == "2" and r["age"] in ("7", "8"))
+    hit = data[contact]
+
+    def upper(r):
+        return tuple(e - s for e, s in zip(point(r, "e"), point(r, "s")))
+
+    a, b = upper(loaded), upper(hit)
+    cosine = sum(x*y for x, y in zip(a, b)) / (math.hypot(*a) * math.hypot(*b))
+    turn = math.degrees(math.acos(max(-1., min(1., cosine))))
+    drops = [float(loaded[k]) - float(hit[k]) for k in ("ey", "wy")]
+    # The shoulder, elbow, hand and tip used to snap backwards together
+    # at the idle clamp. Include the rest of the fade so delaying the snap
+    # by a frame cannot pass. Positions are relative to the fighter root.
+    idle = next(i for i in range(contact+1, len(data)) if data[i]["move"] == "0")
+    step = max(math.dist(point(a, "s"), point(b, "s"))
+               for a, b in zip(data[idle-1:], data[idle:]))
+    return turn, *drops, step
+
+
 def verify(root):
     runs = defaultdict(list)
     for row in rows(root / "cadence.csv"):
         runs[int(row["side"]), row["test"]].append(row)
-    surfaces = defaultdict(set)
+    surfaces = defaultdict(Counter)
     errors = Counter()
     frames = set()
     for row in rows(root / "cadence_steel.csv"):
         key = int(row["side"]), row["test"], int(row["t"])
-        surfaces[key].add(row["part"])
+        surfaces[key][row["part"]] += 1
         if int(row["triangles"]) <= 0:
             raise ValueError(f"Empty mesh {key}")
         for section in ("blade", "guard", "tail"):
             if int(row[section]):
                 errors[key[1], section, row["part"]] += 1
                 print("Intersection", *key, section, row["part"])
+    # "other" labels two independent accessory meshes.
+    parts = Counter(body=1, offHand=1, top=1, armor=1, legs=1, details=1, other=2)
     impacts = {}
     for sample, move in MOVES.items():
         for hz, phase in RATES:
@@ -42,8 +71,20 @@ def verify(root):
                     raise ValueError(f"Incomplete {side} {tag}")
                 if not any(int(r["move"]) == move for r in data):
                     errors[tag, "missing move"] += 1
-                if sample == "combo" and int(data[-1]["move"]) != 0:
-                    errors[tag, "did not settle"] += 1
+                if sample == "combo":
+                    if int(data[-1]["move"]) != 0:
+                        errors[tag, "did not settle"] += 1
+                    try:
+                        turn, elbow, wrist, step = second_cut(data)
+                    except StopIteration:
+                        raise ValueError(f"Missing second cut phase {side} {tag}") from None
+                    if turn < 40 or elbow < .09 or wrist < .08:
+                        errors[tag, "arm stopped before impact"] += 1
+                    if step > 4.8/hz:
+                        errors[tag, "abrupt idle transition"] += 1
+                    if any(float(b["edge"]) <= 0 for a, b in zip(data, data[1:])
+                           if b["move"] == "2" and int(b["hp"]) < int(a["hp"])):
+                        errors[tag, "spine led the second cut"] += 1
                 # Compare the outcomes in the same starting stance. Rendering
                 # can skip an age at 30 Hz, but cannot add or drop a contact.
                 hits = [(int(b["move"]), int(b["hp"])) for a, b in zip(data, data[1:])
@@ -61,7 +102,7 @@ def verify(root):
                         if delta("t") > (1.1 if hz == 30 else .85) or delta("w") > (.45 if hz == 30 else .35):
                             errors[tag, "sweep discontinuity"] += 1
                     frames.add(key)
-                    if not {"body", "offHand", "armor", "legs"} <= surfaces.get(key, set()):
+                    if surfaces.get(key) != parts:
                         raise ValueError(f"Incomplete mesh {key}")
                     if not (0 <= float(r["bind"]) < .005 and 0 < float(r["u"]) < 1 and 0 < float(r["v"]) < 1):
                         errors[tag, "grip or camera"] += 1
@@ -69,6 +110,8 @@ def verify(root):
                         raise ValueError(f"Nonfinite pose {key}")
                     if any(r[k] != runs[-side, tag][frame][k] for k in ("age", "move", "stop", "hp")):
                         errors[tag, "asymmetric result"] += 1
+    if set(runs) != {(s, f"{m}_{hz}_{ph}") for s in (1, -1) for m in MOVES for hz, ph in RATES}:
+        raise ValueError("Unexpected cadence run")
     if set(surfaces) != frames:
         raise ValueError("Unexpected pose or mesh rows")
     print(len(runs), "runs,", len(frames), "render frames")
