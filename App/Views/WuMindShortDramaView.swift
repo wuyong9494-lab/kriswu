@@ -1483,10 +1483,11 @@ private struct WuMindStoryboardShotCard: View {
             .accessibilityIdentifier("ai.drama.shot.\(index + 1).card")
 
             if let shotProgress {
+                let pct = shotProgress.percent ?? 0
                 HStack(spacing: 8) {
-                    ProgressView(value: Double(shotProgress.percent), total: 100)
+                    ProgressView(value: Double(pct), total: 100)
                         .tint(DS.Palette.accent)
-                    Text("\(shotProgress.percent)%")
+                    Text("\(pct)%")
                         .font(.caption2.weight(.bold).monospacedDigit())
                         .foregroundStyle(DS.Palette.accent)
                     Button("取消") {
@@ -1671,55 +1672,64 @@ private struct WuMindMasterFilmstripView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(Array(shots.enumerated()), id: \.element.id) { idx, shot in
-                        let thumb = shot.activeTake.flatMap { dramaStore.takeThumbnails[$0.id] }
-                        let kfImg: UIImage? = {
-                            guard let b64 = shot.keyframeImageBase64, let d = Data(base64Encoded: b64) else { return nil }
-                            return UIImage(data: d)
-                        }()
-                        Button {
-                            onTapShot(shot.id)
-                        } label: {
-                            VStack(spacing: 4) {
-                                ZStack(alignment: .bottom) {
-                                    if let img = thumb ?? kfImg {
-                                        Image(uiImage: img)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(width: 68, height: 112)
-                                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                            .opacity(shot.isRendered ? 1.0 : 0.45)
-                                    } else {
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(DS.Palette.surfaceSunken)
-                                            .frame(width: 68, height: 112)
-                                            .overlay {
-                                                Image(systemName: shot.isRendered ? "film" : "exclamationmark.triangle")
-                                                    .foregroundStyle(shot.isRendered ? .secondary : .orange)
-                                            }
-                                    }
-                                    Text(shot.isRendered ? String(format: "%.1fs", shot.effectiveExportDuration) : "未拍")
-                                        .font(.system(size: 10, weight: .bold).monospacedDigit())
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background((shot.isRendered ? Color.black : Color.orange).opacity(0.72), in: Capsule())
-                                        .padding(.bottom, 5)
-                                }
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(shot.isRendered ? Color.green.opacity(0.5) : Color.orange.opacity(0.65), lineWidth: 1.2)
-                                )
-                                Text("第\(idx + 1)镜")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.primary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .onAppear {
-                            if let t = shot.activeTake { dramaStore.ensureTakeThumbnail(for: t) }
-                        }
+                        filmstripTile(idx: idx, shot: shot)
                     }
                 }
+            }
+        }
+    }
+
+    private func filmstripTile(idx: Int, shot: WuMindDramaShot) -> some View {
+        let thumb = shot.activeTake.flatMap { dramaStore.takeThumbnails[$0.id] }
+        let kfImg: UIImage? = {
+            guard let b64 = shot.keyframeImageBase64, let d = Data(base64Encoded: b64) else { return nil }
+            return UIImage(data: d)
+        }()
+        let badgeText = shot.isRendered ? String(format: "%.1fs", shot.effectiveExportDuration) : "未拍"
+        let badgeColor: Color = shot.isRendered ? .black : .orange
+        let borderColor: Color = shot.isRendered ? Color.green.opacity(0.5) : Color.orange.opacity(0.65)
+        return Button {
+            onTapShot(shot.id)
+        } label: {
+            VStack(spacing: 4) {
+                ZStack(alignment: .bottom) {
+                    if let img = thumb ?? kfImg {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 68, height: 112)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .opacity(shot.isRendered ? 1.0 : 0.45)
+                    } else {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(DS.Palette.surfaceSunken)
+                            .frame(width: 68, height: 112)
+                            .overlay {
+                                Image(systemName: shot.isRendered ? "film" : "exclamationmark.triangle")
+                                    .foregroundStyle(shot.isRendered ? .secondary : .orange)
+                            }
+                    }
+                    Text(badgeText)
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(badgeColor.opacity(0.72), in: Capsule())
+                        .padding(.bottom, 5)
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: 1.2)
+                )
+                Text("第\(idx + 1)镜")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .buttonStyle(.plain)
+        .onAppear {
+            if let t = shot.activeTake {
+                dramaStore.ensureTakeThumbnail(for: t)
             }
         }
     }

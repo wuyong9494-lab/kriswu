@@ -1283,6 +1283,7 @@ final class WuMindShortDramaStore: ObservableObject {
             var nextIdx = 0
             var activeWorkers = 0
 
+            @MainActor
             func updateBanner(active: Int, done: Int, failed: Int) {
                 let failPart = failed > 0 ? " · 失败 \(failed)" : ""
                 self.batchProgressText = "\(label)中（并行 \(active) 路 · 已完成 \(done)/\(total)\(failPart)）"
@@ -1437,6 +1438,7 @@ final class WuMindShortDramaStore: ObservableObject {
         beginBackgroundProtection(name: "WuMindShortDramaStoryboard")
 
         let preferredEngine = preferredConfiguredEngine()
+        let targetAspect = project.aspectRatio
         storyboardTask = Task { [weak self] in
             defer {
                 Task { @MainActor [weak self] in
@@ -1450,7 +1452,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     premise: cleanPremise,
                     genre: genre,
                     targetDurationSeconds: targetDurationSeconds,
-                    aspectRatio: project.aspectRatio
+                    aspectRatio: targetAspect
                 )
                 let userMsg = AIProviderMessage(
                     role: .user,
@@ -2844,8 +2846,13 @@ enum WuMindShortDramaComposer {
             let videoTracks = try await asset.loadTracks(withMediaType: .video)
             guard let srcVideo = videoTracks.first else { continue }
 
-            let srcTimeRange = (try? await srcVideo.load(.timeRange))
-                ?? CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+            let srcTimeRange: CMTimeRange
+            if let loadedRange = try? await srcVideo.load(.timeRange) {
+                srcTimeRange = loadedRange
+            } else {
+                let assetDur = try await asset.load(.duration)
+                srcTimeRange = CMTimeRange(start: .zero, duration: assetDur)
+            }
             let trackDurationSec = max(0.5, CMTimeGetSeconds(srcTimeRange.duration))
 
             // CRITICAL FIX: default to 100% of the actual rendered clip unless the user explicitly trimmed it!

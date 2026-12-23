@@ -1225,7 +1225,9 @@ extension WuMindGatewayClient {
         firstFrame: String? = nil,
         lastFrame: String? = nil,
         referenceImages: [String] = [],
-        soundEnabled: Bool? = nil
+        soundEnabled: Bool? = nil,
+        resolution: String? = nil,
+        aspectRatio: String? = nil
     ) async throws -> WuMindManagedVideoJob {
         let url = try makeURL(base: gatewayURL, path: "/v1/videos")
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
@@ -1241,6 +1243,12 @@ extension WuMindGatewayClient {
             "seconds": String(seconds),
             "size": size,
         ]
+        if let res = resolution?.trimmingCharacters(in: .whitespacesAndNewlines), !res.isEmpty {
+            body["resolution"] = res
+        }
+        if let aspect = aspectRatio?.trimmingCharacters(in: .whitespacesAndNewlines), !aspect.isEmpty {
+            body["aspect_ratio"] = aspect
+        }
         if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
             body["idempotencyKey"] = String(idem.prefix(96))
         }
