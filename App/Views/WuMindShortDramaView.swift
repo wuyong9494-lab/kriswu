@@ -1706,7 +1706,7 @@ private struct WuMindMasterFilmstripView: View {
                             .frame(width: 68, height: 112)
                             .overlay {
                                 Image(systemName: shot.isRendered ? "film" : "exclamationmark.triangle")
-                                    .foregroundStyle(shot.isRendered ? .secondary : .orange)
+                                    .foregroundStyle(shot.isRendered ? Color.secondary : Color.orange)
                             }
                     }
                     Text(badgeText)
