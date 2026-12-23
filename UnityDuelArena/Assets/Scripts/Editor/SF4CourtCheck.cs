@@ -2180,7 +2180,7 @@ namespace BladeRift.SF4.Editor
                 void CapturePursuit()
                 {
                     using var log = new StreamWriter(Path.Combine(dir,"pursuit.csv"),false);
-                    log.WriteLine("side,plan,t,stick,blade,held,timer,kick,guard,step,catch,clashes,stop,stun,otherStun,move,age,otherMove,guarding,parry,catchTicks,cooldown,lockout,blocks,deflects,loss,otherLoss,gap,shot");
+                    log.WriteLine("side,plan,t,stick,blade,held,timer,kick,guard,step,catch,clashes,stop,stun,otherStun,move,age,otherMove,guarding,parry,catchTicks,cooldown,lockout,blocks,deflects,loss,otherLoss,gap,ink,shot");
                     int jab = SF4HeroCatalog.FrameData(f.Hero,MoveId.Jab).startup;
                     int heavy = SF4HeroCatalog.FrameData(g.Hero,MoveId.Heavy).startup;
                     foreach (int face in new[]{1,-1})
@@ -2225,7 +2225,8 @@ namespace BladeRift.SF4.Editor
                                 f.StunTicks,g.StunTicks,f.CurrentMove,f.MoveAge,g.CurrentMove,
                                 f.IsGuarding?1:0,f.ParryWindowTicks,f.CatchTicks,f.CatchCooldown,f.GuardLockoutTicks,
                                 engine.BothBlockSerialForTest-blocks,engine.BothDeflectSerialForTest-deflects,
-                                hp-f.Health,otherHP-g.Health,CourtNumber(Mathf.Abs(f.transform.position.x-g.transform.position.x)),shot));
+                                hp-f.Health,otherHP-g.Health,CourtNumber(Mathf.Abs(f.transform.position.x-g.transform.position.x)),
+                                CourtNumber(Shader.GetGlobalFloat("_SF4GlobalInkFlash")),shot));
                         }
                     }
                 }

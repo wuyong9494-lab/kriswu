@@ -7,6 +7,7 @@ from pathlib import Path
 
 if __package__:
     from .verify_court_pressure import verify as verify_pressure
+    from .verify_court_pursuit import verify as verify_pursuit
     from .verify_wu_brace import check, read
     from .verify_wu_line import verify as verify_line
     from .verify_wu_opener import verify as verify_opener
@@ -14,6 +15,7 @@ if __package__:
     from .verify_wu_shoulder import verify as verify_shoulder
 else:
     from verify_court_pressure import verify as verify_pressure
+    from verify_court_pursuit import verify as verify_pursuit
     from verify_wu_brace import check, read
     from verify_wu_line import verify as verify_line
     from verify_wu_opener import verify as verify_opener
@@ -158,3 +160,5 @@ if __name__ == "__main__":
         verify_pressure(args.directory)
     if (args.directory / "lines.csv").exists() or any(args.directory.glob("line_*.csv")):
         verify_line(args.directory)
+    if (args.directory / "pursuit.csv").exists() or any(args.directory.glob("pursuit_*.jpg")):
+        verify_pursuit(args.directory)
