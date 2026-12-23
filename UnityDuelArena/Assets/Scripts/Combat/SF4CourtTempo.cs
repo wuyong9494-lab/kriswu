@@ -17,6 +17,24 @@ namespace BladeRift.SF4
             if (recoveryDelay > 0) recoveryDelay--;
         }
 
+        // Use the direction of the weapon press, relative to the fighter
+        // who actually gets the reply. A low diagonal is a deliberate low.
+        // Holding back for guard must still give Wu his short rising cut.
+        internal static MoveId Answer(HeroId hero, bool broken, int x, int vertical, float facing)
+        {
+            if (broken) return MoveId.Finisher;
+            switch (hero)
+            {
+                case HeroId.WuYong:
+                    if (vertical < 0) return MoveId.WeaponDown;
+                    if (vertical == 0 && x * facing > 0f) return MoveId.WeaponForward;
+                    return MoveId.WeaponUp;
+                case HeroId.XuXiao: return MoveId.Heavy;
+                case HeroId.SunDeng: return MoveId.WeaponForward;
+                default: return MoveId.Cross;
+            }
+        }
+
         public int GuardPress()
         {
             repeat = recentPress > 0 ? Math.Min(2, repeat + 1) : 0;

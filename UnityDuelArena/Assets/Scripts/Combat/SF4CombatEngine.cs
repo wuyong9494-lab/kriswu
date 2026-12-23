@@ -3978,7 +3978,7 @@ p2Burnout = burnoutTicks[1] > 0,
 
             // A held press sends a delayed heavy edge. It may upgrade a normal
             // windup, but must not replace a reply already selected by the tap.
-            if (CourtActive && f.CourtReply && input.weaponHeldHeavy && input.weaponHeld)
+            if (CourtActive && f.CourtReply && input.weaponHeldHeavy)
             {
                 actionBuffers[idx].heavyTTL = 0;
                 input.weaponHeldHeavy = false;
@@ -4899,7 +4899,11 @@ return;
             if ((f.RiposteWindowTicks > 0 || (CourtActive && opp.DizzyTicks > 0)) && input.weaponPressed)
             {
                 upChordGrace[idx] = 0;
-                actionBuffers[idx].weaponTTL = 0;
+                // A tap may have been released while the deflection was frozen.
+                ref var buffer = ref actionBuffers[idx];
+                int replyX = buffer.weaponTTL > 0 ? buffer.weaponX : input.moveX;
+                int replyV = buffer.weaponTTL > 0 ? buffer.weaponV : input.vertical;
+                buffer.weaponTTL = 0;
                 f.RiposteWindowTicks = 0;
                 MoveId riposteMove = f.Hero switch
                 {
@@ -4910,17 +4914,13 @@ return;
                 };
                 bool punish = CourtActive && opp.DizzyTicks > 0;
                 if (CourtActive)
-                    riposteMove = punish ? MoveId.Finisher : f.Hero switch
-                    {
-                        HeroId.WuYong => MoveId.WeaponUp,
-                        HeroId.XuXiao => MoveId.Heavy,
-                        HeroId.SunDeng => MoveId.WeaponForward,
-                        _ => MoveId.Cross
-                    };
+                    riposteMove = SF4CourtTempo.Answer(f.Hero, punish, replyX, replyV, f.Facing);
                 StartMove(idx, f, riposteMove);
                 if (CourtActive)
                 {
                     f.CourtReply = !punish && f.CurrentMove == riposteMove;
+                    if (f.CourtReply && f.Hero == HeroId.WuYong && riposteMove != MoveId.WeaponUp)
+                        ShowCallout(riposteMove == MoveId.WeaponDown ? "断潮 · 掠沙" : "断潮 · 逐浪", .48f);
                     // Do not skip the startup, force a crit or guarantee contact.
                     hudDirty = true;
                     return;
@@ -8279,7 +8279,8 @@ if (cornerWallSplat) breaksBlockNow = true;
                 return default;
             if (self.CurrentMove != MoveId.None)
             {
-                if (self.CourtReply && self.ReplyLanded && self.Hero == HeroId.WuYong && level > 0)
+                if (self.CourtReply && self.ReplyLanded && self.Hero == HeroId.WuYong &&
+                    self.CurrentMove == MoveId.WeaponUp && level > 0)
                     return new FighterInputState { guardHeld = true };
                 bool canLink = self.CurrentMove == MoveId.Jab && level > 0 ||
                                self.CurrentMove == MoveId.Cross && level > 1;

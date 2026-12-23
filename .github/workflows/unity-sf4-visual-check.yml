@@ -81,6 +81,7 @@ jobs:
         # Leave time to retain the finished frames if the software renderer stalls.
         timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || contains(github.event.head_commit.message, '[sword-arcs]') && 63 || 31 }}
         env:
+          COURT_REPLIES: ${{ contains(github.event.head_commit.message, '[reply-film]') && 'film' || contains(github.event.head_commit.message, '[reply-paths]') && 'trace' || '' }}
           COURT_PIVOTS: ${{ contains(github.event.head_commit.message, '[pivot-film]') && '1' || '0' }}
           COURT_ARCS: ${{ contains(github.event.head_commit.message, '[sword-arcs]') && '1' || '0' }}
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
@@ -104,7 +105,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace \
-            -e COURT_ARCS -e COURT_PIVOTS -e COURT_COMPACT=1 \
+            -e COURT_ARCS -e COURT_REPLIES -e COURT_PIVOTS -e COURT_COMPACT=1 \
             -e COURT_BRACE="$COURT_BRACE" \
             -e LOOK_GLINT="$LOOK_GLINT" \
             -e LOOK_IMPACT_FROM="$LOOK_IMPACT_FROM" \
@@ -176,6 +177,10 @@ jobs:
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
           if [[ "$ENTRY" == CaptureSwordFit ]]; then
+            if [[ -n "$COURT_REPLIES" ]]; then
+              python3 scripts/duel/verify_wu_replies.py build/sf4-screenshots
+              exit 0
+            fi
             python3 scripts/duel/verify_wu_fit.py build/sf4-screenshots
             if [[ "$COURT_ARCS" == 1 ]]; then
               bad=0

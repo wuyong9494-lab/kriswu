@@ -61,6 +61,10 @@ namespace BladeRift.SF4
         public int CatchTicks { get; set; }
         internal bool UseCourtGuard { get; set; }
         internal bool CourtReply, ReplyLanded, StrongCatch;
+#if UNITY_EDITOR
+        public bool CourtReplyForTest => CourtReply;
+        public bool ReplyLandedForTest => ReplyLanded;
+#endif
         // Presentation only. Two blades met without a body hit.
         internal bool CourtBladeRecoil;
         private int courtSwingLine;

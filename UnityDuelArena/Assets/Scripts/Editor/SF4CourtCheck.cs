@@ -1683,6 +1683,73 @@ namespace BladeRift.SF4.Editor
                 var engine=h.Engine;
                 var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
+                string replies = Environment.GetEnvironmentVariable("COURT_REPLIES");
+                if (fitOnly && hero == HeroId.WuYong && !string.IsNullOrEmpty(replies))
+                {
+                    using var checks = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"reply_steel.csv"));
+                    using var answers = new StreamWriter(Path.Combine(dir,"replies.csv"),false);
+                    answers.WriteLine("side,test,t,deflect,blocks,stop,window,press,move,age,reply,landed,credit,guard,foeGuard,foeLow,hp,foeHP,gap,roll,elbow,wrist,bind,vx,vy,edge,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,shot");
+                    foreach (int face in new[]{1,-1})
+                    foreach (string sample in new[]{"rise","step","sand","riseCancel","stepCancel","sandCancel",
+                        "stepBuffer","sandBuffer","sandStand","sandCrouch","stepStand","stepBroken"})
+                    {
+                        Begin(face,1.30f);
+                        bool baseCut=sample=="rise" || sample=="step" || sample=="sand";
+                        bool bufferTap=sample.EndsWith("Buffer");
+                        bool letGuard=sample.EndsWith("Stand") || sample.EndsWith("Crouch");
+                        if(sample=="stepBroken") g.GuardMeter=25;
+                        int beforeDeflect=engine.DeflectsForTest, beforeBlock=engine.BlocksForTest, delay=0;
+                        bool tapped=false;
+                        steel.Sample(out _,out var priorCut,out _);
+                        for(int t=0;t<104;t++)
+                        {
+                            FighterInputState p=default,q=default;
+                            q.weaponPressed=t==0;
+                            p.guardHeld=t==incoming.startup-3;
+                            if(engine.DeflectsForTest>beforeDeflect)
+                            {
+                                q.guardHeld=letGuard;
+                                if(sample=="sandCrouch") q.vertical=-1;
+                                if(!tapped && engine.HitStopTicks<=(bufferTap?1:0) && (!letGuard || ++delay>=16))
+                                {
+                                    tapped=p.weaponPressed=true;
+                                    if(sample.StartsWith("step") || sample=="sandBuffer") p.moveX=face;
+                                    if(sample.StartsWith("sand")) p.vertical=-1;
+                                }
+                                // Release the direction and send a late heavy edge. Neither should
+                                // replace the buffered action or re-open a second counter.
+                                if(bufferTap && f.MoveAge==4 && f.CourtReplyForTest) p.weaponHeldHeavy=true;
+                                if(sample.EndsWith("Cancel") && f.ReplyLandedForTest && engine.HitStopTicks==0)
+                                    p.guardHeld=true;
+                            }
+                            Step(p,q);
+                            steel.Sample(out var point,out var cut,out var edge);
+                            f.SampleDisplayBlade(out var heel,out var bound);
+                            var uv=cam.WorldToViewportPoint(point);
+                            string shot="";
+                            if (replies=="film" && baseCut && t<92 && t%2==0)
+                            {
+                                shot=$"answer_{sample}_{face}_{t:000}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                            }
+                            if(baseCut && face==1) RecordRig(sample,face,t);
+                            if(baseCut || sample.EndsWith("Cancel") || letGuard || sample=="stepBroken")
+                                checks.Test(face,sample,t,grip);
+                            answers.WriteLine(string.Join(",",face,sample,t,engine.DeflectsForTest-beforeDeflect,
+                                engine.BlocksForTest-beforeBlock,engine.HitStopTicks,f.RiposteWindowTicks,
+                                p.weaponPressed?1:0,f.CurrentMove,f.MoveAge,f.CourtReplyForTest?1:0,
+                                f.ReplyLandedForTest?1:0,engine.LastHudSnapshot.replyHitsP1,f.IsGuarding?1:0,
+                                g.IsGuarding?1:0,g.IsCrouching?1:0,f.Health,g.Health,
+                                CourtNumber(Vector3.Distance(f.transform.position,g.transform.position)),
+                                CourtNumber(Twist(arm.localRotation)),CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
+                                CourtNumber(Vector3.Distance(bound,point)),CourtNumber(uv.x),CourtNumber(uv.y),
+                                CourtNumber(Vector3.Dot(edge,(cut-priorCut).normalized)),CourtPos(arm.position),
+                                CourtPos(fore.position),CourtPos(hand.position),CourtPos(heel),CourtPos(point),shot));
+                            priorCut=cut;
+                        }
+                    }
+                    return;
+                }
                 foreach (int side in new[]{1,-1})
                 {
                     using var fxLog = new StreamWriter(Path.Combine(dir,$"fx_{hero}_{side}.csv"),false);
