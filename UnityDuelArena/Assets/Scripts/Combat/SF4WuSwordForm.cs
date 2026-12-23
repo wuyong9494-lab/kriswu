@@ -542,6 +542,47 @@ namespace BladeRift.SF4
             return Quaternion.AngleAxis(arc, socket) * (Quaternion.AngleAxis(turn, Vector3.right) * socket);
         }
 
+        // Eight authored joint samples for an already buffered three-cut
+        // chain. Keep the palm ahead of the waist while the torso passes
+        // behind it. Indices 0-1 are the recovery, 2-7 the following lift.
+        static readonly Pose[] lowPass =
+        {
+            new Pose(19, new Quaternion(-0.26038945f,0.84690907f,0.41540975f,-0.20585698f), new Quaternion(0.30524984f,0.14440819f,-0.09395728f,0.93655797f), new Quaternion(-0.06501230f,0.28443287f,0.23593868f,0.92693273f)),
+            new Pose(20, new Quaternion(-0.25161148f,0.84918061f,0.40590579f,-0.22544278f), new Quaternion(0.29260914f,0.04989801f,-0.11940535f,0.94743466f), new Quaternion(-0.15115901f,0.40729794f,0.18507523f,0.88147972f)),
+            new Pose(0, new Quaternion(-0.24421301f,0.83022532f,0.36056738f,-0.34796132f), new Quaternion(0.32218366f,-0.02555677f,-0.11771936f,0.93898173f), new Quaternion(-0.21397515f,0.44325340f,0.10137503f,0.86456010f)),
+            new Pose(1, new Quaternion(-0.21459563f,0.84784143f,0.33332826f,-0.35214470f), new Quaternion(0.37691654f,0.00895271f,-0.12217625f,0.91811042f), new Quaternion(-0.19562989f,0.48263254f,0.14903003f,0.84058600f)),
+            new Pose(2, new Quaternion(-0.20449773f,0.88313842f,0.34810457f,-0.23889415f), new Quaternion(0.34588160f,0.10923502f,-0.08173165f,0.92830683f), new Quaternion(-0.01108754f,0.51420744f,0.20379391f,0.83302810f)),
+            new Pose(3, new Quaternion(-0.16799511f,0.90748108f,0.37142461f,-0.10148642f), new Quaternion(0.24716244f,0.17505740f,-0.07104556f,0.95037791f), new Quaternion(0.16841920f,0.56359852f,0.16145427f,0.79241668f)),
+            new Pose(4, new Quaternion(-0.07097785f,0.89101832f,0.44355627f,0.06562257f), new Quaternion(0.16922896f,0.27946295f,-0.06550974f,0.94285232f), new Quaternion(0.21617012f,0.66847432f,0.03438885f,0.71079531f)),
+            new Pose(5, new Quaternion(0.04547140f,0.80439639f,0.55952593f,0.19444672f), new Quaternion(0.17559952f,0.27936098f,-0.04819425f,0.94276167f), new Quaternion(0.25687856f,0.77412089f,-0.00964311f,0.57849569f)),
+        };
+
+        static readonly Vector2[] lowPassSocket =
+        {
+            new Vector2(-7.24005f, 26.77164f),
+            new Vector2(-11.06852f, 23.88074f),
+            new Vector2(-12.79347f, 15.94998f),
+            new Vector2(-4.74033f, 5.62247f),
+            new Vector2(-0.66611f, 3.65093f),
+            new Vector2(-3.22195f, 2.52456f),
+            new Vector2(-4.32953f, 1.20174f),
+            new Vector2(-0.85008f, -0.98788f),
+        };
+
+        internal static bool TryLowPass(bool lifting, int age, out Pose pose, out Vector2 socket)
+        {
+            int i = lifting ? age + 2 : age - 19;
+            if (age >= 0 && i >= 0 && i < (lifting ? lowPass.Length : 2))
+            {
+                pose = lowPass[i];
+                socket = lowPassSocket[i];
+                return true;
+            }
+            pose = default;
+            socket = default;
+            return false;
+        }
+
         internal static int TurnTicks => crossTurn.Length;
 
         internal static Pose TurnFromCross(Pose origin, int age)

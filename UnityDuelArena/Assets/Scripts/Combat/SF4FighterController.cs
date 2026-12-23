@@ -384,7 +384,7 @@ namespace BladeRift.SF4
             MoveId startingCut, lastFormMove;
             bool turningFromCross, stepToCross, riseFromReady;
             float cutDrop;
-            bool linkedLift, socketGuided;
+            bool linkedLift, socketGuided, lowPass;
             int joinAge;
             SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
             float releaseSeconds;
@@ -432,6 +432,7 @@ namespace BladeRift.SF4
             public float BeginCut(MoveId move, float fallback)
             {
                 linkedLift = move == MoveId.Finisher && stepToCross && lastFormMove == MoveId.Cross;
+                lowPass = lowPass && linkedLift;
                 startingCut = MoveId.None;
                 turningFromCross = stepToCross = riseFromReady = false;
                 if (!tracking || !frontActive) return fallback;
@@ -596,6 +597,24 @@ namespace BladeRift.SF4
                 bool second = stepToCross && f.CurrentMove == MoveId.Cross;
                 bool third = linkedLift && turningFromCross && f.CurrentMove == MoveId.Finisher;
                 if ((!second && !third) || f.MoveStartedAirborne || f.StunTicks > 0) return false;
+                // Commit only on the first recovery sample of a connected
+                // second cut. Late input still follows the regular transition.
+                if (second && f.MoveAge == 19)
+                {
+                    var cut = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
+                    lowPass = f.MoveConnected && f.QueuedNextCombo && f.MoveAge == cut.startup + cut.active;
+                }
+                if (lowPass && SF4WuSwordForm.TryLowPass(third, f.MoveAge, out var pass, out var offset))
+                {
+                    // These keys already contain the elbow and palm solution.
+                    // Sample instead of banking the wrist a second time.
+                    arm.localPosition = Quaternion.AngleAxis(offset.magnitude,
+                        new Vector3(offset.x, 0f, offset.y)) * arm.localPosition;
+                    arm.rotation = f.Facing < 0f ? Quaternion.AngleAxis(180f, Vector3.up) * pass.arm : pass.arm;
+                    fore.localRotation = pass.elbow;
+                    hand.localRotation = pass.wrist;
+                    return true;
+                }
                 Vector3 key = SF4WuSwordForm.LinkedShoulder(third, f.MoveAge);
                 if (key == Vector3.zero) return false;
 
@@ -986,7 +1005,7 @@ namespace BladeRift.SF4
                 freeFold = stepFold = recoilReturn = openHandTurn = 0f;
                 usedStepCut = stepToCross = false;
                 if (arm != null && (restWeight > 0f || cutDrop > 0f || socketGuided)) arm.localPosition = swordSocket;
-                linkedLift = socketGuided = false;
+                lowPass = linkedLift = socketGuided = false;
                 lineWeight = restWeight = cutDrop = 0f;
                 lastFormMove = MoveId.None;
                 releaseSeconds = 0f;
