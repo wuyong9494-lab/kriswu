@@ -1577,7 +1577,7 @@ namespace BladeRift.SF4.Editor
                 // cut. Keep the longer return study in its own capture pass.
                 bool filmCuts = defenseOnly && !filmBrace && !finishBrace && !gripOnly && !fitOnly;
                 bool fullArc = filmCuts && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
-                var formKeys = fullArc && armLog!=null
+                var formKeys = (fullArc || fitOnly) && armLog!=null
                     ? new HashSet<string>(StringComparer.Ordinal) {
                         "jab","up","down","back","forward","heavy","kick","kickU","kickD","kickF","kickB","combo","reply"
                     } : null;
@@ -1810,8 +1810,9 @@ namespace BladeRift.SF4.Editor
                         {
                             if (side==1 && key!="shadow" && key!="cross" && key!="miss" && key!="full")
                                 RecordRig(key,side,tick);
-                            if (key=="reply" && tick>26 && f.CurrentMove==MoveId.None) ++rest;
-                            return;
+                            // Keep the same telemetry and mesh tests as the film.
+                            // Only camera readback is skipped during a refit.
+                            photo=false;
                         }
                         f.SampleCrossing(out var b,out var tip);
                         g.SampleCrossing(out var ob,out var otip);
@@ -1926,6 +1927,7 @@ namespace BladeRift.SF4.Editor
                         string liveJpeg=null;
                         void SaveLiveJpeg(string name,bool warmup=false)
                         {
+                            if (fitOnly) return;
                             var destination=Path.Combine(dir,name);
                             if (liveJpeg==null)
                             {
@@ -2030,7 +2032,7 @@ namespace BladeRift.SF4.Editor
                             if (heavyLog!=null && key=="heavy")
                             {
                                 string frameName=$"sweep_{direction}_{tick:000}.jpg";
-                                SaveCourtFrame(h,Path.Combine(dir,frameName),rt,img,false,false);
+                                SaveLiveJpeg(frameName);
                                 heavyLog.WriteLine(string.Join(",",tick,f.MoveAge,engine.HitStopTicks,
                                     CourtNumber((g.PelvisTransform.position.x-f.HeadTransform.position.x)*side),
                                     CourtNumber((g.ChestTransform.position.x-f.ChestTransform.position.x)*side),
@@ -2123,7 +2125,7 @@ namespace BladeRift.SF4.Editor
                                 (key=="jab"||key=="reply")) phase=4;
                             if(key=="block" && tick==14) phase=5;
                             string shot=path;
-                            if(phase!=0)
+                            if(phase!=0 && !fitOnly)
                             {
                                 string tag=phase==1?"raise":phase==2?"impact":phase==3?"recover":phase==4?"idle":"guard";
                                 shot=$"front_{(side>0?"R":"L")}_{key}_{tag}.jpg";

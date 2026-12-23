@@ -494,6 +494,13 @@ namespace BladeRift.SF4
                         break;
                     default: return fallback;
                 }
+                // From an unbraced idle the fitted entries already start
+                // at the carried grip. A straight blend skips the clearance
+                // keys around the front knee on the way into the sweep.
+                if (lastFormMove == MoveId.None && brace <= 0f &&
+                    (move == MoveId.Heavy || move == MoveId.WeaponForward || move == MoveId.WeaponDown ||
+                     move == MoveId.KickForward || move == MoveId.KickDown || move == MoveId.KickBack))
+                    return bodyTicks / 60f;
                 cutOrigin = LastGrip();
                 startingCut = move;
                 return bodyTicks / 60f;
@@ -702,7 +709,9 @@ namespace BladeRift.SF4
                 float give = Mathf.Min(4f, .65f * f.physicsRig.ActiveWeaponDeflectDeg);
                 float follow = restWeight * Mathf.Lerp(1.55f * poise, give, brace);
                 usedStepCut = f.CurrentMove == MoveId.Jab && f.UseStepCut;
-                var pose = SwordPose(f.CurrentMove, f.MoveAge, follow, usedStepCut);
+                var pose = f.CourtReply && f.CurrentMove == MoveId.WeaponUp
+                    ? SF4WuSwordForm.HighReply(f.MoveAge)
+                    : SwordPose(f.CurrentMove, f.MoveAge, follow, usedStepCut);
                 // Only the display track anticipates the held line. Reversing
                 // goes through neutral. A stop cannot advance the preparation.
                 if (!usedStepCut || f.MoveAge < 2 || f.MoveAge >= 10 ||
