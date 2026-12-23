@@ -1695,6 +1695,8 @@ namespace BladeRift.SF4.Editor
                 if (fitOnly && hero == HeroId.WuYong && !string.IsNullOrEmpty(replies))
                 {
                     using var checks = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"reply_steel.csv"));
+                    using var bursts = new StreamWriter(Path.Combine(dir,"reply_bursts.csv"),false);
+                    bursts.WriteLine("side,test,t,serial,kind,profile,vertices,age,u,v,sweep,still");
                     using var answers = new StreamWriter(Path.Combine(dir,"replies.csv"),false);
                     answers.WriteLine("side,test,t,deflect,blocks,stop,window,press,move,age,reply,landed,credit,guard,foeGuard,foeLow,hp,foeHP,gap,roll,elbow,wrist,bind,vx,vy,edge,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,shot");
                     foreach (int face in new[]{1,-1})
@@ -1708,6 +1710,7 @@ namespace BladeRift.SF4.Editor
                         if(sample=="stepBroken") g.GuardMeter=25;
                         int beforeDeflect=engine.DeflectsForTest, beforeBlock=engine.BlocksForTest, delay=0;
                         bool tapped=false;
+                        int replyAt=-1;
                         steel.Sample(out _,out var priorCut,out _);
                         for(int t=0;t<104;t++)
                         {
@@ -1737,6 +1740,33 @@ namespace BladeRift.SF4.Editor
                             f.SampleDisplayBlade(out var heel,out var bound);
                             var uv=cam.WorldToViewportPoint(point);
                             string shot="";
+                            var effect=h.Vfx;
+                            int serial=effect.CourtContactCountForTest;
+                            if (baseCut && replyAt<0 && f.ReplyLandedForTest) replyAt=t;
+                            int since=replyAt<0 ? -1 : t-replyAt;
+                            Vector3 center=serial>0 ? cam.WorldToViewportPoint(effect.CourtPointForTest) : Vector3.zero;
+                            string still="";
+                            if (replies=="sparks" && (since==0 || since==10 || since==14))
+                            {
+                                // Same pose, camera and emission age. Redraw only the particle
+                                // mesh. Never re-run a strike to get its comparison frame.
+                                still=$"spark_{sample}_{face}_{since}.png";
+                                try
+                                {
+                                    SaveCourtFrame(h,Path.Combine(dir,still),rt,img,pics++==0,true);
+                                    if (since!=14)
+                                    {
+                                        effect.CompareCutForTest(cam,1);
+                                        SaveCourtFrame(h,Path.Combine(dir,"old_"+still),rt,img,false,true);
+                                        effect.CompareCutForTest(cam,2);
+                                        SaveCourtFrame(h,Path.Combine(dir,"clean_"+still),rt,img,false,true);
+                                    }
+                                }
+                                finally { effect.CompareCutForTest(cam,0); }
+                            }
+                            bursts.WriteLine(string.Join(",",face,sample,t,serial,effect.CourtContactForTest,
+                                effect.CourtReplyMoveForTest,effect.CourtVerticesForTest,CourtNumber(effect.CourtAgeForTest),
+                                CourtNumber(center.x),CourtNumber(center.y),CourtNumber(effect.CourtSweepForTest),still));
                             if (replies=="film" && baseCut && t<92 && t%2==0)
                             {
                                 shot=$"answer_{sample}_{face}_{t:000}.jpg";

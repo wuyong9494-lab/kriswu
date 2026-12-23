@@ -4919,8 +4919,9 @@ return;
                 if (CourtActive)
                 {
                     f.CourtReply = !punish && f.CurrentMove == riposteMove;
-                    if (f.CourtReply && f.Hero == HeroId.WuYong && riposteMove != MoveId.WeaponUp)
-                        ShowCallout(riposteMove == MoveId.WeaponDown ? "断潮 · 掠沙" : "断潮 · 逐浪", .48f);
+                    if (f.CourtReply && f.Hero == HeroId.WuYong)
+                        ShowCallout(riposteMove == MoveId.WeaponDown ? "断潮 · 掠沙" :
+                            riposteMove == MoveId.WeaponForward ? "断潮 · 逐浪" : "断潮 · 回锋", .48f);
                     // Do not skip the startup, force a crit or guarantee contact.
                     hudDirty = true;
                     return;
@@ -7063,6 +7064,7 @@ if (cornerWallSplat) breaksBlockNow = true;
             // Scale only the visual response. Save the strongest beat for the end of a combo.
             float wuWeight = wuBlade ? Mathf.Clamp01((finalDmg - 120f) / 500f
                 + (heavy || counterHit || isCrit ? 0.20f : 0f)) * (isFinalHitOfMove ? 1f : 0.55f) : 0f;
+            int healthBeforeContact = def.Health;
             def.Health = Mathf.Max(0, def.Health - finalDmg);
             if (newReplyContact && finalDmg > 0) { ++courtReplyHits; hudDirty = true; }
 
@@ -7350,7 +7352,12 @@ if (cornerWallSplat) breaksBlockNow = true;
                     bool blunt = data.IsKick || atk.Hero == HeroId.SunDeng || atk.Hero == HeroId.LiuQuanwei;
                     var kind = postureFinish ? CourtTouch.Break : firstReplyEffect ? CourtTouch.Reply :
                         blunt ? CourtTouch.Blunt : CourtTouch.Cut;
-                    vfxPool?.SpawnCourtContact(kind, contactPt, atk, heavy || counterHit || isCrit, armorTarget, cutZone: cutZone);
+                    // Snapshot the resolved action for either player. The trial
+                    // counter is P1-only and can never be a source of VFX state.
+                    MoveId reply = kind == CourtTouch.Reply && atk.Hero == HeroId.WuYong &&
+                        def.Health < healthBeforeContact ? data.move : MoveId.None;
+                    vfxPool?.SpawnCourtContact(kind, contactPt, atk, heavy || counterHit || isCrit,
+                        armorTarget, cutZone: cutZone, reply: reply);
                 }
                 else if (wuBlade)
                     vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,

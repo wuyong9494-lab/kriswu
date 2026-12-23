@@ -67,6 +67,50 @@ def verify(root):
         peak = max(peak, speed)
     if shots or "--require-images" in sys.argv:
         assert shots == {(s, k, t) for s in (-1, 1) for k in expected for t in range(0, 92, 2)}
+    # The contact renderer sees the resolved outcome for both facings.
+    # Deflections, blocks and posture breaks must never borrow Wu's hit motif.
+    bursts = defaultdict(list)
+    for r in rows("reply_bursts.csv"):
+        bursts[int(r["side"]), r["test"]].append(r)
+    assert set(bursts) == set(trials)
+    stills = set()
+    replies = 0
+    for (side, name), run in trials.items():
+        key = (side, name)
+        data = bursts[key]
+        assert [int(r["t"]) for r in data] == list(range(len(run))), key
+        contact = next(i for i in range(1, len(run)) if run[i]["move"] != "None"
+                       and int(run[i]["stop"]) > int(run[i-1]["stop"]))
+        profile = expected[name[:4]][0] if run[-1]["credit"] == "1" else "None"
+        hit = data[contact]
+        assert int(hit["serial"]) == int(data[contact-1]["serial"]) + 1, key
+        assert all(r["serial"] == hit["serial"] for r in data[contact:]), (key, "duplicate impact")
+        assert all(r["profile"] == "None" for r in data[:contact]), (key, "premature trail")
+        assert all(r["profile"] == profile for r in data[contact:]), (key, "wrong strike")
+        if profile != "None":
+            replies += 1
+            assert hit["kind"] == "Reply" and 0 < float(hit["u"]) < 1 and 0 < float(hit["v"]) < 1, key
+            assert all(math.isfinite(float(r["sweep"])) and r["sweep"] == hit["sweep"]
+                       for r in data[contact:]), (key, "direction drift")
+            assert all(0 < int(r["vertices"]) <= 640 for r in data[contact:contact+8]), key
+            assert int(data[-1]["vertices"]) == 0, (key, "effect at rest")
+            assert all(float(r["age"]) <= .03334 for r, p in zip(data[contact:], run[contact:])
+                       if int(p["stop"]) > 0), (key, "advanced during stop")
+        else:
+            assert hit["kind"] == ("Break" if name == "stepBroken" else "Guard"), key
+        for r in data:
+            if not r["still"]:
+                continue
+            elapsed = int(r["t"]) - contact
+            stills.add((side, name, elapsed))
+            shot = (root / r["still"]).read_bytes()
+            assert len(shot) > 1024
+            if elapsed != 14:
+                assert shot != (root / ("old_" + r["still"])).read_bytes()
+                assert shot != (root / ("clean_" + r["still"])).read_bytes()
+    if stills or "--sparks" in sys.argv:
+        assert stills == {(s, k, t) for s in (-1, 1) for k in expected for t in (0, 10, 14)}
+    print(f"Wu impacts: {replies} confirmed replies, {len(stills)} live views")
     surfaces, clashes = defaultdict(set), []
     for row in rows("reply_steel.csv"):
         key = int(row["side"]), row["test"], int(row["t"])

@@ -13,6 +13,7 @@ namespace BladeRift.SF4
         private struct Burst
         {
             public CourtTouch kind;
+            public MoveId reply;
             public Vector3 point;
             public float age, speed, heading, side, edge;
             public Color tint;
@@ -34,6 +35,7 @@ namespace BladeRift.SF4
         private readonly List<int> indices = new(1536);
 #if UNITY_EDITOR
         private bool control;
+        internal MoveId LastReply => slots[(next+slots.Length-1)%slots.Length].reply;
         internal float LastSweep => slots[(next+slots.Length-1)%slots.Length].sweep;
         internal bool LastSteelCut => slots[(next+slots.Length-1)%slots.Length].steelCut;
         internal void CompareCut(Camera cam, int mode)
@@ -120,7 +122,7 @@ namespace BladeRift.SF4
 
         internal void Emit(CourtTouch kind, Vector3 point, SF4FighterController actor, Vector3 blade,
             bool heavy, bool armored, SF4FighterController incoming, SF4Collision.Capsule cutZone,
-            CourtCrossing crossing)
+            CourtCrossing crossing, MoveId reply)
         {
             float side = actor.Facing < 0f ? -1f : 1f;
             // Express the blade in the striker's frame so reversal also reverses
@@ -191,6 +193,7 @@ namespace BladeRift.SF4
 
             slots[next] = new Burst { kind=kind, crossing=crossing, point=point, edge=edge, side=side, active=true,
                 speed=speed, heading=heading, tint=tint, count=count,
+                reply=reply, sweep=reply==MoveId.None ? 0f : edge-Mathf.PI*.5f,
                 steelCut = kind==CourtTouch.Cut && actor.Hero==HeroId.WuYong && cutZone.radius>0f,
                 source = incoming != null || cutZone.radius > 0f ? actor : null, incoming = incoming, cutZone = cutZone };
             next=(next+1)%slots.Length;
@@ -237,7 +240,7 @@ namespace BladeRift.SF4
                         b.point = CutPoint(b.source, b.point, b.cutZone, cam);
                     Vector3 axis = tip-a;
                     b.edge = Mathf.Atan2(axis.y, axis.x*b.side);
-                    if (b.steelCut)
+                    if (b.steelCut || b.reply!=MoveId.None)
                     {
                         var trail=b.source.ActiveBladeTrail;
                         Vector3 motion=trail!=null ? trail.CutTravel(b.point) : Vector3.zero;
@@ -276,6 +279,11 @@ namespace BladeRift.SF4
             // offset would visibly slide it sideways on wide phone screens.
             Vector3 towards = cam != null ? (cam.transform.position-b.point).normalized : Vector3.back;
             Vector3 p = b.point + towards * .58f;
+            bool reply=b.reply!=MoveId.None;
+#if UNITY_EDITOR
+            if (control) reply=false;
+#endif
+            if (reply) { DrawReply(b,p); return; }
             float t=b.age;
             float glow=Mathf.Clamp01(1f-t/.116f);
             bool parry=b.kind==CourtTouch.Deflect || b.kind==CourtTouch.StrongCatch;
@@ -327,6 +335,120 @@ namespace BladeRift.SF4
                 Vector3 half=velocity*(blunt ? .004f : .009f);
                 Color tint=Color.Lerp(b.tint,white,alpha*.22f);
                 Beam(chip, half, (.009f+.006f*variation)*(.5f+.5f*alpha),tint,alpha);
+            }
+        }
+
+        // The moving glint always passes through the real contact. Bevel the
+        // stroke with a bright spine and transparent shoulders. Its bend is
+        // mirrored once with the blade, independent of the particle gravity.
+        void Stroke(Vector3 p, Vector3 axis, float back, float reach, float bend,
+                    float width, Color color, float alpha)
+        {
+            const int steps=8;
+            Vector3 normal=new Vector3(-axis.y,axis.x,0f);
+            for (int i=0;i<=steps;i++)
+            {
+                float u=2f*i/steps-1f;
+                float falloff=1f-u*u;
+                float distance=u*(u<0f ? back : reach);
+                Vector3 mid=p+axis*distance+normal*(bend*u*u);
+                Vector3 lip=normal*(falloff*width);
+                int n=vertices.Count;
+                vertices.Add(mid-lip); vertices.Add(mid); vertices.Add(mid+lip);
+                color.a=0f; colors.Add(color);
+                color.a=alpha*falloff; colors.Add(color);
+                color.a=0f; colors.Add(color);
+                if (i==0) continue;
+                for(int j=n-3;j<n-1;j++)
+                {
+                    indices.Add(j); indices.Add(j+1); indices.Add(j+3);
+                    indices.Add(j+3); indices.Add(j+1); indices.Add(j+4);
+                }
+            }
+        }
+
+        // One additive mesh shared with ordinary contacts. A return cut leaves
+        // a short bowed slice, the advancing thrust parts into two fine lines,
+        // and a low draw scatters filings with one inelastic floor impact.
+        void DrawReply(Burst b,Vector3 p)
+        {
+            bool thrust=b.reply==MoveId.WeaponForward;
+            bool low=b.reply==MoveId.WeaponDown;
+            float t=b.age;
+            float speed=thrust ? 11.8f : low ? 8.2f : 9.6f;
+            // Filings follow the measured cut as it meets the plate. A thrust
+            // also carries momentum along the advance. On a low draw the arc
+            // is tangent to the floor and fragments shed below it.
+            float a=thrust ? Mathf.Clamp(b.sweep*.36f,-.33f,.33f) : b.sweep;
+            Vector3 axis=new Vector3(b.side*Mathf.Cos(a),Mathf.Sin(a),0f);
+            var jade=new Color(.17f,2.36f,1.54f);
+            var hot=new Color(3.5f,3.65f,2.62f);
+            float fade=1f-Mathf.SmoothStep(0f,1f,t/.121f);
+            if(fade>0f)
+            {
+                float grow=.50f+.50f*Mathf.SmoothStep(0f,1f,t/.055f);
+                float width=(thrust ? .026f : .036f)*(.46f+.54f*fade);
+                Vector3 origin=p+axis*(.11f*(1f-fade));
+                float bend=thrust ? 0f : (low ? -.125f : .215f)*b.side*grow;
+                Stroke(origin,axis,.34f*grow,(thrust ? .88f : .61f)*grow,bend,width,jade,fade);
+                if(thrust)
+                {
+                    // Short companion behind the point. Do not draw a second
+                    // sword or attach any geometry to the character rig.
+                    var offset=new Vector3(-axis.y*b.side,axis.x*b.side,0f);
+                    Beam(p-offset*(.055f*grow)+axis*.18f,axis*(.38f*grow),width*.52f,jade,.84f*fade);
+                }
+                Beam(p,axis*(.24f*grow),width*.68f,hot,fade);
+                Beam(p,Vector3.right*(.13f*fade),.094f*fade,jade,.32f*fade);
+            }
+            int count=thrust ? 10 : low ? 14 : 12;
+            const float drag=5.6f;
+            float loss=Mathf.Exp(-drag*t), flight=(1f-loss)/drag;
+            for (int i=0;i<count;i++)
+            {
+                float u=Mathf.Repeat(.618034f*i+.31f,1f);
+                float variation=Mathf.Repeat(.414214f*i+.22f,1f);
+                float life=.115f+.108f*variation;
+                if (t>=life) continue;
+                bool ricochet=i%4==0;
+                float angle=a+(u-.5f)*(thrust ? .65f : low ? 1.22f : 1.66f);
+                if(ricochet) angle+=Mathf.PI;
+                float v=speed*(.57f+.75f*variation)*(ricochet ? .71f : 1f);
+                var launch=new Vector3(b.side*Mathf.Cos(angle)*v,Mathf.Sin(angle)*v,
+                    (Mathf.Repeat(i*.293f,1f)-.59f)*1.45f);
+                Vector3 chip=p+launch*flight;
+                Vector3 velocity=launch*loss;
+                // For the low burst integrate the vertical axis as free fall.
+                // Solve the exact first floor contact, even at a low frame rate.
+                const float gravity=9.81f, floor=.018f;
+                if (low)
+                {
+                    float height=Mathf.Max(0f,p.y-floor), vy=launch.y;
+                    float bounce=(vy+Mathf.Sqrt(vy*vy+2f*gravity*height))/gravity;
+                    float elapsed=t;
+                    if(t>=bounce)
+                    {
+                        elapsed-=bounce;
+                        vy=.32f*(gravity*bounce-vy);
+                        height=0f;
+                        float since=(Mathf.Exp(-drag*bounce)-loss)/drag;
+                        chip-=new Vector3(launch.x,0f,launch.z)*(.37f*since);
+                        velocity*=.63f;
+                    }
+                    chip.y=floor+height+elapsed*(vy-.5f*gravity*elapsed);
+                    velocity.y=vy-gravity*elapsed;
+                }
+                else
+                {
+                    chip.y-=gravity*(t-flight)/drag;
+                    velocity.y-=gravity*flight;
+                }
+                if(chip.y<floor) continue;
+                float f=1f-t/life;
+                Color tint=ricochet ? new Color(3.1f,1.36f,.38f) : Color.Lerp(jade,hot,.42f*f*f);
+                float tail=Mathf.Min(t,.009f+.008f*variation);
+                if(low && velocity.y>0f) tail=Mathf.Min(tail,(chip.y-floor)/velocity.y);
+                Beam(chip,velocity*tail,(.007f+.006f*variation)*(.48f+.52f*f),tint,f,.14f);
             }
         }
 

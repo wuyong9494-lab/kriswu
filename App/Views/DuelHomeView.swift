@@ -1422,7 +1422,7 @@ private struct CourtSignature {
         switch hero {
         case .wuYong:
             slot = 0
-            detail = "前＋武器「逐浪」追退敌，下＋武器「掠沙」破站防。只有直接上挑命中后，按住御能提前转防。"
+            detail = "前＋武器「逐浪」追退敌，下＋武器「掠沙」破站防。直接按武器出「回锋」，命中后按住御能提前转防。"
         case .gale:
             slot = 1
             detail = "被挡时削去 490 点架势。"
