@@ -34,6 +34,51 @@ def measurements(track):
             arc[-1] - min(arc))
 
 
+def screen_arc(track, masks, side, move):
+    """Angular span of the projected grip-to-tip line through first contact."""
+    start, hit = (0, 15) if move == "up" else (52, 68)
+    samples = [p for p in masks if p["test"] == move and start <= int(p["t"]) <= hit]
+    check([int(p["t"]) for p in samples] == list(range(start, hit+1)), f"Incomplete arc {side} {move}")
+    angles = []
+    for p in samples:
+        t = int(p["t"])
+        r = track[t]
+        # MeasureSwordHand uses top-left camera pixels. The tip is in
+        # bottom-left viewport coordinates. Face right for both captures.
+        x, y = float(p["gripX"]), float(p["gripY"])
+        dx = side * (640 * float(r["viewTipX"]) - x)
+        dy = y - 360 * (1 - float(r["viewTipY"]))
+        tag = f"{side} {move} t{t}"
+        check(0 < x < 640 and 0 < y < 360 and dx > 0 and math.isfinite(dy), f"Bad blade axis {tag}")
+        check(int(p["yaw"]) == int(p["pitch"]) == 0, f"Diagnostic view in arc {tag}")
+        angles.append(math.degrees(math.atan2(dy, dx)))
+    return max(angles) - min(angles)
+
+
+def check_lead(track, masks, side, move):
+    """A glove can be fully behind the breastplate without touching a triangle."""
+    # Test the edited lift separately from the unchanged contact and recovery.
+    start, stop, clearance = (1, 14, .145) if move == "up" else (52, 59, .20)
+    lead = [p for p in masks if p["test"] == move and start <= int(p["t"]) < stop]
+    check([int(p["t"]) for p in lead] == list(range(start, stop)), f"Incomplete lift {side} {move}")
+    for p in lead:
+        t = int(p["t"])
+        tag = f"{side} {move} t{t}"
+        r = track[t]
+        ahead = side * (float(r["hx"]) - float(r["chx"]))
+        check(ahead > clearance, f"Grip drawn back against ribs {tag} ({ahead:.3f} m)")
+        total, visible = int(p["total"]), int(p["visible"])
+        check(0 < total and 0 <= visible <= total, f"Invalid projected glove {tag}")
+        # On the hand-off the far glove emerges from the ribs over two ticks.
+        # Allow the transition frame only while the wrist clears the torso.
+        emerges = move == "combo" and t == start
+        minimum = .01 if emerges else .15
+        check(visible >= total * minimum, f"Obscured lifting hand {tag} ({visible}/{total})")
+    arc = screen_arc(track, masks, side, move)
+    print(side, move, "grip-to-tip screen arc (deg)", round(arc, 2))
+    check(arc >= (40 if move == "up" else 57), f"Short projected arc {side} {move}")
+
+
 def check_surface(path, side, key, last):
     move = {"rise": "up", "pivot": "kickB"}[key]
     masks = read(path / f"{key}_pixels_{side}.csv")
@@ -49,6 +94,7 @@ def check_surface(path, side, key, last):
             print(tag, "occluded in projection")
         for part in ("opponent", "legs", "body", "top", "details", "armor", "other"):
             check(int(m[part]) == 0, f"Triangle crossing {tag} with {part}")
+    return masks
 
 
 def steel(path, side):
@@ -122,12 +168,14 @@ def verify(path, control=None):
                     check(min(float(r[k]) for k in ("guardX", "tipX")) > 0 and
                           min(float(r[k]) for k in ("guardShoulder", "tipShoulder", "handShoulder")) > -.035
                           and float(r["bladeUp"]) >= -.10, f"Lost forward guard {tag} t{r['t']}")
-                check_surface(path, side, "rise", 34)
+                masks = check_surface(path, side, "rise", 34)
+                check_lead(track, masks, side, name)
             elif name == "combo":
                 check(turn < 33.5 and roll < 31 and wrist < .13 and grip < .15, f"Locked arm {tag}")
                 for row in read(path / f"turn_{side}.csv"):
                     check(all(int(row[k]) == 0 for k in ("details", "armor", "other")),
                           f"Glove contact with armour {tag} t{row['t']}")
+                check_lead(track, read(path / f"grip_pixels_{side}.csv"), side, name)
                 problems = surface(path, side)
                 check(not problems, " ".join(problems))
             else:
