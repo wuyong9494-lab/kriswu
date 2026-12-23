@@ -72,7 +72,10 @@ def main():
     sj, sf, sleeve = skin(doc, array, "Flame_Top")
     required = gj | sj
     expected = set()
-    for file in ("cadence.csv", "last_cut.csv"):
+    files = ["cadence.csv", "last_cut.csv"]
+    if (args.capture / "posture_arc.csv").is_file():
+        files.append("posture_arc.csv")
+    for file in files:
         with (args.capture / file).open() as data:
             expected.update(key(r) for r in csv.DictReader(data) if not args.right_only or r["side"] == "1")
     if (args.capture / "ko_light.csv").is_file():

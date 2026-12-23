@@ -1408,7 +1408,8 @@ namespace BladeRift.SF4.Editor
         private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false,bool gripOnly=false,bool fitOnly=false)
         {
             // A passive second input avoids AI attacks during long grounding tests.
-            bool timeContacts = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "contact";
+            bool postureArc = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "posture";
+            bool timeContacts = postureArc || (fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "contact");
             using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets,
                 withAtmosphere:timeContacts);
             var f=h.P1;
@@ -1842,10 +1843,10 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(g.PoseClockForTest),f.LinkedPathForTest,tapped,CourtNumber(alignment)));
                             probes.Test(face,id,sampleFrame,grip);
                             if (timeContacts)
-                                RecordContact(id,face,sampleFrame,hz==60 &&
+                                RecordContact(id,face,sampleFrame,!postureArc && hz==60 &&
                                     ((sample=="heavy" && frame>=18 && frame<=36) ||
                                      (sample=="combo" && frame>=5 && frame<=48)));
-                            if (timeContacts && ((id=="combo_90_0" && frame>=69 && frame<=73) ||
+                            if (timeContacts && !postureArc && ((id=="combo_90_0" && frame>=69 && frame<=73) ||
                                                  (id=="kickD_120_0" && frame>=1 && frame<=5)))
                                 SaveCourtFrame(h,Path.Combine(dir,$"sleeve_{id}_{face}_{frame:D3}.jpg"),rt,img,false,false);
                             if (face==1 || timeContacts) RecordRig(id,face,sampleFrame);
@@ -1952,7 +1953,9 @@ namespace BladeRift.SF4.Editor
                                     ? (action=="deflect" && i>=6 && i<=29) || (action=="last" && i>=25 && i<=74)
                                     : action=="last" || i>=6 && i<=29;
                                 if (timeContacts)
-                                    RecordContact(action,direction,i,i>=10 && i<=(action=="last" ? 53 : 23));
+                                    RecordContact(action,direction,i,postureArc
+                                        ? action=="last" && i>=10 && i<=85
+                                        : i>=10 && i<=(action=="last" ? 53 : 23));
                                 else if (reflectStudy)
                                 {
                                     if ((action=="last" && (i is 34 or 37 or 46 or 48 or 50 or 54 or 60 or 65)) ||
@@ -1986,8 +1989,51 @@ namespace BladeRift.SF4.Editor
                                     ko.WriteLine(string.Join(",",direction,i,g.Health,engine.IsKoSequenceActive ? 1 : 0,
                                         CourtNumber(h.Atmo.AccentForTest.intensity),h.Vfx.CourtContactForTest,
                                         h.Vfx.CourtVerticesForTest));
-                                    if (i>=34) SaveCourtFrame(h,Path.Combine(dir,$"ko_{direction}_{i:D3}.jpg"),
+                                    if (!postureArc && i>=34) SaveCourtFrame(h,Path.Combine(dir,$"ko_{direction}_{i:D3}.jpg"),
                                         rt,img,false,false);
+                                }
+                            }
+                        }
+                        if (postureArc)
+                        {
+                            // Establish the same break with both inputs. Once the
+                            // catch releases, let the normal host accumulator sample
+                            // the follow-up at zero, one and two ticks per frame.
+                            SetTrial(false,practice:true);
+                            using var swing = new StreamWriter(Path.Combine(dir,"posture_arc.csv"),false);
+                            using var swingCheck = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"posture_steel.csv"));
+                            swing.WriteLine("side,test,t,move,age,stop,hp,foeHP,posture,breaks,press,bind,flex,wrist,twist,edge,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,u,v");
+                            foreach (int direction in new[]{1,-1})
+                            foreach (int hz in new[]{60,90,120,30})
+                            foreach (int phase in hz==30 ? new[]{0,1} : new[]{0})
+                            {
+                                Begin(direction,1.30f);
+                                g.GuardMeter=25;
+                                int breaks=engine.BreaksForTest;
+                                for (int i=0;i<=20;i++)
+                                    Step(new FighterInputState { guardHeld=i==incoming.startup-3 },
+                                        new FighterInputState { weaponPressed=i==0 });
+                                string arcId=$"posture_{hz}_{phase}";
+                                steel.Sample(out _,out var priorCut,out _);
+                                for (int i=0;i<3*hz/2;i++)
+                                {
+                                    float delta=phase==1 && i==0 ? 1f/60f : 1f/hz;
+                                    engine.StepDeterministicIntroFrame(delta,new FighterInputState { weaponPressed=i==0 });
+                                    h.HitFeel.FitFinalPoseForCapture();
+                                    steel.Sample(out var point,out var cut,out var normal);
+                                    f.SampleDisplayBlade(out var guard,out var bound);
+                                    var uv=cam.WorldToViewportPoint(point);
+                                    var root=f.transform.position;
+                                    swing.WriteLine(string.Join(",",direction,arcId,i,(int)f.CurrentMove,f.MoveAge,
+                                        engine.HitStopTicks,f.Health,g.Health,g.GuardMeter,engine.BreaksForTest-breaks,
+                                        i==0?1:0,CourtNumber(Vector3.Distance(point,bound)),CourtNumber(Flex(fore)),
+                                        CourtNumber(Flex(hand)),CourtNumber(Twist(arm.localRotation)),
+                                        CourtNumber(Vector3.Dot(normal,(cut-priorCut).normalized)),
+                                        CourtPos(arm.position-root),CourtPos(fore.position-root),CourtPos(hand.position-root),
+                                        CourtPos(guard-root),CourtPos(point-root),CourtNumber(uv.x),CourtNumber(uv.y)));
+                                    priorCut=cut;
+                                    RecordRig(arcId,direction,i);
+                                    swingCheck.Test(direction,arcId,i,grip);
                                 }
                             }
                         }
