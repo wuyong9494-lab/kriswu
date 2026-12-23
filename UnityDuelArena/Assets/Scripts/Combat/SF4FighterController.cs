@@ -881,7 +881,7 @@ namespace BladeRift.SF4
                 // recovery. Keep these display arcs out of the next grip.
                 if (usedStepCut) plainStep = PlainGroundCut(f);
                 if (usedStepCut && plainStep && f.MoveAge <= 2)
-                    ApplyWorldDeltaRotation(arm, f.MoveAge == 1 ? 5.5f : 2.75f, Vector3.up);
+                    ApplyWorldDeltaRotation(arm, f.MoveAge == 1 ? 7.5f : 3.75f, Vector3.up);
                 else if (f.CurrentMove == MoveId.Heavy && PlainGroundCut(f) &&
                     f.MoveAge >= 23 && f.MoveAge <= 25)
                     ApplyWorldDeltaRotation(arm, f.MoveAge == 24 ? 4.75f : 2.375f, Vector3.right * f.Facing);
@@ -1022,8 +1022,13 @@ namespace BladeRift.SF4
                         if (plainSecond && age <= 1) clearSleeve.z = age == 0 ? -2f : -1f;
                         if (age == 19 || age == 20) clearSleeve.x = age == 19 ? -4f : -8f;
                     }
-                    else if (f.CurrentMove == MoveId.WeaponForward && PlainGroundCut(f) && age >= 11 && age <= 13)
-                        clearSleeve.x = age == 12 ? 2f : 1f;
+                    else if (f.CurrentMove == MoveId.WeaponForward && PlainGroundCut(f))
+                    {
+                        // Draw the loose hand clear of the guard on the lift,
+                        // then let it trail behind the descending edge.
+                        if (age >= 3 && age <= 5) clearSleeve.x = age == 4 ? -3f : -1.5f;
+                        if (age >= 11 && age <= 13) clearSleeve.x = age == 12 ? 2f : 1f;
+                    }
                     else if (enter && age == 0) clearSleeve.x = -4f;
                     else if (f.CurrentMove == MoveId.KickDown && !f.MoveStartedAirborne)
                         clearSleeve = new Vector3(5f,5f,10f) * (age == 1 ? 1f : age == 2 ? .25f : 0f);

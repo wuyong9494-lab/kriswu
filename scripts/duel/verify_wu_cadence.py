@@ -31,6 +31,7 @@ def verify(root):
             if int(row[section]):
                 errors[key[1], section, row["part"]] += 1
                 print("Intersection", *key, section, row["part"])
+    impacts = {}
     for sample, move in MOVES.items():
         for hz, phase in RATES:
             tag = f"{sample}_{hz}_{phase}"
@@ -41,8 +42,24 @@ def verify(root):
                     raise ValueError(f"Incomplete {side} {tag}")
                 if not any(int(r["move"]) == move for r in data):
                     errors[tag, "missing move"] += 1
+                if sample == "combo" and int(data[-1]["move"]) != 0:
+                    errors[tag, "did not settle"] += 1
+                # Compare the outcomes in the same starting stance. Rendering
+                # can skip an age at 30 Hz, but cannot add or drop a contact.
+                hits = [(int(b["move"]), int(b["hp"])) for a, b in zip(data, data[1:])
+                        if int(b["hp"]) < int(a["hp"])]
+                if len(hits) != (2 if sample == "combo" else 1) or hits != impacts.setdefault(sample, hits):
+                    errors[tag, "inconsistent impact"] += 1
                 for frame, r in enumerate(data):
                     key = side, tag, frame
+                    if sample == "kickD" and frame:
+                        def delta(prefix):
+                            return math.sqrt(sum((float(r[prefix+axis])-float(data[frame-1][prefix+axis]))**2
+                                                 for axis in "xyz"))
+                        # A pole flip used to throw the tip over two metres in
+                        # one display frame. Give a two-tick frame more travel.
+                        if delta("t") > (1.1 if hz == 30 else .85) or delta("w") > (.45 if hz == 30 else .35):
+                            errors[tag, "sweep discontinuity"] += 1
                     frames.add(key)
                     if not {"body", "offHand", "armor", "legs"} <= surfaces.get(key, set()):
                         raise ValueError(f"Incomplete mesh {key}")
