@@ -381,3 +381,11 @@ python3 scripts/duel/verify_court_edges.py build/sf4-screenshots --strict --csv 
 `release_input.csv` 单独复演前踢。第 64 步退出前踢，第 66 步分别输入格挡、出刀或向前走。检验响应帧、刀刃挂接与举刀姿势，不延长原有动作时长。这三组输入不加入固定的 3,444 步对照。
 
 分段核验时，起手检查的 `--control` 要求命中以后整条轨迹相同，收招检查的 `--control` 则要求进入待机前轨迹相同。如果同时跨越两次变更，应对起手前后和收招前后分别执行严格对照。收招修改前的对照录制为 `50f2530`，收招修改后为 `5eaeade`。
+
+### 吴庸的双向刀路、翻滚和投技
+
+`[steel-fit] [unity-only]` 在 Unity 对局里运行同一批输入并记录骨架。再加 `[sword-arcs]` 可同时录制实战相机。两种模式都不启动 iOS 分发。下载 `court-bouts` 后解压，同一轮的文件放在同一个目录。
+
+- `python3 scripts/duel/verify_wu_fit.py 本次目录` 核对 18 组动作。右向角色的骨骼用于重建，左右两边的刀具都用对局里实际蒙皮的三角形检查。招式、翻滚与投技、受击分别记录在 `form_steel.csv`、`pivot_steel.csv`、`flinch_steel.csv`。招式测试还会检查刀尖出画、刀刃命中方向、连招转向和后踢的关节速度。
+- 带录像时运行 `python3 scripts/duel/verify_wu_steel.py 本次目录/ward.csv`、`python3 scripts/duel/verify_front_guard.py 本次目录/ward.csv --require-images` 和 `python3 scripts/duel/verify_wu_flinch.py 本次目录`。刀身、刀镡和柄尾的网格按每秒 60 个模拟步取样。步间检查用胸、头、髋部的简化形体估计，柄尾步间距离只作预警。
+- 对照文件名为 `form_R_kickD_033.jpg` 和 `form_L_kickD_033.jpg`，编号包含命中停顿。下扫腿逐步录制，其余十二组每两步录一张。翻滚和投技每四步录一张，另外记录首次转防。受击录像从第 12 步到第 69 步。录屏用于观察画面，碰撞计数以当次 CSV 为准。

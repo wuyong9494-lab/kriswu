@@ -733,6 +733,22 @@ namespace BladeRift.SF4
                 }
                 pose = ReleaseGrip(f, pose, defending, dt);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
+                // Free the pommel from the rising thigh on either side of a
+                // throw. Keep following the player's guard input during this
+                // small shoulder opening. An attack or hit takes over at once.
+                if (throwRecovery > 0f)
+                {
+                    if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.DizzyTicks > 0)
+                        throwRecovery = 0f;
+                    else
+                    {
+                        if (!f.hitStopFrozenNow) throwRecovery = Mathf.Max(0f,throwRecovery-dt);
+                        float ticks = 60f * throwRecovery;
+                        float release = Mathf.SmoothStep(0f,1f,Mathf.Min(ticks,26f-ticks)/7f);
+                        Vector3 arc = new Vector3(10f*f.Facing,0f,9f*f.Facing);
+                        world = Quaternion.AngleAxis(arc.magnitude * release,arc) * world;
+                    }
+                }
                 float time=Mathf.Clamp(dt*60f,.25f,1.5f);
                 // Use the last solved shoulder on the first step out of a
                 // tumble too. A new round resets tracking independently.
@@ -753,7 +769,10 @@ namespace BladeRift.SF4
                 q*=Quaternion.AngleAxis(Mathf.Clamp(twist,-66f,66f)-twist,Vector3.up);
                 if (live)
                 {
-                    q=Quaternion.RotateTowards(previous,q,Mathf.Min(68f*time,43f*time+.5f*shoulderStep));
+                    float localLimit = Mathf.Min(68f*time,43f*time+.5f*shoulderStep);
+                    if (rearLanding && releaseSeconds > 0f && f.CurrentMove == MoveId.None)
+                        localLimit = Mathf.Min(localLimit,33f*time);
+                    q=Quaternion.RotateTowards(previous,q,localLimit);
                     // Limited-arc interpolation near an overhead pose can
                     // introduce an additional axial turn. Bound the result too.
                     twist=Twist(q);
@@ -1069,10 +1088,10 @@ namespace BladeRift.SF4
 
             // The hips keep rising for several steps after a roll or a throw.
             // Ease the loaded hilt past the knee before releasing the guard.
-            float pivotExit;
+            float pivotExit, throwRecovery;
             void SettleAfterPivot(SF4FighterController f, float dt)
             {
-                if (leavingCarry) pivotExit = .45f;
+                if (leavingCarry) pivotExit = throwRecovery > 0f ? 0f : .45f;
                 leavingCarry = false;
                 if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.IsGrappleVictim)
                     pivotExit = 0f;
@@ -1123,6 +1142,7 @@ namespace BladeRift.SF4
                     return;
                 }
                 if (frontActive) RestoreShoulder();
+                throwRecovery = 0f;
                 leavingCarry = f.UseCourtGuard && !f.IsDefeatedNow;
                 frontActive=false;
                 finisherReturn=0f;
@@ -1132,6 +1152,8 @@ namespace BladeRift.SF4
                 if (leavingCarry && !f.IsGrappleVictim && f.KnockdownTicks == 0 &&
                     SF4WuSwordForm.TryCarry(f.CurrentMove, f.MoveAge, out var carry))
                 {
+                    if (f.CurrentMove == MoveId.ThrowForward || f.CurrentMove == MoveId.ThrowBack)
+                        throwRecovery = 26f/60f;
                     arm.rotation = f.Facing < 0f ? Quaternion.AngleAxis(180f,Vector3.up)*carry.arm : carry.arm;
                     fore.localRotation = carry.elbow;
                     hand.localRotation = carry.wrist;
@@ -1395,7 +1417,7 @@ namespace BladeRift.SF4
                 RestoreHit();
                 hitFacing = 0f;
                 RestoreShoulder();
-                pivotExit = 0f;
+                throwRecovery = pivotExit = 0f;
                 leavingCarry = frontActive = false;
                 tracking=false;
                 finisherReturn=0f;
