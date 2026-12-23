@@ -1799,6 +1799,11 @@ namespace BladeRift.SF4.Editor
                         // cannot exercise a timed guard on the visitor's side.
                         SetTrial(false);
                         int contactAge = SF4HeroCatalog.FrameData(f.Hero, MoveId.Heavy).startup;
+                        // Optional repeat after a renderer timeout. Preserve the
+                        // simulation, both rigs and every collision probe. Avoid
+                        // reading back another movie when it has already rendered.
+                        bool repeatStills = rateStudy &&
+                            Environment.GetEnvironmentVariable("COURT_RETURN_STILLS")=="1";
                         using var outcomes = new StreamWriter(Path.Combine(dir,"heavy_outcomes.csv"), false);
                         outcomes.WriteLine("side,test,t,move,age,stop,hp,foeHP,posture,foePosture,stun,dizzy,guard,blocks,parries,recoil,body,clip,bind,edge,flex,wrist,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,u,v,lightR,lightG,lightB");
                         try
@@ -1904,6 +1909,14 @@ namespace BladeRift.SF4.Editor
                                              scenario=="turned" ? simulation>=22 && simulation<=31 :
                                              scenario=="held" ? simulation>=16 && simulation<=98 :
                                              f.MoveAge>=22 && f.MoveAge<=26 && engine.HitStopTicks==0);
+                                        if (photo && repeatStills)
+                                            photo = scenario switch
+                                            {
+                                                "held" => simulation is 22 or 44 or 67 or 72 or 76 or 80 or 85 or 91 or 98,
+                                                "turned" => simulation is 22 or 26 or 31,
+                                                "break" => simulation is 42 or 56 or 64 or 90 or 100,
+                                                _ => f.MoveAge is 22 or 24 or 26
+                                            };
                                         if (photo) lastPhoto=simulation;
                                         clockLog.WriteLine(string.Join(",",face,trackName,tick,simulation,photo?1:0));
                                         RecordContact(trackName,face,tick,photo);
