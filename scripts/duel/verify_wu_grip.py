@@ -175,3 +175,9 @@ if __name__ == "__main__":
         verify_pursuit(args.directory)
     if any(args.directory.glob("settle_*")):
         verify_settle(args.directory)
+    if any(args.directory.glob("flinch_*.csv")):
+        if __package__:
+            from .verify_wu_flinch import verify as verify_flinch
+        else:
+            from verify_wu_flinch import verify as verify_flinch
+        verify_flinch(args.directory)

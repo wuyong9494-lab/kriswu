@@ -74,6 +74,12 @@ def verify(source):
             from verify_wu_steel import verify as verify_steel
         if verify_steel(source):
             errors.append("Unsafe sword sweep")
+    if any(source.parent.glob("flinch_*.csv")):
+        if __package__:
+            from .verify_wu_flinch import verify as verify_flinch
+        else:
+            from verify_wu_flinch import verify as verify_flinch
+        verify_flinch(source.parent)
     return bool(errors)
 
 

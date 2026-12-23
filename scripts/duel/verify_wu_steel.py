@@ -166,6 +166,40 @@ def check_mesh(source):
     return bool(hits)
 
 
+def check_pivots(directory):
+    """Cover roll, throw, turn and first return to the standing guard."""
+    with (directory / "pivot_carry.csv").open(newline="") as stream:
+        frames = list(csv.DictReader(stream))
+    with (directory / "pivot_steel.csv").open(newline="") as stream:
+        contacts = list(csv.DictReader(stream))
+    expected = {"rollF": "RollForward", "rollB": "RollBack",
+                "throwF": "ThrowForward", "throwB": "ThrowBack"}
+    errors = []
+    for side in ("1", "-1"):
+        for test, move in expected.items():
+            rows = [r for r in frames if r["test"] == test and r["side"] == side]
+            mesh = [r for r in contacts if r["test"] == test and r["side"] == side]
+            shots = [r["shot"] for r in rows if r["shot"]]
+            if (not rows or not any(r["move"] == move for r in rows)
+                    or [int(r["t"]) for r in rows] != list(range(len(rows)))
+                    or len(rows) < 24 or not all(r["move"] == "None" for r in rows[-12:])
+                    or not any(r["guard"] == "1" for r in rows[-24:])
+                    or {int(r["t"]) for r in mesh} != set(range(len(rows)))
+                    or not shots or not all((directory / x).stat().st_size > 1024 for x in shots)):
+                errors.append((side, test, "incomplete"))
+                continue
+            if not all(0 <= float(r["bindError"]) < .005 for r in rows):
+                errors.append((side, test, "grip binding"))
+            hits = sorted({(int(r["t"]), r["part"], key) for r in mesh
+                           for key in ("blade", "guard", "tail") if int(r[key])})
+            print("pivot", side, move, len(rows), "frames, intersections", hits[:10])
+            if hits:
+                errors.append((side, test, "steel"))
+    if errors:
+        print("pivot problems", errors)
+    return bool(errors)
+
+
 def verify(source):
     """Return True on failure, matching verify_wu_ward.verify."""
     previous = None
@@ -207,6 +241,8 @@ def verify(source):
         print("FAIL" if blocking else "info", kind, f"{side:+d} {test} t={tick:g} {name} {d:+.4f}")
     if (source.parent / "form_steel.csv").exists() or any(source.parent.glob("form_*.jpg")):
         failed |= check_mesh(source)
+    if (source.parent / "pivot_carry.csv").exists() or (source.parent / "pivot_steel.csv").exists():
+        failed |= check_pivots(source.parent)
     return failed
 
 
