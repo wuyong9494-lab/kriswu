@@ -483,7 +483,7 @@ namespace BladeRift.SF4
                         bodyTicks = 8;
                         break;
                     case MoveId.KickForward:   joinAge = 4; bodyTicks = 6; break;
-                    case MoveId.KickDown:      joinAge = 12; bodyTicks = 8; break;
+                    case MoveId.KickDown:      joinAge = 3; bodyTicks = 8; break;
                     case MoveId.KickBack:      joinAge = 3; bodyTicks = 9; break;
                     case MoveId.Finisher:
                         turningFromCross = lastFormMove == MoveId.Cross;
@@ -1179,6 +1179,10 @@ namespace BladeRift.SF4
         private Color pendingCombatTrailColor;
         private Color? pendingCombatTrailCore;
         private float pendingCombatTrailLife = 0.22f;
+        private float wuBrushSpan;
+        private MoveId wuBrushMove;
+        private int wuBrushAge;
+        private float wuBrushFacing;
         private bool pendingCombatTrailStep;
         private float pendingCombatTrailStepDt;
         private bool wasHitStopFrozen;
@@ -3904,17 +3908,20 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             lastVisualDt = dt;
             if (bladeTrail != null && !(introPoseActive && introTrailEnabled))
             {
+                bool wuCut = UseCourtGuard && wuDisplay != null && !MoveStartedAirborne;
+                var stroke = wuCut ? SF4WuSwordForm.Stroke(CurrentMove) : default;
                 bool inSwingWindow = !introPoseActive
                     && CurrentMove != MoveId.None
                     && !curData.IsKick && !curData.IsRoll && !curData.IsDash && !curData.IsThrow
                     && CurrentMove != MoveId.Ranged
-                    && MoveAge >= Mathf.Max(1, curData.startup - 3)
-                    && MoveAge <= curData.startup + curData.active + 5;
+                    && MoveAge >= Mathf.Max(1, curData.startup - (wuCut ? stroke.lead : 3))
+                    && MoveAge <= curData.startup + curData.active + (wuCut ? stroke.follow : 5);
 
                 // On the rising frame of hitstop, emit ONE final segment into the contact point, then freeze!
                 bool emitCombatTrail = inSwingWindow && (!hitStopFrozen || enteringHitStop);
 
                 pendingCombatTrailEmit = emitCombatTrail;
+                wuBrushSpan = wuCut ? stroke.width : 0f;
                 if (emitCombatTrail)
                 {
                     if (curData.isShadowSkill || curData.isPhase2Ultimate || ShadowEmpowerTicks > 0 || IsBeastForm)
@@ -3945,7 +3952,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     }
                     if (UseCourtGuard)
                     {
-                        pendingCombatTrailLife = pendingCombatTrailLife >= .24f ? .15f : .12f;
+                        pendingCombatTrailLife = wuCut ? stroke.life : (pendingCombatTrailLife >= .24f ? .15f : .12f);
                         pendingCombatTrailColor *= .72f;
                         if (pendingCombatTrailCore.HasValue)
                             pendingCombatTrailCore = pendingCombatTrailCore.Value * .68f;
@@ -4776,8 +4783,18 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 if (pendingCombatTrailEmit)
                 {
+                    // Never bridge a turn, a new cut or a cancelled backswing with a
+                    // triangle across the spine. Keep the same stroke through hit stop.
+                    if (wuBrushSpan > 0f)
+                    {
+                        if (wuBrushFacing * Facing < 0f || wuBrushMove != CurrentMove || MoveAge < wuBrushAge)
+                            bladeTrail.Clear();
+                        wuBrushMove = CurrentMove;
+                        wuBrushAge = MoveAge;
+                        wuBrushFacing = Facing;
+                    }
                     bladeTrail.SetStyle(pendingCombatTrailColor, pendingCombatTrailLife, pendingCombatTrailCore,
-                        UseCourtGuard, taper: UseCourtGuard && Hero == HeroId.WuYong);
+                        UseCourtGuard, taper: UseCourtGuard && Hero == HeroId.WuYong, strokeWidth: wuBrushSpan);
                     SampleDisplayBlade(out Vector3 bPos, out Vector3 tPos);
                     bladeTrail.PushSegment(bPos, tPos);
                     if (leftBladeTrail != null && SampleLeftBladeTip(out Vector3 lbPos, out Vector3 ltPos))
