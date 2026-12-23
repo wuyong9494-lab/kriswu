@@ -354,14 +354,27 @@ jobs:
             # Capture a second phase of the unhelmeted idle about half
             # a cycle later, without relaunching or moving the camera.
             if (( i == 3 )); then sleep 1; else sleep 12; fi
-            kill -0 "$PID" || { echo "::error::BladeRift exited before capture."; exit 1; }
-            SRC="$RUNNER_TEMP/screen-$i.png"
-            xcrun simctl io "$DEVICE" screenshot "$SRC" >/dev/null 2>&1
-            W=$(sips -g pixelWidth "$SRC" | awk '/pixelWidth:/ {print $2}')
-            H=$(sips -g pixelHeight "$SRC" | awk '/pixelHeight:/ {print $2}')
-            ROT=0
-            if (( W < H )); then ROT=270; fi
-            sips -r "$ROT" -s format jpeg -s formatOptions 94 "$SRC" --out "$OUT/lobby-$i.jpg" >/dev/null
+            # The simulator can still show a uniform launch screen after
+            # the process is alive. Do not count that as a rendered pose.
+            MIN_BYTES=400000
+            if (( i == 4 )); then MIN_BYTES=100000; fi
+            for attempt in {1..18}; do
+              kill -0 "$PID" || { echo "::error::BladeRift exited before capture."; exit 1; }
+              SRC="$RUNNER_TEMP/screen-$i.png"
+              rm -f "$SRC"
+              xcrun simctl io "$DEVICE" screenshot "$SRC" >/dev/null 2>&1
+              W=$(sips -g pixelWidth "$SRC" | awk '/pixelWidth:/ {print $2}')
+              H=$(sips -g pixelHeight "$SRC" | awk '/pixelHeight:/ {print $2}')
+              ROT=0
+              if (( W < H )); then ROT=270; fi
+              sips -r "$ROT" -s format jpeg -s formatOptions 94 "$SRC" --out "$OUT/lobby-$i.jpg" >/dev/null
+              if (( $(stat -f %z "$OUT/lobby-$i.jpg") >= MIN_BYTES )); then break; fi
+              if (( attempt == 18 )); then
+                echo "::error::No rendered lobby or trial picker for capture $i."
+                exit 1
+              fi
+              sleep 3
+            done
           done
           if cmp -s "$OUT/lobby-2.jpg" "$OUT/lobby-3.jpg"; then
             echo "::error::Lobby was unchanged between the two idle phases"
