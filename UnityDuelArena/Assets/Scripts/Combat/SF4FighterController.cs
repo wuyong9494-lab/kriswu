@@ -977,12 +977,20 @@ namespace BladeRift.SF4
                 // from the shoulder, retaining the authored wrist and elbow.
                 if (!f.hitStopFrozenNow)
                 {
+                    // The confirmed rise can be cancelled already raised.
+                    // Follow the high grip through a one-tick guard tap, even
+                    // if the input is released before the next rendered frame.
+                    if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || (!defending && brace <= .22f))
+                        highGuardExit = false;
+                    else if (defending && LeavingRise)
+                        highGuardExit = true;
                     float fold = 0f;
-                    if (f.CurrentMove == MoveId.None && (defending ||
+                    if (f.CurrentMove == MoveId.None && (defending || highGuardExit ||
                         (f.StunTicks == 0 && f.RiposteWindowTicks > 0 && brace > .30f))) fold = 25f;
                     else if (f.CourtReply && f.MoveAge <= 9 && guardFold > 0f)
                         fold = 27f * Mathf.SmoothStep(1f,0f,(f.MoveAge-5f)/5f);
-                    guardFold = Mathf.MoveTowards(guardFold,fold,(fold > guardFold ? 600f : 390f)*Mathf.Max(0f,dt));
+                    float foldRate = fold > guardFold ? (highGuardExit ? 1200f : 600f) : 390f;
+                    guardFold = Mathf.MoveTowards(guardFold,fold,foldRate*Mathf.Max(0f,dt));
                 }
                 clearSleeve.y -= guardFold;
                 if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
@@ -1154,6 +1162,7 @@ namespace BladeRift.SF4
             // Ease the loaded hilt past the knee before releasing the guard.
             float pivotExit, throwRecovery;
             float guardFold, stepSettle;
+            bool highGuardExit;
             MoveId settlingDash;
             bool bracedFinish, bracedLow;
             float stepRecovery;
@@ -1525,7 +1534,7 @@ namespace BladeRift.SF4
                 hitFacing = 0f;
                 RestoreShoulder();
                 throwRecovery = pivotExit = guardFold = 0f;
-                bracedFinish = bracedLow = LeavingRise = false;
+                bracedFinish = bracedLow = LeavingRise = highGuardExit = false;
                 stepRecovery = stepSettle = 0f;
                 settlingDash = MoveId.None;
                 leavingCarry = frontActive = false;
