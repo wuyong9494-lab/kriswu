@@ -1703,7 +1703,7 @@ namespace BladeRift.SF4.Editor
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
                 bool thirdStudy = filmSwings == "third";
                 // Keep every simulation and mesh probe, limit costly GPU readback
-                // to the parry return when reviewing an isolated sleeve change.
+                // to the parry release and its optional finishing stroke.
                 bool returnStudy = filmSwings == "return";
                 if (filmSwings == "cadence" || thirdStudy || returnStudy)
                 {
@@ -1843,7 +1843,7 @@ namespace BladeRift.SF4.Editor
                         // then repeat that tap with the attacker near posture break.
                         using var response = new StreamWriter(Path.Combine(dir,"last_cut.csv"),false);
                         using var responseCheck = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"last_steel.csv"));
-                        response.WriteLine("side,test,t,move,age,stop,hp,foeHP,posture,enemyPosture,blocks,deflects,breaks,dizzy,reply,input,effect,bind,edge,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,u,v");
+                        response.WriteLine("side,test,t,move,age,stop,hp,foeHP,posture,enemyPosture,blocks,deflects,breaks,dizzy,reply,input,effect,bind,edge,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,u,v,headLead,headRise");
                         foreach (int direction in new[]{1,-1})
                         foreach (string action in new[]{"block","deflect","last"})
                         {
@@ -1870,11 +1870,16 @@ namespace BladeRift.SF4.Editor
                                     CourtNumber(Vector3.Distance(attached,point)),
                                     CourtNumber(Vector3.Dot(edge,(bladePoint-previousPoint).normalized)),
                                     CourtPos(arm.position-root),CourtPos(fore.position-root),CourtPos(hand.position-root),
-                                    CourtPos(guard-root),CourtPos(point-root),CourtNumber(uv.x),CourtNumber(uv.y)));
+                                    CourtPos(guard-root),CourtPos(point-root),CourtNumber(uv.x),CourtNumber(uv.y),
+                                    CourtNumber(direction*(f.HeadTransform.position.x-freeArm.position.x)),
+                                    CourtNumber(f.HeadTransform.position.y-freeArm.position.y)));
                                 previousPoint=bladePoint;
                                 if (direction==1) RecordRig(action,direction,i);
                                 responseCheck.Test(direction,action,i,grip);
-                                if ((!returnStudy || action=="deflect") && (action=="last" || i>=6 && i<=29))
+                                bool filmResponse = returnStudy
+                                    ? (action=="deflect" && i>=6 && i<=29) || (action=="last" && i>=25 && i<=74)
+                                    : action=="last" || i>=6 && i<=29;
+                                if (filmResponse)
                                     SaveCourtFrame(h,Path.Combine(dir,$"{action}_{direction}_{i:D3}.jpg"),rt,img,false,false);
                             }
                         }

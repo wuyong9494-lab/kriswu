@@ -125,6 +125,11 @@ def check_finish(root):
             stroke = [r for r in data if r["move"] == "3" and 10 <= int(r["age"]) <= 32]
             if min(map(side_length, stroke)) < .73 or sum(int(r["input"]) for r in data) != 1:
                 raise ValueError(f"Foreshortening or repeated strike {side}")
+            # Side view proxy for the helmet disappearing behind the pauldron.
+            # Require space on both axes through contact and the low follow-through.
+            for r in stroke:
+                if 16 <= int(r["age"]) <= 25 and (float(r["headLead"]) < .105 or float(r["headRise"]) < .02):
+                    raise ValueError(f"Head behind off shoulder {side} at {r['t']}")
             if not any(int(r["dizzy"]) > 0 for r in data):
                 raise ValueError(f"Missing posture window {side}")
     print("Six guard trials,", len(parts), "frames")

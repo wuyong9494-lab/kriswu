@@ -539,8 +539,7 @@ namespace BladeRift.SF4
 
             SF4WuSwordForm.Pose SwordPose(MoveId move, int age, float follow, bool stepCut)
             {
-                // Posture break starts at the high catch, unlike the third
-                // cut of a combo. Rejoin at the frame before contact.
+                // Keep the posture cut on its own track through the low settle.
                 if (bracedFinish && move == MoveId.Finisher)
                     return SF4WuSwordForm.BreakFromGuard(age);
                 if (startingCut != MoveId.None && startingCut == move && age < joinAge)
@@ -605,6 +604,19 @@ namespace BladeRift.SF4
                 if (load > 0f)
                 {
                     ApplyWorldDeltaRotation(f.chestBone, 3.2f * f.Facing * load, Vector3.forward);
+                    return;
+                }
+                if (bracedFinish && f.CurrentMove == MoveId.Finisher && !f.MoveStartedAirborne &&
+                    f.StunTicks == 0 && f.KnockdownTicks == 0 && !f.IsGrappleVictim && !f.IsDefeatedNow)
+                {
+                    // Unwind the lateral bend on the planted legs. At contact
+                    // the helmet must clear the off shoulder in profile. Split
+                    // the turn across the trunk, leaving the head and grip local.
+                    float lift = CutPulse(f.MoveAge, 7, 17, 26, 40);
+                    Vector3 unwind = new Vector3(-31f * f.Facing, 22f, -4f * f.Facing);
+                    float degrees = unwind.magnitude * lift;
+                    ApplyWorldDeltaRotation(f.spineBone, .42f * degrees, unwind);
+                    ApplyWorldDeltaRotation(f.chestBone, .58f * degrees, unwind);
                     return;
                 }
                 bool advancing = AdvancingCut(f);
