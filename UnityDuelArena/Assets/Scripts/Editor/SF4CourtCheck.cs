@@ -2429,6 +2429,7 @@ namespace BladeRift.SF4.Editor
 
                 void CaptureFlinch()
                 {
+                    using var probe=new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"flinch_steel.csv"));
                     // Continue the unguarded control through the last stun
                     // tick and a settled idle. Do not advance the clocks of
                     // the existing head-to-head comparisons above.
@@ -2460,6 +2461,7 @@ namespace BladeRift.SF4.Editor
                                     file=$"flinch_{facing}_{t:D3}.jpg";
                                     if(!fitOnly || filmFit) SaveCourtFrame(h,Path.Combine(dir,file),rt,img,false,false);
                                 }
+                                probe.Test(facing,"flinch",t,grip);
                                 if (fitOnly && facing==1) RecordRig("flinch",facing,t);
                                 impact.WriteLine(string.Join(",",t,(int)f.Facing,f.Health,g.Health,
                                     h.Engine.HitStopTicks,f.StunTicks,f.IsGuarding?1:0,f.SourceClip,

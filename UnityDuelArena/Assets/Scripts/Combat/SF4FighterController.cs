@@ -390,6 +390,7 @@ namespace BladeRift.SF4
             int joinAge;
             SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
             float releaseSeconds;
+            bool rearLanding;
 
             // Capture the solved joints, including any local roll limits, in
             // the same facing space used by the authored poses.
@@ -418,6 +419,7 @@ namespace BladeRift.SF4
                     lastFormMove == MoveId.KickUp || lastFormMove == MoveId.WeaponForward ||
                     lastFormMove == MoveId.WeaponBack || lastFormMove == MoveId.WeaponDown)
                 {
+                    rearLanding = lastFormMove == MoveId.KickBack;
                     releaseOrigin = LastGrip();
                     releaseSeconds = duration;
                 }
@@ -425,6 +427,9 @@ namespace BladeRift.SF4
                 if (!f.hitStopFrozenNow)
                     releaseSeconds = Mathf.Max(0f, releaseSeconds - Mathf.Max(0f, dt));
                 float u = Mathf.SmoothStep(0f, 1f, 1f - releaseSeconds / duration);
+                // The rear kick lands with the chest still turning. Spread the
+                // return over the same nine samples, with less peak angular speed.
+                if (rearLanding) u = Mathf.Lerp(u,1f-releaseSeconds/duration,.36f);
                 return releaseOrigin.Blend(target, u);
             }
 
@@ -1028,13 +1033,13 @@ namespace BladeRift.SF4
                     if (f.ThighLeftTransform != null && f.KneeLeftTransform != null && f.FootLeftTransform != null)
                     {
                         Vector3 knee = OnBody(f.KneeLeftTransform);
-                        thighL = new Zone(OnBody(f.ThighLeftTransform),knee,.178f);
+                        thighL = new Zone(OnBody(f.ThighLeftTransform),knee,.201f);
                         shinL = new Zone(knee,OnBody(f.FootLeftTransform),.119f);
                     }
                     if (f.ThighRightTransform != null && f.KneeRightTransform != null && f.FootRightTransform != null)
                     {
                         Vector3 knee = OnBody(f.KneeRightTransform);
-                        thighR = new Zone(OnBody(f.ThighRightTransform),knee,.178f);
+                        thighR = new Zone(OnBody(f.ThighRightTransform),knee,.201f);
                         shinR = new Zone(knee,OnBody(f.FootRightTransform),.119f);
                     }
                     WuDisplayPose rig = f.wuDisplay;
@@ -1121,6 +1126,27 @@ namespace BladeRift.SF4
                 leavingCarry = f.UseCourtGuard && !f.IsDefeatedNow;
                 frontActive=false;
                 finisherReturn=0f;
+                // Stay on the fitted side of the torso throughout the pivot.
+                // Re-solving each frame independently can jump between two
+                // equally clear paths on opposite sides of the rolling body.
+                if (leavingCarry && !f.IsGrappleVictim && f.KnockdownTicks == 0 &&
+                    SF4WuSwordForm.TryCarry(f.CurrentMove, f.MoveAge, out var carry))
+                {
+                    arm.rotation = f.Facing < 0f ? Quaternion.AngleAxis(180f,Vector3.up)*carry.arm : carry.arm;
+                    fore.localRotation = carry.elbow;
+                    hand.localRotation = carry.wrist;
+                    previous = arm.localRotation;
+                    previousFore = fore.localRotation;
+                    previousHand = hand.localRotation;
+                    if (sleeve != null)
+                        sleeve.localRotation = Quaternion.AngleAxis(-.45f * Twist(previous),Vector3.up);
+                    if (cuff != null)
+                        cuff.localRotation = Quaternion.AngleAxis(.5f * (Twist(previousHand)+25f),Vector3.up);
+                    priorWorld = arm.rotation;
+                    priorFacing = f.Facing;
+                    tracking = true;
+                    return;
+                }
                 // Guard outcomes, airborne attacks and the ragdoll hand-off can
                 // skip normal clip blending. Limit only a discontinuous joint.
                 // Store local rotations so a flash step never twists the wrist.
@@ -1306,7 +1332,7 @@ namespace BladeRift.SF4
                 }
                 const float catchUp = 8f / 60f, settle = 14f / 60f;
                 followTime += Mathf.Clamp(dt, 0f, .035f);
-                if (hitFacing * f.Facing <= 0f || followTime >= settle)
+                if (hitFacing * f.Facing <= 0f || followTime >= 23f/60f)
                 {
                     hitFacing = 0f;
                     return;
@@ -1329,12 +1355,22 @@ namespace BladeRift.SF4
                 // Keep the hand just ahead of the recoiling chest. The point
                 // retains its line as the shoulder yields. Restore both local
                 // channels before the next combat sample, including on turn.
-                if (arm != null && hand != null)
+                // Retract the empty sleeve with the ribs. The initial lift
+                // clears the hip, then the arm settles past the guard.
+                float ticks = 60f * followTime;
+                if (freeArm != null)
+                {
+                    float fold = Mathf.Clamp01(Mathf.Min(ticks,23f-ticks)/6f);
+                    float lift = 7f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(ticks/6f));
+                    var bend = new Vector3(-33f*f.Facing*fold,-29f*fold,(8f*fold+lift)*f.Facing);
+                    hitFreeArm.Aim(Quaternion.AngleAxis(bend.magnitude,bend)*freeArm.rotation);
+                }
+                if (arm != null && hand != null && followTime < settle)
                 {
                     hitHand.Follow(hand, 0f);
                     Quaternion line = hand.rotation;
                     float lead = Mathf.Sin(Mathf.PI * followTime / settle);
-                    Vector3 axis = new Vector3(-3f*f.Facing, -8f, 9f*f.Facing);
+                    Vector3 axis = new Vector3(-1.13f*f.Facing, -7.08f, 5.89f*f.Facing);
                     hitArm.Aim(Quaternion.AngleAxis(axis.magnitude * lead * lead,axis) * arm.rotation);
                     hitHand.Aim(line);
                 }
