@@ -83,7 +83,7 @@ jobs:
         env:
           COURT_REPLIES: ${{ contains(github.event.head_commit.message, '[reply-sparks]') && 'sparks' || contains(github.event.head_commit.message, '[reply-film]') && 'film' || contains(github.event.head_commit.message, '[reply-paths]') && 'trace' || '' }}
           COURT_PIVOTS: ${{ contains(github.event.head_commit.message, '[pivot-film]') && '1' || '0' }}
-          COURT_SWINGS: ${{ contains(github.event.head_commit.message, '[third-cut]') && 'third' || contains(github.event.head_commit.message, '[cadence]') && 'cadence' || contains(github.event.head_commit.message, '[arm-spacing]') && 'space' || contains(github.event.head_commit.message, '[link-swing]') && 'link' || contains(github.event.head_commit.message, '[arm-swings]') && '1' || '0' }}
+          COURT_SWINGS: ${{ contains(github.event.head_commit.message, '[guard-return]') && 'return' || contains(github.event.head_commit.message, '[third-cut]') && 'third' || contains(github.event.head_commit.message, '[cadence]') && 'cadence' || contains(github.event.head_commit.message, '[arm-spacing]') && 'space' || contains(github.event.head_commit.message, '[link-swing]') && 'link' || contains(github.event.head_commit.message, '[arm-swings]') && '1' || '0' }}
           COURT_ARCS: ${{ contains(github.event.head_commit.message, '[sword-arcs]') && '1' || '0' }}
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
           COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace-end]') && 'end' || contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
@@ -182,7 +182,7 @@ jobs:
               python3 scripts/duel/verify_wu_third.py build/sf4-screenshots
               exit 0
             fi
-            if [[ "$COURT_SWINGS" == cadence ]]; then
+            if [[ "$COURT_SWINGS" == cadence || "$COURT_SWINGS" == return ]]; then
               python3 scripts/duel/verify_wu_cadence.py build/sf4-screenshots
               exit 0
             fi

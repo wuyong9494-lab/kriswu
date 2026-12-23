@@ -1702,7 +1702,10 @@ namespace BladeRift.SF4.Editor
                 var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
                 bool thirdStudy = filmSwings == "third";
-                if (filmSwings == "cadence" || thirdStudy)
+                // Keep every simulation and mesh probe, limit costly GPU readback
+                // to the parry return when reviewing an isolated sleeve change.
+                bool returnStudy = filmSwings == "return";
+                if (filmSwings == "cadence" || thirdStudy || returnStudy)
                 {
                     syncCadence=true;
                     // Drive the host input and render-frame accumulator, including
@@ -1789,10 +1792,10 @@ namespace BladeRift.SF4.Editor
                             }
                             // Continuous practice footage, including repeated hit-stop
                             // frames and the entire unqueued transition back to idle.
-                            if (!thirdStudy && sample=="combo" && hz==60)
+                            if (!thirdStudy && !returnStudy && sample=="combo" && hz==60)
                                 SaveCourtFrame(h,Path.Combine(dir,$"pair_{face}_{frame:D3}.jpg"),
                                     rt,img,face==1 && frame==0,false);
-                            if (!thirdStudy && sample=="forward" && hz==60)
+                            if (!thirdStudy && !returnStudy && sample=="forward" && hz==60)
                                 SaveCourtFrame(h,Path.Combine(dir,$"stride_{face}_{frame:D3}.jpg"),
                                     rt,img,face==1 && frame==0,false);
                             if (!thirdStudy) continue;
@@ -1871,7 +1874,7 @@ namespace BladeRift.SF4.Editor
                                 previousPoint=bladePoint;
                                 if (direction==1) RecordRig(action,direction,i);
                                 responseCheck.Test(direction,action,i,grip);
-                                if (action=="last" || i>=6 && i<=29)
+                                if ((!returnStudy || action=="deflect") && (action=="last" || i>=6 && i<=29))
                                     SaveCourtFrame(h,Path.Combine(dir,$"{action}_{direction}_{i:D3}.jpg"),rt,img,false,false);
                             }
                         }

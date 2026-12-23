@@ -1199,7 +1199,12 @@ namespace BladeRift.SF4
                 }
                 clearSleeve.y -= guardFold;
                 float pull = PlantedSecond(f) ? CutPulse(f.MoveAge, 6, 11, 13, 19) : 0f;
-                if (pull <= 0f && freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
+                // If a parry goes unanswered, give the returning edge room
+                // beside the off-arm cuff. Only the empty shoulder yields.
+                float release = f.CurrentMove == MoveId.None && !defending && !f.IsGrappleVictim &&
+                    f.StunTicks == 0 && f.RiposteWindowTicks > 0
+                    ? CutPulse(SF4CourtTempo.ReplyTicks - f.RiposteWindowTicks, 4, 7, 7, 10) : 0f;
+                if (release <= 0f && pull <= 0f && freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
                     lower <= 0f && clear <= 0f && trail == 0f && pivot == 0f && leadSleeve == 0f && clearSleeve == Vector3.zero) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
@@ -1257,6 +1262,7 @@ namespace BladeRift.SF4
                     Vector3 counter = new Vector3(12f * f.Facing, 30f, -5f * f.Facing);
                     ApplyWorldDeltaRotation(freeArm, pull * counter.magnitude, counter);
                 }
+                if (release > 0f) ApplyWorldDeltaRotation(freeArm, -5f * release, Vector3.right * f.Facing);
                 freeResult = freeArm.localRotation;
                 folded = true;
             }
