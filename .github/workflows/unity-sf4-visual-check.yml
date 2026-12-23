@@ -83,6 +83,7 @@ jobs:
         env:
           COURT_REPLIES: ${{ contains(github.event.head_commit.message, '[reply-sparks]') && 'sparks' || contains(github.event.head_commit.message, '[reply-film]') && 'film' || contains(github.event.head_commit.message, '[reply-paths]') && 'trace' || '' }}
           COURT_PIVOTS: ${{ contains(github.event.head_commit.message, '[pivot-film]') && '1' || '0' }}
+          COURT_SWINGS: ${{ contains(github.event.head_commit.message, '[arm-swings]') && '1' || '0' }}
           COURT_ARCS: ${{ contains(github.event.head_commit.message, '[sword-arcs]') && '1' || '0' }}
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
           COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace-end]') && 'end' || contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
@@ -105,7 +106,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace \
-            -e COURT_ARCS -e COURT_REPLIES -e COURT_PIVOTS -e COURT_COMPACT=1 \
+            -e COURT_ARCS -e COURT_SWINGS -e COURT_REPLIES -e COURT_PIVOTS -e COURT_COMPACT=1 \
             -e COURT_BRACE="$COURT_BRACE" \
             -e LOOK_GLINT="$LOOK_GLINT" \
             -e LOOK_IMPACT_FROM="$LOOK_IMPACT_FROM" \

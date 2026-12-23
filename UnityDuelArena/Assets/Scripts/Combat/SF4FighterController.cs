@@ -649,6 +649,13 @@ namespace BladeRift.SF4
 
                 Vector3 axis = new Vector3(key.x, 0f, key.y);
                 Vector3 socket = Quaternion.AngleAxis(axis.magnitude, axis) * arm.localPosition;
+                // The second wind-up is keyed relative to this moving socket.
+                // Solving for the old wrist here would fold the elbow back in.
+                if (second && f.MoveAge < SF4WuSwordForm.CrossContact)
+                {
+                    arm.localPosition = socket;
+                    return true;
+                }
                 Vector3 shoulder = arm.parent.TransformPoint(socket);
                 Vector3 upper = fore.position - arm.position;
                 Vector3 lower = hand.position - fore.position;

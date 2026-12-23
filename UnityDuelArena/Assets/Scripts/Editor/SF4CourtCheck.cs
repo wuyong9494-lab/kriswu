@@ -1586,6 +1586,7 @@ namespace BladeRift.SF4.Editor
                 // The fit reel uses the same 60 Hz telemetry, without the
                 // redundant stills used by the separate grip and scene audits.
                 bool filmFit = fitOnly && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
+                bool filmSwings = fitOnly && !filmFit && Environment.GetEnvironmentVariable("COURT_SWINGS") == "1";
                 bool filmPivots = fitOnly && Environment.GetEnvironmentVariable("COURT_PIVOTS") == "1";
                 var formKeys = (fullArc || fitOnly) && armLog!=null
                     ? new HashSet<string>(StringComparer.Ordinal) {
@@ -2187,6 +2188,20 @@ namespace BladeRift.SF4.Editor
                             SaveLiveJpeg(file,pics==0);
                             pics++;
                         }
+                        // Sample the same live camera as the full reel, with the
+                        // simulation tick in each filename for A/B inspection.
+                        if (filmSwings && tick % 2 == 0 && (key switch
+                        {
+                            "jab" => tick <= 26,
+                            "heavy" => tick >= 8 && tick <= 38,
+                            "combo" => tick >= 24 && tick <= 44,
+                            "up" => tick is 8 or 12 or 16 or 26 or 28,
+                            "reply" => tick is 24 or 28 or 32 or 42 or 46,
+                            "back" or "down" => tick is 4 or 8 or 12 or 16 or 26 or 28,
+                            "forward" => tick is 4 or 6 or 10 or 14 or 24 or 26,
+                            _ => false
+                        }))
+                            SaveCourtFrame(h,Path.Combine(dir,$"form_{(side>0?"R":"L")}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         // Keep the original 60 Hz ward.csv tick, including hit stop
                         // and the ward-only recovery. Film kickD at full speed.
                         if (formKeys!=null && (key=="kickD" || tick%2==0) && formKeys.Contains(key))
