@@ -1472,7 +1472,8 @@ namespace BladeRift.SF4.Editor
                 bool fullArc = filmCuts && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
                 using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
                 plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
-                    "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot");
+                    "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot,"+
+                    "cleanAdvance,stepReturn,leftSoleX,leftSoleY,leftSoleZ,rightSoleX,rightSoleY,rightSoleZ");
                 armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot,"+
                     "move,age,start,active,total,face,phase,guardShoulder,tipShoulder,handShoulder,bladeUp,"+
                     "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,"+
@@ -1794,12 +1795,15 @@ namespace BladeRift.SF4.Editor
                                 file=$"plant_{key}_{(side>0?"R":"L")}_{tick:000}.jpg";
                                 SaveCourtFrame(h,Path.Combine(dir,file),rt,img,false,false);
                             }
+                            var feet=f.SolesForTest;
                             plant.WriteLine(string.Join(",",side,key,tick,f.MoveAge,engine.HitStopTicks,
                                 engine.IsFighterHitStopFrozen(0)?1:0,f.Health,g.Health,CourtPos(f.transform.position),
                                 CourtPos(f.FootLeftTransform.position),CourtPos(f.FootRightTransform.position),
                                 CourtNumber(f.GetLowestSoleWorldY()),CourtPos(hand.position),CourtPos(point),
                                 CourtPos(cam.transform.position),CourtNumber(xy.x),CourtNumber(xy.y),
-                                CourtPos(g.ChestTransform.position),file));
+                                CourtPos(g.ChestTransform.position),file,CourtNumber(f.CleanAdvanceForTest),
+                                CourtNumber(f.StepReturnForTest),CourtPos((feet.left ?? f.FootLeftTransform).position),
+                                CourtPos((feet.right ?? f.FootRightTransform).position)));
                         }
                         int serial=h.Vfx.CourtContactCountForTest;
                         string kind=h.Vfx.CourtContactForTest;

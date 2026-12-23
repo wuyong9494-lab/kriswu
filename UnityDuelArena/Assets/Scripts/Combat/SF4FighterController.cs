@@ -543,6 +543,7 @@ namespace BladeRift.SF4
             }
 
             public bool LeavingFinisher => finisherReturn > 0f;
+            public float StepExitFacing => usedStepCut && carryBladeHome ? priorFacing : 0f;
             // Wu's display arm shares clavicle_r with the combat rig. Swing
             // only its socket on the bind radius. The idle clip lifts the
             // outer end much higher than the brace, so follow the actual
@@ -1156,6 +1157,7 @@ namespace BladeRift.SF4
         private Vector3[] poseVelAxes;
         private float[] poseVelDegPerSec;
         private Vector3 poseSnapPelvisPos;
+        private float stepExitFacing;
         private Vector3 poseCleanPelvisPos;
         private bool hasSnapPelvisPos;
         private bool hasCleanPelvisPos;
@@ -1781,6 +1783,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 #if UNITY_EDITOR
         public float DisplayRoomForTest => roomX;
         public float WuStrideForTest => wuStrideX;
+        public float CleanAdvanceForTest => poseCleanPelvisPos.z - pelvisRestLocalPos.z;
+        public float StepReturnForTest { get; private set; }
         public (Transform body, Transform left, Transform right) ContactShadowsForTest =>
             (contactShadowDisc,contactShadowLeftFoot,contactShadowRightFoot);
         public (Transform left, Transform right) SolesForTest => (soleLeftMarker,soleRightMarker);
@@ -4045,6 +4049,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 hasSnapPelvisPos = false;
             }
+            // Only a direct ground step-to-idle transition may keep the
+            // outgoing hip travel. A walk, block or fresh cut replaces it.
+            stepExitFacing = CurrentMove == MoveId.None && desiredLocomotionClip == "idle" &&
+                UseCourtGuard && wuDisplay != null ? wuDisplay.StepExitFacing : 0f;
             poseBlendElapsed = 0f;
             // The generic 165 ms cap clips the twelve-step planted heavy
             // before the forward lean settles. Preserve that duration only
@@ -4238,6 +4246,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 bicepsTwistRightBone.localRotation = Quaternion.Slerp(bicepsTwistRightBone.localRotation, bicepsTwistRightRestRot, 0.55f);
             }
 
+            float stepReturn = 0f;
             // 2. Unshackle pelvis forward lunge during attacks (up to 48cm hip reach!) while guarding intro/idle Z drift & jump double-elevation
             if (pelvisBone != null)
             {
@@ -4255,6 +4264,17 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     // This is a cap on the display skeleton, never added travel.
                     if (CourtBladeRecoil && !introPoseActive && !isCombatAttack && wuDisplay != null)
                         zCap = Mathf.SmoothStep(.14f, .48f, Mathf.Clamp01(StunTicks / 6f));
+                    // The step cut still has forward lean when the idle cap
+                    // takes over. Keep just the already blended excess on the
+                    // display root until the hips come back inside that cap.
+                    if (poseBlendActive && hasSnapPelvisPos && stepExitFacing * Facing > 0f &&
+                        CurrentMove == MoveId.None && desiredLocomotionClip == "idle" &&
+                        !IsGuarding && StunTicks == 0 && DizzyTicks == 0 && !introPoseActive &&
+                        !IsGrappleVictim && pelvisBone.parent != null && UseCourtGuard)
+                    {
+                        float outgoing = Mathf.Min(.48f, poseSnapPelvisPos.z - pelvisRestLocalPos.z);
+                        stepReturn = Mathf.Max(0f, Mathf.Min(dz, outgoing) - zCap);
+                    }
                     lp.z = pelvisRestLocalPos.z + Mathf.Clamp(dz, -zCap, zCap);
                 }
                 if ((transform.position.y > 0.08f && CurrentMove == MoveId.None && !IsGrappleVictim) || introRiderWeight > 0.01f)
@@ -4401,6 +4421,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 }
             }
             roomLocal = transform.InverseTransformVector(Vector3.right * (roomX + wuStrideX + meetSpace));
+            // Never feed this displacement into the next collision sweep.
+            // RemoveDisplayRoom undoes it together with the ordinary stride.
+            if (stepReturn > 0f)
+            {
+                Vector3 offset = pelvisBone.parent.TransformVector(Vector3.forward * stepReturn);
+                roomLocal += transform.InverseTransformVector(offset);
+            }
+#if UNITY_EDITOR
+            StepReturnForTest = stepReturn;
+#endif
             if (UseCourtGuard && wuDisplay != null && CurrentMove == MoveId.Heavy &&
                 !introPoseActive && !isDownOrDefeated && !IsGrappleVictim && pelvisBone != null &&
                 pelvisBone.parent != null && !MoveStartedAirborne)
