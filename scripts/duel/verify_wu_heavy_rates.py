@@ -46,6 +46,26 @@ def check_guard_release(name, seq):
     require(max(float(r["wrist"]) for r in rise) < 31, f"Wrist compensation {name}")
 
 
+def edge_depth(edge, a, b, facing):
+    """Signed depth where the curved edge and guarding sword cross in the fighting plane."""
+    def sub(p, q):
+        return [x-y for x, y in zip(p, q)]
+
+    def cross(p, q):
+        return p[0]*q[1] - p[1]*q[0]
+
+    guard = sub(b, a)
+    for p, q in zip(edge, edge[1:]):
+        cut, delta = sub(q, p), sub(a, p)
+        d = cross(cut, guard)
+        if abs(d) < 1.e-8:
+            continue
+        u, v = cross(delta, guard)/d, cross(delta, cut)/d
+        if 0 <= u <= 1 and 0 <= v <= 1:
+            return facing * (p[2] + u*cut[2] - a[2] - v*guard[2])
+    return None
+
+
 def check_guard_contact(root, clock, poses, effects):
     # Test the visible surfaces independently of the successful guard event.
     # A guard can fire even if the odachi cuts straight through the defender.
@@ -60,17 +80,17 @@ def check_guard_contact(root, clock, poses, effects):
         k = key(r)
         require(k in expected and int(r["triangles"]) > 0, f"Missing guard surface {k}")
         checked[k][r["part"]] += 1
-        if r["part"] != "wpn_King_C_Default_r":
-            require(not any(int(r[p]) for p in ("blade", "guard", "tail")),
-                    f"Odachi crosses guarding opponent {k} {r['part']}")
+        require(not any(int(r[p]) for p in ("blade", "guard", "tail")),
+                f"Odachi crosses guarding opponent {k} {r['part']}")
 
-    stops = set()
+    passes = set()
     for k, r in axes.items():
         require(checked[k] == parts and r["hero"] == "XuXiao", f"Wrong guard assembly {k}")
         require(r["sim"] == clock[k]["sim"] and r["stop"] == poses[k]["stop"], f"Guard clock {k}")
+        if 19 <= int(r["age"]) <= 24:
+            passes.add(k)
         if not int(r["stop"]):
             continue
-        stops.add(k)
         a, b, p = (point(r, prefix) for prefix in "abp")
         require(math.dist(p, point(effects[k], "")) < .001, f"Unsynchronised spark {k}")
         axis = [y-x for x, y in zip(a, b)]
@@ -80,23 +100,39 @@ def check_guard_contact(root, clock, poses, effects):
         require(.10 < u < .55 and math.dist(p, [x+u*z for x, z in zip(a, axis)]) < .025,
                 f"Spark outside the defending blade {k}")
 
-    # Sample the distal edge in the skinned weapon bone, independent of the
-    # runtime weapon socket and the straight guard-to-tip line.
+    # Frame-end triangle tests alone miss a blade which has already emerged
+    # on the opposite side. Track the visible edge from the skinned bone.
+    profile = ((-.0627, -.0033, -1.0057), (-.1045, -.0033, -1.1743),
+               (-.149, -.0033, -1.3149), (-.1738, -.0033, -1.3851),
+               (-.1934, -.0033, -1.4273), (-.254107, -.003329, -1.455406))
     for r in rows(root / "rig.csv"):
-        if r["bone"] != "WuView_w_odati_01_r" or key(r) not in stops:
+        if r["bone"] != "WuView_w_odati_01_r" or key(r) not in passes:
             continue
         k = key(r)
-        stops.remove(k)
+        passes.remove(k)
         x, y, z = point(r, "q")
         w = float(r["qw"])
         rotation = ((1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y)),
                     (2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x)),
                     (2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)))
-        local = [s*c for s, c in zip(point(r, "s"), (-.149, -.0033, -1.3149))]
-        edge = [f+t+sum(a*b for a, b in zip(row, local))
-                for f, t, row in zip(point(axes[k], "f"), point(r, ""), rotation)]
-        require(math.dist(edge, point(axes[k], "p")) < .025, f"Spark outside the odachi {k}")
-    require(not stops, "Missing odachi bone at guard contact")
+
+        def world(local):
+            scaled = [s*c for s, c in zip(point(r, "s"), local)]
+            return [f+t+sum(a*b for a, b in zip(row, scaled))
+                    for f, t, row in zip(point(axes[k], "f"), point(r, ""), rotation)]
+
+        a, b = (point(axes[k], prefix) for prefix in "ab")
+        gap = edge_depth([world(p) for p in profile], a, b, k[0])
+        age = int(axes[k]["age"])
+        if age == 22:
+            require(gap is not None and .006 < gap < .017, f"Missed guard bevel {k} {gap}")
+            if int(axes[k]["stop"]):
+                contact = world((-.1551, -.00333, -1.332))
+                require(math.dist(contact, point(axes[k], "p")) < .004, f"Spark off cutting edge {k}")
+        else:
+            require((age == 24 and gap is None) or (gap is not None and gap > .018),
+                    f"Blade passed through guard {k} {gap}")
+    require(not passes, "Missing odachi bone during guard pass")
 
 
 def verify(root):
