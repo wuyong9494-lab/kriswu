@@ -64,9 +64,16 @@ namespace BladeRift.SF4
 #if UNITY_EDITOR
         public bool CourtReplyForTest => CourtReply;
         public bool ReplyLandedForTest => ReplyLanded;
+        public bool SteelRecoilForTest => CourtBladeRecoil;
+        public string LocomotionForTest => desiredLocomotionClip;
 #endif
         // Presentation only. Two blades met without a body hit.
         internal bool CourtBladeRecoil;
+        internal void ShowTurnedHeavy(int contactAge)
+        {
+            CourtBladeRecoil = true;
+            wuDisplay?.BeginHeavyRebound(contactAge);
+        }
         private int courtSwingLine;
         public int CatchCooldown { get; set; }
         public void SampleCrossing(out Vector3 from, out Vector3 to)
@@ -385,6 +392,8 @@ namespace BladeRift.SF4
             float priorFacing;
             float brace;
             float finisherReturn, recoilReturn;
+            int turnedHeavy = -1;
+            public void BeginHeavyRebound(int contactAge) => turnedHeavy = contactAge;
             public bool LeavingCrossing => recoilReturn > 0f;
             public const float RecoilLift = 6f / 60f;
             MoveId startingCut, lastFormMove;
@@ -918,6 +927,12 @@ namespace BladeRift.SF4
                     pose = SF4WuSwordForm.ShowLine(pose, f.MoveAge, lineWeight);
                 }
                 pose = ReleaseGrip(f, pose, defending, dt);
+                if (!f.CourtBladeRecoil || f.CurrentMove != MoveId.None || f.StunTicks <= 0 ||
+                    defending || f.DizzyTicks > 0)
+                    turnedHeavy = -1;
+                else if (turnedHeavy >= 0)
+                    pose = SF4WuSwordForm.HeavyRebound(turnedHeavy,
+                        f.StunInitialTicks - f.StunTicks, pose);
                 if (stepSettle > 0f)
                     pose = SF4WuSwordForm.StepEnd(settlingDash, 26f-stepSettle*60f, pose);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
@@ -1781,6 +1796,7 @@ namespace BladeRift.SF4
             void RestoreShoulder()
             {
                 RemoveFreeFold();
+                turnedHeavy = -1;
                 freeFold = stepFold = recoilReturn = openHandTurn = stepExit = 0f;
                 carryBladeHome = usedStepCut = stepToCross = plainStep = lowSweep = false;
                 if (arm != null && (restWeight > 0f || cutDrop > 0f || socketGuided)) arm.localPosition = swordSocket;

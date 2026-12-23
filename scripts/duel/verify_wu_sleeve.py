@@ -73,8 +73,9 @@ def main():
     sj, sf, sleeve = skin(doc, array, "Flame_Top")
     required = gj | sj
     expected = set()
-    files = ["cadence.csv"]
-    if not args.exits_only:
+    outcomes = (args.capture / "heavy_outcomes.csv").is_file()
+    files = ["heavy_outcomes.csv"] if outcomes else ["cadence.csv"]
+    if not outcomes and not args.exits_only:
         files.append("last_cut.csv")
     if (args.capture / "posture_arc.csv").is_file():
         files.append("posture_arc.csv")
@@ -92,6 +93,8 @@ def main():
             if args.right_only and frame[1] != 1:
                 continue
             expected.remove(frame)
+            if outcomes and frame[0] == "old":
+                continue  # editor-only control with the pre-fix body animation
             pose = {}
             for r in sample:
                 if r["bone"] in required:

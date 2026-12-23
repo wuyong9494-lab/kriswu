@@ -1410,7 +1410,8 @@ namespace BladeRift.SF4.Editor
             // A passive second input avoids AI attacks during long grounding tests.
             bool postureArc = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "posture";
             bool exitStudy = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "exit";
-            bool timeContacts = exitStudy || postureArc || (fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "contact");
+            bool impactStudy = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "outcomes";
+            bool timeContacts = impactStudy || exitStudy || postureArc || (fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "contact");
             using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets,
                 withAtmosphere:timeContacts);
             var f=h.P1;
@@ -1779,6 +1780,64 @@ namespace BladeRift.SF4.Editor
                         if (!picture) return;
                         SaveCourtFrame(h,Path.Combine(dir,$"touch_{action}_{side}_{tick:D3}.jpg"),rt,img,firstContactPicture,false);
                         firstContactPicture=false;
+                    }
+                    if (impactStudy)
+                    {
+                        // Drive both controllers. The earlier practice dummy
+                        // cannot exercise a timed guard on the visitor's side.
+                        SetTrial(false);
+                        int contactAge = SF4HeroCatalog.FrameData(f.Hero, MoveId.Heavy).startup;
+                        using var outcomes = new StreamWriter(Path.Combine(dir,"heavy_outcomes.csv"), false);
+                        outcomes.WriteLine("side,test,t,move,age,stop,hp,foeHP,posture,foePosture,stun,dizzy,guard,blocks,parries,recoil,body,clip,bind,edge,flex,wrist,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,u,v,lightR,lightG,lightB");
+                        try
+                        {
+                            foreach (int face in new[]{1,-1})
+                            foreach (string scenario in new[]{"miss","hit","held","old","turned","high","low","break"})
+                            {
+                                Begin(face, scenario=="miss" ? 4.35f : 1.62f);
+                                engine.CompareOldHeavyDeflectForTest = scenario=="old";
+                                f.LastHitWasHigh = scenario=="high";
+                                f.LastHitWasLow = scenario=="low";
+                                if (scenario=="break") f.GuardMeter=25;
+                                int blockStart=engine.BothBlockSerialForTest, parryStart=engine.BothDeflectSerialForTest;
+                                bool timed=scenario is "old" or "turned" or "high" or "low" or "break";
+                                steel.Sample(out _,out var prevCut,out _);
+                                for (int tick=0; tick<(scenario=="break" ? 100 : 90); tick++)
+                                {
+                                    bool hold=scenario=="held" ? tick<40 : timed && tick==contactAge-3;
+                                    Step(new FighterInputState {weaponHeldHeavy=tick==0}, new FighterInputState {guardHeld=hold});
+                                    f.SampleDisplayBlade(out var heel,out var bound);
+                                    steel.Sample(out var tip,out var sharp,out var edge);
+                                    var uv=cam.WorldToViewportPoint(tip);
+                                    var origin=f.transform.position;
+                                    var tint=h.Atmo.AccentForTest.color;
+                                    outcomes.WriteLine(string.Join(",",face,scenario,tick,(int)f.CurrentMove,f.MoveAge,
+                                        engine.HitStopTicks,f.Health,g.Health,f.GuardMeter,g.GuardMeter,f.StunTicks,f.DizzyTicks,
+                                        hold?1:0,engine.BothBlockSerialForTest-blockStart,engine.BothDeflectSerialForTest-parryStart,
+                                        f.SteelRecoilForTest?1:0,f.LocomotionForTest,f.SourceClip,
+                                        CourtNumber(Vector3.Distance(bound,tip)),CourtNumber(Vector3.Dot(edge,(sharp-prevCut).normalized)),
+                                        CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),CourtPos(arm.position-origin),
+                                        CourtPos(fore.position-origin),CourtPos(hand.position-origin),CourtPos(heel-origin),CourtPos(tip-origin),
+                                        CourtNumber(uv.x),CourtNumber(uv.y),CourtNumber(tint.r),CourtNumber(tint.g),CourtNumber(tint.b)));
+                                    prevCut=sharp;
+                                    probes.Test(face,scenario,tick,grip);
+                                    RecordRig(scenario,face,tick);
+                                    bool show = scenario switch
+                                    {
+                                        "high" or "low" => false,
+                                        "old" or "break" => tick>=18 && tick<48,
+                                        _ => tick>=8 && tick<65
+                                    };
+                                    RecordContact(scenario,face,tick,show);
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            engine.CompareOldHeavyDeflectForTest=false;
+                            f.LastHitWasHigh=f.LastHitWasLow=false;
+                        }
+                        return;
                     }
                     // The posture pass below has its own two-player setup and
                     // host playback. Avoid duplicating the full cadence sweep.

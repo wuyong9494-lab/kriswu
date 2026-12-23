@@ -469,6 +469,7 @@ if (modernSpTTL > 0) modernSpTTL--;
         // so a guest block cannot pass a test as a harmless whiff.
         public int BothBlockSerialForTest { get; private set; }
         public int BothDeflectSerialForTest { get; private set; }
+        public bool CompareOldHeavyDeflectForTest { get; set; }
         public int BreaksForTest => courtBreaks;
         public int CrossingsForTest => courtCrossings;
         public SF4BladeClashDirector ClashForTest => bladeClash20;
@@ -6181,7 +6182,17 @@ return;
             def.GuardMeter += gain;
             atk.GuardMeter -= damage;
             bool broken = atk.GuardMeter == 0;
+            // A grounded odachi hitting steel did not strike the wielder's
+            // body. Remember the contact key before the simulation cancels
+            // the swing. Actual posture breaks retain their full stagger.
+            int turnedHeavy = !broken && !kick && atk.Hero == HeroId.WuYong &&
+                atk.CurrentMove == MoveId.Heavy && !atk.MoveStartedAirborne &&
+                atk.transform.position.y <= .04f ? atk.MoveAge : -1;
+#if UNITY_EDITOR
+            if (CompareOldHeavyDeflectForTest) turnedHeavy = -1;
+#endif
             StopCourtSwing(attacker, broken ? SF4CourtTempo.BreakTicks : stun, broken ? .4f : push);
+            if (turnedHeavy >= 0) atk.ShowTurnedHeavy(turnedHeavy);
             if (defender == 0)
             {
                 parryCountP1++;
@@ -6788,7 +6799,15 @@ if (cornerWallSplat) breaksBlockNow = true;
                     hitStopTicks = deferKo ? Mathf.Max(hitStopTicks, blockStop) : blockStop;
                     hitFeel?.TriggerImpact(new Vector2(atk.Facing, 0f), heavy, false, isBlock: true);
                     if (CourtActive)
-                        vfxPool?.SpawnCourtContact(CourtTouch.Guard, guardGlint, def, heavy, incoming: data.IsKick ? null : atk);
+                    {
+                        // A small cold reflection at the actual crossing. Keep
+                        // the longer gold accent for an active deflection.
+                        CourtFlash steel = atk.Hero == HeroId.WuYong && data.move == MoveId.Heavy
+                            ? new CourtFlash(stageAtmosphere, new Color(.47f,.76f,1.16f), 2.5f, .060f)
+                            : default;
+                        vfxPool?.SpawnCourtContact(CourtTouch.Guard, guardGlint, def, heavy,
+                            incoming: data.IsKick ? null : atk, flash: steel);
+                    }
                     else if (wuBlade)
                         vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,
                             heavy ? 0.55f : 0.20f, blocked: true, armored: true, shadow: false, finish: false);

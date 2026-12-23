@@ -245,6 +245,20 @@ namespace BladeRift.SF4
             return (uint)index < heavyExit.Length ? heavyExit[index] : source;
         }
 
+        // Hold contact for the shared stop, then let the elbow pick up the
+        // hilt before the blade settles. Use the actual contact key on a late
+        // catch. The existing stun clock drives this once per simulation tick.
+        internal static Pose HeavyRebound(int contact, int elapsed, Pose readyPose)
+        {
+            if (elapsed >= 10) return readyPose;
+            Pose Key(int i) => GroundHeavyExit(i, heavy[Mathf.Clamp(i, 0, heavy.Length - 1)]);
+            Pose held = Key(contact);
+            if (elapsed <= 0) return held;
+            float lift = elapsed == 1 ? .52f : elapsed == 2 ? .87f : 1f;
+            Pose raised = held.Blend(Key(contact - 2), lift);
+            return raised.Blend(readyPose, Mathf.SmoothStep(0f, 1f, (elapsed - 2f) / 8f));
+        }
+
         // Hang the point overhead, fall into contact and circle back from the extended low hand.
         static readonly Pose[] heavy =
         {
