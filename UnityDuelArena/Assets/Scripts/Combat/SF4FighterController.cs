@@ -2525,7 +2525,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         // before every collision sweep. No preparation on a last-second parry.
         private Vector3 wardRoom, wardTarget;
         private bool wardApproach, wardPoseReady, wardTouch;
-        private float wardLift;
+        private float wardLift, wardExit, wardYaw, wardYawTarget;
         private SF4FighterController wardPartner;
         private Vector3 wardPoint;
 
@@ -2534,46 +2534,77 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             wardPoseReady = wardTouch = false;
             wardPartner = null;
             wardTarget = Vector3.zero;
-            wardLift = 0f;
+            wardLift = wardYawTarget = 0f;
             bool cutting = Hero == HeroId.WuYong;
             var wu = cutting ? this : other;
             var guard = cutting ? other : this;
             Vector3 delta = guard.transform.position - wu.transform.position;
+            bool returning = wardExit > 0f && wu.CurrentMove == MoveId.None &&
+                !wu.IsGuarding && !wu.IsCrouching && guard.CurrentMove == MoveId.None;
             if (!free || wu.Hero != HeroId.WuYong || guard.Hero != HeroId.XuXiao ||
-                wu.CurrentMove != MoveId.Heavy || wu.MoveStartedAirborne || wu.RiposteArmed ||
-                wu.CourtReply || wu.StunTicks > 0 || wu.DizzyTicks > 0 ||
+                (!returning && (wu.CurrentMove != MoveId.Heavy || wu.MoveStartedAirborne ||
+                    wu.RiposteArmed || wu.CourtReply)) || wu.StunTicks > 0 || wu.DizzyTicks > 0 ||
                 delta.x*wu.Facing <= 0f || wu.Facing*guard.Facing >= 0f)
             {
+                wardExit = 0f;
                 wardApproach = false;
                 return;
             }
 
             int age = wu.MoveAge;
-            if (age <= 16)
-                wardApproach = guard.IsGuarding && guard.ParryWindowTicks == 0 &&
-                    guard.CatchTicks == 0 && guard.CurrentMove == MoveId.None;
-            if ((!wu.MoveConnected && !guard.IsGuarding) || (wu.MoveConnected && !wu.HeavyMetGuard))
+            if (!returning)
+            {
+                if (age <= 16)
+                    wardApproach = guard.IsGuarding && guard.ParryWindowTicks == 0 &&
+                        guard.CatchTicks == 0 && guard.CurrentMove == MoveId.None;
+                if ((!wu.MoveConnected && !guard.IsGuarding) || (wu.MoveConnected && !wu.HeavyMetGuard))
+                    wardApproach = false;
+                wardExit = wardApproach && age >= 48 && wu.HeavyMetGuard ? 65f : 0f;
+                if (!wardApproach) return;
+            }
+            else
+            {
+                // The move ends at 65, but the planted foot and blade have yet
+                // to settle. Use elapsed display time only after the rules exit.
                 wardApproach = false;
-            if (!wardApproach) return;
+                wardExit = Mathf.Min(84f,wardExit + 60f*Mathf.Min(.034f,lastVisualDt));
+            }
 
             float range = Mathf.Abs(delta.x);
-            float enter = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(4f,19f,age));
+            float phase = returning ? wardExit : age;
+            float enter = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(4f,19f,phase));
             float close = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(1.84f,2.14f,range));
-            float settle = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(34f,66f,age));
-            // At the bind the distal edge is 2.14 m from the opposing root
-            // in the fighting plane. Step outside, then recover on that side.
-            float clear = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(28f,43f,age));
-            float pass = .30f + .24f*clear + .115f*Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(18f,22f,age));
-            float space = Mathf.Clamp(2.14f-range,0f,1.26f);
+            float settle = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(65f,84f,phase));
+            // Stay on the outside through the low pass. Step back into the
+            // fighting plane while the returning blade is above eye level.
+            float clear = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(28f,43f,phase));
+            float pass = .30f + .24f*clear + .115f*Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(18f,22f,phase));
+            float outside = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(53f,62f,phase));
+            // Make room for the tip to clear the far end of the guard
+            // before crossing back to the camera side.
+            float stepBack = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(43f,53f,phase)) *
+                Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(58f,66f,phase));
+            float space = Mathf.Clamp(2.14f-range,0f,1.26f) + .42f*stepBack;
             float share = cutting ? -.46f : .54f;
-            wardTarget = new Vector3(wu.Facing*space*settle,0f,-wu.Facing*pass-delta.z) * (share*enter*close);
+            wardTarget = new Vector3(wu.Facing*space*settle,0f,(-wu.Facing*pass-delta.z)*outside) *
+                (share*enter*close);
             if (cutting)
             {
-                float up = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(16f,22f,age));
-                float down = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(22f,26f,age));
-                wardLift = 7f * Facing * up * down * close;
+                float up = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(16f,22f,phase));
+                float down = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(22f,26f,phase));
+                float rebound = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(22f,26f,phase)) *
+                    Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(26f,31f,phase));
+                float returnArc = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(48f,55f,phase)) *
+                    Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(58f,80f,phase));
+                float crest = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(49f,55f,phase)) *
+                    Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(58f,63f,phase));
+                wardLift = (7f*up*down + 5f*rebound + 18f*returnArc + 14f*crest) * Facing * close;
+                // At very close range carry the edge alongside the opponent
+                // instead of pointing through him after the feet have closed.
+                wardYawTarget = 17f * Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(67f,77f,phase)) *
+                    Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(1.02f,1.65f,range));
             }
-            if (wu.HeavyMetGuard && age == 22 && close > .9f)
+            if (!returning && wu.HeavyMetGuard && age == 22 && close > .9f)
                 wardPartner = other;
         }
 
@@ -2603,11 +2634,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float along = Vector3.Dot(offset,axis);
             float square = along*along + (edge-pivot).sqrMagnitude - offset.sqrMagnitude;
             if (square < 0f) return;
-            float slide = Mathf.Clamp(-along-Mathf.Sqrt(square),length*.14f,length*.48f);
+            float slide = Mathf.Clamp(-along-Mathf.Sqrt(square),length*.14f,length*.51f);
             Vector3 target = offset+axis*slide;
             Quaternion fit = Quaternion.FromToRotation(edge-pivot,target);
             // Reject impossible catches rather than snapping across the guard.
-            if (Quaternion.Angle(Quaternion.identity,fit)>5f ||
+            if (Quaternion.Angle(Quaternion.identity,fit)>10f ||
                 Mathf.Abs(target.magnitude-(edge-pivot).magnitude)>.02f) return;
             wu.meetingArm.rotation = fit * wu.meetingArm.rotation;
             wu.resultArm = wu.meetingArm.localRotation;
@@ -2673,7 +2704,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         private void MeetBlade()
         {
-            if (meetWeight == 0f && meetAngle == 0f && passingLead == 0f && wardLift == 0f) return;
+            wardYaw = Mathf.MoveTowards(wardYaw,wardYawTarget,Mathf.Clamp(lastVisualDt,0f,.034f)*360f);
+            if (meetWeight == 0f && meetAngle == 0f && passingLead == 0f && wardLift == 0f && wardYaw == 0f) return;
             var socket = wuDisplay != null ? wuDisplay.SwordArm : upperArmRightBone;
             if (socket == null) return;
             float desired = wardLift;
@@ -2721,11 +2753,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             else if (xuRecovering)
                 rate = Mathf.Lerp(90f, 360f, Mathf.InverseLerp(1f/60f, 3f/60f, releaseTime));
             meetAngle = Mathf.MoveTowards(meetAngle, desired, step * rate);
-            if (meetAngle == 0f && passingYaw == 0f) return;
+            if (meetAngle == 0f && passingYaw == 0f && wardYaw == 0f) return;
             meetingArm = socket;
             sourceArm = socket.localRotation;
             ApplyWorldDeltaRotation(socket, meetAngle, Vector3.forward);
-            ApplyWorldDeltaRotation(socket, passingYaw, Vector3.up);
+            ApplyWorldDeltaRotation(socket, passingYaw + wardYaw, Vector3.up);
             resultArm = socket.localRotation;
         }
 
@@ -2790,7 +2822,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             meetSpace = meetTarget = meetWeight = meetAngle = passingLead = passingYaw = 0f;
             wardApproach = wardPoseReady = wardTouch = false;
             wardPartner = null;
-            wardLift = 0f;
+            wardLift = wardExit = wardYaw = wardYawTarget = 0f;
             wardRoom = wardTarget = Vector3.zero;
             plantedRoom = releaseTime = 0f;
             xuRecovering = false;

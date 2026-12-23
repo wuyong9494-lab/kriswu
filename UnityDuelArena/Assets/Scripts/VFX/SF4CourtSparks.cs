@@ -251,16 +251,21 @@ namespace BladeRift.SF4
                 if (!b.active) continue;
                 // Track the small spring motion while both blades are locked.
                 // Detach before sampling the first free frame of the rebound.
-                if (b.kind==CourtTouch.Crossing && b.age>0f && !stop)
+                if ((b.kind==CourtTouch.Crossing || b.kind==CourtTouch.Guard) && b.age>0f && !stop)
                     b.source = b.incoming = null;
                 if (b.source != null)
                 {
+                    bool braced = false;
                     b.source.SampleCrossing(out var a, out var tip);
                     if (b.incoming != null)
                     {
                         b.incoming.SampleCrossing(out var c, out var d);
-                        b.point = b.kind==CourtTouch.Guard && b.incoming.TryGuardPoint(out var bind)
-                            ? bind : GuardPoint(a, tip, c, d, cam);
+                        if (b.kind==CourtTouch.Guard && b.incoming.TryGuardPoint(out var bind))
+                        {
+                            braced = true;
+                            b.point = bind;
+                        }
+                        else b.point = GuardPoint(a, tip, c, d, cam);
                     }
                     else
                         b.point = CutPoint(b.source, b.point, b.cutZone, cam);
@@ -276,7 +281,7 @@ namespace BladeRift.SF4
                             ? Mathf.Atan2(motion.y, motion.x*b.side)
                             : b.edge-Mathf.PI*.5f;
                     }
-                    if (b.kind!=CourtTouch.Crossing || !stop)
+                    if (!stop || (b.kind!=CourtTouch.Crossing && !braced))
                         b.source = b.incoming = null;
 #if UNITY_EDITOR
                     if (i == (next+slots.Length-1)%slots.Length) LastPoint = b.point;

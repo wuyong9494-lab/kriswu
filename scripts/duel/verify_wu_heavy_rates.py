@@ -5,10 +5,10 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 if __package__:
-    from .verify_wu_cadence import RATES, rows
+    from .verify_wu_cadence import RATES, point, rows
     from .verify_wu_heavy_outcomes import require
 else:
-    from verify_wu_cadence import RATES, rows
+    from verify_wu_cadence import RATES, point, rows
     from verify_wu_heavy_outcomes import require
 
 
@@ -46,11 +46,65 @@ def check_guard_release(name, seq):
     require(max(float(r["wrist"]) for r in rise) < 31, f"Wrist compensation {name}")
 
 
+def check_guard_contact(root, clock, poses, effects):
+    # Test the visible surfaces independently of the successful guard event.
+    # A guard can fire even if the odachi cuts straight through the defender.
+    expected = {k for k in clock if k[1].startswith("held_")}
+    axes = table(root / "guard_axes.csv")
+    require(axes.keys() == expected, "Incomplete guard capture")
+    parts = Counter({"skin_hero_King_Default_arm": 1, "skin_hero_King_Default_cloak3": 1,
+                     "XuXiao_ProvidedHead": 1, "XuXiao_NeckBridge": 1,
+                     "SF4_XuXiao_PaladinCapeMesh": 1, "wpn_King_C_Default_r": 1})
+    checked = defaultdict(Counter)
+    for r in rows(root / "rival_skin.csv"):
+        k = key(r)
+        require(k in expected and int(r["triangles"]) > 0, f"Missing guard surface {k}")
+        checked[k][r["part"]] += 1
+        if r["part"] != "wpn_King_C_Default_r":
+            require(not any(int(r[p]) for p in ("blade", "guard", "tail")),
+                    f"Odachi crosses guarding opponent {k} {r['part']}")
+
+    stops = set()
+    for k, r in axes.items():
+        require(checked[k] == parts and r["hero"] == "XuXiao", f"Wrong guard assembly {k}")
+        require(r["sim"] == clock[k]["sim"] and r["stop"] == poses[k]["stop"], f"Guard clock {k}")
+        if not int(r["stop"]):
+            continue
+        stops.add(k)
+        a, b, p = (point(r, prefix) for prefix in "abp")
+        require(math.dist(p, point(effects[k], "")) < .001, f"Unsynchronised spark {k}")
+        axis = [y-x for x, y in zip(a, b)]
+        length = math.hypot(*axis)
+        require(length > .35, f"Missing sword {k}")
+        u = sum((v-x)*z for x, v, z in zip(a, p, axis)) / length**2
+        require(.10 < u < .55 and math.dist(p, [x+u*z for x, z in zip(a, axis)]) < .025,
+                f"Spark outside the defending blade {k}")
+
+    # Sample the distal edge in the skinned weapon bone, independent of the
+    # runtime weapon socket and the straight guard-to-tip line.
+    for r in rows(root / "rig.csv"):
+        if r["bone"] != "WuView_w_odati_01_r" or key(r) not in stops:
+            continue
+        k = key(r)
+        stops.remove(k)
+        x, y, z = point(r, "q")
+        w = float(r["qw"])
+        rotation = ((1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y)),
+                    (2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x)),
+                    (2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)))
+        local = [s*c for s, c in zip(point(r, "s"), (-.149, -.0033, -1.3149))]
+        edge = [f+t+sum(a*b for a, b in zip(row, local))
+                for f, t, row in zip(point(axes[k], "f"), point(r, ""), rotation)]
+        require(math.dist(edge, point(axes[k], "p")) < .025, f"Spark outside the odachi {k}")
+    require(not stops, "Missing odachi bone at guard contact")
+
+
 def verify(root):
     clock = table(root / "render_ticks.csv")
     poses = table(root / "heavy_outcomes.csv")
     effects = table(root / "contact_time.csv")
     require(clock.keys() == poses.keys() == effects.keys(), "Unpaired poses and contacts")
+    check_guard_contact(root, clock, poses, effects)
     samples = defaultdict(list)
     parts = defaultdict(Counter)
     expected = Counter(body=1, offHand=1, top=1, armor=1, legs=1, details=1, other=2)
@@ -83,7 +137,7 @@ def verify(root):
         test, rate, phase = name.split("_")
         first = seq[0]
         require(16 <= first[1] <= 17 and first[2]["move"] == "4", f"No heavy {name}")
-        require(seq[-1][1] >= {"break": 102, "turned": 58}.get(test, 45), f"Short capture {name}")
+        require(seq[-1][1] >= {"break": 102, "turned": 58, "held": 98}.get(test, 45), f"Short capture {name}")
         contacts = []
         intervals = set()
         for (i, a, _, previous), (j, b, current, e) in zip(seq, seq[1:]):
@@ -104,6 +158,9 @@ def verify(root):
         require(any(int(r["dizzy"]) for _, _, r, _ in seq) == (test == "break"), f"Posture {name}")
         if test == "held":
             check_guard_release(name, seq)
+            require(last["body"] == last["clip"] == "idle", f"Failed return from guard {name}")
+            contact = next(r for _, _, r, _ in seq if int(r["stop"]))
+            require(float(contact["edge"]) > .75, f"Back of the sword leads {name}")
         if test in ("turned", "break"):
             require(last["stun"] == last["recoil"] == last["dizzy"] == "0", f"Did not settle {name}")
         mirror = samples[-side, name]
