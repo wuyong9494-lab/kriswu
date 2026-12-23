@@ -433,7 +433,7 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertTrue(genPrompt.contains("统一画风锁定"))
         XCTAssertTrue(genPrompt.contains("【角色严格锁定｜禁止换脸换装】"))
         XCTAssertTrue(genPrompt.contains("【首帧参考图锁定】"))
-        XCTAssertTrue(genPrompt.contains("【精准口型与零漏词原生对白】"))
+        XCTAssertTrue(genPrompt.contains("【精准口型对白】"))
         XCTAssertTrue(genPrompt.contains(shot.dialogue))
 
         let noNativeAudioPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
@@ -444,7 +444,7 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             requestNativeAudio: false
         )
         XCTAssertFalse(noNativeAudioPrompt.contains("【首帧参考图锁定】"))
-        XCTAssertFalse(noNativeAudioPrompt.contains("【精准口型与零漏词原生对白】"))
+        XCTAssertFalse(noNativeAudioPrompt.contains("【精准口型对白】"))
     }
 
     func testLegacyProjectCodableMigrationAndManagedReferenceSupport() throws {
@@ -720,8 +720,8 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             requestNativeAudio: true
         )
         XCTAssertTrue(prompt.contains("16:9 横屏"))
-        XCTAssertTrue(prompt.contains("精准口型与零漏词原生对白"))
-        XCTAssertTrue(prompt.contains("严禁吞字"))
+        XCTAssertTrue(prompt.contains("精准口型对白"))
+        XCTAssertTrue(prompt.contains("口型与字音精准同步"))
         XCTAssertTrue(prompt.contains("低频心跳"))
     }
 
