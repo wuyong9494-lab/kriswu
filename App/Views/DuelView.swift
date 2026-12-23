@@ -418,7 +418,7 @@ final class DuelSession: ObservableObject {
         !ended && !controls.isShutdown && (driver != .offline || offlineControls === controls)
     }
 
-    private var unityWeaponHoldTask: Task<Void, Never>?
+    private var unityWeaponHolds: [Task<Void, Never>?] = [nil, nil]
 
     func releaseOfflineControls(_ controls: DuelSourceControlsView) {
         guard offlineControls === controls else { return }
@@ -876,10 +876,11 @@ final class DuelSession: ObservableObject {
             let impactEdge = !prevExtrasBySeat[1].impactHeld && extras.impactHeld && !cancelled
             let spEdge = !prevExtrasBySeat[1].modernSpecialHeld && extras.modernSpecialHeld && !cancelled
             prevExtrasBySeat[1] = cancelled ? .init() : extras
+            let pressed = !prevP2.actions.contains(.weapon) && nextP2.actions.contains(.weapon)
             DuelUnityRuntime.shared.pushP2Input(DuelUnityInputPayload(
                 moveX: nextP2.x,
                 vertical: nextP2.y,
-                weapon: !prevP2.actions.contains(.weapon) && nextP2.actions.contains(.weapon),
+                weapon: pressed,
                 weaponHeld: nextP2.actions.contains(.weapon) && !cancelled,
                 heavy: false,
                 kick: !prevP2.actions.contains(.kick) && nextP2.actions.contains(.kick),
@@ -890,6 +891,7 @@ final class DuelSession: ObservableObject {
                 impact: impactEdge,
                 modernSpecial: spEdge
             ))
+            updateUnityHold(seat: 1, pressed: pressed, next: nextP2, cancelled: cancelled)
             return
         }
         let previousSource = physicalInput[source]
@@ -917,10 +919,6 @@ final class DuelSession: ObservableObject {
         if usesUnityRenderer {
             let weaponJustPressed = !previous.actions.contains(.weapon) && next.actions.contains(.weapon)
             let weaponHeld = next.actions.contains(.weapon)
-            if !weaponHeld || cancelled || next.x != 0 || next.y != 0 {
-                unityWeaponHoldTask?.cancel()
-                unityWeaponHoldTask = nil
-            }
             let impactEdge0 = !prevExtrasBySeat[0].impactHeld && extras.impactHeld && !cancelled
             let spEdge0 = !prevExtrasBySeat[0].modernSpecialHeld && extras.modernSpecialHeld && !cancelled
             prevExtrasBySeat[0] = cancelled ? .init() : extras
@@ -948,43 +946,47 @@ final class DuelSession: ObservableObject {
             } else {
                 DuelUnityRuntime.shared.pushInput(payload)
             }
-            if weaponJustPressed && !cancelled && next.x == 0 && next.y == 0 {
-                unityWeaponHoldTask?.cancel()
-                unityWeaponHoldTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 145_000_000)
-                    guard let self, !Task.isCancelled else { return }
-                    let live = self.physicalInput.combined
-                    guard live.actions.contains(.weapon),
-                          live.x == 0, live.y == 0,
-                          self.usesUnityRenderer else { return }
-                    let heavyPayload = DuelUnityInputPayload(
-                        moveX: 0,
-                        vertical: 0,
-                        weapon: false,
-                        weaponHeld: true,
-                        heavy: true,
-                        kick: false,
-                        ranged: false,
-                        shadow: false,
-                        guardHeld: live.guardHeld
-                    )
-                    if self.setup.p2ControlMode == 2 {
-                        DuelRemoteOnlineService.shared.sendInputWire(heavyPayload.compactWireString)
-                        if self.setup.localPlayerSeat == 0 {
-                            DuelUnityRuntime.shared.pushInput(heavyPayload)
-                        } else {
-                            DuelUnityRuntime.shared.pushP2Input(heavyPayload)
-                        }
-                    } else {
-                        DuelUnityRuntime.shared.pushInput(heavyPayload)
-                    }
+            updateUnityHold(seat: 0, pressed: weaponJustPressed, next: next, cancelled: cancelled)
+        }
+    }
+
+    // Local pads need independent holds. The online player's physical input
+    // always belongs to local slot zero, regardless of their network seat.
+    private func updateUnityHold(seat: Int, pressed: Bool, next: DuelPhysicalInput.State, cancelled: Bool) {
+        guard !cancelled, next.actions.contains(.weapon), next.x == 0, next.y == 0 else {
+            unityWeaponHolds[seat]?.cancel()
+            unityWeaponHolds[seat] = nil
+            return
+        }
+        guard pressed else { return }
+        unityWeaponHolds[seat]?.cancel()
+        unityWeaponHolds[seat] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 145_000_000)
+            guard let self, !Task.isCancelled, self.usesUnityRenderer, self.acceptsPhysicalInput else { return }
+            guard seat == 0 || self.setup.p2ControlMode == 1 else { return }
+            let live = seat == 1 ? self.p2PhysicalInput.combined : self.physicalInput.combined
+            guard live.actions.contains(.weapon), live.x == 0, live.y == 0 else { return }
+            let payload = DuelUnityInputPayload(
+                moveX: 0, vertical: 0, weapon: false, weaponHeld: true, heavy: true,
+                kick: false, ranged: false, shadow: false, guardHeld: live.guardHeld
+            )
+            if self.setup.p2ControlMode == 2 {
+                DuelRemoteOnlineService.shared.sendInputWire(payload.compactWireString)
+                if self.setup.localPlayerSeat == 0 {
+                    DuelUnityRuntime.shared.pushInput(payload)
+                } else {
+                    DuelUnityRuntime.shared.pushP2Input(payload)
                 }
+            } else if seat == 1 {
+                DuelUnityRuntime.shared.pushP2Input(payload)
+            } else {
+                DuelUnityRuntime.shared.pushInput(payload)
             }
         }
     }
     func cancelWeaponInput() {
-        unityWeaponHoldTask?.cancel()
-        unityWeaponHoldTask = nil
+        unityWeaponHolds[0]?.cancel()
+        unityWeaponHolds[0] = nil
         physicalInput.reset()
         weaponInput.cancelAll()
         if driver == .offline {
@@ -998,8 +1000,10 @@ final class DuelSession: ObservableObject {
         }
     }
     func clearInput() {
-        unityWeaponHoldTask?.cancel()
-        unityWeaponHoldTask = nil
+        for task in unityWeaponHolds { task?.cancel() }
+        unityWeaponHolds = [nil, nil]
+        p2PhysicalInput.reset()
+        prevExtrasBySeat = [.init(), .init()]
         held.removeAll(); taps = []; physicalInput.reset(); weaponInput.cancelAll()
         pendingContextualThrowCommand = nil
         pendingPhase2Ultimate = false
@@ -1008,10 +1012,12 @@ final class DuelSession: ObservableObject {
         if driver == .offline {
             game.cancelBufferedInputs()
             if usesUnityRenderer {
-                DuelUnityRuntime.shared.pushInput(DuelUnityInputPayload(
+                let neutral = DuelUnityInputPayload(
                     moveX: 0, vertical: 0, weapon: false, weaponHeld: false,
                     heavy: false, kick: false, ranged: false, shadow: false, guardHeld: false
-                ))
+                )
+                DuelUnityRuntime.shared.pushInput(neutral)
+                if setup.p2ControlMode == 1 { DuelUnityRuntime.shared.pushP2Input(neutral) }
             }
         }
         // Reset hooks can synchronously pause/shut down and clear input again.

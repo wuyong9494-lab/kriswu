@@ -7,11 +7,12 @@ on:
       - codex/duel-original-court
     paths:
       - 'UnityDuelArena/**'
+      - 'App/Services/DuelCascadeurCharacter.swift'
       - '.github/workflows/unity-sf4-visual-check.yml'
   workflow_dispatch:
 
 concurrency:
-  group: blade-ward-check-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[ward]') && 'ward' || contains(github.event.head_commit.message, '[lobby-only]') && 'lobby' || contains(github.event.head_commit.message, '[look]') && 'look' || 'bouts' }}
+  group: blade-ward-check-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[sword-arcs]') && 'arcs' || contains(github.event.head_commit.message, '[ward]') && 'ward' || contains(github.event.head_commit.message, '[lobby-only]') && 'lobby' || contains(github.event.head_commit.message, '[look]') && 'look' || 'bouts' }}
   cancel-in-progress: true
 
 permissions:
@@ -24,8 +25,9 @@ jobs:
     name: Unity 2022.3 URP 实景渲染游戏内自检截图（不上传 TestFlight）
     runs-on: ubuntu-latest
     # The bridge can spend 24+ minutes in its first llvmpipe draw.
-    # The high resolution strike film draws over 350 frames. Allow it longer.
-    timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 64 || contains(github.event.head_commit.message, '[frost-only]') && 49 || 35 }}
+    # Full sword arcs also render both facings and 1,600+ match frames.
+    # Allow time for the second side and reserve four minutes for upload.
+    timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 64 || contains(github.event.head_commit.message, '[frost-only]') && 49 || contains(github.event.head_commit.message, '[sword-arcs]') && 45 || 35 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,8 +79,9 @@ jobs:
 
       - name: Check four rigs, mirrored holds and transitions in Unity
         # Leave time to retain the finished frames if the software renderer stalls.
-        timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || 31 }}
+        timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || contains(github.event.head_commit.message, '[sword-arcs]') && 41 || 31 }}
         env:
+          COURT_ARCS: ${{ contains(github.event.head_commit.message, '[sword-arcs]') && '1' || '0' }}
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
           COURT_BRACE: ${{ contains(github.event.head_commit.message, '[brace-end]') && 'end' || contains(github.event.head_commit.message, '[brace]') && '1' || '0' }}
           LOOK_GLINT: ${{ contains(github.event.head_commit.message, '[blade-resume]') && 'finish-resume' || contains(github.event.head_commit.message, '[blade-finish]') && 'finish' || contains(github.event.head_commit.message, '[edge-aa]') && 'edge' || contains(github.event.head_commit.message, '[glint]') && '1' || '0' }}
@@ -86,7 +89,7 @@ jobs:
           LOOK_HDR_PAIR: ${{ contains(github.event.head_commit.message, '[hdr-pair]') && '1' || '0' }}
           LOOK_WAKE: ${{ contains(github.event.head_commit.message, '[wake]') && '1' || '0' }}
           LOOK_STAGE: ${{ contains(github.event.head_commit.message, '[frost-only]') && 'FrostBridge' || contains(github.event.head_commit.message, '[garden]') && 'Sanctuary,BambooShrine' || '' }}
-          ENTRY: ${{ contains(github.event.head_commit.message, '[look]') && 'CaptureLook' || contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
+          ENTRY: ${{ contains(github.event.head_commit.message, '[look]') && 'CaptureLook' || contains(github.event.head_commit.message, '[collar]') && 'CaptureCollar' || contains(github.event.head_commit.message, '[grip-depth]') && 'CaptureGrip' || contains(github.event.head_commit.message, '[ward]') && 'CaptureDefense' || 'CaptureCourt' }}
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
@@ -100,7 +103,7 @@ jobs:
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace \
-            -e COURT_COMPACT=1 \
+            -e COURT_ARCS -e COURT_COMPACT=1 \
             -e COURT_BRACE="$COURT_BRACE" \
             -e LOOK_GLINT="$LOOK_GLINT" \
             -e LOOK_IMPACT_FROM="$LOOK_IMPACT_FROM" \
@@ -171,6 +174,10 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build UnityDuelArena/Library 2>/dev/null || true
           echo "=== Visual Self-Check Summary ==="
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
+          if [[ "$ENTRY" == CaptureGrip ]]; then
+            python3 scripts/duel/verify_wu_grip.py build/sf4-screenshots
+            exit 0
+          fi
           if [[ "$ENTRY" == CaptureLook ]]; then
             if grep -Ei "shader error in|error compiling shader" build/sf4-screenshots/unity_visual_check.log; then exit 1; fi
             if [[ "$LOOK_GLINT" == finish-resume ]]; then
@@ -208,6 +215,9 @@ jobs:
             python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --require-images || rc=1
           fi
           if [[ "$ENTRY" == CaptureDefense ]]; then
+            if [[ "$COURT_ARCS" == 1 ]]; then
+              python3 scripts/duel/verify_wu_arcs.py build/sf4-screenshots || rc=1
+            fi
             python3 scripts/duel/verify_wu_brace.py build/sf4-screenshots || rc=1
             exit "$rc"
           fi
@@ -240,8 +250,9 @@ jobs:
   standalone-lobby:
     if: "!contains(github.event.head_commit.message, '[unity-only]')"
     name: BladeRift standalone lobby on iPhone Simulator
-    runs-on: macos-15
-    timeout-minutes: 30
+    # An opt-in alternative for lobby captures when hosted arm64 machines are unavailable.
+    runs-on: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 46 || 30 }}
     permissions:
       contents: read
     steps:
@@ -340,18 +351,38 @@ jobs:
               PID=$(xcrun simctl launch "$DEVICE" com.kriswu.bladerift -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN -court-trial-picker | awk '{print $NF}')
               [[ "$PID" =~ ^[0-9]+$ ]]
             fi
-            sleep 12
-            kill -0 "$PID" || { echo "::error::BladeRift exited before capture."; exit 1; }
-            SRC="$RUNNER_TEMP/screen-$i.png"
-            xcrun simctl io "$DEVICE" screenshot "$SRC" >/dev/null 2>&1
-            W=$(sips -g pixelWidth "$SRC" | awk '/pixelWidth:/ {print $2}')
-            H=$(sips -g pixelHeight "$SRC" | awk '/pixelHeight:/ {print $2}')
-            ROT=0
-            if (( W < H )); then ROT=270; fi
-            sips -r "$ROT" -s format jpeg -s formatOptions 94 "$SRC" --out "$OUT/lobby-$i.jpg" >/dev/null
+            # Capture a second phase of the unhelmeted idle about half
+            # a cycle later, without relaunching or moving the camera.
+            if (( i == 3 )); then sleep 1; else sleep 12; fi
+            # The simulator can still show a uniform launch screen after
+            # the process is alive. Do not count that as a rendered pose.
+            MIN_BYTES=400000
+            if (( i == 4 )); then MIN_BYTES=100000; fi
+            for attempt in {1..18}; do
+              kill -0 "$PID" || { echo "::error::BladeRift exited before capture."; exit 1; }
+              SRC="$RUNNER_TEMP/screen-$i.png"
+              rm -f "$SRC"
+              xcrun simctl io "$DEVICE" screenshot "$SRC" >/dev/null 2>&1
+              W=$(sips -g pixelWidth "$SRC" | awk '/pixelWidth:/ {print $2}')
+              H=$(sips -g pixelHeight "$SRC" | awk '/pixelHeight:/ {print $2}')
+              ROT=0
+              if (( W < H )); then ROT=270; fi
+              sips -r "$ROT" -s format jpeg -s formatOptions 94 "$SRC" --out "$OUT/lobby-$i.jpg" >/dev/null
+              if (( $(stat -f %z "$OUT/lobby-$i.jpg") >= MIN_BYTES )); then break; fi
+              if (( attempt == 18 )); then
+                echo "::error::No rendered lobby or trial picker for capture $i."
+                exit 1
+              fi
+              sleep 3
+            done
           done
+          if cmp -s "$OUT/lobby-2.jpg" "$OUT/lobby-3.jpg"; then
+            echo "::error::Lobby was unchanged between the two idle phases"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: bladerift-lobby-${{ github.run_attempt }}
           path: ${{ runner.temp }}/lobby-frames/lobby-*.jpg

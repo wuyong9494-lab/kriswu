@@ -103,7 +103,8 @@ public bool assistHeld;
 public int impactTTL; public int modernSpTTL, modernSpX, modernSpV;
             public int dashTTL, dashDir;
             public bool bindDeflect;
-            private bool guardEdge;
+            private bool guardEdge, withdrawnHold;
+            public bool choosingAfterCrossing;
 
             public void ClearOneShots()
             {
@@ -111,6 +112,7 @@ public int impactTTL; public int modernSpTTL, modernSpX, modernSpV;
                 dashDir = 0;
                 bindDeflect = false;
                 guardEdge = false;
+                choosingAfterCrossing = false;
 impactTTL = modernSpTTL = 0;
             }
 
@@ -119,7 +121,7 @@ impactTTL = modernSpTTL = 0;
                 moveX = 0;
                 vertical = 0;
                 guardHeld = false;
-                weaponHeld = false;
+                weaponHeld = withdrawnHold = false;
 assistHeld = false;
                 ClearOneShots();
             }
@@ -127,6 +129,35 @@ assistHeld = false;
             public void PushInput(FighterInputState inp, int ttl, bool trackGuard = false)
             {
                 if (inp.clashDeflectPressed) { bindDeflect = true; return; }
+                // A neutral press on the native pad or screen generates a
+                // second packet after 145 ms. A deliberate change of plan
+                // invalidates that hold, even if the timer outlives recoil.
+                if (!inp.weaponHeld || inp.weaponPressed) withdrawnHold = false;
+                bool withdraw = inp.guardHeld && !guardHeld;
+                bool catchBlade = inp.shadowPressed || inp.ultimatePressed || inp.modernSpecialPressed;
+                if (choosingAfterCrossing && inp.weaponHeld && !inp.weaponPressed &&
+                    (withdraw || inp.kickPressed || catchBlade || inp.rangedPressed))
+                    withdrawnHold = true;
+                if (withdrawnHold) inp.weaponHeldHeavy = false;
+
+                // One reservation through the rebound. A later edge replaces
+                // it; a held button or returning the stick to neutral cannot.
+                if (choosingAfterCrossing && (inp.weaponPressed || inp.kickPressed ||
+                    inp.weaponHeldHeavy || inp.impactPressed || withdraw || catchBlade || inp.rangedPressed))
+                {
+                    weaponTTL = heavyTTL = kickTTL = impactTTL = 0;
+                    shadowTTL = modernSpTTL = ultimateTTL = rangedTTL = dashTTL = dashDir = 0;
+                    // Deliberate same-sample chords retain heavy > blade >
+                    // kick, followed by a catch and then a directional step.
+                    if (inp.weaponHeldHeavy || inp.impactPressed)
+                        inp.weaponPressed = inp.kickPressed = false;
+                    else if (inp.weaponPressed)
+                        inp.kickPressed = false;
+                    if (inp.weaponHeldHeavy || inp.impactPressed || inp.weaponPressed || inp.kickPressed)
+                        inp.shadowPressed = inp.ultimatePressed = inp.modernSpecialPressed = inp.rangedPressed = false;
+                    else if (catchBlade)
+                        inp.rangedPressed = false;
+                }
                 moveX = inp.moveX;
                 vertical = inp.vertical;
                 // Local touch/gamepad state can change several times within
@@ -422,6 +453,10 @@ if (modernSpTTL > 0) modernSpTTL--;
         public int DeflectsForTest => courtDeflects;
         public (Vector3 heel, Vector3 tip, Vector3 otherBase, Vector3 otherTip) DeflectAxesForTest { get; private set; }
         public int BlocksForTest => courtBlocks;
+        // The HUD counters belong to P1. These serials also see the guest,
+        // so a guest block cannot pass a test as a harmless whiff.
+        public int BothBlockSerialForTest { get; private set; }
+        public int BothDeflectSerialForTest { get; private set; }
         public int BreaksForTest => courtBreaks;
         public int CrossingsForTest => courtCrossings;
         public SF4BladeClashDirector ClashForTest => bladeClash20;
@@ -700,6 +735,7 @@ if (modernSpTTL > 0) modernSpTTL--;
                 bool free = CourtActive && !AnyChoreographyActive && !koSequenceActive && !matchOver &&
                     self.CanGiveGround && opp.CanGiveGround;
                 self.SetDisplayRoom(free ? opp.transform.position.x - self.transform.position.x : 0f);
+                self.PrepareBladeMeeting(opp, free, hitStopTicks > 0 && hitStopAttackerIdx == -1);
             }
         }
 
@@ -2398,6 +2434,7 @@ p2Burnout = burnoutTicks[1] > 0,
                     if (f.IsBeastForm) f.ResetToBaseForm();
                 }
                 f.UseCourtGuard = CourtActive;
+                f.CourtBladeRecoil = false;
                 f.StrongCatch = f.CourtReply = f.ReplyLanded = false;
             }
         }
@@ -2413,6 +2450,13 @@ p2Burnout = burnoutTicks[1] > 0,
             {
                 f.GuardLockoutTicks = Mathf.Max(8,f.GuardLockoutTicks);
                 whiffRecoveryTicks[i] = Mathf.Max(8,whiffRecoveryTicks[i]);
+            }
+            // During blade recoil keep the reserved step or catch in the
+            // same 12-tick buffer as cuts. Consume it on the first legal
+            // step, with the usual cooldown, guard lock and whiff penalties.
+            if (actionBuffers[i].choosingAfterCrossing && f.StunTicks > 0)
+            {
+                input.rangedPressed = input.shadowPressed = input.ultimatePressed = input.modernSpecialPressed = false;
             }
             // Probe uses the same movement, collision, timing and recovery as a double tap.
             if (input.rangedPressed)
@@ -3379,6 +3423,9 @@ p2Burnout = burnoutTicks[1] > 0,
         private void StepFighter(int idx, FighterInputState input)
         {
             var f = fighters[idx];
+            // The first free input has already been sampled, so the choice
+            // can close here even if the player elected to do nothing.
+            if (f.StunTicks == 0) actionBuffers[idx].choosingAfterCrossing = false;
             // Legacy clients may send a separate Impact edge. In Court it is a
             // normal buffered heavy, with no armour charge or posture spend.
             if (CourtActive && input.impactPressed)
@@ -3699,6 +3746,7 @@ p2Burnout = burnoutTicks[1] > 0,
                 }
 
                 if (f.StunTicks > 0) f.StunTicks--;
+                if (f.StunTicks == 0) f.CourtBladeRecoil = false;
                 if (f.StunTicks == 0 && f.DizzyTicks == 0)
                 {
                     // Preserve guard across stun -> neutral transition (eliminates 1-frame unblockable gap!) + throw invuln > 6t throw buffer!
@@ -6000,6 +6048,7 @@ return;
             f.IsManualGuarding = f.IsGuarding = false;
             f.RiposteWindowTicks = f.ParryWindowTicks = f.CatchTicks = 0;
             f.StunTicks = f.StunInitialTicks = stun;
+            f.CourtBladeRecoil = false;
             f.Velocity = Vector3.right * (-f.Facing * speed);
             riftImpactArmed[side] = false;
             riftArmorCharges[side] = 0;
@@ -6036,19 +6085,47 @@ return;
                 if (!a.valid || !b.valid) return false;
                 pt = (a.contactPt + b.contactPt) * .5f;
             }
+            int line0 = SF4CourtTempo.SwordLine(latestMoveX[0], fighters[0].Facing, fighters[0].GuardMeter);
+            int line1 = SF4CourtTempo.SwordLine(latestMoveX[1], fighters[1].Facing, fighters[1].GuardMeter);
+            bool grounded = !fighters[0].MoveStartedAirborne && !fighters[1].MoveStartedAirborne &&
+                fighters[0].transform.position.y <= .04f && fighters[1].transform.position.y <= .04f;
+            var result = SF4CourtTempo.ReadCrossing(line0, line1, fighters[0].CurrentMove, fighters[1].CurrentMove,
+                fighters[0].GuardMeter, fighters[1].GuardMeter, grounded, out int winner);
             for (int side = 0; side < 2; side++)
             {
-                StopCourtSwing(side, 6, 1.15f);
-                fighters[side].GuardMeter = Mathf.Max(1, fighters[side].GuardMeter - 48);
+                var fighter = fighters[side];
+                bool groundedSword = fighter.Hero == HeroId.WuYong && !fighter.MoveStartedAirborne &&
+                                     fighter.transform.position.y <= .04f;
+                int rivalLine = side == 0 ? line1 : line0;
+                SF4CourtTempo.ResolveSide(side == 0 ? line0 : line1, rivalLine, result, side == winner,
+                    out int cost, out int recovery, out float recoil);
+                courtPlan[side].ObserveCrossing(rivalLine);
+                StopCourtSwing(side, recovery, recoil);
+                actionBuffers[side].choosingAfterCrossing = true;
+                fighter.CourtBladeRecoil = groundedSword;
+                fighter.GuardMeter = Mathf.Max(1, fighter.GuardMeter - cost);
             }
             courtCrossings++;
             hitStopTicks = 3;
             hitStopAttackerIdx = -1;
-            Vector3 glint = CourtGuardContact(fighters[0], fighters[1], false);
-            vfxPool?.SpawnCourtContact(CourtTouch.Crossing, glint, fighters[0]);
-            SF4NativeBridge.Instance?.EmitSound("blockClang",.90f,0f,1.12f);
-            SF4NativeBridge.Instance?.EmitHaptic(3,.64f);
-            ShowCallout("交锋",.32f);
+            int source = winner < 0 ? 0 : winner;
+            var driver = fighters[source];
+            var rival = fighters[1-source];
+            Vector3 glint = CourtGuardContact(driver, rival, false);
+            vfxPool?.SpawnCourtContact(CourtTouch.Crossing, glint, driver, incoming: rival, crossing: result);
+            bool heavy = result == CourtCrossing.HeavyPress;
+            bool turned = result == CourtCrossing.Yield;
+            SF4NativeBridge.Instance?.EmitSound("blockClang",.90f,0f,heavy ? .83f : turned ? 1.25f : 1.12f);
+            SF4NativeBridge.Instance?.EmitHaptic(3,heavy ? .96f : turned ? .5f : .64f);
+            string cue = result switch
+            {
+                CourtCrossing.HeavyPress => winner == 0 ? "重压" : "被重压",
+                CourtCrossing.Yield => winner == 0 ? "卸力" : "压空",
+                CourtCrossing.Press => winner == 0 ? "压刀" : "失势",
+                CourtCrossing.Hold => winner == 0 ? "守线" : "退让",
+                _ => line0 > 0 ? "对压" : line0 < 0 ? "分刃" : "交锋"
+            };
+            ShowCallout(cue,.42f);
             hudDirty = true;
             return true;
         }
@@ -6070,6 +6147,7 @@ return;
             // Capture accepted contact before recoil changes the displayed pose.
             def.SampleCrossing(out var guardBaseTest, out var guardTipTest);
             atk.SampleCrossing(out var attackBaseTest, out var attackTipTest);
+            BothDeflectSerialForTest++;
             DeflectAxesForTest = (guardBaseTest, guardTipTest, attackBaseTest, attackTipTest);
 #endif
             Vector3 spark = CourtGuardContact(def, atk, kick);
@@ -6555,6 +6633,9 @@ if (cornerWallSplat) breaksBlockNow = true;
                 {
                     tempo[defIdx].Pressure();
                     if (defIdx == 0) courtBlocks++;
+#if UNITY_EDITOR
+                    BothBlockSerialForTest++;
+#endif
                     rawDrain = lowBlockedByCrouch ? 80 : heavy ? 285 : 160;
                     if (atk.CourtReply && atk.Hero == HeroId.XuXiao) rawDrain=490;
                 }
@@ -7252,13 +7333,15 @@ if (cornerWallSplat) breaksBlockNow = true;
                 // screen, with a stable horizontal sign for glancing or overhead contact.
                 Vector2 viewImpulse = new Vector2(atk.Facing, data.launches ? 0.45f : 0.12f);
                 if (wuBlade) viewImpulse.y = Mathf.Clamp(viewImpulse.y - 0.35f * probe.wuNormal.y, -0.35f, 0.65f);
-                // Keep the dedicated response for trades, counters, replies and posture finishes.
-                bool plainCut = CourtActive && wuBlade && finalDmg > 0 && def.Health > 0 &&
+                // A routine interruption needs a readable follow-through.
+                // Keep the contact spark, shake, time scale and hit stop, but
+                // reserve the full-screen ink effect for special beats.
+                bool regularHit = CourtActive && finalDmg > 0 && def.Health > 0 &&
                     !deferKo && !postureFinish && !atk.CourtReply && !atk.RiposteArmed &&
                     !atk.IaidoPerfectRelease && !data.isShadowSkill && !data.isPhase2Ultimate;
                 hitFeel?.TriggerImpact(viewImpulse, heavy, counterHit || isCrit,
-                    edgeTint: impactCol, courtCut: plainCut);
-                if (counterHit || isCrit || atk.RiposteArmed || atk.IaidoPerfectRelease)
+                    edgeTint: impactCol, courtCut: regularHit && wuBlade);
+                if (!regularHit && (counterHit || isCrit || atk.RiposteArmed || atk.IaidoPerfectRelease))
                 {
                     hitFeel?.TriggerStarkFrame(atk.Facing, 0.22f);
                 }
@@ -8202,6 +8285,15 @@ if (cornerWallSplat) breaksBlockNow = true;
                                self.CurrentMove == MoveId.Cross && level > 1;
                 if (canLink && self.MoveConnected && !self.QueuedNextCombo && !moveBlockedLast[side])
                     return new FighterInputState { weaponPressed = true };
+                // Commit from visible posture and earlier exchanges. Never
+                // inspect the other player's directional input.
+                if (level > 0 && !self.MoveConnected && foe.CurrentMove != MoveId.None &&
+                    (self.CurrentMove == MoveId.Jab || self.CurrentMove == MoveId.Cross ||
+                     self.CurrentMove == MoveId.Heavy))
+                {
+                    int line = courtPlan[side].PlanBlade(self.Hero, level, self.GuardMeter);
+                    return new FighterInputState { moveX = line * (int)self.Facing };
+                }
                 return default;
             }
             float dx = foe.transform.position.x - self.transform.position.x;
@@ -8731,6 +8823,7 @@ if (cornerWallSplat) breaksBlockNow = true;
                 catchTicks = f.CatchTicks, catchCooldown = f.CatchCooldown, replyWindow = f.RiposteWindowTicks,
                 manualGuard = f.IsManualGuarding, strongCatch = f.StrongCatch,
                 courtReply = f.CourtReply, replyLanded = f.ReplyLanded,
+                courtBladeRecoil = f.CourtBladeRecoil,
                 moveConnected = f.MoveConnected
             };
         }
@@ -8767,6 +8860,7 @@ if (cornerWallSplat) breaksBlockNow = true;
             f.StrongCatch = s.strongCatch;
             f.CourtReply = validMove && s.courtReply;
             f.ReplyLanded = validMove && s.replyLanded;
+            f.CourtBladeRecoil = CourtActive && s.courtBladeRecoil && s.stunTicks > 0;
         }
 
         public SF4SimSnapshot CaptureDeterministicSnapshot()

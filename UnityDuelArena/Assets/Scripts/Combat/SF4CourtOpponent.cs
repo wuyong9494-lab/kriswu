@@ -22,6 +22,41 @@ namespace BladeRift.SF4
         private MoveId lastMove, lastAttack;
         private bool crouch, considered, punished;
 
+        // Four resolved rival lines, newest in the low two bits. A whiff,
+        // block or a change of direction before impact never trains this read.
+        // Stored with the rest of the round plan for rollback and rematches.
+        private int bladeHistory, bladeSamples;
+
+        public void ObserveCrossing(int rival)
+        {
+            bladeHistory = ((bladeHistory << 2) | (rival + 1)) & 255;
+            bladeSamples = Math.Min(4, bladeSamples + 1);
+        }
+
+        private static int Answer(int line) => line > 0 ? -1 : line + 1;
+
+        public int PlanBlade(HeroId hero, int level, int posture)
+        {
+            if (level <= 0) return 0;
+            if (posture < 210) return -1;
+            // No live stick, attack age or frame RNG. This answer stays put
+            // through the swing, so the opponent can bait and change line.
+            int last = (bladeHistory & 3) - 1;
+            int prior = ((bladeHistory >> 2) & 3) - 1;
+            if (bladeSamples >= 2 && last == prior &&
+                (level >= 2 || bladeSamples >= 3 && last == ((bladeHistory >> 4) & 3) - 1))
+                return Answer(last);
+            if (level >= 2 && bladeSamples == 4 && last != prior &&
+                (bladeHistory & 15) == (bladeHistory >> 4))
+                return Answer(prior); // ABAB suggests A next.
+
+            // Keep the familiar opening. After a broken pattern use the
+            // fighter's preferred distance, not a global clash counter.
+            if (bladeSamples == 0) return ((int)hero + level) % 3 - 1;
+            if (hero == HeroId.SunDeng) return -1;
+            return hero == HeroId.WuYong ? 0 : 1;
+        }
+
         // Independent stream: thinking must never consume the damage/simulation RNG.
         private int Roll(int span)
         {

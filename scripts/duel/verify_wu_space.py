@@ -12,10 +12,12 @@ def rows(path):
         yield from csv.DictReader(f)
 
 
-def hand_coverage(path, side, data, errors, check_retraction):
+def hand_coverage(path, side, data, errors, check_retraction, *, combo_only=False):
     """Depth samples from both fighters. A positive 2D grip gap can hide a buried hand."""
     expected = {(name, t) for name, ticks in (("forward", (10, 13, 14, 24, 28)),
                                              ("combo", (32, 35, 36, 45, 49))) for t in ticks}
+    if combo_only:
+        expected = {key for key in expected if key[0] == "combo"}
     if not path.is_file():
         errors.append((side, "missing hand coverage"))
         return
@@ -56,11 +58,11 @@ def hand_coverage(path, side, data, errors, check_retraction):
         errors.append((side, "missing hand samples", sorted(expected)))
 
 
-def cross_recovery(root, side, arm, errors):
+def cross_recovery(root, side, arm, errors, *, grip_capture=False):
     """The late recoil once unfurled 87 degrees in five active ticks."""
     label = "R" if side > 0 else "L"
     for t in range(30, 58):
-        frame = root / f"cross_{label}_{t:03}.jpg"
+        frame = root / (f"cut_{side}_combo_{t:03}.jpg" if grip_capture else f"cross_{label}_{t:03}.jpg")
         if not frame.is_file() or not frame.stat().st_size:
             errors.append((side, t, "missing chain frame"))
     active = [r for r in arm if r["move"] == "2" and 12 <= int(r["age"]) <= 20
@@ -141,27 +143,42 @@ def audit(root):
                     free_shoulder(root, side, arm, errors)
             previous = 0.
             peak = 0.
-            # Compare the fixed exchange against its authored travel. Earlier
-            # captures used a shorter step on Cross and no hand depth test.
-            cross_travel = .27 if float(samples[hit]["stride"]) > .19 else .19
-            limit = .235 if key == "forward" else cross_travel
-            if abs(float(samples[hit]["stride"]) - limit) > .0001:
+            # Reserve 45 mm only during the close second cut. The third
+            # cut must inherit the same 270 mm of space as before.
+            limit = .235 if key == "forward" else .27
+            contact_limit = .235 if key == "forward" else .315
+            if abs(float(samples[hit]["stride"]) - contact_limit) > .0001:
                 errors.append((group, "wrong impact stride", samples[hit]["stride"]))
             for t, (r, bone) in enumerate(zip(samples, arm)):
                 if int(r["t"]) != t or any(r[k] != bone[k] for k in ("t", "age", "move", "stop")):
                     errors.append((group, t, "mismatched ticks"))
                 stride = float(r["stride"])
+                cap = limit
+                if key == "combo" and int(r["move"]) == 2 and 6 <= int(r["age"]) <= 18:
+                    age = int(r["age"])
+                    u = min(1., (age - 6) / 5., (18 - age) / 6.)
+                    cap += .045 * u**2 * (3 - 2*u)
+                    if abs(stride - cap) > .00001:
+                        errors.append((group, t, "wrong second step", stride, cap))
                 # Limit per-step correction at 60 Hz and allow for decimal rounding.
-                if not (-1e-5 <= stride <= limit + .00001 and abs(stride-previous) <= .03501):
+                if not (-1e-5 <= stride <= cap + .00001 and abs(stride-previous) <= .03501):
                     errors.append((group, t, "stride discontinuity", previous, stride))
                 peak = max(peak, abs(stride-previous))
                 if key == "combo" and "queued" in r:
                     # This capture records the actual input buffer and hit confirm.
                     # The follow-up may retain the second cut's space, never add to it.
                     current, age = int(r["move"]), int(r["age"])
-                    if current == 1 and stride > 1e-5:
+                    if current == 1:
                         if age <= 11 or (r["queued"], r["confirmed"]) != ("1", "1"):
-                            errors.append((group, t, "unconfirmed link moved"))
+                            # The step cut has its own 18 cm compensation before
+                            # any link. Match that curve exactly, independent of
+                            # the second cut's larger 27 cm allowance.
+                            expected = 0.
+                            if (root / f"opener_body_{side}.csv").is_file():
+                                phase = min(1., age / 7.)
+                                expected = min(previous + .035, .18 * phase**2 * (3 - 2*phase))
+                            if abs(stride - expected) > .00001:
+                                errors.append((group, t, "unconfirmed link moved", stride, expected))
                     elif current == 3:
                         if stride > previous + 1e-5 or (age >= 32 and stride > 1e-5):
                             errors.append((group, t, "unexpected finisher travel", stride))
@@ -196,7 +213,7 @@ def audit(root):
     return bool(errors)
 
 
-def compare_blades(old, new):
+def compare_exchanges(old, new):
     """Match both live weapon segments, including the active crossing window."""
     files = [list(rows(path / "round_WuYong.csv")) for path in (old, new)]
     if not files[0] or len(files[0]) != len(files[1]):
@@ -215,6 +232,9 @@ def compare_blades(old, new):
             peak = max(peak, delta)
     print(f"{len(files[0])} paired weapon samples, maximum change {1000*peak:.4f} mm")
 
+
+def compare_blades(old, new):
+    compare_exchanges(old, new)
     # The three-hit chain is a ward-only sequence. Check the live grip,
     # sword base and skinned tip in world space, separately from round data.
     tracks = [[r for r in rows(path / "ward.csv") if r["test"] == "combo"] for path in (old, new)]

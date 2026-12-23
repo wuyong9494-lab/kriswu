@@ -161,10 +161,10 @@ namespace BladeRift.SF4
 
         internal void SpawnCourtContact(CourtTouch kind, Vector3 point, SF4FighterController source,
             bool heavy = false, bool armored = true, SF4FighterController incoming = null,
-            SF4Collision.Capsule cutZone = default)
+            SF4Collision.Capsule cutZone = default, CourtCrossing crossing = CourtCrossing.Even)
         {
             source.SampleCrossing(out var a, out var b);
-            courtSparks?.Emit(kind, point, source, b-a, heavy, armored, incoming, cutZone);
+            courtSparks?.Emit(kind, point, source, b-a, heavy, armored, incoming, cutZone, crossing);
         }
 
 #if UNITY_EDITOR
@@ -172,6 +172,7 @@ namespace BladeRift.SF4
         public float CourtSweepForTest => courtSparks.LastSweep;
         public bool CourtSteelCutForTest => courtSparks.LastSteelCut;
         public int CourtContactCountForTest => courtSparks?.Serial ?? 0;
+        public string CourtCrossingForTest => courtSparks.LastCrossing.ToString();
         public string CourtContactForTest => CourtContactCountForTest == 0 ? "" : courtSparks.LastKind.ToString();
         public Vector3 CourtPointForTest => courtSparks?.LastPoint ?? Vector3.zero;
         public int CourtVerticesForTest => courtSparks?.VertexCount ?? 0;

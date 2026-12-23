@@ -111,8 +111,49 @@ internal static class CourtOpponentTests
         }
     }
 
+    static void CheckBladeReads()
+    {
+        foreach (HeroId hero in Enum.GetValues(typeof(HeroId)))
+        for (int line=-1;line<=1;line++)
+        {
+            SF4CourtOpponent p=default;
+            p.Reset(41);
+            int first=p.PlanBlade(hero,2,1000);
+            int win=line==1 ? -1 : line+1;
+            p.ObserveCrossing(line);
+            int fallback=p.PlanBlade(hero,1,1000);
+            var rewind=p;
+            p.ObserveCrossing(line);
+            for(int tick=0;tick<22;tick++)
+            {
+                Check(p.PlanBlade(hero,2,1000)==win,"no repeat read or direction drift");
+                Check(p.PlanBlade(hero,1,1000)==fallback,"normal learned too early");
+                Check(p.PlanBlade(hero,0,1000)==0,"learning mode countered");
+                Check(p.PlanBlade(hero,2,209)==-1,"spent last posture");
+            }
+            rewind.ObserveCrossing(line);
+            Check(rewind.PlanBlade(hero,2,1000)==win,"rollback lost line");
+            p.ObserveCrossing(line);
+            Check(p.PlanBlade(hero,1,1000)==win,"normal missed third repeat");
+            // The second half of a deliberate bait can beat the committed answer.
+            int change=win==1?-1:win+1;
+            Check(change!=line && change!=win,"no opening for change");
+            for(int b=-1;b<=1;b++)
+            {
+                if(b==line) continue;
+                p.Reset(41);
+                Check(p.PlanBlade(hero,2,1000)==first,"rematch leaked history");
+                foreach(int mark in new[]{line,b,line,b}) p.ObserveCrossing(mark);
+                Check(p.PlanBlade(hero,2,1000)==win,"missed alternating pattern");
+                p.ObserveCrossing(b);
+                Check(p.PlanBlade(hero,2,1000)==(b==1?-1:b+1),"old pattern survived a change");
+            }
+        }
+    }
+
     static void Main()
     {
+        CheckBladeReads();
         CheckSpacing();
         int prev=-1;
         for (int level=0;level<3;++level)

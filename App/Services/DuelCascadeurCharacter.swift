@@ -2681,34 +2681,52 @@ final class DuelCascadeurCharacterInstance {
         return lowest
     }
 
-    // The lobby uses SceneKit's original glTF axes. These local rotations
-    // are fitted to the same grip and two guards as the match renderer.
-    // A salute lifts the blade in front, never seeking through a combat clip.
-    private lazy var wuSalute: [(Int, simd_quatf, simd_quatf)] = {
+    // Lobby only. The thumb tip is skinned but has no animation channel.
+    private lazy var wuLobbyGrip: (socket: Int, thumb: Int)? = {
+        guard asset.hero == .wuYong, asset.config.wuView != nil,
+              let socket = instance.nodes.firstIndex(where: { $0.name == "WuView_weapon_r" }),
+              let thumb = instance.nodes.firstIndex(where: { $0.name == "WuFit_Thumb3" })
+        else { return nil }
+        return (socket, thumb)
+    }()
+
+    // SceneKit uses glTF local axes. Turn the whole arm to reveal the
+    // thumb web beside the guard. The portrait retains its separate grip.
+    private typealias WuShowroomJoint = (index: Int, portrait: simd_quatf, rest: simd_quatf, lift: simd_quatf)
+    private lazy var wuSalute: [WuShowroomJoint] = {
         guard asset.hero == .wuYong, asset.config.wuView != nil else { return [] }
         let y = SIMD3<Float>(0, 1, 0)
-        let poses: [(String, simd_quatf, simd_quatf)] = [
+        let poses: [(String, simd_quatf, simd_quatf, simd_quatf)] = [
             ("WuView_arm_r",
-             simd_quatf(ix: 0.759840, iy: 0.240890, iz: 0.436497, r: 0.417234),
-             simd_quatf(ix: 0.879495, iy: 0.050405, iz: 0.043627, r: 0.471215)),
+             simd_quatf(ix: 0.75984051, iy: 0.24089016, iz: 0.43649729, r: 0.41723428),
+             simd_quatf(ix: 0.37575809, iy: 0.49240862, iz: -0.16665376, r: 0.76718064),
+             simd_quatf(ix: 0.33925964, iy: 0.44809145, iz: -0.14214258, r: 0.81480822)),
             ("WuView_forearm_r",
-             simd_quatf(ix: 0.420175, iy: -0.234446, iz: 0.054074, r: 0.874965),
-             simd_quatf(ix: 0.410243, iy: -0.195697, iz: 0.071622, r: 0.887848)),
+             simd_quatf(ix: 0.42017506, iy: -0.23444603, iz: 0.05407401, r: 0.87496513),
+             simd_quatf(ix: 0.19998636, iy: -0.26216085, iz: 0.02387942, r: 0.94377270),
+             simd_quatf(ix: 0.19998636, iy: -0.26216085, iz: 0.02387942, r: 0.94377270)),
             ("WuView_hand_r",
-             simd_quatf(ix: -0.102890, iy: -0.524299, iz: -0.192925, r: 0.822985),
-             simd_quatf(ix: -0.127322, iy: -0.431847, iz: -0.014121, r: 0.892803)),
-            ("WuView_biceps_twist_r", simd_quatf(angle: -0.47, axis: y), simd_quatf(angle: -0.094, axis: y)),
-            ("WuView_forearm_twist_r", simd_quatf(angle: -0.785, axis: y), simd_quatf(angle: -0.672, axis: y))
+             simd_quatf(ix: -0.10288999, iy: -0.52429896, iz: -0.19292498, r: 0.82298493),
+             simd_quatf(ix: -0.18993860, iy: -0.26615413, iz: -0.07070147, r: 0.94238347),
+             simd_quatf(ix: -0.18993860, iy: -0.26615413, iz: -0.07070147, r: 0.94238347)),
+            ("WuView_biceps_twist_r",
+             simd_quatf(angle: -0.47, axis: y),
+             simd_quatf(angle: -0.51355685, axis: y),
+             simd_quatf(angle: -0.45251388, axis: y)),
+            ("WuView_forearm_twist_r",
+             simd_quatf(angle: -0.785, axis: y),
+             simd_quatf(angle: -0.49342359, axis: y),
+             simd_quatf(angle: -0.49342359, axis: y))
         ]
-        var keys: [(Int, simd_quatf, simd_quatf)] = []
-        for (name, low, high) in poses {
+        var keys: [WuShowroomJoint] = []
+        for (name, portrait, rest, lift) in poses {
             guard let index = instance.nodes.firstIndex(where: { $0.name == name }) else { return [] }
-            keys.append((index, low, high))
+            keys.append((index, portrait, rest, lift))
         }
         return keys
     }()
 
-    func applyShowroomIdle(progress: Float = 0, alternateForm: Bool = false, salute: Float = 0) {
+    func applyShowroomIdle(progress: Float = 0, alternateForm: Bool = false, lobbyLift: Float? = nil) {
         let useAlt = alternateForm && alternateInstance != nil
         showingAlternateForm = useAlt
         instance.root.isHidden = useAlt
@@ -2723,11 +2741,31 @@ final class DuelCascadeurCharacterInstance {
         } else {
             sample(.idle, progress: progress, into: &pose, alternate: false)
             sanitizeRigPose(&pose, role: .idle, model: asset.model)
-            for (joint, low, high) in wuSalute {
-                pose.rotation[joint] = simd_slerp(low, high, salute)
+            if let lift = lobbyLift, let upper = wuSalute.first {
+                // Rotate the shoulder socket along the clavicle's original
+                // radius, starting from the newly sampled idle each frame.
+                let settle = simd_quatf(angle: -23 * Float.pi / 180, axis: SIMD3<Float>(0, 0, 1))
+                pose.translation[upper.index] = settle.act(pose.translation[upper.index])
+                for joint in wuSalute {
+                    pose.rotation[joint.index] = simd_slerp(joint.rest, joint.lift, lift)
+                }
+                if let grip = wuLobbyGrip {
+                    // Blade points down local -Z. Seat the hilt nearer the
+                    // guard using the freshly sampled socket on every frame.
+                    let seat = SIMD3<Float>(0, 0, 0.053)
+                    pose.translation[grip.socket] += pose.rotation[grip.socket].act(seat)
+                    let curl = simd_quatf(angle: 9 * Float.pi / 180, axis: SIMD3<Float>(0, 0, 1))
+                    pose.rotation[grip.thumb] = asset.model.restPose.rotation[grip.thumb] * curl
+                }
+            } else {
+                for joint in wuSalute { pose.rotation[joint.index] = joint.portrait }
             }
             for nodeIndex in asset.model.animated {
                 instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)
+            }
+            // Explicitly restore the unanimated thumb for portrait views too.
+            if let grip = wuLobbyGrip {
+                instance.nodes[grip.thumb].simdTransform = pose.transform(grip.thumb)
             }
             for (i, material) in instance.materials.enumerated() {
                 material.multiply.contents = faceMaterialIndices.contains(i) ? UIColor.white : defaultBodyMultiply
@@ -2741,7 +2779,7 @@ final class DuelCascadeurCharacterInstance {
         let clamped = min(1.0, max(0.0, progress))
         if !wuSalute.isEmpty {
             let lift = sin(clamped * Float.pi)
-            applyShowroomIdle(progress: idleProgress, salute: lift * lift)
+            applyShowroomIdle(progress: idleProgress, lobbyLift: lift * lift)
             return
         }
         sample(.weaponForward, progress: clamped, into: &pose, alternate: false)

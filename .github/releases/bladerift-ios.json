@@ -3,8 +3,10 @@
   "bundle_id": "com.kriswu.bladerift",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.0.0",
-  "trigger_seq": 13,
-  "note": "吴庸待机时放松了右肩，格挡时在身前立刀。三连斩转身时收起空闲手。重斩、前斩、下斩和三种踢技从当前握刀姿势起手，减轻肩腕突跳。新增接刃反击和三项单局试炼。可试试换向、三连斩接格挡和下踢回位。",
-  "verified_run": "51001027088",
-  "verified_source": "6b7a736e3a03d75e70095f2af9fe043455736d42"
+  "trigger_seq": 14,
+  "note": "吴庸在首页持刀时放松手腕，刀留在身后。对局待机调整肩、肘和手腕的角度，格挡仍在身前立刀。改进三连斩第二刀接第三刀的抬手轨迹。可在首页点按吴庸，再在对局两侧试试松开格挡、三连斩接格挡和回位。",
+  "verified_run": "51244744977",
+  "verified_source": "d59a5ad492d96994dd218261d954c04711955d54",
+  "verified_unity_source": "b092c7dac7ab64c7d441e0e54ac7acc86e675e2b",
+  "verified_lobby_run": "51267361672"
 }
