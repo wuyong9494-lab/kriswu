@@ -93,6 +93,13 @@ public struct AIVideoTool: Sendable {
             if lower.hasPrefix("sora-") {
                 return aspectRatio.openAISize
             }
+            if resolution == .sd480 {
+                switch aspectRatio {
+                case .landscape16x9: return "854x480"
+                case .portrait9x16: return "480x854"
+                case .square1x1: return "480x480"
+                }
+            }
             if resolution == .fhd1080 {
                 switch aspectRatio {
                 case .landscape16x9: return "1920x1080"
@@ -126,11 +133,18 @@ public struct AIVideoTool: Sendable {
     }
 
     public enum Resolution: String, CaseIterable, Identifiable, Sendable, Hashable {
+        case sd480 = "480p"
         case hd720 = "720p"
         case fhd1080 = "1080p"
 
         public var id: String { rawValue }
-        public var displayLabel: String { rawValue }
+        public var displayLabel: String {
+            switch self {
+            case .sd480: return "480p 省钱"
+            case .hd720: return "720p 高清"
+            case .fhd1080: return "1080p 超清"
+            }
+        }
     }
 
     public struct Options: Equatable, Sendable {

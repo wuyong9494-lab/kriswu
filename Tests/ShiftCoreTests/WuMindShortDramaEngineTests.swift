@@ -724,6 +724,100 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertTrue(prompt.contains("严禁吞字"))
         XCTAssertTrue(prompt.contains("低频心跳"))
     }
+
+    func testCatalogModelResolutionTieredPricingAndRanking() {
+        let economyModel = WuMindCatalogModel(
+            id: "doubao-seedance-1-0-pro-fast-251015",
+            displayName: "Seedance 1.0 Fast",
+            capabilities: ["video"],
+            pricingMode: "per_second",
+            unitPriceYuan: 0.0674,
+            officialUnitUSD: 0.0062,
+            fxUsdToCny: 7.25,
+            markupMultiplier: 1.5,
+            pricingStatus: "priced",
+            supportedParams: WuMindCatalogSupportedParams(
+                resolutionPricesYuan: ["480p": 0.0674, "720p": 0.1338, "1080p": 0.3241],
+                resolutionPricesUSD: ["480p": 0.0062, "720p": 0.0123, "1080p": 0.0298],
+                costTier: "economy"
+            ),
+            enabled: true,
+            probeStatus: "verified"
+        )
+        let balancedModel = WuMindCatalogModel(
+            id: "kling-v3-omni",
+            displayName: "Kling v3 Omni",
+            capabilities: ["video"],
+            pricingMode: "per_second",
+            unitPriceYuan: 0.9189,
+            officialUnitUSD: 0.0845,
+            fxUsdToCny: 7.25,
+            markupMultiplier: 1.5,
+            pricingStatus: "priced",
+            supportedParams: WuMindCatalogSupportedParams(
+                resolutionPricesYuan: ["720p": 0.9189, "1080p": 1.2256],
+                resolutionPricesUSD: ["720p": 0.0845, "1080p": 0.1127],
+                costTier: "balanced"
+            ),
+            enabled: true,
+            probeStatus: "verified"
+        )
+        let flagshipModel = WuMindCatalogModel(
+            id: "doubao-seedance-2-5-260628",
+            displayName: "Seedance 2.5",
+            capabilities: ["video"],
+            pricingMode: "per_second",
+            unitPriceYuan: 1.1201,
+            officialUnitUSD: 0.103,
+            fxUsdToCny: 7.25,
+            markupMultiplier: 1.5,
+            pricingStatus: "priced",
+            supportedParams: WuMindCatalogSupportedParams(
+                resolutionPricesYuan: ["480p": 1.1201, "720p": 2.5121, "1080p": 6.1879],
+                resolutionPricesUSD: ["480p": 0.103, "720p": 0.231, "1080p": 0.569],
+                costTier: "flagship"
+            ),
+            enabled: true,
+            probeStatus: "verified"
+        )
+
+        XCTAssertEqual(economyModel.videoCostTier, "economy")
+        XCTAssertEqual(balancedModel.videoCostTier, "balanced")
+        XCTAssertEqual(flagshipModel.videoCostTier, "flagship")
+        XCTAssertLessThan(economyModel.videoCostTierRank, balancedModel.videoCostTierRank)
+        XCTAssertLessThan(balancedModel.videoCostTierRank, flagshipModel.videoCostTierRank)
+
+        XCTAssertEqual(economyModel.perSecondYuan(forResolution: "480p"), 0.0674, accuracy: 0.0001)
+        XCTAssertEqual(economyModel.perSecondYuan(forResolution: "720p"), 0.1338, accuracy: 0.0001)
+        XCTAssertEqual(economyModel.perSecondYuan(forResolution: "1080p"), 0.3241, accuracy: 0.0001)
+        XCTAssertEqual(economyModel.estimatedVideoCostYuan(seconds: 5, resolution: "480p"), 0.337, accuracy: 0.0001)
+        XCTAssertEqual(economyModel.estimatedVideoUpstreamUSD(seconds: 5, resolution: "480p") ?? 0, 0.031, accuracy: 0.0001)
+        XCTAssertEqual(flagshipModel.estimatedVideoCostYuan(seconds: 5, resolution: "1080p"), 30.9395, accuracy: 0.001)
+        XCTAssertEqual(flagshipModel.perSecondOfficialUSD(forResolution: "1080p") ?? 0, 0.569, accuracy: 0.0001)
+        XCTAssertEqual(economyModel.pricingSummary(forResolution: "480p"), "¥0.07/秒")
+        XCTAssertEqual(flagshipModel.pricingSummary(forResolution: "1080p"), "¥6.19/秒")
+    }
+
+    func testAIVideoSD480SizingAndDramaProjectDefaultResolution() {
+        let model = AIVideoTool.Model(
+            id: "doubao-seedance-1-0-pro-fast-251015",
+            displayName: "Seedance 1.0 Fast",
+            provider: .openAI,
+            subtitle: "economy"
+        )
+        XCTAssertEqual(model.openAISize(for: .portrait9x16, resolution: .sd480), "480x854")
+        XCTAssertEqual(model.openAISize(for: .landscape16x9, resolution: .sd480), "854x480")
+        XCTAssertEqual(model.openAISize(for: .square1x1, resolution: .sd480), "480x480")
+        XCTAssertEqual(WuMindDramaResolution.sd480.aiVideoResolution, .sd480)
+
+        let project = WuMindShortDramaProject(
+            title: "默认省钱测试",
+            premise: "检验默认 480p 省钱试拍",
+            characters: [],
+            shots: []
+        )
+        XCTAssertEqual(project.resolution, .sd480)
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

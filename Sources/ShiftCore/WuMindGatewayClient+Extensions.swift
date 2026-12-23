@@ -19,6 +19,9 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
     public var defaultSize: String?
     public var maxRefImages: Int?
     public var protocolName: String?
+    public var resolutionPricesYuan: [String: Double]?
+    public var resolutionPricesUSD: [String: Double]?
+    public var costTier: String?
 
     enum CodingKeys: String, CodingKey {
         case supportsVision
@@ -34,6 +37,9 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         case defaultSize
         case maxRefImages
         case protocolName = "protocol"
+        case resolutionPricesYuan
+        case resolutionPricesUSD
+        case costTier
     }
 
     public init(
@@ -49,7 +55,10 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         defaultSeconds: Int? = nil,
         defaultSize: String? = nil,
         maxRefImages: Int? = nil,
-        protocolName: String? = nil
+        protocolName: String? = nil,
+        resolutionPricesYuan: [String: Double]? = nil,
+        resolutionPricesUSD: [String: Double]? = nil,
+        costTier: String? = nil
     ) {
         self.supportsVision = supportsVision
         self.supportsInputReference = supportsInputReference
@@ -64,6 +73,9 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         self.defaultSize = defaultSize
         self.maxRefImages = maxRefImages
         self.protocolName = protocolName
+        self.resolutionPricesYuan = resolutionPricesYuan
+        self.resolutionPricesUSD = resolutionPricesUSD
+        self.costTier = costTier
     }
 
     public init(from decoder: Decoder) throws {
@@ -94,6 +106,9 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         self.defaultSize = try? c.decode(String.self, forKey: .defaultSize)
         self.maxRefImages = try? c.decode(Int.self, forKey: .maxRefImages)
         self.protocolName = try? c.decode(String.self, forKey: .protocolName)
+        self.resolutionPricesYuan = try? c.decode([String: Double].self, forKey: .resolutionPricesYuan)
+        self.resolutionPricesUSD = try? c.decode([String: Double].self, forKey: .resolutionPricesUSD)
+        self.costTier = try? c.decode(String.self, forKey: .costTier)
     }
 }
 
@@ -160,6 +175,75 @@ public struct WuMindCatalogModel: Codable, Identifiable, Equatable, Hashable, Se
         }
     }
 
+    public func perSecondYuan(forResolution resolution: String) -> Double {
+        let tier = resolution.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let map = supportedParams?.resolutionPricesYuan {
+            if let exact = map[tier], exact > 0 { return exact }
+            if let hd = map["720p"], hd > 0 { return hd }
+            if let any = map.values.first(where: { $0 > 0 }) { return any }
+        }
+        if let usd = perSecondOfficialUSD(forResolution: tier), usd > 0 {
+            let fx = fxUsdToCny ?? 7.25
+            let mult = markupMultiplier ?? 1.5
+            return (usd * fx * mult * 10000).rounded() / 10000
+        }
+        return unitPriceYuan
+    }
+
+    public func perSecondOfficialUSD(forResolution resolution: String) -> Double? {
+        let tier = resolution.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let map = supportedParams?.resolutionPricesUSD {
+            if let exact = map[tier], exact > 0 { return exact }
+            if let hd = map["720p"], hd > 0 { return hd }
+            if let any = map.values.first(where: { $0 > 0 }) { return any }
+        }
+        return officialUnitUSD
+    }
+
+    public func estimatedVideoCostYuan(seconds: Int, resolution: String) -> Double {
+        let safeSec = max(1, seconds)
+        if pricingMode == "per_second" {
+            return perSecondYuan(forResolution: resolution) * Double(safeSec)
+        }
+        return unitPriceYuan
+    }
+
+    public func estimatedVideoUpstreamUSD(seconds: Int, resolution: String) -> Double? {
+        let safeSec = max(1, seconds)
+        guard let usd = perSecondOfficialUSD(forResolution: resolution), usd > 0 else { return nil }
+        if pricingMode == "per_second" {
+            return usd * Double(safeSec)
+        }
+        return usd
+    }
+
+    public var videoCostTier: String {
+        if let explicit = supportedParams?.costTier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           ["economy", "balanced", "flagship"].contains(explicit) {
+            return explicit
+        }
+        let baseUSD = officialUnitUSD ?? ((unitPriceYuan > 0) ? (unitPriceYuan / ((fxUsdToCny ?? 7.25) * (markupMultiplier ?? 1.5))) : 0)
+        if baseUSD > 0 && baseUSD <= 0.045 { return "economy" }
+        if baseUSD > 0 && baseUSD <= 0.09 { return "balanced" }
+        return "flagship"
+    }
+
+    public var videoCostTierRank: Int {
+        switch videoCostTier {
+        case "economy": return 0
+        case "balanced": return 1
+        default: return 2
+        }
+    }
+
+    public var videoCostTierTitle: String {
+        switch videoCostTier {
+        case "economy": return "极速省钱（推荐日常）"
+        case "balanced": return "均衡声画"
+        default: return "电影旗舰（高价慎选）"
+        }
+    }
+
     public var officialPriceSummary: String {
         if pricingMode == "token" {
             if let inU = officialInputUSDPerMillion, let outU = officialOutputUSDPerMillion, inU > 0 || outU > 0 {
@@ -175,6 +259,17 @@ public struct WuMindCatalogModel: Codable, Identifiable, Equatable, Hashable, Se
             return String(format: "官方 $%.3f%@", uU, suffix)
         }
         return "官方价待补充"
+    }
+
+    public func pricingSummary(forResolution resolution: String) -> String {
+        if isPendingPricing {
+            return "待定价（不可启用）"
+        }
+        if pricingMode == "per_second" {
+            let rate = perSecondYuan(forResolution: resolution)
+            return String(format: "¥%.2f/秒", rate)
+        }
+        return pricingSummary
     }
 
     public var pricingSummary: String {

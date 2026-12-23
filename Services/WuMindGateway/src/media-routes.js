@@ -19,6 +19,7 @@ import {
   buildAIHubMixNativeVideoPayload,
   buildAIHubMixWan26VideoRequest,
   getPublicCallableModels,
+  resolveVideoPerSecondPricing,
 } from "./model-catalog.js";
 import {
   isUserBillingExempt,
@@ -739,7 +740,24 @@ export async function handleManagedVideoCreate(request, env, {
     }, 400);
   }
 
-  const perSecondMicros = Math.max(100_000, yuanToMicros(model.unitPriceYuan || 0));
+  const ALLOWED_VIDEO_ASPECTS = new Set(["9:16", "16:9", "3:4", "1:1"]);
+  const ALLOWED_VIDEO_RESOLUTIONS = new Set(["480p", "720p", "1080p"]);
+  const rawAspect = String(body.aspect_ratio || body.aspectRatio || "").trim();
+  const aspectRatio = ALLOWED_VIDEO_ASPECTS.has(rawAspect)
+    ? rawAspect
+    : (() => {
+        if (paramCheck.size === "768x1024" || paramCheck.size === "1080x1440" || paramCheck.size === "480x640") return "3:4";
+        if (paramCheck.size === "1024x1024" || paramCheck.size === "720x720" || paramCheck.size === "480x480" || paramCheck.size === "1080x1080") return "1:1";
+        if (paramCheck.size === "480x854" || paramCheck.size === "720x1280" || paramCheck.size === "1080x1920" || paramCheck.size === "1024x1792") return "9:16";
+        return "16:9";
+      })();
+  const rawRes = String(body.resolution || "").trim().toLowerCase();
+  const resolution = ALLOWED_VIDEO_RESOLUTIONS.has(rawRes)
+    ? rawRes
+    : (paramCheck.size.includes("480") ? "480p" : (paramCheck.size.includes("1920") || paramCheck.size.includes("1792") ? "1080p" : "720p"));
+
+  const rateInfo = resolveVideoPerSecondPricing(model, resolution);
+  const perSecondMicros = Math.max(10_000, yuanToMicros(rateInfo.perSecondYuan));
   const reserveMicros = perSecondMicros * paramCheck.seconds;
   const idempotencyKey = extractIdempotencyKey(request, body);
   const isExempt = isUserBillingExempt(env, user);
@@ -820,7 +838,7 @@ export async function handleManagedVideoCreate(request, env, {
     }
     if (reserve.insufficient) {
       return json({
-        error: `可用余额不足（可用 ¥${microsToYuan(reserve.availableMicros)}，本次 ${paramCheck.seconds}s 视频需预留 ¥${microsToYuan(reserve.requiredMicros)}），请先充值。`,
+        error: `可用余额不足（可用 ¥${microsToYuan(reserve.availableMicros)}，本次 ${paramCheck.seconds}s ${rateInfo.resolvedResolution} 视频需预留 ¥${microsToYuan(reserve.requiredMicros)}），请先充值。`,
         code: "insufficient_balance",
         availableYuan: microsToYuan(reserve.availableMicros),
         requiredReserveYuan: microsToYuan(reserve.requiredMicros),
@@ -830,23 +848,8 @@ export async function handleManagedVideoCreate(request, env, {
   }
 
   const workID = `WRK-${randomCode(12)}`;
-  const workParams = { seconds: paramCheck.seconds, size: paramCheck.size };
+  const workParams = { seconds: paramCheck.seconds, size: paramCheck.size, resolution: rateInfo.resolvedResolution };
   const protocol = model.supportedParams?.protocol || "aihubmix_videos";
-  const ALLOWED_VIDEO_ASPECTS = new Set(["9:16", "16:9", "3:4", "1:1"]);
-  const ALLOWED_VIDEO_RESOLUTIONS = new Set(["480p", "720p", "1080p"]);
-  const rawAspect = String(body.aspect_ratio || body.aspectRatio || "").trim();
-  const aspectRatio = ALLOWED_VIDEO_ASPECTS.has(rawAspect)
-    ? rawAspect
-    : (() => {
-        if (paramCheck.size === "768x1024" || paramCheck.size === "1080x1440") return "3:4";
-        if (paramCheck.size === "1024x1024" || paramCheck.size === "720x720" || paramCheck.size === "480x480" || paramCheck.size === "1080x1080") return "1:1";
-        if (paramCheck.size === "480x854" || paramCheck.size === "720x1280" || paramCheck.size === "1080x1920" || paramCheck.size === "1024x1792") return "9:16";
-        return "16:9";
-      })();
-  const rawRes = String(body.resolution || "").trim().toLowerCase();
-  const resolution = ALLOWED_VIDEO_RESOLUTIONS.has(rawRes)
-    ? rawRes
-    : (paramCheck.size.includes("480") ? "480p" : (paramCheck.size.includes("1920") || paramCheck.size.includes("1792") ? "1080p" : "720p"));
   const sanitizeImageURI = (raw) => {
     const s = typeof raw === "string" ? raw.trim() : "";
     if (!s || s.length > 6_000_000) return null;
@@ -1210,6 +1213,9 @@ export async function handleManagedVideoCreate(request, env, {
       progress: initialProgress,
       seconds: paramCheck.secondsStr,
       size: paramCheck.size,
+      resolution: rateInfo.resolvedResolution,
+      unitPriceYuan: rateInfo.perSecondYuan,
+      officialUnitUSD: rateInfo.officialPerSecondUSD,
       reservedYuan: isExempt ? 0 : microsToYuan(reserveMicros),
       adminExempt: isExempt,
     });

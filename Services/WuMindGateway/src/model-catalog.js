@@ -218,29 +218,137 @@ export const VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD = {
   "gemini-3-pro-image": { mode: "per_image", unitUSD: 0.134 },
   "gemini-3-pro-image-preview": { mode: "per_image", unitUSD: 0.134 },
   "grok-imagine-image-2.0": { mode: "per_image", unitUSD: 0.04 },
-  // Video (USD per second — verified against live AIHubMix catalog)
-  "sora-2": { mode: "per_second", unitUSD: 0.10 },
-  "sora-2-pro": { mode: "per_second", unitUSD: 0.30 },
-  "veo-3.1-fast-generate-preview": { mode: "per_second", unitUSD: 0.15 },
-  "kling-v3-omni": { mode: "per_second", unitUSD: 0.0845 },
-  "kling-video-o1": { mode: "per_second", unitUSD: 0.0845 },
-  "doubao-seedance-2-0-fast-260128": { mode: "per_second", unitUSD: 0.055 },
-  "doubao-seedance-2-0-260128": { mode: "per_second", unitUSD: 0.071 },
-  "doubao-seedance-2-0-mini-260615": { mode: "per_second", unitUSD: 0.0344 },
-  "doubao-seedance-2-5-260628": { mode: "per_second", unitUSD: 0.09 },
-  "wan3.0-video": { mode: "per_second", unitUSD: 0.08 },
-  "happywan": { mode: "per_second", unitUSD: 0.0971 },
-  "wan2.6-i2v": { mode: "per_second", unitUSD: 0.0904 },
-  "wan2.6-t2v": { mode: "per_second", unitUSD: 0.06 },
-  "wan2.7-i2v": { mode: "per_second", unitUSD: 0.0904 },
-  "wan2.7-r2v": { mode: "per_second", unitUSD: 0.0904 },
-  "gemini-omni-1.2-flash": { mode: "per_second", unitUSD: 0.08 },
-  "gemini-omni-1.1-flash": { mode: "per_second", unitUSD: 0.06 },
-  "minimax-h3": { mode: "per_second", unitUSD: 0.0774 },
-  "minimax-h3-max": { mode: "per_second", unitUSD: 0.124 },
-  "muse-video-2": { mode: "per_second", unitUSD: 0.09 },
-  "minimax-hailuo-02": { mode: "per_second", unitUSD: 0.06 },
-  "runway-gen4-turbo": { mode: "per_second", unitUSD: 0.08 },
+  // Video (USD per second — verified against live AIHubMix catalog with resolution-tiered anti-loss pricing)
+  "doubao-seedance-1-0-pro-fast-251015": {
+    mode: "per_second",
+    unitUSD: 0.0062,
+    resUSD: { "480p": 0.0062, "720p": 0.0123, "1080p": 0.0298 },
+  },
+  "doubao-seedance-1-0-pro-250528": {
+    mode: "per_second",
+    unitUSD: 0.021,
+    resUSD: { "480p": 0.021, "720p": 0.044, "1080p": 0.102 },
+  },
+  "doubao-seedance-1-5-pro-251215": {
+    mode: "per_second",
+    unitUSD: 0.0225,
+    resUSD: { "480p": 0.0225, "720p": 0.0487, "1080p": 0.11 },
+  },
+  "doubao-seedance-2-0-mini-260615": {
+    mode: "per_second",
+    unitUSD: 0.0344,
+    resUSD: { "480p": 0.0344, "720p": 0.113 },
+  },
+  "doubao-seedance-2-0-fast-260128": {
+    mode: "per_second",
+    unitUSD: 0.055,
+    resUSD: { "480p": 0.055, "720p": 0.113 },
+  },
+  "doubao-seedance-2-0-260128": {
+    mode: "per_second",
+    unitUSD: 0.071,
+    resUSD: { "480p": 0.071, "720p": 0.142, "1080p": 0.352 },
+  },
+  "doubao-seedance-2-5-260628": {
+    mode: "per_second",
+    unitUSD: 0.103,
+    resUSD: { "480p": 0.103, "720p": 0.231, "1080p": 0.569 },
+  },
+  "wan2.5-i2v-preview": {
+    mode: "per_second",
+    unitUSD: 0.0411,
+    resUSD: { "480p": 0.0411, "720p": 0.0822, "1080p": 0.137 },
+  },
+  "wan3.0-video": {
+    mode: "per_second",
+    unitUSD: 0.0423,
+    resUSD: { "480p": 0.0423, "720p": 0.0846, "1080p": 0.1941 },
+  },
+  "happywan": {
+    mode: "per_second",
+    unitUSD: 0.0485,
+    resUSD: { "480p": 0.0485, "720p": 0.0971, "1080p": 0.1941 },
+  },
+  "wan2.6-i2v": {
+    mode: "per_second",
+    unitUSD: 0.0904,
+    resUSD: { "720p": 0.0904, "1080p": 0.151 },
+  },
+  "wan2.6-t2v": {
+    mode: "per_second",
+    unitUSD: 0.06,
+    resUSD: { "720p": 0.06, "1080p": 0.12 },
+  },
+  "wan2.7-i2v": {
+    mode: "per_second",
+    unitUSD: 0.0904,
+    resUSD: { "720p": 0.0904, "1080p": 0.151 },
+  },
+  "wan2.7-r2v": {
+    mode: "per_second",
+    unitUSD: 0.0904,
+    resUSD: { "720p": 0.0904, "1080p": 0.151 },
+  },
+  "kling-v3-omni": {
+    mode: "per_second",
+    unitUSD: 0.0845,
+    resUSD: { "480p": 0.0845, "720p": 0.0845, "1080p": 0.1127 },
+  },
+  "kling-video-o1": {
+    mode: "per_second",
+    unitUSD: 0.0845,
+    resUSD: { "480p": 0.0845, "720p": 0.0845, "1080p": 0.1127 },
+  },
+  "minimax-h3": {
+    mode: "per_second",
+    unitUSD: 0.0774,
+    resUSD: { "720p": 0.0774, "1080p": 0.124 },
+  },
+  "minimax-h3-max": {
+    mode: "per_second",
+    unitUSD: 0.0511,
+    resUSD: { "480p": 0.0511, "720p": 0.0774, "1080p": 0.124 },
+  },
+  "minimax-hailuo-02": {
+    mode: "per_second",
+    unitUSD: 0.06,
+    resUSD: { "720p": 0.06, "1080p": 0.10 },
+  },
+  "gemini-omni-1.1-flash": {
+    mode: "per_second",
+    unitUSD: 0.06,
+    resUSD: { "720p": 0.06, "1080p": 0.12 },
+  },
+  "gemini-omni-1.2-flash": {
+    mode: "per_second",
+    unitUSD: 0.08,
+    resUSD: { "720p": 0.08, "1080p": 0.16 },
+  },
+  "veo-3.1-fast-generate-preview": {
+    mode: "per_second",
+    unitUSD: 0.10,
+    resUSD: { "720p": 0.10, "1080p": 0.15 },
+  },
+  "sora-2": {
+    mode: "per_second",
+    unitUSD: 0.10,
+    resUSD: { "720p": 0.10, "1080p": 0.20 },
+  },
+  "sora-2-pro": {
+    mode: "per_second",
+    unitUSD: 0.30,
+    resUSD: { "720p": 0.30, "1080p": 0.50 },
+  },
+  "muse-video-2": {
+    mode: "per_second",
+    unitUSD: 0.09,
+    resUSD: { "720p": 0.09 },
+  },
+  "runway-gen4-turbo": {
+    mode: "per_second",
+    unitUSD: 0.08,
+    resUSD: { "720p": 0.08, "1080p": 0.15 },
+  },
   // Realtime Voice (USD per minute)
   "gpt-realtime": { mode: "per_minute", unitUSD: 0.24 },
   "gpt-realtime-mini": { mode: "per_minute", unitUSD: 0.08 },
@@ -248,6 +356,87 @@ export const VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD = {
   "gpt-realtime-2.1": { mode: "per_minute", unitUSD: 0.24 },
   "gpt-realtime-2.1-mini": { mode: "per_minute", unitUSD: 0.08 },
 };
+
+export function classifyVideoCostTier(baseUnitUSD) {
+  const u = Number(baseUnitUSD || 0);
+  if (!Number.isFinite(u) || u <= 0) return "balanced";
+  if (u <= 0.045) return "economy";
+  if (u <= 0.09) return "balanced";
+  return "flagship";
+}
+
+export function resolveVideoResolutionPricingMaps(modelID, fxRate = DEFAULT_FX_USD_TO_CNY, multiplier = UNIFORM_MARKUP_MULTIPLIER) {
+  const id = String(modelID || "").trim();
+  const known = VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD[id] || VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD[id.toLowerCase()];
+  if (!known || known.mode !== "per_second") return null;
+  const safeFx = Number.isFinite(Number(fxRate)) && Number(fxRate) > 0 ? Number(fxRate) : DEFAULT_FX_USD_TO_CNY;
+  const safeMult = Number.isFinite(Number(multiplier)) && Number(multiplier) >= 1.0 ? Number(multiplier) : UNIFORM_MARKUP_MULTIPLIER;
+  const resUSD = known.resUSD && typeof known.resUSD === "object"
+    ? { ...known.resUSD }
+    : { "720p": Number(known.unitUSD || 0) };
+  const resolutionPricesUSD = {};
+  const resolutionPricesYuan = {};
+  for (const [tier, rawUSD] of Object.entries(resUSD)) {
+    const u = Number(rawUSD);
+    if (Number.isFinite(u) && u > 0) {
+      resolutionPricesUSD[tier] = roundPrice4(u);
+      resolutionPricesYuan[tier] = roundPrice4(u * safeFx * safeMult);
+    }
+  }
+  const baseUSD = Number(known.unitUSD || Math.min(...Object.values(resolutionPricesUSD)));
+  return {
+    baseUSD: roundPrice4(baseUSD),
+    costTier: classifyVideoCostTier(baseUSD),
+    resolutionPricesUSD,
+    resolutionPricesYuan,
+  };
+}
+
+export function resolveVideoPerSecondPricing(model, resolution = "720p") {
+  const norm = String(resolution || "720p").trim().toLowerCase();
+  const targetTier = (norm === "480p" || norm === "1080p") ? norm : "720p";
+  const fx = Number(model?.fxUsdToCny || DEFAULT_FX_USD_TO_CNY);
+  const mult = Number(model?.markupMultiplier || UNIFORM_MARKUP_MULTIPLIER);
+  const params = model?.supportedParams || {};
+  const yuanMap = (params.resolutionPricesYuan && typeof params.resolutionPricesYuan === "object")
+    ? params.resolutionPricesYuan
+    : null;
+  const usdMap = (params.resolutionPricesUSD && typeof params.resolutionPricesUSD === "object")
+    ? params.resolutionPricesUSD
+    : null;
+  const fallbackMaps = resolveVideoResolutionPricingMaps(model?.id || model?.model_id, fx, mult);
+  const effYuanMap = yuanMap || fallbackMaps?.resolutionPricesYuan || null;
+  const effUSDMap = usdMap || fallbackMaps?.resolutionPricesUSD || null;
+
+  const pickTierKey = (mapObj) => {
+    if (!mapObj) return null;
+    if (mapObj[targetTier] > 0) return targetTier;
+    if (targetTier === "1080p" && mapObj["720p"] > 0) return "720p";
+    if (targetTier === "480p" && mapObj["720p"] > 0) return "720p";
+    const keys = Object.keys(mapObj).filter((k) => Number(mapObj[k]) > 0);
+    return keys[0] || null;
+  };
+
+  const resolvedKey = pickTierKey(effYuanMap) || pickTierKey(effUSDMap) || targetTier;
+  const mappedYuan = effYuanMap ? Number(effYuanMap[resolvedKey] || 0) : 0;
+  const mappedUSD = effUSDMap ? Number(effUSDMap[resolvedKey] || 0) : 0;
+  const fallbackYuan = Number(model?.unitPriceYuan ?? model?.unit_price_yuan ?? 0);
+  const fallbackUSD = Number(model?.officialUnitUSD ?? model?.official_unit_usd ?? 0);
+
+  const perSecondYuan = mappedYuan > 0
+    ? roundPrice4(mappedYuan)
+    : (mappedUSD > 0 ? roundPrice4(mappedUSD * fx * mult) : roundPrice4(fallbackYuan));
+  const officialPerSecondUSD = mappedUSD > 0
+    ? roundPrice4(mappedUSD)
+    : (fallbackUSD > 0 ? roundPrice4(fallbackUSD) : null);
+
+  return {
+    resolvedResolution: resolvedKey,
+    perSecondYuan,
+    officialPerSecondUSD,
+    costTier: params.costTier || fallbackMaps?.costTier || classifyVideoCostTier(officialPerSecondUSD || fallbackUSD),
+  };
+}
 
 /**
  * Extracts official USD base pricing from upstream `/v1/models` metadata if provided,
@@ -426,6 +615,10 @@ export function inferVendorFromModelID(modelID, upstreamProvider = "aihubmix") {
 }
 
 export const FRIENDLY_VIDEO_DISPLAY_NAMES = {
+  "doubao-seedance-1-0-pro-fast-251015": "即梦 Seedance 1.0 极速省钱",
+  "doubao-seedance-1-5-pro-251215": "即梦 Seedance 1.5 Pro（声画省钱）",
+  "doubao-seedance-1-0-pro-250528": "即梦 Seedance 1.0 Pro",
+  "wan2.5-i2v-preview": "通义万相 Wan 2.5 图生（省钱）",
   "kling-v3-omni": "可灵 3.0 Omni",
   "kling-video-o1": "可灵 Video O1",
   "doubao-seedance-2-0-fast-260128": "即梦 Seedance 2.0 Fast",
@@ -578,6 +771,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       };
     } else if (isWanVideo) {
       const isWan3 = lower.startsWith("wan3.");
+      const isWan25 = lower.startsWith("wan2.5");
       const isWan27R2V = lower.includes("wan2.7-r2v");
       const isWan27I2V = lower.includes("wan2.7-i2v");
       const isWan26I2V = lower.includes("wan2.6-i2v");
@@ -586,14 +780,14 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: isWan3 ? ["4", "5", "6", "8", "10", "15"] : (isWan26Plus ? ["4", "5", "8", "10", "15"] : ["5", "10"]),
         defaultSeconds: "5",
-        sizes: isWan3 ? ALL_VIDEO_SIZES : HD_VIDEO_SIZES,
+        sizes: (isWan3 || isWan25) ? ALL_VIDEO_SIZES : HD_VIDEO_SIZES,
         defaultSize: "1280x720",
-        supportedResolutions: isWan3 ? ["480p", "720p", "1080p"] : ["720p", "1080p"],
+        supportedResolutions: (isWan3 || isWan25) ? ["480p", "720p", "1080p"] : ["720p", "1080p"],
         supportsInputReference: supportsRef,
-        supportsFirstLastFrame: isWan3 || isWan27I2V || isWan26I2V || isWan27R2V,
+        supportsFirstLastFrame: isWan3 || isWan25 || isWan27I2V || isWan26I2V || isWan27R2V,
         supportsSubjectReference: isWan3 || isWan27R2V,
         maxRefImages: (isWan3 || isWan27R2V) ? 4 : (supportsRef ? 1 : 0),
-        supportsNativeAudio: isWan3 || isWan27I2V || isWan27R2V,
+        supportsNativeAudio: isWan3 || isWan25 || isWan27I2V || isWan27R2V,
         protocol: "aihubmix_videos",
       };
     } else if (isKling) {
@@ -611,17 +805,18 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         protocol: "aihubmix_kling",
       };
     } else if (isSeedance) {
-      const isFastOrMini = lower.includes("fast") || lower.includes("mini");
+      const isSeedance2FastOrMini = lower.includes("2-0-fast") || lower.includes("2-0-mini") || lower.includes("2.0-fast") || lower.includes("2.0-mini");
+      const isSeedance10 = lower.includes("1-0") || lower.includes("1.0");
       supportedParams = {
         seconds: lower.includes("2-5") ? ["4", "5", "6", "8", "10", "12", "15"] : ["4", "5", "6", "8", "10", "12"],
         defaultSeconds: "5",
-        sizes: isFastOrMini ? ["480x854", "854x480", "720x1280", "1280x720", "768x1024", "1024x1024"] : ALL_VIDEO_SIZES,
-        defaultSize: "1280x720",
-        supportedResolutions: isFastOrMini ? ["480p", "720p"] : ["480p", "720p", "1080p"],
+        sizes: isSeedance2FastOrMini ? ["480x854", "854x480", "720x1280", "1280x720", "768x1024", "1024x1024"] : ALL_VIDEO_SIZES,
+        defaultSize: "854x480",
+        supportedResolutions: isSeedance2FastOrMini ? ["480p", "720p"] : ["480p", "720p", "1080p"],
         supportsInputReference: true,
         supportsFirstLastFrame: true,
-        supportsSubjectReference: true,
-        maxRefImages: 4,
+        supportsSubjectReference: !isSeedance10,
+        maxRefImages: isSeedance10 ? 2 : 4,
         supportsNativeAudio: /seedance[._-]?(1[._-]?5|2)/i.test(lower),
         protocol: "aihubmix_seedance",
       };
@@ -942,6 +1137,26 @@ function serializeCatalogRow(row) {
   const pricingStatus = row.pricing_status === "priced" || (hasRetailPrice && row.pricing_status !== "pending_pricing")
     ? "priced"
     : "pending_pricing";
+  let enrichedParams = supportedParams;
+  if (pricingMode === "per_second" || capabilities.includes("video")) {
+    const fxVal = Number(row.fx_usd_to_cny || DEFAULT_FX_USD_TO_CNY);
+    const multVal = Number(row.markup_multiplier || UNIFORM_MARKUP_MULTIPLIER);
+    const maps = resolveVideoResolutionPricingMaps(row.model_id, fxVal, multVal);
+    if (maps) {
+      enrichedParams = {
+        ...supportedParams,
+        costTier: supportedParams.costTier || maps.costTier,
+        resolutionPricesUSD: supportedParams.resolutionPricesUSD || maps.resolutionPricesUSD,
+        resolutionPricesYuan: supportedParams.resolutionPricesYuan || maps.resolutionPricesYuan,
+      };
+    } else if (!enrichedParams.costTier) {
+      const approxUSD = Number(row.official_unit_usd || (unitCNY > 0 ? unitCNY / (fxVal * multVal) : 0));
+      enrichedParams = {
+        ...supportedParams,
+        costTier: classifyVideoCostTier(approxUSD),
+      };
+    }
+  }
   return {
     id: row.model_id,
     upstreamProvider: row.upstream_provider,
@@ -977,7 +1192,7 @@ function serializeCatalogRow(row) {
     officialReferenceNote: row.official_reference_note || "",
     supportsThinking: Boolean(row.supports_thinking),
     supportsReferenceImage: capabilities.includes("image_edit"),
-    supportedParams,
+    supportedParams: enrichedParams,
     enabled: Boolean(row.enabled),
     probeStatus: row.probe_status || "unverified",
     probeEndpoint: row.probe_endpoint || "",
@@ -1359,19 +1574,24 @@ export function buildAIHubMixNativeVideoPayload(modelID, {
     }, { allowFrames: true, allowRefs: true, maxRefs: 4 });
   }
 
-  // ByteDance Doubao Seedance 2.0 / 2.5
+  // ByteDance Doubao Seedance 1.0 / 1.5 / 2.0 / 2.5
   if (lower.includes("seedance")) {
-    const seedRes = (lower.includes("fast") || lower.includes("mini"))
+    const isSeedance2FastOrMini = lower.includes("2-0-fast") || lower.includes("2-0-mini") || lower.includes("2.0-fast") || lower.includes("2.0-mini");
+    const supportsAudio = /seedance[._-]?(1[._-]?5|2)/i.test(lower);
+    const seedRes = isSeedance2FastOrMini
       ? (resTier === "480p" ? "480p" : "720p")
       : resTier;
-    return attachMedia({
+    const payload = {
       model,
       prompt,
       duration: dur,
       aspect_ratio: aspectRatio,
       resolution: seedRes,
-      generate_audio: Boolean(wantAudio),
-    }, { allowFrames: true, allowRefs: true, maxRefs: 9 });
+    };
+    if (supportsAudio) {
+      payload.generate_audio = Boolean(wantAudio);
+    }
+    return attachMedia(payload, { allowFrames: true, allowRefs: true, maxRefs: lower.includes("1-0") ? 2 : 9 });
   }
 
   // OpenAI Sora 2 / Sora 2 Pro (STRICTLY size + duration; NO aspect_ratio or resolution!)

@@ -46,6 +46,10 @@ struct WuMindShortDramaView: View {
     @State private var showingMultiPlatformPublish = false
     @State private var roughCutPlayer: AVPlayer?
     @State private var isSavingToAlbum = false
+    @State private var showingHighCostBatchConfirm = false
+    @State private var pendingBatchCostYuan: Double = 0
+    @State private var pendingBatchCostUSD: Double = 0
+    @State private var pendingBatchShotCount: Int = 0
     @FocusState private var premiseFocused: Bool
 
     private var cardBg: Color { DS.Palette.cardSurface }
@@ -162,6 +166,21 @@ struct WuMindShortDramaView: View {
         }
         .onDisappear {
             roughCutPlayer?.pause()
+        }
+        .confirmationDialog(
+            "高价拍摄确认",
+            isPresented: $showingHighCostBatchConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("一键切极速省钱试拍（480p）") {
+                dramaStore.applyFastModePreset()
+            }
+            Button(String(format: "确认继续拍摄（约 ¥%.2f）", pendingBatchCostYuan), role: .destructive) {
+                dramaStore.shootAllUnrenderedShots()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(String(format: "本次待拍 %d 镜，按当前模型与分辨率预计 ¥%.2f（上游约 $%.2f）。建议先切到「极速省钱试拍（480p）」确认分镜与人脸后再升级高清重拍。", pendingBatchShotCount, pendingBatchCostYuan, pendingBatchCostUSD))
         }
     }
 
@@ -407,10 +426,18 @@ struct WuMindShortDramaView: View {
                     }
                 }
 
+                let batchEst = dramaStore.estimatedRemainingBatchCost(using: chatStore)
                 HStack(spacing: 8) {
                     Button {
                         if unrenderedCount > 0 {
-                            dramaStore.shootAllUnrenderedShots()
+                            if batchEst.yuan >= 15.0 || batchEst.upstreamUSD >= 1.4 {
+                                pendingBatchCostYuan = batchEst.yuan
+                                pendingBatchCostUSD = batchEst.upstreamUSD
+                                pendingBatchShotCount = batchEst.shotCount
+                                showingHighCostBatchConfirm = true
+                            } else {
+                                dramaStore.shootAllUnrenderedShots()
+                            }
                         } else {
                             withAnimation(.easeInOut(duration: 0.2)) { currentStep = .master }
                         }
@@ -420,7 +447,9 @@ struct WuMindShortDramaView: View {
                             Label(
                                 dramaStore.isBatchShooting
                                     ? "并发拍摄中…"
-                                    : (unrenderedCount > 0 ? "一键并发拍完剩余 (\(unrenderedCount))" : "前往「4 成片」合成"),
+                                    : (unrenderedCount > 0
+                                        ? String(format: "一键并发拍完剩余 (%d · 约 ¥%.2f)", unrenderedCount, batchEst.yuan)
+                                        : "前往「4 成片」合成"),
                                 systemImage: unrenderedCount > 0 ? "bolt.square.stack.fill" : "film.stack"
                             )
                         }
@@ -438,6 +467,11 @@ struct WuMindShortDramaView: View {
                         .buttonStyle(.bordered)
                         .frame(minHeight: 40)
                     }
+                }
+                if unrenderedCount > 0 && !dramaStore.isBatchShooting {
+                    Text(String(format: "本次待拍 %d 镜预估 ¥%.2f（上游约 $%.2f · 分辨率 %@）", batchEst.shotCount, batchEst.yuan, batchEst.upstreamUSD, dramaStore.project.resolution.shortLabel))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(batchEst.yuan >= 15.0 ? .orange : .secondary)
                 }
 
                 if failedCount > 0 && !dramaStore.isBatchShooting {
@@ -1158,14 +1192,50 @@ private struct WuMindGlobalModelBar: View {
             }
 
             if let current = activeModel {
+                let activeRes = dramaStore.project.resolution.rawValue
+                let economy = models.filter { $0.videoCostTier == "economy" }
+                let balanced = models.filter { $0.videoCostTier == "balanced" }
+                let flagship = models.filter { $0.videoCostTier == "flagship" }
                 Menu {
-                    ForEach(models) { model in
-                        Button {
-                            dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
-                        } label: {
-                            HStack {
-                                Text("\(model.displayName) · \(model.pricingSummary)")
-                                if model.id == current.id { Image(systemName: "checkmark") }
+                    if !economy.isEmpty {
+                        Section("极速省钱（推荐日常）") {
+                            ForEach(economy) { model in
+                                Button {
+                                    dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
+                                } label: {
+                                    HStack {
+                                        Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                        if model.id == current.id { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !balanced.isEmpty {
+                        Section("均衡声画") {
+                            ForEach(balanced) { model in
+                                Button {
+                                    dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
+                                } label: {
+                                    HStack {
+                                        Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                        if model.id == current.id { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !flagship.isEmpty {
+                        Section("电影旗舰（高价慎选）") {
+                            ForEach(flagship) { model in
+                                Button {
+                                    dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
+                                } label: {
+                                    HStack {
+                                        Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                        if model.id == current.id { Image(systemName: "checkmark") }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1176,9 +1246,9 @@ private struct WuMindGlobalModelBar: View {
                                 Text(current.displayName)
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(.primary)
-                                Text(current.pricingSummary)
+                                Text(current.pricingSummary(forResolution: activeRes))
                                     .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(DS.Palette.accent)
+                                    .foregroundStyle(current.videoCostTier == "flagship" ? .orange : DS.Palette.accent)
                             }
                             HStack(spacing: 5) {
                                 if current.supportedParams?.supportsInputReference == true {
@@ -1255,7 +1325,7 @@ private struct WuMindGlobalModelBar: View {
                         Button {
                             dramaStore.applyFastModePreset()
                         } label: {
-                            miniCapBadge("一键极速模式", color: .green)
+                            miniCapBadge("省钱试拍 480P", color: .green)
                         }
                         .buttonStyle(.plain)
                     }
@@ -1535,15 +1605,54 @@ private struct WuMindStoryboardShotCard: View {
             // Quick actions bar (available in BOTH Step 2 & Step 3!)
             HStack(spacing: 6) {
                 if chatStore.channel == .managed, !chatStore.enabledManagedVideoModels.isEmpty {
+                    let allModels = chatStore.enabledManagedVideoModels
+                    let economy = allModels.filter { $0.videoCostTier == "economy" }
+                    let balanced = allModels.filter { $0.videoCostTier == "balanced" }
+                    let flagship = allModels.filter { $0.videoCostTier == "flagship" }
+                    let activeRes = effectiveRes.rawValue
                     Menu {
-                        ForEach(chatStore.enabledManagedVideoModels) { model in
-                            Button {
-                                dramaStore.updateShotDetails(shotID: shot.id, preferredManagedModelID: model.id)
-                                Haptics.tap()
-                            } label: {
-                                HStack {
-                                    Text("\(model.displayName) · \(model.pricingSummary)")
-                                    if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
+                        if !economy.isEmpty {
+                            Section("极速省钱（推荐日常）") {
+                                ForEach(economy) { model in
+                                    Button {
+                                        dramaStore.updateShotDetails(shotID: shot.id, preferredManagedModelID: model.id)
+                                        Haptics.tap()
+                                    } label: {
+                                        HStack {
+                                            Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                            if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !balanced.isEmpty {
+                            Section("均衡声画") {
+                                ForEach(balanced) { model in
+                                    Button {
+                                        dramaStore.updateShotDetails(shotID: shot.id, preferredManagedModelID: model.id)
+                                        Haptics.tap()
+                                    } label: {
+                                        HStack {
+                                            Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                            if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !flagship.isEmpty {
+                            Section("电影旗舰（高价慎选）") {
+                                ForEach(flagship) { model in
+                                    Button {
+                                        dramaStore.updateShotDetails(shotID: shot.id, preferredManagedModelID: model.id)
+                                        Haptics.tap()
+                                    } label: {
+                                        HStack {
+                                            Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                            if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1985,9 +2094,32 @@ struct WuMindShotDetailStudioSheet: View {
                         // 3. Video Engine & Capability Check
                         Section("视频模型与锁脸能力") {
                             if chatStore.channel == .managed, !chatStore.enabledManagedVideoModels.isEmpty {
+                                let allModels = chatStore.enabledManagedVideoModels
+                                let economy = allModels.filter { $0.videoCostTier == "economy" }
+                                let balanced = allModels.filter { $0.videoCostTier == "balanced" }
+                                let flagship = allModels.filter { $0.videoCostTier == "flagship" }
+                                let activeRes = (shot.preferredResolution ?? dramaStore.project.resolution).rawValue
                                 Picker("视频模型", selection: $selectedManagedModelID) {
-                                    ForEach(chatStore.enabledManagedVideoModels) { model in
-                                        Text("\(model.displayName) · \(model.pricingSummary)").tag(model.id)
+                                    if !economy.isEmpty {
+                                        Section("极速省钱（推荐日常）") {
+                                            ForEach(economy) { model in
+                                                Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))").tag(model.id)
+                                            }
+                                        }
+                                    }
+                                    if !balanced.isEmpty {
+                                        Section("均衡声画") {
+                                            ForEach(balanced) { model in
+                                                Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))").tag(model.id)
+                                            }
+                                        }
+                                    }
+                                    if !flagship.isEmpty {
+                                        Section("电影旗舰（高价慎选）") {
+                                            ForEach(flagship) { model in
+                                                Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))").tag(model.id)
+                                            }
+                                        }
                                     }
                                 }
                                 .accessibilityIdentifier("ai.drama.reshoot.enginePicker")
@@ -2620,10 +2752,12 @@ struct WuMindShotDetailStudioSheet: View {
 
     private func computeCost(for plan: WuMindDramaShotGenerationPlan, activeManaged: WuMindCatalogModel?) -> Double {
         if let activeManaged {
-            if activeManaged.pricingMode == "per_second", activeManaged.unitPriceYuan > 0 {
-                return activeManaged.unitPriceYuan * Double(plan.generationDurationSeconds)
-            }
-            if activeManaged.unitPriceYuan > 0 { return activeManaged.unitPriceYuan }
+            let effRes = shot?.preferredResolution ?? dramaStore.project.resolution
+            let tiered = activeManaged.estimatedVideoCostYuan(
+                seconds: plan.generationDurationSeconds,
+                resolution: effRes.rawValue
+            )
+            if tiered > 0 { return tiered }
         }
         return plan.estimatedCostYuan
     }

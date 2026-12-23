@@ -124,8 +124,10 @@ struct AIVideoToolView: View {
     @State private var syncStatusNote: String? = nil
     @State private var aspect: AIVideoTool.AspectRatio = .landscape16x9
     @State private var durationSeconds = 5
-    @State private var resolution: AIVideoTool.Resolution = .hd720
+    @State private var resolution: AIVideoTool.Resolution = .sd480
     @State private var configuringProvider: AIProvider?
+    @State private var showingHighCostConfirm = false
+    @State private var pendingHighCostMessage = ""
 
     // Flagship I2V, camera, audio, enhancer & multi-job controls
     @State private var showingRefPhotoPicker = false
@@ -250,13 +252,21 @@ struct AIVideoToolView: View {
         return model.supportedDurations
     }
 
+    private var validResolutions: [AIVideoTool.Resolution] {
+        if useManagedGateway, let supported = activeManagedVideoModel?.supportedParams?.supportedResolutions, !supported.isEmpty {
+            let mapped = supported.compactMap { AIVideoTool.Resolution(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
+            if !mapped.isEmpty { return mapped }
+        }
+        return AIVideoTool.Resolution.allCases
+    }
+
     private var validAspects: [AIVideoTool.AspectRatio] {
         if useManagedGateway, let sizes = activeManagedVideoModel?.supportedParams?.sizes, !sizes.isEmpty {
             var out: [AIVideoTool.AspectRatio] = []
-            if sizes.contains(where: { $0 == "1280x720" || $0 == "1920x1080" || $0 == "1792x1024" }) {
+            if sizes.contains(where: { $0 == "854x480" || $0 == "1280x720" || $0 == "1920x1080" || $0 == "1792x1024" }) {
                 out.append(.landscape16x9)
             }
-            if sizes.contains(where: { $0 == "720x1280" || $0 == "1080x1920" || $0 == "1024x1792" }) {
+            if sizes.contains(where: { $0 == "480x854" || $0 == "720x1280" || $0 == "1080x1920" || $0 == "1024x1792" }) {
                 out.append(.portrait9x16)
             }
             if !out.isEmpty { return out }
@@ -462,6 +472,26 @@ struct AIVideoToolView: View {
             // video submission or polling task — returning to Launcher Home preserves all running tasks.
             sessionStore.activePlayer?.pause()
         }
+        .confirmationDialog(
+            "高价视频生成确认",
+            isPresented: $showingHighCostConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("改用最省钱模型（480p）") {
+                if let cheapest = wmStore.enabledManagedVideoModels.first {
+                    managedSelectedVideoID = cheapest.id
+                }
+                resolution = .sd480
+                clampParametersForActiveModel()
+                Haptics.select()
+            }
+            Button("确认按当前配置生成", role: .destructive) {
+                startGeneration(bypassCostWarning: true)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(pendingHighCostMessage)
+        }
     }
 
     private func clampParametersForActiveModel() {
@@ -470,6 +500,9 @@ struct AIVideoToolView: View {
         }
         if !validAspects.contains(aspect), let first = validAspects.first {
             aspect = first
+        }
+        if !validResolutions.contains(resolution), let first = validResolutions.first {
+            resolution = first
         }
     }
 
@@ -894,13 +927,47 @@ struct AIVideoToolView: View {
                 HStack(spacing: 7) {
                     Menu {
                         if useManagedGateway {
-                            ForEach(wmStore.enabledManagedVideoModels) { m in
-                                Button {
-                                    managedSelectedVideoID = m.id
-                                    clampParametersForActiveModel()
-                                } label: {
-                                    Label("\(m.displayName)（\(m.pricingSummary)）",
-                                          systemImage: m.id == activeModelID ? "checkmark" : "film")
+                            let allModels = wmStore.enabledManagedVideoModels
+                            let economy = allModels.filter { $0.videoCostTier == "economy" }
+                            let balanced = allModels.filter { $0.videoCostTier == "balanced" }
+                            let flagship = allModels.filter { $0.videoCostTier == "flagship" }
+                            if !economy.isEmpty {
+                                Section("极速省钱（推荐日常）") {
+                                    ForEach(economy) { m in
+                                        Button {
+                                            managedSelectedVideoID = m.id
+                                            clampParametersForActiveModel()
+                                        } label: {
+                                            Label("\(m.displayName)（\(m.pricingSummary(forResolution: resolution.rawValue))）",
+                                                  systemImage: m.id == activeModelID ? "checkmark" : "bolt.fill")
+                                        }
+                                    }
+                                }
+                            }
+                            if !balanced.isEmpty {
+                                Section("均衡声画") {
+                                    ForEach(balanced) { m in
+                                        Button {
+                                            managedSelectedVideoID = m.id
+                                            clampParametersForActiveModel()
+                                        } label: {
+                                            Label("\(m.displayName)（\(m.pricingSummary(forResolution: resolution.rawValue))）",
+                                                  systemImage: m.id == activeModelID ? "checkmark" : "film")
+                                        }
+                                    }
+                                }
+                            }
+                            if !flagship.isEmpty {
+                                Section("电影旗舰（高价慎选）") {
+                                    ForEach(flagship) { m in
+                                        Button {
+                                            managedSelectedVideoID = m.id
+                                            clampParametersForActiveModel()
+                                        } label: {
+                                            Label("\(m.displayName)（\(m.pricingSummary(forResolution: resolution.rawValue))）",
+                                                  systemImage: m.id == activeModelID ? "checkmark" : "sparkles")
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -923,6 +990,33 @@ struct AIVideoToolView: View {
                     }
                     .tint(.primary)
                     .accessibilityIdentifier("ai.video.model")
+
+                    Menu {
+                        ForEach(validResolutions) { res in
+                            Button {
+                                resolution = res
+                                Haptics.select()
+                            } label: {
+                                if useManagedGateway, let m = activeManagedVideoModel, m.pricingMode == "per_second" {
+                                    let rate = m.perSecondYuan(forResolution: res.rawValue)
+                                    Label(
+                                        String(format: "%@（¥%.2f/秒）", res.displayLabel, rate),
+                                        systemImage: resolution == res ? "checkmark" : "sparkles.rectangle.stack"
+                                    )
+                                } else {
+                                    Label(res.displayLabel, systemImage: resolution == res ? "checkmark" : "sparkles.rectangle.stack")
+                                }
+                            }
+                        }
+                    } label: {
+                        videoPill(
+                            icon: "sparkles.rectangle.stack",
+                            text: resolution.rawValue,
+                            highlighted: resolution != .sd480
+                        )
+                    }
+                    .tint(.primary)
+                    .accessibilityIdentifier("ai.video.resolution")
 
                     Menu {
                         ForEach(validAspects) { ratio in
@@ -1042,11 +1136,13 @@ struct AIVideoToolView: View {
 
             // Real-time cost estimate pill + balance
             if useManagedGateway, let m = activeManagedVideoModel, m.unitPriceYuan > 0 {
-                let est = m.pricingMode == "per_second" ? (m.unitPriceYuan * Double(durationSeconds)) : m.unitPriceYuan
+                let est = m.estimatedVideoCostYuan(seconds: durationSeconds, resolution: resolution.rawValue)
+                let estUSD = m.estimatedVideoUpstreamUSD(seconds: durationSeconds, resolution: resolution.rawValue)
+                    ?? (est / ((m.fxUsdToCny ?? 7.25) * (m.markupMultiplier ?? 1.5)))
                 HStack(spacing: 6) {
-                    Text(String(format: "预估 ¥%.2f（%d秒 · %@）", est, durationSeconds, m.displayName))
+                    Text(String(format: "预估 ¥%.2f（上游约 $%.2f · %d秒 · %@ · %@）", est, estUSD, durationSeconds, resolution.rawValue, m.displayName))
                         .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(DS.Palette.textPrimary)
+                        .foregroundStyle(est >= 5.0 ? .orange : DS.Palette.textPrimary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if wmStore.isBillingExempt {
@@ -1180,7 +1276,7 @@ struct AIVideoToolView: View {
         }
     }
 
-    private func startGeneration() {
+    private func startGeneration(bypassCostWarning: Bool = false) {
         let baseTrimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isGenerating, !baseTrimmed.isEmpty else { return }
         var effectivePrompt = baseTrimmed
@@ -1213,16 +1309,44 @@ struct AIVideoToolView: View {
                 errorMessage = "内置视频通道暂不可用，请联系管理员检查网关及视频模型。"
                 return
             }
+            let est = managedModel.estimatedVideoCostYuan(seconds: selectedDuration, resolution: selectedResolution.rawValue)
+            let estUSD = managedModel.estimatedVideoUpstreamUSD(seconds: selectedDuration, resolution: selectedResolution.rawValue)
+            if !bypassCostWarning && (est >= 5.0 || (estUSD ?? 0) >= 0.50) {
+                let usdPart = estUSD.map { String(format: "（上游约 $%.2f）", $0) } ?? ""
+                pendingHighCostMessage = "当前选择「\(managedModel.displayName)」\(selectedResolution.rawValue) · \(selectedDuration)s，预估费用约 ¥\(String(format: "%.2f", est))\(usdPart)。\n建议先切到「极速省钱」档 + 480p 试拍，确认效果后再升档导出。"
+                showingHighCostConfirm = true
+                return
+            }
             let preferredSize: String = {
                 let candidate: String
-                if selectedResolution == .fhd1080 {
-                    candidate = (selectedAspect == .portrait9x16) ? "1080x1920" : "1920x1080"
-                } else {
-                    candidate = (selectedAspect == .portrait9x16) ? "720x1280" : "1280x720"
+                switch selectedResolution {
+                case .sd480:
+                    switch selectedAspect {
+                    case .portrait9x16: candidate = "480x854"
+                    case .landscape16x9: candidate = "854x480"
+                    case .square1x1: candidate = "480x480"
+                    }
+                case .fhd1080:
+                    switch selectedAspect {
+                    case .portrait9x16: candidate = "1080x1920"
+                    case .landscape16x9: candidate = "1920x1080"
+                    case .square1x1: candidate = "1440x1440"
+                    }
+                case .hd720:
+                    switch selectedAspect {
+                    case .portrait9x16: candidate = "720x1280"
+                    case .landscape16x9: candidate = "1280x720"
+                    case .square1x1: candidate = "720x720"
+                    }
                 }
                 if let allowed = managedModel.supportedParams?.sizes, !allowed.isEmpty {
                     if allowed.contains(candidate) { return candidate }
-                    let hdFallback = (selectedAspect == .portrait9x16) ? "720x1280" : "1280x720"
+                    let hdFallback: String
+                    switch selectedAspect {
+                    case .portrait9x16: hdFallback = "720x1280"
+                    case .landscape16x9: hdFallback = "1280x720"
+                    case .square1x1: hdFallback = "720x720"
+                    }
                     if allowed.contains(hdFallback) { return hdFallback }
                     return allowed[0]
                 }
@@ -1235,7 +1359,12 @@ struct AIVideoToolView: View {
                 title: String(baseTrimmed.prefix(40)),
                 prompt: trimmed,
                 modelID: managedModel.id,
-                params: ["seconds": "\(selectedDuration)", "size": sizeStr, "channel": "managed"],
+                params: [
+                    "seconds": "\(selectedDuration)",
+                    "size": sizeStr,
+                    "resolution": selectedResolution.rawValue,
+                    "channel": "managed"
+                ],
                 status: "queued",
                 progress: 5,
                 idempotencyKey: idemKey
@@ -1272,7 +1401,9 @@ struct AIVideoToolView: View {
                         size: sizeStr,
                         idempotencyKey: idemKey,
                         inputReference: submittedRef,
-                        soundEnabled: submittedSound
+                        soundEnabled: submittedSound,
+                        resolution: selectedResolution.rawValue,
+                        aspectRatio: selectedAspect.rawValue
                     )
                 } catch is CancellationError {
                     isGenerating = false

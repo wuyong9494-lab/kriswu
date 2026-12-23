@@ -997,7 +997,8 @@ public enum WuMindDramaResolution: String, CaseIterable, Codable, Identifiable, 
 
     public var aiVideoResolution: AIVideoTool.Resolution {
         switch self {
-        case .sd480, .hd720: return .hd720
+        case .sd480: return .sd480
+        case .hd720: return .hd720
         case .fhd1080: return .fhd1080
         }
     }
@@ -1574,7 +1575,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         genre: WuMindDramaGenre = .suspense,
         targetDurationSeconds: Int = 60,
         episodeSynopsis: String = "",
-        resolution: WuMindDramaResolution = .hd720,
+        resolution: WuMindDramaResolution = .sd480,
         aspectRatio: WuMindDramaAspectRatio = .portrait9x16,
         visualStyleAnchor: String = "",
         autoLockCharacterPortraits: Bool = true,
@@ -1632,7 +1633,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         let genre = try c.decodeIfPresent(WuMindDramaGenre.self, forKey: .genre) ?? .suspense
         let targetDuration = try c.decodeIfPresent(Int.self, forKey: .targetDurationSeconds) ?? 60
         let episodeSynopsis = try c.decodeIfPresent(String.self, forKey: .episodeSynopsis) ?? ""
-        let resolution = try c.decodeIfPresent(WuMindDramaResolution.self, forKey: .resolution) ?? .hd720
+        let resolution = try c.decodeIfPresent(WuMindDramaResolution.self, forKey: .resolution) ?? .sd480
         let aspectRatio = try c.decodeIfPresent(WuMindDramaAspectRatio.self, forKey: .aspectRatio) ?? .portrait9x16
         let styleAnchor = try c.decodeIfPresent(String.self, forKey: .visualStyleAnchor) ?? ""
         let autoLock = try c.decodeIfPresent(Bool.self, forKey: .autoLockCharacterPortraits) ?? true

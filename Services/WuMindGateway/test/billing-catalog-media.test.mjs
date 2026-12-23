@@ -905,7 +905,7 @@ try {
   assert.deepEqual(badDur.data.allowedSeconds, ["4", "8", "12"]);
   assert.equal(upstreamCalls.length, callsBeforeBadDur);
 
-  // 7b. Valid 4s / 1280x720 Sora 2 submit -> reserves ¥4.00 (4s * ¥1.00/s)
+  // 7b. Valid 4s / 1280x720 Sora 2 submit -> reserves ¥4.35 (4s * ¥1.0875/s verified 720p tier)
   const vidCreate = await call("POST", "/v1/videos", {
     model: "sora-2",
     prompt: "雨夜霓虹街道慢镜头",
@@ -913,13 +913,13 @@ try {
     size: "1280x720",
   }, { ...authA, "Idempotency-Key": "vid-sora-1" });
   assert.equal(vidCreate.status, 200);
-  assert.equal(vidCreate.data.reservedYuan, 4);
+  assert.equal(vidCreate.data.reservedYuan, 4.35);
   const jobID = vidCreate.data.id;
   const upJobID = vidCreate.data.upstreamJobID;
 
-  // Balance still unchanged while reservedYuan == 4
+  // Balance still unchanged while reservedYuan == 4.35
   const meDuringVid = await call("GET", "/v1/account/me", null, authA);
-  assert.equal(meDuringVid.data.reservedYuan, 4);
+  assert.equal(meDuringVid.data.reservedYuan, 4.35);
   assert.equal(meDuringVid.data.balanceYuan, balAfterEdit);
 
   // Duplicate submit with same Idempotency-Key returns same job without double-reserving
@@ -932,17 +932,17 @@ try {
   assert.equal(vidDup.status, 200);
   assert.equal(vidDup.data.id, jobID);
   assert.equal(vidDup.data.idempotentReplay, true);
-  assert.equal((await call("GET", "/v1/account/me", null, authA)).data.reservedYuan, 4);
+  assert.equal((await call("GET", "/v1/account/me", null, authA)).data.reservedYuan, 4.35);
 
-  // Complete upstream video -> poll settles ¥4.00 ONCE and returns contentPath
+  // Complete upstream video -> poll settles ¥4.35 ONCE and returns contentPath
   mockVideoStates.set(upJobID, { id: upJobID, status: "completed", progress: 100 });
   const vidDone = await call("GET", `/v1/videos/${jobID}`, null, authA);
   assert.equal(vidDone.status, 200);
   assert.equal(vidDone.data.status, "completed");
-  assert.equal(vidDone.data.billing.costYuan, 4);
+  assert.equal(vidDone.data.billing.costYuan, 4.35);
   const meAfterVid = await call("GET", "/v1/account/me", null, authA);
   assert.equal(meAfterVid.data.reservedYuan, 0);
-  assert.equal(Math.round((balAfterEdit - meAfterVid.data.balanceYuan) * 10000) / 10000, 4);
+  assert.equal(Math.round((balAfterEdit - meAfterVid.data.balanceYuan) * 10000) / 10000, 4.35);
 
   // Download MP4 content validates ftyp header
   const mp4Res = await call("GET", `/v1/videos/${jobID}/content`, null, authA);

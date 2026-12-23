@@ -344,7 +344,7 @@ try {
      VALUES ('sora-2', 'aihubmix', 'OpenAI', 'Sora 2', '["video"]', 'per_second', 1.0, '{"seconds":["4","8","12"],"sizes":["1280x720"],"protocol":"aihubmix_videos"}', 1, 'verified', 0)`
   ).run();
 
-  // 1st 8s video (¥8 <= ¥10 cap) succeeds and stays in-flight (queued, ledger still ¥0!)
+  // 1st 8s video (¥8.70 verified 720p tier <= ¥10 cap) succeeds and stays in-flight (queued, ledger still ¥0!)
   const v1 = await call("POST", "/v1/videos", {
     model: "sora-2",
     prompt: "First parallel exempt video",
@@ -353,7 +353,7 @@ try {
   }, { Authorization: `Bearer ${tokenB}`, "Idempotency-Key": "exempt-vid-1" });
   assert.equal(v1.status, 200, `Expected 1st exempt video to succeed: ${JSON.stringify(v1.json)}`);
 
-  // 2nd 8s video submitted concurrently (¥8 in-flight + ¥8 new = ¥16 > ¥10 cap) MUST be blocked 429!
+  // 2nd 8s video submitted concurrently (¥8.70 in-flight + ¥8.70 new = ¥17.40 > ¥10 cap) MUST be blocked 429!
   const v2 = await call("POST", "/v1/videos", {
     model: "sora-2",
     prompt: "Second parallel exempt video bypassing budget",
@@ -362,7 +362,7 @@ try {
   }, { Authorization: `Bearer ${tokenB}`, "Idempotency-Key": "exempt-vid-2" });
   assert.equal(v2.status, 429, "In-flight exempt video cost MUST be counted against daily cap");
   assert.equal(v2.json.code, "admin_exempt_daily_cap_exceeded");
-  assert.equal(v2.json.inflightYuan, 8);
+  assert.equal(v2.json.inflightYuan, 8.7);
 
   // =========================================================================
   // TEST 3: P0 Legacy Payment Orders Reconciliation (`GET /v1/admin/reconcile-orders`)

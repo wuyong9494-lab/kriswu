@@ -466,20 +466,49 @@ final class WuMindShortDramaStore: ObservableObject {
 
     func applyFastModePreset() {
         let models = WuMindStore.shared.enabledManagedVideoModels
-        if let fastHit = models.first(where: { $0.id.lowercased().contains("seedance") && $0.id.lowercased().contains("fast") })
+        if let cheapHit = models.first(where: { $0.id.lowercased().contains("seedance-1-0-pro-fast") })
+            ?? models.first(where: { $0.id.lowercased().contains("seedance-1-5-pro") })
             ?? models.first(where: { $0.id.lowercased().contains("seedance") && $0.id.lowercased().contains("mini") })
-            ?? models.first(where: { $0.id.lowercased().contains("omni-1.1") })
-            ?? models.first(where: { $0.id.lowercased().contains("kling") })
+            ?? models.first(where: { $0.videoCostTier == "economy" })
             ?? models.first {
-            applyDefaultManagedModelToAllShots(fastHit.id, includeRendered: false)
+            applyDefaultManagedModelToAllShots(cheapHit.id, includeRendered: false)
         }
-        project.resolution = .hd720
+        project.resolution = .sd480
         maxParallelShots = 3
         project.updatedAt = Date()
         persistProject()
         lastError = nil
-        lastNotice = "已开启「极速出片模式」：优先高速模型 + 720P + 3路并发渲染（约提速 3 倍）。"
+        lastNotice = "已开启「极速省钱试拍」：最省钱模型 + 480P + 3 路并发，满意后可单镜升级 720P/1080P 精修。"
         Haptics.success()
+    }
+
+    func estimatedRemainingBatchCost(using chatStore: WuMindStore) -> (yuan: Double, upstreamUSD: Double, shotCount: Int) {
+        let pending = project.shots.filter { $0.activeTake == nil }
+        var totalYuan = 0.0
+        var totalUSD = 0.0
+        for shot in pending {
+            let effRes = shot.preferredResolution ?? project.resolution
+            if chatStore.channel == .managed, let model = resolvedManagedVideoModel(for: shot) {
+                let allowed = model.supportedParams?.seconds ?? shot.preferredEngine.supportedDurations
+                let sec = WuMindShortDramaEngine.recommendedGenerationDuration(
+                    for: shot,
+                    allowedDurations: allowed,
+                    autoExtendForDialogue: !shot.userDidCustomTrim
+                )
+                let yuan = model.estimatedVideoCostYuan(seconds: sec, resolution: effRes.rawValue)
+                totalYuan += yuan
+                if let usd = model.estimatedVideoUpstreamUSD(seconds: sec, resolution: effRes.rawValue) {
+                    totalUSD += usd
+                } else {
+                    totalUSD += yuan / ((model.fxUsdToCny ?? 7.25) * (model.markupMultiplier ?? 1.5))
+                }
+            } else {
+                let plan = generationPlan(for: shot, engine: shot.preferredEngine)
+                totalYuan += plan.estimatedCostYuan
+                totalUSD += plan.estimatedCostYuan / (7.25 * 1.5)
+            }
+        }
+        return (yuan: totalYuan, upstreamUSD: totalUSD, shotCount: pending.count)
     }
 
     func updateShotDuration(shotID: UUID, seconds: Double) {
@@ -908,40 +937,87 @@ final class WuMindShortDramaStore: ObservableObject {
         }
     }
 
-    private func lockPortraitsInParallel(characterIDs: [UUID]) async -> Int {
-        guard !characterIDs.isEmpty else { return 0 }
-        let unique = Array(Set(characterIDs))
-        var ok = 0
+    private nonisolated static func runBoundedPool<Item: Sendable>(
+        items: [Item],
+        maxConcurrency: Int,
+        onStart: (@Sendable (Int, Int, Int) async -> Void)? = nil,
+        onStep: (@Sendable (Int, Int, Int) async -> Void)? = nil,
+        worker: @escaping @Sendable (Item) async -> Bool
+    ) async -> (done: Int, failed: Int) {
+        guard !items.isEmpty else { return (0, 0) }
+        var doneCount = 0
+        var failedCount = 0
+        var nextIdx = 0
+        var activeWorkers = 0
         await withTaskGroup(of: Bool.self) { group in
-            let maxWorkers = min(3, unique.count)
-            var nextIdx = 0
-            for _ in 0..<maxWorkers {
-                let cid = unique[nextIdx]
+            let initial = min(max(1, maxConcurrency), items.count)
+            for _ in 0..<initial {
+                let item = items[nextIdx]
                 nextIdx += 1
-                group.addTask { @MainActor [weak self] in
-                    guard let self else { return false }
-                    if let b64 = await self.ensureCharacterPortraitLocked(characterID: cid, forceRegenerate: false), !b64.isEmpty {
-                        return true
-                    }
-                    return false
+                activeWorkers += 1
+                group.addTask {
+                    await worker(item)
                 }
             }
-            for await success in group {
-                if success { ok += 1 }
-                if nextIdx < unique.count, !Task.isCancelled {
-                    let cid = unique[nextIdx]
+            if let onStart {
+                await onStart(activeWorkers, doneCount, failedCount)
+            }
+            for await ok in group {
+                activeWorkers = max(0, activeWorkers - 1)
+                if ok {
+                    doneCount += 1
+                } else {
+                    failedCount += 1
+                }
+                if nextIdx < items.count, !Task.isCancelled {
+                    let item = items[nextIdx]
                     nextIdx += 1
-                    group.addTask { @MainActor [weak self] in
-                        guard let self else { return false }
-                        if let b64 = await self.ensureCharacterPortraitLocked(characterID: cid, forceRegenerate: false), !b64.isEmpty {
-                            return true
-                        }
-                        return false
+                    activeWorkers += 1
+                    group.addTask {
+                        await worker(item)
                     }
+                }
+                if let onStep {
+                    await onStep(activeWorkers, doneCount, failedCount)
                 }
             }
         }
-        return ok
+        return (doneCount, failedCount)
+    }
+
+    private func lockPortraitsInParallel(characterIDs: [UUID]) async -> Int {
+        guard !characterIDs.isEmpty else { return 0 }
+        let unique = Array(Set(characterIDs))
+        let result = await Self.runBoundedPool(
+            items: unique,
+            maxConcurrency: 3
+        ) { [weak self] cid in
+            guard let self else { return false }
+            return await self.lockSinglePortraitForPool(characterID: cid)
+        }
+        return result.done
+    }
+
+    private func lockSinglePortraitForPool(characterID cid: UUID) async -> Bool {
+        if let b64 = await self.ensureCharacterPortraitLocked(characterID: cid, forceRegenerate: false), !b64.isEmpty {
+            return true
+        }
+        return false
+    }
+
+    private func executeSingleShotForPool(shotID sid: UUID) async -> Bool {
+        guard let shot = self.project.shots.first(where: { $0.id == sid }) else {
+            return false
+        }
+        return await self.executeSingleShot(
+            shotID: sid,
+            engine: shot.preferredEngine,
+            preferredManagedModelID: shot.preferredManagedModelID,
+            reshootInstruction: "",
+            keepDialogueAndVoice: true,
+            updatedDialogue: nil,
+            suppressGlobalError: true
+        )
     }
 
     func regenerateShotKeyframe(shotID: UUID) {
@@ -1278,71 +1354,25 @@ final class WuMindShortDramaStore: ObservableObject {
             if Task.isCancelled { return }
 
             // Phase 2: Bounded parallel worker pool (default 3× speed)
-            var doneCount = 0
-            var failedCount = 0
-            var nextIdx = 0
-            var activeWorkers = 0
-
-            @MainActor
-            func updateBanner(active: Int, done: Int, failed: Int) {
-                let failPart = failed > 0 ? " · 失败 \(failed)" : ""
-                self.batchProgressText = "\(label)中（并行 \(active) 路 · 已完成 \(done)/\(total)\(failPart)）"
-            }
-
-            await withTaskGroup(of: (UUID, Bool).self) { group in
-                let initial = min(concurrency, targetIDs.count)
-                for _ in 0..<initial {
-                    let sid = targetIDs[nextIdx]
-                    nextIdx += 1
-                    activeWorkers += 1
-                    group.addTask { @MainActor [weak self] in
-                        guard let self, let shot = self.project.shots.first(where: { $0.id == sid }) else {
-                            return (sid, false)
-                        }
-                        let ok = await self.executeSingleShot(
-                            shotID: sid,
-                            engine: shot.preferredEngine,
-                            preferredManagedModelID: shot.preferredManagedModelID,
-                            reshootInstruction: "",
-                            keepDialogueAndVoice: true,
-                            updatedDialogue: nil,
-                            suppressGlobalError: true
-                        )
-                        return (sid, ok)
-                    }
-                }
-                updateBanner(active: activeWorkers, done: doneCount, failed: failedCount)
-
-                for await (_, ok) in group {
-                    activeWorkers = max(0, activeWorkers - 1)
-                    if ok {
-                        doneCount += 1
-                    } else {
-                        failedCount += 1
-                    }
-                    if nextIdx < targetIDs.count, !Task.isCancelled {
-                        let sid = targetIDs[nextIdx]
-                        nextIdx += 1
-                        activeWorkers += 1
-                        group.addTask { @MainActor [weak self] in
-                            guard let self, let shot = self.project.shots.first(where: { $0.id == sid }) else {
-                                return (sid, false)
-                            }
-                            let nextOK = await self.executeSingleShot(
-                                shotID: sid,
-                                engine: shot.preferredEngine,
-                                preferredManagedModelID: shot.preferredManagedModelID,
-                                reshootInstruction: "",
-                                keepDialogueAndVoice: true,
-                                updatedDialogue: nil,
-                                suppressGlobalError: true
-                            )
-                            return (sid, nextOK)
-                        }
-                    }
-                    updateBanner(active: activeWorkers, done: doneCount, failed: failedCount)
+            let onUpdate: @Sendable (Int, Int, Int) async -> Void = { [weak self] active, done, failed in
+                await MainActor.run {
+                    guard let self else { return }
+                    let failPart = failed > 0 ? " · 失败 \(failed)" : ""
+                    self.batchProgressText = "\(label)中（并行 \(active) 路 · 已完成 \(done)/\(total)\(failPart)）"
                 }
             }
+
+            let poolResult = await Self.runBoundedPool(
+                items: targetIDs,
+                maxConcurrency: concurrency,
+                onStart: onUpdate,
+                onStep: onUpdate
+            ) { [weak self] sid in
+                guard let self else { return false }
+                return await self.executeSingleShotForPool(shotID: sid)
+            }
+            let doneCount = poolResult.done
+            let failedCount = poolResult.failed
 
             if !Task.isCancelled {
                 if failedCount == 0 {
@@ -1680,11 +1710,9 @@ final class WuMindShortDramaStore: ObservableObject {
         let timelineSec = shot.durationSeconds
         let estimatedCost: Double = {
             if let managedModel {
-                if managedModel.pricingMode == "per_second", managedModel.unitPriceYuan > 0 {
-                    return managedModel.unitPriceYuan * Double(durationInt)
-                }
-                if managedModel.unitPriceYuan > 0 {
-                    return managedModel.unitPriceYuan
+                let tiered = managedModel.estimatedVideoCostYuan(seconds: durationInt, resolution: effectiveResolution.rawValue)
+                if tiered > 0 {
+                    return tiered
                 }
             }
             return genPlan.estimatedCostYuan

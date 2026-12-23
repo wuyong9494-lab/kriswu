@@ -291,7 +291,15 @@ final class WuMindStore: ObservableObject {
 
         _cachedEnabledManagedImageModels = callable.filter { $0.supportsTextToImage || $0.supportsImageEdit }
         _cachedEnabledManagedImageEditModels = callable.filter(\.supportsImageEdit)
-        _cachedEnabledManagedVideoModels = callable.filter(\.supportsVideo)
+        _cachedEnabledManagedVideoModels = callable.filter(\.supportsVideo).sorted { lhs, rhs in
+            if lhs.videoCostTierRank != rhs.videoCostTierRank {
+                return lhs.videoCostTierRank < rhs.videoCostTierRank
+            }
+            if abs(lhs.unitPriceYuan - rhs.unitPriceYuan) > 0.0001 {
+                return lhs.unitPriceYuan < rhs.unitPriceYuan
+            }
+            return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
+        }
         updateActiveManagedModelCache()
     }
 

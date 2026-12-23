@@ -196,11 +196,11 @@ try {
   // 1b. Normal user CANNOT grant themselves billing_exempt -> 403
   assert.equal((await call("POST", "/v1/admin/users/billing-exempt", { userID: regUser.data.userID, exempt: true }, userAuth)).status, 403);
 
-  // 1c. Server grants billing_exempt ONLY to admin account (with daily cap ¥10)
+  // 1c. Server grants billing_exempt ONLY to admin account (with daily cap ¥8)
   const grantRes = await call("POST", "/v1/admin/users/billing-exempt", {
     userID: regAdmin.data.userID,
     exempt: true,
-    dailyCostCapYuan: 10,
+    dailyCostCapYuan: 8,
   }, adminHdr);
   assert.equal(grantRes.status, 200);
   assert.equal(grantRes.data.billingExempt, true);
@@ -228,16 +228,16 @@ try {
   const admVidDone = await call("GET", `/v1/videos/${admVid.data.id}`, null, adminAuth);
   assert.equal(admVidDone.status, 200);
   assert.equal(admVidDone.data.billing.adminExempt, true);
-  assert.equal(admVidDone.data.billing.upstreamCostYuan, 8); // 4s * ¥2/s
+  assert.equal(admVidDone.data.billing.upstreamCostYuan, 4.35); // 4s * ¥1.0875/s (verified 720p tier)
 
   // Verify admin App wallet balance is STILL ¥0, while upstreamSpentYuan & ledger recorded exact usage!
   const admMe = await call("GET", "/v1/account/me", null, adminAuth);
   assert.equal(admMe.data.balanceYuan, 0, "Admin wallet balance MUST stay ¥0");
   assert.equal(admMe.data.billingExempt, true);
-  assert.ok(admMe.data.upstreamSpentYuan > 8.3, `Expected tracked upstream cost > ¥8.30, got ${admMe.data.upstreamSpentYuan}`);
-  assert.ok(admMe.data.ledger.some((l) => l.kind === "admin_exempt_video" && l.upstreamCostYuan === 8 && l.costYuan === 0));
+  assert.ok(admMe.data.upstreamSpentYuan > 4.65, `Expected tracked upstream cost > ¥4.65, got ${admMe.data.upstreamSpentYuan}`);
+  assert.ok(admMe.data.ledger.some((l) => l.kind === "admin_exempt_video" && l.upstreamCostYuan === 4.35 && l.costYuan === 0));
 
-  // 1e. Daily upstream cost cap protects against runaway video spend (already spent ¥8.31; another ¥8 video exceeds ¥10 cap -> 429!)
+  // 1e. Daily upstream cost cap protects against runaway video spend (already spent ¥4.65+; another ¥4.35 video exceeds ¥8 cap -> 429!)
   const overCapVid = await call("POST", "/v1/videos", { model: "sora-2", prompt: "超出每日上限", seconds: "4", size: "1280x720" }, { ...adminAuth, "Idempotency-Key": "adm-vid-2" });
   assert.equal(overCapVid.status, 429);
   assert.equal(overCapVid.data.code, "admin_exempt_daily_cap_exceeded");
@@ -304,7 +304,7 @@ try {
   const admRow = usersList.data.users.find((u) => u.userID === regAdmin.data.userID);
   assert.equal(admRow.registeredRole, "admin");
   assert.ok(admRow.requestCount >= 3);
-  assert.ok(admRow.upstreamSpentYuan > 8.3);
+  assert.ok(admRow.upstreamSpentYuan > 4.65);
 
   // =========================================================================
   // 4. Private Cross-Device "My Works" (`user_works`): Privacy, Versioning, Recovery
