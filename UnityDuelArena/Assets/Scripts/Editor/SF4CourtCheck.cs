@@ -1587,6 +1587,7 @@ namespace BladeRift.SF4.Editor
                 // redundant stills used by the separate grip and scene audits.
                 bool filmFit = fitOnly && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
                 string filmSwings = fitOnly && !filmFit ? Environment.GetEnvironmentVariable("COURT_SWINGS") : null;
+                bool filmSpacing = filmSwings == "space";
                 bool filmPivots = fitOnly && Environment.GetEnvironmentVariable("COURT_PIVOTS") == "1";
                 var formKeys = (fullArc || fitOnly) && armLog!=null
                     ? new HashSet<string>(StringComparer.Ordinal) {
@@ -1820,7 +1821,7 @@ namespace BladeRift.SF4.Editor
                     using var stepMesh = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"opener_mesh_{side}.csv"),false) : null;
                     stepMesh?.WriteLine(surfaceHeader);
-                    using var stepBody = auditGrip
+                    using var stepBody = auditGrip || filmSpacing
                         ? new StreamWriter(Path.Combine(dir,$"opener_body_{side}.csv"),false) : null;
                     stepBody?.WriteLine("test,t,age,source,x,y,z,freeX,freeY,freeZ");
                     using var surfaceAudit = auditGrip
@@ -2019,13 +2020,13 @@ namespace BladeRift.SF4.Editor
                         else if (entrySample && filmCuts) MeasureSwordHand(openingLog,cam,f,g,grip,key,tick);
                         // Check the first live cut and the short approach to a
                         // crossing from the game camera, before detail views.
-                        if (auditGrip && freeArm!=null && freeHand!=null && ((key=="jab" && tick<=25) ||
+                        if (stepBody!=null && freeArm!=null && freeHand!=null && ((key=="jab" && tick<=25) ||
                             (key=="combo" && tick<=24) ||
                             (key=="cross" && Mathf.Abs(gap-1.30f)<.001f && tick>=4 && tick<=18)))
                         {
                             stepBody.WriteLine(string.Join(",",key,tick,f.MoveAge,f.SourceClip,
                                 CourtPos(arm.position-freeArm.position),CourtPos(freeHand.position-f.transform.position)));
-                            if (key=="jab" && (tick<=10 || tick>=16) || key=="cross")
+                            if (auditGrip && (key=="jab" && (tick<=10 || tick>=16) || key=="cross"))
                                 MeasureSwordHand(stepGlove,cam,f,g,grip,key,tick,stepMesh);
                         }
                         // The reply loop ends on the sixteenth idle step. Skipping
@@ -2039,7 +2040,8 @@ namespace BladeRift.SF4.Editor
                         string liveJpeg=null;
                         void SaveLiveJpeg(string name,bool warmup=false)
                         {
-                            if (fitOnly && (!filmFit || !name.StartsWith("form_",StringComparison.Ordinal))) return;
+                            if (fitOnly && !(filmFit && name.StartsWith("form_",StringComparison.Ordinal)) &&
+                                !(filmSpacing && name.StartsWith("cross_",StringComparison.Ordinal))) return;
                             var destination=Path.Combine(dir,name);
                             if (liveJpeg==null)
                             {
@@ -2190,7 +2192,8 @@ namespace BladeRift.SF4.Editor
                         }
                         // Sample the same live camera as the full reel, with the
                         // simulation tick in each filename for A/B inspection.
-                        if ((filmSwings == "1" || (filmSwings == "link" && key == "combo")) &&
+                        if ((filmSwings == "1" || (filmSwings == "link" && key == "combo") ||
+                             (filmSpacing && key == "forward")) &&
                             tick % 2 == 0 && (key switch
                         {
                             "jab" => tick <= 26,
