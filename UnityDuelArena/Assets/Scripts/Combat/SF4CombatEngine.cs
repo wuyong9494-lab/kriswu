@@ -5963,6 +5963,7 @@ return;
             }
             var data = SF4HeroCatalog.FrameData(f.Hero, move, f.IsBeastForm, chargeTicks);
             f.CurrentMove = move;
+            f.HeavyMetGuard = false;
             f.MoveAge = 0;
             if (CourtActive) { f.RiposteWindowTicks = f.ParryWindowTicks = 0; f.CatchTicks = 0; }
             f.MoveChargeTicks = chargeTicks;
@@ -6801,6 +6802,11 @@ if (cornerWallSplat) breaksBlockNow = true;
                     hitFeel?.TriggerImpact(new Vector2(atk.Facing, 0f), heavy, false, isBlock: true);
                     if (CourtActive)
                     {
+                        // Only a held guard that survived first contact. A late
+                        // block is already on the low line and must not jump up.
+                        if (atk.Hero == HeroId.WuYong && data.move == MoveId.Heavy &&
+                            !atk.MoveStartedAirborne && atk.MoveAge == data.startup)
+                            atk.HeavyMetGuard = true;
                         // A small cold reflection at the actual crossing. Keep
                         // the longer gold accent for an active deflection.
                         CourtFlash steel = atk.Hero == HeroId.WuYong && data.move == MoveId.Heavy

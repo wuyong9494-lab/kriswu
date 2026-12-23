@@ -245,6 +245,46 @@ namespace BladeRift.SF4
             return (uint)index < heavyExit.Length ? heavyExit[index] : source;
         }
 
+        // On a solid block at the first active frame the point springs up.
+        // The elbow gives first, then the upper arm carries the pommel around
+        // the planted shin. Keep the normal local wrist, grip and finger keys.
+        // Shoulder in the facing plane, forearm local, ages 23 through 34.
+        static readonly (Quaternion arm, Quaternion elbow)[] checkedHeavy =
+        {
+            (new Quaternion(-0.22224079f, 0.95719326f, 0.18315853f, 0.02903543f),
+             new Quaternion(0.28766831f, 0.24007855f, -0.04229145f, 0.92618608f)),
+            (new Quaternion(-0.24439986f, 0.95149669f, 0.18068105f, -0.04771903f),
+             new Quaternion(0.32337885f, 0.19618472f, -0.06160903f, 0.92365686f)),
+            (new Quaternion(-0.27499611f, 0.93834056f, 0.20161240f, -0.05697867f),
+             new Quaternion(0.35347471f, 0.18187994f, -0.07141453f, 0.91480888f)),
+            (new Quaternion(-0.31072524f, 0.91898085f, 0.23683205f, -0.05324092f),
+             new Quaternion(0.37849453f, 0.16946265f, -0.08027389f, 0.90641073f)),
+            (new Quaternion(-0.33376441f, 0.89652591f, 0.29000052f, -0.02724532f),
+             new Quaternion(0.40585296f, 0.16463472f, -0.08661034f, 0.89480581f)),
+            (new Quaternion(-0.33924869f, 0.87211933f, 0.35215353f, 0.01749553f),
+             new Quaternion(0.42719704f, 0.16928747f, -0.08735452f, 0.88386290f)),
+            (new Quaternion(-0.32472781f, 0.84946142f, 0.40948681f, 0.07271659f),
+             new Quaternion(0.44129751f, 0.18017059f, -0.08352380f, 0.87511076f)),
+            (new Quaternion(-0.29587266f, 0.83191586f, 0.45038896f, 0.13238259f),
+             new Quaternion(0.44613602f, 0.19374300f, -0.07693019f, 0.87034938f)),
+            (new Quaternion(-0.25884486f, 0.82502395f, 0.46447871f, 0.19129651f),
+             new Quaternion(0.42896263f, 0.20787380f, -0.06787092f, 0.87645484f)),
+            (new Quaternion(-0.22107354f, 0.83561007f, 0.43261437f, 0.25637299f),
+             new Quaternion(0.37383863f, 0.22376615f, -0.05485429f, 0.89842329f)),
+            (new Quaternion(-0.18906569f, 0.84439969f, 0.39689831f, 0.30612915f),
+             new Quaternion(0.30090197f, 0.23676694f, -0.04198768f, 0.92284151f)),
+            (new Quaternion(-0.16439198f, 0.85022878f, 0.36731307f, 0.33936325f),
+             new Quaternion(0.22991877f, 0.24843106f, -0.03041797f, 0.94047547f)),
+        };
+
+        internal static Pose CheckedHeavyExit(int age, Pose source)
+        {
+            int i = age - 23;
+            if ((uint)i >= checkedHeavy.Length) return source;
+            var key = checkedHeavy[i];
+            return new Pose(age, key.arm, key.elbow, source.wrist);
+        }
+
         // When the defender breaks Wu's posture, the torso rocks back.
         // Keep the edge at the crossing, then let the grip travel with
         // the chest through the first seven steps of that recoil.

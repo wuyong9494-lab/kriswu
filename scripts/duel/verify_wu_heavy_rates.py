@@ -25,6 +25,27 @@ def table(path):
     return index
 
 
+def check_guard_release(name, seq):
+    # Both 30 Hz phases skip alternate ages. Measure relative to the shoulder
+    # so camera motion, character push and hit-stop shake do not count as lift.
+    held = [r for _, _, r, _ in seq if int(r["blocks"]) and int(r["stop"])]
+    rise = [r for _, _, r, _ in seq if 24 <= int(r["age"]) <= 28]
+    lower = [r for _, _, r, _ in seq if 34 <= int(r["age"]) <= 36]
+    require(held and rise and lower, f"Missing guard response {name}")
+    require(all(r["age"] == "22" and r["foePosture"] == "715" for r in held), f"Guard stop {name}")
+    require(all(r["recoil"] == "0" and r["stun"] == "0" for _, _, r, _ in seq), f"False parry {name}")
+
+    def height(r, joint):
+        return float(r[joint+"y"]) - float(r["sy"])
+
+    peak = max(rise, key=lambda r: height(r, "t"))
+    lift = height(peak, "t") - height(held[0], "t")
+    require(.48 < lift < 1.05 and height(lower[-1], "t") < height(held[0], "t"), f"Point arc {name} {lift}")
+    require(height(peak, "w") - height(held[0], "w") > .065, f"No arm lift {name}")
+    require(float(peak["flex"]) - float(held[0]["flex"]) > 6, f"Straight elbow {name}")
+    require(max(float(r["wrist"]) for r in rise) < 31, f"Wrist compensation {name}")
+
+
 def verify(root):
     clock = table(root / "render_ticks.csv")
     poses = table(root / "heavy_outcomes.csv")
@@ -81,6 +102,8 @@ def verify(root):
         require(int(last["blocks"]) == (test == "held") and int(last["parries"]) == (test in ("turned", "break")),
                 f"Defense {name}")
         require(any(int(r["dizzy"]) for _, _, r, _ in seq) == (test == "break"), f"Posture {name}")
+        if test == "held":
+            check_guard_release(name, seq)
         if test in ("turned", "break"):
             require(last["stun"] == last["recoil"] == last["dizzy"] == "0", f"Did not settle {name}")
         mirror = samples[-side, name]

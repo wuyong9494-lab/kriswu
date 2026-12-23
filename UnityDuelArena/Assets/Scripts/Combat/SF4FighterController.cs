@@ -38,6 +38,7 @@ namespace BladeRift.SF4
             get => currentMove;
             set
             {
+                if (value != MoveId.Heavy) HeavyMetGuard = false;
                 currentMove = value;
                 if (value != MoveId.Phase2Ultimate) ShunGokuLocked = false;
             }
@@ -69,6 +70,7 @@ namespace BladeRift.SF4
 #endif
         // Presentation only. Two blades met without a body hit.
         internal bool CourtBladeRecoil;
+        internal bool HeavyMetGuard;
         internal void ShowTurnedHeavy(int contactAge, bool broken)
         {
             CourtBladeRecoil = !broken;
@@ -906,7 +908,11 @@ namespace BladeRift.SF4
                 else if (AdvancingCut(f))
                     pose = SF4WuSwordForm.AdvancingCut(f.MoveAge, pose);
                 else if (f.CurrentMove == MoveId.Heavy && PlainGroundCut(f))
+                {
                     pose = SF4WuSwordForm.GroundHeavyExit(f.MoveAge, pose);
+                    if (f.HeavyMetGuard && f.MoveConnected)
+                        pose = SF4WuSwordForm.CheckedHeavyExit(f.MoveAge, pose);
+                }
                 // The turn is integrated by render time, just like the torso
                 // fade. Two display frames per tick must not advance it twice.
                 bool onSweep = lowSweep && f.CurrentMove == MoveId.KickDown &&
