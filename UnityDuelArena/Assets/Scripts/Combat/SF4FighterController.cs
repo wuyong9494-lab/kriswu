@@ -2570,7 +2570,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         private GuardLeg wardRear, wardLeadLeg;
         private Vector3 wardRearStart, wardLeadStart;
         private float wardStepFacing, wardStepClock;
-        private Transform wardToe;
+        private Transform wardToe, wardRearToe;
+        private Quaternion wardRearLevel, wardRearToeLevel;
 
         private void StepThroughGuard()
         {
@@ -2588,13 +2589,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (age == 22 && wardPartner != null && wardStepFacing == 0f)
             {
                 wardToe = footRightBone.Find("toe_r");
-                if (wardToe == null) return;
+                wardRearToe = footLeftBone.Find("toe_l");
+                if (wardToe == null || wardRearToe == null) return;
+                wardRearLevel = footLeftBone.rotation;
+                wardRearToeLevel = wardRearToe.localRotation;
                 wardStepFacing = Facing;
                 wardStepClock = 22f;
                 wardRearStart = footLeftBone.position;
                 wardLeadStart = footRightBone.position;
             }
-            if (wardStepFacing == 0f || wardStepFacing*Facing <= 0f || wardToe == null)
+            if (wardStepFacing == 0f || wardStepFacing*Facing <= 0f || wardToe == null || wardRearToe == null)
             {
                 wardStepFacing = 0f;
                 return;
@@ -2607,7 +2611,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float phase = wardStepClock;
             float transfer = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(22f,32f,phase));
             float lean = transfer * Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(33f,42f,phase));
-            StepGuardBoot(true, phase, 22f, 32f, .857f, .084f, .068f, 42f, 53f, 0f, ref wardRear);
+            StepGuardBoot(true, phase, 22f, 32f, .857f, .084f, .068f, 44f, 53f, 0f, ref wardRear);
             StepGuardBoot(false, phase, 32f, 44f, .665f, .082f, .066f, 48f, 56f, lean, ref wardLeadLeg);
         }
 
@@ -2625,6 +2629,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             Vector3 target = (rear ? wardRearStart : wardLeadStart) +
                 new Vector3(stride,0f,lateral) * (wardStepFacing * Mathf.SmoothStep(0f,1f,time));
 
+            display.Save(hip,knee,boot,rear ? wardRearToe : wardToe);
+            if (rear)
+            {
+                // Keep the whole sole grounded while it supports the other
+                // leg. A locked ankle alone lets the animated heel peel off.
+                float planted = Mathf.SmoothStep(0f,1f,time)*weight;
+                boot.rotation = Quaternion.Slerp(boot.rotation,wardRearLevel,planted);
+                wardRearToe.localRotation = Quaternion.Slerp(wardRearToe.localRotation,wardRearToeLevel,planted);
+            }
             // Sample the counter and forefoot on Wu's asymmetric boots. The
             // ordinary ankle marker misses the low edge as the sole banks.
             float bottom = rear ? Mathf.Min(
@@ -2633,7 +2646,6 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 Mathf.Min(boot.TransformVector(new Vector3(.00801f,.12772f,.06340f)).y,
                     boot.TransformVector(new Vector3(-.02968f,.12609f,.06603f)).y);
             target.y = .003f - bottom + lift*bow*bow;
-            display.Save(hip,knee,boot,rear ? null : wardToe);
             if (lean > 0f)
             {
                 // Roll on the ball, leaving the toes level while the shin

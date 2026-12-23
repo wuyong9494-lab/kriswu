@@ -70,7 +70,7 @@ def check_guard_steps(root, axes):
     # Transforms in rig.csv are relative to Wu. Restore world space so a
     # frozen pose moving with the actor cannot pass as a planted boot.
     frames = defaultdict(dict)
-    joints = {"foot_l", "foot_r", "toe_r", "pelvis"}
+    joints = {"foot_l", "foot_r", "toe_l", "toe_r", "pelvis"}
     for row in rows(root / "rig.csv"):
         if row["bone"] not in joints:
             continue
@@ -97,6 +97,7 @@ def check_guard_steps(root, axes):
         require(spread("pelvis", freeze) < .005, f"Pelvis jitters during bind {name}")
         require(spread("toe_r", lead) < .025, f"Lead boot slides during gather {name}")
         require(spread("foot_l", rear) < .012, f"Rear boot slides during advance {name}")
+        require(spread("toe_l", rear) < .012, f"Rear toe rotates off the floor {name}")
         for bone, lo, hi in (("foot_l", 24, 30), ("foot_r", 35, 41)):
             peak = max(p[bone][1] for age, _, p in track if lo <= age <= hi)
             require(.04 < peak - freeze[0][bone][1] < .17, f"Missing or excessive step {name} {bone}")
