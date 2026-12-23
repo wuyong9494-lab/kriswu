@@ -1408,7 +1408,9 @@ namespace BladeRift.SF4.Editor
         private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false,bool gripOnly=false,bool fitOnly=false)
         {
             // A passive second input avoids AI attacks during long grounding tests.
-            using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets);
+            bool timeContacts = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "contact";
+            using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets,
+                withAtmosphere:timeContacts);
             var f=h.P1;
             var g=h.P2;
             var cam=h.Cam;
@@ -1705,7 +1707,7 @@ namespace BladeRift.SF4.Editor
                 // Keep every simulation and mesh probe, limit costly GPU readback
                 // to the parry release and its optional finishing stroke.
                 bool reflectStudy = filmSwings == "reflect";
-                bool returnStudy = filmSwings == "return" || reflectStudy;
+                bool returnStudy = filmSwings == "return" || reflectStudy || timeContacts;
                 if (filmSwings == "cadence" || thirdStudy || returnStudy)
                 {
                     syncCadence=true;
@@ -1752,6 +1754,28 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(p.x),CourtNumber(p.y),CourtNumber(mat.GetFloat("_CourtBladeFinish")),
                                 CourtNumber(mat.GetFloat("_CourtParryGlint"))));
                         }
+                    }
+                    using var contactLog = timeContacts ?
+                        new StreamWriter(Path.Combine(dir,"contact_time.csv"),false) : null;
+                    contactLog?.WriteLine("side,test,t,move,age,hp,foeHP,stop,serial,kind,vertices,seconds,x,y,z,light,xLight,yLight,zLight,ownLoad,foeLoad,sounds,body,bodyLevel,bodyRate,edgeLevel,edgeRate");
+                    bool firstContactPicture = true;
+                    void RecordContact(string action, int side, int tick, bool picture)
+                    {
+                        if (!timeContacts) return;
+                        var light = h.Atmo.AccentForTest;
+                        if (light==null) throw new InvalidDataException("No court impact lamp");
+                        var point = h.Vfx.CourtPointForTest;
+                        var mix = engine.CourtMixForTest;
+                        contactLog.WriteLine(string.Join(",",side,action,tick,(int)f.CurrentMove,f.MoveAge,
+                            f.Health,g.Health,engine.HitStopTicks,h.Vfx.CourtContactCountForTest,
+                            h.Vfx.CourtContactForTest,h.Vfx.CourtVerticesForTest,CourtNumber(h.Vfx.CourtAgeForTest),
+                            CourtPos(point),CourtNumber(light.intensity),CourtPos(light.transform.position),
+                            CourtNumber(f.ImpactContactIntensity),CourtNumber(g.ImpactContactIntensity),
+                            engine.CourtCutSoundsForTest,engine.CourtBodyForTest,CourtNumber(mix.x),CourtNumber(mix.y),
+                            CourtNumber(mix.z),CourtNumber(mix.w)));
+                        if (!picture) return;
+                        SaveCourtFrame(h,Path.Combine(dir,$"touch_{action}_{side}_{tick:D3}.jpg"),rt,img,firstContactPicture,false);
+                        firstContactPicture=false;
                     }
                     var cases = thirdStudy ? new[]{"16","19","22","31","37"} :
                         new[]{"jab","heavy","forward","back","down","up","kickD","combo","combo16","combo17"};
@@ -1816,6 +1840,10 @@ namespace BladeRift.SF4.Editor
                                 engine.ContactZoneForTest,CourtNumber(engine.ImpactGapForTest),
                                 CourtNumber(g.PoseClockForTest),f.LinkedPathForTest,tapped,CourtNumber(alignment)));
                             probes.Test(face,id,sampleFrame,grip);
+                            if (timeContacts)
+                                RecordContact(id,face,sampleFrame,hz==60 &&
+                                    ((sample=="heavy" && frame>=18 && frame<=36) ||
+                                     (sample=="combo" && frame>=5 && frame<=48)));
                             if (face==1) RecordRig(id,face,sampleFrame);
                             // Measure the grip at game resolution, including self and opponent
                             // occlusion. Sample both render phases when testing late taps.
@@ -1919,7 +1947,9 @@ namespace BladeRift.SF4.Editor
                                 bool filmResponse = returnStudy
                                     ? (action=="deflect" && i>=6 && i<=29) || (action=="last" && i>=25 && i<=74)
                                     : action=="last" || i>=6 && i<=29;
-                                if (reflectStudy)
+                                if (timeContacts)
+                                    RecordContact(action,direction,i,i>=10 && i<=(action=="last" ? 53 : 23));
+                                else if (reflectStudy)
                                 {
                                     if ((action=="last" && (i is 34 or 37 or 46 or 48 or 50 or 54 or 60 or 65)) ||
                                         (action=="deflect" && i==14) || (action=="block" && i==14))

@@ -159,13 +159,21 @@ namespace BladeRift.SF4
             if (!courtPaused) courtSparks?.Step(courtDelta, courtCamera, courtStop);
         }
 
+        // Host input can begin or end a stop after StepCombatVFX has advanced
+        // the general particles. Resolve steel only once both poses are final.
+        internal void SetCourtStop(bool frozen) => courtStop = frozen;
+        internal void FinishCourtPose()
+        {
+            if (!Application.isPlaying) LateUpdate();
+        }
+
         internal void SpawnCourtContact(CourtTouch kind, Vector3 point, SF4FighterController source,
             bool heavy = false, bool armored = true, SF4FighterController incoming = null,
             SF4Collision.Capsule cutZone = default, CourtCrossing crossing = CourtCrossing.Even,
-            MoveId reply = MoveId.None)
+            MoveId reply = MoveId.None, CourtFlash flash = default)
         {
             source.SampleCrossing(out var a, out var b);
-            courtSparks?.Emit(kind, point, source, b-a, heavy, armored, incoming, cutZone, crossing, reply);
+            courtSparks?.Emit(kind, point, source, b-a, heavy, armored, incoming, cutZone, crossing, reply, flash);
         }
 
 #if UNITY_EDITOR
@@ -1621,7 +1629,8 @@ namespace BladeRift.SF4
         ///   and pause GPU sparks until hit-stop ends so sparks explode outward simultaneously with knockback!
         /// - During `ultTimeFrozen`, Ultimate super-flash pillars/lightning advance smoothly at 0.38x so they peak as freeze releases!
         /// </summary>
-        public void StepCombatVFX(float unscaledDt, Camera cam, bool hitStopFrozen, bool ultTimeFrozen)
+        public void StepCombatVFX(float unscaledDt, Camera cam, bool hitStopFrozen, bool ultTimeFrozen,
+            bool deferCourtPose = false)
         {
             if (!courtPaused)
             {
@@ -1631,7 +1640,7 @@ namespace BladeRift.SF4
                 courtPending = true;
                 // In a deterministic editor capture both poses have already
                 // been evaluated explicitly and no player loop follows.
-                if (!Application.isPlaying) LateUpdate();
+                if (!deferCourtPose && !Application.isPlaying) LateUpdate();
             }
             if (hitStopFrozen)
             {

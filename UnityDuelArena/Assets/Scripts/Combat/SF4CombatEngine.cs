@@ -450,6 +450,9 @@ if (modernSpTTL > 0) modernSpTTL--;
         public int[] Wins => wins;
 #if UNITY_EDITOR
         public void PushHostSampleForTest(FighterInputState sample) => HandleHostInput(sample);
+        public int CourtCutSoundsForTest { get; private set; }
+        public string CourtBodyForTest { get; private set; }
+        public Vector4 CourtMixForTest { get; private set; }
         public int DeflectsForTest => courtDeflects;
         public (Vector3 heel, Vector3 tip, Vector3 otherBase, Vector3 otherTip) DeflectAxesForTest { get; private set; }
         public int BlocksForTest => courtBlocks;
@@ -1592,6 +1595,7 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                     fighters[i]?.ApplyPostAnimationPoseImmediate();
                 }
             }
+            vfxPool?.FinishCourtPose();
         }
 
         /// <summary>Sets remaining round timer ticks (used by automated timeout regression tests).</summary>
@@ -1701,7 +1705,6 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                 fighters[i].StepSecondaryClothImmediate(frozenForFighter ? 0f : FixedDt);
             }
             SF4NativeBridge.Instance?.TickScheduler(FixedDt);
-            vfxPool?.StepCombatVFX(FixedDt, hitFeel != null ? hitFeel.MainCamera : null, hitStopTicks > 0, hitFeel != null && hitFeel.IsTimeFrozen);
             bool p1ShDet = SF4HeroCatalog.IsShadowMove(fighters[0].CurrentMove) || fighters[0].IsBeastForm || fighters[0].ShadowEmpowerTicks > 0;
             bool p2ShDet = SF4HeroCatalog.IsShadowMove(fighters[1].CurrentMove) || fighters[1].IsBeastForm || fighters[1].ShadowEmpowerTicks > 0;
             bool swDet = SF4HeroCatalog.IsShadowMove(fighters[0].CurrentMove) || SF4HeroCatalog.IsShadowMove(fighters[1].CurrentMove);
@@ -1710,6 +1713,7 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
                 SF4HeroCatalog.SignatureHdrColor(p1ShDet ? fighters[0].Hero : fighters[1].Hero),
                 swDet ? 1f : (p1ShDet || p2ShDet ? 0.55f : 0f),
                 FixedDt);
+            vfxPool?.StepCombatVFX(FixedDt, hitFeel != null ? hitFeel.MainCamera : null, hitStopTicks > 0, hitFeel != null && hitFeel.IsTimeFrozen);
             EmitHudSnapshot(p1ShDet, p2ShDet, ComputeP1ThrowMode(), forceEmit: true);
         }
 
@@ -1846,7 +1850,8 @@ modernMoveScale[0] = modernMoveScale[1] = 1f;
             }
 
             // Synchronize VFX bloom-then-freeze with hit-stop & ultimate freeze frames!
-            vfxPool?.StepCombatVFX(unscaledDt, hitFeel.MainCamera, hitStopTicks > 0, hitFeel.IsTimeFrozen);
+            vfxPool?.StepCombatVFX(unscaledDt, hitFeel.MainCamera, hitStopTicks > 0, hitFeel.IsTimeFrozen,
+                deferCourtPose: CourtActive);
 
             Vector3 midFocus = (fighters[0].transform.position + fighters[1].transform.position) * 0.5f;
             HeroId shadowHero = p1Shadow ? fighters[0].Hero : fighters[1].Hero;
@@ -1973,6 +1978,8 @@ actionBuffers[1].PushInput(aiIn, 2);
                 fighters[i].UpdateVisuals(unscaledDt, shadowWorld ? 1f : 0f, frozenForFighter, animScale,
                     landedCut: frozenForFighter && LandedWuCut(i));
             }
+
+            if (CourtActive) vfxPool?.SetCourtStop(hitStopTicks > 0);
 
             // Suppress HUD emit while prewarming so SwiftUI loading veil stays cleanly over prewarm quads!
             if (holdingForPrewarm && !prewarmFinishedThisFrame) return;
@@ -6199,9 +6206,9 @@ return;
                 SF4NativeBridge.Instance?.EmitSound("guardBreak",.96f,pan);
             }
             vfxPool?.SpawnCourtContact(broken ? CourtTouch.Break : strong ? CourtTouch.StrongCatch : CourtTouch.Deflect,
-                spark, def, heavy, incoming: kick ? null : atk);
+                spark, def, heavy, incoming: kick ? null : atk,
+                flash: new CourtFlash(stageAtmosphere, broken ? new Color(1.3f,.32f,.06f) : new Color(1.15f,.72f,.32f), 2.1f, .066f));
             stageAtmosphere?.TriggerBladeWindImpulse(pt,def.Facing,.65f);
-            stageAtmosphere?.TriggerImpactLight(spark, broken ? new Color(1.3f,.32f,.06f) : new Color(1.15f,.72f,.32f), 2.1f, .066f);
             SF4NativeBridge.Instance?.EmitSound("perfectParryRing",.96f,pan);
             SF4NativeBridge.Instance?.EmitHaptic(3,broken ? 1f : .83f);
             ShowCallout(strong ? "强接 · " + label : label,.43f);
@@ -6752,8 +6759,8 @@ if (cornerWallSplat) breaksBlockNow = true;
                     if (CourtActive)
                     {
                         Vector3 spark = guardGlint;
-                        stageAtmosphere?.TriggerImpactLight(spark, new Color(1.3f,.32f,.06f), 2.8f, .082f);
-                        vfxPool?.SpawnCourtContact(CourtTouch.Break, spark, def, true, incoming: data.IsKick ? null : atk);
+                        vfxPool?.SpawnCourtContact(CourtTouch.Break, spark, def, true, incoming: data.IsKick ? null : atk,
+                            flash: new CourtFlash(stageAtmosphere, new Color(1.3f,.32f,.06f), 2.8f, .082f));
                     }
                     else
                     {
@@ -7378,8 +7385,10 @@ if (cornerWallSplat) breaksBlockNow = true;
                     // counter is P1-only and can never be a source of VFX state.
                     MoveId reply = kind == CourtTouch.Reply && atk.Hero == HeroId.WuYong &&
                         def.Health < healthBeforeContact ? data.move : MoveId.None;
+                    CourtFlash flash = heavy || counterHit || isCrit || postureFinish || data.isShadowSkill || data.isPhase2Ultimate
+                        ? new CourtFlash(stageAtmosphere, new Color(1.22f,.77f,.4f), 2.8f, .082f) : default;
                     vfxPool?.SpawnCourtContact(kind, contactPt, atk, heavy || counterHit || isCrit,
-                        armorTarget, cutZone: cutZone, reply: reply);
+                        armorTarget, cutZone: cutZone, reply: reply, flash: flash);
                 }
                 else if (wuBlade)
                     vfxPool?.SpawnWuContact(contactPt, probe.wuNormal, probe.wuEdgeAngle,
@@ -7423,13 +7432,8 @@ if (cornerWallSplat) breaksBlockNow = true;
                     vfxPool?.SpawnSparkImpact(contactPt, new Color(2.6f, 2.5f, 2.3f, 1f), heavy ? 0.95f : 0.70f, 0.18f, false, new Vector3(-atk.Facing, 0.35f, 0f));
                 }
 
-                if (heavy || counterHit || isCrit || data.isShadowSkill || data.isPhase2Ultimate)
-                {
-                    if (CourtActive)
-                        stageAtmosphere?.TriggerImpactLight(strikeGlint, new Color(1.22f,.77f,.4f), 2.8f, .082f);
-                    else
-                        stageAtmosphere?.TriggerImpactLight(contactPt, impactCol * 1.6f, (counterHit || isCrit) ? 9.5f : 7.5f, 0.16f);
-                }
+                if (!CourtActive && (heavy || counterHit || isCrit || data.isShadowSkill || data.isPhase2Ultimate))
+                    stageAtmosphere?.TriggerImpactLight(contactPt, impactCol * 1.6f, (counterHit || isCrit) ? 9.5f : 7.5f, 0.16f);
                 if (counterHit || isCrit)
                 {
                     if (!CourtActive) vfxPool?.SpawnStateRing(contactPt, new Color(4.2f, 1.85f, 0.35f, 1f), 0.20f, 1.65f, 0.30f);
@@ -7543,49 +7547,61 @@ if (cornerWallSplat) breaksBlockNow = true;
                     : ((counterHit || isCrit) ? 1 : (hitZone == HitZone.High ? 2 : 0));
                 RecordHitPopup(defIdx, finalDmg, popupKind, contactPt);
 
-                // Plan C + GOTY Sprint 1 3-Stage Staggered Impact Acoustics & 4-Weapon CoreHaptics:
-                // 0ms weapon-signature transient -> 35ms low-end body thump -> 75ms material/vocal tail!
                 float comboPitch = 1f + Mathf.Min(0.14f, Mathf.Max(0, comboCount[atkIdx] - 1) * 0.025f);
-                if (counterHit || isCrit || data.isPhase2Ultimate)
+                if (CourtActive && wuBlade && !data.IsKick && !probe.isChain && finalDmg > 0)
                 {
-                    SF4NativeBridge.Instance?.EmitSound("criticalHit", 0.96f, pan, comboPitch);
-                }
-                else if (hitZone == HitZone.High)
-                {
-                    SF4NativeBridge.Instance?.EmitSound("headHit", 0.92f, pan, comboPitch);
+                    var mix = new SF4CourtCutMix(armorTarget, heavy, postureFinish, counterHit || isCrit,
+                        hitZone == HitZone.High, comboCount[atkIdx], comboPitch);
+                    mix.Play(SF4NativeBridge.Instance, pan, def.Hero == HeroId.XuXiao ? .92f : 1.02f);
+#if UNITY_EDITOR
+                    CourtCutSoundsForTest++;
+                    CourtBodyForTest = mix.Body;
+                    CourtMixForTest = new Vector4(mix.BodyLevel, mix.BodyRate, mix.EdgeLevel, mix.EdgeRate);
+#endif
                 }
                 else
                 {
-                    SF4NativeBridge.Instance?.EmitSound(heavy ? "hitHeavy" : "hitLight", heavy ? 0.94f : 0.82f, pan, comboPitch);
-                }
-
-                if (!data.IsKick && !probe.isChain)
-                {
-                    string sigCue = atk.Hero switch
+                    if (counterHit || isCrit || data.isPhase2Ultimate)
                     {
-                        HeroId.WuYong => "odachiSlice",
-                        HeroId.XuXiao => "greatswordChime",
-                        HeroId.SunDeng => "monkeyStaffCrack",
-                        _ => atk.IsBeastForm ? "emperorBeastClaw" : "ninjatoTwinSlice"
-                    };
-                    SF4NativeBridge.Instance?.EmitSound(sigCue, heavy ? 0.86f : 0.68f, pan, comboPitch);
-                }
+                        SF4NativeBridge.Instance?.EmitSound("criticalHit", 0.96f, pan, comboPitch);
+                    }
+                    else if (hitZone == HitZone.High)
+                    {
+                        SF4NativeBridge.Instance?.EmitSound("headHit", 0.92f, pan, comboPitch);
+                    }
+                    else
+                    {
+                        SF4NativeBridge.Instance?.EmitSound(heavy ? "hitHeavy" : "hitLight", heavy ? 0.94f : 0.82f, pan, comboPitch);
+                    }
 
-                // Stage 2 (35ms): low-end punch thump / sub-bass
-                SF4NativeBridge.Instance?.ScheduleSound(
-                    (counterHit || isCrit) ? "shadowSubBass" : "hitHeavy",
-                    (heavy || counterHit || isCrit) ? 0.86f : 0.68f,
-                    pan,
-                    (counterHit || isCrit) ? 0.95f : 0.72f,
-                    0.035f);
-                // Stage 3 (75ms): armor metallic ring OR flesh vocal hurt tail
-                if (armorTarget)
-                {
-                    SF4NativeBridge.Instance?.ScheduleSound("blockClang", 0.62f, pan, 1.35f, 0.075f);
-                }
-                else if (comboCount[atkIdx] >= 2 || heavy || counterHit || isCrit)
-                {
-                    SF4NativeBridge.Instance?.ScheduleSound("vocalHurt", 0.76f, pan, def.Hero == HeroId.XuXiao ? 0.92f : 1.02f, 0.075f);
+                    if (!data.IsKick && !probe.isChain)
+                    {
+                        string sigCue = atk.Hero switch
+                        {
+                            HeroId.WuYong => "odachiSlice",
+                            HeroId.XuXiao => "greatswordChime",
+                            HeroId.SunDeng => "monkeyStaffCrack",
+                            _ => atk.IsBeastForm ? "emperorBeastClaw" : "ninjatoTwinSlice"
+                        };
+                        SF4NativeBridge.Instance?.EmitSound(sigCue, heavy ? 0.86f : 0.68f, pan, comboPitch);
+                    }
+
+                    // Stage 2 (35ms): low-end punch thump / sub-bass
+                    SF4NativeBridge.Instance?.ScheduleSound(
+                        (counterHit || isCrit) ? "shadowSubBass" : "hitHeavy",
+                        (heavy || counterHit || isCrit) ? 0.86f : 0.68f,
+                        pan,
+                        (counterHit || isCrit) ? 0.95f : 0.72f,
+                        0.035f);
+                    // Stage 3 (75ms): armor metallic ring OR flesh vocal hurt tail
+                    if (armorTarget)
+                    {
+                        SF4NativeBridge.Instance?.ScheduleSound("blockClang", 0.62f, pan, 1.35f, 0.075f);
+                    }
+                    else if (comboCount[atkIdx] >= 2 || heavy || counterHit || isCrit)
+                    {
+                        SF4NativeBridge.Instance?.ScheduleSound("vocalHurt", 0.76f, pan, def.Hero == HeroId.XuXiao ? 0.92f : 1.02f, 0.075f);
+                    }
                 }
 
                 if (!string.IsNullOrEmpty(heroLoopCallout)) ShowCallout(heroLoopCallout, 0.82f);

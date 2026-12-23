@@ -347,6 +347,27 @@ namespace BladeRift.SF4
             gustDirty = true;
         }
 
+        private void ApplyImpactLight(float gain)
+        {
+            shadowAccentLight.transform.position = impactLightPos;
+            shadowAccentLight.range = 7.4f;
+            shadowAccentLight.color = impactLightColor;
+            shadowAccentLight.intensity = impactLightPeakIntensity * gain;
+            if (!shadowAccentLight.enabled) shadowAccentLight.enabled = true;
+        }
+
+        // The final steel point becomes available after UpdateShadowLight.
+        // Present its peak now; decay starts on the following display frame.
+        internal void PresentCourtLight(Vector3 point, Color tint, float intensity, float duration)
+        {
+            if (shadowAccentLight == null || prewarmShadowLightActive) return;
+            TriggerImpactLight(point, tint, intensity, duration);
+            ApplyImpactLight(1f);
+        }
+
+#if UNITY_EDITOR
+        public Light AccentForTest => shadowAccentLight;
+#endif
         public void UpdateShadowLight(Vector3 focusPos, Color heroHdrColor, float shadowBlend, float dt = 1f / 60f)
         {
             float clampedDt = Mathf.Clamp(dt, 0f, 0.05f);
@@ -366,12 +387,7 @@ namespace BladeRift.SF4
             {
                 impactLightTimer = Mathf.Max(0f, impactLightTimer - clampedDt);
                 float u = impactLightTimer / Mathf.Max(0.01f, impactLightDuration);
-                float env = u * u;
-                shadowAccentLight.transform.position = impactLightPos;
-                shadowAccentLight.range = 7.4f;
-                shadowAccentLight.color = impactLightColor;
-                shadowAccentLight.intensity = impactLightPeakIntensity * env;
-                if (!shadowAccentLight.enabled) shadowAccentLight.enabled = true;
+                ApplyImpactLight(u * u);
                 return;
             }
             shadowAccentLight.transform.position = new Vector3(focusPos.x, 2.0f, -1.5f);

@@ -6,6 +6,26 @@ namespace BladeRift.SF4
 {
     internal enum CourtTouch { Cut, Blunt, Guard, Deflect, StrongCatch, Crossing, Break, Reply }
 
+    // Store a one-shot light on the specific burst. Separate contacts in a
+    // single simulation step must not pick up one another's point or colour.
+    internal readonly struct CourtFlash
+    {
+        readonly SF4StageAtmosphere stage;
+        readonly Color tint;
+        readonly float peak, duration;
+        internal CourtFlash(SF4StageAtmosphere stage, Color tint, float peak, float duration)
+        {
+            this.stage = stage;
+            this.tint = tint;
+            this.peak = peak;
+            this.duration = duration;
+        }
+        internal void Present(Vector3 point)
+        {
+            if (stage != null) stage.PresentCourtLight(point, tint, peak, duration);
+        }
+    }
+
     // One renderer per arena. Geometry and colour are driven by the resolved
     // contact; particle motion never consumes combat random numbers.
     internal sealed class SF4CourtSparks
@@ -23,6 +43,7 @@ namespace BladeRift.SF4
             public SF4FighterController source, incoming;
             public SF4Collision.Capsule cutZone;
             public CourtCrossing crossing;
+            public CourtFlash flash;
         }
 
         private readonly Burst[] slots = new Burst[4];
@@ -122,7 +143,7 @@ namespace BladeRift.SF4
 
         internal void Emit(CourtTouch kind, Vector3 point, SF4FighterController actor, Vector3 blade,
             bool heavy, bool armored, SF4FighterController incoming, SF4Collision.Capsule cutZone,
-            CourtCrossing crossing, MoveId reply)
+            CourtCrossing crossing, MoveId reply, CourtFlash flash = default)
         {
             float side = actor.Facing < 0f ? -1f : 1f;
             // Express the blade in the striker's frame so reversal also reverses
@@ -191,7 +212,7 @@ namespace BladeRift.SF4
                     break;
             }
 
-            slots[next] = new Burst { kind=kind, crossing=crossing, point=point, edge=edge, side=side, active=true,
+            slots[next] = new Burst { flash=flash, kind=kind, crossing=crossing, point=point, edge=edge, side=side, active=true,
                 speed=speed, heading=heading, tint=tint, count=count,
                 reply=reply, sweep=reply==MoveId.None ? 0f : edge-Mathf.PI*.5f,
                 // A guard breaking and the subsequent cut are separate
@@ -260,6 +281,8 @@ namespace BladeRift.SF4
                     if (i == (next+slots.Length-1)%slots.Length) LastPoint = b.point;
 #endif
                 }
+                b.flash.Present(b.point);
+                b.flash = default;
                 // Two ticks of expansion, then hold the same pose through hit-stop.
                 b.age = stop ? Mathf.Max(b.age, Mathf.Min(2f/60f,b.age+dt)) : b.age+dt;
                 if (b.age >= .245f) { b.active=false; continue; }
