@@ -390,8 +390,10 @@ namespace BladeRift.SF4
             MoveId startingCut, lastFormMove;
             bool turningFromCross, stepToCross, riseFromReady;
             float cutDrop;
-            bool linkedLift, socketGuided, lowPass, lateLift;
+            bool linkedLift, socketGuided, lowPass, lateLift, shiftedForLift;
             int joinAge;
+            Quaternion displayedLiftWrist;
+            bool hasLiftWrist;
             bool lowSweep;
             float sweepTick;
             SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
@@ -460,6 +462,7 @@ namespace BladeRift.SF4
                 bracedFinish = move == MoveId.Finisher && lastFormMove == MoveId.None && brace > 0f;
                 bracedLow = move == MoveId.WeaponDown && lastFormMove == MoveId.None && brace > 0f;
                 linkedLift = move == MoveId.Finisher && stepToCross && lastFormMove == MoveId.Cross;
+                hasLiftWrist = false;
                 lateLift = linkedLift && !lowPass && carryBladeHome;
                 lowPass = lowPass && linkedLift;
                 startingCut = MoveId.None;
@@ -637,7 +640,7 @@ namespace BladeRift.SF4
             // Solve in the current rig, not against an idealized fixed arm
             // length. The two segment lengths fix a circle for the elbow. Transport the
             // original bend plane so neither facing can pick the other elbow.
-            bool GuideLinkedShoulder(SF4FighterController f)
+            bool GuideLinkedShoulder(SF4FighterController f, float dt)
             {
                 bool second = stepToCross && f.CurrentMove == MoveId.Cross;
                 bool third = linkedLift && turningFromCross && f.CurrentMove == MoveId.Finisher;
@@ -650,7 +653,17 @@ namespace BladeRift.SF4
                         new Vector3(offset.x, 0f, offset.y)) * arm.localPosition;
                     arm.rotation = f.Facing < 0f ? Quaternion.AngleAxis(180f, Vector3.up) * pass.arm : pass.arm;
                     fore.localRotation = pass.elbow;
-                    hand.localRotation = pass.wrist;
+                    // Split a buffered wrist key over high-refresh displays.
+                    // Retain the solver's own history for the end of the lift.
+                    if (third)
+                    {
+                        displayedLiftWrist = hasLiftWrist
+                            ? Quaternion.RotateTowards(displayedLiftWrist,pass.wrist,
+                                f.hitStopFrozenNow ? 0f : 23f*Mathf.Clamp(dt*60f,.25f,1.5f))
+                            : pass.wrist;
+                        hasLiftWrist = true;
+                    }
+                    hand.localRotation = third ? displayedLiftWrist : pass.wrist;
                     return true;
                 }
                 Vector3 key = SF4WuSwordForm.LinkedShoulder(third, f.MoveAge);
@@ -878,7 +891,7 @@ namespace BladeRift.SF4
                     && f.StunTicks == 0 && f.DizzyTicks == 0;
                 lastFormMove = f.CurrentMove;
                 priorWorld=arm.rotation; priorFacing=f.Facing;
-                socketGuided = GuideLinkedShoulder(f);
+                socketGuided = GuideLinkedShoulder(f,dt);
                 GuideReply(f,dt);
                 // Clear the loose sleeve on entry and the raised calf on
                 // recovery. Keep these display arcs out of the next grip.
@@ -888,6 +901,13 @@ namespace BladeRift.SF4
                 else if (f.CurrentMove == MoveId.Heavy && PlainGroundCut(f) &&
                     f.MoveAge >= 23 && f.MoveAge <= 25)
                     ApplyWorldDeltaRotation(arm, f.MoveAge == 24 ? 4.75f : 2.375f, Vector3.right * f.Facing);
+                if (f.CurrentMove == MoveId.Finisher && linkedLift && PlainGroundCut(f))
+                {
+                    Vector3 arc = SF4WuSwordForm.LinkedClearance(f.MoveAge);
+                    arc.x *= f.Facing;
+                    arc.z *= f.Facing;
+                    if (arc != Vector3.zero) ApplyWorldDeltaRotation(arm,arc.magnitude,arc);
+                }
                 // The thigh rises as the first post-throw guard comes up.
                 // Guide the hilt out on the lift and lead with the elbow on
                 // release. Both corrections vanish at either planted pose.
@@ -909,11 +929,31 @@ namespace BladeRift.SF4
             // Retract only the display socket on a constant-radius clavicle arc.
             // Its local axis mirrors with the rig. Leave the shared clavicle and
             // the captured upper arm, elbow and wrist rotations untouched.
+            bool ImmediateLift(SF4FighterController f) =>
+                linkedLift && !lowPass && !lateLift && turningFromCross && f.UseCourtGuard &&
+                f.CurrentMove == MoveId.Finisher && !f.MoveStartedAirborne && !f.IsGrappleVictim &&
+                f.KnockdownTicks == 0 && !f.IsDefeatedNow && f.StunTicks == 0;
+
             void ClearFreeShoulder(SF4FighterController f, float dt)
             {
                 if (freeArm == null) return;
                 bool cross = f.UseCourtGuard && f.CurrentMove == MoveId.Cross && !f.MoveStartedAirborne &&
                     !f.IsGrappleVictim && f.KnockdownTicks == 0 && !f.IsDefeatedNow && f.StunTicks == 0;
+                // A tap just beyond the buffered window lifts straight off the
+                // cross. Clear the guard before the pauldron returns to rest.
+                if (ImmediateLift(f) && f.MoveAge < 2)
+                {
+                    float tuck = f.MoveAge == 0 ? 15f : 7.5f;
+                    freeArm.localPosition = Quaternion.AngleAxis(tuck, Vector3.forward) * freeSocket;
+                    retraction = 0f;
+                    shiftedForLift = true;
+                    return;
+                }
+                if (shiftedForLift)
+                {
+                    freeArm.localPosition = freeSocket;
+                    shiftedForLift = false;
+                }
                 if (!cross && retraction == 0f) return;
                 float target = cross ? Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(2f,9f,f.MoveAge)) *
                     Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(17f,21f,f.MoveAge)) : 0f;
@@ -1032,7 +1072,14 @@ namespace BladeRift.SF4
                         if (age >= 3 && age <= 5) clearSleeve.x = age == 4 ? -3f : -1.5f;
                         if (age >= 11 && age <= 13) clearSleeve.x = age == 12 ? 2f : 1f;
                     }
-                    else if (enter && age == 0) clearSleeve.x = -4f;
+                    else if (enter && age <= 1)
+                    {
+                        if (age == 0) clearSleeve.x = -4f;
+                        if (link && linkedLift && lowPass)
+                            clearSleeve += new Vector3(-12f,8f,-10f) * (age == 0 ? .33f : 1f);
+                        else if (ImmediateLift(f))
+                            clearSleeve += new Vector3(-3f,6f,-10f) * (age == 0 ? 1f : .5f);
+                    }
                     else if (f.CurrentMove == MoveId.KickDown && !f.MoveStartedAirborne)
                         clearSleeve = new Vector3(5f,5f,10f) * (age == 1 ? 1f : age == 2 ? .25f : 0f);
                     else if (f.CurrentMove == MoveId.None)
@@ -1598,7 +1645,7 @@ namespace BladeRift.SF4
                 freeFold = stepFold = recoilReturn = openHandTurn = stepExit = 0f;
                 carryBladeHome = usedStepCut = stepToCross = plainStep = lowSweep = false;
                 if (arm != null && (restWeight > 0f || cutDrop > 0f || socketGuided)) arm.localPosition = swordSocket;
-                lowPass = linkedLift = socketGuided = lateLift = false;
+                lowPass = linkedLift = socketGuided = lateLift = hasLiftWrist = false;
                 lineWeight = restWeight = cutDrop = 0f;
                 lastFormMove = MoveId.None;
                 releaseSeconds = 0f;
@@ -1618,7 +1665,8 @@ namespace BladeRift.SF4
                 leavingCarry = frontActive = false;
                 tracking=false;
                 finisherReturn=0f;
-                if (freeArm!=null && retraction>0f) freeArm.localPosition=freeSocket;
+                if (freeArm!=null && (retraction>0f || shiftedForLift)) freeArm.localPosition=freeSocket;
+                shiftedForLift=false;
                 retraction=0f;
             }
 

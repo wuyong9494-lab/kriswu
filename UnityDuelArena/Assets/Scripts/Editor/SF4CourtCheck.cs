@@ -1775,10 +1775,10 @@ namespace BladeRift.SF4.Editor
                             {
                                 reached=true;
                                 if (!fullReturn && f.MoveAge>=20) break;
-                                if (fullReturn && hz==60 && (f.MoveAge is 0 or 4 or 8 or 12 or 16 or 20 or 24 or 32 or 46) &&
+                                if (fullReturn && hz==60 && (f.MoveAge is 0 or 4 or 8 or 10 or 12 or 14 or 16 or 20 or 24 or 32 or 46) &&
                                     filmed.Add(f.MoveAge))
                                     SaveCourtFrame(h,Path.Combine(dir,$"link_{face}_{pressAfter}_{f.MoveAge:D2}.jpg"),
-                                        rt,img,false,false);
+                                        rt,img,face==1 && pressAfter==16 && f.MoveAge==0,false);
                             }
                             if (reached && f.CurrentMove==MoveId.None && ++idleFrames>=hz/5) break;
                         }

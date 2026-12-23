@@ -619,14 +619,16 @@ namespace BladeRift.SF4
             new Pose(5, new Quaternion(0.02475193f,0.79949842f,0.57195629f,0.18181207f), new Quaternion(0.19610838f,0.28065921f,-0.01956880f,0.93935562f), new Quaternion(0.26061096f,0.75667830f,0.00709441f,0.59955779f)),
             new Pose(6, new Quaternion(0.15081515f,0.66559109f,0.67127775f,0.28918762f), new Quaternion(0.21233939f,0.28194344f,-0.02067038f,0.93541040f), new Quaternion(0.25865505f,0.84189146f,-0.03603306f,0.47224777f)),
             new Pose(7, new Quaternion(0.13335983f,0.58955548f,0.74807434f,0.27390559f), new Quaternion(0.22508852f,0.26793067f,-0.02509810f,0.93643921f), new Quaternion(0.25260108f,0.83254161f,-0.00048541f,0.49301819f)),
-            new Pose(8, new Quaternion(0.05540905f,0.55683988f,0.79108169f,0.24708086f), new Quaternion(0.21899384f,0.26821594f,-0.02444062f,0.93781905f), new Quaternion(0.24460345f,0.78398617f,0.05690648f,0.56771162f)),
-            new Pose(9, new Quaternion(-0.07240935f,0.53262845f,0.81812894f,0.20427642f), new Quaternion(0.25631399f,0.25513486f,-0.03159396f,0.93177849f), new Quaternion(0.21617731f,0.71102535f,0.12847446f,0.65666174f)),
-            new Pose(10, new Quaternion(-0.18905443f,0.49650864f,0.82870886f,0.17600915f), new Quaternion(0.33663956f,0.24935811f,-0.04118677f,0.90708213f), new Quaternion(0.16203156f,0.64849138f,0.19081093f,0.71888517f)),
-            new Pose(11, new Quaternion(-0.25538734f,0.46068038f,0.82985153f,0.18411229f), new Quaternion(0.40176305f,0.24644266f,-0.04719349f,0.88069588f), new Quaternion(0.11093064f,0.62467655f,0.22360919f,0.73991387f)),
-            new Pose(12, new Quaternion(-0.27690708f,0.41935756f,0.83794398f,0.21286520f), new Quaternion(0.44288762f,0.24594643f,-0.04951632f,0.86076074f), new Quaternion(0.06983853f,0.62600847f,0.22657221f,0.74290041f)),
-            new Pose(13, new Quaternion(-0.27107218f,0.40045134f,0.84602919f,0.22448431f), new Quaternion(0.44776570f,0.24398500f,-0.05077488f,0.85871946f), new Quaternion(0.04047827f,0.61077071f,0.22717602f,0.75743759f)),
-            new Pose(14, new Quaternion(-0.25361646f,0.40153358f,0.84876448f,0.23248298f), new Quaternion(0.40882947f,0.24476492f,-0.04841416f,0.87784091f), new Quaternion(0.01190262f,0.58834502f,0.22908083f,0.77539050f)),
-            new Pose(15, new Quaternion(-0.24032851f,0.42407672f,0.83507504f,0.25505061f), new Quaternion(0.33895861f,0.24939700f,-0.04129410f,0.90620251f), new Quaternion(-0.03519936f,0.57260635f,0.22375613f,0.78791889f)),
+            // Set the elbow high before the chest sinks. The hand loads
+            // near the temple and comes down into the existing contact key.
+            new Pose(8, new Quaternion(0.11658528f,0.54002709f,0.80116340f,0.23003438f), new Quaternion(0.18421948f,0.27668813f,-0.01927926f,0.94293965f), new Quaternion(0.24303784f,0.80532617f,0.06012657f,0.53737060f)),
+            new Pose(9, new Quaternion(0.06776874f,0.47484030f,0.86360977f,0.15528120f), new Quaternion(0.18409995f,0.27890383f,-0.01888002f,0.94231810f), new Quaternion(0.22334725f,0.75345221f,0.11351762f,0.60789763f)),
+            new Pose(10, new Quaternion(-0.04482510f,0.39653825f,0.91106691f,0.10346601f), new Quaternion(0.18378933f,0.27661938f,-0.01934403f,0.94304242f), new Quaternion(0.16840168f,0.70006865f,0.18335824f,0.66927163f)),
+            new Pose(11, new Quaternion(-0.18126195f,0.37696799f,0.89596656f,0.14927544f), new Quaternion(0.18361241f,0.27735510f,-0.01910451f,0.94286566f), new Quaternion(0.08423226f,0.66780316f,0.23573415f,0.70098022f)),
+            new Pose(12, new Quaternion(-0.25026767f,0.36168097f,0.87655192f,0.19547304f), new Quaternion(0.18504581f,0.27634044f,-0.01938908f,0.94287755f), new Quaternion(0.01679858f,0.64687995f,0.24986236f,0.72030059f)),
+            new Pose(13, new Quaternion(-0.27273595f,0.37336505f,0.85573510f,0.23223067f), new Quaternion(0.22558196f,0.27293004f,-0.02392602f,0.93490616f), new Quaternion(-0.01366908f,0.62427050f,0.24124829f,0.74289889f)),
+            new Pose(14, new Quaternion(-0.26203780f,0.40721673f,0.83334585f,0.26654348f), new Quaternion(0.26388291f,0.26772637f,-0.02871984f,0.92620925f), new Quaternion(-0.03832457f,0.60341455f,0.22204492f,0.76493017f)),
+            new Pose(15, new Quaternion(-0.23864746f,0.44387362f,0.81156216f,0.29561878f), new Quaternion(0.27740724f,0.26267966f,-0.03139698f,0.92361185f), new Quaternion(-0.07844483f,0.58728151f,0.20000812f,0.78034837f)),
         };
 
         // The second swing tips the torso under the high shoulder. Guide
@@ -795,6 +797,23 @@ namespace BladeRift.SF4
             pose = default;
             return false;
         }
+
+        // In the turn the same knee passes under the pommel twice, first
+        // while settling onto the lead foot and again on the way back up.
+        internal static Vector3 LinkedClearance(int age) => age switch
+        {
+            4 => new Vector3(7f, 0f, 0f),
+            5 => new Vector3(5f, 0f, 0f),
+            6 => new Vector3(3.5f, 0f, 0f),
+            7 => new Vector3(3f, 0f, 0f),
+            22 => new Vector3(0f, -1.5f, -.5f),
+            23 => new Vector3(-2f, -1f, -5f),
+            24 => new Vector3(-1f, -.5f, -2.5f),
+            30 => new Vector3(0f, -1f, .5f),
+            31 => new Vector3(2f, 0f, 3f),
+            32 => new Vector3(1f, 0f, 1.5f),
+            _ => Vector3.zero
+        };
 
         internal static int TurnTicks => crossTurn.Length;
 

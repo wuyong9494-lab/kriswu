@@ -14,18 +14,21 @@ def verify(root):
     runs = defaultdict(list)
     for r in rows(root / "cadence.csv"):
         runs[int(r["side"]), r["test"]].append(r)
-    meshes = defaultdict(set)
+    meshes = defaultdict(Counter)
     errors = Counter()
     for r in rows(root / "cadence_steel.csv"):
         key = int(r["side"]), r["test"], int(r["t"])
         if int(r["triangles"]) < 1:
             raise ValueError(f"Missing geometry {key}")
-        meshes[key].add(r["part"])
+        meshes[key][r["part"]] += 1
         for section in ("blade", "guard", "tail"):
             if int(r[section]):
                 print("Intersection", *key, section, r["part"])
                 errors[key[1], section, r["part"]] += 1
+    # The two accessory renderers are each reported as "other".
+    expected_parts = Counter(body=1, offHand=1, top=1, armor=1, legs=1, details=1, other=2)
     checked = set()
+    contact = {}
     for press in (16, 19, 22, 31, 37):
         for hz, phase in RATES:
             tag = f"link{press}_{hz}_{phase}"
@@ -43,9 +46,15 @@ def verify(root):
                     errors[tag, "wrong handoff"] += 1
                 if not press <= int(lift[0]["press"]) <= press+1:
                     errors[tag, "wrong input time"] += 1
+                # Earlier taps continue the string. A deliberate pause can
+                # reset scaling, so compare outcomes within a single timing.
+                hits = [(int(r["age"]), int(prev["hp"]) - int(r["hp"]))
+                        for prev, r in zip(data, data[1:]) if int(r["hp"]) < int(prev["hp"])]
+                if len(hits) != 1 or hits[0][0] != 16 or hits != contact.setdefault(press, hits):
+                    errors[tag, "contact changed across display rates"] += 1
                 for i, r in enumerate(data):
                     key = side, tag, i
-                    if int(r["t"]) != i or len(meshes[key]) != 8:
+                    if int(r["t"]) != i or meshes[key] != expected_parts:
                         raise ValueError(f"Incomplete frame {key}")
                     if any(not math.isfinite(float(v)) for k, v in r.items() if k != "test"):
                         raise ValueError(f"Nonfinite pose {key}")
