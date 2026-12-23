@@ -1476,10 +1476,17 @@ namespace BladeRift.SF4.Editor
                     third=p.weaponPressed=true;
                 return p;
             }
+            bool syncCadence=false;
             void Begin(int side,float gap,int energy=0)
             {
                 h.Engine.TriggerRematch();
                 h.PrepareCleanBout(gap*side,energy);
+                if (syncCadence)
+                {
+                    h.Engine.ResetCadenceProbeForTest();
+                    f.ResetCadenceClockForTest();
+                    g.ResetCadenceClockForTest();
+                }
                 h.Engine.SetRoundTimerTicks(45*60);
                 f.Facing=side;
                 g.Facing=-side;
@@ -1696,12 +1703,13 @@ namespace BladeRift.SF4.Editor
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
                 if (filmSwings == "cadence")
                 {
+                    syncCadence=true;
                     // Drive the host input and render-frame accumulator, including
                     // frames with zero and two combat ticks. Keep P2 stationary.
                     SetTrial(false,practice:true);
                     using var probes = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"cadence_steel.csv"));
                     using var output = new StreamWriter(Path.Combine(dir,"cadence.csv"),false);
-                    output.WriteLine("side,test,t,move,age,stop,hp,roll,flex,wrist,bind,u,v,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz");
+                    output.WriteLine("side,test,t,move,age,stop,hp,roll,flex,wrist,bind,u,v,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,bladeFraction,zone,gap,breath");
                     foreach (int face in new[]{1,-1})
                     foreach (int hz in new[]{60,90,120,30})
                     foreach (int phase in hz==30 ? new[]{0,1} : new[]{0})
@@ -1710,7 +1718,7 @@ namespace BladeRift.SF4.Editor
                         Begin(face,1.62f);
                         string id=$"{sample}_{hz}_{phase}";
                         bool queued=false;
-                        int count=sample=="combo" ? hz : 3*hz/4;
+                        int count=sample=="combo" ? 3*hz/2 : 3*hz/4;
                         for (int frame=0;frame<count;frame++)
                         {
                             FighterInputState input=default;
@@ -1736,7 +1744,9 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),CourtNumber(Vector3.Distance(bound,point)),
                                 CourtNumber(uv.x),CourtNumber(uv.y),CourtPos(arm.position-origin),
                                 CourtPos(fore.position-origin),CourtPos(hand.position-origin),CourtPos(heel-origin),
-                                CourtPos(point-origin)));
+                                CourtPos(point-origin),CourtNumber(engine.BladeFractionForTest),
+                                engine.ContactZoneForTest,CourtNumber(engine.ImpactGapForTest),
+                                CourtNumber(g.PoseClockForTest)));
                             probes.Test(face,id,frame,grip);
                             if (face==1) RecordRig(id,face,frame);
                         }

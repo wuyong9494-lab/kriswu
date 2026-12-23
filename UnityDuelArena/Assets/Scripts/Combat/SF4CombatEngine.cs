@@ -453,6 +453,15 @@ if (modernSpTTL > 0) modernSpTTL--;
         public int DeflectsForTest => courtDeflects;
         public (Vector3 heel, Vector3 tip, Vector3 otherBase, Vector3 otherTip) DeflectAxesForTest { get; private set; }
         public int BlocksForTest => courtBlocks;
+        public float BladeFractionForTest { get; private set; }
+        public int ContactZoneForTest { get; private set; }
+        public float ImpactGapForTest { get; private set; }
+        public void ResetCadenceProbeForTest()
+        {
+            combatRngState = 0x5F4A9C1Du;
+            BladeFractionForTest = ImpactGapForTest = -1f;
+            ContactZoneForTest = -1;
+        }
         // The HUD counters belong to P1. These serials also see the guest,
         // so a guest block cannot pass a test as a harmless whiff.
         public int BothBlockSerialForTest { get; private set; }
@@ -6829,6 +6838,14 @@ if (cornerWallSplat) breaksBlockNow = true;
             bool sweetspotHit = isWeaponStrike && !data.isPhase2Ultimate && probe.hitBladeT >= 0.72f;
             bool crampedHiltGraze = isWeaponStrike && longWeaponHero && !data.isPhase2Ultimate && !data.isShadowSkill && probe.hitBladeT <= 0.25f;
 
+#if UNITY_EDITOR
+            if (atkIdx == 0)
+            {
+                BladeFractionForTest = probe.hitBladeT;
+                ContactZoneForTest = (int)probe.hitZone;
+                ImpactGapForTest = Mathf.Abs(atk.transform.position.x - def.transform.position.x);
+            }
+#endif
             if (!armorAbsorbed) comboProrationHits[defIdx]++;
             float proration = comboProrationHits[defIdx] <= 3 ? 1.0f
                 : Mathf.Max(0.64f, 1.0f - 0.11f * (comboProrationHits[defIdx] - 3));

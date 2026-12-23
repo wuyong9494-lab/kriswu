@@ -34,7 +34,7 @@ def verify(root):
     for sample, move in MOVES.items():
         for hz, phase in RATES:
             tag = f"{sample}_{hz}_{phase}"
-            count = hz if sample == "combo" else 3*hz//4
+            count = 3*hz//2 if sample == "combo" else 3*hz//4
             for side in (1, -1):
                 data = runs[side, tag]
                 if [int(r["t"]) for r in data] != list(range(count)):

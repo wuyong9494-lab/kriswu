@@ -758,11 +758,59 @@ namespace BladeRift.SF4
             return false;
         }
 
+        // The buffered finisher takes over at 21. When the second cut
+        // ends here, carry the hilt outside the loose sleeve until the body
+        // starts to turn back to idle. Each key is a completed joint solve.
+        static readonly Pose[] secondReturn =
+        {
+            new Pose(21, new Quaternion(-0.06618637f,0.75119906f,0.65305981f,-0.06951417f), new Quaternion(0.35411776f,0.26311005f,-0.03732850f,0.89664948f), new Quaternion(-0.16916225f,0.50611756f,0.17354409f,0.82771468f)),
+            new Pose(22, new Quaternion(-0.05091011f,0.75696982f,0.65032889f,-0.03843425f), new Quaternion(0.32063663f,0.26615489f,-0.03414431f,0.90839853f), new Quaternion(-0.18957119f,0.52868967f,0.15792086f,0.81216439f)),
+            new Pose(23, new Quaternion(-0.05375599f,0.77719473f,0.62634397f,-0.02778270f), new Quaternion(0.31265078f,0.26019634f,-0.03574544f,0.91283603f), new Quaternion(-0.19097686f,0.53888953f,0.14497649f,0.80753188f)),
+            new Pose(24, new Quaternion(-0.06550866f,0.80009642f,0.59565287f,-0.02742268f), new Quaternion(0.31308340f,0.24738964f,-0.04024952f,0.91605520f), new Quaternion(-0.18048135f,0.54137162f,0.13399320f,0.81017842f)),
+            new Pose(25, new Quaternion(-0.07976400f,0.81728618f,0.56991932f,-0.02954620f), new Quaternion(0.31054082f,0.23059520f,-0.04572434f,0.92103178f), new Quaternion(-0.16418474f,0.53908801f,0.12520384f,0.81654852f)),
+            new Pose(26, new Quaternion(-0.10129223f,0.82900000f,0.54946121f,-0.02431585f), new Quaternion(0.29845090f,0.21616082f,-0.04891405f,0.92833667f), new Quaternion(-0.15038774f,0.53527308f,0.12148042f,0.82225833f)),
+            new Pose(27, new Quaternion(-0.12663196f,0.83222963f,0.53960496f,-0.01358924f), new Quaternion(0.28291644f,0.20515423f,-0.04996551f,0.93561396f), new Quaternion(-0.13842368f,0.53144523f,0.12216993f,0.82672810f)),
+            new Pose(28, new Quaternion(-0.14364256f,0.83277881f,0.53463130f,-0.00395596f), new Quaternion(0.26948790f,0.19441371f,-0.05077352f,0.94180764f), new Quaternion(-0.12556595f,0.52706309f,0.12374338f,0.83133944f)),
+            new Pose(29, new Quaternion(-0.15666090f,0.82852865f,0.53754402f,0.00663869f), new Quaternion(0.26455107f,0.18839255f,-0.05167097f,0.94437868f), new Quaternion(-0.11549135f,0.52348752f,0.13038119f,0.83404035f)),
+            new Pose(30, new Quaternion(-0.17040443f,0.82033000f,0.54551909f,0.02073491f), new Quaternion(0.26527116f,0.18886276f,-0.05166320f,0.94408314f), new Quaternion(-0.11209002f,0.52165253f,0.14227490f,0.83370997f)),
+            new Pose(31, new Quaternion(-0.18195402f,0.80893740f,0.55799007f,0.03406013f), new Quaternion(0.27188119f,0.19269227f,-0.05169566f,0.94142332f), new Quaternion(-0.11222002f,0.52086246f,0.15614580f,0.83170154f)),
+            new Pose(32, new Quaternion(-0.18899308f,0.79480139f,0.57505606f,0.04339230f), new Quaternion(0.28523716f,0.19768651f,-0.05241413f,0.93638270f), new Quaternion(-0.11284653f,0.52043865f,0.16921691f,0.82932196f)),
+            new Pose(33, new Quaternion(-0.19530840f,0.77679701f,0.59647725f,0.05153562f), new Quaternion(0.30021588f,0.20410372f,-0.05271372f,0.93028671f), new Quaternion(-0.11529898f,0.52076960f,0.18081775f,0.82632325f)),
+            new Pose(34, new Quaternion(-0.20117192f,0.75429882f,0.62221489f,0.05841042f), new Quaternion(0.31555165f,0.21132146f,-0.05249763f,0.92358779f), new Quaternion(-0.11822589f,0.52165694f,0.19025606f,0.82322494f)),
+            new Pose(35, new Quaternion(-0.20783215f,0.72883857f,0.64920936f,0.06424442f), new Quaternion(0.33234193f,0.21951841f,-0.05176860f,0.91579502f), new Quaternion(-0.12180459f,0.52336994f,0.19799310f,0.81978429f)),
+            new Pose(36, new Quaternion(-0.21609434f,0.70390017f,0.67321214f,0.06792059f), new Quaternion(0.35309172f,0.22842613f,-0.05075774f,0.90585396f), new Quaternion(-0.12509920f,0.52608785f,0.20436773f,0.81597524f)),
+            new Pose(37, new Quaternion(-0.22725026f,0.68507473f,0.68866040f,0.06911430f), new Quaternion(0.37515049f,0.23705505f,-0.04935512f,0.89477991f), new Quaternion(-0.12818058f,0.52977949f,0.20827863f,0.81211049f)),
+            new Pose(38, new Quaternion(-0.24186344f,0.67573944f,0.69315609f,0.06642986f), new Quaternion(0.39759198f,0.24412759f,-0.04798506f,0.88318728f), new Quaternion(-0.13029342f,0.53355790f,0.20929085f,0.80903457f)),
+            new Pose(39, new Quaternion(-0.25895501f,0.67683174f,0.68654775f,0.05910398f), new Quaternion(0.41929586f,0.24812778f,-0.04739911f,0.87199593f), new Quaternion(-0.13156248f,0.53633374f,0.20881618f,0.80711414f)),
+        };
+
+        internal static bool TrySecondReturn(int age, out Pose pose)
+        {
+            int i = age - secondReturn[0].age;
+            if ((uint)i < secondReturn.Length)
+            {
+                pose = secondReturn[i];
+                return true;
+            }
+            pose = default;
+            return false;
+        }
+
         internal static int TurnTicks => crossTurn.Length;
 
-        internal static Pose TurnFromCross(Pose origin, int age)
+        internal static Pose TurnFromCross(Pose origin, int age, bool lateLift)
         {
             var pose = crossTurn[age];
+            // A third tap after the unbuffered return has started comes
+            // from outside the free sleeve. Lift past it before folding in.
+            // Rejoin at 6, well before the strike. The queued turn is unchanged.
+            if (lateLift && age < 6)
+            {
+                float follow = age switch { 0 => .12f, 1 => .33f, 2 => .62f, 3 => .86f, 4 => .98f, _ => 1f };
+                float lift = age switch { 0 => 8f, 1 => 14f, 2 => 10f, 3 => 5f, 4 => 3f, _ => 2f };
+                Pose arc = origin.Blend(pose, follow);
+                return new Pose(age, Quaternion.AngleAxis(lift, Vector3.right) * arc.arm, arc.elbow, arc.wrist);
+            }
             if (age >= 5) return pose;
             // The input buffer can catch a slightly different exit pose. Fade
             // only that offset, preserving the shaped path of all three joints.
@@ -1048,6 +1096,37 @@ namespace BladeRift.SF4
             return arc[i].Blend(arc[i+1],tick-i).Blend(readyPose,Mathf.Clamp01((tick-24f)/2f));
         }
         // Sweep outside the bent knee and rise in front. Never turn the grip through the spine.
+        // Carry the sword outside the planted knee during an unbraced low
+        // sweep. The half tick lets the pommel pass the loose sleeve before
+        // the body turns. Resume the usual track before the kick connects.
+        static readonly Pose sweepHalf = new Pose(0, new Quaternion(0.56702074f,-0.79253690f,-0.18263062f,0.13045613f), new Quaternion(0.04345529f,0.25913764f,-0.00669344f,0.96483911f), new Quaternion(-0.22153302f,0.52030272f,-0.04139274f,0.82370798f));
+        static readonly Pose[] sweepEntry =
+        {
+            new Pose(0, new Quaternion(0.46759043f,-0.82298150f,-0.29153017f,0.13809705f), new Quaternion(0.08278316f,0.28088596f,-0.01149955f,0.95609507f), new Quaternion(-0.19805668f,0.46622200f,-0.01079897f,0.86214499f)),
+            new Pose(1, new Quaternion(0.59886682f,-0.79833590f,-0.00220530f,0.06335187f), new Quaternion(0.11236920f,0.31848497f,-0.00714554f,0.94121699f), new Quaternion(-0.24370469f,0.57131926f,-0.07174273f,0.78041995f)),
+            new Pose(2, new Quaternion(0.66218922f,-0.74013457f,0.11484392f,0.02274031f), new Quaternion(0.19495440f,0.27614661f,-0.02041082f,0.94091404f), new Quaternion(-0.23533173f,0.66069943f,-0.07521580f,0.70882849f)),
+            new Pose(3, new Quaternion(-0.72807712f,0.66665019f,-0.15325446f,0.04465761f), new Quaternion(0.22426188f,0.26114691f,-0.02667641f,0.93850800f), new Quaternion(-0.24037752f,0.72877110f,-0.05395566f,0.63890540f)),
+            new Pose(4, new Quaternion(-0.78674977f,0.58254531f,-0.18136110f,0.09366921f), new Quaternion(0.26129019f,0.24350612f,-0.03537998f,0.93337049f), new Quaternion(-0.22845795f,0.78021201f,-0.03606247f,0.58118472f)),
+            new Pose(5, new Quaternion(-0.83532698f,0.51888723f,-0.15578333f,0.09336185f), new Quaternion(0.27429136f,0.25008383f,-0.03489101f,0.92790352f), new Quaternion(-0.23333600f,0.81450518f,0.01853097f,0.53084106f)),
+            new Pose(6, new Quaternion(-0.86254960f,0.47968939f,-0.12560496f,0.10064628f), new Quaternion(0.30487142f,0.25950619f,-0.03479201f,0.91569617f), new Quaternion(-0.20954764f,0.84007022f,0.04892460f,0.49797409f)),
+            new Pose(7, new Quaternion(-0.85671073f,0.48433974f,-0.09728902f,0.14831250f), new Quaternion(0.35217431f,0.26303807f,-0.03699991f,0.89744929f), new Quaternion(-0.15209174f,0.85865708f,0.03925563f,0.48788843f)),
+            new Pose(8, new Quaternion(-0.81220585f,0.53227233f,-0.04533919f,0.23441883f), new Quaternion(0.40656355f,0.25723341f,-0.04246817f,0.87563321f), new Quaternion(-0.07126970f,0.86780107f,0.00380260f,0.49175956f)),
+            new Pose(9, new Quaternion(-0.74268106f,0.58603814f,0.07130047f,0.31607022f), new Quaternion(0.46539273f,0.24856040f,-0.04891350f,0.84807712f), new Quaternion(0.01579372f,0.87096065f,-0.02489622f,0.49046741f)),
+            new Pose(10, new Quaternion(-0.65517724f,0.62444222f,0.20515062f,0.37246197f), new Quaternion(0.52716410f,0.23196417f,-0.05963101f,0.81531269f), new Quaternion(0.09494886f,0.86478623f,-0.03207532f,0.49203726f)),
+            new Pose(11, new Quaternion(-0.55978423f,0.64004130f,0.33662229f,0.40456666f), new Quaternion(0.58531018f,0.21026723f,-0.07435498f,0.77953256f), new Quaternion(0.15510704f,0.85202727f,-0.01956133f,0.49960854f)),
+        };
+
+        internal static Pose SweepEntry(float tick)
+        {
+            if (tick < 0f) return relaxed.Blend(sweepEntry[0], tick+1f);
+            if (tick < .5f) return sweepEntry[0].Blend(sweepHalf, 2f*tick);
+            if (tick < 1f) return sweepHalf.Blend(sweepEntry[1], 2f*tick-1f);
+            int key = Mathf.FloorToInt(tick);
+            if (key >= sweepEntry.Length) return kickD[sweepEntry.Length];
+            Pose next = key+1 < sweepEntry.Length ? sweepEntry[key+1] : kickD[key+1];
+            return sweepEntry[key].Blend(next, tick-key);
+        }
+
         static readonly Pose[] kickD =
         {
             new Pose(0, new Quaternion(-0.18803003f,0.86385714f,0.45920808f,0.08673801f), new Quaternion(0.40690336f,0.20062200f,-0.07201829f,0.88825325f), new Quaternion(-0.12544035f,0.51119125f,0.12584377f,0.84089926f)),
