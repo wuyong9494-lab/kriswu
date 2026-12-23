@@ -25,6 +25,45 @@ def read(source):
 STEPS = {"probe", "retreat", "tap", "block", "break"}
 
 
+# Attack ages, independent of repeated simulation ticks during hit stop.
+# Require the elbow and hand to travel in the cut direction, and the humerus
+# to move relative to its own socket. A lunge or a wrist flick alone fails.
+# Columns: test, move, load, finish, vertical direction, elbow/wrist m, upper arm degrees.
+SWINGS = (
+    ("jab", 1, 6, 13, -1, .32, .55, 60),
+    ("combo", 1, 6, 13, -1, .32, .55, 60),
+    ("combo", 2, 4, 12, -1, .29, .32, 55),
+    ("heavy", 4, 14, 22, -1, .35, .65, 70),
+    ("forward", 5, 8, 17, -1, .22, .34, 55),
+    ("down", 7, 6, 20, -1, .17, .25, 42),
+    ("back", 8, 9, 19, -1, .25, .48, 52),
+    ("up", 6, 8, 21, 1, .28, .35, 32),
+    ("reply", 6, 7, 14, -1, .11, .32, 50),
+)
+
+
+def swing_checks(samples, side):
+    def upper(row):
+        return tuple(float(row["e"+axis]) - float(row["s"+axis]) for axis in "xyz")
+
+    for name, move, start, finish, direction, elbow, hand, angle in SWINGS:
+        frames = {}
+        for row in samples[side, name]:
+            if int(row["move"]) == move:
+                frames.setdefault(int(row["age"]), row)
+        key = f"{side} {name} move {move}"
+        if start not in frames or finish not in frames:
+            raise ValueError(f"Missing swing endpoint {key}")
+        a, b = frames[start], frames[finish]
+        u, v = upper(a), upper(b)
+        cosine = sum(x*y for x, y in zip(u, v)) / (math.hypot(*u) * math.hypot(*v))
+        arc = math.degrees(math.acos(max(-1., min(1., cosine))))
+        de, dw = (direction * (float(b[k])-float(a[k])) for k in ("ey", "wy"))
+        if not (de >= elbow and dw >= hand and arc >= angle):
+            raise ValueError(f"Weak arm swing {key}: elbow {de:.3f} m, hand {dw:.3f} m, upper arm {arc:.1f} deg")
+        print(f"Swing {key}: elbow {de:.3f} m, hand {dw:.3f} m, upper arm {arc:.1f} deg")
+
+
 def motion_checks(base):
     samples = defaultdict(list)
     for r in read(base / "ward.csv"):
@@ -50,6 +89,7 @@ def motion_checks(base):
                 if not tag.startswith("kick") and int(r["damage"]) > 0:
                     if not (float(r["edgeDot"]) > .8 and float(r["travel"]) > .001):
                         raise ValueError(f"Blade failed to lead {side} {tag} {r['t']}")
+        swing_checks(samples, side)
         linked = samples[side, "combo"]
         shoulder(linked, side)
         step, rms = motion(linked, "t")
