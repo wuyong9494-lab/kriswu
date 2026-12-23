@@ -216,7 +216,33 @@ def check_guard_contact(root, clock, poses, effects):
     require(not passes, "Missing odachi bone during guard pass")
 
 
+def check_guard_inputs(root):
+    paths = defaultdict(list)
+    for row in rows(root / "guard_inputs.csv"):
+        paths[row["test"], int(row["side"])].append(row)
+    actions = {"cover", "step", "cut", "rival"}
+    require(set(paths) == {(n, side) for n in actions for side in (1, -1)}, "Missing return inputs")
+    for (name, side), track in paths.items():
+        require([int(r["sim"]) for r in track] == list(range(64, 98)), f"Return clock {name}")
+        require(all(r["block"] == "1" and float(r["error"]) < .0001 for r in track), f"Bind or restore {name}")
+        require(int(track[-1]["restores"]) > int(track[0]["restores"]), "Missing volume checks")
+        active = track[11]
+        if name == "cut":
+            require(active["clip"] == "light1" and active["age"] == "0", "Delayed opening cut")
+        if name == "cover":
+            require(active["guard"] == "1", "Delayed cover")
+        if name == "step":
+            require(active["clip"] == "backstep", "Delayed backstep")
+        if name == "rival":
+            require(active["rival"] != "0" and int(track[-1]["hp"]) < int(active["hp"]), "Missing rival cut")
+        peak = max(60 * math.dist(point(p, foot), point(q, foot))
+                   for p, q in zip(track, track[1:]) if 75 <= int(q["sim"]) <= 86
+                   for foot in ("l", "r"))
+        require(peak < 9.6, f"Ankle snap during {name} {side}: {peak:.2f} m/s")
+
+
 def verify(root):
+    check_guard_inputs(root)
     clock = table(root / "render_ticks.csv")
     poses = table(root / "heavy_outcomes.csv")
     effects = table(root / "contact_time.csv")

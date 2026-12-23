@@ -1938,6 +1938,8 @@ namespace BladeRift.SF4.Editor
                             if (rateStudy)
                             {
                                 using var changes = new StreamWriter(Path.Combine(dir,"guard_inputs.csv"),false);
+                                using var exits = new StreamWriter(Path.Combine(dir,"guard_input_rig.csv"),false);
+                                exits.WriteLine("test,side,t,bone,x,y,z,qx,qy,qz,qw,sx,sy,sz");
                                 changes.WriteLine("side,test,t,sim,move,rival,age,clip,block,guard,stun,stop,hp,rivalHp,"+
                                     "lx,ly,lz,rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,tx,ty,tz,restores,error");
                                 try
@@ -1973,6 +1975,13 @@ namespace BladeRift.SF4.Editor
                                                 CourtPos(f.FootLeftTransform.position),CourtPos(f.FootRightTransform.position),
                                                 CourtPos(arm.position),CourtPos(fore.position),CourtPos(hand.position),
                                                 CourtPos(endPoint),f.HitRestoresForTest-restoredAt,CourtNumber(f.HitRestoreErrorForTest)));
+                                            foreach (var bone in fitBones)
+                                            {
+                                                var rotation=bone.rotation;
+                                                exits.WriteLine(string.Join(",",input,side,tick,bone.name,
+                                                    CourtPos(bone.position),CourtNumber(rotation.x),CourtNumber(rotation.y),
+                                                    CourtNumber(rotation.z),CourtNumber(rotation.w),CourtPos(bone.lossyScale)));
+                                            }
                                             if (tick==77 || tick==83)
                                                 SaveCourtFrame(h,Path.Combine(dir,$"exit_{input}_{side}_{tick:D3}.jpg"),rt,img,false,false);
                                         }
