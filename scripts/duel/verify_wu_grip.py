@@ -10,11 +10,13 @@ if __package__:
     from .verify_wu_brace import check, read
     from .verify_wu_opener import verify as verify_opener
     from .verify_wu_release import FIRST_IDLE
+    from .verify_wu_shoulder import verify as verify_shoulder
 else:
     from verify_court_pressure import verify as verify_pressure
     from verify_wu_brace import check, read
     from verify_wu_opener import verify as verify_opener
     from verify_wu_release import FIRST_IDLE
+    from verify_wu_shoulder import verify as verify_shoulder
 
 
 PARTS = ("legs", "opponent", "details", "top", "body", "armor", "other")
@@ -146,5 +148,9 @@ if __name__ == "__main__":
     parser.add_argument("--control", type=Path, help="Matching full defense capture")
     args = parser.parse_args()
     verify(args.directory, args.control)
+    # Older archives lack the pivot and steel probes. Once either probe
+    # is present require both, including the return on each facing.
+    if any(args.directory.glob("sword_legs_*.csv")) or any(args.directory.glob("pivot_surfaces_*.csv")):
+        verify_shoulder(args.directory)
     if (args.directory / "pressure_clearance.csv").exists():
         verify_pressure(args.directory)
