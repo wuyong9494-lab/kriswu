@@ -129,9 +129,34 @@ namespace BladeRift.SF4
 
         internal const int CrossContact = 12;
 
+        // At the end of a confirmed first cut the point has bottomed
+        // out. Bring the elbow, palm and point up along the same arc.
+        internal static Pose LeadStepLink(Pose cut, int age) => age switch
+        {
+            16 => cut.Blend(passSleeve[0], .16f),
+            17 => cut.Blend(passSleeve[0], .50f),
+            _ => cut
+        };
+
         internal static Pose LinkStepCut(Pose from, int age)
         {
-            if (age <= 0) return from.Blend(passSleeve[0], .8f);
+            if (age <= 3)
+            {
+                // A late tap may miss both lead keys, and a two-tick draw
+                // can enter at age 1. Measure from the actual last grip,
+                // independent of how many times this method was sampled.
+                float arc = Quaternion.Angle(from.arm, passSleeve[0].arm);
+                if (age <= 0)
+                {
+                    float reach = Mathf.Min(.82f, 15f / Mathf.Max(arc, .01f));
+                    return from.Blend(passSleeve[0], reach);
+                }
+                // The prepared lift has ~14 degrees left, a late one ~28.
+                // Phase out the lag before the loaded pose at age 4.
+                float late = Mathf.InverseLerp(17f, 25f, arc);
+                float lag = age == 1 ? .90f : age == 2 ? .44f : .10f;
+                return passSleeve[age - 1].Blend(passSleeve[age], 1f - late * lag);
+            }
             return age < passSleeve.Length ? passSleeve[age] : Sample(MoveId.Cross, age, 0f, 0f, 0f);
         }
 

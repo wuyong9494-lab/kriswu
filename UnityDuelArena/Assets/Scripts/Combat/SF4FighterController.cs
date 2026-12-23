@@ -747,6 +747,10 @@ namespace BladeRift.SF4
                 !f.MoveStartedAirborne && !f.CourtReply && !f.RiposteArmed &&
                 f.StunTicks == 0 && f.DizzyTicks == 0;
 
+            static bool PreparingSecondCut(SF4FighterController f) =>
+                f.CurrentMove == MoveId.Jab && f.UseStepCut && f.MoveConnected &&
+                f.QueuedNextCombo && f.StunTicks == 0 && !f.MoveStartedAirborne;
+
             void FrontForm(SF4FighterController f, float dt, bool defending)
             {
                 // The finisher leaves the trailing shoulder in front. Carry the
@@ -804,6 +808,8 @@ namespace BladeRift.SF4
                 var pose = f.CourtReply && f.CurrentMove == MoveId.WeaponUp
                     ? SF4WuSwordForm.HighReply(f.MoveAge)
                     : SwordPose(f.CurrentMove, f.MoveAge, follow, usedStepCut);
+                if (PreparingSecondCut(f))
+                    pose = SF4WuSwordForm.LeadStepLink(pose, f.MoveAge);
                 // The turn is integrated by render time, just like the torso
                 // fade. Two display frames per tick must not advance it twice.
                 bool onSweep = lowSweep && f.CurrentMove == MoveId.KickDown &&
@@ -1022,9 +1028,8 @@ namespace BladeRift.SF4
                 // the second lift. Lead with the empty elbow on a confirmed
                 // buffer only. The lateral axis follows the half-turn of the
                 // fighter. Leave the animated forearm hinge alone.
-                bool preparing = f.CurrentMove == MoveId.Jab && f.UseStepCut && f.MoveConnected &&
-                    f.QueuedNextCombo && f.StunTicks == 0 && !f.MoveStartedAirborne;
-                float lower = preparing && f.MoveAge == 17 ? 8f : 0f;
+                bool preparing = PreparingSecondCut(f);
+                float lower = preparing ? f.MoveAge switch { 16 => 2f, 17 => 21f, _ => 0f } : 0f;
                 if (second && f.MoveAge < 3)
                     lower = f.MoveAge == 0 ? 31f : f.MoveAge == 1 ? 24f : 10f;
                 // As the hilt comes back, lead the empty shoulder away from
@@ -1063,11 +1068,16 @@ namespace BladeRift.SF4
                 if (f.StunTicks == 0 && !f.IsGrappleVictim)
                 {
                     int age = f.MoveAge;
-                    if (second)
+                    // Guide the empty sleeve under the rising grip. Keep the
+                    // elbow hinge and the hand's local rotation on the clip.
+                    if (preparing && (age == 16 || age == 17))
+                        clearSleeve = age == 16 ? new Vector3(0f, -3f, -4f) : new Vector3(0f, -2f, -5f);
+                    else if (second)
                     {
                         float arc = age switch { 4 => .54f, 5 or 6 => 1f, 7 => .64f, 8 => .26f, _ => 0f };
                         clearSleeve = arc * new Vector3(-10f, 5f, -5f);
-                        if (plainSecond && age <= 1) clearSleeve.z = age == 0 ? -2f : -1f;
+                        if (plainSecond && age <= 1)
+                            clearSleeve = age == 0 ? new Vector3(0f, -4f, -10f) : new Vector3(0f, -2f, -7f);
                         if (age == 19 || age == 20) clearSleeve.x = age == 19 ? -4f : -8f;
                     }
                     else if (f.CurrentMove == MoveId.WeaponForward && PlainGroundCut(f))

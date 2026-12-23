@@ -48,9 +48,10 @@ def check_handoff(root, runs):
     for r in rows(root / "handoff.csv"):
         key = int(r["side"]), r["test"], int(r["t"])
         total = int(r["total"])
-        count = sum(int(r[k]) for k in ("visible", "legs", "opponent", "details",
-                                         "top", "weapon", "body", "armor", "other"))
-        if key in observed or int(r["hands"]) != 1 or not 0 < total == count:
+        counts = [int(r[k]) for k in ("visible", "legs", "opponent", "details",
+                                      "top", "weapon", "body", "armor", "other")]
+        if (key in observed or int(r["hands"]) != 1 or min(counts) < 0
+                or not 0 < total == sum(counts)):
             raise ValueError(f"Bad hand depth measurement {key}")
         observed[key] = int(r["visible"]) / total
     expected = set()
@@ -66,6 +67,20 @@ def check_handoff(root, runs):
                 expected.add((side, tag, i))
     if not expected or expected != observed.keys():
         raise ValueError("Incomplete handoff coverage")
+    # Evaluate the whole handoff, not just the frame on which the
+    # animation changes. A late request cannot anticipate the tap.
+    for side, tag, i in sorted(expected):
+        data = runs[side, tag]
+        r = data[i]
+        early = tag.startswith("combo_")
+        if observed[side, tag, i] < (.25 if early else .16):
+            raise ValueError(f"Hidden grip {side} {tag} frame {i}")
+        if i and (side, tag, i-1) in expected:
+            travel = math.dist(point(data[i-1], "t"), point(r, "t"))
+            hz = int(tag.split("_")[1])
+            limit = (.55 if early else .70) if hz == 30 else (.30 if early else .37)
+            if travel > limit:
+                raise ValueError(f"Tip discontinuity {side} {tag} frame {i}: {travel}")
     print("Grip coverage", len(expected), "samples, minimum", round(min(observed.values()), 3))
 
 
