@@ -1711,8 +1711,11 @@ namespace BladeRift.SF4.Editor
                     using var probes = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"cadence_steel.csv"));
                     using var output = new StreamWriter(Path.Combine(dir,"cadence.csv"),false);
                     output.WriteLine("side,test,t,move,age,stop,hp,roll,flex,wrist,bind,u,v,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,bladeFraction,zone,gap,breath,path,press,edge");
+                    using var handoff = thirdStudy ? null :
+                        new StreamWriter(Path.Combine(dir,"handoff.csv"),false);
+                    handoff?.WriteLine("side,"+coverageHeader);
                     var cases = thirdStudy ? new[]{"16","19","22","31","37"} :
-                        new[]{"jab","heavy","forward","back","down","up","kickD","combo"};
+                        new[]{"jab","heavy","forward","back","down","up","kickD","combo","combo16","combo17"};
                     foreach (int face in new[]{1,-1})
                     foreach (int hz in new[]{60,90,120,30})
                     foreach (int phase in hz==30 ? new[]{0,1} : new[]{0})
@@ -1720,6 +1723,7 @@ namespace BladeRift.SF4.Editor
                     {
                         Begin(face,1.62f);
                         string id=(thirdStudy ? "link" : "")+$"{sample}_{hz}_{phase}";
+                        int secondAt=sample=="combo16" ? 16 : sample=="combo17" ? 17 : 13;
                         bool queued=false, requested=false, reached=false;
                         int pressAfter=thirdStudy ? int.Parse(sample) : -1;
                         bool fullReturn=pressAfter==16 || pressAfter==37;
@@ -1738,8 +1742,12 @@ namespace BladeRift.SF4.Editor
                                 else if (sample=="kickD") input.kickPressed=true;
                                 else input.weaponPressed=true;
                             }
-                            else if ((thirdStudy || sample=="combo") && !queued && f.CurrentMove==MoveId.Jab && f.MoveAge>=13)
+                            else if ((thirdStudy || sample.StartsWith("combo",StringComparison.Ordinal)) &&
+                                !queued && f.CurrentMove==MoveId.Jab && f.MoveAge>=secondAt)
+                            {
+                                if (!thirdStudy) tapped=f.MoveAge;
                                 queued=input.weaponPressed=true;
+                            }
                             else if (thirdStudy && !requested && f.CurrentMove==MoveId.Cross && f.MoveAge>=pressAfter)
                             {
                                 tapped=f.MoveAge;
@@ -1770,6 +1778,15 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(g.PoseClockForTest),f.LinkedPathForTest,tapped,CourtNumber(alignment)));
                             probes.Test(face,id,sampleFrame,grip);
                             if (face==1) RecordRig(id,face,sampleFrame);
+                            // Measure the grip at game resolution, including self and opponent
+                            // occlusion. Sample both render phases when testing late taps.
+                            if (handoff!=null && sample.StartsWith("combo",StringComparison.Ordinal) &&
+                                ((f.CurrentMove==MoveId.Jab && f.MoveAge>=14) ||
+                                 (f.CurrentMove==MoveId.Cross && f.MoveAge<=2)))
+                            {
+                                handoff.Write(face+",");
+                                MeasureSwordHand(handoff,cam,f,g,grip,id,frame);
+                            }
                             // Continuous practice footage, including repeated hit-stop
                             // frames and the entire unqueued transition back to idle.
                             if (!thirdStudy && sample=="combo" && hz==60)

@@ -6,7 +6,8 @@ from pathlib import Path
 import sys
 
 
-MOVES = {"jab": 1, "heavy": 4, "forward": 5, "back": 8, "down": 7, "up": 6, "kickD": 12, "combo": 2}
+MOVES = {"jab": 1, "heavy": 4, "forward": 5, "back": 8, "down": 7, "up": 6, "kickD": 12, "combo": 2,
+         "combo16": 2, "combo17": 2}
 RATES = [(60, 0), (90, 0), (120, 0), (30, 0), (30, 1)]
 
 
@@ -40,6 +41,32 @@ def second_cut(data):
     step = max(math.dist(point(a, "s"), point(b, "s"))
                for a, b in zip(data[idle-1:], data[idle:]))
     return turn, *drops, step
+
+
+def check_handoff(root, runs):
+    observed = {}
+    for r in rows(root / "handoff.csv"):
+        key = int(r["side"]), r["test"], int(r["t"])
+        total = int(r["total"])
+        count = sum(int(r[k]) for k in ("visible", "legs", "opponent", "details",
+                                         "top", "weapon", "body", "armor", "other"))
+        if key in observed or int(r["hands"]) != 1 or not 0 < total == count:
+            raise ValueError(f"Bad hand depth measurement {key}")
+        observed[key] = int(r["visible"]) / total
+    expected = set()
+    for (side, tag), data in runs.items():
+        if not tag.startswith("combo"):
+            continue
+        press = {"combo": 13, "combo16": 16, "combo17": 17}[tag.split("_")[0]]
+        if not press <= int(data[-1]["press"]) <= press + 1:
+            raise ValueError(f"Missing second input {side} {tag}")
+        for i, r in enumerate(data):
+            if ((r["move"] == "1" and int(r["age"]) >= 14)
+                    or (r["move"] == "2" and int(r["age"]) <= 2)):
+                expected.add((side, tag, i))
+    if not expected or expected != observed.keys():
+        raise ValueError("Incomplete handoff coverage")
+    print("Grip coverage", len(expected), "samples, minimum", round(min(observed.values()), 3))
 
 
 def verify(root):
@@ -89,7 +116,7 @@ def verify(root):
                 # can skip an age at 30 Hz, but cannot add or drop a contact.
                 hits = [(int(b["move"]), int(b["hp"])) for a, b in zip(data, data[1:])
                         if int(b["hp"]) < int(a["hp"])]
-                if len(hits) != (2 if sample == "combo" else 1) or hits != impacts.setdefault(sample, hits):
+                if len(hits) != (2 if sample.startswith("combo") else 1) or hits != impacts.setdefault(sample, hits):
                     errors[tag, "inconsistent impact"] += 1
                 for frame, r in enumerate(data):
                     key = side, tag, frame
@@ -110,6 +137,7 @@ def verify(root):
                         raise ValueError(f"Nonfinite pose {key}")
                     if any(r[k] != runs[-side, tag][frame][k] for k in ("age", "move", "stop", "hp")):
                         errors[tag, "asymmetric result"] += 1
+    check_handoff(root, runs)
     if set(runs) != {(s, f"{m}_{hz}_{ph}") for s in (1, -1) for m in MOVES for hz, ph in RATES}:
         raise ValueError("Unexpected cadence run")
     if set(surfaces) != frames:
