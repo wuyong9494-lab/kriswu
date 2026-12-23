@@ -66,12 +66,49 @@ def edge_depth(edge, a, b, facing):
     return None
 
 
+def check_guard_steps(root, axes):
+    # Transforms in rig.csv are relative to Wu. Restore world space so a
+    # frozen pose moving with the actor cannot pass as a planted boot.
+    frames = defaultdict(dict)
+    joints = {"foot_l", "foot_r", "toe_r", "pelvis"}
+    for row in rows(root / "rig.csv"):
+        if row["bone"] not in joints:
+            continue
+        k = key(row)
+        if k in axes and 22 <= int(axes[k]["age"]) <= 46:
+            frames[k][row["bone"]] = tuple(x+y for x, y in zip(point(row, ""), point(axes[k], "f")))
+    tracks = defaultdict(list)
+    for k, r in sorted(axes.items()):
+        age = int(r["age"])
+        if 22 <= age <= 46:
+            pose = frames[k]
+            require(pose.keys() == joints, f"Missing foot markers {k}")
+            tracks[k[:2]].append((age, int(r["stop"]), pose))
+    require(len(tracks) == 2*len(RATES), "Missing guard steps")
+    for name, track in tracks.items():
+        def spread(bone, samples):
+            require(len(samples) >= 2, f"No support phase {name} {bone}")
+            first = samples[0][bone]
+            return max(math.dist(first, p[bone]) for p in samples)
+
+        freeze = [p for age, stop, p in track if stop]
+        lead = [p for age, _, p in track if age <= 31]
+        rear = [p for age, _, p in track if 33 <= age <= 42]
+        require(spread("pelvis", freeze) < .005, f"Pelvis jitters during bind {name}")
+        require(spread("toe_r", lead) < .025, f"Lead boot slides during gather {name}")
+        require(spread("foot_l", rear) < .012, f"Rear boot slides during advance {name}")
+        for bone, lo, hi in (("foot_l", 24, 30), ("foot_r", 35, 41)):
+            peak = max(p[bone][1] for age, _, p in track if lo <= age <= hi)
+            require(.04 < peak - freeze[0][bone][1] < .17, f"Missing or excessive step {name} {bone}")
+
+
 def check_guard_contact(root, clock, poses, effects):
     # Test the visible surfaces independently of the successful guard event.
     # A guard can fire even if the odachi cuts straight through the defender.
     expected = {k for k in clock if k[1].startswith("held_")}
     axes = table(root / "guard_axes.csv")
     require(axes.keys() == expected, "Incomplete guard capture")
+    check_guard_steps(root, axes)
     parts = Counter({"skin_hero_King_Default_arm": 1, "skin_hero_King_Default_cloak3": 1,
                      "XuXiao_ProvidedHead": 1, "XuXiao_NeckBridge": 1,
                      "SF4_XuXiao_PaladinCapeMesh": 1, "wpn_King_C_Default_r": 1})

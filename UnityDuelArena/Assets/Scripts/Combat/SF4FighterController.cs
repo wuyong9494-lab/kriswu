@@ -2532,6 +2532,127 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         private SF4FighterController wardPartner;
         private Vector3 wardPoint;
 
+        // A stopped long cut is caught over the right boot. The rear foot
+        // gathers first, then takes the load while the lead foot steps out.
+        // Keep these poses out of the hit volumes and the next animation blend.
+        private struct GuardLeg
+        {
+            Transform hip, knee, boot, toe;
+            Quaternion h, k, b, t, shownH, shownK, shownB, shownT;
+
+            public void Save(Transform upper, Transform lower, Transform foot, Transform tip)
+            {
+                hip = upper; knee = lower; boot = foot; toe = tip;
+                h = upper.localRotation; k = lower.localRotation; b = foot.localRotation;
+                if (toe != null) t = toe.localRotation;
+            }
+
+            public void Finish()
+            {
+                shownH = hip.localRotation; shownK = knee.localRotation; shownB = boot.localRotation;
+                if (toe != null) shownT = toe.localRotation;
+            }
+
+            static void Undo(Transform bone, Quaternion shown, Quaternion source)
+            {
+                if (bone != null && Mathf.Abs(Quaternion.Dot(bone.localRotation,shown)) > .999999f)
+                    bone.localRotation = source;
+            }
+
+            public void Restore()
+            {
+                if (hip == null) return;
+                Undo(hip,shownH,h); Undo(knee,shownK,k); Undo(boot,shownB,b); Undo(toe,shownT,t);
+                hip = knee = boot = toe = null;
+            }
+        }
+
+        private GuardLeg wardRear, wardLeadLeg;
+        private Vector3 wardRearStart, wardLeadStart;
+        private float wardStepFacing, wardStepClock;
+        private Transform wardToe;
+
+        private void StepThroughGuard()
+        {
+            int age = MoveAge;
+            if (Hero != HeroId.WuYong || wuDisplay == null || !wardApproach || !HeavyMetGuard ||
+                CurrentMove != MoveId.Heavy || age < 22 || age >= 56 || MoveStartedAirborne ||
+                thighLeftBone == null || kneeLeftBone == null || footLeftBone == null ||
+                thighRightBone == null || kneeRightBone == null || footRightBone == null ||
+                soleLeftMarker == null || soleRightMarker == null)
+            {
+                wardStepFacing = 0f;
+                return;
+            }
+
+            if (age == 22 && wardPartner != null && wardStepFacing == 0f)
+            {
+                wardToe = footRightBone.Find("toe_r");
+                if (wardToe == null) return;
+                wardStepFacing = Facing;
+                wardStepClock = 22f;
+                wardRearStart = footLeftBone.position;
+                wardLeadStart = footRightBone.position;
+            }
+            if (wardStepFacing == 0f || wardStepFacing*Facing <= 0f || wardToe == null)
+            {
+                wardStepFacing = 0f;
+                return;
+            }
+
+            // Follow the move clock, including its pause. Draw intermediate
+            // samples on fast displays without advancing into the next step.
+            if (age > 22)
+                wardStepClock = Mathf.Clamp(wardStepClock + 60f*lastScaledDt,age-.65f,age+.5f);
+            float phase = wardStepClock;
+            float transfer = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(22f,32f,phase));
+            float lean = transfer * Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(33f,42f,phase));
+            StepGuardBoot(true, phase, 22f, 32f, .857f, .084f, .068f, 42f, 53f, 0f, ref wardRear);
+            StepGuardBoot(false, phase, 32f, 44f, .665f, .082f, .066f, 48f, 56f, lean, ref wardLeadLeg);
+        }
+
+        private void StepGuardBoot(bool rear, float phase, float start, float land, float stride,
+            float lateral, float lift, float release, float end, float lean, ref GuardLeg display)
+        {
+            float weight = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(release,end,phase));
+            if (weight <= 0f) return;
+            var hip = rear ? thighLeftBone : thighRightBone;
+            var knee = rear ? kneeLeftBone : kneeRightBone;
+            var boot = rear ? footLeftBone : footRightBone;
+            var sole = rear ? soleLeftMarker : soleRightMarker;
+            float time = Mathf.InverseLerp(start,land,phase);
+            float bow = 4f*time*(1f-time);
+            Vector3 target = (rear ? wardRearStart : wardLeadStart) +
+                new Vector3(stride,0f,lateral) * (wardStepFacing * Mathf.SmoothStep(0f,1f,time));
+
+            // Sample the counter and forefoot on Wu's asymmetric boots. The
+            // ordinary ankle marker misses the low edge as the sole banks.
+            float bottom = rear ? Mathf.Min(
+                boot.TransformVector(new Vector3(.04094f,-.12602f,.16564f)).y,
+                boot.TransformVector(new Vector3(.03546f,-.12090f,.22711f)).y) :
+                Mathf.Min(boot.TransformVector(new Vector3(.00801f,.12772f,.06340f)).y,
+                    boot.TransformVector(new Vector3(-.02968f,.12609f,.06603f)).y);
+            target.y = .003f - bottom + lift*bow*bow;
+            display.Save(hip,knee,boot,rear ? null : wardToe);
+            if (lean > 0f)
+            {
+                // Roll on the ball, leaving the toes level while the shin
+                // moves past the ankle. The pivot lies 198 mm ahead of it.
+                Vector3 forward = Vector3.ProjectOnPlane(wardToe.position-boot.position,Vector3.up).normalized;
+                Quaternion toeWorld = wardToe.rotation;
+                Quaternion roll = Quaternion.AngleAxis(22f*lean,Vector3.Cross(Vector3.up,forward));
+                Vector3 pivot = .198f*forward - .136f*Vector3.up;
+                target += pivot - roll*pivot;
+                target.y -= .0075f * Mathf.SmoothStep(0f,1f,lean/.12f) * (1f-lean);
+                boot.rotation = roll*boot.rotation;
+                wardToe.rotation = toeWorld;
+            }
+            Vector3 delta = (target-boot.position)*weight;
+            SolveTwoBoneLegIK(hip,knee,boot,sole,delta.x,sole.position.y+delta.y,1f,
+                Vector3.right*wardStepFacing,delta.z,true);
+            display.Finish();
+        }
+
         private void PrepareGuardPass(SF4FighterController other, bool free)
         {
             wardPoseReady = wardTouch = false;
@@ -2844,6 +2965,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 #endif
         private void RemoveDisplayRoom()
         {
+            wardRear.Restore();
+            wardLeadLeg.Restore();
             wuDisplay?.RestoreHit();
 #if UNITY_EDITOR
             CheckRestoredHit();
@@ -2868,6 +2991,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             wardPartner = null;
             wardLift = wardExit = wardYaw = wardYawTarget = wardBank = wardLead = 0f;
             wardRoom = wardTarget = Vector3.zero;
+            wardStepFacing = 0f;
             plantedRoom = releaseTime = 0f;
             xuRecovering = false;
             transform.position = pos;
@@ -5498,7 +5622,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 // A planted cut already has a directional camera impulse.
                 // Alternating the entire model here moves both soles and pulls
                 // the tip away from its frozen trail. Keep explicit recoil above.
-                bool tremble = hitStopFrozenNow && (victimTremor || !holdCutOnStop);
+                bool tremble = hitStopFrozenNow && (victimTremor || (!holdCutOnStop && wardPartner == null));
                 tremorWorldX = tremble ? Mathf.Cos(tremorPhase) * (victimTremor ? 0.028f : 0.009f) : 0f;
             }
             float tremorLocalZ = tremorWorldX * (Facing >= 0f ? 1f : -1f);
@@ -5771,6 +5895,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 #endif
             if (wuDisplay != null && !wuDisplay.BreakingHeavy(this))
                 wuDisplay.FollowHit(this, lastVisualDt);
+            StepThroughGuard();
             // Use the final pose, including room offset and planted foot IK.
             UpdateContactShadows();
 
