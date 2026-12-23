@@ -99,7 +99,8 @@ def mesh(doc, array, name):
 
 
 def poses(source):
-    tracks = (("lowRise", 0, 22), ("crossTurn", 0, 16), ("longCut", 3, 16),
+    tracks = (("lowRise", 0, 22), ("crossTurn", 0, 16), ("longCut", 3, 18),
+              ("heavyExit", 23, 6), ("secondReturn", 21, 19),
               ("advancingCut", 4, 20), ("breakLift", 0, 40))
     for track, start, count in tracks:
         body = source.split("static readonly Pose[] " + track + " =")[1].split("};")[0]

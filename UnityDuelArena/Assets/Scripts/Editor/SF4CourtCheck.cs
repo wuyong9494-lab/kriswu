@@ -1409,7 +1409,8 @@ namespace BladeRift.SF4.Editor
         {
             // A passive second input avoids AI attacks during long grounding tests.
             bool postureArc = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "posture";
-            bool timeContacts = postureArc || (fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "contact");
+            bool exitStudy = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "exit";
+            bool timeContacts = exitStudy || postureArc || (fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "contact");
             using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets,
                 withAtmosphere:timeContacts);
             var f=h.P1;
@@ -1782,6 +1783,7 @@ namespace BladeRift.SF4.Editor
                     // The posture pass below has its own two-player setup and
                     // host playback. Avoid duplicating the full cadence sweep.
                     var cases = postureArc ? Array.Empty<string>() :
+                        exitStudy ? new[]{"heavy","combo","16","19","22"} :
                         thirdStudy ? new[]{"16","19","22","31","37"} :
                         new[]{"jab","heavy","forward","back","down","up","kickD","combo","combo16","combo17"};
                     foreach (int face in new[]{1,-1})
@@ -1790,15 +1792,19 @@ namespace BladeRift.SF4.Editor
                     foreach (string sample in cases)
                     {
                         Begin(face,1.62f);
-                        string id=(thirdStudy ? "link" : "")+$"{sample}_{hz}_{phase}";
+                        // Retest the three queue windows alongside the two
+                        // unqueued recoveries without changing their inputs.
+                        bool follow = thirdStudy || (exitStudy && int.TryParse(sample, out _));
+                        string id=(follow ? "link" : "")+$"{sample}_{hz}_{phase}";
                         int secondAt=sample=="combo16" ? 16 : sample=="combo17" ? 17 : 13;
                         bool queued=false, requested=false, reached=false;
-                        int pressAfter=thirdStudy ? int.Parse(sample) : -1;
+                        int pressAfter=follow ? int.Parse(sample) : -1;
                         bool fullReturn=pressAfter==16 || pressAfter==37;
                         int tapped=-1, first=-1, idleFrames=0;
                         Vector3 priorEdge=default;
                         var filmed=new HashSet<int>();
-                        int count=thirdStudy ? 3*hz : sample=="combo" ? 3*hz/2 : 3*hz/4;
+                        int count=follow ? 3*hz : sample=="combo" ? 3*hz/2 :
+                            exitStudy ? 7*hz/4 : 3*hz/4;
                         for (int frame=0;frame<count;frame++)
                         {
                             FighterInputState input=default;
@@ -1810,13 +1816,13 @@ namespace BladeRift.SF4.Editor
                                 else if (sample=="kickD") input.kickPressed=true;
                                 else input.weaponPressed=true;
                             }
-                            else if ((thirdStudy || sample.StartsWith("combo",StringComparison.Ordinal)) &&
+                            else if ((follow || sample.StartsWith("combo",StringComparison.Ordinal)) &&
                                 !queued && f.CurrentMove==MoveId.Jab && f.MoveAge>=secondAt)
                             {
-                                if (!thirdStudy) tapped=f.MoveAge;
+                                if (!follow) tapped=f.MoveAge;
                                 queued=input.weaponPressed=true;
                             }
-                            else if (thirdStudy && !requested && f.CurrentMove==MoveId.Cross && f.MoveAge>=pressAfter)
+                            else if (follow && !requested && f.CurrentMove==MoveId.Cross && f.MoveAge>=pressAfter)
                             {
                                 tapped=f.MoveAge;
                                 requested=input.weaponPressed=true;
@@ -1824,12 +1830,12 @@ namespace BladeRift.SF4.Editor
                             float dt=phase==1 && frame==0 ? 1f/60f : 1f/hz;
                             engine.StepDeterministicIntroFrame(dt,input);
                             h.HitFeel.FitFinalPoseForCapture();
-                            if (thirdStudy && first<0)
+                            if (follow && first<0)
                             {
                                 if (f.CurrentMove!=MoveId.Cross || f.MoveAge<16) continue;
                                 first=frame;
                             }
-                            int sampleFrame=thirdStudy ? frame-first : frame;
+                            int sampleFrame=follow ? frame-first : frame;
                             steel.Sample(out var point,out var edgePoint,out var edgeNormal);
                             float alignment=Vector3.Dot(edgeNormal,(edgePoint-priorEdge).normalized);
                             priorEdge=edgePoint;
@@ -1846,10 +1852,10 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(g.PoseClockForTest),f.LinkedPathForTest,tapped,CourtNumber(alignment)));
                             probes.Test(face,id,sampleFrame,grip);
                             if (timeContacts)
-                                RecordContact(id,face,sampleFrame,!postureArc && hz==60 &&
+                                RecordContact(id,face,sampleFrame,exitStudy ? !follow && hz==60 : !postureArc && hz==60 &&
                                     ((sample=="heavy" && frame>=18 && frame<=36) ||
                                      (sample=="combo" && frame>=5 && frame<=48)));
-                            if (timeContacts && !postureArc && ((id=="combo_90_0" && frame>=69 && frame<=73) ||
+                            if (timeContacts && !postureArc && !exitStudy && ((id=="combo_90_0" && frame>=69 && frame<=73) ||
                                                  (id=="kickD_120_0" && frame>=1 && frame<=5)))
                                 SaveCourtFrame(h,Path.Combine(dir,$"sleeve_{id}_{face}_{frame:D3}.jpg"),rt,img,false,false);
                             if (face==1 || timeContacts) RecordRig(id,face,sampleFrame);
@@ -1868,18 +1874,18 @@ namespace BladeRift.SF4.Editor
                                 ((sample=="combo" && (frame is 30 or 34 or 36 or 44 or 45)) ||
                                  (sample=="forward" && (frame is 8 or 14 or 24 or 28))))
                                 ReflectionPair(sample,face,frame,heel,point);
-                            if (!thirdStudy && !returnStudy && sample=="combo" && hz==60)
+                            if (!follow && !returnStudy && sample=="combo" && hz==60)
                                 SaveCourtFrame(h,Path.Combine(dir,$"pair_{face}_{frame:D3}.jpg"),
                                     rt,img,face==1 && frame==0,false);
-                            if (!thirdStudy && !returnStudy && sample=="forward" && hz==60)
+                            if (!follow && !returnStudy && sample=="forward" && hz==60)
                                 SaveCourtFrame(h,Path.Combine(dir,$"stride_{face}_{frame:D3}.jpg"),
                                     rt,img,face==1 && frame==0,false);
-                            if (!thirdStudy) continue;
+                            if (!follow) continue;
                             if (f.CurrentMove==MoveId.Finisher)
                             {
                                 reached=true;
                                 if (!fullReturn && f.MoveAge>=20) break;
-                                if (fullReturn && hz==60 && (f.MoveAge is 0 or 4 or 8 or 10 or 12 or 14 or 16 or 20 or 24 or 32 or 46) &&
+                                if (!exitStudy && fullReturn && hz==60 && (f.MoveAge is 0 or 4 or 8 or 10 or 12 or 14 or 16 or 20 or 24 or 32 or 46) &&
                                     filmed.Add(f.MoveAge))
                                     SaveCourtFrame(h,Path.Combine(dir,$"link_{face}_{pressAfter}_{f.MoveAge:D2}.jpg"),
                                         rt,img,face==1 && pressAfter==16 && f.MoveAge==0,false);
@@ -1887,6 +1893,7 @@ namespace BladeRift.SF4.Editor
                             if (reached && f.CurrentMove==MoveId.None && ++idleFrames>=hz/5) break;
                         }
                     }
+                    if (exitStudy) return;
                     // A stationary dummy cannot expose premature clashes. Line
                     // up the advancing blade and an opposing heavy on the same
                     // active tick, then vary the spacing and reverse the court.

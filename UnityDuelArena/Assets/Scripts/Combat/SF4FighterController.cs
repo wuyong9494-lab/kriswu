@@ -891,6 +891,8 @@ namespace BladeRift.SF4
                     pose = SF4WuSwordForm.LeadStepLink(pose, f.MoveAge);
                 else if (AdvancingCut(f))
                     pose = SF4WuSwordForm.AdvancingCut(f.MoveAge, pose);
+                else if (f.CurrentMove == MoveId.Heavy && PlainGroundCut(f))
+                    pose = SF4WuSwordForm.GroundHeavyExit(f.MoveAge, pose);
                 // The turn is integrated by render time, just like the torso
                 // fade. Two display frames per tick must not advance it twice.
                 bool onSweep = lowSweep && f.CurrentMove == MoveId.KickDown &&
@@ -985,14 +987,10 @@ namespace BladeRift.SF4
                 priorWorld=arm.rotation; priorFacing=f.Facing;
                 socketGuided = GuideLinkedShoulder(f,dt);
                 GuideReply(f,dt);
-                // Clear the loose sleeve on entry and the raised calf on
-                // recovery. Keep these display arcs out of the next grip.
+                // Clear the loose sleeve on entry without affecting the next grip.
                 if (usedStepCut) plainStep = PlainGroundCut(f);
                 if (usedStepCut && plainStep && f.MoveAge <= 2)
                     ApplyWorldDeltaRotation(arm, f.MoveAge == 1 ? 7.5f : 3.75f, Vector3.up);
-                else if (f.CurrentMove == MoveId.Heavy && PlainGroundCut(f) &&
-                    f.MoveAge >= 23 && f.MoveAge <= 25)
-                    ApplyWorldDeltaRotation(arm, f.MoveAge == 24 ? 4.75f : 2.375f, Vector3.right * f.Facing);
                 if (f.CurrentMove == MoveId.Finisher && linkedLift && PlainGroundCut(f))
                 {
                     Vector3 arc = SF4WuSwordForm.LinkedClearance(f.MoveAge);

@@ -65,6 +65,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("capture", type=Path)
     ap.add_argument("--glb", type=Path, default=Path("App/Resources/DuelCharacters/DuelChar_wuYong.glb"))
+    ap.add_argument("--exits-only", action="store_true", help="targeted heavy and linked recovery capture")
     ap.add_argument("--right-only", action="store_true", help="legacy captures of right-facing bouts only")
     args = ap.parse_args(sys.argv[sys.argv.index("--")+1:])
     doc, array = load(args.glb)
@@ -72,7 +73,9 @@ def main():
     sj, sf, sleeve = skin(doc, array, "Flame_Top")
     required = gj | sj
     expected = set()
-    files = ["cadence.csv", "last_cut.csv"]
+    files = ["cadence.csv"]
+    if not args.exits_only:
+        files.append("last_cut.csv")
     if (args.capture / "posture_arc.csv").is_file():
         files.append("posture_arc.csv")
     for file in files:

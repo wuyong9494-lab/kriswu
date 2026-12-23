@@ -145,22 +145,20 @@ namespace BladeRift.SF4
             new Pose(13, new Quaternion(-0.22467080f,0.82472192f,0.51520732f,0.06259556f), new Quaternion(0.17500161f,0.13375447f,-0.04529653f,0.97438822f), new Quaternion(-0.20402783f,0.46155977f,0.11745721f,0.85530055f)),
             new Pose(14, new Quaternion(-0.24098630f,0.84849190f,0.47065943f,-0.02160574f), new Quaternion(0.17459344f,0.09801903f,-0.05207333f,0.97836484f), new Quaternion(-0.23969395f,0.40449556f,0.07273095f,0.87956828f)),
             new Pose(15, new Quaternion(-0.24793247f,0.87929126f,0.39441983f,-0.09904229f), new Quaternion(0.17578690f,0.09639135f,-0.05273646f,0.97827733f), new Quaternion(-0.22399785f,0.34455662f,0.06607787f,0.90925212f)),
-            new Pose(16, new Quaternion(-0.24472067f,0.89691720f,0.34027554f,-0.14093928f), new Quaternion(0.18925632f,0.11528247f,-0.05274507f,0.97370938f), new Quaternion(-0.16368132f,0.30362817f,0.10140709f,0.93313180f)),
-            new Pose(17, new Quaternion(-0.27785936f,0.88759587f,0.33873224f,-0.14222597f), new Quaternion(0.21501024f,0.14733495f,-0.05217359f,0.96402330f), new Quaternion(-0.10739452f,0.28125775f,0.15986187f,0.94010887f)),
-            new Pose(18, new Quaternion(-0.27801361f,0.86237616f,0.40224311f,-0.13121082f), new Quaternion(0.27394737f,0.19326016f,-0.05187099f,0.94069801f), new Quaternion(-0.04594540f,0.28456958f,0.21724655f,0.93258410f)),
+            // Carry the recovering point through a rounded crest. The first
+            // three keys also feed the buffered low pass at age 19.
+            new Pose(16, new Quaternion(-0.22544391f,0.88379362f,0.39684592f,-0.10294270f), new Quaternion(0.22080587f,0.11498940f,-0.06140781f,0.96656675f), new Quaternion(-0.17037081f,0.35600226f,0.06607215f,0.91644457f)),
+            new Pose(17, new Quaternion(-0.23025545f,0.87648187f,0.41211482f,-0.09446336f), new Quaternion(0.25137864f,0.13909425f,-0.06290686f,0.95577419f), new Quaternion(-0.14305903f,0.37225509f,0.08013350f,0.91353100f)),
+            new Pose(18, new Quaternion(-0.20730577f,0.86321569f,0.45013680f,-0.09622807f), new Quaternion(0.28271074f,0.16122534f,-0.06336798f,0.94343284f), new Quaternion(-0.11180571f,0.39307275f,0.08975884f,0.90826023f)),
+            new Pose(19, new Quaternion(-0.18668705f,0.83839241f,0.50385786f,-0.09150615f), new Quaternion(0.30723508f,0.18711585f,-0.05802924f,0.93125017f), new Quaternion(-0.10648822f,0.42383448f,0.10536230f,0.89326557f)),
+            new Pose(20, new Quaternion(-0.14184081f,0.80044689f,0.57456019f,-0.09511335f), new Quaternion(0.32035242f,0.21084525f,-0.05188773f,0.92207715f), new Quaternion(-0.10991063f,0.45673498f,0.11761756f,0.87491652f)),
         };
 
         internal static bool TryLongCut(int age, bool returning, out Pose pose)
         {
-            // Bridge the two unqueued ticks before the recovery. Sending the
-            // entire depth change through tick 20 whips the point toward camera.
-            if (returning && (age is 19 or 20))
-            {
-                pose = longCut[longCut.Length - 1].Blend(secondReturn[0], (age - 18f) / 3f);
-                return true;
-            }
             int index = age - longCut[0].age;
-            bool inArc = index >= 0 && index < longCut.Length;
+            // A queued third cut takes the existing handoff instead.
+            bool inArc = (uint)index < longCut.Length && (returning || age < 19);
             pose = inArc ? longCut[index] : default;
             return inArc;
         }
@@ -228,6 +226,25 @@ namespace BladeRift.SF4
             new Pose(33, new Quaternion(-0.210703f,0.909915f,0.325316f,0.147746f), new Quaternion(0.231034f,0.236731f,-0.033468f,0.943113f), new Quaternion(-0.126858f,0.526347f,0.155758f,0.826199f)),
             new Pose(35, new Quaternion(-0.214434f,0.909809f,0.343895f,0.089457f), new Quaternion(0.231315f,0.244882f,-0.031468f,0.941029f), new Quaternion(-0.126539f,0.526327f,0.156254f,0.826167f)),
         };
+        // Normal grounded heavy only. Let the arm swing past the knee over
+        // six samples instead of kicking the elbow out at the end of hit stop.
+        // These keys include pommel clearance against the raised leg.
+        static readonly Pose[] heavyExit =
+        {
+            new Pose(23, new Quaternion(-0.13471118f,0.96032036f,0.22297705f,0.09959390f), new Quaternion(0.22133390f,0.23715290f,-0.03491881f,0.94527799f), new Quaternion(-0.21500310f,0.61018337f,-0.12359363f,0.75244571f)),
+            new Pose(24, new Quaternion(-0.08726423f,0.93739163f,0.30662811f,0.14021799f), new Quaternion(0.17415569f,0.21319280f,-0.03263979f,0.96080865f), new Quaternion(-0.19297629f,0.59440607f,-0.15584342f,0.76495386f)),
+            new Pose(25, new Quaternion(-0.06346938f,0.91373235f,0.35609385f,0.18509995f), new Quaternion(0.17414952f,0.19338863f,-0.03587689f,0.96487597f), new Quaternion(-0.17050481f,0.58050605f,-0.14311758f,0.78323572f)),
+            new Pose(26, new Quaternion(-0.06185132f,0.89024369f,0.38657956f,0.23280212f), new Quaternion(0.19647155f,0.17986989f,-0.04237324f,0.96293835f), new Quaternion(-0.15498935f,0.56704296f,-0.09743398f,0.80308605f)),
+            new Pose(27, new Quaternion(-0.08107238f,0.86660903f,0.40769961f,0.27603820f), new Quaternion(0.23184659f,0.17560526f,-0.04989740f,0.95546858f), new Quaternion(-0.14657085f,0.55460327f,-0.03180660f,0.81848674f)),
+            new Pose(28, new Quaternion(-0.11166471f,0.84574150f,0.42137528f,0.30772582f), new Quaternion(0.27249828f,0.18060445f,-0.05589936f,0.94339916f), new Quaternion(-0.14099406f,0.54367185f,0.03987047f,0.82640906f)),
+        };
+
+        internal static Pose GroundHeavyExit(int age, Pose source)
+        {
+            int index = age - heavyExit[0].age;
+            return (uint)index < heavyExit.Length ? heavyExit[index] : source;
+        }
+
         // Hang the point overhead, fall into contact and circle back from the extended low hand.
         static readonly Pose[] heavy =
         {
@@ -892,9 +909,9 @@ namespace BladeRift.SF4
         // starts to turn back to idle. Each key is a completed joint solve.
         static readonly Pose[] secondReturn =
         {
-            new Pose(21, new Quaternion(-0.06618637f,0.75119906f,0.65305981f,-0.06951417f), new Quaternion(0.35411776f,0.26311005f,-0.03732850f,0.89664948f), new Quaternion(-0.16916225f,0.50611756f,0.17354409f,0.82771468f)),
-            new Pose(22, new Quaternion(-0.05091011f,0.75696982f,0.65032889f,-0.03843425f), new Quaternion(0.32063663f,0.26615489f,-0.03414431f,0.90839853f), new Quaternion(-0.18957119f,0.52868967f,0.15792086f,0.81216439f)),
-            new Pose(23, new Quaternion(-0.05375599f,0.77719473f,0.62634397f,-0.02778270f), new Quaternion(0.31265078f,0.26019634f,-0.03574544f,0.91283603f), new Quaternion(-0.19097686f,0.53888953f,0.14497649f,0.80753188f)),
+            new Pose(21, new Quaternion(-0.09798561f,0.77978951f,0.61276284f,-0.08275778f), new Quaternion(0.31951911f,0.23089100f,-0.04635322f,0.91784981f), new Quaternion(-0.13326699f,0.48736524f,0.13110817f,0.85295116f)),
+            new Pose(22, new Quaternion(-0.07208090f,0.77531417f,0.62451582f,-0.06059921f), new Quaternion(0.31481294f,0.24471038f,-0.04119285f,0.91614016f), new Quaternion(-0.16124562f,0.51227331f,0.14048254f,0.83176954f)),
+            new Pose(23, new Quaternion(-0.06237453f,0.78361841f,0.61682422f,-0.03974269f), new Quaternion(0.31312233f,0.25083150f,-0.03902502f,0.91515846f), new Quaternion(-0.17914439f,0.53073993f,0.14121730f,0.81625982f)),
             new Pose(24, new Quaternion(-0.06550866f,0.80009642f,0.59565287f,-0.02742268f), new Quaternion(0.31308340f,0.24738964f,-0.04024952f,0.91605520f), new Quaternion(-0.18048135f,0.54137162f,0.13399320f,0.81017842f)),
             new Pose(25, new Quaternion(-0.07976400f,0.81728618f,0.56991932f,-0.02954620f), new Quaternion(0.31054082f,0.23059520f,-0.04572434f,0.92103178f), new Quaternion(-0.16418474f,0.53908801f,0.12520384f,0.81654852f)),
             new Pose(26, new Quaternion(-0.10129223f,0.82900000f,0.54946121f,-0.02431585f), new Quaternion(0.29845090f,0.21616082f,-0.04891405f,0.92833667f), new Quaternion(-0.15038774f,0.53527308f,0.12148042f,0.82225833f)),
