@@ -1719,6 +1719,13 @@ namespace BladeRift.SF4
                     displayed = node.localRotation;
                 }
 
+                public void AimFrom(Transform node, Quaternion world)
+                {
+                    joint = node;
+                    source = node.localRotation;
+                    Aim(world);
+                }
+
                 public void Aim(Quaternion world)
                 {
                     if (joint == null) return;
@@ -1733,6 +1740,44 @@ namespace BladeRift.SF4
                         joint.localRotation = source;
                     joint = null;
                 }
+            }
+
+            // Lead the return from the hips, let the ribs follow and preserve
+            // the blade direction. The hand still travels with the shoulder.
+            HitJoint returnHips, returnRibs, returnArm, returnElbow, returnWrist;
+            Quaternion outgoingArm;
+
+            public void SaveBindExit()
+            {
+                outgoingArm = arm.rotation;
+                returnElbow.Capture(fore);
+                returnWrist.Capture(hand);
+            }
+
+            public void TurnAfterBind(Transform hips, Transform ribs, float degrees, float carry)
+            {
+                if (Mathf.Abs(degrees) < .01f && carry <= 0f) return;
+                Quaternion swordLine = carry > 0f ? Quaternion.Slerp(arm.rotation, outgoingArm, carry) : arm.rotation;
+                Quaternion chestLine = Quaternion.AngleAxis(.61f * degrees, Vector3.up) * ribs.rotation;
+                returnHips.AimFrom(hips, Quaternion.AngleAxis(degrees, Vector3.up) * hips.rotation);
+                returnRibs.AimFrom(ribs, chestLine);
+                returnArm.AimFrom(arm, swordLine);
+                if (carry > 0f)
+                {
+                    // Ease the closing elbow and wrist in their parents'
+                    // frames. The socket, fingers and long blade stay rigid.
+                    returnElbow.Follow(fore, carry);
+                    returnWrist.Follow(hand, carry);
+                }
+            }
+
+            public void UndoBindTurn()
+            {
+                returnWrist.Restore();
+                returnElbow.Restore();
+                returnArm.Restore();
+                returnRibs.Restore();
+                returnHips.Restore();
             }
 
             HitJoint hitSpine, hitChest, hitArm, hitSleeve, hitHand;
@@ -2576,8 +2621,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         private void StepThroughGuard()
         {
             int age = MoveAge;
-            if (Hero != HeroId.WuYong || wuDisplay == null || !wardApproach || !HeavyMetGuard ||
-                CurrentMove != MoveId.Heavy || age < 22 || age >= 56 || MoveStartedAirborne ||
+            bool cutting = CurrentMove == MoveId.Heavy && wardApproach && HeavyMetGuard &&
+                age >= 22 && !MoveStartedAirborne;
+            bool settling = CurrentMove == MoveId.None && wardExit > 0f && wardStepClock >= 55f &&
+                desiredLocomotionClip == "idle" &&
+                !IsCrouching && !IsGuarding && StunTicks == 0 && DizzyTicks == 0 && CanGiveGround;
+            if (Hero != HeroId.WuYong || wuDisplay == null || (!cutting && !settling) ||
+                wuDisplay.SwordArm == null || pelvisBone == null || spineBone == null ||
                 thighLeftBone == null || kneeLeftBone == null || footLeftBone == null ||
                 thighRightBone == null || kneeRightBone == null || footRightBone == null ||
                 soleLeftMarker == null || soleRightMarker == null)
@@ -2586,7 +2636,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 return;
             }
 
-            if (age == 22 && wardPartner != null && wardStepFacing == 0f)
+            if (cutting && age == 22 && wardPartner != null && wardStepFacing == 0f)
             {
                 wardToe = footRightBone.Find("toe_r");
                 wardRearToe = footLeftBone.Find("toe_l");
@@ -2606,17 +2656,25 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
             // Follow the move clock, including its pause. Draw intermediate
             // samples on fast displays without advancing into the next step.
-            if (age > 22)
+            if (cutting && age > 22)
                 wardStepClock = Mathf.Clamp(wardStepClock + 60f*lastScaledDt,age-.65f,age+.5f);
-            float phase = wardStepClock;
-            float transfer = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(22f,32f,phase));
-            float lean = transfer * Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(33f,42f,phase));
-            StepGuardBoot(true, phase, 22f, 32f, .857f, .084f, .068f, 44f, 53f, 0f, ref wardRear);
-            StepGuardBoot(false, phase, 32f, 44f, .665f, .082f, .066f, 48f, 56f, lean, ref wardLeadLeg);
+            float phase = settling ? wardExit : wardStepClock;
+            wardRear.Save(thighLeftBone,kneeLeftBone,footLeftBone,wardRearToe);
+            wardLeadLeg.Save(thighRightBone,kneeRightBone,footRightBone,wardToe);
+            if (phase < 56f)
+            {
+                float lean = EaseStep(phase,22f,32f) * Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(33f,42f,phase));
+                StepGuardBoot(true, phase, 22f, 32f, .857f, .084f, .068f, 44f, 53f, 0f);
+                StepGuardBoot(false, phase, 32f, 44f, .665f, .082f, .066f, 48f, 56f, lean);
+            }
+            if (cutting && age >= 54) wuDisplay.SaveBindExit();
+            if (phase > 48f) RecoverGuardStance(phase, settling);
+            wardRear.Finish();
+            wardLeadLeg.Finish();
         }
 
         private void StepGuardBoot(bool rear, float phase, float start, float land, float stride,
-            float lateral, float lift, float release, float end, float lean, ref GuardLeg display)
+            float lateral, float lift, float release, float end, float lean)
         {
             float weight = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(release,end,phase));
             if (weight <= 0f) return;
@@ -2629,7 +2687,6 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             Vector3 target = (rear ? wardRearStart : wardLeadStart) +
                 new Vector3(stride,0f,lateral) * (wardStepFacing * Mathf.SmoothStep(0f,1f,time));
 
-            display.Save(hip,knee,boot,rear ? wardRearToe : wardToe);
             if (rear)
             {
                 // Keep the whole sole grounded while it supports the other
@@ -2662,7 +2719,88 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             Vector3 delta = (target-boot.position)*weight;
             SolveTwoBoneLegIK(hip,knee,boot,sole,delta.x,sole.position.y+delta.y,1f,
                 Vector3.right*wardStepFacing,delta.z,true);
-            display.Finish();
+        }
+
+        private static float EaseStep(float t, float start, float land)
+        {
+            return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, land, t));
+        }
+
+        private static float StepHeight(float t, float start, float land)
+        {
+            float u = Mathf.InverseLerp(start, land, t);
+            float arch = 4f * u * (1f - u);
+            return arch * arch;
+        }
+
+        // The closing pose has the right leg forward. Idle has the left
+        // leg forward. Blending the two poses rotates both boots in a single
+        // arc. Turn on successive supports, starting under the raised point.
+        private void RecoverGuardStance(float phase, bool settling)
+        {
+            Vector3 leftAnkle = footLeftBone.position;
+            Vector3 rightAnkle = footRightBone.position;
+            float on = EaseStep(phase, 48f, 53f);
+            float steer = on * (1f - EaseStep(phase, 81f, 84f));
+            float shift = EaseStep(phase, 48f, 56f);
+            float gather = EaseStep(phase, 56f, 67f);
+            float pivot = EaseStep(phase, 67f, 74f);
+            float stride = EaseStep(phase, 74f, 84f);
+            float turn = EaseStep(phase, 56f, 60f) * (1f - EaseStep(phase, 79f, 83f));
+            if (turn > 0f)
+            {
+                Vector3 hips = (thighRightBone.position - thighLeftBone.position) * wardStepFacing;
+                float heading = Mathf.Lerp(15f, 164f, EaseStep(phase, 59f, 78f));
+                float change = Mathf.DeltaAngle(Mathf.Atan2(-hips.z, hips.x) * Mathf.Rad2Deg, heading);
+                float carry = settling ? 1f - EaseStep(phase, 65f, 69.5f) : 0f;
+                wuDisplay.TurnAfterBind(pelvisBone, spineBone, turn * Mathf.Clamp(change, -43f, 43f), carry);
+            }
+
+            // Metres from the settled stance. Keep the depth offset during
+            // the pass so the boots do not collide as they exchange leads.
+            float gatherLift = StepHeight(phase, 56f, 67f);
+            float pivotLift = StepHeight(phase, 67f, 74f);
+            ReturnGuardBoot(true, leftAnkle, on, steer,
+                -1.10f + .885f * gather + .598f * stride,
+                .204f + .067f * gatherLift - .095f * stride,
+                .083f * gatherLift + .051f * StepHeight(phase, 74f, 84f),
+                -124f + 93f * gather + 24f * pivot + 44f * stride);
+            ReturnGuardBoot(false, rightAnkle, on, steer,
+                -.13f - .071f * shift - .212f * pivot,
+                .247f - .372f * shift + .158f * pivot - .15f * pivotLift,
+                .062f * StepHeight(phase, 48f, 56f) + .085f * pivotLift,
+                -40f + 47f * shift + 11f * gather + 107f * EaseStep(phase, 67f, 75f));
+        }
+
+        private void ReturnGuardBoot(bool left, Vector3 source, float weight, float steer,
+            float along, float depth, float lift, float heading)
+        {
+            Transform hip = left ? thighLeftBone : thighRightBone;
+            Transform knee = left ? kneeLeftBone : kneeRightBone;
+            Transform boot = left ? footLeftBone : footRightBone;
+            Transform toe = left ? wardRearToe : wardToe;
+            Transform sole = left ? soleLeftMarker : soleRightMarker;
+            Vector3 line = (toe.position - boot.position) * wardStepFacing;
+            float angle = Mathf.DeltaAngle(Mathf.Atan2(-line.z, line.x) * Mathf.Rad2Deg, heading);
+            // Steer the entire leg before solving reach, keeping the original
+            // knee plane and the boot together through the turn.
+            hip.rotation = Quaternion.AngleAxis(steer * Mathf.Clamp(angle, -54f, 54f), Vector3.up) * hip.rotation;
+            float sign = left ? 1f : -1f;
+            float heel = Mathf.Min(Mathf.Min(
+                boot.TransformVector(sign * new Vector3(.04094f,-.12602f,.16564f)).y,
+                boot.TransformVector(sign * new Vector3(.02969f,-.12609f,-.06605f)).y),
+                boot.TransformVector(sign * new Vector3(.04287f,-.12602f,-.04910f)).y);
+            float ball = Mathf.Min(Mathf.Min(
+                toe.TransformVector(sign * new Vector3(-.00490f,-.02496f,.04492f)).y,
+                toe.TransformVector(sign * new Vector3(.04782f,-.02145f,.04657f)).y),
+                toe.TransformVector(sign * new Vector3(-.01044f,-.02916f,-.01581f)).y);
+            float bottom = Mathf.Min(heel, ball + toe.position.y - boot.position.y);
+            Vector3 center = transform.position + Vector3.right * roomX;
+            Vector3 target = Vector3.Lerp(source, center + new Vector3(along,0f,depth) * wardStepFacing, steer);
+            target.y = Mathf.Lerp(source.y, .004f - bottom + lift, weight);
+            Vector3 delta = target - boot.position;
+            SolveTwoBoneLegIK(hip,knee,boot,sole,delta.x,sole.position.y+delta.y,1f,
+                Vector3.right * wardStepFacing,delta.z,true);
         }
 
         private void PrepareGuardPass(SF4FighterController other, bool free)
@@ -2977,6 +3115,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 #endif
         private void RemoveDisplayRoom()
         {
+            wuDisplay?.UndoBindTurn();
             wardRear.Restore();
             wardLeadLeg.Restore();
             wuDisplay?.RestoreHit();

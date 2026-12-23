@@ -66,26 +66,69 @@ def edge_depth(edge, a, b, facing):
     return None
 
 
+def check_guard_return(name, samples):
+    # Keep the last part of recovery in the window. MoveAge becomes zero
+    # as soon as the rules return to idle, before the boots exchange leads.
+    hz = int(name[1].split("_")[1])
+    require(samples[0][0] <= 59 and samples[-1][0] >= 98, f"Short return {name}")
+    pairs = list(zip(samples, samples[1:]))
+
+    def heading(p, left, right):
+        a, b = p[left], p[right]
+        return math.atan2(b[2] - a[2], b[0] - a[0])
+
+    for joint, limit in (("foot_l", 8.5), ("foot_r", 8.5), ("WuView_hand_r", 9.6)):
+        peak = max(math.dist(a[joint], b[joint]) * hz for (_, a), (_, b) in pairs)
+        require(peak < limit, f"Snap on return {name} {joint}: {peak:.2f} m/s")
+
+    for left, right, limit in (("thigh_l", "thigh_r", 18), ("WuView_arm_l", "WuView_arm_r", 26)):
+        change = (heading(b, left, right) - heading(a, left, right) for (_, a), (_, b) in pairs)
+        turn = max(abs(math.degrees(math.remainder(x, math.tau))) for x in change) * hz / 60
+        require(turn < limit, f"Fast return turn {name} {left}: {turn:.1f} degrees per tick")
+
+    # Every leg has to clear the floor, land and bear weight. A slower
+    # version of the old two-foot slide must still fail this check.
+    for foot, rise, land in (("foot_l", 67, 74), ("foot_r", 77, 82), ("foot_l", 85, 92)):
+        up = [p[foot][1] for t, p in samples if abs(t-rise) <= 2]
+        down = [p[foot] for t, p in samples if land <= t <= land+5]
+        require(up and len(down) >= 2, f"Missing return step {name} {foot} {rise}")
+        lift = max(up) - min(v[1] for v in down)
+        drift = max(math.dist(v[::2], down[0][::2]) for v in down)
+        require(.024 < lift < .15 and drift < .035,
+                f"Unweighted return step {name} {foot} {rise}: {lift:.3f} lift, {drift:.3f} drift")
+
+
 def check_guard_steps(root, axes):
     # Transforms in rig.csv are relative to Wu. Restore world space so a
     # frozen pose moving with the actor cannot pass as a planted boot.
     frames = defaultdict(dict)
     joints = {"foot_l", "foot_r", "toe_l", "toe_r", "pelvis"}
+    returning = {"thigh_l", "thigh_r", "foot_l", "foot_r", "WuView_arm_l", "WuView_arm_r", "WuView_hand_r"}
+    watched = joints | returning
     for row in rows(root / "rig.csv"):
-        if row["bone"] not in joints:
+        if row["bone"] not in watched:
             continue
         k = key(row)
-        if k in axes and 22 <= int(axes[k]["age"]) <= 46:
+        if k not in axes:
+            continue
+        marks = returning if int(axes[k]["sim"]) >= 58 else joints if 22 <= int(axes[k]["age"]) <= 46 else ()
+        if row["bone"] in marks:
             frames[k][row["bone"]] = tuple(x+y for x, y in zip(point(row, ""), point(axes[k], "f")))
     tracks = defaultdict(list)
+    exits = defaultdict(list)
     for k, r in sorted(axes.items()):
+        if int(r["sim"]) >= 58:
+            require(frames[k].keys() == returning, f"Missing return markers {k}")
+            exits[k[:2]].append((int(r["sim"]), frames[k]))
         age = int(r["age"])
         if 22 <= age <= 46:
             pose = frames[k]
             require(pose.keys() == joints, f"Missing foot markers {k}")
             tracks[k[:2]].append((age, int(r["stop"]), pose))
     require(len(tracks) == 2*len(RATES), "Missing guard steps")
+    require(exits.keys() == tracks.keys(), "Missing returns")
     for name, track in tracks.items():
+        check_guard_return(name, exits[name])
         def spread(bone, samples):
             require(len(samples) >= 2, f"No support phase {name} {bone}")
             first = samples[0][bone]
