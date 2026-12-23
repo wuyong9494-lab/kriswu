@@ -38,7 +38,8 @@ struct WuMindShortDramaView: View {
     @State private var currentStep: DirectorStep = .script
     @State private var premiseInput = ""
     @State private var selectedGenre: WuMindDramaGenre = .suspense
-    @State private var targetDuration = 36
+    @State private var targetDuration = 60
+    @State private var showFullScriptPreview = true
     @State private var inspectingShotID: UUID?
     @State private var editingCharacter: WuMindDramaCharacter?
     @State private var lightboxCharacter: WuMindDramaCharacter?
@@ -78,22 +79,27 @@ struct WuMindShortDramaView: View {
             if let error = dramaStore.lastError {
                 statusBanner(text: error, isError: true)
             }
-            if dramaStore.isGeneratingStoryboard {
-                progressCard(title: dramaStore.storyboardStatus, subtitle: "正在编排角色、景别与台词")
-            }
-            if dramaStore.isBatchShooting {
+            if dramaStore.isGeneratingStoryboard || dramaStore.isPolishingScript {
                 progressCard(
-                    title: dramaStore.batchProgressText.isEmpty ? "正在批量拍摄未出片镜头…" : dramaStore.batchProgressText,
-                    subtitle: "按镜头顺序锁脸并调用所选视频模型"
+                    title: dramaStore.storyboardStatus.isEmpty ? "正在撰写详细分镜剧本…" : dramaStore.storyboardStatus,
+                    subtitle: "正在生成四幕结构、场景光影、动作节拍、情绪与音效"
                 )
             }
-            if let activeID = dramaStore.activeShotGenerationID,
-               let idx = dramaStore.project.shots.firstIndex(where: { $0.id == activeID }) {
+            if dramaStore.isBatchShooting || dramaStore.isRunningFullPipeline {
                 progressCard(
-                    title: "第 \(idx + 1) 镜 · \(dramaStore.activeShotProgress?.stage ?? "请稍候…")",
-                    subtitle: "已用 \(Int(dramaStore.activeShotProgress?.elapsedSeconds ?? 0)) 秒",
-                    percent: dramaStore.activeShotProgress?.percent
+                    title: dramaStore.batchProgressText.isEmpty ? "正在并发拍摄未出片镜头…" : dramaStore.batchProgressText,
+                    subtitle: "\(dramaStore.maxParallelShots) 路并发渲染 · \(dramaStore.project.resolution.shortLabel) · \(dramaStore.project.aspectRatio.shortLabel)"
                 )
+            }
+            if !dramaStore.activeShotProgressByID.isEmpty, !dramaStore.isBatchShooting {
+                if let first = dramaStore.activeShotProgressByID.first,
+                   let idx = dramaStore.project.shots.firstIndex(where: { $0.id == first.key }) {
+                    progressCard(
+                        title: "第 \(idx + 1) 镜 · \(first.value.stage)",
+                        subtitle: "已用 \(Int(first.value.elapsedSeconds)) 秒",
+                        percent: first.value.percent
+                    )
+                }
             }
 
             switch currentStep {
@@ -174,43 +180,150 @@ struct WuMindShortDramaView: View {
             premiseComposerCard
 
             if !dramaStore.project.shots.isEmpty {
+                let overCount = dramaStore.project.shots.filter {
+                    WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: $0.dialogue, shotSeconds: $0.durationSeconds).isOverBudget
+                }.count
                 AppSectionCard(title: "当前剧本 · 《\(dramaStore.project.title)》") {
-                    Text("共 \(dramaStore.project.shots.count) 镜 · 已出片 \(renderedCount) 镜 · 预计成片 \(String(format: "%.1f", totalExportDuration)) 秒")
-                        .font(.footnote)
+                    Text("共 \(dramaStore.project.shots.count) 镜 · 已出片 \(renderedCount) 镜 · 预计 \(String(format: "%.1f", totalExportDuration)) 秒 · \(dramaStore.project.resolution.shortLabel) \(dramaStore.project.aspectRatio.shortLabel)")
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(.secondary)
+
+                    if !dramaStore.project.episodeSynopsis.isEmpty {
+                        Text("分集大纲：\(dramaStore.project.episodeSynopsis)")
+                            .font(.caption)
+                            .foregroundStyle(.primary.opacity(0.9))
+                    }
 
                     if !dramaStore.project.visualStyleAnchor.isEmpty {
                         Text("画风锚点：\(dramaStore.project.visualStyleAnchor)")
-                            .font(.caption)
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
 
-                    HStack(spacing: 10) {
+                    if overCount > 0 {
+                        Text("⚠ 检测到 \(overCount) 镜台词偏长，出片时将自动升档时长或智能加速防漏词。")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+
+                    // Expandable full director script preview
+                    DisclosureGroup(isExpanded: $showFullScriptPreview) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(dramaStore.project.shots.enumerated()), id: \.element.id) { idx, shot in
+                                let charName = dramaStore.project.character(for: shot)?.name ?? "旁白"
+                                let audit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: shot.dialogue, shotSeconds: shot.durationSeconds)
+                                Button {
+                                    inspectingShotID = shot.id
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 5) {
+                                            Text("镜\(idx + 1)")
+                                                .font(.caption2.weight(.black).monospacedDigit())
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(DS.Palette.accent, in: Capsule())
+                                            if !shot.storyBeatTag.isEmpty {
+                                                Text(shot.storyBeatTag)
+                                                    .font(.system(size: 10, weight: .bold))
+                                                    .foregroundStyle(.purple)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color.purple.opacity(0.12), in: Capsule())
+                                            }
+                                            Text(shot.title)
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text("\(Int(shot.durationSeconds))s")
+                                                .font(.caption2.weight(.bold).monospacedDigit())
+                                                .foregroundStyle(audit.isOverBudget ? .orange : .secondary)
+                                        }
+                                        if !shot.sceneSetting.isEmpty {
+                                            Text("景：\(shot.sceneSetting)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(2)
+                                        }
+                                        if !shot.actionBeat.isEmpty {
+                                            Text("演：\(shot.actionBeat)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.primary.opacity(0.85))
+                                                .lineLimit(2)
+                                        }
+                                        if !shot.dialogue.isEmpty {
+                                            HStack(alignment: .top, spacing: 4) {
+                                                Text("\(charName)：“\(shot.dialogue)”")
+                                                    .font(.caption2.weight(.medium))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(2)
+                                                Spacer()
+                                                Text(audit.isOverBudget ? "偏长·自动适配" : "✓ \(audit.charCount)字")
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .foregroundStyle(audit.isOverBudget ? .orange : .green)
+                                            }
+                                        }
+                                        if !shot.sfxCue.isEmpty {
+                                            Text("音：\(shot.sfxCue)")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(.blue.opacity(0.85))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .padding(9)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.top, 6)
+                    } label: {
+                        Text("查看全部 \(dramaStore.project.shots.count) 镜详细脚本（点任意镜精修）")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(DS.Palette.accent)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            dramaStore.polishCurrentScript(using: chatStore)
+                        } label: {
+                            HStack(spacing: 4) {
+                                if dramaStore.isPolishingScript { ProgressView().controlSize(.mini) }
+                                Label("AI 深度扩写", systemImage: "wand.and.stars")
+                            }
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(dramaStore.isPolishingScript || dramaStore.isGeneratingStoryboard)
+
                         Button {
                             let md = WuMindShortDramaEngine.exportScriptMarkdown(for: dramaStore.project)
                             UIPasteboard.general.string = md
                             dramaStore.lastError = nil
-                            dramaStore.lastNotice = "已复制《\(dramaStore.project.title)》分镜脚本 (Markdown)。"
+                            dramaStore.lastNotice = "已复制《\(dramaStore.project.title)》详细分镜脚本 (Markdown)。"
                             Haptics.success()
                         } label: {
-                            Label("复制脚本 Markdown", systemImage: "doc.on.doc")
-                                .font(.footnote.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 38)
+                            Label("复制脚本", systemImage: "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 36)
                         }
                         .buttonStyle(.bordered)
                         .accessibilityIdentifier("ai.drama.copyScript")
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) { currentStep = .storyboard }
-                            Haptics.tap()
-                        } label: {
-                            Label("下一步：角色与分镜", systemImage: "arrow.right")
-                                .font(.footnote.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 38)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(DS.Palette.accent)
                     }
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { currentStep = .storyboard }
+                        Haptics.tap()
+                    } label: {
+                        Label("下一步：锁脸与分镜", systemImage: "arrow.right")
+                            .font(.footnote.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(DS.Palette.accent)
                 }
             }
         }
@@ -247,6 +360,7 @@ struct WuMindShortDramaView: View {
     private var shootStepView: some View {
         let shots = dramaStore.project.shots
         let unrenderedCount = shots.filter { !$0.isRendered }.count
+        let failedCount = dramaStore.shotErrorByID.keys.filter { fid in shots.contains(where: { $0.id == fid }) }.count
         let totalChars = dramaStore.project.characters.count
         let lockedChars = dramaStore.project.characters.filter { !($0.referenceImageBase64 ?? "").isEmpty }.count
         return VStack(alignment: .leading, spacing: 14) {
@@ -254,12 +368,12 @@ struct WuMindShortDramaView: View {
                 WuMindGlobalModelBar(dramaStore: dramaStore, chatStore: chatStore)
             }
 
-            AppSectionCard(title: "批量出片控制台") {
+            AppSectionCard(title: "并发出片控制台（最高 \(dramaStore.maxParallelShots) 路并行）") {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("已出片 \(renderedCount)/\(shots.count) 镜 · 实拍累计 \(String(format: "%.1f", renderedExportDuration)) 秒")
+                        Text("已出片 \(renderedCount)/\(shots.count) 镜 · 累计 \(String(format: "%.1f", renderedExportDuration)) 秒 · \(dramaStore.project.resolution.shortLabel) \(dramaStore.project.aspectRatio.shortLabel)")
                             .font(.subheadline.weight(.semibold))
-                        Text(unrenderedCount > 0 ? "点击任意分镜卡片即可单独预览、换模型、控首尾帧或重拍" : "全部镜头已出片，可前往「4 成片」查看完整时间线并导出 MP4")
+                        Text(unrenderedCount > 0 ? "先并发锁齐角色定妆照，再多路同时拍摄；点任意镜可单独精修与试听。" : "全部镜头已出片，可前往「4 成片」查看完整时间线并导出 MP4。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -270,46 +384,73 @@ struct WuMindShortDramaView: View {
                     HStack(spacing: 8) {
                         capabilityPill(
                             icon: lockedChars == totalChars && totalChars > 0 ? "lock.shield.fill" : "person.crop.circle.badge.exclamationmark",
-                            text: "角色定妆 \(lockedChars)/\(totalChars)",
+                            text: "定妆 \(lockedChars)/\(totalChars)",
                             color: lockedChars == totalChars && totalChars > 0 ? .green : .orange
+                        )
+                        capabilityPill(
+                            icon: "bolt.fill",
+                            text: "\(dramaStore.maxParallelShots)路并发",
+                            color: .purple
                         )
                         capabilityPill(
                             icon: "waveform",
                             text: dramaStore.project.audioMode.displayName,
                             color: .blue
                         )
-                        if chatStore.channel == .managed {
+                        if failedCount > 0 {
                             capabilityPill(
-                                icon: "film.stack",
-                                text: "可用模型 \(chatStore.enabledManagedVideoModels.count) 个",
-                                color: DS.Palette.accent
+                                icon: "exclamationmark.triangle.fill",
+                                text: "失败 \(failedCount) 镜",
+                                color: .red
                             )
                         }
                     }
                 }
 
-                Button {
-                    if unrenderedCount > 0 {
-                        dramaStore.shootAllUnrenderedShots()
-                    } else {
-                        withAnimation(.easeInOut(duration: 0.2)) { currentStep = .master }
+                HStack(spacing: 8) {
+                    Button {
+                        if unrenderedCount > 0 {
+                            dramaStore.shootAllUnrenderedShots()
+                        } else {
+                            withAnimation(.easeInOut(duration: 0.2)) { currentStep = .master }
+                        }
+                    } label: {
+                        HStack {
+                            if dramaStore.isBatchShooting { ProgressView().controlSize(.small) }
+                            Label(
+                                dramaStore.isBatchShooting
+                                    ? "并发拍摄中…"
+                                    : (unrenderedCount > 0 ? "一键并发拍完剩余 (\(unrenderedCount))" : "前往「4 成片」合成"),
+                                systemImage: unrenderedCount > 0 ? "bolt.square.stack.fill" : "film.stack"
+                            )
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 40)
                     }
-                } label: {
-                    HStack {
-                        if dramaStore.isBatchShooting { ProgressView().controlSize(.small) }
-                        Label(
-                            dramaStore.isBatchShooting
-                                ? "批量拍摄中…"
-                                : (unrenderedCount > 0 ? "一键拍摄全部未出片镜头 (\(unrenderedCount))" : "前往「4 成片」合成 MP4"),
-                            systemImage: unrenderedCount > 0 ? "sparkles.tv" : "film.stack"
-                        )
+                    .buttonStyle(.borderedProminent)
+                    .tint(DS.Palette.accent)
+                    .disabled(shots.isEmpty || dramaStore.isBatchShooting)
+                    .accessibilityIdentifier("ai.drama.batchShoot")
+
+                    if dramaStore.isBatchShooting {
+                        Button("停止", role: .destructive) {
+                            dramaStore.cancelActiveTask()
+                        }
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: 40)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 38)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(DS.Palette.accent)
-                .disabled(shots.isEmpty || dramaStore.isBatchShooting)
-                .accessibilityIdentifier("ai.drama.batchShoot")
+
+                if failedCount > 0 && !dramaStore.isBatchShooting {
+                    Button {
+                        dramaStore.retryFailedShots()
+                    } label: {
+                        Label("一键重试失败镜头 (\(failedCount))", systemImage: "arrow.clockwise")
+                            .font(.footnote.weight(.bold))
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                }
             }
 
             timelineSection
@@ -366,77 +507,137 @@ struct WuMindShortDramaView: View {
             .accessibilityLabel("故事梗概")
             .accessibilityIdentifier("ai.video.prompt")
 
-            let parameterLayout = dynamicTypeSize >= .xxLarge
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(spacing: 10))
-            parameterLayout {
-                Menu {
-                    ForEach(WuMindDramaGenre.allCases) { genre in
-                        Button(genre.rawValue) { selectedGenre = genre }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(WuMindDramaGenre.allCases) { genre in
+                            Button(genre.rawValue) { selectedGenre = genre }
+                        }
+                    } label: {
+                        compactBadge(icon: "theatermasks", text: selectedGenre.rawValue)
                     }
-                } label: {
-                    compactBadge(icon: "theatermasks", text: selectedGenre.rawValue)
-                }
-                .tint(.primary)
+                    .tint(.primary)
 
-                Menu {
-                    ForEach([30, 36, 45, 60], id: \.self) { sec in
-                        Button("\(sec) 秒") { targetDuration = sec }
+                    Menu {
+                        Button("60 秒（标准完整集 · 推荐）") { targetDuration = 60 }
+                        Button("75 秒（强剧情中集）") { targetDuration = 75 }
+                        Button("90 秒（高密度反转集）") { targetDuration = 90 }
+                        Button("120 秒（完整双分钟集）") { targetDuration = 120 }
+                        Divider()
+                        Button("36 秒（短测草稿）") { targetDuration = 36 }
+                    } label: {
+                        compactBadge(icon: "timer", text: targetDuration >= 60 ? "\(targetDuration)秒整集" : "\(targetDuration)秒")
                     }
-                } label: {
-                    compactBadge(icon: "timer", text: "\(targetDuration)秒")
+                    .tint(.primary)
+
+                    Menu {
+                        ForEach(WuMindDramaResolution.allCases) { res in
+                            Button {
+                                dramaStore.setResolution(res)
+                            } label: {
+                                HStack {
+                                    Text(res.label)
+                                    if dramaStore.project.resolution == res { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    } label: {
+                        compactBadge(icon: "sparkles.rectangle.stack", text: dramaStore.project.resolution.shortLabel)
+                    }
+                    .tint(.primary)
+
+                    Menu {
+                        ForEach(WuMindDramaAspectRatio.allCases) { ratio in
+                            Button {
+                                dramaStore.setAspectRatio(ratio)
+                            } label: {
+                                HStack {
+                                    Text(ratio.label)
+                                    if dramaStore.project.aspectRatio == ratio { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    } label: {
+                        compactBadge(icon: "aspectratio", text: dramaStore.project.aspectRatio.shortLabel)
+                    }
+                    .tint(.primary)
+
+                    Button {
+                        premiseFocused = false
+                        dramaStore.loadSampleDrama()
+                        Haptics.tap()
+                    } label: {
+                        compactBadge(icon: "sparkles", text: "样板剧")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ai.drama.loadSample")
+
+                    Button {
+                        premiseFocused = false
+                        dramaStore.createBlankProject()
+                        premiseInput = ""
+                        Haptics.tap()
+                    } label: {
+                        compactBadge(icon: "plus.rectangle", text: "新建")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ai.drama.newBlank")
                 }
-                .tint(.primary)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    premiseFocused = false
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    let seed = premiseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? dramaStore.project.premise
+                        : premiseInput
+                    dramaStore.generateStoryboard(
+                        premise: seed,
+                        genre: selectedGenre,
+                        targetDurationSeconds: targetDuration,
+                        using: chatStore
+                    )
+                } label: {
+                    HStack {
+                        if dramaStore.isGeneratingStoryboard {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text("生成详细分镜脚本").font(.subheadline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(DS.Palette.accent)
+                .disabled(dramaStore.isGeneratingStoryboard || dramaStore.isRunningFullPipeline)
+                .accessibilityIdentifier("ai.video.generate")
 
                 Button {
                     premiseFocused = false
-                    dramaStore.loadSampleDrama()
-                    Haptics.tap()
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    let seed = premiseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? dramaStore.project.premise
+                        : premiseInput
+                    dramaStore.runOneTapFullProduction(
+                        premise: seed,
+                        genre: selectedGenre,
+                        targetDurationSeconds: targetDuration,
+                        resolution: dramaStore.project.resolution,
+                        aspectRatio: dramaStore.project.aspectRatio,
+                        using: chatStore
+                    )
+                    withAnimation(.easeInOut(duration: 0.2)) { currentStep = .shoot }
                 } label: {
-                    compactBadge(icon: "sparkles", text: "样板剧")
+                    Label("一键出片", systemImage: "bolt.fill")
+                        .font(.subheadline.weight(.bold))
+                        .frame(minHeight: 40)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("ai.drama.loadSample")
-
-                Button {
-                    premiseFocused = false
-                    dramaStore.createBlankProject()
-                    premiseInput = ""
-                    Haptics.tap()
-                } label: {
-                    compactBadge(icon: "plus.rectangle", text: "新建空白")
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("ai.drama.newBlank")
+                .buttonStyle(.bordered)
+                .tint(DS.Palette.accent)
+                .disabled(dramaStore.isGeneratingStoryboard || dramaStore.isBatchShooting || dramaStore.isRunningFullPipeline)
             }
 
-            Button {
-                premiseFocused = false
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                let seed = premiseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? dramaStore.project.premise
-                    : premiseInput
-                dramaStore.generateStoryboard(
-                    premise: seed,
-                    genre: selectedGenre,
-                    targetDurationSeconds: targetDuration,
-                    using: chatStore
-                )
-            } label: {
-                HStack {
-                    if dramaStore.isGeneratingStoryboard {
-                        ProgressView().controlSize(.small)
-                    }
-                    Text("AI 生成分镜脚本").font(.body.weight(.semibold))
-                }
-                .frame(maxWidth: .infinity, minHeight: 38)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DS.Palette.accent)
-            .disabled(dramaStore.isGeneratingStoryboard)
-            .accessibilityIdentifier("ai.video.generate")
-
-            Text("脚本生成仅输出结构化分镜文字与角色表，不消耗视频额度。")
+            Text("单集默认 ≥60 秒四幕剧结构（含场景光影、动作节拍、口型控字与音效）；点「生成详细分镜脚本」仅写脚本不扣视频额度。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -639,6 +840,18 @@ struct WuMindShortDramaView: View {
                         onOpenDetail: { inspectingShotID = shot.id }
                     )
                 }
+
+                Button {
+                    let newID = dramaStore.addNewShot()
+                    inspectingShotID = newID
+                } label: {
+                    Label("添加新分镜镜头", systemImage: "plus.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DS.Palette.accent)
             }
         }
     }
@@ -650,6 +863,42 @@ struct WuMindShortDramaView: View {
         let exportKind = WuMindShortDramaEngine.exportKind(for: dramaStore.project)
         let canExportMP4 = renderedCount > 0 && !dramaStore.isExportingMP4
         return AppSectionCard(title: "成片精修与导出") {
+            HStack(spacing: 10) {
+                Menu {
+                    ForEach(WuMindDramaResolution.allCases) { res in
+                        Button {
+                            dramaStore.setResolution(res)
+                        } label: {
+                            HStack {
+                                Text(res.label)
+                                if dramaStore.project.resolution == res { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                } label: {
+                    compactBadge(icon: "sparkles.rectangle.stack", text: "导出 \(dramaStore.project.resolution.shortLabel)")
+                }
+                .tint(.primary)
+
+                Menu {
+                    ForEach(WuMindDramaAspectRatio.allCases) { ratio in
+                        Button {
+                            dramaStore.setAspectRatio(ratio)
+                        } label: {
+                            HStack {
+                                Text(ratio.label)
+                                if dramaStore.project.aspectRatio == ratio { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                } label: {
+                    compactBadge(icon: "aspectratio", text: dramaStore.project.aspectRatio.label)
+                }
+                .tint(.primary)
+
+                Spacer()
+            }
+
             Picker("转场效果", selection: Binding(
                 get: { dramaStore.project.transitionStyle },
                 set: { dramaStore.setTransitionStyle($0) }
@@ -759,12 +1008,19 @@ struct WuMindShortDramaView: View {
                         text: String(format: "实测 %.1f 秒", summary.verifiedDurationSeconds),
                         color: .blue
                     )
+                    capabilityPill(
+                        icon: "sparkles.rectangle.stack",
+                        text: summary.resolutionLabel,
+                        color: .purple
+                    )
                 }
             }
             if let roughCutPlayer {
+                let px = dramaStore.project.resolution.pixelSize(for: dramaStore.project.aspectRatio)
+                let ratio = CGFloat(max(1, px.width)) / CGFloat(max(1, px.height))
                 VideoPlayer(player: roughCutPlayer)
-                    .aspectRatio(9.0 / 16.0, contentMode: .fit)
-                    .frame(maxWidth: 280)
+                    .aspectRatio(ratio, contentMode: .fit)
+                    .frame(maxWidth: ratio > 1 ? 340 : 280)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .frame(maxWidth: .infinity)
             }
@@ -949,6 +1205,62 @@ private struct WuMindGlobalModelBar: View {
                 }
                 .tint(.primary)
 
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Menu {
+                            ForEach(WuMindDramaResolution.allCases) { res in
+                                Button {
+                                    dramaStore.setResolution(res)
+                                } label: {
+                                    HStack {
+                                        Text(res.label)
+                                        if dramaStore.project.resolution == res { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                        } label: {
+                            miniCapBadge("分辨率 \(dramaStore.project.resolution.shortLabel) ▾", color: .blue)
+                        }
+
+                        Menu {
+                            ForEach(WuMindDramaAspectRatio.allCases) { ratio in
+                                Button {
+                                    dramaStore.setAspectRatio(ratio)
+                                } label: {
+                                    HStack {
+                                        Text(ratio.label)
+                                        if dramaStore.project.aspectRatio == ratio { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                        } label: {
+                            miniCapBadge("画幅 \(dramaStore.project.aspectRatio.shortLabel) ▾", color: .purple)
+                        }
+
+                        Menu {
+                            ForEach([1, 2, 3, 4], id: \.self) { n in
+                                Button {
+                                    dramaStore.setMaxParallelShots(n)
+                                } label: {
+                                    HStack {
+                                        Text(n == 3 ? "3 路并发（推荐极速）" : "\(n) 路并发")
+                                        if dramaStore.maxParallelShots == n { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                        } label: {
+                            miniCapBadge("⚡ \(dramaStore.maxParallelShots)路并发 ▾", color: .orange)
+                        }
+
+                        Button {
+                            dramaStore.applyFastModePreset()
+                        } label: {
+                            miniCapBadge("一键极速模式", color: .green)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
                 HStack(spacing: 8) {
                     Button("应用到未拍镜头") {
                         dramaStore.applyDefaultManagedModelToAllShots(current.id, includeRendered: false)
@@ -995,7 +1307,11 @@ private struct WuMindStoryboardShotCard: View {
 
     var body: some View {
         let character = dramaStore.project.character(for: shot)
-        let isRenderingThisShot = dramaStore.activeShotGenerationID == shot.id
+        let shotProgress = dramaStore.activeShotProgressByID[shot.id]
+        let isRenderingThisShot = shotProgress != nil || dramaStore.activeShotGenerationID == shot.id
+        let shotError = dramaStore.shotErrorByID[shot.id]
+        let effectiveRes = shot.preferredResolution ?? dramaStore.project.resolution
+        let speechAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: shot.dialogue, shotSeconds: shot.durationSeconds)
         let isKeyframing = dramaStore.generatingKeyframeShotID == shot.id
         let resolvedModel = dramaStore.resolvedManagedVideoModel(for: shot)
         let modelBadge: String = {
@@ -1118,10 +1434,20 @@ private struct WuMindStoryboardShotCard: View {
                             }
                         }
 
-                        Text("\(shot.cameraFraming.label) · \(shot.cameraPreset?.label ?? shot.cameraMovement) · \(modelBadge)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        HStack(spacing: 4) {
+                            if !shot.storyBeatTag.isEmpty {
+                                Text(shot.storyBeatTag)
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.purple)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.purple.opacity(0.12), in: Capsule())
+                            }
+                            Text("\(effectiveRes.shortLabel) · \(Int(shot.durationSeconds))s · \(shot.cameraFraming.label) · \(modelBadge)")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
 
                         Text(shot.visualPrompt)
                             .font(.caption)
@@ -1137,6 +1463,13 @@ private struct WuMindStoryboardShotCard: View {
                                 .multilineTextAlignment(.leading)
                         }
 
+                        if speechAudit.isOverBudget && !shot.isRendered {
+                            Text("⚠ 台词 \(speechAudit.charCount)字约\(String(format: "%.1f", speechAudit.estimatedSpeechSeconds))s，拍摄时将自动升档时长防漏词")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.orange)
+                                .lineLimit(1)
+                        }
+
                         if shot.userDidCustomTrim {
                             Text("已手动裁剪 \(String(format: "%.1f", shot.trimStartSeconds))s~\(String(format: "%.1f", shot.trimEndSeconds))s")
                                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
@@ -1148,6 +1481,53 @@ private struct WuMindStoryboardShotCard: View {
             .buttonStyle(.plain)
             .contentShape(Rectangle())
             .accessibilityIdentifier("ai.drama.shot.\(index + 1).card")
+
+            if let shotProgress {
+                HStack(spacing: 8) {
+                    ProgressView(value: Double(shotProgress.percent), total: 100)
+                        .tint(DS.Palette.accent)
+                    Text("\(shotProgress.percent)%")
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(DS.Palette.accent)
+                    Button("取消") {
+                        dramaStore.cancelShotGeneration(shotID: shot.id)
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.red)
+                }
+                Text(shotProgress.stage)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            if let shotError, !isRenderingThisShot {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                    Text(shotError)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("重试") {
+                        dramaStore.shootOrReshootSingleShot(
+                            shotID: shot.id,
+                            engine: shot.preferredEngine,
+                            preferredManagedModelID: shot.preferredManagedModelID,
+                            reshootInstruction: "",
+                            keepDialogueAndVoice: true,
+                            updatedDialogue: nil
+                        )
+                    }
+                    .font(.caption2.weight(.bold))
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                }
+                .padding(8)
+                .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
 
             Divider()
 
@@ -1516,6 +1896,11 @@ struct WuMindShotDetailStudioSheet: View {
     @State private var reshootInstruction = ""
     @State private var draftVisualPrompt = ""
     @State private var draftDialogue = ""
+    @State private var draftSceneSetting = ""
+    @State private var draftActionBeat = ""
+    @State private var draftEmotionTone = ""
+    @State private var draftSFXCue = ""
+    @State private var showingDeleteConfirm = false
     @State private var keepDialogueAndVoice = true
     @State private var selectedEngine: WuMindDramaVideoEngine = .seedance
     @State private var selectedManagedModelID = ""
@@ -1618,6 +2003,52 @@ struct WuMindShotDetailStudioSheet: View {
                             Text(genPlan.durationSummary)
                                 .font(.caption)
                                 .foregroundStyle(genPlan.requiresUserConfirmation ? .orange : .secondary)
+
+                            // Per-shot Duration Selector (prevents truncated dialogue & 6s limitation!)
+                            let allowedDurs = activeManaged?.supportedParams?.seconds ?? selectedEngine.supportedDurations
+                            let recDur = WuMindShortDramaEngine.recommendedGenerationDuration(
+                                for: shot,
+                                allowedDurations: allowedDurs,
+                                autoExtendForDialogue: true
+                            )
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("本镜目标时长（建议 \(recDur)s 防漏词）")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach([5, 6, 8, 10, 12, 15], id: \.self) { sec in
+                                            let active = Int(shot.durationSeconds.rounded()) == sec
+                                            Button {
+                                                dramaStore.updateShotDuration(shotID: shot.id, seconds: Double(sec))
+                                            } label: {
+                                                Text(sec == recDur ? "\(sec)s 推荐" : "\(sec)s")
+                                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 6)
+                                                    .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
+                                                    .foregroundStyle(active ? .white : .primary)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Picker("本镜分辨率", selection: Binding<String>(
+                                get: { shot.preferredResolution?.rawValue ?? "project" },
+                                set: { raw in
+                                    dramaStore.updateShotResolution(
+                                        shotID: shot.id,
+                                        resolution: raw == "project" ? nil : WuMindDramaResolution(rawValue: raw)
+                                    )
+                                }
+                            )) {
+                                Text("跟随全剧（\(dramaStore.project.resolution.shortLabel)）").tag("project")
+                                ForEach(WuMindDramaResolution.allCases) { r in
+                                    Text(r.label).tag(r.rawValue)
+                                }
+                            }
 
                             if let refWarn = genPlan.referenceImageWarning {
                                 Text(refWarn).font(.caption2).foregroundStyle(.orange)
@@ -1723,21 +2154,75 @@ struct WuMindShotDetailStudioSheet: View {
                             }
                         }
 
-                        // 6. Prompt, Dialogue & Single-Shot Reshoot Instruction
-                        Section("画面描述、台词与重拍指令") {
-                            TextField("画面分镜描述", text: $draftVisualPrompt, axis: .vertical)
-                                .lineLimit(2...5)
+                        // 6. Detailed Script, Dialogue Lip-Sync Audit, Audition & Reshoot
+                        Section("分镜脚本、口型台词与配音试听") {
+                            let liveAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: draftDialogue, shotSeconds: shot.durationSeconds)
+                            TextField("场景与光影（地点/时间/色温）", text: $draftSceneSetting, axis: .vertical)
+                                .lineLimit(1...3)
+                                .font(.caption)
+
+                            TextField("动作表演节拍（眼神/肢体/正对镜头开口）", text: $draftActionBeat, axis: .vertical)
+                                .lineLimit(1...3)
+                                .font(.caption)
+
+                            TextField("电影画面描述（投喂视频模型）", text: $draftVisualPrompt, axis: .vertical)
+                                .lineLimit(2...6)
                                 .font(.footnote)
 
                             TextField("角色台词（可留空）", text: $draftDialogue, axis: .vertical)
-                                .lineLimit(1...3)
+                                .lineLimit(1...4)
                                 .font(.footnote)
 
-                            Button("保存文本修改（不重新出片）") {
+                            if !draftDialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                HStack(spacing: 8) {
+                                    Text(liveAudit.isOverBudget
+                                        ? "⚠ \(liveAudit.charCount)字约\(String(format: "%.1f", liveAudit.estimatedSpeechSeconds))s（超长，将自动延长/加速防漏词）"
+                                        : "✓ \(liveAudit.charCount)字约\(String(format: "%.1f", liveAudit.estimatedSpeechSeconds))s（口型节奏刚好）")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(liveAudit.isOverBudget ? .orange : .green)
+                                    Spacer()
+                                    if chatStore.channel == .managed {
+                                        Button {
+                                            dramaStore.auditionDialogue(
+                                                text: draftDialogue,
+                                                preset: character?.voicePreset ?? .narrator,
+                                                emotionTone: draftEmotionTone,
+                                                targetID: shot.id
+                                            )
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                if dramaStore.auditioningTargetID == shot.id {
+                                                    ProgressView().controlSize(.mini)
+                                                } else {
+                                                    Image(systemName: "speaker.wave.2.fill")
+                                                }
+                                                Text(dramaStore.auditioningTargetID == shot.id ? "播放中" : "试听台词")
+                                            }
+                                            .font(.caption2.weight(.bold))
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+                                }
+                            }
+
+                            TextField("情绪与语气指导（如：压抑震惊、语尾微颤）", text: $draftEmotionTone)
+                                .font(.caption)
+
+                            TextField("环境音与音效（如：暴雨拍窗 + 心跳低音）", text: $draftSFXCue)
+                                .font(.caption)
+
+                            Button("保存全部脚本修改（不重新出片）") {
                                 dramaStore.updateShotDetails(
                                     shotID: shot.id,
                                     visualPrompt: draftVisualPrompt,
                                     dialogue: draftDialogue
+                                )
+                                dramaStore.updateShotDirectorFields(
+                                    shotID: shot.id,
+                                    sceneSetting: draftSceneSetting,
+                                    actionBeat: draftActionBeat,
+                                    emotionTone: draftEmotionTone,
+                                    sfxCue: draftSFXCue
                                 )
                                 Haptics.success()
                             }
@@ -1813,6 +2298,13 @@ struct WuMindShotDetailStudioSheet: View {
                         Section {
                             Button {
                                 dramaStore.updateShotDetails(shotID: shot.id, visualPrompt: draftVisualPrompt, dialogue: draftDialogue)
+                                dramaStore.updateShotDirectorFields(
+                                    shotID: shot.id,
+                                    sceneSetting: draftSceneSetting,
+                                    actionBeat: draftActionBeat,
+                                    emotionTone: draftEmotionTone,
+                                    sfxCue: draftSFXCue
+                                )
                                 if genPlan.requiresUserConfirmation {
                                     showingDurationConfirm = true
                                 } else {
@@ -1840,7 +2332,24 @@ struct WuMindShotDetailStudioSheet: View {
                             .tint(DS.Palette.accent)
                             .disabled(isWorking || (chatStore.channel == .managed && activeManaged == nil))
                             .accessibilityIdentifier("ai.drama.reshoot.submit")
+
+                            if dramaStore.project.shots.count > 1 {
+                                Button("删除本镜", role: .destructive) {
+                                    showingDeleteConfirm = true
+                                }
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                            }
                         }
+                    }
+                    .alert("确认删除第 \(idx + 1) 镜？", isPresented: $showingDeleteConfirm) {
+                        Button("取消", role: .cancel) {}
+                        Button("删除", role: .destructive) {
+                            dramaStore.deleteShot(shotID: shot.id)
+                            dismiss()
+                        }
+                    } message: {
+                        Text("删除后本镜及其历史版本将从时间线移除。")
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .navigationTitle("第 \(idx + 1)/\(dramaStore.project.shots.count) 镜 · \(shot.title)")
@@ -2049,6 +2558,10 @@ struct WuMindShotDetailStudioSheet: View {
             ?? ""
         draftVisualPrompt = shot.visualPrompt
         draftDialogue = shot.dialogue
+        draftSceneSetting = shot.sceneSetting
+        draftActionBeat = shot.actionBeat
+        draftEmotionTone = shot.emotionTone
+        draftSFXCue = shot.sfxCue
         reshootInstruction = ""
         if let active = shot.activeTake {
             previewingTakeID = active.id
@@ -2077,9 +2590,15 @@ struct WuMindShotDetailStudioSheet: View {
             let hasRef = (character?.referenceImageBase64?.isEmpty == false) || (shot.keyframeImageBase64?.isEmpty == false)
             let customPerSec = (activeManaged.pricingMode == "per_second" && activeManaged.unitPriceYuan > 0) ? activeManaged.unitPriceYuan : nil
             let customSupportsRef = activeManaged.supportedParams?.supportsInputReference ?? activeManaged.supportsReferenceImage
+            let allowed = activeManaged.supportedParams?.seconds ?? selectedEngine.supportedDurations
+            let targetSec = WuMindShortDramaEngine.recommendedGenerationDuration(
+                for: shot,
+                allowedDurations: allowed,
+                autoExtendForDialogue: !shot.userDidCustomTrim
+            )
             return selectedEngine.generationPlan(
-                timelineSeconds: shot.durationSeconds,
-                aspectRatio: .portrait9x16,
+                timelineSeconds: Double(targetSec),
+                aspectRatio: dramaStore.project.aspectRatio.aiVideoAspectRatio,
                 hasReferenceImage: hasRef,
                 customSupportedDurations: activeManaged.supportedParams?.seconds,
                 customUnitPricePerSecondYuan: customPerSec,

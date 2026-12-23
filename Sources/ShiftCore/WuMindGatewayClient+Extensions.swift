@@ -12,6 +12,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
     public var supportsFirstLastFrame: Bool?
     public var supportsSubjectReference: Bool?
     public var sizes: [String]?
+    public var supportedResolutions: [String]?
     public var qualities: [String]?
     public var seconds: [Int]?
     public var defaultSeconds: Int?
@@ -26,6 +27,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         case supportsFirstLastFrame
         case supportsSubjectReference
         case sizes
+        case supportedResolutions
         case qualities
         case seconds
         case defaultSeconds
@@ -41,6 +43,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         supportsFirstLastFrame: Bool? = nil,
         supportsSubjectReference: Bool? = nil,
         sizes: [String]? = nil,
+        supportedResolutions: [String]? = nil,
         qualities: [String]? = nil,
         seconds: [Int]? = nil,
         defaultSeconds: Int? = nil,
@@ -54,6 +57,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         self.supportsFirstLastFrame = supportsFirstLastFrame
         self.supportsSubjectReference = supportsSubjectReference
         self.sizes = sizes
+        self.supportedResolutions = supportedResolutions
         self.qualities = qualities
         self.seconds = seconds
         self.defaultSeconds = defaultSeconds
@@ -70,6 +74,7 @@ public struct WuMindCatalogSupportedParams: Codable, Equatable, Hashable, Sendab
         self.supportsFirstLastFrame = try? c.decode(Bool.self, forKey: .supportsFirstLastFrame)
         self.supportsSubjectReference = try? c.decode(Bool.self, forKey: .supportsSubjectReference)
         self.sizes = try? c.decode([String].self, forKey: .sizes)
+        self.supportedResolutions = try? c.decode([String].self, forKey: .supportedResolutions)
         self.qualities = try? c.decode([String].self, forKey: .qualities)
         if let intArr = try? c.decode([Int].self, forKey: .seconds) {
             self.seconds = intArr
@@ -1755,6 +1760,8 @@ extension WuMindGatewayClient {
         voice: String = "alloy",
         model: String = "gpt-4o-mini-tts",
         format: String = "mp3",
+        speed: Double? = nil,
+        instructions: String? = nil,
         idempotencyKey: String? = nil
     ) async throws -> WuMindManagedSpeechResult {
         let url = try makeURL(base: gatewayURL, path: "/v1/audio/speech")
@@ -1765,12 +1772,22 @@ extension WuMindGatewayClient {
         if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
             req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
         }
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
+        var payload: [String: Any] = [
             "model": model,
             "input": text,
             "voice": voice,
             "format": format,
-        ])
+        ]
+        if let speed, speed.isFinite, speed > 0 {
+            let clamped = max(0.7, min(1.4, speed))
+            if abs(clamped - 1.0) >= 0.02 {
+                payload["speed"] = (clamped * 100).rounded() / 100
+            }
+        }
+        if let instructions = instructions?.trimmingCharacters(in: .whitespacesAndNewlines), !instructions.isEmpty {
+            payload["instructions"] = String(instructions.prefix(400))
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let data: Data
         let response: URLResponse
         do {

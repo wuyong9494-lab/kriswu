@@ -681,7 +681,9 @@ export function validateVideoParamsForModel(model, rawSeconds, rawSize) {
       allowedSizes,
     };
   }
-  if (!allowedSizes.includes(sizeStr)) {
+  const COMMON_MULTI_RES_SIZES = new Set(["480x854", "854x480", "720x1280", "1280x720", "1080x1920", "1920x1080", "768x1024", "1024x1024"]);
+  const isSoraOnly = String(model.id || "").toLowerCase().startsWith("sora-2");
+  if (!allowedSizes.includes(sizeStr) && (isSoraOnly || !COMMON_MULTI_RES_SIZES.has(sizeStr))) {
     return {
       valid: false,
       code: "unsupported_video_size",
@@ -830,8 +832,21 @@ export async function handleManagedVideoCreate(request, env, {
   const workID = `WRK-${randomCode(12)}`;
   const workParams = { seconds: paramCheck.seconds, size: paramCheck.size };
   const protocol = model.supportedParams?.protocol || "aihubmix_videos";
-  const aspectRatio = paramCheck.size === "720x1280" || paramCheck.size === "1080x1920" || paramCheck.size === "1024x1792" ? "9:16" : "16:9";
-  const resolution = paramCheck.size.includes("1920") ? "1080p" : "720p";
+  const ALLOWED_VIDEO_ASPECTS = new Set(["9:16", "16:9", "3:4", "1:1"]);
+  const ALLOWED_VIDEO_RESOLUTIONS = new Set(["480p", "720p", "1080p"]);
+  const rawAspect = String(body.aspect_ratio || body.aspectRatio || "").trim();
+  const aspectRatio = ALLOWED_VIDEO_ASPECTS.has(rawAspect)
+    ? rawAspect
+    : (() => {
+        if (paramCheck.size === "768x1024" || paramCheck.size === "1080x1440") return "3:4";
+        if (paramCheck.size === "1024x1024" || paramCheck.size === "720x720" || paramCheck.size === "480x480" || paramCheck.size === "1080x1080") return "1:1";
+        if (paramCheck.size === "480x854" || paramCheck.size === "720x1280" || paramCheck.size === "1080x1920" || paramCheck.size === "1024x1792") return "9:16";
+        return "16:9";
+      })();
+  const rawRes = String(body.resolution || "").trim().toLowerCase();
+  const resolution = ALLOWED_VIDEO_RESOLUTIONS.has(rawRes)
+    ? rawRes
+    : (paramCheck.size.includes("480") ? "480p" : (paramCheck.size.includes("1920") || paramCheck.size.includes("1792") ? "1080p" : "720p"));
   const sanitizeImageURI = (raw) => {
     const s = typeof raw === "string" ? raw.trim() : "";
     if (!s || s.length > 6_000_000) return null;
@@ -1577,6 +1592,14 @@ export async function handleManagedAudioSpeech(request, env, { json, authenticat
   const format = ["mp3", "wav", "aac", "opus", "flac"].includes(String(body.format || body.response_format || "mp3").toLowerCase())
     ? String(body.format || body.response_format || "mp3").toLowerCase()
     : "mp3";
+  const rawSpeed = Number(body.speed);
+  const speed = (Number.isFinite(rawSpeed) && rawSpeed > 0)
+    ? Math.round(Math.max(0.7, Math.min(1.4, rawSpeed)) * 100) / 100
+    : null;
+  const rawInstructions = typeof body.instructions === "string"
+    ? body.instructions.trim().slice(0, 400)
+    : "";
+  const instructions = (model === "gpt-4o-mini-tts" && rawInstructions) ? rawInstructions : "";
 
   // Conservative CNY retail price: ¥0.18 / 1,000 chars (min ¥0.02)
   const costYuan = Math.max(0.02, Math.round((input.length / 1000) * 0.18 * 10000) / 10000);
@@ -1611,15 +1634,45 @@ export async function handleManagedAudioSpeech(request, env, { json, authenticat
   }
 
   try {
-    const resp = await upstreamFetch(`${supply.baseOrigin}/v1/audio/speech`, {
+    const ttsPayload = { model, input, voice, response_format: format };
+    if (speed !== null && Math.abs(speed - 1.0) >= 0.02) {
+      ttsPayload.speed = speed;
+    }
+    if (instructions) {
+      ttsPayload.instructions = instructions;
+    }
+    const ttsHeaders = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${supply.key}`,
+      ...(supply.extraHeaders || {}),
+    };
+    let resp = await upstreamFetch(`${supply.baseOrigin}/v1/audio/speech`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${supply.key}`,
-        ...(supply.extraHeaders || {}),
-      },
-      body: JSON.stringify({ model, input, voice, response_format: format }),
+      headers: ttsHeaders,
+      body: JSON.stringify(ttsPayload),
     }, UPSTREAM_TIMEOUTS.download);
+
+    if (!resp.ok && (resp.status === 400 || resp.status === 422) && ("instructions" in ttsPayload || "speed" in ttsPayload)) {
+      const errPreview = await resp.text().catch(() => "");
+      if (/instructions|speed|unknown|unsupported|extra_forbidden|invalid/i.test(errPreview)) {
+        const fallbackPayload = { ...ttsPayload };
+        if (/instructions/i.test(errPreview) || "instructions" in fallbackPayload) {
+          delete fallbackPayload.instructions;
+        }
+        if (/speed/i.test(errPreview)) {
+          delete fallbackPayload.speed;
+        }
+        resp = await upstreamFetch(`${supply.baseOrigin}/v1/audio/speech`, {
+          method: "POST",
+          headers: ttsHeaders,
+          body: JSON.stringify(fallbackPayload),
+        }, UPSTREAM_TIMEOUTS.download);
+      } else {
+        if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `tts_http_${resp.status}` });
+        const { clean } = sanitizeErrorMessage(resp.status, errPreview, supply);
+        return json({ error: `语音合成失败（${clean}），本次未扣费。`, code: `tts_upstream_${resp.status}` }, 502);
+      }
+    }
 
     if (!resp.ok) {
       const raw = await resp.text().catch(() => "");

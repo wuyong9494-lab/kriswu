@@ -391,3 +391,102 @@ test("AIHubMix unified /ai/v1/videos routing, face-lock retry, real-person error
     globalThis.fetch = originalFetch;
   }
 });
+
+test("480p/720p/1080p multi-aspect video payload mapping & expressive TTS speed/instructions retry", async () => {
+  const kling480 = buildAIHubMixNativeVideoPayload("kling-v3-omni", {
+    prompt: "fast draft", seconds: 5, size: "480x854", aspectRatio: "3:4", resolution: "480p",
+  });
+  assert.equal(kling480.resolution, "480p");
+  assert.equal(kling480.aspect_ratio, "3:4");
+
+  const kling1080 = buildAIHubMixNativeVideoPayload("kling-v3-omni", {
+    prompt: "cinema", seconds: 10, size: "1920x1080", aspectRatio: "16:9", resolution: "1080p",
+  });
+  assert.equal(kling1080.resolution, "1080p");
+  assert.equal(kling1080.aspect_ratio, "16:9");
+
+  const seedFast1080 = buildAIHubMixNativeVideoPayload("doubao-seedance-2-0-fast-260128", {
+    prompt: "fast clamp", seconds: 5, size: "1080x1920", aspectRatio: "9:16", resolution: "1080p",
+  });
+  assert.equal(seedFast1080.resolution, "720p");
+
+  const seedFast480 = buildAIHubMixNativeVideoPayload("doubao-seedance-2-0-fast-260128", {
+    prompt: "fast sd", seconds: 5, size: "480x854", aspectRatio: "9:16", resolution: "480p",
+  });
+  assert.equal(seedFast480.resolution, "480p");
+
+  const seedPro1080 = buildAIHubMixNativeVideoPayload("doubao-seedance-2-5-260628", {
+    prompt: "pro hd", seconds: 8, size: "1080x1920", aspectRatio: "9:16", resolution: "1080p",
+  });
+  assert.equal(seedPro1080.resolution, "1080p");
+
+  const sora1080Wide = buildAIHubMixNativeVideoPayload("sora-2", {
+    prompt: "wide", seconds: 8, size: "1920x1080", aspectRatio: "16:9", resolution: "1080p",
+  });
+  assert.equal(sora1080Wide.size, "1792x1024");
+  assert.equal("resolution" in sora1080Wide, false);
+  assert.equal("aspect_ratio" in sora1080Wide, false);
+
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(schemaSql);
+  const DB = makeDB(sqlite);
+  const originalFetch = globalThis.fetch;
+  const ttsBodies = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url === "https://aihubmix.com/v1/audio/speech") {
+      const parsed = JSON.parse(String(init.body || "{}"));
+      ttsBodies.push(parsed);
+      if (parsed.instructions) {
+        return Response.json({ error: { message: "unknown parameter: instructions" } }, { status: 400 });
+      }
+      return new Response(new Uint8Array([0xff, 0xf1, 0x50, 0x80, 0x01, 0x00, 0xfc]), {
+        status: 200,
+        headers: { "Content-Type": "audio/aac" },
+      });
+    }
+    return Response.json({ error: `unexpected ${url}` }, { status: 404 });
+  };
+  const env = {
+    DB,
+    ADMIN_SECRET: "adm_secret_2026",
+    AIHUBMIX_API_KEY: "sk-test",
+    WELCOME_BONUS_YUAN: "0",
+    AUTO_CREDIT_PAUSED: "true",
+    ALLOW_APPLE_PRODUCTION_IAP: "false",
+  };
+  try {
+    const regRes = await worker.fetch(new Request("https://gw.test/v1/account/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ displayName: "TTS测试" }),
+    }), env);
+    const reg = await regRes.json();
+    await worker.fetch(new Request("https://gw.test/v1/admin/topup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-WuMind-Admin-Secret": "adm_secret_2026" },
+      body: JSON.stringify({ userID: reg.userID, amountYuan: 10, environment: "production", idempotencyKey: "tts-fund" }),
+    }), env);
+
+    const ttsRes = await worker.fetch(new Request("https://gw.test/v1/audio/speech", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${reg.userToken}` },
+      body: JSON.stringify({
+        model: "gpt-4o-mini-tts",
+        input: "三号站的遥测信号，刚被人手动掐断了。",
+        voice: "shimmer",
+        format: "aac",
+        speed: 1.18,
+        instructions: "紧张悬疑，语尾微颤",
+      }),
+    }), env);
+    assert.equal(ttsRes.status, 200);
+    assert.equal(ttsBodies.length, 2);
+    assert.equal(ttsBodies[0].speed, 1.18);
+    assert.equal(ttsBodies[0].instructions, "紧张悬疑，语尾微颤");
+    assert.equal("instructions" in ttsBodies[1], false);
+    assert.equal(ttsBodies[1].speed, 1.18);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

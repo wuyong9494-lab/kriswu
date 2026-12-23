@@ -601,6 +601,129 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertTrue(prompt.contains("希区柯克变焦"))
         XCTAssertTrue(prompt.contains("【首尾帧过渡锁定】"))
     }
+
+    func testFullMinuteEpisodeDurationAndDetailedDirectorScriptParsing() throws {
+        let richJSON = """
+        {
+          "title": "时间回廊",
+          "episodeSynopsis": "主控长林岚在暴雨夜发现明天的签名，揭开第七次循环真相。",
+          "visualStyleAnchor": "电影级写实摄影，冷蓝与暖琥珀高对比",
+          "characters": [
+            { "name": "林岚", "roleSummary": "值班主控", "appearanceTag": "28岁中国女性，深蓝战术夹克", "voice": "brightFemale" }
+          ],
+          "shots": [
+            {
+              "title": "第1镜·暴雨告警",
+              "storyBeatTag": "黄金钩子",
+              "sceneSetting": "凌晨两点，玻璃幕墙总控中心，红色警报灯闪烁",
+              "framing": "近景",
+              "cameraMovement": "缓慢推镜",
+              "cameraPreset": "slowPushIn",
+              "actionBeat": "林岚猛然抬头，微侧面对镜头急促开口，嘴唇清晰可见",
+              "visualPrompt": "9:16 电影写实画面，冷蓝屏光打亮林岚五官",
+              "characterName": "林岚",
+              "dialogue": "凌晨两点，三号站的链路，刚被人手动掐断了。",
+              "emotionTone": "压抑震惊，语气急促",
+              "sfxCue": "暴雨拍窗 + 警报蜂鸣",
+              "durationSeconds": 8
+            }
+          ]
+        }
+        """
+        var parsed = WuMindShortDramaEngine.parseStoryboard(
+            from: richJSON,
+            premise: "暴雨夜收到明天的告警",
+            genre: .suspense,
+            targetDurationSeconds: 120,
+            defaultEngine: .kling
+        )
+        XCTAssertEqual(parsed.targetDurationSeconds, 120)
+        XCTAssertEqual(parsed.episodeSynopsis, "主控长林岚在暴雨夜发现明天的签名，揭开第七次循环真相。")
+        XCTAssertEqual(parsed.shots[0].storyBeatTag, "黄金钩子")
+        XCTAssertEqual(parsed.shots[0].sceneSetting, "凌晨两点，玻璃幕墙总控中心，红色警报灯闪烁")
+        XCTAssertEqual(parsed.shots[0].cameraPreset, .slowPushIn)
+        XCTAssertEqual(parsed.shots[0].emotionTone, "压抑震惊，语气急促")
+        XCTAssertEqual(parsed.shots[0].sfxCue, "暴雨拍窗 + 警报蜂鸣")
+        XCTAssertEqual(parsed.shots[0].durationSeconds, 8.0, accuracy: 0.01)
+
+        // Resolution & aspect ratio round-trip cleanly
+        parsed.resolution = .fhd1080
+        parsed.aspectRatio = .landscape16x9
+        parsed.shots[0].preferredResolution = .sd480
+        let encoded = try JSONEncoder().encode(parsed)
+        let decoded = try JSONDecoder().decode(WuMindShortDramaProject.self, from: encoded)
+        XCTAssertEqual(decoded.resolution, .fhd1080)
+        XCTAssertEqual(decoded.aspectRatio, .landscape16x9)
+        XCTAssertEqual(decoded.shots[0].preferredResolution, .sd480)
+        XCTAssertEqual(decoded.resolution.sizeString(for: decoded.aspectRatio), "1920x1080")
+        XCTAssertEqual(WuMindDramaResolution.sd480.sizeString(for: .portrait9x16), "480x854")
+
+        // Fallback scales cleanly beyond 60s for full episodes (90s -> ~15 shots)
+        let fallback90 = WuMindShortDramaEngine.parseStoryboard(
+            from: "invalid",
+            premise: "电梯里的第九位乘客",
+            genre: .suspense,
+            targetDurationSeconds: 90,
+            defaultEngine: .seedance
+        )
+        XCTAssertEqual(fallback90.shots.count, 15)
+        XCTAssertFalse(fallback90.shots[0].sceneSetting.isEmpty)
+        XCTAssertFalse(fallback90.shots[0].actionBeat.isEmpty)
+    }
+
+    func testDialogueSpeechAuditAndAntiDropDurationRecommendation() {
+        let shortAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: "别开门，快走。", shotSeconds: 6.0)
+        XCTAssertFalse(shortAudit.isOverBudget)
+        XCTAssertEqual(shortAudit.suggestedTTSSpeed, 1.0, accuracy: 0.01)
+
+        let longLine = "林岚，你确定现在坐在总控室里的那个人，真的是三小时前的你自己吗？"
+        let longAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: longLine, shotSeconds: 5.0)
+        XCTAssertTrue(longAudit.isOverBudget)
+        XCTAssertGreaterThan(longAudit.recommendedMinShotSeconds, 5)
+        XCTAssertGreaterThan(longAudit.suggestedTTSSpeed, 1.0)
+        XCTAssertNotNil(longAudit.warningMessage)
+
+        let shot = WuMindDramaShot(
+            title: "长台词镜",
+            sceneSetting: "总控中心冷光",
+            actionBeat: "正对镜头说话",
+            emotionTone: "冷静逼问",
+            sfxCue: "低频心跳",
+            visualPrompt: "人物正对镜头说话",
+            dialogue: longLine,
+            durationSeconds: 5.0
+        )
+        let recommendedKling = WuMindShortDramaEngine.recommendedGenerationDuration(
+            for: shot,
+            allowedDurations: [5, 10],
+            autoExtendForDialogue: true
+        )
+        XCTAssertEqual(recommendedKling, 10, "长台词在可灵 [5, 10] 档位必须自动升到 10s 防止漏词截断")
+
+        let project = WuMindShortDramaProject(
+            title: "对白测试",
+            premise: "测试口型",
+            targetDurationSeconds: 60,
+            aspectRatio: .landscape16x9,
+            characters: [
+                WuMindDramaCharacter(name: "陈默", roleSummary: "巡检员", appearanceTag: "黑色夹克短寸", voicePreset: .deepMale)
+            ],
+            shots: [shot]
+        )
+        var boundShot = shot
+        boundShot.characterID = project.characters[0].id
+        let prompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: boundShot,
+            character: project.characters[0],
+            project: project,
+            hasReferenceImage: true,
+            requestNativeAudio: true
+        )
+        XCTAssertTrue(prompt.contains("16:9 横屏"))
+        XCTAssertTrue(prompt.contains("精准口型与零漏词原生对白"))
+        XCTAssertTrue(prompt.contains("严禁吞字"))
+        XCTAssertTrue(prompt.contains("低频心跳"))
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

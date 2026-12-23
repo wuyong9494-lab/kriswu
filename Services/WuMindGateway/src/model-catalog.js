@@ -503,11 +503,14 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
   const isLuma = lower.includes("luma") || lower.startsWith("ray-2");
 
   if (isSora || isVeo || isGeminiOmni || isWanVideo || isSeedance || isKling || isGrokVideo || isMiniMaxVideo || isMuseVideo || isRunway || isLuma || lower.includes("-video") || lower.includes("t2v") || lower.includes("i2v")) {
+    const ALL_VIDEO_SIZES = ["480x854", "854x480", "720x1280", "1280x720", "1080x1920", "1920x1080", "768x1024", "1024x1024"];
+    const HD_VIDEO_SIZES = ["720x1280", "1280x720", "1080x1920", "1920x1080", "768x1024", "1024x1024"];
     let supportedParams = {
       seconds: ["5", "8"],
       defaultSeconds: "5",
       sizes: ["1280x720", "720x1280"],
       defaultSize: "1280x720",
+      supportedResolutions: ["720p"],
       supportsInputReference: false,
       supportsFirstLastFrame: false,
       supportsSubjectReference: false,
@@ -521,6 +524,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         defaultSeconds: "4",
         sizes: ["720x1280", "1280x720", "1024x1792", "1792x1024"],
         defaultSize: "1280x720",
+        supportedResolutions: ["720p", "1080p"],
         supportsInputReference: true,
         supportsFirstLastFrame: true,
         supportsSubjectReference: true,
@@ -533,8 +537,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: isOmni12 ? ["3", "4", "5", "8", "10", "15"] : ["3", "4", "5", "8", "10"],
         defaultSeconds: "5",
-        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
+        sizes: HD_VIDEO_SIZES,
         defaultSize: "1280x720",
+        supportedResolutions: ["720p", "1080p"],
         supportsInputReference: true,
         supportsFirstLastFrame: true,
         supportsSubjectReference: true,
@@ -547,8 +552,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: isVeo2 ? ["5", "6", "7", "8"] : ["4", "6", "8"],
         defaultSeconds: "8",
-        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
+        sizes: HD_VIDEO_SIZES,
         defaultSize: "1280x720",
+        supportedResolutions: ["720p", "1080p"],
         supportsInputReference: true,
         supportsFirstLastFrame: !isVeo2,
         supportsSubjectReference: !isVeo2,
@@ -560,8 +566,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: ["4", "5", "6", "8", "10", "12", "15"],
         defaultSeconds: "5",
-        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
+        sizes: ALL_VIDEO_SIZES,
         defaultSize: "1280x720",
+        supportedResolutions: ["480p", "720p", "1080p"],
         supportsInputReference: true,
         supportsFirstLastFrame: true,
         supportsSubjectReference: true,
@@ -579,8 +586,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: isWan3 ? ["4", "5", "6", "8", "10", "15"] : (isWan26Plus ? ["4", "5", "8", "10", "15"] : ["5", "10"]),
         defaultSeconds: "5",
-        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
+        sizes: isWan3 ? ALL_VIDEO_SIZES : HD_VIDEO_SIZES,
         defaultSize: "1280x720",
+        supportedResolutions: isWan3 ? ["480p", "720p", "1080p"] : ["720p", "1080p"],
         supportsInputReference: supportsRef,
         supportsFirstLastFrame: isWan3 || isWan27I2V || isWan26I2V || isWan27R2V,
         supportsSubjectReference: isWan3 || isWan27R2V,
@@ -592,8 +600,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: ["5", "10"],
         defaultSeconds: "5",
-        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
+        sizes: ALL_VIDEO_SIZES,
         defaultSize: "1280x720",
+        supportedResolutions: ["480p", "720p", "1080p"],
         supportsInputReference: true,
         supportsFirstLastFrame: true,
         supportsSubjectReference: true,
@@ -602,11 +611,13 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         protocol: "aihubmix_kling",
       };
     } else if (isSeedance) {
+      const isFastOrMini = lower.includes("fast") || lower.includes("mini");
       supportedParams = {
         seconds: lower.includes("2-5") ? ["4", "5", "6", "8", "10", "12", "15"] : ["4", "5", "6", "8", "10", "12"],
         defaultSeconds: "5",
-        sizes: ["720x1280", "1280x720"],
+        sizes: isFastOrMini ? ["480x854", "854x480", "720x1280", "1280x720", "768x1024", "1024x1024"] : ALL_VIDEO_SIZES,
         defaultSize: "1280x720",
+        supportedResolutions: isFastOrMini ? ["480p", "720p"] : ["480p", "720p", "1080p"],
         supportsInputReference: true,
         supportsFirstLastFrame: true,
         supportsSubjectReference: true,
@@ -618,8 +629,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: ["4", "5", "6", "8", "10", "12", "15"],
         defaultSeconds: "5",
-        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
+        sizes: HD_VIDEO_SIZES,
         defaultSize: "1280x720",
+        supportedResolutions: ["720p", "1080p"],
         supportsInputReference: true,
         supportsFirstLastFrame: true,
         supportsSubjectReference: true,
@@ -631,8 +643,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: ["4", "5", "6", "8", "10", "15"],
         defaultSeconds: "5",
-        sizes: ["720x1280", "1280x720"],
+        sizes: ["720x1280", "1280x720", "768x1024", "1024x1024"],
         defaultSize: "1280x720",
+        supportedResolutions: ["720p"],
         supportsInputReference: true,
         supportsFirstLastFrame: true,
         supportsSubjectReference: true,
@@ -644,8 +657,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       supportedParams = {
         seconds: ["5", "6", "10"],
         defaultSeconds: "5",
-        sizes: ["720x1280", "1280x720", "1080x1920", "1920x1080"],
+        sizes: HD_VIDEO_SIZES,
         defaultSize: "1280x720",
+        supportedResolutions: ["720p", "1080p"],
         supportsInputReference: true,
         supportsFirstLastFrame: false,
         supportsSubjectReference: false,
@@ -659,6 +673,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         defaultSeconds: "5",
         sizes: ["720x1280", "1280x720"],
         defaultSize: "1280x720",
+        supportedResolutions: ["720p"],
         supportsInputReference: true,
         supportsFirstLastFrame: false,
         supportsSubjectReference: false,
@@ -1306,7 +1321,11 @@ export function buildAIHubMixNativeVideoPayload(modelID, {
   const cleanRefs = Array.isArray(referenceImages)
     ? referenceImages.map((u) => String(u || "").trim()).filter(Boolean)
     : [];
-  const resTier = resolution === "1080p" ? "1080p" : "720p";
+  const normRes = String(resolution || "720p").trim().toLowerCase();
+  const resTier = (normRes === "1080p" || normRes === "2k" || normRes === "4k")
+    ? "1080p"
+    : (normRes === "480p" ? "480p" : "720p");
+  const hdMinTier = resTier === "1080p" ? "1080p" : "720p";
 
   const frameImages = [];
   if (firstFrame) {
@@ -1328,7 +1347,7 @@ export function buildAIHubMixNativeVideoPayload(modelID, {
     return payload;
   };
 
-  // Kling 3.0 Omni / Kling Video O1
+  // Kling 3.0 Omni / Kling Video O1 (480p / 720p / 1080p)
   if (lower.startsWith("kling-")) {
     return attachMedia({
       model,
@@ -1342,7 +1361,9 @@ export function buildAIHubMixNativeVideoPayload(modelID, {
 
   // ByteDance Doubao Seedance 2.0 / 2.5
   if (lower.includes("seedance")) {
-    const seedRes = (lower.includes("fast") || lower.includes("mini")) ? "720p" : resTier;
+    const seedRes = (lower.includes("fast") || lower.includes("mini"))
+      ? (resTier === "480p" ? "480p" : "720p")
+      : resTier;
     return attachMedia({
       model,
       prompt,
@@ -1355,23 +1376,32 @@ export function buildAIHubMixNativeVideoPayload(modelID, {
 
   // OpenAI Sora 2 / Sora 2 Pro (STRICTLY size + duration; NO aspect_ratio or resolution!)
   if (lower === "sora-2" || lower === "sora-2-pro" || lower.startsWith("sora-2-")) {
+    const soraSize = (() => {
+      if (size === "1024x1792" || size === "1792x1024" || size === "720x1280" || size === "1280x720") {
+        if (resTier === "1080p" && size === "720x1280") return "1024x1792";
+        if (resTier === "1080p" && size === "1280x720") return "1792x1024";
+        return size;
+      }
+      if (aspectRatio === "16:9") return resTier === "1080p" ? "1792x1024" : "1280x720";
+      return resTier === "1080p" ? "1024x1792" : "720x1280";
+    })();
     return attachMedia({
       model,
       prompt,
       duration: dur,
-      size,
+      size: soraSize,
       generate_audio: Boolean(wantAudio),
     }, { allowFrames: true, allowRefs: true, maxRefs: 3 });
   }
 
-  // Google Gemini Omni & Veo (NO generate_audio in /ai/v1/videos schema!)
+  // Google Gemini Omni & Veo (NO generate_audio in /ai/v1/videos schema; min 720p)
   if (lower.startsWith("gemini-omni-") || lower.startsWith("veo-")) {
     return attachMedia({
       model,
       prompt,
       duration: dur,
       aspect_ratio: aspectRatio,
-      resolution: resTier,
+      resolution: hdMinTier,
     }, { allowFrames: true, allowRefs: true, maxRefs: 3 });
   }
 
@@ -1382,7 +1412,7 @@ export function buildAIHubMixNativeVideoPayload(modelID, {
       prompt,
       duration: dur,
       aspect_ratio: aspectRatio,
-      resolution: resTier,
+      resolution: lower.includes("wan2.7-r2v") ? hdMinTier : resTier,
       generate_audio: Boolean(wantAudio),
     }, { allowFrames: true, allowRefs: true, maxRefs: 4 });
   }
