@@ -1602,7 +1602,7 @@ namespace BladeRift.SF4.Editor
                     "move,age,start,active,total,face,phase,guardShoulder,tipShoulder,handShoulder,bladeUp,"+
                     "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,"+
                     "cx,cy,cz,nx,ny,nz,damage,edgeDot,travel,bindError,guardHeld,guarding,stop,px,py,pz,pw,headx,heady,headz,chx,chy,chz,"+
-                    "camZ,fov,viewTipX,viewTipY,viewRootY,viewHeadY,otherHeadY");
+                    "camZ,fov,viewTipX,viewTipY,viewRootY,viewHeadY,otherHeadY,guardSlide,selfStun");
                 var skeleton=f.GetComponentsInChildren<Transform>(true);
                 Transform Bone(string name) => Array.Find(skeleton,x => x.name=="WuView_"+name+"_r");
                 var arm=Bone("arm");var fore=Bone("forearm");var hand=Bone("hand");
@@ -2233,7 +2233,7 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(basis.x),CourtNumber(basis.y),CourtNumber(basis.z),CourtNumber(basis.w),
                                 CourtPos(f.HeadTransform.position-root),CourtPos(f.ChestTransform.position-root),
                                 CourtNumber(camZ),CourtNumber(fov),CourtNumber(viewPoint.x),CourtNumber(viewPoint.y),
-                                CourtNumber(ground.y),CourtNumber(head.y),CourtNumber(enemyHead.y)));
+                                CourtNumber(ground.y),CourtNumber(head.y),CourtNumber(enemyHead.y),f.BlockSlideTicks,f.StunTicks));
                             previous=rot;
                         }
                         if(wardOnly) return;

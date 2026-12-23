@@ -35,6 +35,10 @@ def motion_checks(base):
             trial = samples[side, tag]
             if not trial or [int(r["t"]) for r in trial] != list(range(len(trial))):
                 raise ValueError(f"Missing movement {side} {tag}")
+            if tag == "block":
+                slide = [int(r["guardSlide"]) for r in trial if r["guarding"] == "1"]
+                if not slide or max(slide) < 1 or slide[-1] > 0:
+                    raise ValueError(f"Missing block or settled guard on {side}")
             if tag in STEPS:
                 hands = [[float(row["w"+c]) for c in "xyz"] for row in trial]
                 if max(math.dist(a, b) for a, b in zip(hands, hands[1:])) >= .21:
