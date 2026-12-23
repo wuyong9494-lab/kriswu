@@ -1582,6 +1582,12 @@ namespace BladeRift.SF4.Editor
                     using var surfaceAudit = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"grip_surfaces_{side}.csv"),false) : null;
                     surfaceAudit?.WriteLine(surfaceHeader);
+                    using var settlePixels = gripOnly
+                        ? new StreamWriter(Path.Combine(dir,$"settle_pixels_{side}.csv"),false) : null;
+                    using var settleMesh = gripOnly
+                        ? new StreamWriter(Path.Combine(dir,$"settle_surfaces_{side}.csv"),false) : null;
+                    settlePixels?.WriteLine(coverageHeader);
+                    settleMesh?.WriteLine(surfaceHeader);
                     using var linkPixels = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"link_pixels_{side}.csv"),false) : null;
                     linkPixels?.WriteLine(coverageHeader);
@@ -1884,6 +1890,17 @@ namespace BladeRift.SF4.Editor
                             (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply")))
                             RecordShoulder(side,key,tick,"");
                         // Keep the battle camera before the diagnostic cuts below.
+                        if (gripOnly)
+                        {
+                            // Last three attack steps, nine steps of release,
+                            // three settled steps. The reply includes the catch.
+                            int idle = key=="jab" ? 42 : key=="up" ? 59 : key=="reply" ? 77 : -1;
+                            if (idle>=0 && tick>=idle-3 && tick<idle+12)
+                            {
+                                MeasureSwordHand(settlePixels,cam,f,g,grip,key,tick,settleMesh);
+                                SaveCourtFrame(h,Path.Combine(dir,$"settle_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
+                            }
+                        }
                         if (gripOnly && key=="combo" && tick>=110)
                             RecordGrip(side,key,tick,tick>=126 && tick%3==0);
                         if (gripOnly && key=="combo" && tick<=75)

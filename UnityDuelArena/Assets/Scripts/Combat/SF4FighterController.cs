@@ -339,7 +339,7 @@ namespace BladeRift.SF4
             readonly Vector3 freeSocket, swordSocket;
             float restWeight;
             float retraction, freeFold, stepFold, openHandTurn;
-            bool usedStepCut;
+            bool usedStepCut, carryBladeHome;
             float lineWeight;
             Quaternion freeSource, freeResult;
             bool folded;
@@ -411,7 +411,7 @@ namespace BladeRift.SF4
                     return target;
                 }
                 const float duration = 9f / 60f;
-                if (lastFormMove == MoveId.KickForward || lastFormMove == MoveId.Kick ||
+                if (carryBladeHome || lastFormMove == MoveId.KickForward || lastFormMove == MoveId.Kick ||
                     lastFormMove == MoveId.KickBack ||
                     lastFormMove == MoveId.KickUp || lastFormMove == MoveId.WeaponForward ||
                     lastFormMove == MoveId.WeaponBack || lastFormMove == MoveId.WeaponDown)
@@ -746,6 +746,11 @@ namespace BladeRift.SF4
                 // The next grip and the speed limits use the authored line.
                 // Never accumulate the socket solution over a hit stop.
                 previous=arm.localRotation; previousFore=fore.localRotation; previousHand=hand.localRotation;
+                // The step cut ends extended and the rise ends with a turned
+                // palm. Remember that grounded exit before the engine clears
+                // the airborne flag. A queued strike still takes its own path.
+                carryBladeHome = (usedStepCut || (f.CurrentMove == MoveId.WeaponUp && !f.MoveStartedAirborne))
+                    && f.StunTicks == 0 && f.DizzyTicks == 0;
                 lastFormMove = f.CurrentMove;
                 priorWorld=arm.rotation; priorFacing=f.Facing;
                 socketGuided = GuideLinkedShoulder(f);
@@ -1003,7 +1008,7 @@ namespace BladeRift.SF4
             {
                 RemoveFreeFold();
                 freeFold = stepFold = recoilReturn = openHandTurn = 0f;
-                usedStepCut = stepToCross = false;
+                carryBladeHome = usedStepCut = stepToCross = false;
                 if (arm != null && (restWeight > 0f || cutDrop > 0f || socketGuided)) arm.localPosition = swordSocket;
                 lowPass = linkedLift = socketGuided = false;
                 lineWeight = restWeight = cutDrop = 0f;
