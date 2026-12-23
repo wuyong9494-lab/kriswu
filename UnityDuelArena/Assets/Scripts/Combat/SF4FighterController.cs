@@ -1568,7 +1568,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         // Shorten the last step and intercept the opposing steel before the
         // authored follow-through. Never move a weapon off its grip socket.
         private float meetTarget, meetSpace, meetWeight, meetAngle, meetX, meetHeight;
-        private float passingLead, plantedRoom, releaseTime;
+        private float passingLead, passingYaw, plantedRoom, releaseTime;
         private bool xuRecovering;
         private Transform meetingArm;
         private Quaternion sourceArm, resultArm;
@@ -1577,7 +1577,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         {
             if (!free || StunTicks <= 0 || CurrentMove != MoveId.None)
                 xuRecovering = false;
-            passingLead = 0f;
+            passingLead = passingYaw = 0f;
             if (sharedStop && free && (CourtBladeRecoil || other.CourtBladeRecoil) && meetWeight > 0f)
             {
                 xuRecovering = Hero == HeroId.XuXiao && other.CourtBladeRecoil;
@@ -1608,8 +1608,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float range = Mathf.InverseLerp(1.72f, 1.10f, Mathf.Abs(dx));
             meetHeight = deep ? 1.095f : 1.13f;
             if (lowPass)
+            {
                 passingLead = range * Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(9f,6f,a)) *
                               Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1f,2f,a));
+                // Take the outside line around Wu's glove on the way up.
+                // The shoulder opens toward Xu's sword side in either facing.
+                // Return to the original plane before the blades meet.
+                if (other.CurrentMove == MoveId.Jab && other.UseStepCut)
+                    passingYaw = 13f * range * Mathf.SmoothStep(0f, 1f, 1f - Mathf.Abs(a - 5f) / 4f);
+            }
             meetTarget = -Mathf.Sign(dx) * room * range;
             meetX = transform.position.x + .5f * dx;
             meetWeight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(7f, 1f, a)) * range;
@@ -1665,10 +1672,11 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             else if (xuRecovering)
                 rate = Mathf.Lerp(90f, 360f, Mathf.InverseLerp(1f/60f, 3f/60f, releaseTime));
             meetAngle = Mathf.MoveTowards(meetAngle, desired, step * rate);
-            if (meetAngle == 0f) return;
+            if (meetAngle == 0f && passingYaw == 0f) return;
             meetingArm = socket;
             sourceArm = socket.localRotation;
             ApplyWorldDeltaRotation(socket, meetAngle, Vector3.forward);
+            ApplyWorldDeltaRotation(socket, passingYaw, Vector3.up);
             resultArm = socket.localRotation;
         }
 
@@ -1701,7 +1709,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         {
             RemoveDisplayRoom();
             roomX = roomTarget = wuStrideX = wuStrideLimit = 0f;
-            meetSpace = meetTarget = meetWeight = meetAngle = passingLead = 0f;
+            meetSpace = meetTarget = meetWeight = meetAngle = passingLead = passingYaw = 0f;
             plantedRoom = releaseTime = 0f;
             xuRecovering = false;
             transform.position = pos;

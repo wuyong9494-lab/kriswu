@@ -2125,14 +2125,12 @@ namespace BladeRift.SF4.Editor
                         recovery.Flush();
                     }
                 }
-                // Same camera, inputs and time base as actual blade reads. Only
-                // the light fighter's late stick choice changes between takes.
                 // Start the direction well before contact, then try a late
                 // reversal. This is separate from the two-tick pressure cases.
                 void CaptureLines()
                 {
                     using var log = new StreamWriter(Path.Combine(dir,"lines.csv"),false);
-                    log.WriteLine("side,plan,t,input,move,age,posture,loss,foeLoss,clashes,outcome,roll,foreRoll,flex,wrist,step,hx,hy,bx,by,tx,ty,shot");
+                    log.WriteLine("side,plan,t,input,move,age,posture,loss,foeLoss,clashes,outcome,roll,foreRoll,flex,wrist,step,hx,hy,bx,by,tx,ty,gx,gy,gz,heelx,heely,heelz,pointx,pointy,pointz,shot");
                     int jabStart = SF4HeroCatalog.FrameData(f.Hero,MoveId.Jab).startup;
                     int heavyStart = SF4HeroCatalog.FrameData(g.Hero,MoveId.Heavy).startup;
                     foreach (int face in new[]{1,-1})
@@ -2153,6 +2151,7 @@ namespace BladeRift.SF4.Editor
                             if (t>=-9)
                             {
                                 f.SampleCrossing(out var heel,out var tip);
+                                g.SampleCrossing(out var otherHeel,out var otherPoint);
                                 var palm=cam.WorldToViewportPoint(grip.position);
                                 var blade=cam.WorldToViewportPoint(heel);
                                 var point=cam.WorldToViewportPoint(tip);
@@ -2162,7 +2161,8 @@ namespace BladeRift.SF4.Editor
                                     h.Vfx.CourtCrossingForTest,CourtNumber(Twist(arm.localRotation)),
                                     CourtNumber(Twist(fore.localRotation)),CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
                                     CourtNumber(Quaternion.Angle(prior,arm.localRotation)),CourtNumber(palm.x),CourtNumber(palm.y),
-                                    CourtNumber(blade.x),CourtNumber(blade.y),CourtNumber(point.x),CourtNumber(point.y),shot));
+                                    CourtNumber(blade.x),CourtNumber(blade.y),CourtNumber(point.x),CourtNumber(point.y),
+                                    CourtPos(grip.position),CourtPos(otherHeel),CourtPos(otherPoint),shot));
                                 MeasureSwordHand(null,cam,f,g,grip,plan,t,mesh);
                                 SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
                             }
@@ -2171,6 +2171,7 @@ namespace BladeRift.SF4.Editor
                     }
                 }
 
+                // Same time base as the blade reads. Vary the late stick choice.
                 void CapturePressure()
                 {
                     using var helmet = new CourtHelmet(f);
