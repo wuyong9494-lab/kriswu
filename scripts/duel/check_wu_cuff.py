@@ -1,4 +1,4 @@
-"""Check Wu's authored rise and turn wrists against his actual skinned cuff.
+"""Check Wu's authored sword grips against his actual skinned cuff.
 
 From repo root with the private rig staged:
 blender -b -t 2 --factory-startup --python-exit-code 1 -P scripts/duel/check_wu_cuff.py
@@ -99,10 +99,12 @@ def mesh(doc, array, name):
 
 
 def poses(source):
-    for track, count in (("lowRise", 22), ("crossTurn", 16)):
+    tracks = (("lowRise", 0, 22), ("crossTurn", 0, 16), ("longCut", 3, 16),
+              ("advancingCut", 4, 20), ("breakLift", 0, 40))
+    for track, start, count in tracks:
         body = source.split("static readonly Pose[] " + track + " =")[1].split("};")[0]
         keys = re.findall(r"new Pose\((\d+),\s*(.+?)\)\s*\),", body)
-        if [int(t) for t, _ in keys] != list(range(count)):
+        if [int(t) for t, _ in keys] != list(range(start, start + count)):
             raise ValueError(f"Incomplete wrist keys in {track}")
         for tick, key in keys:
             x, y, z, w = map(float, key.rsplit("new Quaternion(", 1)[1].replace("f", "").split(","))
