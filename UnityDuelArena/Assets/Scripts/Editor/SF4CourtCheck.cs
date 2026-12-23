@@ -696,12 +696,15 @@ namespace BladeRift.SF4.Editor
             }
         }
 
+        // Re-run the court inputs without a GPU read-back to fit the sword
+        // to the animated armour, before spending a full two-sided film pass.
+        public static void CaptureSwordFit() => RunCourtCapture(collarOnly:false,defenseOnly:true,fitOnly:true);
         public static void CaptureDefense() => RunCourtCapture(collarOnly:false,defenseOnly:true);
         public static void CaptureGrip() => RunCourtCapture(collarOnly:false,defenseOnly:true,gripOnly:true);
         public static void CaptureCollar() => RunCourtCapture(collarOnly: true);
         public static void CaptureCourt() => RunCourtCapture(collarOnly: false);
 
-        private static void RunCourtCapture(bool collarOnly, bool defenseOnly=false, bool gripOnly=false)
+        private static void RunCourtCapture(bool collarOnly, bool defenseOnly=false, bool gripOnly=false, bool fitOnly=false)
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 throw new InvalidOperationException("Requires a rendering device.");
@@ -711,7 +714,7 @@ namespace BladeRift.SF4.Editor
             Directory.CreateDirectory(dir);
             if (defenseOnly)
             {
-                CaptureCourtHero(HeroId.WuYong,assets,dir,null,defenseOnly:true,gripOnly:gripOnly);
+                CaptureCourtHero(HeroId.WuYong,assets,dir,null,defenseOnly:true,gripOnly:gripOnly,fitOnly:fitOnly);
                 return;
             }
             if (collarOnly)
@@ -1065,6 +1068,116 @@ namespace BladeRift.SF4.Editor
                 return new Face(a,b,c,box,part);
             }
 
+            // Work in the moving grip space. Split the blade into short sections
+            // so a diagonal cut doesn't test every breastplate triangle against
+            // every triangle in the sword. Never include the intentional grip.
+            public sealed class WeaponCheck : IDisposable
+            {
+                const int Count = 32;
+                readonly List<Face>[] sections = new List<Face>[Count];
+                readonly Bounds[] bounds = new Bounds[Count];
+                readonly List<(SkinnedMeshRenderer skin, string part, int[] indices)> skins =
+                    new List<(SkinnedMeshRenderer,string,int[])>();
+                readonly Mesh mesh = new Mesh();
+                readonly List<Vector3> points = new List<Vector3>();
+                readonly StreamWriter log;
+                readonly SkinnedMeshRenderer sword;
+                readonly int[] indices;
+                readonly Vector3[] verts = new Vector3[1611];
+                public WeaponCheck(SF4FighterController owner, string path)
+                {
+                    for (int i=0; i<Count; ++i) sections[i]=new List<Face>();
+                    foreach (var sk in owner.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    {
+                        if (sk.sharedMesh==null) continue;
+                        string tag=(sk.name+" "+sk.sharedMesh.name+" "+
+                            (sk.sharedMaterial!=null ? sk.sharedMaterial.name : "")).ToLowerInvariant();
+                        if (sk.sharedMesh.vertexCount==1611 && tag.Contains("shogun"))
+                        {
+                            sword=sk; indices=sk.sharedMesh.triangles;
+                            continue;
+                        }
+                        // The grip hand is deliberately in contact. The empty
+                        // glove must clear the guard, hilt and blade.
+                        // Both gloves share Reed_Glove_Leather. Match the mesh or
+                        // object, never the material prefix, to identify the left.
+                        bool offHand=(sk.name+" "+sk.sharedMesh.name).IndexOf(
+                            "Reed_Glove_L",StringComparison.OrdinalIgnoreCase)>=0;
+                        if ((!offHand && tag.Contains("reed_glove")) || tag.Contains("wpn_")) continue;
+                        string part=offHand ? "offHand" : tag.Contains("flame_legs") ? "legs" : tag.Contains("flame_top") ? "top" :
+                            tag.Contains("flame_details") ? "details" : tag.Contains("flame_armor") ? "armor" :
+                            tag.Contains("flame_body") ? "body" : "other";
+                        skins.Add((sk,part,sk.sharedMesh.triangles));
+                    }
+                    if (sword==null || skins.Count==0) throw new InvalidDataException("Missing steel or armour");
+                    log = new StreamWriter(path,false);
+                    log.WriteLine("side,test,t,part,triangles,blade,guard,tail");
+                }
+
+                static int Bin(float z) => Mathf.Clamp(Mathf.FloorToInt((z+1.6f)*14f),0,Count-1);
+
+                Matrix4x4 Bake(SkinnedMeshRenderer skin, Matrix4x4 local)
+                {
+                    mesh.Clear();
+                    skin.BakeMesh(mesh,false);
+                    mesh.GetVertices(points);
+                    return local*Matrix4x4.TRS(skin.transform.position,skin.transform.rotation,Vector3.one);
+                }
+
+                public void Test(int side, string key, int tick, Transform grip)
+                {
+                    var local=grip.worldToLocalMatrix;
+                    var map=Bake(sword,local);
+                    for(int i=0;i<verts.Length;++i) verts[i]=map.MultiplyPoint3x4(points[i]);
+                    for(int i=0;i<Count;++i) sections[i].Clear();
+                    for(int i=0;i<indices.Length;i+=3)
+                    {
+                        var face=MakeFace(verts,indices,i,6);
+                        int end=Bin(face.box.max.z);
+                        for(int j=Bin(face.box.min.z);j<=end;++j)
+                        {
+                            if(sections[j].Count==0) bounds[j]=face.box;
+                            else bounds[j].Encapsulate(face.box);
+                            sections[j].Add(face);
+                        }
+                    }
+                    foreach(var (skin,part,tri) in skins)
+                    {
+                        if(!skin.enabled || !skin.gameObject.activeInHierarchy) continue;
+                        map=Bake(skin,local);
+                        for(int i=0;i<points.Count;++i) points[i]=map.MultiplyPoint3x4(points[i]);
+                        int edge=0, guard=0, tail=0;
+                        for(int i=0;i<tri.Length;i+=3)
+                        {
+                            var a=points[tri[i]]; var b=points[tri[i+1]]; var c=points[tri[i+2]];
+                            var box=new Bounds(a,Vector3.zero); box.Encapsulate(b); box.Encapsulate(c);
+                            int end=Bin(box.max.z), mask=0;
+                            for(int j=Bin(box.min.z);j<=end;++j)
+                            {
+                                if(sections[j].Count==0 || !bounds[j].Intersects(box)) continue;
+                                var surface=new Face(a,b,c,box,0);
+                                foreach(var f in sections[j])
+                                {
+                                    if(!f.Crosses(surface)) continue;
+                                    float z=(f.a.z+f.b.z+f.c.z)/3f;
+                                    mask|=z<-.15f ? 1 : z<-.055f ? 2 : 4;
+                                }
+                            }
+                            if((mask&1)!=0) ++edge;
+                            if((mask&2)!=0) ++guard;
+                            if((mask&4)!=0) ++tail;
+                        }
+                        log.WriteLine(string.Join(",",side,key,tick,part,tri.Length/3,edge,guard,tail));
+                    }
+                }
+
+                public void Dispose()
+                {
+                    log.Dispose();
+                    UnityEngine.Object.DestroyImmediate(mesh);
+                }
+            }
+
             // A blade can pass through a raised knee while the wrist and
             // hand are clear. Use the same skinned frame as the glove audit.
             // Count leg triangles pierced by any part of the actual sword,
@@ -1292,7 +1405,7 @@ namespace BladeRift.SF4.Editor
             return (pixels,faces);
         }
 
-        private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false,bool gripOnly=false)
+        private static void CaptureCourtHero(HeroId hero,string assets,string dir,StreamWriter csv,bool collarOnly=false,bool defenseOnly=false,bool gripOnly=false,bool fitOnly=false)
         {
             // A passive second input avoids AI attacks during long grounding tests.
             using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets);
@@ -1468,22 +1581,55 @@ namespace BladeRift.SF4.Editor
                 bool finishBrace = bracePass == "end";
                 // The ordinary defense pass covers the beginning of each
                 // cut. Keep the longer return study in its own capture pass.
-                bool filmCuts = defenseOnly && !filmBrace && !finishBrace && !gripOnly;
+                bool filmCuts = defenseOnly && !filmBrace && !finishBrace && !gripOnly && !fitOnly;
                 bool fullArc = filmCuts && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
+                // The fit reel uses the same 60 Hz telemetry, without the
+                // redundant stills used by the separate grip and scene audits.
+                bool filmFit = fitOnly && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
+                string filmSwings = fitOnly && !filmFit ? Environment.GetEnvironmentVariable("COURT_SWINGS") : null;
+                bool filmSpacing = filmSwings == "space";
+                bool filmPivots = fitOnly && Environment.GetEnvironmentVariable("COURT_PIVOTS") == "1";
+                var formKeys = (fullArc || fitOnly) && armLog!=null
+                    ? new HashSet<string>(StringComparer.Ordinal) {
+                        "jab","up","down","back","forward","heavy","kick","kickU","kickD","kickF","kickB","combo","reply"
+                    } : null;
+                using var stepCheck = fitOnly && armLog!=null
+                    ? new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"step_steel.csv")) : null;
+                using var armorCheck = formKeys!=null ? new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"form_steel.csv")) : null;
                 using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
                 plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
-                    "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot");
+                    "sole,palmX,palmY,palmZ,tipX,tipY,tipZ,camX,camY,camZ,tipU,tipV,victimX,victimY,victimZ,shot,"+
+                    "cleanAdvance,stepReturn,leftSoleX,leftSoleY,leftSoleZ,rightSoleX,rightSoleY,rightSoleZ");
                 armLog?.WriteLine("side,test,t,roll,foreRoll,flex,wrist,step,guardX,tipX,tipY,baseY,deflects,blocks,shot,"+
                     "move,age,start,active,total,face,phase,guardShoulder,tipShoulder,handShoulder,bladeUp,"+
                     "rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,"+
                     "cx,cy,cz,nx,ny,nz,damage,edgeDot,travel,bindError,guardHeld,guarding,stop,px,py,pz,pw,headx,heady,headz,chx,chy,chz,"+
-                    "camZ,fov,viewTipX,viewTipY,viewRootY,viewHeadY,otherHeadY");
+                    "camZ,fov,viewTipX,viewTipY,viewRootY,viewHeadY,otherHeadY,guardSlide,selfStun");
                 var skeleton=f.GetComponentsInChildren<Transform>(true);
                 Transform Bone(string name) => Array.Find(skeleton,x => x.name=="WuView_"+name+"_r");
                 var arm=Bone("arm");var fore=Bone("forearm");var hand=Bone("hand");
                 var freeArm=Array.Find(skeleton,x=>x.name=="WuView_arm_l");
                 var freeFore=Array.Find(skeleton,x=>x.name=="WuView_forearm_l");
                 var freeHand=Array.Find(skeleton,x=>x.name=="WuView_hand_l");
+                var fitBones = new List<Transform>();
+                using var fit = fitOnly ? new StreamWriter(Path.Combine(dir,"rig.csv"),false) : null;
+                if (fitOnly)
+                {
+                    foreach (var skin in f.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    foreach (var bone in skin.bones)
+                        if (bone!=null && !fitBones.Contains(bone)) fitBones.Add(bone);
+                    fit.WriteLine("test,side,t,move,age,face,bone,x,y,z,qx,qy,qz,qw");
+                }
+                void RecordRig(string key,int side,int tick)
+                {
+                    Vector3 root=f.transform.position;
+                    foreach (var bone in fitBones)
+                    {
+                        var q=bone.rotation;
+                        fit.WriteLine(string.Join(",",key,side,tick,(int)f.CurrentMove,f.MoveAge,(int)f.Facing,bone.name,
+                            CourtPos(bone.position-root),CourtNumber(q.x),CourtNumber(q.y),CourtNumber(q.z),CourtNumber(q.w)));
+                    }
+                }
                 var socket=freeArm!=null ? freeArm.localPosition : Vector3.zero;
                 var grip=Bone("weapon");
                 var thumb=Array.Find(skeleton,x=>x.name=="WuFit_Thumb3");
@@ -1542,9 +1688,110 @@ namespace BladeRift.SF4.Editor
                     x.IsBeastForm || x.IsMonkeyPerched || x.IaidoChargeTicks>0 || x.MonkeyAuraTicks>0 ||
                     x.ShadowEmpowerTicks>0 || x.IsHyperArmored || x.StaffStretch>1.001f ||
                     x.OniMarkStacks+x.WarSpiritStacks+x.MonkeyComboHits+x.SoulRendStacks>0;
+                const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
+                const string surfaceHeader = "t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError";
                 var engine=h.Engine;
                 var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
+                string replies = Environment.GetEnvironmentVariable("COURT_REPLIES");
+                if (fitOnly && hero == HeroId.WuYong && !string.IsNullOrEmpty(replies))
+                {
+                    using var checks = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"reply_steel.csv"));
+                    using var bursts = new StreamWriter(Path.Combine(dir,"reply_bursts.csv"),false);
+                    bursts.WriteLine("side,test,t,serial,kind,profile,vertices,age,u,v,sweep,still");
+                    using var answers = new StreamWriter(Path.Combine(dir,"replies.csv"),false);
+                    answers.WriteLine("side,test,t,deflect,blocks,stop,window,press,move,age,reply,landed,credit,guard,foeGuard,foeLow,hp,foeHP,gap,roll,elbow,wrist,bind,vx,vy,edge,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,shot");
+                    foreach (int face in new[]{1,-1})
+                    foreach (string sample in new[]{"rise","step","sand","riseCancel","stepCancel","sandCancel","riseTap",
+                        "stepBuffer","sandBuffer","sandStand","sandCrouch","stepStand","stepBroken"})
+                    {
+                        Begin(face,1.30f);
+                        bool baseCut=sample=="rise" || sample=="step" || sample=="sand";
+                        bool bufferTap=sample.EndsWith("Buffer");
+                        bool letGuard=sample.EndsWith("Stand") || sample.EndsWith("Crouch");
+                        if(sample=="stepBroken") g.GuardMeter=25;
+                        int beforeDeflect=engine.DeflectsForTest, beforeBlock=engine.BlocksForTest, delay=0;
+                        bool tapped=false;
+                        int replyAt=-1;
+                        steel.Sample(out _,out var priorCut,out _);
+                        for(int t=0;t<104;t++)
+                        {
+                            FighterInputState p=default,q=default;
+                            q.weaponPressed=t==0;
+                            p.guardHeld=t==incoming.startup-3;
+                            if(engine.DeflectsForTest>beforeDeflect)
+                            {
+                                q.guardHeld=letGuard;
+                                if(sample=="sandCrouch") q.vertical=-1;
+                                if(!tapped && engine.HitStopTicks<=(bufferTap?1:0) && (!letGuard || ++delay>=16))
+                                {
+                                    tapped=p.weaponPressed=true;
+                                    if(sample.StartsWith("step") || sample=="sandBuffer") p.moveX=face;
+                                    if(sample.StartsWith("sand")) p.vertical=-1;
+                                }
+                                // Release the direction and send a late heavy edge. Neither should
+                                // replace the buffered action or re-open a second counter.
+                                if(bufferTap && f.MoveAge==4 && f.CourtReplyForTest) p.weaponHeldHeavy=true;
+                                if (tapped && (sample.EndsWith("Cancel") || sample=="riseTap") &&
+                                    engine.HitStopTicks==0 && (f.ReplyLandedForTest ||
+                                        (sample!="riseTap" && f.CurrentMove==MoveId.None && t<92)))
+                                    p.guardHeld=true;
+                            }
+                            Step(p,q);
+                            steel.Sample(out var point,out var cut,out var edge);
+                            f.SampleDisplayBlade(out var heel,out var bound);
+                            var uv=cam.WorldToViewportPoint(point);
+                            string shot="";
+                            var effect=h.Vfx;
+                            int serial=effect.CourtContactCountForTest;
+                            if (baseCut && replyAt<0 && f.ReplyLandedForTest) replyAt=t;
+                            int since=replyAt<0 ? -1 : t-replyAt;
+                            Vector3 center=serial>0 ? cam.WorldToViewportPoint(effect.CourtPointForTest) : Vector3.zero;
+                            string still="";
+                            if (replies=="sparks" && (since==0 || since==10 || since==14))
+                            {
+                                // Same pose, camera and emission age. Redraw only the particle
+                                // mesh. Never re-run a strike to get its comparison frame.
+                                still=$"spark_{sample}_{face}_{since}.png";
+                                try
+                                {
+                                    SaveCourtFrame(h,Path.Combine(dir,still),rt,img,pics++==0,true);
+                                    if (since!=14)
+                                    {
+                                        effect.CompareCutForTest(cam,1);
+                                        SaveCourtFrame(h,Path.Combine(dir,"old_"+still),rt,img,false,true);
+                                        effect.CompareCutForTest(cam,2);
+                                        SaveCourtFrame(h,Path.Combine(dir,"clean_"+still),rt,img,false,true);
+                                    }
+                                }
+                                finally { effect.CompareCutForTest(cam,0); }
+                            }
+                            bursts.WriteLine(string.Join(",",face,sample,t,serial,effect.CourtContactForTest,
+                                effect.CourtReplyMoveForTest,effect.CourtVerticesForTest,CourtNumber(effect.CourtAgeForTest),
+                                CourtNumber(center.x),CourtNumber(center.y),CourtNumber(effect.CourtSweepForTest),still));
+                            if (replies=="film" && baseCut && t<92 && t%2==0)
+                            {
+                                shot=$"answer_{sample}_{face}_{t:000}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                            }
+                            if(face==1 && !bufferTap && (t<46 || sample.EndsWith("Cancel") || sample=="riseTap"))
+                                RecordRig(sample,face,t);
+                            checks.Test(face,sample,t,grip);
+                            answers.WriteLine(string.Join(",",face,sample,t,engine.DeflectsForTest-beforeDeflect,
+                                engine.BlocksForTest-beforeBlock,engine.HitStopTicks,f.RiposteWindowTicks,
+                                p.weaponPressed?1:0,f.CurrentMove,f.MoveAge,f.CourtReplyForTest?1:0,
+                                f.ReplyLandedForTest?1:0,engine.LastHudSnapshot.replyHitsP1,f.IsGuarding?1:0,
+                                g.IsGuarding?1:0,g.IsCrouching?1:0,f.Health,g.Health,
+                                CourtNumber(Vector3.Distance(f.transform.position,g.transform.position)),
+                                CourtNumber(Twist(arm.localRotation)),CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),
+                                CourtNumber(Vector3.Distance(bound,point)),CourtNumber(uv.x),CourtNumber(uv.y),
+                                CourtNumber(Vector3.Dot(edge,(cut-priorCut).normalized)),CourtPos(arm.position),
+                                CourtPos(fore.position),CourtPos(hand.position),CourtPos(heel),CourtPos(point),shot));
+                            priorCut=cut;
+                        }
+                    }
+                    return;
+                }
                 foreach (int side in new[]{1,-1})
                 {
                     using var fxLog = new StreamWriter(Path.Combine(dir,$"fx_{hero}_{side}.csv"),false);
@@ -1555,7 +1802,6 @@ namespace BladeRift.SF4.Editor
                     bool auditGrip = filmCuts || gripOnly;
                     using var gloveLog = hero==HeroId.WuYong
                         ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
-                    const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
                     gloveLog?.WriteLine(coverageHeader);
                     using var openingLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"entry_grip_{side}.csv"),false) : null;
@@ -1569,19 +1815,24 @@ namespace BladeRift.SF4.Editor
                     using var poseLog = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"grip_pose_{side}.csv"),false) : null;
                     poseLog?.WriteLine("test,t,face,move,age,rx,ry,rz,hx,hy,hz,wx,wy,wz,camZ,fov,viewTipX,viewTipY");
-                    const string surfaceHeader = "t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError";
                     using var stepGlove = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"opener_glove_{side}.csv"),false) : null;
                     stepGlove?.WriteLine(coverageHeader);
                     using var stepMesh = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"opener_mesh_{side}.csv"),false) : null;
                     stepMesh?.WriteLine(surfaceHeader);
-                    using var stepBody = auditGrip
+                    using var stepBody = auditGrip || filmSpacing
                         ? new StreamWriter(Path.Combine(dir,$"opener_body_{side}.csv"),false) : null;
                     stepBody?.WriteLine("test,t,age,source,x,y,z,freeX,freeY,freeZ");
                     using var surfaceAudit = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"grip_surfaces_{side}.csv"),false) : null;
                     surfaceAudit?.WriteLine(surfaceHeader);
+                    using var settlePixels = gripOnly
+                        ? new StreamWriter(Path.Combine(dir,$"settle_pixels_{side}.csv"),false) : null;
+                    using var settleMesh = gripOnly
+                        ? new StreamWriter(Path.Combine(dir,$"settle_surfaces_{side}.csv"),false) : null;
+                    settlePixels?.WriteLine(coverageHeader);
+                    settleMesh?.WriteLine(surfaceHeader);
                     using var linkPixels = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"link_pixels_{side}.csv"),false) : null;
                     linkPixels?.WriteLine(coverageHeader);
@@ -1668,6 +1919,14 @@ namespace BladeRift.SF4.Editor
                     }
                     void Trace(string key,float gap,int tick,FighterInputState p,FighterInputState q,bool photo,bool wardOnly=false)
                     {
+                        if (fitOnly)
+                        {
+                            if (side==1 && key!="shadow" && key!="cross" && key!="miss" && key!="full")
+                                RecordRig(key,side,tick);
+                            // Keep the same telemetry and mesh tests as the film.
+                            // Only camera readback is skipped during a refit.
+                            photo=false;
+                        }
                         f.SampleCrossing(out var b,out var tip);
                         g.SampleCrossing(out var ob,out var otip);
                         var viewPoint=cam.WorldToViewportPoint(tip);
@@ -1761,13 +2020,13 @@ namespace BladeRift.SF4.Editor
                         else if (entrySample && filmCuts) MeasureSwordHand(openingLog,cam,f,g,grip,key,tick);
                         // Check the first live cut and the short approach to a
                         // crossing from the game camera, before detail views.
-                        if (auditGrip && freeArm!=null && freeHand!=null && ((key=="jab" && tick<=25) ||
+                        if (stepBody!=null && freeArm!=null && freeHand!=null && ((key=="jab" && tick<=25) ||
                             (key=="combo" && tick<=24) ||
                             (key=="cross" && Mathf.Abs(gap-1.30f)<.001f && tick>=4 && tick<=18)))
                         {
                             stepBody.WriteLine(string.Join(",",key,tick,f.MoveAge,f.SourceClip,
                                 CourtPos(arm.position-freeArm.position),CourtPos(freeHand.position-f.transform.position)));
-                            if (key=="jab" && (tick<=10 || tick>=16) || key=="cross")
+                            if (auditGrip && (key=="jab" && (tick<=10 || tick>=16) || key=="cross"))
                                 MeasureSwordHand(stepGlove,cam,f,g,grip,key,tick,stepMesh);
                         }
                         // The reply loop ends on the sixteenth idle step. Skipping
@@ -1776,6 +2035,21 @@ namespace BladeRift.SF4.Editor
                         // Exclude it from the compact match log, not the clock.
                         if (gripOnly && (key=="reply" || key=="up" || key=="kickB")) wardOnly=true;
                         else if (gripOnly && key!="jab" && key!="combo" && key!="cross" && key!="open") return;
+                        // Share one match-camera JPEG per tick across the existing
+                        // probes and the optional film. Never reuse a diagnostic crop.
+                        string liveJpeg=null;
+                        void SaveLiveJpeg(string name,bool warmup=false)
+                        {
+                            if (fitOnly && !(filmFit && name.StartsWith("form_",StringComparison.Ordinal)) &&
+                                !(filmSpacing && name.StartsWith("cross_",StringComparison.Ordinal))) return;
+                            var destination=Path.Combine(dir,name);
+                            if (liveJpeg==null)
+                            {
+                                SaveCourtFrame(h,destination,rt,img,warmup,false);
+                                if (formKeys!=null) liveJpeg=destination;
+                            }
+                            else if (liveJpeg!=destination) File.Copy(liveJpeg,destination,true);
+                        }
                         // Sample before any diagnostic camera reposition. World
                         // positions distinguish foot sliding from lens motion.
                         if (plant!=null && (key=="jab" || key=="heavy"))
@@ -1786,14 +2060,17 @@ namespace BladeRift.SF4.Editor
                             if (defenseOnly && (key=="jab" ? tick>=6 && tick<=22 : tick>=17 && tick<=38))
                             {
                                 file=$"plant_{key}_{(side>0?"R":"L")}_{tick:000}.jpg";
-                                SaveCourtFrame(h,Path.Combine(dir,file),rt,img,false,false);
+                                SaveLiveJpeg(file);
                             }
+                            var feet=f.SolesForTest;
                             plant.WriteLine(string.Join(",",side,key,tick,f.MoveAge,engine.HitStopTicks,
                                 engine.IsFighterHitStopFrozen(0)?1:0,f.Health,g.Health,CourtPos(f.transform.position),
                                 CourtPos(f.FootLeftTransform.position),CourtPos(f.FootRightTransform.position),
                                 CourtNumber(f.GetLowestSoleWorldY()),CourtPos(hand.position),CourtPos(point),
                                 CourtPos(cam.transform.position),CourtNumber(xy.x),CourtNumber(xy.y),
-                                CourtPos(g.ChestTransform.position),file));
+                                CourtPos(g.ChestTransform.position),file,CourtNumber(f.CleanAdvanceForTest),
+                                CourtNumber(f.StepReturnForTest),CourtPos((feet.left ?? f.FootLeftTransform).position),
+                                CourtPos((feet.right ?? f.FootRightTransform).position)));
                         }
                         int serial=h.Vfx.CourtContactCountForTest;
                         string kind=h.Vfx.CourtContactForTest;
@@ -1814,11 +2091,11 @@ namespace BladeRift.SF4.Editor
                             string direction=side>0?"R":"L";
                             // Include the whole amended arc for the forward cut.
                             if (defenseOnly && !gripOnly && returnProbe)
-                                SaveCourtFrame(h,Path.Combine(dir,$"return_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
+                                SaveLiveJpeg($"return_{direction}_{key}_{tick:000}.jpg");
                             if (defenseOnly && key=="cross" && Mathf.Abs(gap - 1.30f)<.001f && tick>=12 && tick<=32)
                                 SaveCourtFrame(h,Path.Combine(dir,$"rebound_{direction}_{tick:000}.jpg"),rt,img,false,false);
                             if (defenseOnly && fullArc && key=="reply" && tick>=10 && tick<=42)
-                                SaveCourtFrame(h,Path.Combine(dir,$"reply_{direction}_{tick:000}.jpg"),rt,img,false,false);
+                                SaveLiveJpeg($"reply_{direction}_{tick:000}.jpg");
                             // Capture the release into the first authored pose
                             // with the match camera, before any photo changes it.
                             // Record the wind-up, contact and the first recoil
@@ -1834,7 +2111,7 @@ namespace BladeRift.SF4.Editor
                             // handoff from landing to the first idle grip.
                             if (auditGrip && key=="kickB") lastLead=57;
                             if (defenseOnly && tick<=lastLead)
-                                SaveCourtFrame(h,Path.Combine(dir,$"lead_{direction}_{key}_{tick:000}.jpg"),rt,img,false,false);
+                                SaveLiveJpeg($"lead_{direction}_{key}_{tick:000}.jpg");
                             if (key=="forward" || key=="combo")
                             {
                                 if (key=="forward" ? (tick==10 || tick==13 || tick==14 || tick==24 || tick==28)
@@ -1852,7 +2129,7 @@ namespace BladeRift.SF4.Editor
                                         CourtNumber(Vector3.Angle(upper,lower)),CourtPos(freeHand.position)));
                                 }
                                 if (!gripOnly && key=="combo" && tick>=30 && tick<=57)
-                                    SaveCourtFrame(h,Path.Combine(dir,$"cross_{direction}_{tick:000}.jpg"),rt,img,false,false);
+                                    SaveLiveJpeg($"cross_{direction}_{tick:000}.jpg");
                                 // Project all points before Snapshot replaces the combat camera.
                                 float PixelX(Vector3 a) => cam.WorldToViewportPoint(a).x*640f;
                                 spaceLog.WriteLine(string.Join(",",key,tick,(int)f.CurrentMove,f.MoveAge,engine.HitStopTicks,
@@ -1869,7 +2146,7 @@ namespace BladeRift.SF4.Editor
                             if (heavyLog!=null && key=="heavy")
                             {
                                 string frameName=$"sweep_{direction}_{tick:000}.jpg";
-                                SaveCourtFrame(h,Path.Combine(dir,frameName),rt,img,false,false);
+                                SaveLiveJpeg(frameName);
                                 heavyLog.WriteLine(string.Join(",",tick,f.MoveAge,engine.HitStopTicks,
                                     CourtNumber((g.PelvisTransform.position.x-f.HeadTransform.position.x)*side),
                                     CourtNumber((g.ChestTransform.position.x-f.ChestTransform.position.x)*side),
@@ -1884,24 +2161,55 @@ namespace BladeRift.SF4.Editor
                             (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply")))
                             RecordShoulder(side,key,tick,"");
                         // Keep the battle camera before the diagnostic cuts below.
+                        if (gripOnly)
+                        {
+                            // Last three attack steps, nine steps of release,
+                            // three settled steps. The reply includes the catch.
+                            int idle = key=="jab" ? 42 : key=="up" ? 59 : key=="reply" ? 77 : -1;
+                            if (idle>=0 && tick>=idle-3 && tick<idle+12)
+                            {
+                                MeasureSwordHand(settlePixels,cam,f,g,grip,key,tick,settleMesh);
+                                SaveCourtFrame(h,Path.Combine(dir,$"settle_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
+                            }
+                        }
                         if (gripOnly && key=="combo" && tick>=110)
                             RecordGrip(side,key,tick,tick>=126 && tick%3==0);
                         if (gripOnly && key=="combo" && tick<=75)
                             SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         if (filmCuts && ((key=="combo" && tick<=75) || (key=="tap" && tick>=6)))
-                            SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
+                            SaveLiveJpeg($"cut_{side}_{key}_{tick:D3}.jpg");
                         if (filmBrace && key=="tap" && tick>=4 ||
                             (filmBrace || finishBrace) && key=="combo" && tick>=100)
-                            SaveCourtFrame(h,Path.Combine(dir,$"brace_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
+                            SaveLiveJpeg($"brace_{side}_{key}_{tick:D3}.jpg");
                         // Save the unmodified combat view before the fixed framing used for diagnostics.
                         if(armLog!=null && (key=="block" && tick==14 || key=="combo" && (g.Health<lastHp ||
                             tick==92 || tick==125) || key=="kickD" && tick==33 ||
                             key=="kickB" && (tick==1 || tick==5)))
                         {
                             var file=$"live_{(side>0?"R":"L")}_{key}_{tick}.jpg";
-                            SaveCourtFrame(h,Path.Combine(dir,file),rt,img,pics==0,png:false);
+                            SaveLiveJpeg(file,pics==0);
                             pics++;
                         }
+                        // Sample the same live camera as the full reel, with the
+                        // simulation tick in each filename for A/B inspection.
+                        if ((filmSwings == "1" || (filmSwings == "link" && key == "combo") ||
+                             (filmSpacing && key == "forward")) &&
+                            tick % 2 == 0 && (key switch
+                        {
+                            "jab" => tick <= 26,
+                            "heavy" => tick >= 8 && tick <= 38,
+                            "combo" => tick >= 24 && tick <= 44,
+                            "up" => tick is 8 or 12 or 16 or 26 or 28,
+                            "reply" => tick is 24 or 28 or 32 or 42 or 46,
+                            "back" or "down" => tick is 4 or 8 or 12 or 16 or 26 or 28,
+                            "forward" => tick is 4 or 6 or 10 or 14 or 24 or 26,
+                            _ => false
+                        }))
+                            SaveCourtFrame(h,Path.Combine(dir,$"form_{(side>0?"R":"L")}_{key}_{tick:D3}.jpg"),rt,img,false,false);
+                        // Keep the original 60 Hz ward.csv tick, including hit stop
+                        // and the ward-only recovery. Film kickD at full speed.
+                        if (formKeys!=null && (key=="kickD" || tick%2==0) && formKeys.Contains(key))
+                            SaveLiveJpeg($"form_{(side>0?"R":"L")}_{key}_{tick:D3}.jpg");
                         string path=photo?$"match_{hero}_{side}_{key}_{tick}.jpg":"";
                         bool attack=key=="jab"||key=="heavy"||key=="up"||key=="down"||
                             key=="forward"||key=="back"||key=="reply";
@@ -1917,6 +2225,10 @@ namespace BladeRift.SF4.Editor
                             int damage=lastHp-g.Health;
                             lastHp=g.Health;
                             steel.Sample(out var point,out var cut,out var edge);
+                            if (armorCheck!=null && formKeys.Contains(key))
+                                armorCheck.Test(side,key,tick,grip);
+                            if (key=="probe" || key=="retreat" || key=="tap" || key=="block" || key=="break")
+                                stepCheck?.Test(side,key,tick,grip);
                             var travel=cut-lastCut;
                             lastCut=cut;
                             var fd=SF4HeroCatalog.FrameData(hero,f.CurrentMove,f.IsBeastForm,f.MoveChargeTicks);
@@ -1945,7 +2257,7 @@ namespace BladeRift.SF4.Editor
                                 (key=="jab"||key=="reply")) phase=4;
                             if(key=="block" && tick==14) phase=5;
                             string shot=path;
-                            if(phase!=0)
+                            if(phase!=0 && (!fitOnly || filmFit))
                             {
                                 string tag=phase==1?"raise":phase==2?"impact":phase==3?"recover":phase==4?"idle":"guard";
                                 shot=$"front_{(side>0?"R":"L")}_{key}_{tag}.jpg";
@@ -1970,7 +2282,7 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(basis.x),CourtNumber(basis.y),CourtNumber(basis.z),CourtNumber(basis.w),
                                 CourtPos(f.HeadTransform.position-root),CourtPos(f.ChestTransform.position-root),
                                 CourtNumber(camZ),CourtNumber(fov),CourtNumber(viewPoint.x),CourtNumber(viewPoint.y),
-                                CourtNumber(ground.y),CourtNumber(head.y),CourtNumber(enemyHead.y)));
+                                CourtNumber(ground.y),CourtNumber(head.y),CourtNumber(enemyHead.y),f.BlockSlideTicks,f.StunTicks));
                             previous=rot;
                         }
                         if(wardOnly) return;
@@ -2086,6 +2398,12 @@ namespace BladeRift.SF4.Editor
                 }
                 // Keep the time-dependent idle and guard poses at the same
                 // phase in the small grip run and the full defense run.
+                if (fitOnly)
+                {
+                    CaptureFlinch();
+                    CapturePivots();
+                    return;
+                }
                 if (filmCuts || gripOnly) CaptureCrossings();
                 if ((fullArc || gripOnly) && hero==HeroId.WuYong)
                 {
@@ -2111,6 +2429,7 @@ namespace BladeRift.SF4.Editor
                                 RecordGrip(facing,"brace",t,t%2==0);
                             }
                         }
+                        CaptureFlinch();
                     }
                 }
                 if (gripOnly) return;
@@ -2181,6 +2500,113 @@ namespace BladeRift.SF4.Editor
                         recovery.Flush();
                     }
                 }
+                if (fullArc && steel!=null)
+                {
+                    CaptureFlinch();
+                    CapturePivots();
+                }
+
+                // Exercise the animation paths that bypass the standing cut
+                // sampler. Drive the real input buffer and keep tracking after
+                // the move clears, through the return to guard.
+                void CapturePivots()
+                {
+                    using var probe=new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"pivot_steel.csv"));
+                    using var log=new StreamWriter(Path.Combine(dir,"pivot_carry.csv"),false);
+                    log.WriteLine("side,test,t,move,age,face,guard,roll,flex,wrist,bindError,"+
+                        "sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,headx,heady,headz,chx,chy,chz,shot");
+                    foreach(int facing in new[]{1,-1})
+                    foreach(string key in new[]{"rollF","rollB","throwF","throwB"})
+                    {
+                        bool roll=key.StartsWith("roll",StringComparison.Ordinal);
+                        Begin(facing,roll ? 3.6f : 1.14f);
+                        int direction=key.EndsWith("F",StringComparison.Ordinal)?facing:-facing;
+                        bool started=false;
+                        int exit=0;
+                        for(int t=0;t<140 && exit<24;++t)
+                        {
+                            var input=new FighterInputState();
+                            if(t<(roll?3:1))
+                            {
+                                input.moveX=direction;
+                                if(roll) input.vertical=-1;
+                                else input.quickThrowPressed=true;
+                            }
+                            if (started && f.CurrentMove==MoveId.None) input.guardHeld=++exit<=12;
+                            Step(input,default);
+                            started|=f.CurrentMove!=MoveId.None;
+                            f.SampleDisplayBlade(out var heel,out var point);
+                            steel.Sample(out var baked,out _,out _);
+                            var root=f.transform.position;
+                            string shot="";
+                            if (fitOnly && facing==1) RecordRig(key,facing,t);
+                            if((!fitOnly || filmFit || filmPivots) && (t%4==0 || exit==1))
+                            {
+                                shot=$"carry_{facing}_{key}_{t:000}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                            }
+                            probe.Test(facing,key,t,grip);
+                            log.WriteLine(string.Join(",",facing,key,t,f.CurrentMove,f.MoveAge,(int)f.Facing,
+                                f.IsGuarding?1:0,CourtNumber(Twist(arm.localRotation)),CourtNumber(Flex(fore)),
+                                CourtNumber(Flex(hand)),CourtNumber(Vector3.Distance(point,baked)),
+                                CourtPos(arm.position-root),CourtPos(fore.position-root),CourtPos(hand.position-root),
+                                CourtPos(grip.position-root),CourtPos(heel-root),CourtPos(point-root),
+                                CourtPos(f.HeadTransform.position-root),CourtPos(f.ChestTransform.position-root),shot));
+                        }
+                    }
+                }
+
+                void CaptureFlinch()
+                {
+                    using var probe=new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"flinch_steel.csv"));
+                    // Continue the unguarded control through the last stun
+                    // tick and a settled idle. Do not advance the clocks of
+                    // the existing head-to-head comparisons above.
+                    foreach (int facing in new[]{1,-1})
+                    {
+                        Begin(facing,1.30f);
+                        using var impact = new StreamWriter(Path.Combine(dir,$"flinch_{facing}.csv"),false);
+                        using var pixels = new StreamWriter(Path.Combine(dir,$"flinch_pixels_{facing}.csv"),false);
+                        using var mesh = new StreamWriter(Path.Combine(dir,$"flinch_surfaces_{facing}.csv"),false);
+                        pixels.WriteLine(coverageHeader);
+                        mesh.WriteLine(surfaceHeader);
+                        impact.WriteLine("t,face,hp,foeHP,stop,stun,guard,clip,rx,ry,rz,headx,heady,headz,"+
+                            "sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,"+
+                            "tipU,tipV,roll,foreRoll,flex,wrist,sole,restores,restoreError,shot");
+                        int checks=f.HitRestoresForTest;
+                        f.AuditHitForTest=true;
+                        try
+                        {
+                            for(int t=0;t<76;t++)
+                            {
+                                Step(default,new FighterInputState {weaponPressed=t==0});
+                                f.SampleDisplayBlade(out var heel,out var point);
+                                var uv=cam.WorldToViewportPoint(point);
+                                var origin=f.transform.position;
+                                string file="";
+                                if(t>=12 && t<=69)
+                                {
+                                    MeasureSwordHand(pixels,cam,f,g,grip,"open",t,mesh);
+                                    file=$"flinch_{facing}_{t:D3}.jpg";
+                                    if(!fitOnly || filmFit) SaveCourtFrame(h,Path.Combine(dir,file),rt,img,false,false);
+                                }
+                                probe.Test(facing,"flinch",t,grip);
+                                if (fitOnly && facing==1) RecordRig("flinch",facing,t);
+                                impact.WriteLine(string.Join(",",t,(int)f.Facing,f.Health,g.Health,
+                                    h.Engine.HitStopTicks,f.StunTicks,f.IsGuarding?1:0,f.SourceClip,
+                                    CourtPos(origin),CourtPos(f.HeadTransform.position-origin),
+                                    CourtPos(arm.position-origin),CourtPos(fore.position-origin),
+                                    CourtPos(hand.position-origin),CourtPos(grip.position-origin),
+                                    CourtPos(heel-origin),CourtPos(point-origin),CourtNumber(uv.x),CourtNumber(uv.y),
+                                    CourtNumber(Twist(arm.localRotation)),CourtNumber(Twist(fore.localRotation)),
+                                    CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),CourtNumber(f.GetLowestSoleWorldY()),
+                                    f.HitRestoresForTest-checks,CourtNumber(f.HitRestoreErrorForTest),file));
+                            }
+                        }
+                        finally { f.AuditHitForTest=false; }
+                    }
+                }
+
                 // Start the direction well before contact, then try a late
                 // reversal. This is separate from the two-tick pressure cases.
                 void CaptureLines()

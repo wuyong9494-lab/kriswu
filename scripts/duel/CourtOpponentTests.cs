@@ -151,8 +151,36 @@ internal static class CourtOpponentTests
         }
     }
 
+    static void CheckReplySteering()
+    {
+        // Use the last eligible tick to isolate the choice from reaction
+        // timing. The full countdown below still checks the delay.
+        foreach (HeroId hero in Enum.GetValues(typeof(HeroId)))
+        foreach (int toward in new[] { -1, 1 })
+        for (int level=0; level<=2; ++level)
+        foreach (bool open in new[] { false, true })
+        foreach (float gap in new[] { 1.2f, 1.6f, 1.601f, 1.68f })
+        for (int guard=0; guard<=2; ++guard)
+        {
+            SF4CourtOpponent plan=default;
+            plan.Reset(41);
+            var v = new View { hero=hero, level=level, toward=toward, gap=gap,
+                posture=1000, enemyPosture=1000, reply=1, enemyOpen=open,
+                enemyGuard=guard!=0, enemyLowGuard=guard==2 };
+            var expected = new FighterInputState { weaponPressed=true };
+            if (hero==HeroId.WuYong && level>0 && !open)
+            {
+                if (gap>1.6f) expected.moveX=toward;
+                else if (guard==1) expected.vertical=-1;
+            }
+            Check(plan.Choose(v).Equals(expected),
+                $"wrong reply {hero} level={level} toward={toward} gap={gap} guard={guard} open={open}");
+        }
+    }
+
     static void Main()
     {
+        CheckReplySteering();
         CheckBladeReads();
         CheckSpacing();
         int prev=-1;

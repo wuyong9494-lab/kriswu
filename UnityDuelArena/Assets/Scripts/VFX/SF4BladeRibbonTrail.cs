@@ -110,10 +110,12 @@ namespace BladeRift.SF4
 
         private bool tipOnly;
         private bool tapered;
+        private float brushWidth;
         public void SetStyle(Color hdrEdgeColor, float lifetimeSec, Color? coreOverride = null,
-            bool narrow = false, bool taper = false)
+            bool narrow = false, bool taper = false, float strokeWidth = 0f)
         {
             tipOnly = narrow;
+            brushWidth = strokeWidth;
             // This renderer also handles the rider intro. Restore its original
             // brush when a court round ends or a new intro starts.
             if (tapered != taper)
@@ -254,6 +256,14 @@ namespace BladeRift.SF4
                     // Auto-clamp double-ended polearms (Sun Deng 1.87m staff) to leading half so spins NEVER collapse into bowties!
                     float span = Vector3.Distance(bPos, tPos);
                     float innerFrac = span > 1.55f ? 0.54f : (tipOnly ? 0.48f : 0.22f);
+                    // Draw only the outer steel. A gliding point leaves a hairline,
+                    // the fast middle of a cut opens up, then the old end tapers.
+                    if (brushWidth > 0f)
+                    {
+                        float travel = Vector3.Distance(samples[i1].tipPos, samples[i2].tipPos);
+                        float weight = Mathf.SmoothStep(.38f, 1f, Mathf.InverseLerp(.04f, .33f, travel));
+                        innerFrac = 1f - brushWidth * weight * Mathf.SmoothStep(.08f, 1f, lifeFade);
+                    }
                     Vector3 wakeInner = Vector3.Lerp(bPos, tPos, innerFrac);
 
                     int vi = ringCount * 2;

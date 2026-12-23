@@ -119,6 +119,13 @@ namespace BladeRift.SF4
             {
                 replyAt = 0;
                 Breathe(10 - 3 * level);
+                if (v.hero == HeroId.WuYong && level > 0 && !v.enemyOpen)
+                {
+                    // Observe the opponent only when the reaction delay expires.
+                    if (v.gap > 1.6f) return new FighterInputState { weaponPressed = true, moveX = toward };
+                    if (v.enemyGuard && !v.enemyLowGuard)
+                        return new FighterInputState { weaponPressed = true, vertical = -1 };
+                }
                 return new FighterInputState { weaponPressed = true };
             }
             if (brace > 0)
