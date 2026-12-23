@@ -84,6 +84,12 @@ python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --requ
 python3 scripts/verify_wu_bouts.py build/sf4-screenshots/samples.csv
 ```
 
+使用 `[grip-depth]` 录制吴庸时，`verify_wu_grip.py` 会检查进步斩、上挑和弹刀反击回到待机的过程。
+每种动作、每个朝向各留存收招末尾 3 帧、回位 9 帧及随后 3 帧的对局画面和手套深度数据。
+检查时用腕骨、握点与刀镡确定手掌朝向，避免只看刀尖而漏掉绕柄翻腕。
+用 `python3 scripts/duel/verify_wu_settle.py 本次目录 --control 修改前目录` 比较两次同输入录制。
+该对照用于只调整收刀的改动，要求接触帧、连段、躯干及回稳后的骨骼位置保持一致。
+
 使用 `[ward]` 单独录制吴庸三连击时，`verify_wu_ward.py` 会一并检查起手、转身和握柄可见率。在本地运行
 `python3 scripts/duel/verify_wu_turn.py 本次目录 --control 上次目录`
 可核对第 52 至 67 步之外的骨骼、刀柄与刀尖轨迹。两次录制需使用相同的近身间距和输入。

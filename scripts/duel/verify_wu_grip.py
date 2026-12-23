@@ -14,6 +14,7 @@ if __package__:
     from .verify_wu_linked_arm import verify as verify_linked_arm
     from .verify_wu_opener import verify as verify_opener
     from .verify_wu_release import FIRST_IDLE
+    from .verify_wu_settle import verify as verify_settle
     from .verify_wu_shoulder import verify as verify_shoulder
 else:
     from verify_court_pressure import verify as verify_pressure
@@ -24,6 +25,7 @@ else:
     from verify_wu_linked_arm import verify as verify_linked_arm
     from verify_wu_opener import verify as verify_opener
     from verify_wu_release import FIRST_IDLE
+    from verify_wu_settle import verify as verify_settle
     from verify_wu_shoulder import verify as verify_shoulder
 
 
@@ -171,3 +173,5 @@ if __name__ == "__main__":
         verify_line(args.directory)
     if (args.directory / "pursuit.csv").exists() or any(args.directory.glob("pursuit_*.jpg")):
         verify_pursuit(args.directory)
+    if any(args.directory.glob("settle_*")):
+        verify_settle(args.directory)
