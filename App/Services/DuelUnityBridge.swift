@@ -655,7 +655,7 @@ private struct CourtExchangeFeedback {
         case .riposte:
             if hud.deflectP1 == 0 { return "先在落刃前点御，再按武器追击" }
             switch hero {
-            case .wuYong: return "挡开后立即按武器，贴近让断潮打中"
+            case .wuYong: return "弹开后按武器上挑，敌退就加前追击"
             case .gale: return "沉山起手慢，弹开的一刻就按武器"
             case .ember: return "弹开后用棍梢追击，别再向前挤"
             case .liu: return "贴身再弹刀，立即按武器打短拳"
@@ -1987,7 +1987,9 @@ private struct UnityMoveListQuickOverlay: View {
             let art = DuelCourtArt.route(hero)
             return [
                 ("轻点御 · 弹刀", "落刃前点御，连点会缩短时机。长按御格挡"),
-                ("弹刀后按武器", "0.4 秒内追击「\(art.name)」。\(art.effect)"),
+                hero == .wuYong
+                    ? ("弹刀后 0.4 秒", "武器上挑，命中可转防。前＋武器逐浪追步，下＋武器掠沙扫腿")
+                    : ("弹刀后按武器", "0.4 秒内追击「\(art.name)」。\(art.effect)"),
                 ("崩架 · 处决", "敌方架势耗尽，靠近按武器处决"),
                 ("影 / 接刃", "两键任选。满气自动强化，接刃延长至约 0.43 秒"),
                 ("强化接刃", "接住才耗尽影能，额外削去 100 点架势"),

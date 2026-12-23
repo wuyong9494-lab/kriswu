@@ -1732,7 +1732,8 @@ namespace BladeRift.SF4.Editor
                                 shot=$"answer_{sample}_{face}_{t:000}.jpg";
                                 SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
                             }
-                            if(baseCut && face==1) RecordRig(sample,face,t);
+                            if(face==1 && !bufferTap && (t<46 || sample.EndsWith("Cancel")))
+                                RecordRig(sample,face,t);
                             if(baseCut || sample.EndsWith("Cancel") || letGuard || sample=="stepBroken")
                                 checks.Test(face,sample,t,grip);
                             answers.WriteLine(string.Join(",",face,sample,t,engine.DeflectsForTest-beforeDeflect,

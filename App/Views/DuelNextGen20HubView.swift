@@ -120,7 +120,7 @@ struct DuelCourtArt {
 
     static func route(_ hero: DuelGame.Hero) -> DuelCourtArt {
         switch hero {
-        case .wuYong: return .init(name: "断潮", effect: "短斩命中可早转防，落空收招慢")
+        case .wuYong: return .init(name: "断潮", effect: "上挑命中可转防，前追步，下扫腿")
         case .gale:   return .init(name: "沉山", effect: "重劈起手慢，受挡也能大削架势")
         case .ember:  return .init(name: "回澜", effect: "棍梢远强近弱，命中推开对手")
         case .liu:    return .init(name: "贴身", effect: "快进短打，命中夺取架势")
@@ -343,7 +343,7 @@ struct DuelNextGen20HubSheet: View {
                             Text("""
                             看准落刃轻点御，约 0.12 秒内可弹刀，连点会缩短时机。长按御可格挡，脱离压制后能更快回势。血量越低，恢复越慢。
 
-                            弹刀后 0.4 秒内按武器追击。吴庸「断潮」短斩命中可早转防，落空收招慢。徐骁「沉山」起手慢，重劈被挡也能大削架势。孙登「回澜」棍梢远强近弱，命中推开对手。刘泉纬「贴身」快进短打，命中夺取架势。
+                            弹刀后 0.4 秒内按武器追击。吴庸「断潮」直接按武器上挑，命中可提前转防。前＋武器追步，下＋武器扫腿，后两招都要等收招。徐骁「沉山」起手慢，重劈被挡也能大削架势。孙登「回澜」棍梢远强近弱，命中推开对手。刘泉纬「贴身」快进短打，命中夺取架势。
 
                             点影接刃，满气时同一键自动强化，接刃时间延长至约 0.43 秒。接住才耗尽影能，额外削去对手 100 点架势。落空保留影能，但会露出破绽。等影键倒计时结束再用。
 

@@ -442,6 +442,8 @@ namespace BladeRift.SF4
             // Return the torso blend duration, never the strike timing.
             public float BeginCut(MoveId move, float fallback)
             {
+                bracedFinish = move == MoveId.Finisher && lastFormMove == MoveId.None && brace > 0f;
+                bracedLow = move == MoveId.WeaponDown && lastFormMove == MoveId.None && brace > 0f;
                 linkedLift = move == MoveId.Finisher && stepToCross && lastFormMove == MoveId.Cross;
                 lowPass = lowPass && linkedLift;
                 startingCut = MoveId.None;
@@ -785,7 +787,8 @@ namespace BladeRift.SF4
                 arm.localRotation=q;
                 fore.localRotation=live ? Quaternion.RotateTowards(previousFore,pose.elbow,22f*time) : pose.elbow;
                 hand.localRotation=live ? Quaternion.RotateTowards(previousHand,pose.wrist,23f*time) : pose.wrist;
-                SettleAfterPivot(f,dt);
+                SettleAfterPivot(f,dt,defending);
+                GuideReply(f);
                 // The next grip and the speed limits use the authored line.
                 // Never accumulate the socket solution over a hit stop.
                 previous=arm.localRotation; previousFore=fore.localRotation; previousHand=hand.localRotation;
@@ -945,6 +948,19 @@ namespace BladeRift.SF4
                             clearSleeve.x = -7f * Mathf.SmoothStep(0f,1f,Mathf.Min(brace,.8f-brace)*3.33f);
                     }
                 }
+                // Let the off hand clear the upright guard, then pass
+                // behind the advancing blade. Roll the whole loose sleeve
+                // from the shoulder, retaining the authored wrist and elbow.
+                if (!f.hitStopFrozenNow)
+                {
+                    float fold = 0f;
+                    if (f.CurrentMove == MoveId.None && f.StunTicks == 0 && (defending ||
+                        (f.RiposteWindowTicks > 0 && brace > .30f))) fold = 25f;
+                    else if (f.CourtReply && f.MoveAge <= 9 && guardFold > 0f)
+                        fold = 27f * Mathf.SmoothStep(1f,0f,(f.MoveAge-5f)/5f);
+                    guardFold = Mathf.MoveTowards(guardFold,fold,(fold > guardFold ? 600f : 420f)*Mathf.Max(0f,dt));
+                }
+                clearSleeve.y -= guardFold;
                 if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
                     lower <= 0f && clear <= 0f && trail == 0f && pivot == 0f && leadSleeve == 0f && clearSleeve == Vector3.zero) return;
                 freeSource = freeArm.localRotation;
@@ -1105,13 +1121,43 @@ namespace BladeRift.SF4
             // The hips keep rising for several steps after a roll or a throw.
             // Ease the loaded hilt past the knee before releasing the guard.
             float pivotExit, throwRecovery;
-            void SettleAfterPivot(SF4FighterController f, float dt)
+            float guardFold;
+            bool bracedFinish, bracedLow, settlingStep;
+            // Sink through the returning thigh with the hilt outside it.
+            // Follow the actual guard on entry, including a delayed reply.
+            void GuideReply(SF4FighterController f)
+            {
+                if (f.StunTicks > 0 || f.IsGrappleVictim || f.MoveStartedAirborne) return;
+                float arc = 0f;
+                if (f.CurrentMove == MoveId.WeaponDown && bracedLow && f.CourtReply)
+                {
+                    float age = f.MoveAge;
+                    arc = 11f * Mathf.SmoothStep(0f,1f,(age+1f)/3f) *
+                        Mathf.SmoothStep(1f,0f,(age-3f)/4f);
+                }
+                else if (f.CurrentMove == MoveId.Finisher && bracedFinish)
+                {
+                    float age = f.MoveAge;
+                    arc = 14f * Mathf.SmoothStep(0f,1f,(age+1f)/4f) *
+                        Mathf.SmoothStep(1f,0f,(age-5f)/4f)
+                        + 13f * Mathf.SmoothStep(0f,1f,(age-9f)/3f) *
+                        Mathf.SmoothStep(1f,0f,(age-12f)/3f);
+                }
+                if (arc > 0f)
+                    arm.rotation = Quaternion.AngleAxis(arc, new Vector3(f.Facing,0f,.38f*f.Facing)) * arm.rotation;
+            }
+
+            void SettleAfterPivot(SF4FighterController f, float dt, bool defending)
             {
                 if (leavingCarry) pivotExit = throwRecovery > 0f ? 0f : .45f;
                 leavingCarry = false;
                 if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.IsGrappleVictim)
                     pivotExit = 0f;
-                if (pivotExit <= 0f) return;
+                bool lifted = f.CurrentMove == MoveId.None && f.StunTicks == 0 &&
+                    (defending || brace > 0f) && (f.RiposteWindowTicks>0 || lastFormMove==MoveId.WeaponForward || settlingStep);
+                if (!f.hitStopFrozenNow)
+                    settlingStep = lifted && (lastFormMove==MoveId.WeaponForward || settlingStep) && brace < 1f;
+                if (pivotExit <= 0f && !lifted) return;
                 if (!f.hitStopFrozenNow) pivotExit = Mathf.Max(0f, pivotExit - dt);
                 Vector3 point = blade.TransformPoint(new Vector3(-.2541094f, -.003329f, -1.5455f));
                 var room = new CarrySpace(f, arm, blade, point);
@@ -1433,7 +1479,8 @@ namespace BladeRift.SF4
                 RestoreHit();
                 hitFacing = 0f;
                 RestoreShoulder();
-                throwRecovery = pivotExit = 0f;
+                throwRecovery = pivotExit = guardFold = 0f;
+                bracedFinish = bracedLow = settlingStep = false;
                 leavingCarry = frontActive = false;
                 tracking=false;
                 finisherReturn=0f;

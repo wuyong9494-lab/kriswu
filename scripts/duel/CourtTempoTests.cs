@@ -10,8 +10,30 @@ internal static class CourtTempoTests
         ++count;
     }
 
+    static void CheckAnswers()
+    {
+        foreach (int facing in new[] { -1, 1 })
+        for (int x = -1; x <= 1; ++x)
+        for (int y = -1; y <= 1; ++y)
+        {
+            // Down wins on both diagonals. Walking back and up-forward
+            // retain the short rising cut, even on the mirrored side.
+            MoveId wu = y < 0 ? MoveId.WeaponDown :
+                y == 0 && x == facing ? MoveId.WeaponForward : MoveId.WeaponUp;
+            string at = $" facing={facing} input=({x},{y})";
+            Check(SF4CourtTempo.Answer(HeroId.WuYong,false,x,y,facing)==wu, "wrong Wu reply" + at);
+            Check(SF4CourtTempo.Answer(HeroId.XuXiao,false,x,y,facing)==MoveId.Heavy, "Xu reply changed" + at);
+            Check(SF4CourtTempo.Answer(HeroId.SunDeng,false,x,y,facing)==MoveId.WeaponForward, "Sun reply changed" + at);
+            Check(SF4CourtTempo.Answer(HeroId.LiuQuanwei,false,x,y,facing)==MoveId.Cross, "Liu reply changed" + at);
+            foreach (HeroId hero in Enum.GetValues(typeof(HeroId)))
+                Check(SF4CourtTempo.Answer(hero,true,x,y,facing)==MoveId.Finisher,
+                    "posture break lost priority for " + hero + at);
+        }
+    }
+
     static void Main()
     {
+        CheckAnswers();
         foreach (var light in new[]{MoveId.Jab,MoveId.Cross,MoveId.Heavy,MoveId.Finisher})
         foreach (bool ground in new[]{false,true})
         foreach (int posture in new[]{85,120,121,1000})
