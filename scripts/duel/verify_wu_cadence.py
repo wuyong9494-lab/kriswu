@@ -119,6 +119,13 @@ def verify(root):
                     raise ValueError(f"Incomplete {side} {tag}")
                 if not any(int(r["move"]) == move for r in data):
                     errors[tag, "missing move"] += 1
+                if sample == "forward":
+                    active = [r for r in data if r["move"] == "5" and 9 <= int(r["age"]) <= 19]
+                    if not active or min(map(side_length, active)) < .76:
+                        errors[tag, "foreshortened advancing cut"] += 1
+                    if any(float(b["edge"]) <= 0 for a, b in zip(data, data[1:])
+                           if int(b["hp"]) < int(a["hp"])):
+                        errors[tag, "spine led the advancing cut"] += 1
                 if sample.startswith("combo"):
                     # The old downward cut projected to just a third of its
                     # length. Test the whole stroke, including the frozen hit.

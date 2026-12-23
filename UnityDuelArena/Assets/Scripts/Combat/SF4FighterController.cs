@@ -584,13 +584,19 @@ namespace BladeRift.SF4
                 return .5f - .5f * Mathf.Cos(Mathf.PI * t);
             }
 
+            static bool AdvancingCut(SF4FighterController f) =>
+                f.CurrentMove == MoveId.WeaponForward && PlainGroundCut(f) &&
+                !f.IsGrappleVictim && f.KnockdownTicks == 0 && !f.IsDefeatedNow;
+
             public void WindChest(SF4FighterController f)
             {
-                if (PlantedSecond(f))
+                bool advancing = AdvancingCut(f);
+                if (advancing || PlantedSecond(f))
                 {
                     // Recover from the lunge ahead of the hilt, then transfer
                     // weight back onto the bent leg through the downswing.
-                    float lift = 21f * f.Facing * CutPulse(f.MoveAge, 2, 6, 6, 15);
+                    float lift = f.Facing * (advancing ? 15f * CutPulse(f.MoveAge, 2, 7, 7, 17)
+                                                      : 21f * CutPulse(f.MoveAge, 2, 6, 6, 15));
                     ApplyWorldDeltaRotation(f.spineBone, .62f * lift, Vector3.forward);
                     ApplyWorldDeltaRotation(f.chestBone, .38f * lift, Vector3.forward);
                     return;
@@ -718,7 +724,8 @@ namespace BladeRift.SF4
 
                 Vector3 axis = new Vector3(key.x, 0f, key.y);
                 Vector3 socket = Quaternion.AngleAxis(axis.magnitude, axis) * arm.localPosition;
-                if (second && PlantedSecond(f) && SF4WuSwordForm.TryLongCut(f.MoveAge, out var stroke))
+                if (PlantedSecond(f) &&
+                    SF4WuSwordForm.TryLongCut(f.MoveAge, !lowPass && !f.QueuedNextCombo, out var stroke))
                 {
                     // Keep the original solve history for the release or the
                     // buffered finisher. Never rotate the weapon independently.
@@ -840,6 +847,8 @@ namespace BladeRift.SF4
                     : SwordPose(f.CurrentMove, f.MoveAge, follow, usedStepCut);
                 if (PreparingSecondCut(f))
                     pose = SF4WuSwordForm.LeadStepLink(pose, f.MoveAge);
+                else if (AdvancingCut(f))
+                    pose = SF4WuSwordForm.AdvancingCut(f.MoveAge, pose);
                 // The turn is integrated by render time, just like the torso
                 // fade. Two display frames per tick must not advance it twice.
                 bool onSweep = lowSweep && f.CurrentMove == MoveId.KickDown &&

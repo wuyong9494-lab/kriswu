@@ -150,8 +150,15 @@ namespace BladeRift.SF4
             new Pose(18, new Quaternion(-0.27801361f,0.86237616f,0.40224311f,-0.13121082f), new Quaternion(0.27394737f,0.19326016f,-0.05187099f,0.94069801f), new Quaternion(-0.04594540f,0.28456958f,0.21724655f,0.93258410f)),
         };
 
-        internal static bool TryLongCut(int age, out Pose pose)
+        internal static bool TryLongCut(int age, bool returning, out Pose pose)
         {
+            // Bridge the two unqueued ticks before the recovery. Sending the
+            // entire depth change through tick 20 whips the point toward camera.
+            if (returning && (age is 19 or 20))
+            {
+                pose = longCut[longCut.Length - 1].Blend(secondReturn[0], (age - 18f) / 3f);
+                return true;
+            }
             int index = age - longCut[0].age;
             bool inArc = index >= 0 && index < longCut.Length;
             pose = inArc ? longCut[index] : default;
@@ -527,6 +534,38 @@ namespace BladeRift.SF4
         };
         // The same cut follows a step or a deflection. Lift outside the
         // sleeve at age 8 and drive the elbow down through 14 to 17.
+        // The ordinary advancing cut takes the long line. The short
+        // parry reply and airborne variants retain the original timing.
+        static readonly Pose[] advancingCut =
+        {
+            new Pose(4, new Quaternion(-0.24148862f,0.72829087f,0.62566222f,-0.14079221f), new Quaternion(0.50917750f,0.15715416f,-0.10573512f,0.83955996f), new Quaternion(-0.12032748f,0.45046184f,0.12563810f,0.87568287f)),
+            new Pose(5, new Quaternion(-0.32235490f,0.61834404f,0.70110807f,-0.14894775f), new Quaternion(0.52617448f,0.17227498f,-0.09814267f,0.82694000f), new Quaternion(-0.10698174f,0.51991203f,0.14014168f,0.83582696f)),
+            new Pose(6, new Quaternion(-0.38732978f,0.51764161f,0.74932338f,-0.14330832f), new Quaternion(0.51576272f,0.19962017f,-0.07983865f,0.82931682f), new Quaternion(-0.10911945f,0.58362125f,0.16175530f,0.78823499f)),
+            new Pose(7, new Quaternion(-0.41816552f,0.45159875f,0.77842556f,-0.12349014f), new Quaternion(0.48483131f,0.22901052f,-0.06053028f,0.84191975f), new Quaternion(-0.11387442f,0.62390810f,0.18362909f,0.75103372f)),
+            new Pose(8, new Quaternion(-0.42279740f,0.44350224f,0.78453863f,-0.09511709f), new Quaternion(0.44194321f,0.24790688f,-0.04859261f,0.86073640f), new Quaternion(-0.11157539f,0.63449252f,0.19633106f,0.73920517f)),
+            new Pose(9, new Quaternion(-0.41533699f,0.48747396f,0.76555111f,-0.06161023f), new Quaternion(0.39436006f,0.25410085f,-0.04328103f,0.88206556f), new Quaternion(-0.09634744f,0.61939342f,0.20447928f,0.75183588f)),
+            new Pose(10, new Quaternion(-0.39539324f,0.55518232f,0.73125672f,-0.02646486f), new Quaternion(0.34443290f,0.25938194f,-0.03801085f,0.90146667f), new Quaternion(-0.07467213f,0.58135672f,0.21313283f,0.78167949f)),
+            new Pose(11, new Quaternion(-0.36480683f,0.63624665f,0.67974471f,0.00730112f), new Quaternion(0.30831575f,0.25799968f,-0.03559574f,0.91493743f), new Quaternion(-0.05499155f,0.53309843f,0.21514220f,0.81639196f)),
+            new Pose(12, new Quaternion(-0.33406321f,0.73696117f,0.58420685f,0.06318509f), new Quaternion(0.29054588f,0.25988836f,-0.03343009f,0.92028450f), new Quaternion(-0.05439833f,0.49095467f,0.21883727f,0.84149544f)),
+            new Pose(13, new Quaternion(-0.28895900f,0.82193223f,0.47797004f,0.11169037f), new Quaternion(0.26775110f,0.26537674f,-0.02973853f,0.92574303f), new Quaternion(-0.07937834f,0.45823326f,0.21169271f,0.85959732f)),
+            new Pose(14, new Quaternion(-0.26169037f,0.86853957f,0.39913458f,0.13359922f), new Quaternion(0.21583019f,0.27061393f,-0.02359381f,0.93788526f), new Quaternion(-0.14232533f,0.43104072f,0.17733082f,0.87321313f)),
+            new Pose(15, new Quaternion(-0.22254065f,0.90122622f,0.35247767f,0.11843331f), new Quaternion(0.18410751f,0.27261215f,-0.02009166f,0.94413101f), new Quaternion(-0.18611476f,0.38213122f,0.13052347f,0.89571237f)),
+            new Pose(16, new Quaternion(-0.17381841f,0.92221140f,0.33891026f,0.06673173f), new Quaternion(0.18432519f,0.27077554f,-0.02047428f,0.94460872f), new Quaternion(-0.20508133f,0.31331857f,0.09470688f,0.92239023f)),
+            new Pose(17, new Quaternion(-0.14531788f,0.92977146f,0.33797944f,-0.01332836f), new Quaternion(0.18065283f,0.25094695f,-0.02393388f,0.95069309f), new Quaternion(-0.21805120f,0.23876053f,0.06700748f,0.94390523f)),
+            new Pose(18, new Quaternion(-0.13408416f,0.92381861f,0.32937742f,-0.14174315f), new Quaternion(0.18049515f,0.19226786f,-0.03526049f,0.96395605f), new Quaternion(-0.22350093f,0.16036117f,0.04265099f,0.96047515f)),
+            new Pose(19, new Quaternion(-0.14206603f,0.90193103f,0.31067716f,-0.26422977f), new Quaternion(0.17726018f,0.11923988f,-0.04871167f,0.97569865f), new Quaternion(-0.22516970f,0.10353806f,0.02818403f,0.96839255f)),
+            new Pose(20, new Quaternion(-0.15724184f,0.87568164f,0.28690761f,-0.35516292f), new Quaternion(0.17408674f,0.05097855f,-0.06116958f,0.98150562f), new Quaternion(-0.22547212f,0.07937948f,0.02406725f,0.97071211f)),
+            new Pose(21, new Quaternion(-0.16733691f,0.85535560f,0.25965712f,-0.41586457f), new Quaternion(0.17131610f,-0.00385296f,-0.07116389f,0.98263505f), new Quaternion(-0.22443013f,0.08731084f,0.02868872f,0.97014684f)),
+            new Pose(22, new Quaternion(-0.16436534f,0.84719674f,0.23207981f,-0.44875459f), new Quaternion(0.16999298f,-0.03438243f,-0.07689220f,0.98183900f), new Quaternion(-0.22170245f,0.12072345f,0.03810722f,0.96686179f)),
+            new Pose(23, new Quaternion(-0.15416061f,0.85444339f,0.20277039f,-0.45281914f), new Quaternion(0.16704264f,-0.03712485f,-0.07611772f,0.98230575f), new Quaternion(-0.22232196f,0.17316596f,0.05056015f,0.95813891f)),
+        };
+
+        internal static Pose AdvancingCut(int age, Pose source)
+        {
+            int i = age - advancingCut[0].age;
+            return i >= 0 && i < advancingCut.Length ? advancingCut[i] : source;
+        }
+
         static readonly Pose[] forward =
         {
             new Pose(0, new Quaternion(-0.19247896f,0.90226880f,0.34622292f,-0.17027196f), new Quaternion(0.31729227f,0.25568874f,-0.03817704f,0.91240967f), new Quaternion(-0.16845595f,0.30284060f,0.11823272f,0.93055424f)),

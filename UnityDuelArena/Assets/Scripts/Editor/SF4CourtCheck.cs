@@ -1792,6 +1792,9 @@ namespace BladeRift.SF4.Editor
                             if (!thirdStudy && sample=="combo" && hz==60)
                                 SaveCourtFrame(h,Path.Combine(dir,$"pair_{face}_{frame:D3}.jpg"),
                                     rt,img,face==1 && frame==0,false);
+                            if (!thirdStudy && sample=="forward" && hz==60)
+                                SaveCourtFrame(h,Path.Combine(dir,$"stride_{face}_{frame:D3}.jpg"),
+                                    rt,img,face==1 && frame==0,false);
                             if (!thirdStudy) continue;
                             if (f.CurrentMove==MoveId.Finisher)
                             {
@@ -1803,6 +1806,74 @@ namespace BladeRift.SF4.Editor
                                         rt,img,face==1 && pressAfter==16 && f.MoveAge==0,false);
                             }
                             if (reached && f.CurrentMove==MoveId.None && ++idleFrames>=hz/5) break;
+                        }
+                    }
+                    // A stationary dummy cannot expose premature clashes. Line
+                    // up the advancing blade and an opposing heavy on the same
+                    // active tick, then vary the spacing and reverse the court.
+                    if (!thirdStudy)
+                    {
+                        SetTrial(false);
+                        using var clashes = new StreamWriter(Path.Combine(dir,"stride_duel.csv"),false);
+                        clashes.WriteLine("side,gap,t,move,foe,age,foeAge,crossings,lost,dealt");
+                        int advance = SF4HeroCatalog.FrameData(f.Hero,MoveId.WeaponForward).startup;
+                        int opposing = SF4HeroCatalog.FrameData(g.Hero,MoveId.Heavy).startup;
+                        foreach (int face in new[]{1,-1})
+                        foreach (float gap in new[]{1.30f,1.62f,2.2f,3.8f})
+                        {
+                            Begin(face,gap);
+                            int initial = engine.CrossingsForTest, life = f.Health, foeLife = g.Health;
+                            for (int tick=-Mathf.Max(advance,opposing); tick<=8; tick++)
+                            {
+                                Step(new FighterInputState {
+                                        weaponPressed=tick == -advance, moveX=tick == -advance ? face : 0 },
+                                     new FighterInputState { weaponHeldHeavy=tick == -opposing });
+                                clashes.WriteLine(string.Join(",",face,CourtNumber(gap),tick,(int)f.CurrentMove,
+                                    (int)g.CurrentMove,f.MoveAge,g.MoveAge,engine.CrossingsForTest-initial,
+                                    life-f.Health,foeLife-g.Health));
+                            }
+                        }
+                    }
+                    if (!thirdStudy)
+                    {
+                        // Same incoming jab. Hold guard, time a single deflection,
+                        // then repeat that tap with the attacker near posture break.
+                        using var response = new StreamWriter(Path.Combine(dir,"last_cut.csv"),false);
+                        using var responseCheck = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"last_steel.csv"));
+                        response.WriteLine("side,test,t,move,age,stop,hp,foeHP,posture,enemyPosture,blocks,deflects,breaks,dizzy,reply,input,effect,bind,edge,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,u,v");
+                        foreach (int direction in new[]{1,-1})
+                        foreach (string action in new[]{"block","deflect","last"})
+                        {
+                            Begin(direction,1.30f);
+                            if (action=="last") g.GuardMeter=25;
+                            int parries=engine.DeflectsForTest, stops=engine.BlocksForTest, breaks=engine.BreaksForTest;
+                            bool answered=false;
+                            steel.Sample(out _,out var previousPoint,out _);
+                            for (int i=0;i<(action=="last"?100:42);i++)
+                            {
+                                var player=new FighterInputState {
+                                    guardHeld=action=="block" ? i<=27 : i==incoming.startup-3 };
+                                if (action=="last" && !answered && engine.DeflectsForTest>parries && engine.HitStopTicks==0)
+                                    answered=player.weaponPressed=true;
+                                Step(player,new FighterInputState { weaponPressed=i==0 });
+                                f.SampleDisplayBlade(out var guard,out var attached);
+                                steel.Sample(out var point,out var bladePoint,out var edge);
+                                var uv=cam.WorldToViewportPoint(point);
+                                var root=f.transform.position;
+                                response.WriteLine(string.Join(",",direction,action,i,(int)f.CurrentMove,f.MoveAge,
+                                    engine.HitStopTicks,f.Health,g.Health,f.GuardMeter,g.GuardMeter,
+                                    engine.BlocksForTest-stops,engine.DeflectsForTest-parries,engine.BreaksForTest-breaks,
+                                    g.DizzyTicks,f.RiposteWindowTicks,player.weaponPressed?1:0,h.Vfx.CourtContactForTest,
+                                    CourtNumber(Vector3.Distance(attached,point)),
+                                    CourtNumber(Vector3.Dot(edge,(bladePoint-previousPoint).normalized)),
+                                    CourtPos(arm.position-root),CourtPos(fore.position-root),CourtPos(hand.position-root),
+                                    CourtPos(guard-root),CourtPos(point-root),CourtNumber(uv.x),CourtNumber(uv.y)));
+                                previousPoint=bladePoint;
+                                if (direction==1) RecordRig(action,direction,i);
+                                responseCheck.Test(direction,action,i,grip);
+                                if (action=="last" || i>=6 && i<=29)
+                                    SaveCourtFrame(h,Path.Combine(dir,$"{action}_{direction}_{i:D3}.jpg"),rt,img,false,false);
+                            }
                         }
                     }
                     return;
