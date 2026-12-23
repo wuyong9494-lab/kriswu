@@ -64,7 +64,7 @@ def mesh_checks(base, shots):
             for section in ("blade", "guard", "tail"):
                 if int(r[section]) != 0:
                     hits.add((*key, section, r["part"]))
-        if set(coverage) != expected or any(not {"body", "top", "legs", "armor", "details"} <= v for v in coverage.values()):
+        if set(coverage) != expected or any(not {"body", "top", "legs", "armor", "details", "offHand"} <= v for v in coverage.values()):
             errors.append(f"{prefix} missed surfaces or steps")
         print(prefix, "steel samples", len(coverage), "intersections", len(hits))
         if hits:

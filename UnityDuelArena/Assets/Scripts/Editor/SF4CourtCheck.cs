@@ -1084,7 +1084,7 @@ namespace BladeRift.SF4.Editor
                 readonly SkinnedMeshRenderer sword;
                 readonly int[] indices;
                 readonly Vector3[] verts = new Vector3[1611];
-                public WeaponCheck(SF4FighterController owner, string path, bool includeOffHand=true)
+                public WeaponCheck(SF4FighterController owner, string path)
                 {
                     for (int i=0; i<Count; ++i) sections[i]=new List<Face>();
                     foreach (var sk in owner.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -1099,7 +1099,7 @@ namespace BladeRift.SF4.Editor
                         }
                         // The grip hand is deliberately in contact. The empty
                         // glove must clear the guard, hilt and blade.
-                        bool offHand=includeOffHand && tag.Contains("reed_glove_l");
+                        bool offHand=tag.Contains("reed_glove_l");
                         if ((!offHand && tag.Contains("reed_glove")) || tag.Contains("wpn_")) continue;
                         string part=offHand ? "offHand" : tag.Contains("flame_legs") ? "legs" : tag.Contains("flame_top") ? "top" :
                             tag.Contains("flame_details") ? "details" : tag.Contains("flame_armor") ? "armor" :
@@ -1689,7 +1689,7 @@ namespace BladeRift.SF4.Editor
                 string replies = Environment.GetEnvironmentVariable("COURT_REPLIES");
                 if (fitOnly && hero == HeroId.WuYong && !string.IsNullOrEmpty(replies))
                 {
-                    using var checks = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"reply_steel.csv"),includeOffHand:true);
+                    using var checks = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"reply_steel.csv"));
                     using var answers = new StreamWriter(Path.Combine(dir,"replies.csv"),false);
                     answers.WriteLine("side,test,t,deflect,blocks,stop,window,press,move,age,reply,landed,credit,guard,foeGuard,foeLow,hp,foeHP,gap,roll,elbow,wrist,bind,vx,vy,edge,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,shot");
                     foreach (int face in new[]{1,-1})
