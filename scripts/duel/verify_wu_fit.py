@@ -6,12 +6,14 @@ from pathlib import Path
 import sys
 
 if __package__:
-    from .verify_wu_steel import SHOTS
+    from .verify_wu_steel import SHOTS, gaps, pose
+    from .verify_wu_space import hand_coverage
     from .verify_wu_linked_arm import shoulder
     from .verify_wu_turn import motion
     from .verify_wu_shoulder import measurements
 else:
-    from verify_wu_steel import SHOTS
+    from verify_wu_steel import SHOTS, gaps, pose
+    from verify_wu_space import hand_coverage
     from verify_wu_linked_arm import shoulder
     from verify_wu_turn import motion
     from verify_wu_shoulder import measurements
@@ -91,6 +93,18 @@ def motion_checks(base):
                         raise ValueError(f"Blade failed to lead {side} {tag} {r['t']}")
         swing_checks(samples, side)
         linked = samples[side, "combo"]
+        # A clean triangle test cannot tell if the far hand is completely
+        # behind the cuirass, or if the guard brushes past the face.
+        errors = []
+        hand_coverage(base / f"glove_{side}.csv", side, read(base / f"space_{side}.csv"),
+                      errors, check_retraction=True)
+        if errors:
+            raise ValueError(f"Obscured hand during cut: {errors}")
+        for r in linked:
+            if r["move"] == "2":
+                for part, zone, clearance in gaps(pose(r)):
+                    if part in ("blade", "guard") and clearance < 0:
+                        raise ValueError(f"{part} near {zone} during second cut {side} t{r['t']}")
         shoulder(linked, side)
         step, rms = motion(linked, "t")
         if not (step < .43 and rms < .11):

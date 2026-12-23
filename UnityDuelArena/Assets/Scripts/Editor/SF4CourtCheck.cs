@@ -1586,7 +1586,7 @@ namespace BladeRift.SF4.Editor
                 // The fit reel uses the same 60 Hz telemetry, without the
                 // redundant stills used by the separate grip and scene audits.
                 bool filmFit = fitOnly && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
-                bool filmSwings = fitOnly && !filmFit && Environment.GetEnvironmentVariable("COURT_SWINGS") == "1";
+                string filmSwings = fitOnly && !filmFit ? Environment.GetEnvironmentVariable("COURT_SWINGS") : null;
                 bool filmPivots = fitOnly && Environment.GetEnvironmentVariable("COURT_PIVOTS") == "1";
                 var formKeys = (fullArc || fitOnly) && armLog!=null
                     ? new HashSet<string>(StringComparer.Ordinal) {
@@ -2190,7 +2190,8 @@ namespace BladeRift.SF4.Editor
                         }
                         // Sample the same live camera as the full reel, with the
                         // simulation tick in each filename for A/B inspection.
-                        if (filmSwings && tick % 2 == 0 && (key switch
+                        if ((filmSwings == "1" || (filmSwings == "link" && key == "combo")) &&
+                            tick % 2 == 0 && (key switch
                         {
                             "jab" => tick <= 26,
                             "heavy" => tick >= 8 && tick <= 38,
