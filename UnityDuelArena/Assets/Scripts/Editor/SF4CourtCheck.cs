@@ -1701,7 +1701,8 @@ namespace BladeRift.SF4.Editor
                 var engine=h.Engine;
                 var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
-                if (filmSwings == "cadence")
+                bool thirdStudy = filmSwings == "third";
+                if (filmSwings == "cadence" || thirdStudy)
                 {
                     syncCadence=true;
                     // Drive the host input and render-frame accumulator, including
@@ -1709,16 +1710,23 @@ namespace BladeRift.SF4.Editor
                     SetTrial(false,practice:true);
                     using var probes = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"cadence_steel.csv"));
                     using var output = new StreamWriter(Path.Combine(dir,"cadence.csv"),false);
-                    output.WriteLine("side,test,t,move,age,stop,hp,roll,flex,wrist,bind,u,v,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,bladeFraction,zone,gap,breath");
+                    output.WriteLine("side,test,t,move,age,stop,hp,roll,flex,wrist,bind,u,v,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,bladeFraction,zone,gap,breath,path,press,edge");
+                    var cases = thirdStudy ? new[]{"16","19","22","31","37"} :
+                        new[]{"jab","heavy","forward","back","down","up","kickD","combo"};
                     foreach (int face in new[]{1,-1})
                     foreach (int hz in new[]{60,90,120,30})
                     foreach (int phase in hz==30 ? new[]{0,1} : new[]{0})
-                    foreach (string sample in new[]{"jab","heavy","forward","back","down","up","kickD","combo"})
+                    foreach (string sample in cases)
                     {
                         Begin(face,1.62f);
-                        string id=$"{sample}_{hz}_{phase}";
-                        bool queued=false;
-                        int count=sample=="combo" ? 3*hz/2 : 3*hz/4;
+                        string id=(thirdStudy ? "link" : "")+$"{sample}_{hz}_{phase}";
+                        bool queued=false, requested=false, reached=false;
+                        int pressAfter=thirdStudy ? int.Parse(sample) : -1;
+                        bool fullReturn=pressAfter==16 || pressAfter==37;
+                        int tapped=-1, first=-1, idleFrames=0;
+                        Vector3 priorEdge=default;
+                        var filmed=new HashSet<int>();
+                        int count=thirdStudy ? 3*hz : sample=="combo" ? 3*hz/2 : 3*hz/4;
                         for (int frame=0;frame<count;frame++)
                         {
                             FighterInputState input=default;
@@ -1730,25 +1738,49 @@ namespace BladeRift.SF4.Editor
                                 else if (sample=="kickD") input.kickPressed=true;
                                 else input.weaponPressed=true;
                             }
-                            else if (sample=="combo" && !queued && f.CurrentMove==MoveId.Jab && f.MoveAge>=13)
+                            else if ((thirdStudy || sample=="combo") && !queued && f.CurrentMove==MoveId.Jab && f.MoveAge>=13)
                                 queued=input.weaponPressed=true;
+                            else if (thirdStudy && !requested && f.CurrentMove==MoveId.Cross && f.MoveAge>=pressAfter)
+                            {
+                                tapped=f.MoveAge;
+                                requested=input.weaponPressed=true;
+                            }
                             float dt=phase==1 && frame==0 ? 1f/60f : 1f/hz;
                             engine.StepDeterministicIntroFrame(dt,input);
                             h.HitFeel.FitFinalPoseForCapture();
-                            steel.Sample(out var point,out _,out _);
+                            if (thirdStudy && first<0)
+                            {
+                                if (f.CurrentMove!=MoveId.Cross || f.MoveAge<16) continue;
+                                first=frame;
+                            }
+                            int sampleFrame=thirdStudy ? frame-first : frame;
+                            steel.Sample(out var point,out var edgePoint,out var edgeNormal);
+                            float alignment=Vector3.Dot(edgeNormal,(edgePoint-priorEdge).normalized);
+                            priorEdge=edgePoint;
                             f.SampleDisplayBlade(out var heel,out var bound);
                             var uv=cam.WorldToViewportPoint(point);
                             Vector3 origin=f.transform.position;
-                            output.WriteLine(string.Join(",",face,id,frame,(int)f.CurrentMove,f.MoveAge,
+                            output.WriteLine(string.Join(",",face,id,sampleFrame,(int)f.CurrentMove,f.MoveAge,
                                 engine.HitStopTicks,g.Health,CourtNumber(Twist(arm.localRotation)),
                                 CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),CourtNumber(Vector3.Distance(bound,point)),
                                 CourtNumber(uv.x),CourtNumber(uv.y),CourtPos(arm.position-origin),
                                 CourtPos(fore.position-origin),CourtPos(hand.position-origin),CourtPos(heel-origin),
                                 CourtPos(point-origin),CourtNumber(engine.BladeFractionForTest),
                                 engine.ContactZoneForTest,CourtNumber(engine.ImpactGapForTest),
-                                CourtNumber(g.PoseClockForTest)));
-                            probes.Test(face,id,frame,grip);
-                            if (face==1) RecordRig(id,face,frame);
+                                CourtNumber(g.PoseClockForTest),f.LinkedPathForTest,tapped,CourtNumber(alignment)));
+                            probes.Test(face,id,sampleFrame,grip);
+                            if (face==1) RecordRig(id,face,sampleFrame);
+                            if (!thirdStudy) continue;
+                            if (f.CurrentMove==MoveId.Finisher)
+                            {
+                                reached=true;
+                                if (!fullReturn && f.MoveAge>=20) break;
+                                if (fullReturn && hz==60 && (f.MoveAge is 0 or 4 or 8 or 12 or 16 or 20 or 24 or 32 or 46) &&
+                                    filmed.Add(f.MoveAge))
+                                    SaveCourtFrame(h,Path.Combine(dir,$"link_{face}_{pressAfter}_{f.MoveAge:D2}.jpg"),
+                                        rt,img,false,false);
+                            }
+                            if (reached && f.CurrentMove==MoveId.None && ++idleFrames>=hz/5) break;
                         }
                     }
                     return;

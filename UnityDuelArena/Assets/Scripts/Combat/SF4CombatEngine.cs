@@ -4339,6 +4339,11 @@ DispatchShadowButton(idx, f, opp, input);
 return;
 }
 }      // Smoothly chain into next 3-hit combo step (+2t hit-confirm link guarantees true Jab -> Cross -> Finisher combo!)
+            // Sample the visual handoff after both queue paths and before a
+            // chain can consume the request. No input or timing is changed.
+            if (f.Hero == HeroId.WuYong && f.CurrentMove == MoveId.Cross &&
+                f.MoveAge == data.startup + data.active)
+                f.NoteWuCrossRecovery();
             int comboChainTick = f.MoveConnected ? (data.startup + data.active + 2) : (data.startup + data.active + 10);
             if (f.QueuedNextCombo && f.MoveAge >= comboChainTick)
             {

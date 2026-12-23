@@ -398,6 +398,16 @@ namespace BladeRift.SF4
             float releaseSeconds;
             bool rearLanding;
 
+            // Commit from the simulation tick. A 30 Hz draw may skip the first
+            // recovery key entirely. Only the linked, grounded lift uses it.
+            public void NoteCrossRecovery(bool buffered)
+            {
+                lowPass = stepToCross && buffered;
+            }
+#if UNITY_EDITOR
+            public int LinkedPath => lowPass ? 1 : lateLift ? 2 : 0;
+#endif
+
             // Capture the solved joints, including any local roll limits, in
             // the same facing space used by the authored poses.
             SF4WuSwordForm.Pose LastGrip()
@@ -632,13 +642,6 @@ namespace BladeRift.SF4
                 bool second = stepToCross && f.CurrentMove == MoveId.Cross;
                 bool third = linkedLift && turningFromCross && f.CurrentMove == MoveId.Finisher;
                 if ((!second && !third) || f.MoveStartedAirborne || f.StunTicks > 0) return false;
-                // Commit only on the first recovery sample of a connected
-                // second cut. Late input still follows the regular transition.
-                if (second && f.MoveAge == 19)
-                {
-                    var cut = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
-                    lowPass = f.MoveConnected && f.QueuedNextCombo && f.MoveAge == cut.startup + cut.active;
-                }
                 if (lowPass && SF4WuSwordForm.TryLowPass(third, f.MoveAge, out var pass, out var offset))
                 {
                     // These keys already contain the elbow and palm solution.
@@ -2802,6 +2805,15 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             hitJitterTime = 0f;
             physicsRig.InjectPhysicalHitImpulse(3, 0.95f, -Facing);
         }
+
+        internal void NoteWuCrossRecovery()
+        {
+            if (UseCourtGuard && !MoveStartedAirborne)
+                wuDisplay?.NoteCrossRecovery(MoveConnected && QueuedNextCombo);
+        }
+#if UNITY_EDITOR
+        public int LinkedPathForTest => wuDisplay?.LinkedPath ?? 0;
+#endif
 
         public void PlayMoveAnimation(MoveId move)
         {
