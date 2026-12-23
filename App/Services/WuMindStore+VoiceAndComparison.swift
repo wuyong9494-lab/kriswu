@@ -14,17 +14,29 @@ extension WuMindStore {
         messages: [AIProviderMessage],
         systemPrompt: String?,
         deepThinking: Bool = false,
+        overrideModelID: String? = nil,
+        includeWarningsInAnswer: Bool = true,
         onReasoningDelta: ((String) -> Void)? = nil,
         onAnswerDelta: ((String) -> Void)? = nil
     ) async throws -> (reasoning: String, answer: String) {
         let activeChannel = channel
         let provider = selectedProvider
-        let modelID = activeChannel == .managed ? managedSelectedModelID : selectedModelID
+        let cleanOverride = overrideModelID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var modelID = (cleanOverride?.isEmpty == false)
+            ? cleanOverride!
+            : (activeChannel == .managed ? managedSelectedModelID : selectedModelID)
 
         if activeChannel == .managed {
             guard hasGatewayURL else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
-            guard let token = managedSessionToken, !token.isEmpty else {
-                throw WuMindGatewayClient.GatewayError.unauthorized
+            let token = try await ensureManagedAccount()
+            if cleanOverride?.isEmpty != false {
+                if enabledManagedModels.isEmpty {
+                    try? await syncManagedGatewayConfig()
+                }
+                modelID = activeManagedModel?.id
+                    ?? enabledManagedModels.first(where: { $0.id == managedSelectedModelID })?.id
+                    ?? enabledManagedModels.first?.id
+                    ?? "deepseek-chat"
             }
             var reasoning = ""
             var answer = ""
@@ -49,7 +61,7 @@ extension WuMindStore {
                 case .billing(let b):
                     managedBalanceYuan = b.balanceYuan
                 case .warning(let warn):
-                    if !warn.isEmpty {
+                    if includeWarningsInAnswer && !warn.isEmpty {
                         answer += "\n\n⚠️ \(warn)"
                         onAnswerDelta?(answer)
                     }

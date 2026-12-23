@@ -1032,6 +1032,7 @@ public struct WuMindDialogueSpeechAudit: Equatable, Sendable {
     public let targetShotSeconds: Double
     public let recommendedMinShotSeconds: Int
     public let isOverBudget: Bool
+    public let isUnderBudget: Bool
     public let suggestedTTSSpeed: Double
     public let warningMessage: String?
 
@@ -1041,6 +1042,7 @@ public struct WuMindDialogueSpeechAudit: Equatable, Sendable {
         targetShotSeconds: Double,
         recommendedMinShotSeconds: Int,
         isOverBudget: Bool,
+        isUnderBudget: Bool = false,
         suggestedTTSSpeed: Double,
         warningMessage: String?
     ) {
@@ -1049,6 +1051,7 @@ public struct WuMindDialogueSpeechAudit: Equatable, Sendable {
         self.targetShotSeconds = targetShotSeconds
         self.recommendedMinShotSeconds = recommendedMinShotSeconds
         self.isOverBudget = isOverBudget
+        self.isUnderBudget = isUnderBudget
         self.suggestedTTSSpeed = suggestedTTSSpeed
         self.warningMessage = warningMessage
     }
@@ -1545,6 +1548,10 @@ public struct WuMindSubtitleCue: Equatable, Sendable {
 
 public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
+    public var seriesID: UUID
+    public var seriesTitle: String
+    public var episodeNumber: Int
+    public var previousEpisodeSummary: String
     public var title: String
     public var premise: String
     public var genre: WuMindDramaGenre
@@ -1570,6 +1577,10 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
 
     public init(
         id: UUID = UUID(),
+        seriesID: UUID? = nil,
+        seriesTitle: String? = nil,
+        episodeNumber: Int = 1,
+        previousEpisodeSummary: String = "",
         title: String,
         premise: String,
         genre: WuMindDramaGenre = .suspense,
@@ -1594,6 +1605,11 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         updatedAt: Date = Date()
     ) {
         self.id = id
+        self.seriesID = seriesID ?? id
+        let cleanSeriesTitle = (seriesTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.seriesTitle = cleanSeriesTitle.isEmpty ? title : cleanSeriesTitle
+        self.episodeNumber = max(1, episodeNumber)
+        self.previousEpisodeSummary = previousEpisodeSummary
         self.title = title
         self.premise = premise
         self.genre = genre
@@ -1619,7 +1635,8 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, premise, genre, targetDurationSeconds, episodeSynopsis, resolution, aspectRatio
+        case id, seriesID, seriesTitle, episodeNumber, previousEpisodeSummary
+        case title, premise, genre, targetDurationSeconds, episodeSynopsis, resolution, aspectRatio
         case visualStyleAnchor, autoLockCharacterPortraits, audioMode, defaultManagedModelID, transitionStyle, subtitleStyle
         case characters, shots, globalSubtitlesEnabled, globalVoiceoverEnabled
         case totalGenerations, singleShotReshoots, estimatedTotalCostYuan, createdAt, updatedAt
@@ -1629,6 +1646,10 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let id = try c.decode(UUID.self, forKey: .id)
         let title = try c.decode(String.self, forKey: .title)
+        let seriesID = try c.decodeIfPresent(UUID.self, forKey: .seriesID) ?? id
+        let seriesTitle = try c.decodeIfPresent(String.self, forKey: .seriesTitle) ?? title
+        let episodeNumber = try c.decodeIfPresent(Int.self, forKey: .episodeNumber) ?? 1
+        let previousEpisodeSummary = try c.decodeIfPresent(String.self, forKey: .previousEpisodeSummary) ?? ""
         let premise = try c.decode(String.self, forKey: .premise)
         let genre = try c.decodeIfPresent(WuMindDramaGenre.self, forKey: .genre) ?? .suspense
         let targetDuration = try c.decodeIfPresent(Int.self, forKey: .targetDurationSeconds) ?? 60
@@ -1654,6 +1675,10 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
 
         self.init(
             id: id,
+            seriesID: seriesID,
+            seriesTitle: seriesTitle,
+            episodeNumber: episodeNumber,
+            previousEpisodeSummary: previousEpisodeSummary,
             title: title,
             premise: premise,
             genre: genre,
@@ -1735,17 +1760,25 @@ public enum WuMindShortDramaEngine {
         let est = (rawEst * 10).rounded() / 10
         let recMin = max(5, Int(ceil(est + 0.5)))
         let over = est > target - 0.15
+        let under = target >= est + 3.5
         let speed: Double = over ? min(1.28, max(1.0, est / max(1.5, target - 0.25))) : 1.0
         let roundedSpeed = (speed * 100).rounded() / 100
-        let warning: String? = over
-            ? "台词 \(spokenCount) 字约需 \(String(format: "%.1f", est))s，超过当前 \(String(format: "%.1f", target))s 镜头，建议延长至 \(recMin)s 或精简字数防漏词。"
-            : nil
+        let warning: String?
+        if over {
+            warning = "台词 \(spokenCount) 字约需 \(String(format: "%.1f", est))s，超过当前 \(String(format: "%.1f", target))s 镜头，建议延长至 \(recMin)s 或精简字数防漏词。"
+        } else if under {
+            let idealSec = max(5, Int(ceil(est + 1.0)))
+            warning = "镜头时长 \(String(format: "%.0f", target))s 远长于台词（约 \(String(format: "%.1f", est))s），易拖慢语速或跑词；建议缩短至 \(idealSec)s 或补足台词。"
+        } else {
+            warning = nil
+        }
         return WuMindDialogueSpeechAudit(
             charCount: spokenCount,
             estimatedSpeechSeconds: est,
             targetShotSeconds: target,
             recommendedMinShotSeconds: recMin,
             isOverBudget: over,
+            isUnderBudget: under,
             suggestedTTSSpeed: roundedSpeed,
             warningMessage: warning
         )
@@ -1777,17 +1810,17 @@ public enum WuMindShortDramaEngine {
         aspectRatio: WuMindDramaAspectRatio = .portrait9x16
     ) -> String {
         let clampedDuration = max(30, min(180, targetDurationSeconds))
-        let avgShotSec = clampedDuration >= 60 ? 7.5 : 6.0
-        let shotCount = max(5, min(20, Int((Double(clampedDuration) / avgShotSec).rounded())))
+        let avgShotSec = clampedDuration >= 90 ? 9.5 : (clampedDuration >= 60 ? 8.0 : 6.0)
+        let shotCount = max(5, min(14, Int((Double(clampedDuration) / avgShotSec).rounded())))
         return """
         你是国内头部爆款微短剧（红果 / 抖音 / 可灵 / 即梦标准）总导演与分镜编剧。请将用户创意撰写成一部剧情完整、冲突密集、人物立得住、台词精准贴合时长且适合手机端沉浸观看的 \(aspectRatio.label) 分集短剧脚本。
         核心硬性要求：
         1. 总时长约 \(clampedDuration) 秒（单集推荐 ≥60 秒），共 \(shotCount) 个分镜，每镜 durationSeconds 仅取 6、8 或 10 秒。
         2. 严格按四幕爆款结构编排（必须在 storyBeatTag 标明）：黄金钩子(开场3秒炸裂) → 悬念推进 → 冲突升级 → 高潮反转 → 卡点尾钩。
         3. 给出 `episodeSynopsis`（60~100字分集故事大纲，交代起承转合）和全片统一的 `visualStyleAnchor`（摄影机/镜头质感/主辅色温/光影风格）。
-        4. 设定 2~4 位核心角色，每位角色 `appearanceTag` 必须精确到：年龄、脸型五官特征、固定发型发色、固定服装颜色款式材质、标志性配饰（禁止跨镜换装变脸）。
-        5. 每个镜头必须详尽专业，严禁敷衍一句话！必须包含以下全部字段：
-           - `title`：简洁镜头名（如"第1镜·暴雨告警"）
+        4. 设定 2~4 位核心角色，严禁使用“主角A/对手B/路人甲”等占位名，必须起真实贴合题材的中文姓名！每位角色 `appearanceTag` 必须精确到：年龄、脸型五官特征、固定发型发色、固定服装颜色款式材质、标志性配饰（禁止跨镜换装变脸）。
+        5. 严禁照搬示例剧情或复述“围绕xxx推进”等模板句！必须紧扣用户创意展开具象场景细节、潜台词冲突与情绪递进。每个镜头必须详尽专业，严禁敷衍一句话！必须包含以下全部字段：
+           - `title`：简洁镜头名（不要带“第N镜·”前缀，如"暴雨告警"）
            - `storyBeatTag`：黄金钩子 / 悬念推进 / 冲突升级 / 高潮反转 / 卡点尾钩
            - `sceneSetting`：具体地点、时间天气、主辅光源与色温氛围（20~40字）
            - `framing`：远景 / 全景 / 中景 / 近景 / 特写
@@ -1796,11 +1829,11 @@ public enum WuMindShortDramaEngine {
            - `actionBeat`：起→承→转肢体动作、眼神与微表情节拍，确保说话镜人物正对或微侧面对镜头、嘴唇清晰可见（30~60字）
            - `visualPrompt`：60~120字可直接投喂可灵/即梦/Wan/Sora 的电影级中文画面描述（含画幅构图、景深、光影、服装连续性、人物口型朝向与环境细节）
            - `characterName`：出镜说话角色名
-           - `dialogue`：极具冲突感的口语化中文台词，【严格控字数防漏词】：6秒镜 10~18 字、8秒镜 16~25 字、10秒镜 22~32 字；情绪停顿自然，禁止超长句子！
+           - `dialogue`：极具冲突感与潜台词的口语化中文台词，【严格控字数防漏词与拖慢】：6秒镜 12~18 字、8秒镜 18~25 字、10秒镜 24~32 字；情绪停顿自然，禁止过短拖慢语速，也禁止超长吞字！
            - `emotionTone`：说话情绪与语气指导（如"强装镇定却眼眶微红，语尾微颤"）
            - `sfxCue`：环境声与动作音效设计（如"暴雨拍打落地窗 + 低频心跳声 + 玻璃碎裂"）
-           - `durationSeconds`：6、8 或 10
-        6. 只输出严格合法的 JSON，不要任何解释文字或多余说明。JSON 示例：
+           - `durationSeconds`：6、8 或 10（数字类型）
+        6. 只输出严格合法的 JSON，不要任何解释文字、思考过程或多余说明。JSON 示例：
         {
           "title": "深夜值班室",
           "episodeSynopsis": "暴雨夜主控长发现异常断联日志的工号竟是巡检员，对峙中揭开循环真相。",
@@ -1810,7 +1843,7 @@ public enum WuMindShortDramaEngine {
           ],
           "shots": [
             {
-              "title": "第1镜·暴雨告警",
+              "title": "暴雨告警",
               "storyBeatTag": "黄金钩子",
               "sceneSetting": "凌晨两点，玻璃幕墙总控中心，窗外暴雨倾盆，红色告警灯频闪映射冷蓝控制台",
               "framing": "近景",
@@ -1832,16 +1865,73 @@ public enum WuMindShortDramaEngine {
 
     public static func scriptPolishSystemPrompt(for project: WuMindShortDramaProject) -> String {
         let draft = exportScriptMarkdown(for: project)
+        let targetSec = max(60, min(180, project.targetDurationSeconds))
+        let avgShotSec = targetSec >= 90 ? 9.5 : 8.0
+        let targetShots = max(project.shots.count, min(14, Int((Double(targetSec) / avgShotSec).rounded())))
+        let clampedShotCount = min(14, targetShots)
         return """
-        你是爆款微短剧剧本精修导演。请基于下面的现有剧本草稿，把每一个分镜全面扩写为专业拍摄级脚本：
-        1. 保留剧名与角色姓名不变，补充更具体的 `episodeSynopsis` 与每位角色更严谨的 `appearanceTag`（脸型/发型/固定服装材质颜色）。
-        2. 每一镜必须写足 `storyBeatTag`、`sceneSetting`（地点时间光影）、`actionBeat`（起承转微表情与动作，确保嘴唇清晰面向镜头）、`visualPrompt`（60~120字电影级画面描述）、`emotionTone`、`sfxCue`。
-        3. 【严控台词防漏词】：6秒镜台词 10~18 字、8秒镜 16~25 字、10秒镜 22~32 字，确保有钩子、有反转、有张力且能完整说完。
-        4. 总时长目标约 \(max(60, project.targetDurationSeconds)) 秒，\(project.aspectRatio.label) 画幅。
-        5. 只输出与分镜格式完全一致的严格合法 JSON（含 title, episodeSynopsis, visualStyleAnchor, characters, shots）。
+        你是爆款微短剧剧本精修总导演。请紧扣原始创意「\(project.premise)」，把下面的剧本草稿全面扩写升级为专业电影级拍摄脚本：
+        1. 若草稿中存在“主角A/对手B”等通用占位名，必须改为真实贴合题材的中文姓名，并同步更新每一镜的 `characterName` 与 `visualPrompt`。严禁照搬模板句或敷衍缩写！
+        2. 补强 `episodeSynopsis`（60~100字完整起承转合）与每位角色严谨的 `appearanceTag`（年龄/脸型五官/发型/固定服装材质颜色/配饰）。
+        3. 输出约 \(clampedShotCount) 个镜头（每镜 durationSeconds 为数字 6、8 或 10），每一镜必须写足：
+           - `storyBeatTag`（黄金钩子/悬念推进/冲突升级/高潮反转/卡点尾钩）
+           - `sceneSetting`（20~40字，地点/时间/天气/主辅光源与色温）
+           - `actionBeat`（30~60字，起承转具体肢体动作、眼神与微表情，确保嘴唇清晰面向镜头）
+           - `visualPrompt`（60~120字电影级中文画面描述，可直接投喂视频模型）
+           - `emotionTone`（具体语气与情绪张力）
+           - `sfxCue`（真实环境音与动作音效层次）
+        4. 【严控台词防漏词与拖慢】：6秒镜 12~18 字、8秒镜 18~25 字、10秒镜 24~32 字，台词必须口语化、有冲突、有潜台词，既不拖慢语速也不吞字。
+        5. 总时长目标约 \(targetSec) 秒，\(project.aspectRatio.label) 画幅。
+        6. 只输出与分镜格式完全一致的严格合法 JSON（含 title, episodeSynopsis, visualStyleAnchor, characters, shots），不要任何解释文字。
 
+        原始创意：\(project.premise)
         现有草稿：
         \(draft)
+        """
+    }
+
+    /// Generates a strict continuation prompt for Episode N+1, preserving locked cast, visual style anchor,
+    /// and picking up seamlessly from the previous episode's cliffhanger.
+    public static func nextEpisodeSystemPrompt(
+        previousEpisode: WuMindShortDramaProject,
+        nextEpisodeNumber: Int,
+        directionHint: String,
+        targetDurationSeconds: Int,
+        aspectRatio: WuMindDramaAspectRatio = .portrait9x16
+    ) -> String {
+        let clampedDuration = max(30, min(180, targetDurationSeconds))
+        let avgShotSec = clampedDuration >= 90 ? 9.5 : (clampedDuration >= 60 ? 8.0 : 6.0)
+        let shotCount = max(5, min(14, Int((Double(clampedDuration) / avgShotSec).rounded())))
+        let rosterLines = previousEpisode.characters.map { c in
+            "- 姓名：\(c.name)｜定位：\(c.roleSummary)｜固定外形（禁止改动）：\(c.appearanceTag)｜voice：\(c.voicePreset.rawValue)"
+        }.joined(separator: "\n")
+        let tailShots = previousEpisode.shots.suffix(2).enumerated().map { idx, shot in
+            let speaker = previousEpisode.character(for: shot)?.name ?? "旁白"
+            return "  结尾镜\(idx + 1)（\(shot.title)）：画面=\(shot.visualPrompt)｜动作=\(shot.actionBeat)｜\(speaker)台词=“\(shot.dialogue)”"
+        }.joined(separator: "\n")
+        let cleanDirection = directionHint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let directionBlock = cleanDirection.isEmpty
+            ? "自由承接上集尾钩并制造更强反转，结尾再次留下强悬念引出下一集。"
+            : "本集指定剧情走向：\(cleanDirection)"
+
+        return """
+        你是国内头部爆款连续微短剧总导演与分镜编剧。请紧接上一集结尾，创作《\(sanitizedProjectTitle(previousEpisode.seriesTitle))》第 \(nextEpisodeNumber) 集的完整分镜剧本（\(aspectRatio.label)）。
+        【上集衔接信息】
+        - 上集标题：《\(sanitizedProjectTitle(previousEpisode.title))》（第 \(previousEpisode.episodeNumber) 集）
+        - 上集大纲：\(previousEpisode.episodeSynopsis.isEmpty ? previousEpisode.premise : previousEpisode.episodeSynopsis)
+        - 统一画风锚点（严格延续）：\(previousEpisode.visualStyleAnchor.isEmpty ? defaultVisualStyleAnchor(for: previousEpisode.genre) : previousEpisode.visualStyleAnchor)
+        - 锁定角色名单（姓名/外形/音色必须一字不差沿用，禁止换脸换装）：
+        \(rosterLines)
+        - 上集最后 2 镜悬念尾钩：
+        \(tailShots)
+        - \(directionBlock)
+
+        【本集硬性要求】
+        1. 总时长约 \(clampedDuration) 秒，共 \(shotCount) 个分镜，每镜 durationSeconds 仅取数字 6、8 或 10。
+        2. 开场第 1 镜必须直接承接上集末尾危机/对白，3 秒抓人。
+        3. 【严控台词防漏词与拖慢】：6秒镜 12~18 字、8秒镜 18~25 字、10秒镜 24~32 字，禁止过短导致拖慢语速，也禁止过长导致吞字。
+        4. `title` 为简洁本集副标题（不要带"第X集"或逗号），每镜 `title` 不要带"第N镜·"前缀。
+        5. 只输出与单集格式完全一致的严格合法 JSON（含 title, episodeSynopsis, visualStyleAnchor, characters, shots）。
         """
     }
 
@@ -1887,16 +1977,35 @@ public enum WuMindShortDramaEngine {
         targetDurationSeconds: Int,
         defaultEngine: WuMindDramaVideoEngine = .seedance
     ) -> WuMindShortDramaProject {
+        parseStoryboardStrict(
+            from: rawOutput,
+            premise: premise,
+            genre: genre,
+            targetDurationSeconds: targetDurationSeconds,
+            defaultEngine: defaultEngine
+        ) ?? fallbackProject(
+            premise: premise,
+            genre: genre,
+            targetDurationSeconds: targetDurationSeconds,
+            defaultEngine: defaultEngine
+        )
+    }
+
+    /// Strict parser that returns nil when the AI response cannot be decoded into at least 1 real shot.
+    /// Prevents silent overwrite with generic "主角A / 对手B" placeholder fallbacks.
+    public static func parseStoryboardStrict(
+        from rawOutput: String,
+        premise: String,
+        genre: WuMindDramaGenre,
+        targetDurationSeconds: Int,
+        defaultEngine: WuMindDramaVideoEngine = .seedance
+    ) -> WuMindShortDramaProject? {
         let cleaned = extractJSONObject(from: rawOutput)
-        guard let data = cleaned.data(using: .utf8),
+        guard !cleaned.isEmpty,
+              let data = cleaned.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(RawDramaPayload.self, from: data),
               let rawShots = decoded.shots, !rawShots.isEmpty else {
-            return fallbackProject(
-                premise: premise,
-                genre: genre,
-                targetDurationSeconds: targetDurationSeconds,
-                defaultEngine: defaultEngine
-            )
+            return nil
         }
 
         var characters: [WuMindDramaCharacter] = (decoded.characters ?? []).compactMap { c in
@@ -2127,7 +2236,9 @@ public enum WuMindShortDramaEngine {
         project: WuMindShortDramaProject,
         hasReferenceImage: Bool = false,
         hasLastFrame: Bool = false,
-        requestNativeAudio: Bool = true
+        requestNativeAudio: Bool = true,
+        targetDurationSeconds: Double? = nil,
+        muteSpokenDialogueForExternalDub: Bool = false
     ) -> String {
         let style = project.visualStyleAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedStyle = style.isEmpty ? defaultVisualStyleAnchor(for: project.genre) : style
@@ -2158,21 +2269,27 @@ public enum WuMindShortDramaEngine {
         let cleanDialogue = shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanEmotion = shot.emotionTone.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSFX = shot.sfxCue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if requestNativeAudio {
+        if muteSpokenDialogueForExternalDub {
+            segments.append("【纯表演无对白】人物保持表情与动作自然表演，仅保留环境音与动作音效，不要开口说话或发声（由后期统一配音）。")
+        } else if requestNativeAudio {
             if !cleanDialogue.isEmpty {
                 let speaker = character?.name ?? "主角"
-                let timbre = character?.voicePreset.nativePromptTimbre ?? "自然清晰人声"
-                let emotionClause = cleanEmotion.isEmpty ? "情绪自然真挚、起伏贴合剧情" : "情绪语气：\(cleanEmotion)"
-                segments.append("【精准口型与零漏词原生对白】说话时人物面部与嘴唇清晰可见，正对或微侧面对镜头自然发声。角色「\(speaker)」使用\(timbre)（\(emotionClause)），完整清晰说出中文台词：“\(cleanDialogue)”。嘴型开合与每个中文音节精准同步，语速自然平稳，严禁吞字、严禁提前截断、严禁混入英文或画面字幕文字。")
+                let emotionClause = cleanEmotion.isEmpty ? "情绪自然贴合剧情" : "情绪：\(cleanEmotion)"
+                let effDur = targetDurationSeconds ?? shot.durationSeconds
+                let audit = dialogueSpeechAudit(dialogue: cleanDialogue, shotSeconds: effDur)
+                if effDur >= audit.estimatedSpeechSeconds + 3.0 {
+                    segments.append("【正常语速对白】角色「\(speaker)」以正常自然中文语速（约3.8字/秒）在镜头前半段清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)）；说完后立刻闭口保持眼神与动作表演，仅留环境音，严禁拖慢语速、严禁编造额外台词。")
+                } else {
+                    segments.append("【精准口型对白】人物正对或微侧面对镜头，嘴唇清晰可见，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁编造其他台词。")
+                }
             }
             if !cleanSFX.isEmpty {
-                segments.append("【同期声与环境音效】\(cleanSFX)（音量低于对白，画面内禁止出现字幕或水印）。")
+                segments.append("环境音效：\(cleanSFX)（音量低于对白，无字幕水印）。")
             } else if cleanDialogue.isEmpty {
-                segments.append("【原生环境音效】配以真实贴合画面的电影级环境音与动作音效（画面内禁止出现文字水印）。")
+                segments.append("环境音效：真实贴合画面的电影级环境音与动作音效（无文字水印）。")
             }
         } else if !cleanDialogue.isEmpty {
-            let emotionClause = cleanEmotion.isEmpty ? "" : "（情绪：\(cleanEmotion)）"
-            segments.append("人物面部与嘴唇清晰可见，口型与表演节奏完整匹配中文台词：“\(cleanDialogue)”\(emotionClause)（画面内不要自带文字或水印）。")
+            segments.append("人物正对或微侧面对镜头，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
         }
         return segments.joined(separator: " ")
     }
@@ -2209,7 +2326,9 @@ public enum WuMindShortDramaEngine {
         project: WuMindShortDramaProject,
         hasReferenceImage: Bool = false,
         hasLastFrame: Bool = false,
-        requestNativeAudio: Bool = true
+        requestNativeAudio: Bool = true,
+        targetDurationSeconds: Double? = nil,
+        muteSpokenDialogueForExternalDub: Bool = false
     ) -> ReshootPlan {
         let cleanInst = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let detectedFraming = WuMindDramaCameraFraming.detect(in: cleanInst) ?? shot.cameraFraming
@@ -2229,7 +2348,9 @@ public enum WuMindShortDramaEngine {
             project: project,
             hasReferenceImage: hasReferenceImage,
             hasLastFrame: hasLastFrame,
-            requestNativeAudio: requestNativeAudio
+            requestNativeAudio: requestNativeAudio,
+            targetDurationSeconds: targetDurationSeconds,
+            muteSpokenDialogueForExternalDub: muteSpokenDialogueForExternalDub
         )
         if keepDialogueAndVoice {
             finalPrompt += " 保持原有台词节奏与角色情绪连贯，仅调整画面景别与构图表现。"
@@ -2511,6 +2632,39 @@ public enum WuMindShortDramaEngine {
             let emotionTone: String?
             let sfxCue: String?
             let durationSeconds: Double?
+
+            private enum CodingKeys: String, CodingKey {
+                case title, storyBeatTag, sceneSetting, framing, cameraMovement, cameraPreset
+                case actionBeat, visualPrompt, characterName, dialogue, emotionTone, sfxCue, durationSeconds
+            }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                title = try c.decodeIfPresent(String.self, forKey: .title)
+                storyBeatTag = try c.decodeIfPresent(String.self, forKey: .storyBeatTag)
+                sceneSetting = try c.decodeIfPresent(String.self, forKey: .sceneSetting)
+                framing = try c.decodeIfPresent(String.self, forKey: .framing)
+                cameraMovement = try c.decodeIfPresent(String.self, forKey: .cameraMovement)
+                cameraPreset = try c.decodeIfPresent(String.self, forKey: .cameraPreset)
+                actionBeat = try c.decodeIfPresent(String.self, forKey: .actionBeat)
+                visualPrompt = try c.decodeIfPresent(String.self, forKey: .visualPrompt)
+                characterName = try c.decodeIfPresent(String.self, forKey: .characterName)
+                dialogue = try c.decodeIfPresent(String.self, forKey: .dialogue)
+                emotionTone = try c.decodeIfPresent(String.self, forKey: .emotionTone)
+                sfxCue = try c.decodeIfPresent(String.self, forKey: .sfxCue)
+                if let d = try? c.decodeIfPresent(Double.self, forKey: .durationSeconds) {
+                    durationSeconds = d
+                } else if let i = try? c.decodeIfPresent(Int.self, forKey: .durationSeconds) {
+                    durationSeconds = Double(i)
+                } else if let s = try? c.decodeIfPresent(String.self, forKey: .durationSeconds),
+                          let regex = try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?"#),
+                          let match = regex.firstMatch(in: s, range: NSRange(s.startIndex..<s.endIndex, in: s)),
+                          let range = Range(match.range, in: s) {
+                    durationSeconds = Double(s[range])
+                } else {
+                    durationSeconds = nil
+                }
+            }
         }
         let title: String?
         let episodeSynopsis: String?
@@ -2534,28 +2688,110 @@ public enum WuMindShortDramaEngine {
 
     private static func extractJSONObject(from text: String) -> String {
         var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Strip markdown code fences (```json ... ```)
-        if trimmed.hasPrefix("```") {
-            if let firstNewline = trimmed.firstIndex(of: "\n") {
-                trimmed = String(trimmed[trimmed.index(after: firstNewline)...])
-            }
-            if let closingRange = trimmed.range(of: "```", options: .backwards) {
-                trimmed = String(trimmed[..<closingRange.lowerBound])
-            }
+        // 1. Strip <think>...</think> reasoning blocks emitted by reasoning models
+        if let thinkRegex = try? NSRegularExpression(pattern: #"<think>[\s\S]*?</think>"#, options: [.caseInsensitive]) {
+            let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+            trimmed = thinkRegex.stringByReplacingMatches(in: trimmed, options: [], range: range, withTemplate: "")
             trimmed = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard let first = trimmed.firstIndex(of: "{"),
-              let last = trimmed.lastIndex(of: "}"),
-              first < last else {
-            return trimmed
+        // 2. Strip markdown code fences anywhere in text (```json ... ```)
+        if let fenceRegex = try? NSRegularExpression(pattern: #"```(?:json)?\s*([\s\S]*?)```"#, options: [.caseInsensitive]),
+           let match = fenceRegex.firstMatch(in: trimmed, options: [], range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)),
+           let innerRange = Range(match.range(at: 1), in: trimmed) {
+            let inner = String(trimmed[innerRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if inner.contains("{") {
+                trimmed = inner
+            }
+        } else if let fenceStart = trimmed.range(of: "```") {
+            let afterFence = trimmed[fenceStart.upperBound...]
+            if let nl = afterFence.firstIndex(of: "\n") {
+                trimmed = String(afterFence[afterFence.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
         }
-        var slice = String(trimmed[first...last])
-        // Remove trailing commas before } or ] produced by some LLMs
-        if let regex = try? NSRegularExpression(pattern: #",\s*([}\]])"#) {
-            let range = NSRange(slice.startIndex..<slice.endIndex, in: slice)
-            slice = regex.stringByReplacingMatches(in: slice, options: [], range: range, withTemplate: "$1")
+
+        // 3. Slice from first '{' and handle balanced object OR truncated "shots": [...] salvage
+        guard let first = trimmed.firstIndex(of: "{") else {
+            return ""
         }
-        return slice
+        let body = String(trimmed[first...])
+        let removeTrailingCommas: (String) -> String = { raw in
+            guard let regex = try? NSRegularExpression(pattern: #",\s*([}\]])"#) else { return raw }
+            let r = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+            return regex.stringByReplacingMatches(in: raw, options: [], range: r, withTemplate: "$1")
+        }
+
+        // Prefer the first balanced top-level JSON object (ignores trailing warning text like ⚠️ ...).
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for idx in body.indices {
+            let ch = body[idx]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+                continue
+            }
+            if ch == "\"" {
+                inString = true
+            } else if ch == "{" {
+                depth += 1
+            } else if ch == "}" {
+                depth -= 1
+                if depth == 0 {
+                    return removeTrailingCommas(String(body[...idx]))
+                }
+            }
+        }
+
+        // 4. Truncated-JSON salvage: if output got cut off inside "shots": [ ... ], close after the last complete shot object.
+        if let shotsRange = body.range(of: #""shots"\s*:\s*\["#, options: .regularExpression) {
+            var arrDepth = 0
+            var inStr = false
+            var esc = false
+            var lastCompleteShotEnd: String.Index? = nil
+            var cursor = shotsRange.upperBound
+            while cursor < body.endIndex {
+                let ch = body[cursor]
+                if inStr {
+                    if esc {
+                        esc = false
+                    } else if ch == "\\" {
+                        esc = true
+                    } else if ch == "\"" {
+                        inStr = false
+                    }
+                } else {
+                    if ch == "\"" {
+                        inStr = true
+                    } else if ch == "{" {
+                        arrDepth += 1
+                    } else if ch == "}" {
+                        arrDepth -= 1
+                        if arrDepth == 0 {
+                            lastCompleteShotEnd = cursor
+                        }
+                    } else if ch == "]" && arrDepth == 0 {
+                        let candidate = String(body[...cursor]) + "}"
+                        return removeTrailingCommas(candidate)
+                    }
+                }
+                cursor = body.index(after: cursor)
+            }
+            if let endIdx = lastCompleteShotEnd {
+                let candidate = String(body[...endIdx]) + "]}"
+                return removeTrailingCommas(candidate)
+            }
+        }
+
+        guard let last = body.lastIndex(of: "}"), body.startIndex < last else {
+            return body
+        }
+        return removeTrailingCommas(String(body[...last]))
     }
 
     private static func fallbackProject(

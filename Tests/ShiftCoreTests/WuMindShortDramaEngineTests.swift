@@ -879,6 +879,171 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(parsed.shots[0].title, "破门而入")
         XCTAssertEqual(WuMindShortDramaEngine.formattedShotHeader(title: parsed.shots[0].title, index: 0), "01 · 破门而入")
     }
+
+    func testSpeechPacingAndMultiEpisodeContinuity() throws {
+        // Long clip with short dialogue triggers isUnderBudget warning
+        let underAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: "快走，门开了。", shotSeconds: 15.0)
+        XCTAssertFalse(underAudit.isOverBudget)
+        XCTAssertTrue(underAudit.isUnderBudget)
+        XCTAssertNotNil(underAudit.warningMessage)
+
+        let normalAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: "凌晨三点零七分，有人动过底层日志！", shotSeconds: 6.0)
+        XCTAssertFalse(normalAudit.isUnderBudget)
+
+        let lead = WuMindDramaCharacter(
+            name: "林岚",
+            roleSummary: "值班长",
+            appearanceTag: "28岁女性，深蓝战术夹克",
+            voicePreset: .brightFemale
+        )
+        let shot = WuMindDramaShot(
+            title: "开场钩子",
+            cameraFraming: .closeUp,
+            cameraMovement: "慢推",
+            actionBeat: "抬头看向监控屏",
+            visualPrompt: "冷蓝光影近景",
+            dialogue: "快走，门开了。",
+            characterID: lead.id,
+            durationSeconds: 15.0
+        )
+        let project = WuMindShortDramaProject(
+            title: "暴雨夜断联",
+            premise: "暴雨夜监控中心突然断联",
+            episodeSynopsis: "主控长发现备用链路被切断。",
+            visualStyleAnchor: "冷蓝胶片写实",
+            characters: [lead],
+            shots: [shot]
+        )
+        XCTAssertEqual(project.episodeNumber, 1)
+        XCTAssertEqual(project.seriesID, project.id)
+        XCTAssertEqual(project.seriesTitle, "暴雨夜断联")
+
+        let longPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: shot,
+            character: lead,
+            project: project,
+            requestNativeAudio: true,
+            targetDurationSeconds: 15.0
+        )
+        XCTAssertTrue(longPrompt.contains("严禁拖慢语速"))
+
+        let mutedPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: shot,
+            character: lead,
+            project: project,
+            requestNativeAudio: true,
+            targetDurationSeconds: 6.0,
+            muteSpokenDialogueForExternalDub: true
+        )
+        XCTAssertTrue(mutedPrompt.contains("纯表演无对白"))
+
+        // Legacy JSON missing seriesID / seriesTitle / episodeNumber decodes cleanly
+        let legacyJSON = """
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "title": "旧剧",
+          "premise": "测试旧存档兼容",
+          "characters": [],
+          "shots": []
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(WuMindShortDramaProject.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.episodeNumber, 1)
+        XCTAssertEqual(decodedLegacy.seriesID, decodedLegacy.id)
+        XCTAssertEqual(decodedLegacy.seriesTitle, "旧剧")
+
+        let nextPrompt = WuMindShortDramaEngine.nextEpisodeSystemPrompt(
+            previousEpisode: project,
+            nextEpisodeNumber: 2,
+            directionHint: "林岚发现幕后黑手就是副站长",
+            targetDurationSeconds: 60
+        )
+        XCTAssertTrue(nextPrompt.contains("第 2 集"))
+        XCTAssertTrue(nextPrompt.contains("林岚"))
+        XCTAssertTrue(nextPrompt.contains("快走，门开了。"))
+        XCTAssertTrue(nextPrompt.contains("幕后黑手就是副站长"))
+    }
+
+    func testStrictJSONParsingAndTruncationSalvage() {
+        XCTAssertNil(
+            WuMindShortDramaEngine.parseStoryboardStrict(
+                from: "",
+                premise: "测试",
+                genre: .suspense,
+                targetDurationSeconds: 60
+            )
+        )
+        XCTAssertNil(
+            WuMindShortDramaEngine.parseStoryboardStrict(
+                from: "抱歉，我现在无法生成剧本。",
+                premise: "测试",
+                genre: .suspense,
+                targetDurationSeconds: 60
+            )
+        )
+
+        let messyOutput = """
+        <think>先设计两个立体角色，避免占位符。</think>
+        好的，以下是完整剧本：
+        ```json
+        {
+          "title": "雾港档案",
+          "episodeSynopsis": "林夏在雾港码头发现失踪父亲的怀表。",
+          "characters": [
+            { "name": "林夏", "roleSummary": "女主", "appearanceTag": "26岁短发女性，卡其风衣", "voice": "brightFemale" }
+          ],
+          "shots": [
+            {
+              "title": "雾笛初响",
+              "storyBeatTag": "黄金钩子",
+              "sceneSetting": "深夜雾港码头",
+              "framing": "近景",
+              "cameraMovement": "缓慢推镜",
+              "actionBeat": "林夏低头摊开掌心怀表，抬头直视镜头",
+              "visualPrompt": "9:16 电影级画面，冷雾与钠灯交错",
+              "characterName": "林夏",
+              "dialogue": "表盖里面刻着我爸失踪当天的坐标。",
+              "emotionTone": "压抑震惊",
+              "sfxCue": "雾笛低鸣 + 海浪拍岸",
+              "durationSeconds": "8秒"
+            }
+          ]
+        }
+        ```
+        ⚠️ 输出已完成（提示文本不应破坏解析）
+        """
+        let parsed = WuMindShortDramaEngine.parseStoryboardStrict(
+            from: messyOutput,
+            premise: "雾港悬案",
+            genre: .suspense,
+            targetDurationSeconds: 60
+        )
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.title, "雾港档案")
+        XCTAssertEqual(parsed?.characters.first?.name, "林夏")
+        XCTAssertEqual(parsed?.shots.first?.durationSeconds, 8.0)
+
+        let truncatedJSON = """
+        {
+          "title": "断电时刻",
+          "characters": [
+            { "name": "周明", "roleSummary": "工程师", "appearanceTag": "30岁男性", "voice": "steadyMale" }
+          ],
+          "shots": [
+            { "title": "第一幕", "visualPrompt": "机房红灯闪烁", "dialogue": "主闸刚被拉断了。", "characterName": "周明", "durationSeconds": 6 },
+            { "title": "第二幕", "visualPrompt": "备用灯亮起", "dialogue": "门外还有第二个人。", "characterName": "周明", "durationSeconds": "10s" },
+            { "title": "被截断", "visualPrompt": "输出在这里突然中
+        """
+        let salvaged = WuMindShortDramaEngine.parseStoryboardStrict(
+            from: truncatedJSON,
+            premise: "机房悬案",
+            genre: .suspense,
+            targetDurationSeconds: 60
+        )
+        XCTAssertNotNil(salvaged)
+        XCTAssertEqual(salvaged?.shots.count, 2)
+        XCTAssertEqual(salvaged?.shots.last?.durationSeconds, 10.0)
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

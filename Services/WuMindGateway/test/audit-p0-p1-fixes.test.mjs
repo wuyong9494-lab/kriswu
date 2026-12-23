@@ -436,3 +436,68 @@ test("Closed upstream video endpoint returns upstream_endpoint_closed and releas
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Invalid video duration (e.g. kling-video-o1 rejecting 15s) auto-clamps to 10s and returns seconds='10'", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(schemaSql);
+  const env = makeEnv(sqlite, {
+    OPEN_ALL_MODELS: "true",
+    USD_TO_CNY_RATE: "7.25",
+  });
+  const token = "wm-test-token-kling-dur";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const tokenHash = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  sqlite.prepare("INSERT INTO users (id, token_hash, balance_micros, reserved_micros) VALUES ('WM-VID02', ?, 50000000, 0)").run(tokenHash);
+  sqlite.prepare(
+    `INSERT INTO model_catalog (
+       model_id, upstream_provider, vendor, display_name, capabilities_json,
+       pricing_mode, unit_price_yuan, official_unit_usd, pricing_status,
+       supported_params_json, enabled, probe_status, deprecated
+     ) VALUES (
+       'kling-video-o1', 'aihubmix', 'Kling', '可灵 Video O1', '["video"]',
+       'per_second', 0.9189, 0.0845, 'priced',
+       '{"seconds":["5","10","15"],"sizes":["480x854","854x480"],"supportedResolutions":["480p","720p"],"protocol":"aihubmix_kling"}',
+       1, 'unverified', 0
+     )`
+  ).run();
+
+  const seenDurations = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init?.body || "{}");
+    seenDurations.push(body.duration);
+    if (body.duration === 15) {
+      return new Response(JSON.stringify({
+        error: { message: "The model provider rejected the request. Details: 1201: duration value '15' is invalid" },
+      }), { status: 400, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify({
+      id: "task_kling_clamped_10",
+      status: "queued",
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const req = new Request("https://wumind-billing-gateway.wuyong9494.workers.dev/v1/videos", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        model: "kling-video-o1",
+        prompt: "雨夜天台对峙",
+        seconds: "15",
+        resolution: "480p",
+        aspectRatio: "9:16",
+      }),
+    });
+    const res = await worker.fetch(req, env, { waitUntil() {} });
+    const data = await res.json();
+    assert.equal(res.ok, true);
+    assert.deepEqual(seenDurations, [15, 10]);
+    assert.equal(String(data.seconds), "10");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

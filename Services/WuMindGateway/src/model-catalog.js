@@ -817,9 +817,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         protocol: "aihubmix_videos",
       };
     } else if (isKling) {
-      const isKlingV3OrO1 = /v3|o1|omni/i.test(lower);
+      const isKlingV3 = /v3/i.test(lower);
       supportedParams = {
-        seconds: isKlingV3OrO1 ? ["5", "10", "15"] : ["5", "10"],
+        seconds: isKlingV3 ? ["5", "10", "15"] : ["5", "10"],
         defaultSeconds: "5",
         sizes: ALL_VIDEO_SIZES,
         defaultSize: "1280x720",

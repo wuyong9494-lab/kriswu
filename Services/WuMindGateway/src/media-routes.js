@@ -1161,6 +1161,36 @@ export async function handleManagedVideoCreate(request, env, {
       }
     }
 
+    // Safety net: if an upstream model strictly rejects an invalid duration (e.g. kling-video-o1 rejecting 15s),
+    // automatically clamp down to the nearest standard tier (10s or 5s) and retry once.
+    if (!upstreamRes.ok
+      && (upstreamRes.status === 400 || upstreamRes.status === 422)
+      && /duration.*invalid|invalid.*duration|unsupported.*duration|duration.*must be|duration value/i.test(rawText)
+      && lastBodyObj && lastHeaders) {
+      const curDur = Number(lastBodyObj.duration ?? lastBodyObj.seconds ?? paramCheck.seconds ?? 0);
+      if (Number.isFinite(curDur) && curDur > 5) {
+        const fallbackDur = curDur > 10 ? 10 : 5;
+        const clampedBody = { ...lastBodyObj };
+        if ("duration" in clampedBody) clampedBody.duration = fallbackDur;
+        if ("seconds" in clampedBody) clampedBody.seconds = typeof clampedBody.seconds === "string" ? String(fallbackDur) : fallbackDur;
+        const durRetryRes = await upstreamFetch(submitURL, {
+          method: "POST",
+          headers: lastHeaders,
+          body: JSON.stringify(clampedBody),
+        }, UPSTREAM_TIMEOUTS.media);
+        const durRetryText = await durRetryRes.text();
+        if (durRetryRes.ok || durRetryRes.status < 500) {
+          upstreamRes = durRetryRes;
+          rawText = durRetryText;
+          lastBodyObj = clampedBody;
+          if (durRetryRes.ok) {
+            paramCheck.seconds = fallbackDur;
+            paramCheck.secondsStr = String(fallbackDur);
+          }
+        }
+      }
+    }
+
     // Safety net: if an upstream model strictly rejects an optional audio parameter (400/422), strip it and retry once.
     if (!upstreamRes.ok
       && (upstreamRes.status === 400 || upstreamRes.status === 422)
