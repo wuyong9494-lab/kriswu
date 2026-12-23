@@ -66,9 +66,57 @@ namespace BladeRift.SF4
             Console.WriteLine("PASS " + (count-before) + " crossing input checks");
             count=before;
         }
+        static void TestHeldChange()
+        {
+            int before = count;
+            foreach (int side in new[] { 1, -1 })
+            foreach (bool trackGuard in new[] { false, true })
+            foreach (int recovery in new[] { 4, 6, 8, 9, 10, 11 })
+            foreach (int edit in new[] { 2, 5, 4 + recovery })
+            foreach (int plan in new[] { 0, 1, 2, 3, 4 })
+            {
+                var b = new FighterActionBuffer { choosingAfterCrossing=true };
+                int ready = 4 + recovery;
+                // A neutral hold posts a second packet at 145 ms. For a short
+                // recoil the timer can fire after the first free tick.
+                for (int t=1; t<=Math.Max(ready,10); ++t)
+                {
+                    var p = new FighterInputState {
+                        weaponPressed=t==1, weaponHeld=true, weaponHeldHeavy=t==10,
+                        guardHeld=plan==0 && t>=edit,
+                        kickPressed=plan==1 && t==edit,
+                        rangedPressed=plan==2 && t==edit,
+                        moveX=plan==2 && t==edit ? -side : 0,
+                        shadowPressed=plan==3 && t==edit
+                    };
+                    b.PushInput(p,12,trackGuard);
+                    if (t==ready)
+                    {
+                        var input=b.BuildEffectiveInput();
+                        Check(input.kickPressed==(plan==1), "lost replacement kick");
+                        Check(input.rangedPressed==(plan==2), "lost replacement step");
+                        Check(!input.rangedPressed || b.rangedX==-side, "step direction overwritten");
+                        Check(input.shadowPressed==(plan==3), "lost replacement catch");
+                        Check(input.guardHeld==(plan==0), "lost guard");
+                        Check(plan==4 || !(input.weaponPressed || input.weaponHeldHeavy), "attack survived withdrawal");
+                        b.choosingAfterCrossing=false;
+                    }
+                    if (t>=4) b.TickDecay();
+                }
+                Check(b.BuildEffectiveInput().weaponHeldHeavy==(plan==4),
+                    "old hold became a heavy after change, plan=" + plan + " edit=" + edit + " ready=" + ready);
+                b.PushInput(default,12,trackGuard);
+                b.PushInput(new FighterInputState { weaponPressed=true, weaponHeld=true },12,trackGuard);
+                b.PushInput(new FighterInputState { weaponHeldHeavy=true, weaponHeld=true },12,trackGuard);
+                Check(b.BuildEffectiveInput().weaponHeldHeavy, "fresh hold was suppressed");
+            }
+            Console.WriteLine("PASS " + (count-before) + " held change checks");
+            count=before;
+        }
         static void Main()
         {
             TestCrossingChoice();
+            TestHeldChange();
             var down = new FighterInputState { guardHeld = true };
             var b = new FighterActionBuffer();
             int last = 0;

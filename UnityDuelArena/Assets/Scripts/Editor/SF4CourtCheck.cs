@@ -2055,7 +2055,11 @@ namespace BladeRift.SF4.Editor
                 {
                     CaptureBladeReads();
                     CapturePressure();
-                    if (gripOnly) CaptureLines();
+                    if (gripOnly)
+                    {
+                        CaptureLines();
+                        CapturePursuit();
+                    }
                 }
                 if (gripOnly) return;
                 if (defenseOnly && steel != null)
@@ -2167,6 +2171,61 @@ namespace BladeRift.SF4.Editor
                                 SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
                             }
                             prior=arm.localRotation;
+                        }
+                    }
+                }
+
+                // Use a real losing clash, then keep the neutral weapon down.
+                // Send the late native heavy packet even after a change of plan.
+                void CapturePursuit()
+                {
+                    using var log = new StreamWriter(Path.Combine(dir,"pursuit.csv"),false);
+                    log.WriteLine("side,plan,t,stick,blade,held,timer,kick,guard,step,catch,clashes,stop,stun,otherStun,move,age,otherMove,guarding,parry,catchTicks,cooldown,lockout,blocks,deflects,loss,otherLoss,gap,shot");
+                    int jab = SF4HeroCatalog.FrameData(f.Hero,MoveId.Jab).startup;
+                    int heavy = SF4HeroCatalog.FrameData(g.Hero,MoveId.Heavy).startup;
+                    foreach (int face in new[]{1,-1})
+                    foreach (string plan in new[]{"hold","brace","kick","back","close","catch","bait","change","cancel","return"})
+                    {
+                        Begin(face,1.30f);
+                        int first=engine.CrossingsForTest, hp=f.Health, otherHP=g.Health;
+                        int blocks=engine.BothBlockSerialForTest, deflects=engine.BothDeflectSerialForTest;
+                        for (int t=-Math.Max(jab,heavy);t<=42;t++)
+                        {
+                            var p=new FighterInputState { weaponPressed=t==-jab };
+                            var q=new FighterInputState { weaponHeldHeavy=t==-heavy };
+                            if(t>=-2 && t<=0) { p.moveX=face; q.moveX=-face; }
+                            if(t>0)
+                            {
+                                q.weaponPressed=t==1 && plan!="bait";
+                                p.weaponPressed=t==1 || (plan=="return" && t==13);
+                                p.weaponHeld=t<=10 || (plan=="return" && t==13);
+                                // Moving off neutral cancels the iOS timer at source.
+                                p.weaponHeldHeavy=t==10 && plan!="back";
+                                p.guardHeld=(plan=="brace" && t>=5) || (plan=="cancel" && t>=13);
+                                if (t==5)
+                                {
+                                    p.kickPressed=plan=="kick";
+                                    p.rangedPressed=plan=="back" || plan=="close" || plan=="change";
+                                    if (plan=="back") p.moveX=-face;
+                                    p.shadowPressed=plan=="catch" || plan=="bait" || plan=="cancel" || plan=="return";
+                                }
+                                if (plan=="change" && t==13) p.shadowPressed=true;
+                            }
+                            Step(p,q);
+                            if(t<0) continue;
+                            string shot="";
+                            if (t<=34 && (plan=="brace" || plan=="back" || plan=="catch" || plan=="hold"))
+                            {
+                                shot=$"pursuit_{face}_{plan}_{t:00}.jpg";
+                                SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                            }
+                            log.WriteLine(string.Join(",",face,plan,t,p.moveX,p.weaponPressed?1:0,p.weaponHeld?1:0,
+                                p.weaponHeldHeavy?1:0,p.kickPressed?1:0,p.guardHeld?1:0,p.rangedPressed?1:0,
+                                p.shadowPressed?1:0,engine.CrossingsForTest-first,engine.HitStopTicks,
+                                f.StunTicks,g.StunTicks,f.CurrentMove,f.MoveAge,g.CurrentMove,
+                                f.IsGuarding?1:0,f.ParryWindowTicks,f.CatchTicks,f.CatchCooldown,f.GuardLockoutTicks,
+                                engine.BothBlockSerialForTest-blocks,engine.BothDeflectSerialForTest-deflects,
+                                hp-f.Health,otherHP-g.Health,CourtNumber(Mathf.Abs(f.transform.position.x-g.transform.position.x)),shot));
                         }
                     }
                 }

@@ -103,7 +103,7 @@ public bool assistHeld;
 public int impactTTL; public int modernSpTTL, modernSpX, modernSpV;
             public int dashTTL, dashDir;
             public bool bindDeflect;
-            private bool guardEdge;
+            private bool guardEdge, withdrawnHold;
             public bool choosingAfterCrossing;
 
             public void ClearOneShots()
@@ -121,7 +121,7 @@ impactTTL = modernSpTTL = 0;
                 moveX = 0;
                 vertical = 0;
                 guardHeld = false;
-                weaponHeld = false;
+                weaponHeld = withdrawnHold = false;
 assistHeld = false;
                 ClearOneShots();
             }
@@ -129,19 +129,34 @@ assistHeld = false;
             public void PushInput(FighterInputState inp, int ttl, bool trackGuard = false)
             {
                 if (inp.clashDeflectPressed) { bindDeflect = true; return; }
-                // After steel contact, reserve one follow-up until the first
-                // actionable step. Releasing the stick retains the direction
-                // captured on the press. A fresh guard can withdraw the attack
-                // but never shortens stun or awards a parry.
+                // A neutral press on the native pad or screen generates a
+                // second packet after 145 ms. A deliberate change of plan
+                // invalidates that hold, even if the timer outlives recoil.
+                if (!inp.weaponHeld || inp.weaponPressed) withdrawnHold = false;
+                bool withdraw = inp.guardHeld && !guardHeld;
+                bool catchBlade = inp.shadowPressed || inp.ultimatePressed || inp.modernSpecialPressed;
+                if (choosingAfterCrossing && inp.weaponHeld && !inp.weaponPressed &&
+                    (withdraw || inp.kickPressed || catchBlade || inp.rangedPressed))
+                    withdrawnHold = true;
+                if (withdrawnHold) inp.weaponHeldHeavy = false;
+
+                // One reservation through the rebound. A later edge replaces
+                // it; a held button or returning the stick to neutral cannot.
                 if (choosingAfterCrossing && (inp.weaponPressed || inp.kickPressed ||
-                    inp.weaponHeldHeavy || inp.impactPressed || (inp.guardHeld && !guardHeld)))
+                    inp.weaponHeldHeavy || inp.impactPressed || withdraw || catchBlade || inp.rangedPressed))
                 {
                     weaponTTL = heavyTTL = kickTTL = impactTTL = 0;
-                    // Same-sample chords retain normal heavy > blade > kick priority.
+                    shadowTTL = modernSpTTL = ultimateTTL = rangedTTL = dashTTL = dashDir = 0;
+                    // Deliberate same-sample chords retain heavy > blade >
+                    // kick, followed by a catch and then a directional step.
                     if (inp.weaponHeldHeavy || inp.impactPressed)
                         inp.weaponPressed = inp.kickPressed = false;
                     else if (inp.weaponPressed)
                         inp.kickPressed = false;
+                    if (inp.weaponHeldHeavy || inp.impactPressed || inp.weaponPressed || inp.kickPressed)
+                        inp.shadowPressed = inp.ultimatePressed = inp.modernSpecialPressed = inp.rangedPressed = false;
+                    else if (catchBlade)
+                        inp.rangedPressed = false;
                 }
                 moveX = inp.moveX;
                 vertical = inp.vertical;
@@ -2435,6 +2450,13 @@ p2Burnout = burnoutTicks[1] > 0,
             {
                 f.GuardLockoutTicks = Mathf.Max(8,f.GuardLockoutTicks);
                 whiffRecoveryTicks[i] = Mathf.Max(8,whiffRecoveryTicks[i]);
+            }
+            // During blade recoil keep the reserved step or catch in the
+            // same 12-tick buffer as cuts. Consume it on the first legal
+            // step, with the usual cooldown, guard lock and whiff penalties.
+            if (actionBuffers[i].choosingAfterCrossing && f.StunTicks > 0)
+            {
+                input.rangedPressed = input.shadowPressed = input.ultimatePressed = input.modernSpecialPressed = false;
             }
             // Probe uses the same movement, collision, timing and recovery as a double tap.
             if (input.rangedPressed)
