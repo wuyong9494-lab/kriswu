@@ -1693,6 +1693,58 @@ namespace BladeRift.SF4.Editor
                 var engine=h.Engine;
                 var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
+                if (filmSwings == "cadence")
+                {
+                    // Drive the host input and render-frame accumulator, including
+                    // frames with zero and two combat ticks. Keep P2 stationary.
+                    engine.SetLaunchConfigForTest(new MatchLaunchConfig {
+                        playerHero=hero, opponentHero=g.Hero, stageTheme=StageThemeId.Sanctuary,
+                        aiDifficulty=1, glbRootPath=assets, p2ControlMode=1
+                    });
+                    using var probes = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"cadence_steel.csv"));
+                    using var output = new StreamWriter(Path.Combine(dir,"cadence.csv"),false);
+                    output.WriteLine("side,test,t,move,age,stop,hp,roll,flex,wrist,bind,u,v,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz");
+                    foreach (int face in new[]{1,-1})
+                    foreach (int hz in new[]{60,120,30})
+                    foreach (int phase in hz==30 ? new[]{0,1} : new[]{0})
+                    foreach (string sample in new[]{"jab","heavy","forward","back","down","up","kickD","combo"})
+                    {
+                        Begin(face,1.62f);
+                        string id=$"{sample}_{hz}_{phase}";
+                        bool queued=false;
+                        int count=sample=="combo" ? hz : 3*hz/4;
+                        for (int frame=0;frame<count;frame++)
+                        {
+                            FighterInputState input=default;
+                            if (frame==0)
+                            {
+                                input.moveX=sample=="forward" ? face : sample=="back" ? -face : 0;
+                                input.vertical=sample=="up" ? 1 : sample=="down" || sample=="kickD" ? -1 : 0;
+                                if (sample=="heavy") input.weaponHeldHeavy=true;
+                                else if (sample=="kickD") input.kickPressed=true;
+                                else input.weaponPressed=true;
+                            }
+                            else if (sample=="combo" && !queued && f.CurrentMove==MoveId.Jab && f.MoveAge>=13)
+                                queued=input.weaponPressed=true;
+                            float dt=phase==1 && frame==0 ? 1f/60f : 1f/hz;
+                            engine.StepDeterministicIntroFrame(dt,input);
+                            h.HitFeel.FitFinalPoseForCapture();
+                            steel.Sample(out var point,out _,out _);
+                            f.SampleDisplayBlade(out var heel,out var bound);
+                            var uv=cam.WorldToViewportPoint(point);
+                            Vector3 origin=f.transform.position;
+                            output.WriteLine(string.Join(",",face,id,frame,(int)f.CurrentMove,f.MoveAge,
+                                engine.HitStopTicks,g.Health,CourtNumber(Twist(arm.localRotation)),
+                                CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),CourtNumber(Vector3.Distance(bound,point)),
+                                CourtNumber(uv.x),CourtNumber(uv.y),CourtPos(arm.position-origin),
+                                CourtPos(fore.position-origin),CourtPos(hand.position-origin),CourtPos(heel-origin),
+                                CourtPos(point-origin)));
+                            probes.Test(face,id,frame,grip);
+                            if (face==1) RecordRig(id,face,frame);
+                        }
+                    }
+                    return;
+                }
                 string replies = Environment.GetEnvironmentVariable("COURT_REPLIES");
                 if (fitOnly && hero == HeroId.WuYong && !string.IsNullOrEmpty(replies))
                 {
