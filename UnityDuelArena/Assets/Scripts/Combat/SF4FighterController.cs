@@ -1005,6 +1005,94 @@ namespace BladeRift.SF4
                     sleeve.localRotation *= Quaternion.AngleAxis(-.45f*Mathf.DeltaAngle(start,Twist(best)), Vector3.up);
             }
 
+            // Keep the exact contact spring for simulation. In a light body
+            // hit the three-step clip blend finishes before the sword arm
+            // can absorb the chest turn. Follow the same pose over eight
+            // steps, starting from the last frozen sample. No extra impulse.
+            struct HitJoint
+            {
+                Quaternion held, source, displayed;
+                Transform joint;
+
+                public void Capture(Transform node, bool world = false)
+                {
+                    if (node != null) held = world ? node.rotation : node.localRotation;
+                }
+
+                public void Follow(Transform node, float weight, bool world = false)
+                {
+                    if (node == null) return;
+                    joint = node;
+                    source = node.localRotation;
+                    if (world) node.rotation = Quaternion.Slerp(node.rotation, held, weight);
+                    else node.localRotation = Quaternion.Slerp(source, held, weight);
+                    displayed = node.localRotation;
+                }
+
+                public void Restore()
+                {
+                    // A fresh clip sample may already have replaced this pose.
+                    if (joint != null && Mathf.Abs(Quaternion.Dot(joint.localRotation, displayed)) > .999999f)
+                        joint.localRotation = source;
+                    joint = null;
+                }
+            }
+
+            HitJoint hitSpine, hitChest, hitArm, hitSleeve;
+            float hitFacing, followTime;
+            bool showingHit;
+
+            public void RestoreHit()
+            {
+                if (!showingHit) return;
+                showingHit = false;
+                hitSpine.Restore();
+                hitChest.Restore();
+                hitArm.Restore();
+                hitSleeve.Restore();
+            }
+
+            public void FollowHit(SF4FighterController f, float dt)
+            {
+                if (!f.UseCourtGuard || f.StunTicks <= 0 || f.recoilZone != 1 ||
+                    f.spineBone == null || f.chestBone == null || f.spineBone == f.chestBone ||
+                    f.CurrentMove != MoveId.None || f.desiredLocomotionClip != "hit" ||
+                    f.IsGuarding || f.CourtBladeRecoil || f.transform.position.y > .04f ||
+                    f.IsGrappleVictim || f.IsDefeatedNow || f.KnockdownTicks > 0 || f.introPoseActive)
+                {
+                    hitFacing = 0f;
+                    return;
+                }
+                if (f.hitStopFrozenNow)
+                {
+                    followTime = 0f;
+                    hitFacing = f.Facing;
+                    // The hips and planted legs retain their own motion.
+                    hitSpine.Capture(f.spineBone, true);
+                    hitChest.Capture(f.chestBone);
+                    hitArm.Capture(arm);
+                    hitSleeve.Capture(sleeve);
+                    return;
+                }
+                const float catchUp = 8f / 60f;
+                followTime += Mathf.Clamp(dt, 0f, .035f);
+                if (hitFacing * f.Facing <= 0f || followTime >= catchUp)
+                {
+                    hitFacing = 0f;
+                    return;
+                }
+                // The target is already part-way through its clip blend.
+                // Compensate for that blend rather than easing the pose twice.
+                float clip = Mathf.SmoothStep(0f, 1f, followTime / f.poseBlendDuration);
+                float progress = Mathf.SmoothStep(0f, 1f, followTime / catchUp);
+                float weight = clip > 0f ? 1f - Mathf.Clamp01(progress / clip) : 1f;
+                showingHit = true;
+                hitSpine.Follow(f.spineBone, weight, true);
+                hitChest.Follow(f.chestBone, weight);
+                hitArm.Follow(arm, weight);
+                hitSleeve.Follow(sleeve, weight);
+            }
+
             void RestoreShoulder()
             {
                 RemoveFreeFold();
@@ -1021,6 +1109,8 @@ namespace BladeRift.SF4
 
             public void Reset()
             {
+                RestoreHit();
+                hitFacing = 0f;
                 RestoreShoulder();
                 frontActive = false;
                 tracking=false;
@@ -1783,6 +1873,29 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 #if UNITY_EDITOR
         public float DisplayRoomForTest => roomX;
         public float WuStrideForTest => wuStrideX;
+        // Compare the actual collision volumes on either side of the display
+        // pass, before the ordinary stride offset is removed for simulation.
+        public bool AuditHitForTest { get; set; }
+        public float HitRestoreErrorForTest { get; private set; }
+        public int HitRestoresForTest { get; private set; }
+        bool pendingHitCheck;
+        SF4Collision.Capsule hitHead, hitChest, hitLegs;
+        void RecordRawHit()
+        {
+            if (!AuditHitForTest) return;
+            SF4Collision.GetHurtCapsules(this, out hitHead, out hitChest, out hitLegs);
+            pendingHitCheck = true;
+        }
+        void CheckRestoredHit()
+        {
+            if (!pendingHitCheck) return;
+            pendingHitCheck = false;
+            SF4Collision.GetHurtCapsules(this, out var head, out var torso, out var legs);
+            float Error(SF4Collision.Capsule a, SF4Collision.Capsule b) =>
+                Mathf.Max(Vector3.Distance(a.a,b.a),Vector3.Distance(a.b,b.b),Mathf.Abs(a.radius-b.radius));
+            HitRestoreErrorForTest = Mathf.Max(Error(head,hitHead),Error(torso,hitChest),Error(legs,hitLegs));
+            HitRestoresForTest++;
+        }
         public float CleanAdvanceForTest => poseCleanPelvisPos.z - pelvisRestLocalPos.z;
         public float StepReturnForTest { get; private set; }
         public (Transform body, Transform left, Transform right) ContactShadowsForTest =>
@@ -1791,6 +1904,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 #endif
         private void RemoveDisplayRoom()
         {
+            wuDisplay?.RestoreHit();
+#if UNITY_EDITOR
+            CheckRestoredHit();
+#endif
             if (roomLocal.sqrMagnitude > 0f && modelRoot != null) modelRoot.localPosition -= roomLocal;
             roomLocal = Vector3.zero;
             // The next collision sweep must see the unmodified weapon markers.
@@ -4647,6 +4764,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 (CatchTicks > 0 || IsGuarding || RiposteWindowTicks >= SF4CourtTempo.ReplyTicks - 2));
 
             MeetBlade();
+#if UNITY_EDITOR
+            RecordRawHit();
+#endif
+            wuDisplay?.FollowHit(this, lastVisualDt);
             // Use the final pose, including room offset and planted foot IK.
             UpdateContactShadows();
 

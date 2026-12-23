@@ -1543,6 +1543,8 @@ namespace BladeRift.SF4.Editor
                     x.IsBeastForm || x.IsMonkeyPerched || x.IaidoChargeTicks>0 || x.MonkeyAuraTicks>0 ||
                     x.ShadowEmpowerTicks>0 || x.IsHyperArmored || x.StaffStretch>1.001f ||
                     x.OniMarkStacks+x.WarSpiritStacks+x.MonkeyComboHits+x.SoulRendStacks>0;
+                const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
+                const string surfaceHeader = "t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError";
                 var engine=h.Engine;
                 var jab=SF4HeroCatalog.FrameData(hero,MoveId.Jab);
                 var incoming=SF4HeroCatalog.FrameData(g.Hero,MoveId.Jab);
@@ -1556,7 +1558,6 @@ namespace BladeRift.SF4.Editor
                     bool auditGrip = filmCuts || gripOnly;
                     using var gloveLog = hero==HeroId.WuYong
                         ? new StreamWriter(Path.Combine(dir,$"glove_{side}.csv"),false) : null;
-                    const string coverageHeader = "test,t,hands,gripX,gripY,total,visible,legs,opponent,details,top,weapon,body,armor,other,pitch,yaw";
                     gloveLog?.WriteLine(coverageHeader);
                     using var openingLog = filmCuts
                         ? new StreamWriter(Path.Combine(dir,$"entry_grip_{side}.csv"),false) : null;
@@ -1570,7 +1571,6 @@ namespace BladeRift.SF4.Editor
                     using var poseLog = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"grip_pose_{side}.csv"),false) : null;
                     poseLog?.WriteLine("test,t,face,move,age,rx,ry,rz,hx,hy,hz,wx,wy,wz,camZ,fov,viewTipX,viewTipY");
-                    const string surfaceHeader = "t,total,visible,hiddenByOpponent,gloveFaces,nearbyFaces,patchX,patchY,patchZ,opponent,legs,details,top,body,armor,other,gloveBindError";
                     using var stepGlove = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"opener_glove_{side}.csv"),false) : null;
                     stepGlove?.WriteLine(coverageHeader);
@@ -2131,6 +2131,50 @@ namespace BladeRift.SF4.Editor
                                 Step(new FighterInputState {guardHeld=t<20},default);
                                 RecordGrip(facing,"brace",t,t%2==0);
                             }
+                        }
+                        // Continue the unguarded control through the last stun
+                        // tick and a settled idle. Do not advance the clocks of
+                        // the existing head-to-head comparisons above.
+                        foreach (int facing in new[]{1,-1})
+                        {
+                            Begin(facing,1.30f);
+                            using var impact = new StreamWriter(Path.Combine(dir,$"flinch_{facing}.csv"),false);
+                            using var pixels = new StreamWriter(Path.Combine(dir,$"flinch_pixels_{facing}.csv"),false);
+                            using var mesh = new StreamWriter(Path.Combine(dir,$"flinch_surfaces_{facing}.csv"),false);
+                            pixels.WriteLine(coverageHeader);
+                            mesh.WriteLine(surfaceHeader);
+                            impact.WriteLine("t,face,hp,foeHP,stop,stun,guard,clip,rx,ry,rz,headx,heady,headz,"+
+                                "sx,sy,sz,ex,ey,ez,wx,wy,wz,hx,hy,hz,bx,by,bz,tx,ty,tz,"+
+                                "tipU,tipV,roll,foreRoll,flex,wrist,sole,restores,restoreError,shot");
+                            int checks=f.HitRestoresForTest;
+                            f.AuditHitForTest=true;
+                            try
+                            {
+                                for(int t=0;t<76;t++)
+                                {
+                                    Step(default,new FighterInputState {weaponPressed=t==0});
+                                    f.SampleDisplayBlade(out var heel,out var point);
+                                    var uv=cam.WorldToViewportPoint(point);
+                                    var origin=f.transform.position;
+                                    string file="";
+                                    if(t>=12 && t<=69)
+                                    {
+                                        MeasureSwordHand(pixels,cam,f,g,grip,"open",t,mesh);
+                                        file=$"flinch_{facing}_{t:D3}.jpg";
+                                        SaveCourtFrame(h,Path.Combine(dir,file),rt,img,false,false);
+                                    }
+                                    impact.WriteLine(string.Join(",",t,(int)f.Facing,f.Health,g.Health,
+                                        h.Engine.HitStopTicks,f.StunTicks,f.IsGuarding?1:0,f.SourceClip,
+                                        CourtPos(origin),CourtPos(f.HeadTransform.position-origin),
+                                        CourtPos(arm.position-origin),CourtPos(fore.position-origin),
+                                        CourtPos(hand.position-origin),CourtPos(grip.position-origin),
+                                        CourtPos(heel-origin),CourtPos(point-origin),CourtNumber(uv.x),CourtNumber(uv.y),
+                                        CourtNumber(Twist(arm.localRotation)),CourtNumber(Twist(fore.localRotation)),
+                                        CourtNumber(Flex(fore)),CourtNumber(Flex(hand)),CourtNumber(f.GetLowestSoleWorldY()),
+                                        f.HitRestoresForTest-checks,CourtNumber(f.HitRestoreErrorForTest),file));
+                                }
+                            }
+                            finally { f.AuditHitForTest=false; }
                         }
                     }
                 }
