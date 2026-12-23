@@ -231,10 +231,10 @@ namespace BladeRift.SF4
         // These keys include pommel clearance against the raised leg.
         static readonly Pose[] heavyExit =
         {
-            new Pose(23, new Quaternion(-0.13471118f,0.96032036f,0.22297705f,0.09959390f), new Quaternion(0.22133390f,0.23715290f,-0.03491881f,0.94527799f), new Quaternion(-0.21500310f,0.61018337f,-0.12359363f,0.75244571f)),
-            new Pose(24, new Quaternion(-0.08726423f,0.93739163f,0.30662811f,0.14021799f), new Quaternion(0.17415569f,0.21319280f,-0.03263979f,0.96080865f), new Quaternion(-0.19297629f,0.59440607f,-0.15584342f,0.76495386f)),
-            new Pose(25, new Quaternion(-0.06346938f,0.91373235f,0.35609385f,0.18509995f), new Quaternion(0.17414952f,0.19338863f,-0.03587689f,0.96487597f), new Quaternion(-0.17050481f,0.58050605f,-0.14311758f,0.78323572f)),
-            new Pose(26, new Quaternion(-0.06185132f,0.89024369f,0.38657956f,0.23280212f), new Quaternion(0.19647155f,0.17986989f,-0.04237324f,0.96293835f), new Quaternion(-0.15498935f,0.56704296f,-0.09743398f,0.80308605f)),
+            new Pose(23, new Quaternion(-0.15864043f,0.95617073f,0.21422299f,0.12115799f), new Quaternion(0.21662597f,0.24462036f,-0.03255009f,0.94454992f), new Quaternion(-0.21340703f,0.61695522f,-0.12785944f,0.74664293f)),
+            new Pose(24, new Quaternion(-0.11969045f,0.93540818f,0.30838237f,0.12484410f), new Quaternion(0.17239044f,0.20413736f,-0.03402283f,0.96304305f), new Quaternion(-0.19846711f,0.58168147f,-0.14104125f,0.77612167f)),
+            new Pose(25, new Quaternion(-0.07749400f,0.91105490f,0.36190036f,0.18166392f), new Quaternion(0.17738565f,0.19139144f,-0.03686636f,0.96464735f), new Quaternion(-0.17175141f,0.57664464f,-0.13672467f,0.78694903f)),
+            new Pose(26, new Quaternion(-0.06706987f,0.88954746f,0.38814241f,0.23141396f), new Quaternion(0.19759997f,0.17968701f,-0.04263902f,0.96272984f), new Quaternion(-0.15531226f,0.56616916f,-0.09576803f,0.80384020f)),
             new Pose(27, new Quaternion(-0.08107238f,0.86660903f,0.40769961f,0.27603820f), new Quaternion(0.23184659f,0.17560526f,-0.04989740f,0.95546858f), new Quaternion(-0.14657085f,0.55460327f,-0.03180660f,0.81848674f)),
             new Pose(28, new Quaternion(-0.11166471f,0.84574150f,0.42137528f,0.30772582f), new Quaternion(0.27249828f,0.18060445f,-0.05589936f,0.94339916f), new Quaternion(-0.14099406f,0.54367185f,0.03987047f,0.82640906f)),
         };
@@ -243,6 +243,15 @@ namespace BladeRift.SF4
         {
             int index = age - heavyExit[0].age;
             return (uint)index < heavyExit.Length ? heavyExit[index] : source;
+        }
+
+        // When the defender breaks Wu's posture, the torso rocks back.
+        // Keep the edge at the crossing, then let the grip travel with
+        // the chest through the first seven steps of that recoil.
+        internal static Pose BrokenHeavy(int contact, int elapsed)
+        {
+            Pose caught = GroundHeavyExit(contact, heavy[Mathf.Clamp(contact, 0, heavy.Length - 1)]);
+            return caught.Blend(ready[0], Mathf.SmoothStep(0f, 1f, elapsed / 7f));
         }
 
         // Hold contact for the shared stop, then let the elbow pick up the

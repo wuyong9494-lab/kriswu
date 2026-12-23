@@ -6185,14 +6185,14 @@ return;
             // A grounded odachi hitting steel did not strike the wielder's
             // body. Remember the contact key before the simulation cancels
             // the swing. Actual posture breaks retain their full stagger.
-            int turnedHeavy = !broken && !kick && atk.Hero == HeroId.WuYong &&
+            int turnedHeavy = !kick && atk.Hero == HeroId.WuYong &&
                 atk.CurrentMove == MoveId.Heavy && !atk.MoveStartedAirborne &&
                 atk.transform.position.y <= .04f ? atk.MoveAge : -1;
 #if UNITY_EDITOR
             if (CompareOldHeavyDeflectForTest) turnedHeavy = -1;
 #endif
             StopCourtSwing(attacker, broken ? SF4CourtTempo.BreakTicks : stun, broken ? .4f : push);
-            if (turnedHeavy >= 0) atk.ShowTurnedHeavy(turnedHeavy);
+            if (turnedHeavy >= 0) atk.ShowTurnedHeavy(turnedHeavy, broken);
             if (defender == 0)
             {
                 parryCountP1++;

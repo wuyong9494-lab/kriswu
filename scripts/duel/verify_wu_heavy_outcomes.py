@@ -6,8 +6,10 @@ import sys
 
 if __package__:
     from .verify_wu_cadence import rows, point
+    from .verify_wu_exits import peak_turn
 else:
     from verify_wu_cadence import rows, point
+    from verify_wu_exits import peak_turn
 
 
 def require(ok, message):
@@ -89,6 +91,9 @@ def verify(root):
             elif scenario == "break":
                 require(int(at["dizzy"]) > 0 and int(at["posture"]) == 420, "Suppressed break")
             if scenario in ("turned", "high", "low"):
+                for a,b,limit in (("s","e",16.), ("e","w",15.), ("b","t",15.)):
+                    turn = peak_turn(data[21:48],a,b)
+                    require(turn < limit, f"Jump at deflection {side} {scenario} {a}-{b}: {turn}")
                 ref = tracks[side, "turned"]
                 require(max(math.dist(point(a, n), point(b, n)) for a, b in zip(data, ref)
                             for n in ("s", "e", "w", "b", "t")) < .001, f"Hit history leaked {scenario}")

@@ -69,9 +69,9 @@ namespace BladeRift.SF4
 #endif
         // Presentation only. Two blades met without a body hit.
         internal bool CourtBladeRecoil;
-        internal void ShowTurnedHeavy(int contactAge)
+        internal void ShowTurnedHeavy(int contactAge, bool broken)
         {
-            CourtBladeRecoil = true;
+            CourtBladeRecoil = !broken;
             wuDisplay?.BeginHeavyRebound(contactAge);
         }
         private int courtSwingLine;
@@ -394,6 +394,11 @@ namespace BladeRift.SF4
             float finisherReturn, recoilReturn;
             int turnedHeavy = -1;
             public void BeginHeavyRebound(int contactAge) => turnedHeavy = contactAge;
+            public bool BreakingHeavy(SF4FighterController f) =>
+                turnedHeavy >= 0 && !f.CourtBladeRecoil && f.DizzyTicks > 0 &&
+                f.StunTicks > 0 && f.StunInitialTicks == SF4CourtTempo.BreakTicks &&
+                f.CurrentMove == MoveId.None && !f.IsGuarding && !f.IsGrappleVictim &&
+                f.KnockdownTicks == 0 && !f.IsDefeatedNow && f.UseCourtGuard;
             public bool LeavingCrossing => recoilReturn > 0f;
             public const float RecoilLift = 6f / 60f;
             MoveId startingCut, lastFormMove;
@@ -927,7 +932,9 @@ namespace BladeRift.SF4
                     pose = SF4WuSwordForm.ShowLine(pose, f.MoveAge, lineWeight);
                 }
                 pose = ReleaseGrip(f, pose, defending, dt);
-                if (!f.CourtBladeRecoil || f.CurrentMove != MoveId.None || f.StunTicks <= 0 ||
+                if (BreakingHeavy(f))
+                    pose = SF4WuSwordForm.BrokenHeavy(turnedHeavy, f.StunInitialTicks - f.StunTicks);
+                else if (!f.CourtBladeRecoil || f.CurrentMove != MoveId.None || f.StunTicks <= 0 ||
                     defending || f.DizzyTicks > 0)
                     turnedHeavy = -1;
                 else if (turnedHeavy >= 0)
@@ -1533,6 +1540,9 @@ namespace BladeRift.SF4
                     f.CurrentMove!=MoveId.ThrowForward && f.CurrentMove!=MoveId.ThrowBack)
                 {
                     TuckFreeArm(f,dt,defending);
+                    // Solve the broken posture against the final rib cage.
+                    // The hilt must not inherit a second turn from FollowHit.
+                    if (BreakingHeavy(f)) FollowHit(f,dt);
                     FrontForm(f,dt,defending);
                     return;
                 }
@@ -1723,7 +1733,8 @@ namespace BladeRift.SF4
 
             public void FollowHit(SF4FighterController f, float dt)
             {
-                if (!f.UseCourtGuard || f.StunTicks <= 0 || f.recoilZone != 1 ||
+                bool broken = BreakingHeavy(f);
+                if (!f.UseCourtGuard || f.StunTicks <= 0 || (!broken && f.recoilZone != 1) ||
                     f.spineBone == null || f.chestBone == null || f.spineBone == f.chestBone ||
                     f.CurrentMove != MoveId.None || f.desiredLocomotionClip != "hit" ||
                     f.IsGuarding || f.CourtBladeRecoil || f.transform.position.y > .04f ||
@@ -1749,7 +1760,7 @@ namespace BladeRift.SF4
                 }
                 const float catchUp = 8f / 60f, settle = 14f / 60f;
                 followTime += Mathf.Clamp(dt, 0f, .035f);
-                if (hitFacing * f.Facing <= 0f || followTime >= 23f/60f)
+                if (hitFacing * f.Facing <= 0f || followTime >= (broken ? 43f : 23f)/60f)
                 {
                     hitFacing = 0f;
                     return;
@@ -1762,8 +1773,11 @@ namespace BladeRift.SF4
                 showingHit = true;
                 hitSpine.Follow(f.spineBone, weight, true);
                 hitChest.Follow(f.chestBone, weight);
-                hitArm.Follow(arm, weight);
-                hitSleeve.Follow(sleeve, weight);
+                if (!broken)
+                {
+                    hitArm.Follow(arm, weight);
+                    hitSleeve.Follow(sleeve, weight);
+                }
                 // The unarmed hand must travel with this chest turn. Advancing
                 // the original short clip here lets it cut across the hilt.
                 hitFreeArm.Follow(freeArm, weight);
@@ -1777,12 +1791,16 @@ namespace BladeRift.SF4
                 float ticks = 60f * followTime;
                 if (freeArm != null)
                 {
-                    float fold = Mathf.Clamp01(Mathf.Min(ticks,23f-ticks)/6f);
+                    // Keep the empty sleeve back as the point comes down.
+                    // Release over twelve steps once it passes the guard.
+                    float fold = broken && ticks > 6f
+                        ? Mathf.SmoothStep(1f,0f,(ticks-31f)/12f)
+                        : Mathf.Clamp01(Mathf.Min(ticks,23f-ticks)/6f);
                     float lift = 7f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(ticks/6f));
                     var bend = new Vector3(-33f*f.Facing*fold,-29f*fold,(8f*fold+lift)*f.Facing);
                     hitFreeArm.Aim(Quaternion.AngleAxis(bend.magnitude,bend)*freeArm.rotation);
                 }
-                if (arm != null && hand != null && followTime < settle)
+                if (!broken && arm != null && hand != null && followTime < settle)
                 {
                     hitHand.Follow(hand, 0f);
                     Quaternion line = hand.rotation;
@@ -3159,7 +3177,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 }
                 else
                 {
-                    string hKey = LastHitWasHigh ? "hit_head" : (LastHitWasLow ? "hit_low" : "hit");
+                    string hKey = wuDisplay != null && wuDisplay.BreakingHeavy(this) ? "hit" :
+                        LastHitWasHigh ? "hit_head" : (LastHitWasLow ? "hit_low" : "hit");
                     desiredLocomotionClip = hKey;
                     float total = Mathf.Max(14f, StunInitialTicks);
                     float elapsed = Mathf.Max(0f, (StunInitialTicks - StunTicks) + subframeTicks);
@@ -5531,7 +5550,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 #if UNITY_EDITOR
             RecordRawHit();
 #endif
-            wuDisplay?.FollowHit(this, lastVisualDt);
+            if (wuDisplay != null && !wuDisplay.BreakingHeavy(this))
+                wuDisplay.FollowHit(this, lastVisualDt);
             // Use the final pose, including room offset and planted foot IK.
             UpdateContactShadows();
 

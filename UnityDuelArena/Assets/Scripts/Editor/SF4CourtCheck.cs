@@ -1825,7 +1825,8 @@ namespace BladeRift.SF4.Editor
                                     bool show = scenario switch
                                     {
                                         "high" or "low" => false,
-                                        "old" or "break" => tick>=18 && tick<48,
+                                        "old" => tick>=18 && tick<48,
+                                        "break" => tick>=18 && tick<70,
                                         _ => tick>=8 && tick<65
                                     };
                                     RecordContact(scenario,face,tick,show);
