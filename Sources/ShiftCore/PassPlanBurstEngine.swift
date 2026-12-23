@@ -868,7 +868,7 @@ public enum PassPlanBurstEngine: Sendable {
         return (sa.isEmpty ? "0" : String(sa)) == (sb.isEmpty ? "0" : String(sb))
     }
 
-    private static func normalizedTimeKey(_ s: String) -> String {
+    static func normalizedTimeKey(_ s: String) -> String {
         let norm = PassPlan.normalizedTime(s).trimmingCharacters(in: .whitespacesAndNewlines)
         return norm.isEmpty ? normalizedToken(s) : norm
     }
