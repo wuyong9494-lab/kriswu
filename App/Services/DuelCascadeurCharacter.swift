@@ -2684,6 +2684,7 @@ final class DuelCascadeurCharacterInstance {
     // SceneKit uses the glTF local axes. Keep the portrait crop separate
     // from the trailing lobby sword. The tap lifts the same rear grip and
     // returns along that arc without changing the hand or weapon socket.
+    // Keep the pommel clear of the cuff in projection as the torso sways.
     private typealias WuShowroomJoint = (index: Int, portrait: simd_quatf, rest: simd_quatf, lift: simd_quatf)
     private lazy var wuSalute: [WuShowroomJoint] = {
         guard asset.hero == .wuYong, asset.config.wuView != nil else { return [] }
@@ -2691,24 +2692,24 @@ final class DuelCascadeurCharacterInstance {
         let poses: [(String, simd_quatf, simd_quatf, simd_quatf)] = [
             ("WuView_arm_r",
              simd_quatf(ix: 0.75984051, iy: 0.24089016, iz: 0.43649729, r: 0.41723428),
-             simd_quatf(ix: 0.57222171, iy: 0.27317732, iz: 0.62708622, r: 0.45243711),
-             simd_quatf(ix: 0.50386320, iy: 0.29607076, iz: 0.64676792, r: 0.49005635)),
+             simd_quatf(ix: 0.58659039, iy: 0.26072697, iz: 0.64029447, r: 0.42184849),
+             simd_quatf(ix: 0.51830942, iy: 0.28699248, iz: 0.65718188, r: 0.46594274)),
             ("WuView_forearm_r",
              simd_quatf(ix: 0.42017506, iy: -0.23444603, iz: 0.05407401, r: 0.87496513),
-             simd_quatf(ix: 0.25643853, iy: 0.21546560, iz: 0.18260788, r: 0.92437450),
-             simd_quatf(ix: 0.30032412, iy: 0.21386566, iz: 0.21532607, r: 0.90426854)),
+             simd_quatf(ix: 0.32136588, iy: 0.21779409, iz: 0.23388154, r: 0.89139729),
+             simd_quatf(ix: 0.36899602, iy: 0.20590534, iz: 0.26512958, r: 0.86668981)),
             ("WuView_hand_r",
              simd_quatf(ix: -0.10288999, iy: -0.52429896, iz: -0.19292498, r: 0.82298493),
-             simd_quatf(ix: -0.15041017, iy: 0.20783991, iz: 0.10467942, r: 0.96084420),
-             simd_quatf(ix: -0.14081359, iy: 0.20484313, iz: 0.11634946, r: 0.96159952)),
+             simd_quatf(ix: -0.13740530, iy: 0.20318659, iz: 0.13493801, r: 0.96001392),
+             simd_quatf(ix: -0.14520481, iy: 0.20209585, iz: 0.12611201, r: 0.96029610)),
             ("WuView_biceps_twist_r",
              simd_quatf(angle: -0.47, axis: y),
-             simd_quatf(angle: -0.48888190, axis: y),
-             simd_quatf(angle: -0.48912317, axis: y)),
+             simd_quatf(angle: -0.49823276, axis: y),
+             simd_quatf(angle: -0.49685154, axis: y)),
             ("WuView_forearm_twist_r",
              simd_quatf(angle: -0.785, axis: y),
-             simd_quatf(angle: -0.00513851, axis: y),
-             simd_quatf(angle: -0.00828010, axis: y))
+             simd_quatf(angle: -0.00959454, axis: y),
+             simd_quatf(angle: -0.01074148, axis: y))
         ]
         var keys: [WuShowroomJoint] = []
         for (name, portrait, rest, lift) in poses {
