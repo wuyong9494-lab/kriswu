@@ -470,18 +470,18 @@ namespace BladeRift.SF4
             new Vector3(-13.410f, 36.942f, -27.654f),
             new Vector3(-16.118f, 36.653f, -24.334f),
             new Vector3(-11.482f, 35.537f, -17.146f),
-            new Vector3(-5.323f, 33.665f, -8.503f),
-            new Vector3(-12.907f, 32.025f, -2.023f),
-            new Vector3(-8.764f, 30.209f, 2.979f),
-            new Vector3(0.663f, 28.430f, 8.528f),
-            new Vector3(3.677f, 28.038f, 11.559f),
-            new Vector3(4.759f, 25.577f, 10.412f),
-            new Vector3(4.526f, 23.777f, 7.405f),
-            new Vector3(3.461f, 22.636f, 3.734f),
-            new Vector3(2.118f, 20.899f, -0.211f),
+            new Vector3(-8.813f, 34.141f, -8.506f),
+            new Vector3(-13.277f, 32.616f, -0.710f),
+            new Vector3(-12.166f, 31.516f, 8.537f),
+            new Vector3(-12.257f, 29.626f, 21.425f),
+            new Vector3(-17.396f, 27.666f, 31.647f),
+            new Vector3(-12.265f, 27.259f, 21.344f),
+            new Vector3(-9.882f, 23.546f, 13.880f),
+            new Vector3(1.143f, 21.592f, 13.800f),
+            new Vector3(3.426f, 26.036f, 0.911f),
             // The next three keys let the shoulder rise into the finisher.
-            new Vector3(-0.674f, 17.408f, 0.948f),
-            new Vector3(-1.598f, 11.230f, 1.170f),
+            new Vector3(-2.469f, 19.224f, -0.187f),
+            new Vector3(-1.950f, 12.326f, 0.635f),
             new Vector3(-1.048f, 4.550f, 0.954f),
         };
 
@@ -492,6 +492,54 @@ namespace BladeRift.SF4
             if (age <= 20) return shoulderArc[age - 3];
             // No third input. Ease out on the second cut's own recovery.
             return shoulderArc[17] * Mathf.SmoothStep(1f, 0f, (age - 20f) / 5f);
+        }
+
+        // Roll the grip about the guard-to-tip line as the left sleeve passes.
+        // The second column distributes that turn along the radius and ulna.
+        // Both columns are in degrees, indexed from the second strike's impact.
+        static readonly Vector2[] linkedRoll =
+        {
+            new Vector2(0f, 0.476f),
+            new Vector2(0f, 0.640f),
+            new Vector2(-3f, 0.214f),
+            new Vector2(-11f, -1.500f),
+            new Vector2(-21f, -3.863f),
+            new Vector2(-24f, -5.549f),
+            new Vector2(-25f, -4.672f),
+            new Vector2(-23f, -4.653f),
+            new Vector2(-10f, 1.780f),
+            // The last two forearm samples carry into the lift.
+            new Vector2(0f, 2.390f),
+            new Vector2(0f, 1.393f),
+        };
+
+        internal static Vector2 LinkedRoll(bool lift, int age)
+        {
+            if (lift) return age >= 0 && age < 2 ? linkedRoll[9 + age] : Vector2.zero;
+            if (age < 12 || age > 22) return Vector2.zero;
+            if (age <= 20) return linkedRoll[age - 12];
+            return linkedRoll[8] * Mathf.SmoothStep(1f, 0f, (age - 20f) / 3f);
+        }
+
+        // Keep the free elbow ahead of the guard, then unwind through the lift.
+        internal static float FreeElbowLead(int age)
+        {
+            return age switch
+            {
+                15 => .05f, 16 => .23f, 17 => .55f, 18 => .85f,
+                19 => 1f, 20 => .60f, 21 => .18f, _ => 0f
+            };
+        }
+
+        internal static Vector3 FreeShoulderArc(Vector3 socket, int age, float retract)
+        {
+            // Steer around the resting socket, retaining the clavicle length.
+            float turn = age switch { 18 => 21f, 19 => 16f, 20 => 8f, _ => retract };
+            float arc = age switch
+            {
+                16 => -3f, 17 => -10f, 18 => -28f, 19 => -66f, 20 => -46f, _ => 0f
+            };
+            return Quaternion.AngleAxis(arc, socket) * (Quaternion.AngleAxis(turn, Vector3.right) * socket);
         }
 
         internal static int TurnTicks => crossTurn.Length;

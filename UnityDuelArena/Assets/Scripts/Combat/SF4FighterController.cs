@@ -604,7 +604,19 @@ namespace BladeRift.SF4
                 Vector3 shoulder = arm.parent.TransformPoint(socket);
                 Vector3 upper = fore.position - arm.position;
                 Vector3 lower = hand.position - fore.position;
-                Vector3 aim = hand.position - shoulder;
+                Vector2 roll = SF4WuSwordForm.LinkedRoll(third, f.MoveAge);
+                // Move the wrist and palm together about the actual displayed
+                // segment. The grip stays local to the palm, including on a turn.
+                Vector3 wrist = hand.position;
+                Quaternion gripWorld = hand.rotation;
+                if (roll.x != 0f)
+                {
+                    f.SampleDisplayBlade(out Vector3 guard, out Vector3 point);
+                    Quaternion bank = Quaternion.AngleAxis(roll.x, point - guard);
+                    wrist = guard + bank * (wrist - guard);
+                    gripWorld = bank * gripWorld;
+                }
+                Vector3 aim = wrist - shoulder;
                 float distance = aim.magnitude;
                 Vector3 normal = Vector3.Cross(upper, lower);
                 if (distance < .001f || normal.sqrMagnitude < 1e-8f) return false;
@@ -619,7 +631,7 @@ namespace BladeRift.SF4
                 Quaternion swing = Quaternion.LookRotation(bend, nextUpper) *
                     Quaternion.Inverse(Quaternion.LookRotation(normal, upper));
                 Quaternion foreWorld = Quaternion.FromToRotation(lower, aim - nextUpper) * fore.rotation;
-                Quaternion gripWorld = hand.rotation;
+                foreWorld = Quaternion.AngleAxis(roll.y, nextUpper - aim) * foreWorld;
                 arm.localPosition = socket;
                 arm.rotation = swing * arm.rotation;
                 fore.rotation = foreWorld;
@@ -740,7 +752,9 @@ namespace BladeRift.SF4
                 retraction = cross ? target : Mathf.MoveTowards(retraction,0f,15f*dt);
                 // Sweep toward the trailing hip. A second, lateral component
                 // pushed the pauldron back in front of the grip on the near side.
-                freeArm.localPosition = Quaternion.AngleAxis(23f*retraction,Vector3.right) * freeSocket;
+                freeArm.localPosition = cross && stepToCross && f.MoveAge >= 16 && f.MoveAge <= 20
+                    ? SF4WuSwordForm.FreeShoulderArc(freeSocket, f.MoveAge, 23f * retraction)
+                    : Quaternion.AngleAxis(23f * retraction, Vector3.right) * freeSocket;
             }
 
             void RemoveFreeFold()
@@ -822,8 +836,10 @@ namespace BladeRift.SF4
                     pivot = f.MoveAge == 2 ? 3f :
                         Mathf.SmoothStep(17f, 0f, Mathf.InverseLerp(3f, 7f, f.MoveAge));
                 }
+                float leadSleeve = second ? SF4WuSwordForm.FreeElbowLead(f.MoveAge) :
+                    link && enter && linkedLift ? SF4WuSwordForm.FreeElbowLead(21 + f.MoveAge) : 0f;
                 if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
-                    lower <= 0f && clear <= 0f && trail == 0f && pivot == 0f) return;
+                    lower <= 0f && clear <= 0f && trail == 0f && pivot == 0f && leadSleeve == 0f) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
                 ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(.62f*f.Facing,0f,f.Facing));
@@ -850,6 +866,11 @@ namespace BladeRift.SF4
                 {
                     float low = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(3f, 8f, f.MoveAge));
                     ApplyWorldDeltaRotation(freeArm, -54f * low * openHandTurn, Vector3.forward * f.Facing);
+                }
+                if (leadSleeve > 0f)
+                {
+                    Vector3 arc = new Vector3(-41f * f.Facing, 18f, -32f * f.Facing);
+                    ApplyWorldDeltaRotation(freeArm, leadSleeve * arc.magnitude, arc);
                 }
                 freeResult = freeArm.localRotation;
                 folded = true;
