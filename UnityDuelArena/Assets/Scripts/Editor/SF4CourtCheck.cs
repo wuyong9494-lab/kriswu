@@ -1486,6 +1486,32 @@ namespace BladeRift.SF4.Editor
                 var freeHand=Array.Find(skeleton,x=>x.name=="WuView_hand_l");
                 var socket=freeArm!=null ? freeArm.localPosition : Vector3.zero;
                 var grip=Bone("weapon");
+                var thumb=Array.Find(skeleton,x=>x.name=="WuFit_Thumb3");
+                var indexBase=Array.Find(skeleton,x=>x.name=="WuFit_Index1");
+                var little=Array.Find(skeleton,x=>x.name=="WuFit_Little1");
+                using var wristLog=gripOnly ? new StreamWriter(Path.Combine(dir,"idle_wrist.csv"),false) : null;
+                wristLog?.WriteLine("side,test,t,face,move,guard,clock,elbow,flex,twist,palm,thumbLead,indexLead,"+
+                    "sx,sy,sz,ex,ey,ez,wx,wy,wz,gx,gy,gz,bx,by,bz,tx,ty,tz,shot");
+                void RecordGrip(int sideId,string action,int frame,bool photo)
+                {
+                    if (wristLog==null) return;
+                    f.SampleDisplayBlade(out var heel,out var point);
+                    var axis=(heel-grip.position).normalized;
+                    var lower=(hand.position-fore.position).normalized;
+                    var bend=Vector3.ProjectOnPlane(arm.position-fore.position,lower);
+                    float palm=indexBase && little ? Vector3.SignedAngle(bend,
+                        Vector3.ProjectOnPlane(indexBase.position-little.position,lower),lower) : float.NaN;
+                    float Lead(Transform digit) => digit && little ?
+                        Vector3.Dot(digit.position-little.position,axis) : float.NaN;
+                    string shot=photo ? $"idle_{sideId}_{action}_{frame:D3}.jpg" : "";
+                    wristLog.WriteLine(string.Join(",",sideId,action,frame,(int)f.Facing,(int)f.CurrentMove,
+                        f.IsGuarding?1:0,CourtNumber(f.PoseClockForTest),CourtNumber(Flex(fore)),
+                        CourtNumber(Flex(hand)),CourtNumber(Twist(hand.localRotation)),CourtNumber(palm),
+                        CourtNumber(Lead(thumb)),CourtNumber(Lead(indexBase)),CourtPos(arm.position),
+                        CourtPos(fore.position),CourtPos(hand.position),CourtPos(grip.position),
+                        CourtPos(heel),CourtPos(point),shot));
+                    if (photo) SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
+                }
                 // Record the visible shoulder against its unmodified animation
                 // sibling, in the live fight camera before any diagnostic cuts.
                 string shoulderFile = filmBrace ? "shoulder.csv" : "forward_shoulder.csv";
@@ -1858,6 +1884,8 @@ namespace BladeRift.SF4.Editor
                             (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply")))
                             RecordShoulder(side,key,tick,"");
                         // Keep the battle camera before the diagnostic cuts below.
+                        if (gripOnly && key=="combo" && tick>=110)
+                            RecordGrip(side,key,tick,tick>=126 && tick%3==0);
                         if (gripOnly && key=="combo" && tick<=75)
                             SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         if (filmCuts && ((key=="combo" && tick<=75) || (key=="tap" && tick>=6)))
@@ -2067,6 +2095,22 @@ namespace BladeRift.SF4.Editor
                     {
                         CaptureLines();
                         CapturePursuit();
+                        // Sample a complete weapon poise cycle after the other
+                        // cases so their combat clocks stay comparable.
+                        foreach (int facing in new[]{1,-1})
+                        {
+                            Begin(facing,3.2f);
+                            for (int t=0;t<240;t++)
+                            {
+                                Step(default,default);
+                                RecordGrip(facing,"hold",t,t%4==0);
+                            }
+                            for (int t=0;t<48;t++)
+                            {
+                                Step(new FighterInputState {guardHeld=t<20},default);
+                                RecordGrip(facing,"brace",t,t%2==0);
+                            }
+                        }
                     }
                 }
                 if (gripOnly) return;

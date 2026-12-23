@@ -51,9 +51,11 @@ namespace BladeRift.SF4
         };
         // The attack tracks end at ready. Only the grounded stance lets the
         // elbow hang below the pauldron, then fold under the hilt on the catch.
-        static readonly Pose relaxed = new Pose(0, new Quaternion(-0.1704799f,0.8785105f,0.4462587f,0.0030064f),
-            new Quaternion(0.3938928f,0.2304852f,-0.0538551f,0.8881580f),
-            new Quaternion(-0.1410238f,0.5239315f,0.1887484f,0.8185244f));
+        // Rest turns the elbow with the grip. Limit palm roll around the
+        // forearm without counter-rotating the blade in the hand.
+        static readonly Pose relaxed = new Pose(0, new Quaternion(-0.21117550f,0.89979381f,0.35825807f,-0.13201201f),
+            new Quaternion(0.24006442f,0.26388679f,-0.02827162f,0.93377382f),
+            new Quaternion(-0.15624060f,0.33209526f,0.10958569f,0.92373838f));
         static readonly Pose guard = new Pose(0, new Quaternion(-0.3135614f,0.8633647f,0.0816084f,-0.3868084f),
             new Quaternion(0.5192841f,0.0706025f,-0.1637774f,0.8357849f),
             new Quaternion(-0.1855607f,0.2073302f,0.0543035f,0.9589747f));

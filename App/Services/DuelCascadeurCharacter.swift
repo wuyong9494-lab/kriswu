@@ -2691,24 +2691,24 @@ final class DuelCascadeurCharacterInstance {
         let poses: [(String, simd_quatf, simd_quatf, simd_quatf)] = [
             ("WuView_arm_r",
              simd_quatf(ix: 0.75984051, iy: 0.24089016, iz: 0.43649729, r: 0.41723428),
-             simd_quatf(ix: 0.69757564, iy: 0.34729653, iz: 0.24042739, r: 0.57876422),
-             simd_quatf(ix: 0.65001960, iy: 0.35850756, iz: 0.29693283, r: 0.60064777)),
+             simd_quatf(ix: 0.57222171, iy: 0.27317732, iz: 0.62708622, r: 0.45243711),
+             simd_quatf(ix: 0.50386320, iy: 0.29607076, iz: 0.64676792, r: 0.49005635)),
             ("WuView_forearm_r",
              simd_quatf(ix: 0.42017506, iy: -0.23444603, iz: 0.05407401, r: 0.87496513),
-             simd_quatf(ix: 0.26387623, iy: 0.25404000, iz: 0.20591427, r: 0.90743172),
-             simd_quatf(ix: 0.26731646, iy: 0.24905547, iz: 0.20639695, r: 0.90769686)),
+             simd_quatf(ix: 0.25643853, iy: 0.21546560, iz: 0.18260788, r: 0.92437450),
+             simd_quatf(ix: 0.30032412, iy: 0.21386566, iz: 0.21532607, r: 0.90426854)),
             ("WuView_hand_r",
              simd_quatf(ix: -0.10288999, iy: -0.52429896, iz: -0.19292498, r: 0.82298493),
-             simd_quatf(ix: -0.12482082, iy: 0.59221112, iz: 0.18812981, r: 0.77350690),
-             simd_quatf(ix: -0.10750576, iy: 0.56386058, iz: 0.16240635, r: 0.80257582)),
+             simd_quatf(ix: -0.15041017, iy: 0.20783991, iz: 0.10467942, r: 0.96084420),
+             simd_quatf(ix: -0.14081359, iy: 0.20484313, iz: 0.11634946, r: 0.96159952)),
             ("WuView_biceps_twist_r",
              simd_quatf(angle: -0.47, axis: y),
-             simd_quatf(angle: -0.48642100, axis: y),
-             simd_quatf(angle: -0.48430218, axis: y)),
+             simd_quatf(angle: -0.48888190, axis: y),
+             simd_quatf(angle: -0.48912317, axis: y)),
             ("WuView_forearm_twist_r",
              simd_quatf(angle: -0.785, axis: y),
-             simd_quatf(angle: 0.43525603, axis: y),
-             simd_quatf(angle: 0.39427829, axis: y))
+             simd_quatf(angle: -0.00513851, axis: y),
+             simd_quatf(angle: -0.00828010, axis: y))
         ]
         var keys: [WuShowroomJoint] = []
         for (name, portrait, rest, lift) in poses {
