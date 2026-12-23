@@ -1577,6 +1577,9 @@ namespace BladeRift.SF4.Editor
                 // cut. Keep the longer return study in its own capture pass.
                 bool filmCuts = defenseOnly && !filmBrace && !finishBrace && !gripOnly && !fitOnly;
                 bool fullArc = filmCuts && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
+                // The fit reel uses the same 60 Hz telemetry, without the
+                // redundant stills used by the separate grip and scene audits.
+                bool filmFit = fitOnly && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
                 var formKeys = (fullArc || fitOnly) && armLog!=null
                     ? new HashSet<string>(StringComparer.Ordinal) {
                         "jab","up","down","back","forward","heavy","kick","kickU","kickD","kickF","kickB","combo","reply"
@@ -1927,7 +1930,7 @@ namespace BladeRift.SF4.Editor
                         string liveJpeg=null;
                         void SaveLiveJpeg(string name,bool warmup=false)
                         {
-                            if (fitOnly) return;
+                            if (fitOnly && (!filmFit || !name.StartsWith("form_",StringComparison.Ordinal))) return;
                             var destination=Path.Combine(dir,name);
                             if (liveJpeg==null)
                             {
@@ -2125,7 +2128,7 @@ namespace BladeRift.SF4.Editor
                                 (key=="jab"||key=="reply")) phase=4;
                             if(key=="block" && tick==14) phase=5;
                             string shot=path;
-                            if(phase!=0 && !fitOnly)
+                            if(phase!=0 && (!fitOnly || filmFit))
                             {
                                 string tag=phase==1?"raise":phase==2?"impact":phase==3?"recover":phase==4?"idle":"guard";
                                 shot=$"front_{(side>0?"R":"L")}_{key}_{tag}.jpg";
@@ -2408,7 +2411,7 @@ namespace BladeRift.SF4.Editor
                             var root=f.transform.position;
                             string shot="";
                             if (fitOnly && facing==1) RecordRig(key,facing,t);
-                            if(!fitOnly && (t%4==0 || exit==1))
+                            if((!fitOnly || filmFit) && (t%4==0 || exit==1))
                             {
                                 shot=$"carry_{facing}_{key}_{t:000}.jpg";
                                 SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
@@ -2455,7 +2458,7 @@ namespace BladeRift.SF4.Editor
                                 {
                                     MeasureSwordHand(pixels,cam,f,g,grip,"open",t,mesh);
                                     file=$"flinch_{facing}_{t:D3}.jpg";
-                                    if(!fitOnly) SaveCourtFrame(h,Path.Combine(dir,file),rt,img,false,false);
+                                    if(!fitOnly || filmFit) SaveCourtFrame(h,Path.Combine(dir,file),rt,img,false,false);
                                 }
                                 if (fitOnly && facing==1) RecordRig("flinch",facing,t);
                                 impact.WriteLine(string.Join(",",t,(int)f.Facing,f.Health,g.Health,

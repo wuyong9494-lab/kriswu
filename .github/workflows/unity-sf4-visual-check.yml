@@ -27,7 +27,7 @@ jobs:
     # The bridge can spend 24+ minutes in its first llvmpipe draw.
     # Full sword arcs also render both facings and 1,600+ match frames.
     # Allow time for the second side and reserve four minutes for upload.
-    timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 64 || contains(github.event.head_commit.message, '[frost-only]') && 49 || contains(github.event.head_commit.message, '[sword-arcs]') && 45 || 35 }}
+    timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 64 || contains(github.event.head_commit.message, '[frost-only]') && 49 || contains(github.event.head_commit.message, '[sword-arcs]') && 67 || 35 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,7 +79,7 @@ jobs:
 
       - name: Check four rigs, mirrored holds and transitions in Unity
         # Leave time to retain the finished frames if the software renderer stalls.
-        timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || contains(github.event.head_commit.message, '[sword-arcs]') && 41 || 31 }}
+        timeout-minutes: ${{ (contains(github.event.head_commit.message, '[impact]') || contains(github.event.head_commit.message, '[blade-resume]') || contains(github.event.head_commit.message, '[blade-finish]')) && 60 || contains(github.event.head_commit.message, '[frost-only]') && 45 || contains(github.event.head_commit.message, '[sword-arcs]') && 63 || 31 }}
         env:
           COURT_ARCS: ${{ contains(github.event.head_commit.message, '[sword-arcs]') && '1' || '0' }}
           CAPTURE_NOTE: ${{ github.event.head_commit.message }}
@@ -176,6 +176,13 @@ jobs:
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
           if [[ "$ENTRY" == CaptureSwordFit ]]; then
             python3 scripts/duel/verify_wu_fit.py build/sf4-screenshots
+            if [[ "$COURT_ARCS" == 1 ]]; then
+              bad=0
+              python3 scripts/duel/verify_front_guard.py build/sf4-screenshots/ward.csv --require-images || bad=1
+              python3 scripts/duel/verify_wu_flinch.py build/sf4-screenshots || bad=1
+              python3 scripts/duel/verify_wu_steel.py build/sf4-screenshots/ward.csv || bad=1
+              exit "$bad"
+            fi
             exit 0
           fi
           if [[ "$ENTRY" == CaptureGrip ]]; then
