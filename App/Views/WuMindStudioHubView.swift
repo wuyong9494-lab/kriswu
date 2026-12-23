@@ -5,18 +5,25 @@ import SwiftUI
 /// plus a compact drawer/tab for PPT, 3D, Voice, Code, Tender & Agent OS.
 struct WuMindStudioHubView: View {
     enum StudioSection: String, CaseIterable, Identifiable {
+        case tools = "全部"
         case video = "视频"
         case drama = "短剧"
         case image = "图片"
-        case tools = "更多"
-        var id: String { rawValue }
+        var id: String {
+            switch self {
+            case .tools: return "tools"
+            case .video: return "video"
+            case .drama: return "drama"
+            case .image: return "image"
+            }
+        }
 
         var icon: String {
             switch self {
+            case .tools: return "square.grid.2x2.fill"
             case .video: return "film.stack.fill"
             case .drama: return "clapperboard.fill"
             case .image: return "photo.on.rectangle.angled"
-            case .tools: return "square.grid.2x2.fill"
             }
         }
     }
@@ -36,7 +43,7 @@ struct WuMindStudioHubView: View {
     let onStartDeepResearch: () -> Void
     var onOpenConversation: ((UUID) -> Void)? = nil
 
-    @State private var selectedSection: StudioSection = .video
+    @State private var selectedSection: StudioSection = .tools
     @State private var showingDramaAPIConfig = false
 
     private var isDarkroom: Bool {
@@ -78,6 +85,7 @@ struct WuMindStudioHubView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("wumind.studio.tab.\(sec.id)")
                 }
                 Spacer(minLength: 0)
             }

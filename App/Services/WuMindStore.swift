@@ -274,7 +274,7 @@ final class WuMindStore: ObservableObject {
 
     func rebuildManagedCatalogCache() {
         let source = managedCatalogModels.isEmpty ? (managedConfig.callableModels ?? []) : managedCatalogModels
-        let callable = source.filter { $0.enabled && !$0.isDeprecated }
+        let callable = source.filter { $0.enabled && !$0.isDeprecated && $0.isPriced }
         _cachedCallableCatalogModels = callable
 
         let chatCatalog = callable.filter(\.supportsChat)

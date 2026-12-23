@@ -1927,7 +1927,7 @@ export async function handleRealtimeWebSocketProxy(request, env, { json, authent
         ? evt.data.replaceAll(upstreamKey, "[redacted]") : evt.data;
       if (!ended) serverWS.send(data);
     } catch { closeSession(); }
-    // Meter real token usage on response.done events!
+    // Meter real split-token usage on response.done events!
     if (typeof evt.data === "string" && evt.data.includes("response.done")) {
       try {
         const parsed = JSON.parse(evt.data);
@@ -1935,8 +1935,9 @@ export async function handleRealtimeWebSocketProxy(request, env, { json, authent
           const u = parsed.response.usage;
           const inTok = Number(u.input_tokens || 0);
           const outTok = Number(u.output_tokens || 0);
-          // Audio realtime estimate: ¥240 / 1M input, ¥480 / 1M output (conservative CNY equivalent of $32/$64)
-          const costMicros = Math.max(1000, Math.round(inTok * 240 + outTok * 480));
+          const billing = computeRealtimeVoiceCostMicros(u, connectedModel, env);
+          const costMicros = billing.retailMicros;
+          const upstreamMicros = billing.upstreamMicros;
           if (exempt) {
             await recordAdminExemptUsage(env, {
               userID: user.id,
@@ -1945,28 +1946,33 @@ export async function handleRealtimeWebSocketProxy(request, env, { json, authent
               model: connectedModel,
               promptTokens: inTok,
               completionTokens: outTok,
-              upstreamCostMicros: costMicros,
+              upstreamCostMicros: upstreamMicros,
               note: `实时语音 · ${connectedModel}`,
             });
           } else {
-            // Atomic balance deduction to avoid lost-update races under concurrent requests
-            await env.DB.prepare(
-              `UPDATE users
-               SET total_spent_micros = total_spent_micros + MIN(balance_micros, ?),
-                   upstream_spent_micros = upstream_spent_micros + ?,
-                   balance_micros = MAX(0, balance_micros - ?),
-                   updated_at = datetime('now')
-               WHERE id = ?`
-            ).bind(costMicros, costMicros, costMicros, user.id).run();
+            // Single atomic D1 transaction: INSERT ledger from pre-update balance FIRST,
+            // then UPDATE users balance — guarantees cost_micros === exact deducted amount!
+            const note = `实时语音 · ${connectedModel}`;
+            const providerName = aihubmixKey ? "aihubmix" : "openAI";
+            await env.DB.batch([
+              env.DB.prepare(
+                `INSERT INTO ledger
+                 (user_id, kind, provider, model, prompt_tokens, completion_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, note)
+                 SELECT id, 'realtime_voice', ?, ?, ?, ?, MIN(balance_micros, ?), ?, balance_micros, MAX(0, balance_micros - ?), 'production', ?
+                 FROM users
+                 WHERE id = ?`
+              ).bind(providerName, connectedModel, inTok, outTok, costMicros, upstreamMicros, costMicros, note, user.id),
+              env.DB.prepare(
+                `UPDATE users
+                 SET total_spent_micros = total_spent_micros + MIN(balance_micros, ?),
+                     upstream_spent_micros = upstream_spent_micros + ?,
+                     balance_micros = MAX(0, balance_micros - ?),
+                     updated_at = datetime('now')
+                 WHERE id = ?`
+              ).bind(costMicros, upstreamMicros, costMicros, user.id),
+            ]);
             const updatedRow = await env.DB.prepare("SELECT balance_micros FROM users WHERE id = ?").bind(user.id).first();
             const after = Number(updatedRow?.balance_micros || 0);
-            const before = after + costMicros;
-            const deducted = Math.max(0, before - after);
-            await env.DB.prepare(
-              `INSERT INTO ledger
-               (user_id, kind, provider, model, prompt_tokens, completion_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, note)
-               VALUES (?, 'realtime_voice', ?, ?, ?, ?, ?, ?, ?, ?, 'production', ?)`
-            ).bind(user.id, aihubmixKey ? "aihubmix" : "openAI", connectedModel, inTok, outTok, deducted, costMicros, before, after, `实时语音 · ${connectedModel}`).run();
             if (after <= 0) {
               try { serverWS.close(1008, "insufficient_balance"); } catch {}
               try { upstreamWS.close(); } catch {}
@@ -1981,4 +1987,89 @@ export async function handleRealtimeWebSocketProxy(request, env, { json, authent
   });
 
   return new Response(null, { status: 101, webSocket: clientWS });
+}
+
+/**
+ * Exact split-token realtime voice billing (text / audio / cached / image) at 1.50× official USD base.
+ * Returns both upstream cost and retail charge in micro-yuan (1 yuan = 1_000_000 micros).
+ */
+export function computeRealtimeVoiceCostMicros(usage, modelID = "gpt-realtime-2.1", env = {}) {
+  const fx = Number(env?.USD_TO_CNY_RATE || 7.25);
+  const safeFx = Number.isFinite(fx) && fx > 0 ? fx : 7.25;
+  const markup = 1.5;
+  const isMini = /mini/i.test(String(modelID || ""));
+  const rates = isMini
+    ? { textIn: 0.60, textOut: 2.40, audioIn: 10.0, audioOut: 20.0, cacheIn: 0.30, imageIn: 1.25, imageCacheIn: 0.125 }
+    : { textIn: 4.00, textOut: 24.00, audioIn: 32.0, audioOut: 64.0, cacheIn: 0.40, imageIn: 5.00, imageCacheIn: 0.50 };
+
+  const inTotal = Math.max(0, Number(usage?.input_tokens || 0));
+  const outTotal = Math.max(0, Number(usage?.output_tokens || 0));
+  const inDetails = usage?.input_token_details && typeof usage.input_token_details === "object"
+    ? usage.input_token_details
+    : null;
+  const outDetails = usage?.output_token_details && typeof usage.output_token_details === "object"
+    ? usage.output_token_details
+    : null;
+
+  let inputUSD = 0;
+  if (inDetails) {
+    const cachedTotal = Math.max(0, Number(inDetails.cached_tokens || 0));
+    const cachedDetails = inDetails.cached_tokens_details && typeof inDetails.cached_tokens_details === "object"
+      ? inDetails.cached_tokens_details
+      : {};
+    const cachedImg = Math.min(cachedTotal, Math.max(0, Number(cachedDetails.image_tokens || 0)));
+    const cachedTextExplicit = Math.max(0, Number(cachedDetails.text_tokens || 0));
+    const cachedAudioExplicit = Math.max(0, Number(cachedDetails.audio_tokens || 0));
+    const cachedTextAudio = Math.max(0, cachedTotal - cachedImg);
+
+    const rawTextIn = Math.max(0, Number(inDetails.text_tokens || 0));
+    const rawAudioIn = Math.max(0, Number(inDetails.audio_tokens || 0));
+    const rawImgIn = Math.max(0, Number(inDetails.image_tokens || 0));
+
+    // Subtract cached tokens from raw buckets so cached tokens are never double-charged!
+    let remTextAudioCache = Math.max(0, cachedTextAudio - cachedTextExplicit - cachedAudioExplicit);
+    let nonCachedText = Math.max(0, rawTextIn - cachedTextExplicit);
+    let nonCachedAudio = Math.max(0, rawAudioIn - cachedAudioExplicit);
+    if (remTextAudioCache > 0) {
+      const deductFromText = Math.min(nonCachedText, remTextAudioCache);
+      nonCachedText -= deductFromText;
+      remTextAudioCache -= deductFromText;
+      const deductFromAudio = Math.min(nonCachedAudio, remTextAudioCache);
+      nonCachedAudio -= deductFromAudio;
+    }
+    const nonCachedImg = Math.max(0, rawImgIn - cachedImg);
+
+    if (rawTextIn === 0 && rawAudioIn === 0 && rawImgIn === 0 && inTotal > 0) {
+      const nonCachedFallback = Math.max(0, inTotal - cachedTotal);
+      inputUSD = (nonCachedFallback * rates.audioIn + cachedTextAudio * rates.cacheIn + cachedImg * rates.imageCacheIn) / 1_000_000;
+    } else {
+      inputUSD = (
+        nonCachedText * rates.textIn +
+        nonCachedAudio * rates.audioIn +
+        nonCachedImg * rates.imageIn +
+        cachedTextAudio * rates.cacheIn +
+        cachedImg * rates.imageCacheIn
+      ) / 1_000_000;
+    }
+  } else {
+    inputUSD = (inTotal * rates.audioIn) / 1_000_000;
+  }
+
+  let outputUSD = 0;
+  if (outDetails) {
+    const textOut = Math.max(0, Number(outDetails.text_tokens || 0));
+    const audioOut = Math.max(0, Number(outDetails.audio_tokens || 0));
+    if (textOut === 0 && audioOut === 0 && outTotal > 0) {
+      outputUSD = (outTotal * rates.audioOut) / 1_000_000;
+    } else {
+      outputUSD = (textOut * rates.textOut + audioOut * rates.audioOut) / 1_000_000;
+    }
+  } else {
+    outputUSD = (outTotal * rates.audioOut) / 1_000_000;
+  }
+
+  const totalUSD = Math.max(0, inputUSD + outputUSD);
+  const upstreamMicros = Math.max(1000, Math.ceil(totalUSD * safeFx * 1_000_000));
+  const retailMicros = Math.max(1000, Math.ceil(totalUSD * safeFx * markup * 1_000_000));
+  return { totalUSD, upstreamMicros, retailMicros };
 }

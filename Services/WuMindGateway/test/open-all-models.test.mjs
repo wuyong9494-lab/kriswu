@@ -85,7 +85,7 @@ test("OPEN_ALL_MODELS exposes flagship chat/image/video models on empty D1 with 
 
   for (const m of models) {
     assert.equal(m.enabled, true, `${m.id} should be enabled`);
-    assert.equal(m.probeStatus, "verified", `${m.id} should be verified`);
+    assert.equal(m.probeStatus, "unverified", `${m.id} must honestly report unverified before a real live probe`);
     const positivePrice = m.pricingMode === "token"
       ? (Number(m.inputPricePerMillion) > 0 || Number(m.outputPricePerMillion) > 0)
       : Number(m.unitPriceYuan) > 0;
@@ -93,7 +93,7 @@ test("OPEN_ALL_MODELS exposes flagship chat/image/video models on empty D1 with 
   }
 });
 
-test("admin discover with autoOpen prices and enables custom unpriced models in 1 step", async () => {
+test("admin discover with autoOpen prices models with official metadata and blocks unpriced models honestly", async () => {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(schemaSql);
   const env = makeEnv(sqlite, { OPEN_ALL_MODELS: "false" });
@@ -101,12 +101,19 @@ test("admin discover with autoOpen prices and enables custom unpriced models in 
 
   globalThis.fetch = async (url) => {
     const u = String(url);
-    if (u.includes("/models")) {
+    if (u.includes("/api/v1/models")) {
+      return new Response(JSON.stringify({
+        data: [
+          { model_id: "custom-priced-llm-2026", pricing: { input: 1.0, output: 4.0, cache_read: 0.1 }, input_modalities: "text", reasoning: true },
+        ],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("/v1/models")) {
       return new Response(JSON.stringify({
         data: [
           { id: "gpt-4o-mini" },
+          { id: "custom-priced-llm-2026" },
           { id: "custom-brand-new-llm-2026" },
-          { id: "custom-new-image-gen" },
         ],
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
@@ -129,34 +136,43 @@ test("admin discover with autoOpen prices and enables custom unpriced models in 
     assert.equal(data.autoOpened, true);
     assert.ok(data.totalDiscovered >= 3);
 
-    const customChat = data.models.find((m) => m.id === "custom-brand-new-llm-2026");
-    assert.ok(customChat, "custom chat model discovered");
-    assert.equal(customChat.enabled, true);
-    assert.equal(customChat.probeStatus, "verified");
-    assert.equal(customChat.pricingStatus, "priced");
-    assert.ok(customChat.inputPricePerMillion > 0 && customChat.outputPricePerMillion > 0);
+    const pricedChat = data.models.find((m) => m.id === "custom-priced-llm-2026");
+    assert.ok(pricedChat, "custom priced chat model discovered");
+    assert.equal(pricedChat.enabled, true);
+    assert.equal(pricedChat.probeStatus, "unverified", "discovery must never write fake verified");
+    assert.equal(pricedChat.pricingStatus, "priced");
+    assert.equal(pricedChat.supportsThinking, true);
+    assert.equal(pricedChat.supportedParams.supportsVision, false);
+    assert.ok(pricedChat.inputPricePerMillion > 0 && pricedChat.outputPricePerMillion > 0);
+
+    const unpricedChat = data.models.find((m) => m.id === "custom-brand-new-llm-2026");
+    assert.ok(unpricedChat, "unpriced model recorded in catalog");
+    assert.equal(unpricedChat.enabled, false, "unpriced model must stay disabled");
+    assert.equal(unpricedChat.pricingStatus, "pending_pricing");
+    assert.equal(unpricedChat.probeStatus, "unverified");
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test("resolveCatalogModelForExecution allows uncatalogued passthrough models with non-zero fallback pricing when OPEN_ALL_MODELS=true", async () => {
+test("resolveCatalogModelForExecution blocks unpriced passthrough models and allows verified-price models as unverified", async () => {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(schemaSql);
   const env = makeEnv(sqlite);
   const parseAllowlist = () => new Set();
 
-  const chatRes = await resolveCatalogModelForExecution(env, { pricing: [] }, "some-brand-new-chat-v9", "chat", parseAllowlist);
-  assert.ok(!chatRes.error, `expected success, got ${chatRes.error}`);
-  assert.equal(chatRes.model.upstreamProvider, "aihubmix");
-  assert.ok(chatRes.model.inputPricePerMillion > 0 && chatRes.model.outputPricePerMillion > 0);
+  const unpricedRes = await resolveCatalogModelForExecution(env, { pricing: [] }, "some-brand-new-chat-v9", "chat", parseAllowlist);
+  assert.equal(unpricedRes.code, "model_unpriced");
+  assert.equal(unpricedRes.status, 403);
 
   const imgRes = await resolveCatalogModelForExecution(env, { pricing: [] }, "gpt-image-2", "image_edit", parseAllowlist);
   assert.ok(!imgRes.error, `expected success, got ${imgRes.error}`);
+  assert.equal(imgRes.model.probeStatus, "unverified");
   assert.ok(imgRes.model.unitPriceYuan > 0);
 
   const vidRes = await resolveCatalogModelForExecution(env, { pricing: [] }, "veo-3.1-fast-generate-preview", "video", parseAllowlist);
   assert.ok(!vidRes.error, `expected success, got ${vidRes.error}`);
+  assert.equal(vidRes.model.probeStatus, "unverified");
   assert.ok(vidRes.model.unitPriceYuan > 0);
 });
 

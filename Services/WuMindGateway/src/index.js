@@ -39,6 +39,7 @@ import {
   getPublicCallableModels,
   resolveCatalogModelForExecution,
   isOpenAllModelsEnabled,
+  refreshOfficialPricesFromAIHubMix,
 } from "./model-catalog.js";
 import {
   handleManagedImageRoute,
@@ -466,14 +467,19 @@ function estimateTokens(text) {
   return Math.max(1, Math.ceil(utf8Bytes / 3));
 }
 
-function computeCostMicros(pricingItem, promptTokens, completionTokens, reasoningTokens) {
+export function computeCostMicros(pricingItem, promptTokens, completionTokens, reasoningTokens = 0, options = {}) {
   const inputPrice = Math.max(0, Number(pricingItem.inputPricePerMillion || 0));
   const outputPrice = Math.max(0, Number(pricingItem.outputPricePerMillion || 0));
-  const totalOut = Math.max(0, Number(completionTokens || 0)) + Math.max(0, Number(reasoningTokens || 0));
+  const cachePrice = Math.max(0, Number(pricingItem.cachePricePerMillion || 0));
   const totalIn = Math.max(0, Number(promptTokens || 0));
-  // cost in Yuan = (totalIn * inputPrice + totalOut * outputPrice) / 1_000_000
-  // cost in micro-yuan = totalIn * inputPrice + totalOut * outputPrice
-  const rawMicros = Math.ceil(totalIn * inputPrice + totalOut * outputPrice);
+  const cachedIn = Math.min(totalIn, Math.max(0, Number(options?.cachedPromptTokens || 0)));
+  const uncachedIn = Math.max(0, totalIn - cachedIn);
+  const comp = Math.max(0, Number(completionTokens || 0));
+  const reason = Math.max(0, Number(reasoningTokens || 0));
+  const totalOut = options?.reasoningIncludedInCompletion ? Math.max(comp, reason) : (comp + reason);
+  // cost in micro-yuan = uncachedIn * inputPrice + cachedIn * (cachePrice or inputPrice) + totalOut * outputPrice
+  const effCachePrice = cachePrice > 0 ? cachePrice : inputPrice;
+  const rawMicros = Math.ceil(uncachedIn * inputPrice + cachedIn * effCachePrice + totalOut * outputPrice);
   return Math.max(100, rawMicros); // minimum ¥0.0001 per non-empty billed turn
 }
 
@@ -896,11 +902,14 @@ function resolveGatewayChatCapabilities(pricingItem, upstream) {
   const isOSeries = /^o[134](-|$)/.test(id) || /\/o[134](-|$)/.test(id);
   const isGPT5 = id.startsWith("gpt-5") || id.includes("/gpt-5");
 
-  // Vision support (never silently drop images for text-only models like deepseek-chat / deepseek-reasoner!)
-  let supportsVision = true;
+  // Vision support (never silently drop images for text-only models like deepseek-chat / coding-kimi-k3.2-flash!)
+  const isTextOnlyKimi =
+    id.startsWith("coding-kimi") ||
+    ((id.includes("kimi-k2") || id.includes("kimi-k3")) && !id.includes("vl") && !id.includes("vision"));
+  let supportsVision = pricingItem?.supportedParams?.supportsVision !== false;
   if (isDeepSeek) {
     supportsVision = id.includes("vl") || id.includes("ocr");
-  } else if (id === "o1-mini" || id.startsWith("o1-mini-") || id.startsWith("o3-mini") || id.includes("gpt-3.5")) {
+  } else if (id === "o1-mini" || id.startsWith("o1-mini-") || id.startsWith("o3-mini") || id.includes("gpt-3.5") || isTextOnlyKimi) {
     supportsVision = false;
   }
 
@@ -913,7 +922,7 @@ function resolveGatewayChatCapabilities(pricingItem, upstream) {
       thinkingProtocol = "deepseek_thinking";
     }
   } else if (isClaude) {
-    if (supportsThinking || id.includes("3-7") || id.includes("3.7") || id.includes("4-") || id.includes("4.") || id.includes("sonnet-4") || id.includes("opus-4") || id.includes("thinking")) {
+    if (supportsThinking || id.includes("3-7") || id.includes("3.7") || /claude-(?:sonnet|opus|haiku)-[4-9]/.test(id) || /claude-[4-9][.-]/.test(id) || id.includes("thinking")) {
       supportsThinking = true;
       thinkingProtocol = upstream.style === "claude" ? "claude_thinking" : "openai_reasoning_effort";
     }
@@ -1206,7 +1215,7 @@ async function handleChatCompletions(request, env, ctx) {
         promptTokens,
         completionTokens,
         reasoningTokens,
-        upstreamCostMicros: actualMicros,
+        upstreamCostMicros: Math.max(100, Math.round(actualMicros / 1.5)),
         note,
       });
     }
@@ -1356,6 +1365,8 @@ async function handleChatCompletions(request, env, ctx) {
       let promptTokens = fallbackPromptTokens;
       let completionTokens = 0;
       let reasoningTokens = 0;
+      let cachedPromptTokens = 0;
+      let providerReportedCompletion = false;
       let collectedContent = "";
       let collectedReasoning = "";
       let clientDisconnected = false;
@@ -1379,9 +1390,14 @@ async function handleChatCompletions(request, env, ctx) {
               observeModel(traceFrame, obj.model);
               if (obj.usage) {
                 if (typeof obj.usage.prompt_tokens === "number") promptTokens = obj.usage.prompt_tokens;
-                if (typeof obj.usage.completion_tokens === "number") completionTokens = obj.usage.completion_tokens;
+                if (typeof obj.usage.completion_tokens === "number") {
+                  completionTokens = obj.usage.completion_tokens;
+                  providerReportedCompletion = true;
+                }
                 const rt = obj.usage.completion_tokens_details?.reasoning_tokens;
                 if (typeof rt === "number") reasoningTokens = rt;
+                const ct = obj.usage.prompt_tokens_details?.cached_tokens ?? obj.usage.prompt_cache_hit_tokens;
+                if (typeof ct === "number") cachedPromptTokens = ct;
               }
               const delta = obj.choices?.[0]?.delta;
               if (delta) {
@@ -1410,7 +1426,13 @@ async function handleChatCompletions(request, env, ctx) {
         if (collectedContent || collectedReasoning) {
           if (completionTokens === 0) completionTokens = estimateTokens(collectedContent);
           if (reasoningTokens === 0 && collectedReasoning) reasoningTokens = estimateTokens(collectedReasoning);
-          const actualMicros = computeCostMicros(pricingItem, promptTokens, completionTokens, reasoningTokens);
+          const actualMicros = computeCostMicros(
+            pricingItem,
+            promptTokens,
+            completionTokens,
+            reasoningTokens,
+            { reasoningIncludedInCompletion: providerReportedCompletion, cachedPromptTokens }
+          );
           const receipt = await settleOrRecordExempt({
             actualMicros,
             promptTokens,
@@ -1521,6 +1543,7 @@ async function handleChatCompletions(request, env, ctx) {
         const decoder = new TextDecoder();
         let buffer = "";
         let promptTokens = fallbackPromptTokens;
+        let cachedPromptTokens = 0;
         let completionTokens = 0;
         let collectedContent = "";
         let collectedReasoning = "";
@@ -1546,7 +1569,8 @@ async function handleChatCompletions(request, env, ctx) {
                 const obj = JSON.parse(payloadStr);
                 observeModel(traceFrame, obj.message?.model);
                 if (obj.type === "message_start" && typeof obj.message?.usage?.input_tokens === "number") {
-                  promptTokens = obj.message.usage.input_tokens;
+                  cachedPromptTokens = Number(obj.message.usage.cache_read_input_tokens || 0);
+                  promptTokens = obj.message.usage.input_tokens + cachedPromptTokens;
                 } else if (obj.type === "message_delta") {
                   refused ||= isClaudeRefusal(obj.delta);
                   if (typeof obj.usage?.output_tokens === "number") {
@@ -1583,7 +1607,13 @@ async function handleChatCompletions(request, env, ctx) {
           if (refused && !clientDisconnected) await writer.write(encoder.encode(claudeRefusalFrame())).catch(() => {});
           if (collectedContent || collectedReasoning || (refused && providerReportedUsage)) {
             if (completionTokens === 0 && !providerReportedUsage) completionTokens = estimateTokens(collectedContent + collectedReasoning);
-            const actualMicros = computeCostMicros(pricingItem, promptTokens, completionTokens, 0);
+            const actualMicros = computeCostMicros(
+              pricingItem,
+              promptTokens,
+              completionTokens,
+              0,
+              { reasoningIncludedInCompletion: true, cachedPromptTokens }
+            );
             const receipt = await settleOrRecordExempt({
               actualMicros,
               promptTokens,
@@ -1624,13 +1654,14 @@ async function handleChatCompletions(request, env, ctx) {
 
     // Backwards-compatible non-streaming JSON fallback if proxy returned application/json
     const data = await res.json();
+    const jsonCachedIn = Number(data.usage?.cache_read_input_tokens || 0);
     if (isClaudeRefusal(data)) {
       const frames = [claudeRefusalFrame()];
       if (typeof data.usage?.output_tokens === "number") {
-        const promptTokens = Number(data.usage.input_tokens ?? fallbackPromptTokens);
+        const promptTokens = Number(data.usage.input_tokens ?? fallbackPromptTokens) + jsonCachedIn;
         const completionTokens = data.usage.output_tokens;
         const receipt = await settleOrRecordExempt({
-          actualMicros: computeCostMicros(pricingItem, promptTokens, completionTokens, 0),
+          actualMicros: computeCostMicros(pricingItem, promptTokens, completionTokens, 0, { reasoningIncludedInCompletion: true, cachedPromptTokens: jsonCachedIn }),
           promptTokens, completionTokens, reasoningTokens: 0,
           note: "模型拒答 · 上游用量",
           responsePayload: { failureCode: "model_refused", outputComplete: false },
@@ -1648,9 +1679,9 @@ async function handleChatCompletions(request, env, ctx) {
       await releaseIfReserved("claude_empty");
       return json({ error: "Claude 未返回有效内容，本次未扣费。" }, 502);
     }
-    const promptTokens = Number(data.usage?.input_tokens || fallbackPromptTokens);
+    const promptTokens = Number(data.usage?.input_tokens || fallbackPromptTokens) + jsonCachedIn;
     const completionTokens = Number(data.usage?.output_tokens || estimateTokens(content + reasoning));
-    const actualMicros = computeCostMicros(pricingItem, promptTokens, completionTokens, 0);
+    const actualMicros = computeCostMicros(pricingItem, promptTokens, completionTokens, 0, { reasoningIncludedInCompletion: true, cachedPromptTokens: jsonCachedIn });
     const receipt = await settleOrRecordExempt({
       actualMicros,
       promptTokens,
@@ -1737,6 +1768,7 @@ async function handleChatCompletions(request, env, ctx) {
         const decoder = new TextDecoder();
         let buffer = "";
         let promptTokens = fallbackPromptTokens;
+        let cachedPromptTokens = 0;
         let completionTokens = 0;
         let reasoningTokens = 0;
         let collectedContent = "";
@@ -1762,6 +1794,7 @@ async function handleChatCompletions(request, env, ctx) {
                 observeModel(traceFrame, obj.modelVersion);
                 if (obj.usageMetadata) {
                   if (typeof obj.usageMetadata.promptTokenCount === "number") promptTokens = obj.usageMetadata.promptTokenCount;
+                  if (typeof obj.usageMetadata.cachedContentTokenCount === "number") cachedPromptTokens = obj.usageMetadata.cachedContentTokenCount;
                   if (typeof obj.usageMetadata.candidatesTokenCount === "number") completionTokens = obj.usageMetadata.candidatesTokenCount;
                   if (typeof obj.usageMetadata.thoughtsTokenCount === "number") reasoningTokens = obj.usageMetadata.thoughtsTokenCount;
                 }
@@ -1794,7 +1827,13 @@ async function handleChatCompletions(request, env, ctx) {
           if (collectedContent || collectedReasoning) {
             if (completionTokens === 0) completionTokens = estimateTokens(collectedContent);
             if (reasoningTokens === 0 && collectedReasoning) reasoningTokens = estimateTokens(collectedReasoning);
-            const actualMicros = computeCostMicros(pricingItem, promptTokens, completionTokens, reasoningTokens);
+            const actualMicros = computeCostMicros(
+              pricingItem,
+              promptTokens,
+              completionTokens,
+              reasoningTokens,
+              { reasoningIncludedInCompletion: false, cachedPromptTokens }
+            );
             const receipt = await settleOrRecordExempt({
               actualMicros,
               promptTokens,
@@ -1841,9 +1880,16 @@ async function handleChatCompletions(request, env, ctx) {
       return json({ error: "Gemini 未返回有效内容，本次未扣费。" }, 502);
     }
     const promptTokens = Number(data.usageMetadata?.promptTokenCount || fallbackPromptTokens);
+    const jsonCachedPromptTokens = Number(data.usageMetadata?.cachedContentTokenCount || 0);
     const completionTokens = Number(data.usageMetadata?.candidatesTokenCount || estimateTokens(content));
     const reasoningTokens = Number(data.usageMetadata?.thoughtsTokenCount || 0);
-    const actualMicros = computeCostMicros(pricingItem, promptTokens, completionTokens, reasoningTokens);
+    const actualMicros = computeCostMicros(
+      pricingItem,
+      promptTokens,
+      completionTokens,
+      reasoningTokens,
+      { reasoningIncludedInCompletion: false, cachedPromptTokens: jsonCachedPromptTokens }
+    );
     const receipt = await settleOrRecordExempt({
       actualMicros,
       promptTokens,
@@ -2458,7 +2504,12 @@ async function executeDueCloudSchedules(env, options = {}) {
 
     const pricingItem = resolved.model;
     const supply = resolved.supply;
-    const isAdminExempt = Boolean(row.billing_exempt);
+    const exemptUser = {
+      id: row.user_id,
+      billing_exempt: row.billing_exempt,
+      admin_daily_cost_cap_micros: row.admin_daily_cost_cap_micros,
+    };
+    const isAdminExempt = isUserBillingExempt(env, exemptUser);
     const availableMicros = Math.max(0, Number(row.balance_micros || 0) - Number(row.reserved_micros || 0));
     const plan = computeChatReservationPlan(
       pricingItem,
@@ -2469,7 +2520,32 @@ async function executeDueCloudSchedules(env, options = {}) {
       env
     );
 
-    if (!isAdminExempt && (availableMicros <= 0 || plan.insufficient)) {
+    if (isAdminExempt) {
+      const capCheck = await checkAdminExemptQuota(env, exemptUser, plan.reserveMicros);
+      if (!capCheck.allowed) {
+        const reason = capCheck.error || "管理员免扣每日上限已满，未执行本次定时任务。";
+        await recordScheduleRun(env, {
+          scheduleID: row.id,
+          userID: row.user_id,
+          idempotencyKey: runIdemKey,
+          scheduledForEpoch,
+          executionMode,
+          status: "failed_admin_cap",
+          modelID: pricingItem.id,
+          failureReason: reason,
+          costMicros: 0,
+        });
+        await finalizeScheduleAfterRun(env, row, {
+          nowEpoch,
+          scheduledForEpoch,
+          runStatus: "failed_admin_cap",
+          failureReason: reason,
+          costMicros: 0,
+        });
+        executed += 1;
+        continue;
+      }
+    } else if (availableMicros <= 0 || plan.insufficient) {
       const reason = "余额不足，本次定时 AI 任务未执行且未扣费，请充值后再试。";
       await recordScheduleRun(env, {
         scheduleID: row.id,
@@ -2576,10 +2652,31 @@ async function executeDueCloudSchedules(env, options = {}) {
       const answer = String(data.choices?.[0]?.message?.content || "").trim();
       const promptTokens = Number(data.usage?.prompt_tokens || estimateTokens(row.prompt));
       const completionTokens = Number(data.usage?.completion_tokens || estimateTokens(answer));
-      const actualMicros = computeCostMicros(pricingItem, promptTokens, completionTokens, 0);
+      const reasoningTokens = Number(data.usage?.completion_tokens_details?.reasoning_tokens || 0);
+      const cachedPromptTokens = Number(data.usage?.prompt_tokens_details?.cached_tokens ?? data.usage?.prompt_cache_hit_tokens ?? 0);
+      const actualMicros = computeCostMicros(
+        pricingItem,
+        promptTokens,
+        completionTokens,
+        reasoningTokens,
+        { reasoningIncludedInCompletion: typeof data.usage?.completion_tokens === "number", cachedPromptTokens }
+      );
 
       let chargedMicros = 0;
-      if (reservationID) {
+      if (isAdminExempt) {
+        const upstreamMicros = Math.max(100, Math.round(actualMicros / 1.5));
+        await recordAdminExemptUsage(env, {
+          userID: row.user_id,
+          kind: "admin_exempt_schedule_chat",
+          provider: pricingItem.upstreamProvider || pricingItem.provider,
+          model: pricingItem.id,
+          promptTokens,
+          completionTokens,
+          reasoningTokens,
+          upstreamCostMicros: upstreamMicros,
+          note: `定时任务 · ${String(row.title).slice(0, 40)}`,
+        });
+      } else if (reservationID) {
         const receipt = await settleReservationAtomic(env, {
           reservationID,
           userID: row.user_id,
@@ -2589,7 +2686,7 @@ async function executeDueCloudSchedules(env, options = {}) {
           model: pricingItem.id,
           promptTokens,
           completionTokens,
-          reasoningTokens: 0,
+          reasoningTokens,
           note: `定时任务 · ${String(row.title).slice(0, 40)}`,
         });
         chargedMicros = Math.round(receipt.costYuan * 1_000_000);
@@ -4641,8 +4738,19 @@ export default {
           const models = await getPublicCallableModels(env, config.pricing, parseAIHubMixAllowlist);
           await evaluateAndEmitGatewayAlerts(env, { models });
           await pruneExpiredOperationalRows(env);
+          const nowEpoch = Math.floor(Date.now() / 1000);
+          const lastRefreshRow = await env.DB.prepare("SELECT value FROM config WHERE key = 'last_official_price_refresh_epoch'").first();
+          const lastRefresh = Number(lastRefreshRow?.value || 0);
+          if (!Number.isFinite(lastRefresh) || nowEpoch - lastRefresh >= 6 * 3600) {
+            const refreshed = await refreshOfficialPricesFromAIHubMix(env);
+            if (refreshed?.ok) {
+              await env.DB.prepare(
+                "INSERT INTO config (key, value) VALUES ('last_official_price_refresh_epoch', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+              ).bind(String(nowEpoch)).run();
+            }
+          }
         } catch {
-          // Non-blocking operational alert evaluation & TTL pruning
+          // Non-blocking operational alert evaluation, price refresh & TTL pruning
         }
       })()
     );
