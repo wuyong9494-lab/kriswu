@@ -20,6 +20,12 @@ def point(row, joint):
     return tuple(float(row[joint+axis]) for axis in "xyz")
 
 
+def side_length(row):
+    """Fraction of the steel visible in the arena plane, independent of zoom."""
+    base, tip = point(row, "b"), point(row, "t")
+    return math.dist(base[:2], tip[:2]) / max(1e-8, math.dist(base, tip))
+
+
 def second_cut(data):
     """Measure the last part of the stroke, excluding the initial lift and stop."""
     contact = next(i for i, r in enumerate(data) if r["move"] == "2" and r["age"] == "12")
@@ -113,6 +119,15 @@ def verify(root):
                     raise ValueError(f"Incomplete {side} {tag}")
                 if not any(int(r["move"]) == move for r in data):
                     errors[tag, "missing move"] += 1
+                if sample.startswith("combo"):
+                    # The old downward cut projected to just a third of its
+                    # length. Test the whole stroke, including the frozen hit.
+                    stroke = [r for r in data if r["move"] == "2" and 7 <= int(r["age"]) <= 14]
+                    if not stroke or min(map(side_length, stroke)) < .76:
+                        errors[tag, "foreshortened second cut"] += 1
+                    active = [r for r in stroke if int(r["age"]) <= 12]
+                    if not active or float(active[0]["ty"]) - float(active[-1]["ty"]) < .75:
+                        errors[tag, "short tip travel"] += 1
                 if sample == "combo":
                     if int(data[-1]["move"]) != 0:
                         errors[tag, "did not settle"] += 1

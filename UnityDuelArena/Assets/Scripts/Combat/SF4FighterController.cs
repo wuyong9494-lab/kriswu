@@ -573,8 +573,28 @@ namespace BladeRift.SF4
                 return SF4WuSwordForm.Sample(move, age, brace, restWeight, follow, stepCut);
             }
 
+            bool PlantedSecond(SF4FighterController f) =>
+                stepToCross && f.CurrentMove == MoveId.Cross && !f.MoveStartedAirborne &&
+                f.StunTicks == 0 && f.KnockdownTicks == 0 && !f.IsDefeatedNow && !f.IsGrappleVictim;
+
+            // Bound both ends to the simulation clock, including hit stop.
+            static float CutPulse(int age, int start, int rise, int release, int end)
+            {
+                float t = Mathf.InverseLerp(start, rise, age) - Mathf.InverseLerp(release, end, age);
+                return .5f - .5f * Mathf.Cos(Mathf.PI * t);
+            }
+
             public void WindChest(SF4FighterController f)
             {
+                if (PlantedSecond(f))
+                {
+                    // Recover from the lunge ahead of the hilt, then transfer
+                    // weight back onto the bent leg through the downswing.
+                    float lift = 21f * f.Facing * CutPulse(f.MoveAge, 2, 6, 6, 15);
+                    ApplyWorldDeltaRotation(f.spineBone, .62f * lift, Vector3.forward);
+                    ApplyWorldDeltaRotation(f.chestBone, .38f * lift, Vector3.forward);
+                    return;
+                }
                 // The planted knee fixes the lower body. Let the rib cage lead
                 // the arm around it, unwinding completely by the first hit.
                 // Facing is a half turn around Y, so this signed yaw is shared.
@@ -698,6 +718,16 @@ namespace BladeRift.SF4
 
                 Vector3 axis = new Vector3(key.x, 0f, key.y);
                 Vector3 socket = Quaternion.AngleAxis(axis.magnitude, axis) * arm.localPosition;
+                if (second && PlantedSecond(f) && SF4WuSwordForm.TryLongCut(f.MoveAge, out var stroke))
+                {
+                    // Keep the original solve history for the release or the
+                    // buffered finisher. Never rotate the weapon independently.
+                    arm.localPosition = socket;
+                    arm.rotation = f.Facing < 0f ? Quaternion.AngleAxis(180f, Vector3.up) * stroke.arm : stroke.arm;
+                    fore.localRotation = stroke.elbow;
+                    hand.localRotation = stroke.wrist;
+                    return true;
+                }
                 // The second wind-up is keyed relative to this moving socket.
                 // Solving for the old wrist here would fold the elbow back in.
                 if (second && f.MoveAge < SF4WuSwordForm.CrossContact)
@@ -1129,7 +1159,8 @@ namespace BladeRift.SF4
                     guardFold = Mathf.MoveTowards(guardFold,fold,foldRate*Mathf.Max(0f,dt));
                 }
                 clearSleeve.y -= guardFold;
-                if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
+                float pull = PlantedSecond(f) ? CutPulse(f.MoveAge, 6, 11, 13, 19) : 0f;
+                if (pull <= 0f && freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
                     lower <= 0f && clear <= 0f && trail == 0f && pivot == 0f && leadSleeve == 0f && clearSleeve == Vector3.zero) return;
                 freeSource = freeArm.localRotation;
                 ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
@@ -1181,6 +1212,11 @@ namespace BladeRift.SF4
                         sweep += new Vector3(-4f*f.Facing,11f,-5f*f.Facing) * fan;
                     }
                     ApplyWorldDeltaRotation(freeArm,sweep.magnitude,sweep);
+                }
+                if (pull > 0f)
+                {
+                    Vector3 counter = new Vector3(12f * f.Facing, 30f, -5f * f.Facing);
+                    ApplyWorldDeltaRotation(freeArm, pull * counter.magnitude, counter);
                 }
                 freeResult = freeArm.localRotation;
                 folded = true;

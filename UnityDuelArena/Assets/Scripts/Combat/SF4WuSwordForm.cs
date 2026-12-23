@@ -127,6 +127,37 @@ namespace BladeRift.SF4
             new Pose(15, new Quaternion(-0.23966514f,0.75003900f,0.11881080f,-0.60488521f), new Quaternion(0.38084340f,-0.13881316f,-0.23113062f,0.88445907f), new Quaternion(-0.20936483f,-0.19789950f,-0.02999515f,0.95713241f)),
         };
 
+        // Planted second cut. Upper arm in facing space, hinge and grip
+        // local to the preceding bone. These keys include the socket solve.
+        // The free hand clears the pommel as the chest comes back down.
+        static readonly Pose[] longCut =
+        {
+            new Pose(3, new Quaternion(-0.42377111f,0.48897339f,0.72771361f,0.22749939f), new Quaternion(0.30392324f,0.21718409f,-0.05824707f,0.92578022f), new Quaternion(-0.13208323f,0.63185472f,0.17702907f,0.74294976f)),
+            new Pose(4, new Quaternion(-0.38549852f,0.44130871f,0.79866733f,0.13699639f), new Quaternion(0.28600740f,0.24782504f,-0.04580705f,0.92449134f), new Quaternion(-0.10666363f,0.62283852f,0.21273201f,0.74527857f)),
+            new Pose(5, new Quaternion(-0.30276225f,0.40965040f,0.85869246f,0.05629231f), new Quaternion(0.28568726f,0.26466489f,-0.04198784f,0.92009364f), new Quaternion(-0.06232294f,0.62607625f,0.24216255f,0.73858086f)),
+            new Pose(6, new Quaternion(-0.19626959f,0.37809684f,0.90452644f,-0.01878692f), new Quaternion(0.30704644f,0.26395137f,-0.04330038f,0.91333304f), new Quaternion(0.01924900f,0.62945152f,0.24924692f,0.73572837f)),
+            new Pose(7, new Quaternion(-0.10256849f,0.37025273f,0.92234465f,-0.04090200f), new Quaternion(0.32382623f,0.26223005f,-0.03533116f,0.90836319f), new Quaternion(0.10095254f,0.62654359f,0.22866680f,0.73821624f)),
+            new Pose(8, new Quaternion(-0.07398032f,0.42416048f,0.90252995f,-0.00738157f), new Quaternion(0.31961781f,0.26296692f,-0.03508220f,0.90964944f), new Quaternion(0.12867327f,0.60799273f,0.21420099f,0.75359536f)),
+            new Pose(9, new Quaternion(-0.12068266f,0.54020852f,0.83113673f,0.05312427f), new Quaternion(0.29830505f,0.26461923f,-0.03256699f,0.91647703f), new Quaternion(0.08871126f,0.56860410f,0.20291044f,0.79224179f)),
+            new Pose(10, new Quaternion(-0.15997166f,0.64927926f,0.73661749f,0.10119378f), new Quaternion(0.28200308f,0.25508644f,-0.03415375f,0.92425034f), new Quaternion(0.02107570f,0.53347442f,0.18572274f,0.82490480f)),
+            new Pose(11, new Quaternion(-0.19344652f,0.74030413f,0.62930853f,0.13601108f), new Quaternion(0.24058610f,0.23398369f,-0.03542048f,0.94133700f), new Quaternion(-0.06047674f,0.51222689f,0.18518725f,0.83646390f)),
+            new Pose(12, new Quaternion(-0.21363282f,0.79352575f,0.55637320f,0.12299093f), new Quaternion(0.17974408f,0.18961089f,-0.03562317f,0.96460912f), new Quaternion(-0.13999857f,0.49610591f,0.15904924f,0.84201108f)),
+            new Pose(13, new Quaternion(-0.22467080f,0.82472192f,0.51520732f,0.06259556f), new Quaternion(0.17500161f,0.13375447f,-0.04529653f,0.97438822f), new Quaternion(-0.20402783f,0.46155977f,0.11745721f,0.85530055f)),
+            new Pose(14, new Quaternion(-0.24098630f,0.84849190f,0.47065943f,-0.02160574f), new Quaternion(0.17459344f,0.09801903f,-0.05207333f,0.97836484f), new Quaternion(-0.23969395f,0.40449556f,0.07273095f,0.87956828f)),
+            new Pose(15, new Quaternion(-0.24793247f,0.87929126f,0.39441983f,-0.09904229f), new Quaternion(0.17578690f,0.09639135f,-0.05273646f,0.97827733f), new Quaternion(-0.22399785f,0.34455662f,0.06607787f,0.90925212f)),
+            new Pose(16, new Quaternion(-0.24472067f,0.89691720f,0.34027554f,-0.14093928f), new Quaternion(0.18925632f,0.11528247f,-0.05274507f,0.97370938f), new Quaternion(-0.16368132f,0.30362817f,0.10140709f,0.93313180f)),
+            new Pose(17, new Quaternion(-0.27785936f,0.88759587f,0.33873224f,-0.14222597f), new Quaternion(0.21501024f,0.14733495f,-0.05217359f,0.96402330f), new Quaternion(-0.10739452f,0.28125775f,0.15986187f,0.94010887f)),
+            new Pose(18, new Quaternion(-0.27801361f,0.86237616f,0.40224311f,-0.13121082f), new Quaternion(0.27394737f,0.19326016f,-0.05187099f,0.94069801f), new Quaternion(-0.04594540f,0.28456958f,0.21724655f,0.93258410f)),
+        };
+
+        internal static bool TryLongCut(int age, out Pose pose)
+        {
+            int index = age - longCut[0].age;
+            bool inArc = index >= 0 && index < longCut.Length;
+            pose = inArc ? longCut[index] : default;
+            return inArc;
+        }
+
         internal const int CrossContact = 12;
 
         // At the end of a confirmed first cut the point has bottomed
