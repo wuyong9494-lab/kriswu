@@ -269,9 +269,9 @@ struct WuMindWorkspaceView: View {
             && cleanedDraft.utf8.count <= questionLimit
     }
 
-    private var canvasBackground: Color { DS.Palette.background }
-    private var elevatedSurface: Color { DS.Palette.cardSurface }
-    private var subtleBorder: Color { DS.Palette.hairline }
+    private var canvasBackground: Color { WuMindStudioTheme.cinemaBG }
+    private var elevatedSurface: Color { WuMindStudioTheme.cinemaSurface }
+    private var subtleBorder: Color { WuMindStudioTheme.cinemaBorder }
 
     var body: some View {
         WuMindWorkspacePresentationHost(
@@ -604,6 +604,9 @@ struct WuMindWorkspaceView: View {
                 store.flushSave()
             }
         ))
+        .preferredColorScheme(.dark)
+        .toolbarBackground(Color.black, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
     }
 
     private func applyPendingDutyHandoffIfNeeded() {

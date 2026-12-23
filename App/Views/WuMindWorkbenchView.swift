@@ -168,6 +168,7 @@ struct WuMindWorkbenchView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .background(Color.black.ignoresSafeArea())
             .refreshable { await worksStore.syncFromCloud() }
             .accessibilityIdentifier("wumind.workbench.scroll")
         }
@@ -347,8 +348,12 @@ private struct WuMindWorkbenchSearchBarView: View {
             }
         }
         .padding(.horizontal, DS.Space.s)
-        .frame(minHeight: 46)
-        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m))
+        .frame(minHeight: 44)
+        .background(Color(red: 0.071, green: 0.071, blue: 0.082), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
+        )
     }
 }
 

@@ -1845,6 +1845,41 @@ public enum WuMindShortDramaEngine {
         """
     }
 
+    /// Trims whitespace and trailing punctuation from generated or fallback drama titles.
+    public static func sanitizedProjectTitle(_ raw: String) -> String {
+        let trailingPunctuation = CharacterSet(charactersIn: "，,。.;；:：!！?？、~～-— ")
+        let clean = raw.trimmingCharacters(in: trailingPunctuation.union(.whitespacesAndNewlines))
+        if clean.isEmpty {
+            return "未命名短剧"
+        }
+        return clean
+    }
+
+    /// Strips redundant leading shot numbering prefixes such as "第 1 镜 ·", "第1镜·", "镜01 -", "01 ·".
+    public static func strippedShotTitle(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"^(?:第\s*\d+\s*镜|镜\s*\d+|\d{1,3})\s*[·•:：\-—\s]+"#
+        if let regex = try? NSRegularExpression(pattern: pattern) {
+            for _ in 0..<3 {
+                let range = NSRange(value.startIndex..<value.endIndex, in: value)
+                guard let match = regex.firstMatch(in: value, options: [], range: range),
+                      match.range.location == 0,
+                      let swiftRange = Range(match.range, in: value) else {
+                    break
+                }
+                value.removeSubrange(swiftRange)
+                value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return value
+    }
+
+    /// Returns a clean editorial shot header like "01 · 开场钩子" without duplicate numbering.
+    public static func formattedShotHeader(title: String, index: Int) -> String {
+        let clean = strippedShotTitle(title)
+        return String(format: "%02d · %@", index + 1, clean.isEmpty ? "分镜" : clean)
+    }
+
     public static func parseStoryboard(
         from rawOutput: String,
         premise: String,
@@ -1887,8 +1922,9 @@ public enum WuMindShortDramaEngine {
         }
 
         let shots: [WuMindDramaShot] = rawShots.enumerated().map { idx, item in
-            let title = (item.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-                ?? "第\(idx + 1)镜"
+            let rawTitle = (item.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? ""
+            let cleanTitle = strippedShotTitle(rawTitle)
+            let title = cleanTitle.isEmpty ? "分镜" : cleanTitle
             let framing = WuMindDramaCameraFraming.detect(in: item.framing ?? "") ?? .medium
             let movement = (item.cameraMovement?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
                 ?? "稳态推镜"
@@ -1926,15 +1962,16 @@ public enum WuMindShortDramaEngine {
             )
         }
 
-        let title = (decoded.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-            ?? String(premise.trimmingCharacters(in: .whitespacesAndNewlines).prefix(12))
+        let rawProjectTitle = (decoded.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? naturalTitleClause(from: premise)
+        let title = sanitizedProjectTitle(rawProjectTitle)
         let synopsis = (decoded.episodeSynopsis ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let styleAnchor = (decoded.visualStyleAnchor?.trimmingCharacters(in: .whitespacesAndNewlines))
             .flatMap { $0.isEmpty ? nil : $0 }
             ?? defaultVisualStyleAnchor(for: genre)
 
         return WuMindShortDramaProject(
-            title: title.isEmpty ? "短剧草稿" : title,
+            title: title,
             premise: premise,
             genre: genre,
             targetDurationSeconds: targetDurationSeconds,
@@ -2482,14 +2519,43 @@ public enum WuMindShortDramaEngine {
         let shots: [RawShot]?
     }
 
+    private static func naturalTitleClause(from premise: String) -> String {
+        let clean = premise.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "都市反转微短剧" }
+        let delimiters = CharacterSet(charactersIn: "，,。.;；!！?？\n")
+        if let firstClause = clean.components(separatedBy: delimiters)
+            .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+            .first(where: { !$0.isEmpty }) {
+            let trimmed = sanitizedProjectTitle(firstClause)
+            return String(trimmed.prefix(16))
+        }
+        return sanitizedProjectTitle(String(clean.prefix(16)))
+    }
+
     private static func extractJSONObject(from text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Strip markdown code fences (```json ... ```)
+        if trimmed.hasPrefix("```") {
+            if let firstNewline = trimmed.firstIndex(of: "\n") {
+                trimmed = String(trimmed[trimmed.index(after: firstNewline)...])
+            }
+            if let closingRange = trimmed.range(of: "```", options: .backwards) {
+                trimmed = String(trimmed[..<closingRange.lowerBound])
+            }
+            trimmed = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         guard let first = trimmed.firstIndex(of: "{"),
               let last = trimmed.lastIndex(of: "}"),
               first < last else {
             return trimmed
         }
-        return String(trimmed[first...last])
+        var slice = String(trimmed[first...last])
+        // Remove trailing commas before } or ] produced by some LLMs
+        if let regex = try? NSRegularExpression(pattern: #",\s*([}\]])"#) {
+            let range = NSRange(slice.startIndex..<slice.endIndex, in: slice)
+            slice = regex.stringByReplacingMatches(in: slice, options: [], range: range, withTemplate: "$1")
+        }
+        return slice
     }
 
     private static func fallbackProject(
@@ -2500,6 +2566,7 @@ public enum WuMindShortDramaEngine {
     ) -> WuMindShortDramaProject {
         let cleanPremise = premise.trimmingCharacters(in: .whitespacesAndNewlines)
         let topic = cleanPremise.isEmpty ? "都市反转微短剧" : cleanPremise
+        let shortTopic = naturalTitleClause(from: topic)
         let shotCount = max(5, min(20, Int((Double(max(30, min(180, targetDurationSeconds))) / 6.0).rounded())))
         let lead = WuMindDramaCharacter(
             name: "主角A",
@@ -2513,31 +2580,135 @@ public enum WuMindShortDramaEngine {
             appearanceTag: "34岁中国男性，深灰大衣，克制冷峻眼神",
             voicePreset: .deepMale
         )
-        let framings: [WuMindDramaCameraFraming] = [.wide, .medium, .closeUp, .medium, .extremeCloseUp, .closeUp]
-        let beats = [
-            "开场钩子 · 抛出核心冲突",
-            "紧张推进 · 发现关键线索",
-            "情绪升级 · 正面对峙交锋",
-            "反转瞬间 · 揭示隐藏真相",
-            "高潮爆发 · 做出最终抉择",
-            "悬念尾镜 · 引出下一集"
+        let framings: [WuMindDramaCameraFraming] = [.wide, .medium, .closeUp, .medium, .extremeCloseUp, .closeUp, .medium, .wide, .closeUp, .extremeCloseUp]
+        struct FallbackBeat {
+            let tag: String
+            let title: String
+            let scene: String
+            let action: String
+            let emotion: String
+            let sfx: String
+            let prompt: String
+            let dialogue: String
+        }
+        let beats: [FallbackBeat] = [
+            FallbackBeat(
+                tag: "开场钩子",
+                title: "开场钩子",
+                scene: "\(genre.rawValue)主场景全景，冷蓝顶光切出纵深感",
+                action: "\(lead.name)骤然停步抬头，屏幕倒影映在瞳孔里",
+                emotion: "开场紧绷有钩子",
+                sfx: "低频闷响 + 骤停警报音",
+                prompt: "电影级写实画面，35mm 镜头缓慢推进，围绕「\(shortTopic)」建立危机氛围，冷暖反光，面光清晰。",
+                dialogue: "所有备用链路刚刚全断了，不是故障。"
+            ),
+            FallbackBeat(
+                tag: "异常信号",
+                title: "异常信号",
+                scene: "仪表控制台特写区，琥珀色警告灯闪烁",
+                action: "\(rival.name)侧身压低声音，指尖迅速划过异常记录",
+                emotion: "克制警惕",
+                sfx: "细密键盘敲击 + 电流底噪",
+                prompt: "中景跟拍，浅景深突出控制台红灯与人物紧锁眉头，写实胶片颗粒。",
+                dialogue: "凌晨三点零七分，有人动过底层日志。"
+            ),
+            FallbackBeat(
+                tag: "关键线索",
+                title: "关键线索",
+                scene: "窄长走廊玻璃幕墙前，雨滴顺着玻璃滑落",
+                action: "\(lead.name)亮出截获的纸质回执，目光锁定对方",
+                emotion: "冷静追问",
+                sfx: "雨声渐起 + 纸张翻动",
+                prompt: "特写推至回执与眼神交汇，冷调侧逆光勾勒人物轮廓。",
+                dialogue: "签收栏的编号，只有你手里的卡能刷开。"
+            ),
+            FallbackBeat(
+                tag: "正面交锋",
+                title: "正面交锋",
+                scene: "核心室中央通道，双人对立于灯带两侧",
+                action: "\(rival.name)迎上视线迈前一步，语气冷静却暗藏锋芒",
+                emotion: "剑拔弩张",
+                sfx: "沉重脚步声 + 环境静音压迫",
+                prompt: "过肩双人中景，手持微晃增强窒息感，高对比暗黑电影光影。",
+                dialogue: "别急着扣帽子，你查过备份服务器了吗？"
+            ),
+            FallbackBeat(
+                tag: "暗线浮现",
+                title: "暗线浮现",
+                scene: "副机房暗格角落，微弱绿光扫过金属机柜",
+                action: "\(lead.name)蹲身拔出陌生转接器，神色骤变",
+                emotion: "震惊顿悟",
+                sfx: "金属卡扣弹开 + 脉冲嘀鸣",
+                prompt: "极端特写由手部转接器上摇至人物瞳孔，弱光写实。",
+                dialogue: "这不是外网入侵，指令是从内网发出来的。"
+            ),
+            FallbackBeat(
+                tag: "信任裂痕",
+                title: "信任裂痕",
+                scene: "玻璃隔断两侧，两人各自站在明暗分界",
+                action: "\(rival.name)缓缓放下门禁卡，眼神冷硬不再退让",
+                emotion: "寒意与动摇",
+                sfx: "门禁落锁轻响",
+                prompt: "中景构图借玻璃反射形成双层人物关系，冷灰金属质感。",
+                dialogue: "我替你挡了三次追查，现在你怀疑我？"
+            ),
+            FallbackBeat(
+                tag: "真相反转",
+                title: "真相反转",
+                scene: "主控大屏前方，恢复的画面投射在墙面",
+                action: "\(lead.name)按下回放键，屏幕定格出第三道身影",
+                emotion: "豁然反转",
+                sfx: "画面解码声 + 低音下潜",
+                prompt: "强光影反差中景，大屏冷光照亮人物面部表情变化。",
+                dialogue: "不对，修改时间比你进门还早十分钟。"
+            ),
+            FallbackBeat(
+                tag: "绝地反击",
+                title: "绝地反击",
+                scene: "应急通道门前，警灯红蓝交替扫过墙面",
+                action: "\(rival.name)果断合上总闸，拉住主角侧身冲向暗门",
+                emotion: "果决紧迫",
+                sfx: "闸刀拉合声 + 急促呼吸",
+                prompt: "宽画幅动态跟拍，电影运动模糊与明暗频闪。",
+                dialogue: "留在这儿就是靶子，跟我去顶层拿原盘！"
+            ),
+            FallbackBeat(
+                tag: "最终抉择",
+                title: "最终抉择",
+                scene: "天台雨夜风口，远处城市灯火虚化成冷斑",
+                action: "\(lead.name)紧握备份硬盘，转身直视逼近的电梯灯",
+                emotion: "决绝担当",
+                sfx: "高空风声 + 电梯抵达叮响",
+                prompt: "逆光近景特写，雨水打湿衣领，眼神坚定锐利。",
+                dialogue: "天亮前必须传出去，哪怕只剩这一次机会。"
+            ),
+            FallbackBeat(
+                tag: "悬念尾镜",
+                title: "悬念尾镜",
+                scene: "黑暗屏幕骤亮，一通加密来电弹出",
+                action: "\(rival.name)盯着屏幕上的未知号码，指尖停在接听键上方",
+                emotion: "低沉悬念留白",
+                sfx: "单声震动 + 尾音戛然而止",
+                prompt: "极近特写屏幕冷光映出侧脸，极简暗黑收尾留白。",
+                dialogue: "如果我说，真正签字的人还在楼下呢？"
+            ),
         ]
         let shots: [WuMindDramaShot] = (0..<shotCount).map { i in
             let char = (i % 2 == 0) ? lead : rival
             let beat = beats[i % beats.count]
             let framing = framings[i % framings.count]
-            let tag = beat.components(separatedBy: " · ").first ?? "分镜"
+            let loopSuffix = i >= beats.count ? "（延续\(i / beats.count + 1)）" : ""
             return WuMindDramaShot(
-                title: "第\(i + 1)镜·\(tag)",
+                title: "\(beat.title)\(loopSuffix)",
                 cameraFraming: framing,
                 cameraMovement: i % 2 == 0 ? "缓慢推镜" : "手持微晃跟拍",
-                sceneSetting: "\(genre.rawValue)电影感主场景，冷暖对比主辅光，浅景深质感",
-                actionBeat: "\(char.name)正面或微侧面对镜头，眼神锐利微动，嘴唇清晰自然开口说出核心台词",
-                emotionTone: i == 0 ? "开场紧绷有钩子" : (i == shotCount - 1 ? "低沉悬念留白" : "情绪递进有力"),
-                sfxCue: "环境氛围底噪 + 轻重节拍转场音效",
-                storyBeatTag: tag,
-                visualPrompt: "电影级写实画面，\(genre.rawValue)氛围，35mm 镜头景深，围绕「\(topic)」推进：\(beat)。人物面光通透，口型清晰可见。",
-                dialogue: "围绕\(String(topic.prefix(10)))，这一步退无可退。",
+                sceneSetting: beat.scene,
+                actionBeat: beat.action,
+                emotionTone: beat.emotion,
+                sfxCue: beat.sfx,
+                storyBeatTag: beat.tag,
+                visualPrompt: beat.prompt,
+                dialogue: beat.dialogue,
                 characterID: char.id,
                 cameraPreset: i % 2 == 0 ? .slowPushIn : .handheld,
                 durationSeconds: 6.0,
@@ -2545,7 +2716,7 @@ public enum WuMindShortDramaEngine {
             )
         }
         return WuMindShortDramaProject(
-            title: String(topic.prefix(12)),
+            title: shortTopic,
             premise: topic,
             genre: genre,
             targetDurationSeconds: targetDurationSeconds,

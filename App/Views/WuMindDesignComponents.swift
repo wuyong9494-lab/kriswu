@@ -178,29 +178,49 @@ struct AppSectionCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
+        VStack(alignment: .leading, spacing: 12) {
             if let title, !title.isEmpty {
-                Text(title).font(DS.Font.headline).accessibilityAddTraits(.isHeader)
+                Text(title)
+                    .font(WuMindStudioTheme.Typo.section)
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                    .accessibilityAddTraits(.isHeader)
             }
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle).font(DS.Font.caption).foregroundStyle(.secondary)
+                Text(subtitle)
+                    .font(WuMindStudioTheme.Typo.meta)
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             }
             content()
         }
-        .card(tint: tint)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            WuMindStudioTheme.cinemaSurface,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(tint?.opacity(0.35) ?? WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
+        )
     }
 }
 
-/// Unified primary call-to-action button with built-in busy state and consistent corner radius.
+/// Unified primary call-to-action button with built-in busy state and pure-white monochrome contrast.
 struct AppPrimaryCTA: View {
     let title: String
     var icon: String? = nil
-    var tint: Color = DS.Palette.accent
+    var tint: Color = Color.white
     var isLoading: Bool = false
     var isDisabled: Bool = false
     let action: () -> Void
 
+    private var useMonochromeWhite: Bool {
+        tint == Color.white || tint == DS.Palette.accent
+    }
+
     var body: some View {
+        let bg = useMonochromeWhite ? Color.white : tint
+        let fg = useMonochromeWhite ? Color.black : Color.white
         Button {
             guard !isLoading && !isDisabled else { return }
             Haptics.tap()
@@ -209,21 +229,24 @@ struct AppPrimaryCTA: View {
             HStack(spacing: 7) {
                 if isLoading {
                     ProgressView()
-                        .tint(.white)
+                        .tint(fg)
                         .controlSize(.small)
                 } else if let icon {
                     Image(systemName: icon)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                 }
                 Text(title)
-                    .font(DS.Font.headline)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .foregroundStyle(.white)
-            .padding(.vertical, DS.Space.xs)
+            .foregroundStyle(fg)
+            .padding(.vertical, 9)
+            .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(
-                (isDisabled || isLoading ? tint.opacity(0.42) : tint),
-                in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
+                (isDisabled || isLoading ? bg.opacity(0.42) : bg),
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
             )
         }
         .buttonStyle(.plain)

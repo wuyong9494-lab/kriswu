@@ -20,37 +20,47 @@ struct WuMindAssetVaultView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 HStack {
                     Text("资产")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(selectedTab == .characters ? WuMindStudioTheme.cinemaTextPrimary : .primary)
+                        .font(WuMindStudioTheme.Typo.display)
+                        .foregroundStyle(Color.white)
                     Spacer()
                     if selectedTab == .characters {
                         Button {
                             showingCreateCharacter = true
                         } label: {
                             Label("新建角色", systemImage: "plus")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(WuMindStudioTheme.cinemaTextPrimary, in: Capsule())
+                        }
+                        .buttonStyle(YongPrimaryButtonStyle(compact: true))
+                    }
+                }
+                HStack(spacing: 4) {
+                    ForEach(VaultTab.allCases) { tab in
+                        let active = selectedTab == tab
+                        Button {
+                            Haptics.select()
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                selectedTab = tab
+                            }
+                        } label: {
+                            Text(tab.rawValue)
+                                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? Color.black : WuMindStudioTheme.cinemaTextSecondary)
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .background(active ? Color.white : Color.clear, in: Capsule(style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                Picker("资产视图", selection: $selectedTab) {
-                    ForEach(VaultTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
+                .padding(3)
+                .background(WuMindStudioTheme.cinemaTrack, in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 10)
-            .background(selectedTab == .characters ? WuMindStudioTheme.cinemaBG : Color.clear)
+            .background(Color.black)
 
             if selectedTab == .works {
                 WuMindWorksView(isEmbedded: true)
@@ -58,9 +68,11 @@ struct WuMindAssetVaultView: View {
                 characterVaultContent
             }
         }
-        .background(selectedTab == .characters ? WuMindStudioTheme.cinemaBG.ignoresSafeArea() : DS.Palette.background.ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $showingCreateCharacter) {
             WuMindNewCharacterAssetSheet()
+                .preferredColorScheme(.dark)
         }
     }
 

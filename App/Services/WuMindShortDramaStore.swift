@@ -264,10 +264,28 @@ final class WuMindShortDramaStore: ObservableObject {
         }
     }
 
+    private func isAvoidedDefaultVideoModel(_ model: WuMindCatalogModel) -> Bool {
+        let lower = model.id.lowercased()
+        let probe = model.probeStatus.lowercased()
+        return probe == "failed"
+            || probe == "auth_failed"
+            || probe == "unavailable"
+            || lower.contains("seedance-1-0-pro-fast")
+    }
+
     func managedCatalogModel(for engine: WuMindDramaVideoEngine) -> WuMindCatalogModel? {
         let store = WuMindStore.shared
         guard store.channel == .managed, store.hasGatewayURL else { return nil }
         let videoModels = store.enabledManagedVideoModels
+        if engine == .seedance {
+            let seedanceModels = videoModels.filter { $0.id.lowercased().contains("seedance") }
+            let healthy = seedanceModels.filter { !isAvoidedDefaultVideoModel($0) }
+            let pool = healthy.isEmpty ? seedanceModels : healthy
+            return pool.first(where: { $0.id.lowercased().contains("seedance-1-5-pro") })
+                ?? pool.first(where: { $0.id.lowercased().contains("seedance-2-0-mini") })
+                ?? pool.first(where: { $0.id.lowercased().contains("seedance-2-0-fast") })
+                ?? pool.first
+        }
         return videoModels.first { model in
             let lower = model.id.lowercased()
             switch engine {
@@ -476,11 +494,15 @@ final class WuMindShortDramaStore: ObservableObject {
 
     func applyFastModePreset() {
         let models = WuMindStore.shared.enabledManagedVideoModels
-        if let cheapHit = models.first(where: { $0.id.lowercased().contains("seedance-1-0-pro-fast") })
-            ?? models.first(where: { $0.id.lowercased().contains("seedance-1-5-pro") })
-            ?? models.first(where: { $0.id.lowercased().contains("seedance") && $0.id.lowercased().contains("mini") })
-            ?? models.first(where: { $0.videoCostTier == "economy" })
-            ?? models.first {
+        let healthy = models.filter { !isAvoidedDefaultVideoModel($0) }
+        let pool = healthy.isEmpty ? models : healthy
+        if let cheapHit = pool.first(where: { $0.id.lowercased().contains("seedance-1-5-pro") })
+            ?? pool.first(where: { $0.id.lowercased().contains("seedance-2-0-mini") })
+            ?? pool.first(where: { $0.id.lowercased().contains("wan3.0-video") })
+            ?? pool.first(where: { $0.id.lowercased() == "happywan" })
+            ?? pool.first(where: { $0.id.lowercased().contains("kling-v3-omni") })
+            ?? pool.first(where: { $0.videoCostTier == "economy" })
+            ?? pool.first {
             applyDefaultManagedModelToAllShots(cheapHit.id, includeRendered: false)
         }
         project.resolution = .sd480
@@ -488,7 +510,7 @@ final class WuMindShortDramaStore: ObservableObject {
         project.updatedAt = Date()
         persistProject()
         lastError = nil
-        lastNotice = "已开启「极速省钱试拍」：最省钱模型 + 480P + 3 路并发，满意后可单镜升级 720P/1080P 精修。"
+        lastNotice = "已开启「省钱试拍 480P」：优选可用经济模型 + 480P + 3 路并发，满意后可升档 1080P。"
         Haptics.success()
     }
 
@@ -562,9 +584,8 @@ final class WuMindShortDramaStore: ObservableObject {
     @discardableResult
     func addNewShot(after shotID: UUID? = nil) -> UUID {
         let defaultChar = project.characters.first?.id
-        let nextIndex = project.shots.count + 1
         let newShot = WuMindDramaShot(
-            title: "第\(nextIndex)镜·新增分镜",
+            title: "新增分镜",
             cameraFraming: .medium,
             cameraMovement: "缓慢推镜",
             sceneSetting: project.shots.last?.sceneSetting ?? "",
@@ -591,6 +612,40 @@ final class WuMindShortDramaStore: ObservableObject {
         persistProject()
         Haptics.success()
         return newShot.id
+    }
+
+    /// Switches a failed shot to the best healthy alternative video model and immediately retries generation.
+    func switchShotToRecommendedModelAndRetry(shotID: UUID) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        let shot = project.shots[idx]
+        let currentID = resolvedManagedVideoModel(for: shot)?.id ?? shot.preferredManagedModelID ?? ""
+        let pool = WuMindStore.shared.enabledManagedVideoModels.filter {
+            $0.id != currentID && !isAvoidedDefaultVideoModel($0)
+        }
+        let priority = [
+            "doubao-seedance-1-5-pro-251215",
+            "doubao-seedance-2-0-mini-260615",
+            "wan3.0-video",
+            "kling-v3-omni",
+            "happywan",
+        ]
+        let replacement = priority.compactMap { id in pool.first(where: { $0.id == id }) }.first ?? pool.first
+        guard let replacement else {
+            lastError = "暂无其他可用的备选视频模型，请先在模型广场检查启用状态。"
+            return
+        }
+        project.shots[idx].preferredManagedModelID = replacement.id
+        project.updatedAt = Date()
+        persistProject()
+        lastNotice = "已将本镜切换至「\(replacement.displayName)」并重新提交。"
+        shootOrReshootSingleShot(
+            shotID: shotID,
+            engine: shot.preferredEngine,
+            preferredManagedModelID: replacement.id,
+            reshootInstruction: "",
+            keepDialogueAndVoice: true,
+            updatedDialogue: nil
+        )
     }
 
     func deleteShot(shotID: UUID) {
@@ -1365,7 +1420,7 @@ final class WuMindShortDramaStore: ObservableObject {
 
             // Phase 2: Bounded parallel worker pool (default 3× speed)
             let onUpdate: @Sendable (Int, Int, Int) async -> Void = { [weak self] active, done, failed in
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self else { return }
                     let failPart = failed > 0 ? " · 失败 \(failed)" : ""
                     self.batchProgressText = "\(label)中（并行 \(active) 路 · 已完成 \(done)/\(total)\(failPart)）"

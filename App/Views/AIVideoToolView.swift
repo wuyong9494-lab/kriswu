@@ -224,8 +224,8 @@ struct AIVideoToolView: View {
         _durationSeconds = State(initialValue: chosen.defaultDuration)
     }
 
-    private var canvasBg: Color { DS.Palette.background }
-    private var cardBg: Color { DS.Palette.cardSurface }
+    private var canvasBg: Color { WuMindStudioTheme.cinemaBG }
+    private var cardBg: Color { WuMindStudioTheme.cinemaSurface }
 
     private var useManagedGateway: Bool {
         wmStore.channel == .managed
@@ -249,7 +249,18 @@ struct AIVideoToolView: View {
     private var activeManagedVideoModel: WuMindCatalogModel? {
         let list = wmStore.enabledManagedVideoModels
         if let hit = list.first(where: { $0.id == managedSelectedVideoID }) { return hit }
-        return list.first
+        let healthy = list.filter {
+            let lower = $0.id.lowercased()
+            let probe = $0.probeStatus.lowercased()
+            return probe != "failed" && probe != "auth_failed" && probe != "unavailable"
+                && !lower.contains("seedance-1-0-pro-fast")
+        }
+        let pool = healthy.isEmpty ? list : healthy
+        return pool.first(where: { $0.id.lowercased().contains("seedance-1-5-pro") })
+            ?? pool.first(where: { $0.id.lowercased().contains("seedance-2-0-mini") })
+            ?? pool.first(where: { $0.id.lowercased().contains("wan3.0-video") })
+            ?? pool.first(where: { $0.id.lowercased().contains("kling-v3-omni") })
+            ?? pool.first
     }
 
     private var activeModelID: String {
@@ -342,8 +353,8 @@ struct AIVideoToolView: View {
                                             }
                                             .padding(.horizontal, 9)
                                             .padding(.vertical, 5)
-                                            .background(DS.Palette.cardSurface, in: Capsule())
-                                            .overlay(Capsule().strokeBorder(DS.Palette.hairline, lineWidth: 0.7))
+                                            .background(WuMindStudioTheme.cinemaSurface, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(WuMindStudioTheme.cinemaBorder, lineWidth: 0.7))
                                         }
                                     }
                                 }
@@ -400,6 +411,9 @@ struct AIVideoToolView: View {
         }
         .navigationTitle("视频")
         .navigationBarTitleDisplayMode(.inline)
+        .preferredColorScheme(.dark)
+        .toolbarBackground(Color.black, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 10) {
@@ -632,8 +646,8 @@ struct AIVideoToolView: View {
 
     private var studioModeSwitcher: some View {
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: DS.Space.xxs))
-            : AnyLayout(HStackLayout(spacing: DS.Space.xxs))
+            ? AnyLayout(VStackLayout(spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
         return layout {
             ForEach(StudioMode.allCases) { mode in
                 let selected = studioMode == mode
@@ -643,11 +657,11 @@ struct AIVideoToolView: View {
                     Haptics.select()
                 } label: {
                     Label(mode.title, systemImage: mode.icon)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, DS.Space.xs)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .foregroundStyle(.primary)
-                        .background(selected ? cardBg : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.s))
+                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .foregroundStyle(selected ? Color.black : WuMindStudioTheme.cinemaTextSecondary)
+                        .background(selected ? Color.white : Color.clear, in: Capsule(style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -655,8 +669,9 @@ struct AIVideoToolView: View {
                 .accessibilityIdentifier("ai.video.mode.\(mode.rawValue)")
             }
         }
-        .padding(DS.Space.xxs)
-        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m))
+        .padding(3)
+        .background(WuMindStudioTheme.cinemaTrack, in: Capsule(style: .continuous))
+        .overlay(Capsule(style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
     }
 
     private var videoAdvancedSheet: some View {
@@ -784,7 +799,7 @@ struct AIVideoToolView: View {
                         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                         .padding(DS.Space.s)
                         .background(cardBg, in: RoundedRectangle(cornerRadius: DS.Radius.m))
-                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.m).strokeBorder(DS.Palette.hairline))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.m).strokeBorder(WuMindStudioTheme.cinemaBorder))
                     }
                     .buttonStyle(.plain)
                 }
@@ -870,17 +885,13 @@ struct AIVideoToolView: View {
                         saveVideoToAlbum(clip.fileURL)
                     } label: {
                         Label("存相册", systemImage: "square.and.arrow.down")
-                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(YongSecondaryButtonStyle(compact: true))
 
                     ShareLink(item: clip.fileURL) {
                         Label("分享", systemImage: "square.and.arrow.up")
-                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(YongSecondaryButtonStyle(compact: true))
 
                     Button {
                         prompt = clip.prompt
@@ -888,30 +899,24 @@ struct AIVideoToolView: View {
                         showToast("已填入提示词，可修改后二创")
                     } label: {
                         Label("二创", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(YongSecondaryButtonStyle(compact: true))
 
                     Button {
                         extendTargetClip = clip
                         Haptics.tap()
                     } label: {
                         Label("续写+5s", systemImage: "plus.rectangle.on.rectangle")
-                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(YongSecondaryButtonStyle(compact: true))
 
                     Button {
                         lipSyncTargetClip = clip
                         Haptics.tap()
                     } label: {
                         Label("对口型", systemImage: "mouth")
-                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(YongSecondaryButtonStyle(compact: true))
 
                     Button {
                         WuMindShortDramaStore.shared.importClipAsShot(
@@ -924,11 +929,8 @@ struct AIVideoToolView: View {
                         Haptics.success()
                     } label: {
                         Label("导入短剧", systemImage: "clapperboard")
-                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(DS.Palette.accent)
-                    .controlSize(.small)
+                    .buttonStyle(YongPrimaryButtonStyle(compact: true))
                 }
             }
         }
@@ -938,16 +940,16 @@ struct AIVideoToolView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: unconfirmedJob != nil ? "wifi.exclamationmark" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(WuMindStudioTheme.dangerRed)
                 VStack(alignment: .leading, spacing: 3) {
                     if let pending = unconfirmedJob {
                         Text("暂时无法确认 · 任务号 \(pending.jobID)")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.orange)
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(WuMindStudioTheme.dangerRed)
                     }
                     Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.9))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -957,9 +959,7 @@ struct AIVideoToolView: View {
                         Button("重新发起（新任务）") {
                             startGeneration()
                         }
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
+                        .buttonStyle(YongSecondaryButtonStyle(compact: true, destructive: true))
                     }
                     if unconfirmedJob == nil && !useManagedGateway && openAIUsesRelay && model.id.lowercased().hasPrefix("sora-") {
                         if let wan = AIVideoTool.models.first(where: { $0.id == "wan2.6-t2v" }) {
@@ -969,9 +969,7 @@ struct AIVideoToolView: View {
                                 clampParametersForActiveModel()
                                 errorMessage = nil
                             }
-                            .font(.subheadline.weight(.semibold))
-                            .buttonStyle(.bordered)
-                            .controlSize(.regular)
+                            .buttonStyle(YongSecondaryButtonStyle(compact: true))
                         }
                         if let veo = AIVideoTool.models.first(where: { $0.id == "veo-3.1-fast-generate-preview" }) {
                             Button("改用 Veo 3.1 Fast") {
@@ -980,9 +978,7 @@ struct AIVideoToolView: View {
                                 clampParametersForActiveModel()
                                 errorMessage = nil
                             }
-                            .font(.subheadline.weight(.semibold))
-                            .buttonStyle(.bordered)
-                            .controlSize(.regular)
+                            .buttonStyle(YongSecondaryButtonStyle(compact: true))
                         }
                     }
                 }
@@ -990,7 +986,11 @@ struct AIVideoToolView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(WuMindStudioTheme.dangerSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(WuMindStudioTheme.dangerBorder, lineWidth: 0.5)
+        )
     }
 
     private var generateBar: some View {
@@ -1340,7 +1340,7 @@ struct AIVideoToolView: View {
         .padding(.bottom, DS.Space.xs)
         .frame(maxWidth: DS.readableWidth)
         .frame(maxWidth: .infinity)
-        .background(DS.Palette.cardSurface)
+        .background(WuMindStudioTheme.cinemaSurface)
         .overlay(alignment: .top) { Divider() }
     }
 
@@ -1358,7 +1358,7 @@ struct AIVideoToolView: View {
             in: Capsule()
         )
         .overlay(
-            Capsule().strokeBorder(highlighted ? DS.Palette.accent.opacity(0.45) : DS.Palette.hairline, lineWidth: 0.7)
+            Capsule().strokeBorder(highlighted ? DS.Palette.accent.opacity(0.45) : WuMindStudioTheme.cinemaBorder, lineWidth: 0.7)
         )
     }
 

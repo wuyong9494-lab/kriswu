@@ -818,6 +818,67 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         )
         XCTAssertEqual(project.resolution, .sd480)
     }
+
+    func testTitleSanitizationShotHeaderDeduplicationAndFallbackUniqueness() {
+        XCTAssertEqual(
+            WuMindShortDramaEngine.sanitizedProjectTitle("暴雨夜监控中心突然断联,"),
+            "暴雨夜监控中心突然断联"
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.sanitizedProjectTitle("  暴雨夜断联，。  "),
+            "暴雨夜断联"
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.formattedShotHeader(title: "第1镜·开场钩子", index: 0),
+            "01 · 开场钩子"
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.formattedShotHeader(title: "第 2 镜 · 镜2 - 紧张推进", index: 1),
+            "02 · 紧张推进"
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.formattedShotHeader(title: "开场钩子", index: 0),
+            "01 · 开场钩子"
+        )
+
+        let fallback = WuMindShortDramaEngine.parseStoryboard(
+            from: "",
+            premise: "暴雨夜监控中心突然断联，值班长发现篡改日志",
+            genre: .suspense,
+            targetDurationSeconds: 60
+        )
+        XCTAssertEqual(fallback.title, "暴雨夜监控中心突然断联")
+        XCTAssertFalse(fallback.title.hasSuffix(","))
+        XCTAssertFalse(fallback.title.hasSuffix("，"))
+        XCTAssertEqual(fallback.shots.count, 10)
+        XCTAssertEqual(Set(fallback.shots.map(\.dialogue)).count, 10, "Fallback shots must have unique dialogues")
+        XCTAssertEqual(Set(fallback.shots.map(\.title)).count, 10, "Fallback shots must have unique titles")
+        XCTAssertFalse(fallback.shots[0].title.hasPrefix("第"), "Fallback shot title must not include redundant 第N镜 prefix")
+
+        let fencedJSON = """
+        ```json
+        {
+          "title": "暗夜追光，",
+          "characters": [
+            { "name": "陈明", "roleSummary": "主角", "appearanceTag": "黑风衣", "voice": "steadyMale", }
+          ],
+          "shots": [
+            { "title": "第 1 镜 · 破门而入", "framing": "特写", "visualPrompt": "冷光特写", "characterName": "陈明", "dialogue": "别关灯！", "durationSeconds": 6, },
+          ],
+        }
+        ```
+        """
+        let parsed = WuMindShortDramaEngine.parseStoryboard(
+            from: fencedJSON,
+            premise: "暗夜追光",
+            genre: .suspense,
+            targetDurationSeconds: 60
+        )
+        XCTAssertEqual(parsed.title, "暗夜追光")
+        XCTAssertEqual(parsed.shots.count, 1)
+        XCTAssertEqual(parsed.shots[0].title, "破门而入")
+        XCTAssertEqual(WuMindShortDramaEngine.formattedShotHeader(title: parsed.shots[0].title, index: 0), "01 · 破门而入")
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

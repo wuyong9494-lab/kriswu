@@ -373,7 +373,65 @@ test("Audit P1: scheduled tasks enforce unified admin exempt (DB + env allowlist
     assert.ok(dbAdmLedger.upstream_cost_micros > 0);
     assert.equal(envAdmLedger.kind, "admin_exempt_schedule_chat");
     assert.equal(envAdmLedger.cost_micros, 0);
-    assert.ok(envAdmLedger.upstream_cost_micros > 0);
+    assert.equal(envAdmLedger.upstream_cost_micros > 0, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Closed upstream video endpoint returns upstream_endpoint_closed and releases credit reservation", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(schemaSql);
+  const env = makeEnv(sqlite, {
+    OPEN_ALL_MODELS: "true",
+    USD_TO_CNY_RATE: "7.25",
+  });
+  const token = "wm-test-token-closed-ep";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const tokenHash = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  sqlite.prepare("INSERT INTO users (id, token_hash, balance_micros, reserved_micros) VALUES ('WM-VID01', ?, 10000000, 0)").run(tokenHash);
+  sqlite.prepare(
+    `INSERT INTO model_catalog (
+       model_id, upstream_provider, vendor, display_name, capabilities_json,
+       pricing_mode, unit_price_yuan, official_unit_usd, pricing_status,
+       supported_params_json, enabled, probe_status, deprecated
+     ) VALUES (
+       'doubao-seedance-1-0-pro-fast-251015', 'aihubmix', 'ByteDance', '即梦 Seedance 1.0 极速省钱', '["video"]',
+       'per_second', 0.0674, 0.0062, 'priced',
+       '{"seconds":["4","5","6"],"sizes":["480x854","854x480"],"supportedResolutions":["480p","720p"],"protocol":"aihubmix_seedance"}',
+       1, 'unverified', 0
+     )`
+  ).run();
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: { message: "The request targeted an endpoint that is currently closed or temporarily unavailable." },
+  }), { status: 400, headers: { "Content-Type": "application/json" } });
+
+  try {
+    const req = new Request("https://wumind-billing-gateway.wuyong9494.workers.dev/v1/videos", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        model: "doubao-seedance-1-0-pro-fast-251015",
+        prompt: "暴雨夜监控中心镜头缓慢推进",
+        seconds: "5",
+        resolution: "480p",
+        aspectRatio: "9:16",
+      }),
+    });
+    const res = await worker.fetch(req, env, { waitUntil() {} });
+    const data = await res.json();
+    assert.equal(res.ok, false);
+    assert.equal(data.code, "upstream_endpoint_closed");
+    assert.match(data.error, /上游节点当前已关闭或维护中/);
+    assert.match(data.error, /本次未扣费/);
+    const userAfter = sqlite.prepare("SELECT balance_micros, reserved_micros FROM users WHERE id = 'WM-VID01'").get();
+    assert.equal(userAfter.balance_micros, 10000000, "balance must be untouched");
+    assert.equal(userAfter.reserved_micros, 0, "credit reservation must be released");
   } finally {
     globalThis.fetch = originalFetch;
   }

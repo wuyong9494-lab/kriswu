@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Clean 4th-tab **我的 (Profile)** hub for Yong:
+/// Clean 4th-tab **我的 (Profile)** hub for Yong in pure-black obsidian aesthetic:
 /// Consolidates Wallet/Balance, Official Direct Channels live readiness (Kling + Volcengine Ark),
 /// Model Hub, Projects/Schedules/Skills, Settings, and Admin Billing Console.
 struct WuMindProfileTabView: View {
@@ -23,55 +23,47 @@ struct WuMindProfileTabView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 // Brand + Wallet Hero Card
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Yong 钱包")
-                                .font(.headline.weight(.bold))
+                                .font(WuMindStudioTheme.Typo.section)
+                                .foregroundStyle(Color.white)
                             Text(WuMindStudioTheme.brandTagline)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(WuMindStudioTheme.Typo.meta)
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                         }
                         Spacer()
-                        Button(action: onOpenWallet) {
-                            Text("充值 / 明细")
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(DS.Palette.accent, in: Capsule())
-                                .foregroundStyle(.white)
-                        }
-                        .buttonStyle(.plain)
+                        Button("充值 / 明细", action: onOpenWallet)
+                            .buttonStyle(YongPrimaryButtonStyle(compact: true))
                     }
 
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(store.managedBalanceYuan.map { String(format: "¥%.2f", $0) } ?? "未连接")
-                            .font(.system(size: 32, weight: .bold).monospacedDigit())
+                            .font(.system(size: 34, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color.white)
                         if store.managedBalanceYuan != nil {
                             Text("按秒现结 · 永不过期")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(WuMindStudioTheme.Typo.meta)
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                         }
                     }
                 }
-                .padding(16)
-                .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(DS.Palette.hairline, lineWidth: 1)
-                )
+                .yongObsidianCard(cornerRadius: 18, padding: 16)
 
                 // Official Direct Channels live readiness card
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Label("官方直连通道状态", systemImage: "bolt.shield.fill")
-                            .font(.subheadline.weight(.bold))
+                        Text("官方直连通道状态")
+                            .font(WuMindStudioTheme.Typo.cardTitle)
+                            .foregroundStyle(Color.white)
                         Spacer()
                         Button {
                             Task { await store.refreshOfficialCapabilities() }
                         } label: {
                             Image(systemName: "arrow.clockwise")
-                                .font(.caption.weight(.semibold))
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -93,54 +85,54 @@ struct WuMindProfileTabView: View {
                     )
 
                     if caps?.hasAnyOfficialDirect != true {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 7) {
                             Text("管理员一步激活官方直连（无需改代码）")
-                                .font(.caption2.weight(.bold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(WuMindStudioTheme.flagshipAmber)
                             Text("在 Cloudflare Worker → wumind-billing-gateway → Variables & Secrets 添加以下密钥并保存，App 将自动切换为官方直连：")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 11))
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                             HStack(spacing: 6) {
                                 envKeyChip("KLING_ACCESS_KEY")
                                 envKeyChip("KLING_SECRET_KEY")
                             }
                             envKeyChip("VOLCENGINE_ARK_API_KEY")
                         }
-                        .padding(10)
+                        .padding(11)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(WuMindStudioTheme.flagshipAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                        .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(WuMindStudioTheme.flagshipAmber.opacity(0.28), lineWidth: 0.5)
+                        )
                     }
                 }
-                .padding(14)
-                .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(DS.Palette.hairline, lineWidth: 1)
-                )
+                .yongObsidianCard(cornerRadius: 18, padding: 14)
 
                 // Quick Management List
                 VStack(spacing: 0) {
-                    menuRow("模型中心", subtitle: "20 款视频 / 生图 / 对话模型分档与单价", icon: "cpu", action: onOpenModelHub)
-                    Divider().padding(.leading, 48)
-                    menuRow("项目与记忆", subtitle: "管理跨对话上下文与知识空间", icon: "folder.fill", action: onOpenProjects)
-                    Divider().padding(.leading, 48)
+                    menuRow("模型中心", subtitle: "视频 / 生图 / 对话模型分档与单价", icon: "cpu", action: onOpenModelHub)
+                    Divider().overlay(WuMindStudioTheme.cinemaHairline).padding(.leading, 48)
+                    menuRow("项目与记忆", subtitle: "管理跨对话上下文与知识空间", icon: "folder", action: onOpenProjects)
+                    Divider().overlay(WuMindStudioTheme.cinemaHairline).padding(.leading, 48)
                     menuRow("定时任务", subtitle: "自动化晨报与后台监控任务", icon: "clock.badge.checkmark", action: onOpenSchedules)
-                    Divider().padding(.leading, 48)
+                    Divider().overlay(WuMindStudioTheme.cinemaHairline).padding(.leading, 48)
                     menuRow("技能与智能体", subtitle: "自定义工作流与提示词模板", icon: "wand.and.stars", action: onOpenSkills)
-                    Divider().padding(.leading, 48)
-                    menuRow("外部连接器", subtitle: "GitHub / 搜索 / 工具集成", icon: "link.circle.fill", action: onOpenConnectors)
-                    Divider().padding(.leading, 48)
-                    menuRow("Yong 设置", subtitle: "通道切换、外观、导出与隐私", icon: "gearshape.fill", action: onOpenSettings)
+                    Divider().overlay(WuMindStudioTheme.cinemaHairline).padding(.leading, 48)
+                    menuRow("外部连接器", subtitle: "GitHub / 搜索 / 工具集成", icon: "link", action: onOpenConnectors)
+                    Divider().overlay(WuMindStudioTheme.cinemaHairline).padding(.leading, 48)
+                    menuRow("Yong 设置", subtitle: "通道切换、外观、导出与隐私", icon: "gearshape", action: onOpenSettings)
                 }
-                .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(DS.Palette.hairline, lineWidth: 1)
+                        .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
                 )
             }
             .padding(16)
         }
-        .background(DS.Palette.background.ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
         .task {
             await store.refreshOfficialCapabilities()
         }
@@ -149,22 +141,21 @@ struct WuMindProfileTabView: View {
     private func channelRow(title: String, subtitle: String, connected: Bool) -> some View {
         HStack(spacing: 10) {
             Circle()
-                .fill(connected ? WuMindStudioTheme.economyGreen : Color.secondary.opacity(0.35))
-                .frame(width: 8, height: 8)
+                .fill(connected ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.cinemaTextTertiary)
+                .frame(width: 6.5, height: 6.5)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.white)
                 Text(subtitle)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             }
             Spacer()
-            Text(connected ? "已就绪" : "待开通")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(connected ? WuMindStudioTheme.economyGreen : .secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background((connected ? WuMindStudioTheme.economyGreen : Color.secondary).opacity(0.14), in: Capsule())
+            YongDotBadge(
+                text: connected ? "已就绪" : "待开通",
+                dotColor: connected ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.cinemaTextTertiary
+            )
         }
     }
 
@@ -176,13 +167,19 @@ struct WuMindProfileTabView: View {
         } label: {
             HStack(spacing: 4) {
                 Text(name)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.92))
                 Image(systemName: copiedKeyName == name ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 9))
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            .padding(.vertical, 4.5)
+            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -191,24 +188,24 @@ struct WuMindProfileTabView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(DS.Palette.accent)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.86))
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color.white)
                     Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -1187,13 +1187,16 @@ export async function handleManagedVideoCreate(request, env, {
       const asyncDisabled = supply.provider === "aihubmix" && upstreamRes.status === 403
         && /async_not_enabled|does not support asynchronous calls/i.test(rawText);
       const isDoubaoRealPerson = /doubao_real_person_required|real[-_ ]?person/i.test(rawText);
+      const isEndpointClosed = /endpoint.*currently closed|temporarily unavailable|ModelNotOpen|endpoint.*not found/i.test(rawText);
       const errMsg = upstreamOutOfFunds
         ? "上游 API 余额不足，请管理员前往上游控制台充值（非 App 钱包余额问题）。"
         : isDoubaoRealPerson
           ? "即梦 Seedance 检测到真人照片素材，需先在火山方舟完成真人认证；建议本镜改选「可灵 3.0 Omni」「通义万相 Wan 3.0」「阿里 HappyWan」或「海螺 H3」直接锁脸出片，本次未扣费。"
           : asyncDisabled
             ? "本内置通道所用的 AIHubMix 账号尚未开启异步任务，请管理员检查上游设置。本次未扣费。"
-            : `上游视频接口拒绝提交（${clean}），本次未扣费。`;
+            : isEndpointClosed
+              ? `「${model.displayName || model.id}」上游节点当前已关闭或维护中，请切换「即梦 Seedance 1.5 Pro / 2.0 Mini / 通义万相 Wan 3.0 / 可灵 3.0 Omni」重试，本次未扣费。`
+              : `上游视频接口拒绝提交（${clean}），本次未扣费。`;
       await upsertWorkFromGatewayTask(env, {
         id: workID,
         userID: user.id,
@@ -1208,7 +1211,7 @@ export async function handleManagedVideoCreate(request, env, {
       });
       return json({
         error: errMsg,
-        code: upstreamOutOfFunds ? "upstream_balance_insufficient" : (isDoubaoRealPerson ? "doubao_real_person_required" : (asyncDisabled ? "upstream_async_not_enabled" : (code || `upstream_http_${upstreamRes.status}`))),
+        code: upstreamOutOfFunds ? "upstream_balance_insufficient" : (isDoubaoRealPerson ? "doubao_real_person_required" : (asyncDisabled ? "upstream_async_not_enabled" : (isEndpointClosed ? "upstream_endpoint_closed" : (code || `upstream_http_${upstreamRes.status}`)))),
         workID,
         modelID: model.id,
         endpoint: submitURL,
@@ -1779,7 +1782,7 @@ export async function handleManagedVideoExtend(request, env, {
   }
 
   // Seamless fallback: first-frame continuation via POST /v1/videos (works on Ark & AIHubMix immediately!)
-  const fallbackModelID = String(body.model || sourceJob?.model_id || "doubao-seedance-1-0-pro-fast-251015").trim();
+  const fallbackModelID = String(body.model || sourceJob?.model_id || "doubao-seedance-1-5-pro-251215").trim();
   if (!lastFrameImage) {
     return json({
       error: "请先提供原视频尾帧图片（lastFrameImage）以进行无缝续写。",

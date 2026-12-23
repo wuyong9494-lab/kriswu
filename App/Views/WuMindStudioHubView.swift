@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Direct-access **创作 (Studio Hub)** tab replacing multi-level tool grids.
-/// Gives 1-tap access to Cinema Darkroom Video, Short Drama Director Console, Image Studio,
-/// plus a compact drawer/tab for PPT, 3D, Voice, Code, Tender & Agent OS.
+/// Pure-black (`#000000`) obsidian canvas across ALL 4 tabs with monochrome white active pills.
+/// Defaults to `.tools` (`全部`) so `wumind.quick.*` UI tests remain immediately accessible.
 struct WuMindStudioHubView: View {
     enum StudioSection: String, CaseIterable, Identifiable {
         case tools = "全部"
@@ -20,10 +20,10 @@ struct WuMindStudioHubView: View {
 
         var icon: String {
             switch self {
-            case .tools: return "square.grid.2x2.fill"
-            case .video: return "film.stack.fill"
-            case .drama: return "clapperboard.fill"
-            case .image: return "photo.on.rectangle.angled"
+            case .tools: return "square.grid.2x2"
+            case .video: return "film"
+            case .drama: return "clapperboard"
+            case .image: return "photo"
             }
         }
     }
@@ -46,13 +46,9 @@ struct WuMindStudioHubView: View {
     @State private var selectedSection: StudioSection = .tools
     @State private var showingDramaAPIConfig = false
 
-    private var isDarkroom: Bool {
-        selectedSection != .tools
-    }
-
     var body: some View {
         VStack(spacing: 0) {
-            // Lean single-row Cinema Studio switcher
+            // Lean single-row pure-black Studio switcher
             HStack(spacing: 6) {
                 ForEach(StudioSection.allCases) { sec in
                     let active = selectedSection == sec
@@ -66,22 +62,18 @@ struct WuMindStudioHubView: View {
                             Image(systemName: sec.icon)
                                 .font(.system(size: 11, weight: .semibold))
                             Text(sec.rawValue)
-                                .font(.caption.weight(.bold))
+                                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
                         }
-                        .foregroundStyle(
-                            active
-                                ? (isDarkroom ? Color.black : Color.white)
-                                : (isDarkroom ? WuMindStudioTheme.cinemaTextSecondary : Color.secondary)
-                        )
-                        .padding(.horizontal, 12)
+                        .foregroundStyle(active ? Color.black : WuMindStudioTheme.cinemaTextSecondary)
+                        .padding(.horizontal, 13)
                         .padding(.vertical, 7)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(
-                                    active
-                                        ? (isDarkroom ? WuMindStudioTheme.cinemaTextPrimary : DS.Palette.accent)
-                                        : (isDarkroom ? WuMindStudioTheme.cinemaSurface : Color.primary.opacity(0.06))
-                                )
+                                .fill(active ? Color.white : Color(red: 0.071, green: 0.071, blue: 0.082)) // #121215
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(active ? Color.clear : WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
                         )
                     }
                     .buttonStyle(.plain)
@@ -91,45 +83,42 @@ struct WuMindStudioHubView: View {
             }
             .padding(.horizontal, 14)
             .padding(.top, 8)
-            .padding(.bottom, 6)
-            .background(isDarkroom ? WuMindStudioTheme.cinemaBG : DS.Palette.background)
+            .padding(.bottom, 8)
+            .background(Color.black)
 
-            if isDarkroom {
+            if selectedSection != .tools {
                 HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(WuMindStudioTheme.economyGreen)
-                    Text("Yong · \(WuMindStudioTheme.brandTagline)")
-                        .font(.system(size: 10, weight: .medium))
+                    Circle()
+                        .fill(WuMindStudioTheme.economyGreen)
+                        .frame(width: 5, height: 5)
+                    Text("YONG · \(WuMindStudioTheme.brandTagline)")
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                         .lineLimit(1)
                     Spacer()
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
-                .background(WuMindStudioTheme.cinemaBG)
+                .background(Color.black)
             }
 
             switch selectedSection {
             case .video:
                 AIVideoToolView()
-                    .preferredColorScheme(.dark)
             case .drama:
                 ScrollView {
                     WuMindShortDramaView(showingAPIConfig: $showingDramaAPIConfig)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                 }
-                .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
-                .preferredColorScheme(.dark)
+                .background(Color.black.ignoresSafeArea())
             case .image:
                 AIImageToolView()
-                    .preferredColorScheme(.dark)
             case .tools:
                 WuMindWorkbenchView(
                     store: store,
-                    elevatedSurface: elevatedSurface,
-                    subtleBorder: subtleBorder,
+                    elevatedSurface: WuMindStudioTheme.cinemaSurface,
+                    subtleBorder: WuMindStudioTheme.cinemaBorder,
                     onOpenTool: onOpenTool,
                     onOpenProjects: onOpenProjects,
                     onOpenSchedules: onOpenSchedules,
@@ -144,9 +133,11 @@ struct WuMindStudioHubView: View {
                 )
             }
         }
-        .background((isDarkroom ? WuMindStudioTheme.cinemaBG : DS.Palette.background).ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $showingDramaAPIConfig) {
             WuMindShortDramaAPISheet()
+                .preferredColorScheme(.dark)
         }
     }
 }

@@ -1513,7 +1513,7 @@ private struct WuMindTopBarView: View {
 
             Spacer(minLength: 2)
 
-            Button(action: onOpenModelHub) {
+                Button(action: onOpenModelHub) {
                 ViewThatFits(in: .horizontal) {
                     WuMindHeaderModelPickerLabel(
                         store: store,
@@ -1533,17 +1533,18 @@ private struct WuMindTopBarView: View {
                         showBrandPrefix: true,
                         showModel: false
                     )
-                    Text(compactHeaderModelName.isEmpty ? "Yong" : compactHeaderModelName)
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(.primary)
+                    Text(compactHeaderModelName.isEmpty ? "YONG" : compactHeaderModelName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .tracking(compactHeaderModelName.isEmpty ? 0.8 : 0)
+                        .foregroundStyle(Color.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .padding(.horizontal, 6)
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: 36)
                 .contentShape(Capsule())
-                .background(elevatedSurface, in: Capsule())
-                .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 1))
+                .background(Color(red: 0.071, green: 0.071, blue: 0.082), in: Capsule()) // #121215
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
             .disabled(generating)
@@ -1555,8 +1556,8 @@ private struct WuMindTopBarView: View {
             HStack(spacing: 0) {
                 Button(action: onToggleTemporaryChat) {
                     Image(systemName: isTemporaryChat ? "eye.slash.fill" : "eye.slash")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(isTemporaryChat ? DS.Palette.warning : .primary)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(isTemporaryChat ? WuMindStudioTheme.flagshipAmber : WuMindStudioTheme.cinemaTextPrimary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -1567,8 +1568,8 @@ private struct WuMindTopBarView: View {
 
                 Button(action: onNewChat) {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -1579,8 +1580,8 @@ private struct WuMindTopBarView: View {
                 if hasTurns && selectedMainTab == .chat {
                     Button(action: onBackToWuMindHome) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
@@ -1590,8 +1591,8 @@ private struct WuMindTopBarView: View {
                 } else if let onClose {
                     Button(action: onClose) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
@@ -1603,7 +1604,7 @@ private struct WuMindTopBarView: View {
         }
         .padding(.horizontal, DS.Space.xs)
         .padding(.vertical, DS.Space.xxs)
-        .background(canvasBackground)
+        .background(Color.black)
     }
 }
 
@@ -1615,27 +1616,28 @@ private struct WuMindHeaderModelPickerLabel: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: store.channel == .managed ? "bolt.shield.fill" : store.activeProviderForDisplay.iconName)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(store.channel == .managed ? DS.Palette.accent : store.activeProviderForDisplay.brandColor)
+            Circle()
+                .fill(store.channel == .managed ? WuMindStudioTheme.economyGreen : store.activeProviderForDisplay.brandColor)
+                .frame(width: 6, height: 6)
             if showBrandPrefix {
-                Text("Yong")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
+                Text("YONG")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color.white)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
             if showModel {
                 Text(showBrandPrefix ? "· \(compactModelName)" : compactModelName)
-                    .font(.system(size: showBrandPrefix ? 13 : 13.5, weight: showBrandPrefix ? .medium : .semibold, design: .rounded))
-                    .foregroundStyle(showBrandPrefix ? Color.secondary : Color.primary)
+                    .font(.system(size: showBrandPrefix ? 12.5 : 13, weight: showBrandPrefix ? .regular : .medium))
+                    .foregroundStyle(showBrandPrefix ? WuMindStudioTheme.cinemaTextSecondary : Color.white)
                     .lineLimit(1)
             }
             Image(systemName: "chevron.down")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
         }
-        .padding(.horizontal, showModel ? 11 : 8)
+        .padding(.horizontal, showModel ? 12 : 10)
         .fixedSize(horizontal: true, vertical: false)
     }
 }
@@ -1652,18 +1654,18 @@ private struct WuMindMainTabSwitcherBarView: View {
                 Button {
                     onDismissKeyboard()
                     Haptics.select()
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
                         selectedMainTab = tab
                     }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.iconName)
-                            .font(.system(size: 17, weight: .medium))
+                            .font(.system(size: 17, weight: active ? .semibold : .regular))
                         Text(tab.rawValue)
-                            .font(.caption2.weight(active ? .semibold : .regular))
+                            .font(.system(size: 10.5, weight: active ? .semibold : .regular))
                     }
-                    .foregroundStyle(active ? Color.primary : Color.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(active ? Color.white : Color(red: 0.39, green: 0.39, blue: 0.42)) // #63636B
+                    .frame(maxWidth: .infinity, minHeight: 50)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1674,8 +1676,9 @@ private struct WuMindMainTabSwitcherBarView: View {
         .frame(maxWidth: 470)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
+        .background(Color.black)
         .background(alignment: .top) {
-            Rectangle().fill(subtleBorder).frame(height: 1)
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
         }
     }
 }

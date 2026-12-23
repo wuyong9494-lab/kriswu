@@ -794,7 +794,7 @@ private struct WuMindWorkGridCardView: View {
                 .padding(.bottom, 6)
             }
             .padding(6)
-            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(selected ? DS.Palette.accent : Color.primary.opacity(0.08), lineWidth: selected ? 2 : 0.8)
@@ -1261,7 +1261,7 @@ struct WuMindWorkDetailSheet: View {
                         .padding(.horizontal, DS.Space.s)
                         .padding(.vertical, DS.Space.xs)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .background(selected ? DS.Palette.accentSoft : DS.Palette.cardSurface,
+                        .background(selected ? DS.Palette.accentSoft : WuMindStudioTheme.cinemaSurface,
                                     in: RoundedRectangle(cornerRadius: DS.Radius.m))
                     }
                     .buttonStyle(.plain)
@@ -1561,7 +1561,7 @@ struct WuMindWorkVersionCompareSheet: View {
             .padding(.horizontal, DS.Space.s)
             .padding(.vertical, DS.Space.xs)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+            .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
         }
         .accessibilityLabel("\(title)，当前 v\(current?.versionNumber ?? 1)")
         .accessibilityIdentifier("wumind.work.compare.\(idPrefix)")

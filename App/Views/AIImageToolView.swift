@@ -326,7 +326,7 @@ struct AIImageToolView: View {
 
     var body: some View {
         ZStack {
-            DS.Palette.background.ignoresSafeArea()
+            WuMindStudioTheme.cinemaBG.ignoresSafeArea()
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -347,7 +347,7 @@ struct AIImageToolView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
-                            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(providerAccent.opacity(0.35), lineWidth: 1))
                             .accessibilityIdentifier("ai.image.liveStage")
                         }
@@ -420,6 +420,9 @@ struct AIImageToolView: View {
         }
         .navigationTitle("画室")
         .navigationBarTitleDisplayMode(.inline)
+        .preferredColorScheme(.dark)
+        .toolbarBackground(Color.black, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 8) {
@@ -911,8 +914,8 @@ struct AIImageToolView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
         .padding(DS.Space.s)
-        .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m))
-        .overlay(RoundedRectangle(cornerRadius: DS.Radius.m).strokeBorder(DS.Palette.hairline))
+        .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: DS.Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.m).strokeBorder(WuMindStudioTheme.cinemaBorder))
     }
 
     // MARK: - Gallery Session Block (Grok Imagine Visual Feed)
@@ -1369,7 +1372,7 @@ struct AIImageToolView: View {
         .padding(.bottom, DS.Space.xs)
         .frame(maxWidth: DS.readableWidth)
         .frame(maxWidth: .infinity)
-        .background(DS.Palette.cardSurface)
+        .background(WuMindStudioTheme.cinemaSurface)
         .overlay(alignment: .top) { Divider() }
     }
 
@@ -1390,7 +1393,7 @@ struct AIImageToolView: View {
             in: Capsule()
         )
         .overlay(
-            Capsule().strokeBorder(highlighted ? DS.Palette.accent.opacity(0.45) : DS.Palette.hairline, lineWidth: 0.7)
+            Capsule().strokeBorder(highlighted ? DS.Palette.accent.opacity(0.45) : WuMindStudioTheme.cinemaBorder, lineWidth: 0.7)
         )
     }
 
@@ -1467,7 +1470,7 @@ struct AIImageToolView: View {
             .padding(.vertical, 7)
             .frame(minHeight: 34)
             .background(DS.Palette.surfaceSunken, in: Capsule())
-            .overlay(Capsule().strokeBorder(DS.Palette.hairline, lineWidth: 0.7))
+            .overlay(Capsule().strokeBorder(WuMindStudioTheme.cinemaBorder, lineWidth: 0.7))
         }
         .disabled(isGenerating)
         .accessibilityIdentifier("ai.image.aspect")
