@@ -292,4 +292,104 @@ final class PassPlanDeliveryRulesTests: XCTestCase {
         XCTAssertNil(old.testStatusDetected)
         XCTAssertEqual(old.satellite, original.satellite)
     }
+
+    func testNormalizeYesNoCellsSplitsMergedAdjacentColumnsWithoutSplittingAmbiguousText() {
+        let explicit = PassPlan.Layout(slots: [
+            .init(label: "卫星", column: .satellite, x: 0.1),
+            .init(label: "地面站", column: .station, x: 0.3),
+            .init(label: "数传开始时间", column: .start, x: 0.5),
+            .init(label: "是否应急", column: nil, x: 0.7),
+            .init(label: "是否重点保障", column: nil, x: 0.9),
+        ])
+        XCTAssertEqual(
+            PassPlan.normalizeYesNoCells(["S1", "甲站", "2032-06-18 08:00:00", "不是是", ""], layout: explicit).suffix(2),
+            ["不是", "是"]
+        )
+        XCTAssertEqual(
+            PassPlan.normalizeYesNoCells(["S1", "甲站", "2032-06-18 08:00:00", "", "不是不是"], layout: explicit).suffix(2),
+            ["不是", "不是"]
+        )
+        XCTAssertEqual(
+            PassPlan.normalizeYesNoCells(["S1", "甲站", "2032-06-18 08:00:00", "是不是", ""], layout: explicit).suffix(2),
+            ["是", "不是"]
+        )
+        XCTAssertEqual(
+            PassPlan.normalizeYesNoCells(["S1", "甲站", "2032-06-18 08:00:00", "是是", ""], layout: explicit).suffix(2),
+            ["是", "是"]
+        )
+        let ambiguous = PassPlan.normalizeYesNoCells(["S1", "甲站", "2032-06-18 08:00:00", "是否", ""], layout: explicit)
+        XCTAssertEqual(Array(ambiguous.suffix(2)), ["是否", ""], "不得拆分模糊字样「是否」")
+        let rowWithAmbiguous = PassPlanRow(station: "甲站", start: "2032-06-18 08:00:00", cells: ambiguous)
+        XCTAssertNil(PassPlan.emergency(rowWithAmbiguous, layout: explicit))
+    }
+
+    func testReviewEmergencyRereadFillsBlankAndFlagsMismatchWithoutSilentOverwrite() {
+        let explicit = PassPlan.Layout(slots: layout.slots + [
+            .init(label: "是否应急", column: nil, x: 0.98),
+            .init(label: "是否重点保障", column: nil, x: 0.99),
+        ])
+        var blank = row()
+        blank.cells += ["", "不是"]
+        let filled = PassPlan.reviewEmergencyReread(blank, reread: "不是是", layout: explicit)
+        XCTAssertEqual(PassPlan.emergency(filled, layout: explicit), false)
+        XCTAssertNil(filled.recognitionIssues)
+
+        var urgent = row()
+        urgent.cells += ["是", "不是"]
+        let agreed = PassPlan.reviewEmergencyReread(urgent, reread: "是", layout: explicit)
+        XCTAssertEqual(PassPlan.emergency(agreed, layout: explicit), true)
+        XCTAssertNil(agreed.recognitionIssues)
+
+        let conflict = PassPlan.reviewEmergencyReread(urgent, reread: "不是", layout: explicit)
+        XCTAssertEqual(PassPlan.emergency(conflict, layout: explicit), true, "矛盾时不得静默覆盖原读数")
+        XCTAssertTrue(conflict.recognitionIssues?.contains(where: { $0.contains("原：是，复识：不是") }) == true)
+    }
+
+    func testApplyingRowMarkersCatchesBadgeLeftOfRegionLeftAndExpandsRegion() throws {
+        var r = row(y: 0.30)
+        r.region = .init(y0: 0.30, slope: 0, height: 0.05, left: 0.16, right: 1.0)
+        let badge = box("应急", x: 0.08, y: 0.30, width: 0.03)
+        let marked = PassPlan.applyingRowMarkers([r], markers: [badge], layout: layout)
+        XCTAssertEqual(marked[0].emergencyBadge, true)
+        let left = try XCTUnwrap(marked[0].region?.left)
+        XCTAssertLessThanOrEqual(left, badge.x, "命中左侧角标后必须扩展裁条左边界以包含角标")
+    }
+
+    func testMergeBurstPagesPreservesAndConflictChecksEmergencyFields() {
+        let explicit = PassPlan.Layout(slots: layout.slots + [
+            .init(label: "是否应急", column: nil, x: 0.99),
+        ])
+        var page1Blank = row()
+        page1Blank.cells.append("")
+        var page2No = row()
+        page2No.cells.append("不是")
+        page2No.region?.page = 1
+        let filled = PassPlanBurstEngine.mergeBurstPages([[page1Blank], [page2No]], layout: explicit, tableKind: .spreadsheet)
+        XCTAssertEqual(filled.rows.count, 1)
+        XCTAssertEqual(PassPlan.emergency(filled.rows[0], layout: explicit), false)
+        XCTAssertEqual(filled.conflictCount, 0)
+
+        var page1No = row()
+        page1No.cells.append("不是")
+        page1No.info = ""
+        var page2YesRicher = row()
+        page2YesRicher.cells.append("是")
+        page2YesRicher.region?.page = 1
+        let conflicted = PassPlanBurstEngine.mergeBurstPages([[page1No], [page2YesRicher]], layout: explicit, tableKind: .spreadsheet)
+        XCTAssertEqual(conflicted.rows.count, 1)
+        XCTAssertEqual(conflicted.conflictCount, 1)
+        XCTAssertEqual(PassPlan.emergency(conflicted.rows[0], layout: explicit), false, "cells 更多的后页不得静默翻转是否应急")
+        XCTAssertTrue(conflicted.rows[0].recognitionIssues?.contains(where: { $0.contains("是否应急不一致") }) == true)
+
+        var badgeFalse = row()
+        badgeFalse.emergencyBadge = false
+        var badgeTrue = row()
+        badgeTrue.emergencyBadge = true
+        badgeTrue.region?.page = 1
+        let badgeConflict = PassPlanBurstEngine.mergeBurstPages([[badgeFalse], [badgeTrue]], layout: layout, tableKind: .webPage)
+        XCTAssertEqual(badgeConflict.rows.count, 1)
+        XCTAssertEqual(badgeConflict.conflictCount, 1)
+        XCTAssertEqual(badgeConflict.rows[0].emergencyBadge, true, "跨页角标冲突时保守保留 true 并提示核对")
+        XCTAssertTrue(badgeConflict.rows[0].recognitionIssues?.contains(where: { $0.contains("应急标记不一致") }) == true)
+    }
 }

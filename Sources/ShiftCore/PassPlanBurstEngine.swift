@@ -334,6 +334,7 @@ public enum PassPlanBurstEngine: Sendable {
                     let merged = mergeDuplicateRow(
                         existing: result[matchIdx],
                         incoming: row,
+                        layout: layout,
                         tableKind: tableKind
                     )
                     if merged.hadConflict {
@@ -351,6 +352,7 @@ public enum PassPlanBurstEngine: Sendable {
                     let merged = mergeDuplicateRow(
                         existing: result[existingIdx],
                         incoming: row,
+                        layout: layout,
                         tableKind: tableKind
                     )
                     if merged.hadConflict {
@@ -428,6 +430,9 @@ public enum PassPlanBurstEngine: Sendable {
                 // 保留原图切片或字段更完整的那一条
                 if kept[existingIdx].region == nil && row.region != nil {
                     kept[existingIdx].region = row.region
+                }
+                if row.emergencyBadge == true {
+                    kept[existingIdx].emergencyBadge = true
                 }
                 if row.cells.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).count
                     > kept[existingIdx].cells.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).count {
@@ -597,6 +602,7 @@ public enum PassPlanBurstEngine: Sendable {
     private static func mergeDuplicateRow(
         existing: PassPlanRow,
         incoming: PassPlanRow,
+        layout: PassPlan.Layout?,
         tableKind: PassPlanTableKind
     ) -> (row: PassPlanRow, hadConflict: Bool) {
         var out = existing
@@ -639,10 +645,29 @@ public enum PassPlanBurstEngine: Sendable {
         out.info = mergeField("数传信息", existing.info, incoming.info, isKeyField: false)
         out.status = mergeField("状态", existing.status, incoming.status, isKeyField: true)
 
+        let e1 = PassPlan.emergencyColumnValue(existing, layout: layout)
+        let e2 = PassPlan.emergencyColumnValue(incoming, layout: layout)
+
         // Preserve richer cells array when no conflict
         if incoming.cells.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).count
             > existing.cells.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).count {
             out.cells = incoming.cells
+        }
+
+        if let idx = layout?.emergencyIndex {
+            if let v1 = e1, let v2 = e2, v1 != v2 {
+                conflicts.append("是否应急不一致（\(v1 ? "是" : "不是") vs \(v2 ? "是" : "不是")）")
+                if existing.cells.indices.contains(idx) {
+                    while out.cells.count <= idx { out.cells.append("") }
+                    out.cells[idx] = existing.cells[idx]
+                }
+            } else if e1 != nil && e2 == nil, existing.cells.indices.contains(idx) {
+                while out.cells.count <= idx { out.cells.append("") }
+                out.cells[idx] = existing.cells[idx]
+            } else if e1 == nil && e2 != nil, incoming.cells.indices.contains(idx) {
+                while out.cells.count <= idx { out.cells.append("") }
+                out.cells[idx] = incoming.cells[idx]
+            }
         }
 
         // Preserve original photo region if existing lacked one
@@ -654,7 +679,8 @@ public enum PassPlanBurstEngine: Sendable {
         if existing.testStatusDetected == true || incoming.testStatusDetected == true {
             out.testStatusDetected = true
         }
-        if let e1 = existing.emergencyBadge, let e2 = incoming.emergencyBadge, e1 != e2 {
+        if let b1 = existing.emergencyBadge, let b2 = incoming.emergencyBadge, b1 != b2 {
+            out.emergencyBadge = true
             conflicts.append("应急标记不一致")
         } else {
             out.emergencyBadge = existing.emergencyBadge ?? incoming.emergencyBadge

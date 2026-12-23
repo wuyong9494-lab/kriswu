@@ -412,12 +412,9 @@ enum PlanReader {
                             }
                             fixed = PassPlan.reviewStationReread(row, candidates: candidates, rules: rules)
                         }
-                        if let e = urgent, PassPlan.emergency(fixed, layout: layout) == nil,
+                        if let e = urgent, !PassPlan.isExcludedFromSending(fixed),
                            let again = reread(column: e, using: settings) {
-                            var trial = fixed
-                            while trial.cells.count <= e { trial.cells.append("") }
-                            trial.cells[e] = again
-                            if PassPlan.emergency(trial, layout: layout) != nil { fixed = trial }
+                            fixed = PassPlan.reviewEmergencyReread(fixed, reread: again, layout: layout)
                         }
                         return (idx, fixed, localAttempts)
                     }
@@ -669,10 +666,11 @@ enum PlanReader {
         var bands: [MarkerBand] = []
         let first = slots[0]
         let needsBadge = rows.contains { PassPlan.emergency($0, layout: layout) != true }
-        if first.column == .number, layout.emergencyIndex == nil, needsBadge {
+        let isLeadingColumn = first.column != nil && !slots.dropFirst().contains(where: { $0.column == .number })
+        if isLeadingColumn, layout.emergencyIndex == nil, needsBadge {
             let gap: Double = slots[1].x - first.x
-            let left: Double = max(tableLeft, first.x - gap * 1.5)
-            let right: Double = first.x - gap * 0.45
+            let left: Double = max(0, min(tableLeft, first.x - max(gap * 1.8, 0.08)))
+            let right: Double = first.x - max(gap * 0.45, 0.01)
             if right > left { bands.append(MarkerBand(left: left, right: right)) }
         }
         // 即使本轮填了普通状态，也独立核对右栏，防止错行的普通标签掩盖真正的 test。

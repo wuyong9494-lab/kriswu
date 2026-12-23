@@ -123,7 +123,11 @@ public enum PassPlan {
 
         /// 「是否应急」那一列（导出的 Excel 里有，网页上的表没有）
         public var emergencyIndex: Int? {
-            slots.firstIndex { $0.label.filter { !$0.isWhitespace }.contains("应急") }
+            let exactLabels: Set<String> = ["是否应急", "应急", "应急计划", "是否应急计划"]
+            if let exact = slots.firstIndex(where: { exactLabels.contains($0.label.filter { !$0.isWhitespace }) }) {
+                return exact
+            }
+            return slots.firstIndex { $0.label.filter { !$0.isWhitespace }.contains("应急") }
         }
 
         /// 填「是 / 不是」的列（是否应急、是否重点保障）
@@ -474,6 +478,13 @@ public enum PassPlan {
                 return abs(marker.midY - (region.y0 + region.slope * marker.midX)) < region.height * 0.45
             }
         }
+        func matchesBadge(_ badge: TextBox) -> [Int] {
+            result.indices.filter { i in
+                guard let region = result[i].region, region.height > 0,
+                      badge.midX >= 0, badge.midX <= region.right else { return false }
+                return abs(badge.midY - (region.y0 + region.slope * badge.midX)) < region.height * 0.45
+            }
+        }
         func nearby(_ marker: TextBox) -> [Int] {
             let eligible = result.indices.filter { i in
                 result[i].region.map { marker.midX >= $0.left && marker.midX <= $0.right } ?? false
@@ -486,13 +497,29 @@ public enum PassPlan {
                   marker.midY >= top, marker.midY <= bottom else { return [] }
             return Array(levels.sorted { abs($0.y - marker.midY) < abs($1.y - marker.midY) }.prefix(2).map(\.index))
         }
+        func nearbyBadge(_ badge: TextBox) -> [Int] {
+            let eligible = result.indices.filter { i in
+                result[i].region.map { badge.midX >= 0 && badge.midX <= $0.right } ?? false
+            }
+            let levels = eligible.compactMap { i -> (index: Int, y: Double, half: Double)? in
+                guard let region = result[i].region else { return nil }
+                return (i, region.y0 + region.slope * badge.midX, region.height / 2)
+            }
+            guard let top = levels.map({ $0.y - $0.half }).min(), let bottom = levels.map({ $0.y + $0.half }).max(),
+                  badge.midY >= top, badge.midY <= bottom else { return [] }
+            return Array(levels.sorted { abs($0.y - badge.midY) < abs($1.y - badge.midY) }.prefix(2).map(\.index))
+        }
         var uncertainBadges = Set<Int>()
         for badge in badges {
-            let matched = matches(badge)
+            let matched = matchesBadge(badge)
             if matched.count == 1, let i = matched.first {
                 result[i].emergencyBadge = true
+                if var reg = result[i].region {
+                    reg.left = min(reg.left, max(0, badge.x - 0.01))
+                    result[i].region = reg
+                }
             } else {
-                for i in matched.isEmpty ? nearby(badge) : matched {
+                for i in matched.isEmpty ? nearbyBadge(badge) : matched {
                     uncertainBadges.insert(i)
                     result[i] = retainingIssues(result[i], adding: ["左侧应急标签与行位置对应不清，请核对原图"])
                 }
@@ -709,8 +736,11 @@ public enum PassPlan {
 
     // MARK: - 整理一行
 
-    /// 一行里有卫星、地面站、开始时间才算一条（只认出一两个字的行是噪点）
-    static func row(cells: [String], layout: Layout) -> PassPlanRow? {
+    /// 归一化「是否…」列：
+    /// 1. 左邻非「是否」列末尾粘连「是/不是/否」且本列为空时挪回；
+    /// 2. 相邻两个「是否」列合并成一格（「不是不是」「不是是」「是不是」「是是」）且另一格为空时拆分还原；
+    /// 严禁拆分「是否」等模糊片段。
+    public static func normalizeYesNoCells(_ cells: [String], layout: Layout) -> [String] {
         var cells = cells
         // 「是否……」那几列的字紧挨着左边一列（Excel 里左边那格的字被截断，右边紧跟着「是」），常被认成一块（「通道2:900是」）：
         // 这一格空着、左边那格末尾是「是 / 不是 / 否」，就挪回来
@@ -722,6 +752,30 @@ public enum PassPlan {
                 cells[i - 1] = String(left.dropLast(answer.count)).trimmingCharacters(in: .whitespaces)
             }
         }
+        let pairs: [String: (String, String)] = [
+            "不是不是": ("不是", "不是"),
+            "不是是": ("不是", "是"),
+            "是不是": ("是", "不是"),
+            "是是": ("是", "是"),
+        ]
+        for i in layout.slots.indices where i + 1 < layout.slots.count && i + 1 < cells.count
+            && layout.isYesNo(i) && layout.isYesNo(i + 1) {
+            let cur = cells[i].filter { !$0.isWhitespace }
+            let next = cells[i + 1].filter { !$0.isWhitespace }
+            if next.isEmpty, let split = pairs[cur] {
+                cells[i] = split.0
+                cells[i + 1] = split.1
+            } else if cur.isEmpty, let split = pairs[next] {
+                cells[i] = split.0
+                cells[i + 1] = split.1
+            }
+        }
+        return cells
+    }
+
+    /// 一行里有卫星、地面站、开始时间才算一条（只认出一两个字的行是噪点）
+    static func row(cells: [String], layout: Layout) -> PassPlanRow? {
+        let cells = normalizeYesNoCells(cells, layout: layout)
         var values: [Column: String] = [:]
         for (i, slot) in layout.slots.enumerated() where i < cells.count {
             if let c = slot.column { values[c] = cells[i] }
@@ -1381,24 +1435,69 @@ public enum PassPlan {
     /// 无标签只有在该页版式已确认时才记为 false；没有应急信息则保持 nil。
     public static func emergency(_ r: PassPlanRow, layout: Layout?) -> Bool? {
         if r.emergencyBadge == true { return true }
-        if layout?.emergencyIndex != nil { return emergencyColumn(r, layout: layout) }
+        if layout?.emergencyIndex != nil { return emergencyColumnValue(r, layout: layout) }
         return r.emergencyBadge
     }
 
-    private static func emergencyColumn(_ r: PassPlanRow, layout: Layout?) -> Bool? {
+    static func emergencyColumnValue(_ r: PassPlanRow, layout: Layout?) -> Bool? {
         guard let i = layout?.emergencyIndex else { return nil }
-        let value = i < r.cells.count ? r.cells[i].filter { !$0.isWhitespace } : ""
+        let raw = i < r.cells.count ? r.cells[i] : ""
+        let trimmedPunct = CharacterSet(charactersIn: ".,。，:：|｜;；")
+        let value = raw
+            .folding(options: .widthInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+            .filter { !$0.isWhitespace }
+            .trimmingCharacters(in: trimmedPunct)
         // 重新导入本 App 整理出的标签列：空白代表没有标签；显式「是否应急」空白仍然是未知。
         if layout?.slots[i].label.filter({ !$0.isWhitespace }) == "应急" {
             if value == "应急" { return true }
             if value.isEmpty { return false }
         }
-        if ["是", "是的", "Y", "y", "YES", "Yes", "yes", "√", "✓"].contains(value) { return true }
-        if ["不是", "否", "N", "n", "NO", "No", "no", "×"].contains(value) { return false }
+        if ["是", "是的", "Y", "y", "YES", "Yes", "yes", "√", "✓", "应急"].contains(value) { return true }
+        if ["不是", "否", "N", "n", "NO", "No", "no", "×", "✗", "✕", "非", "普通"].contains(value) { return false }
         // 已知的下一列半截粘连，只接受这两种完整读数；「是否」「是X」不能靠前缀冒充确认。
         if value == "不是不" { return false }
         if value == "是不" { return true }
         return nil
+    }
+
+    private static func emergencyColumn(_ r: PassPlanRow, layout: Layout?) -> Bool? {
+        emergencyColumnValue(r, layout: layout)
+    }
+
+    /// 对「是否应急」格进行放大原格复识：
+    /// - 原值未知（nil）且复识结果明确时补全；
+    /// - 原值与复识明确矛盾时不静默覆盖，追加核对提示交由人工对照原图确认。
+    public static func reviewEmergencyReread(_ row: PassPlanRow, reread: String, layout: Layout) -> PassPlanRow {
+        guard let e = layout.emergencyIndex else { return row }
+        var normalizedReread = reread
+        if e + 1 < layout.slots.count && layout.isYesNo(e + 1) {
+            let compact = reread.filter { !$0.isWhitespace }
+            if compact == "不是不是" || compact == "不是是" {
+                normalizedReread = "不是"
+            } else if compact == "是不是" || compact == "是是" {
+                normalizedReread = "是"
+            }
+        }
+        var trial = row
+        while trial.cells.count <= e { trial.cells.append("") }
+        trial.cells[e] = normalizedReread
+        guard let parsed = emergencyColumnValue(trial, layout: layout) else { return row }
+        let existing = emergencyColumnValue(row, layout: layout)
+        if existing == nil {
+            var filled = row
+            while filled.cells.count <= e { filled.cells.append("") }
+            filled.cells[e] = parsed ? "是" : "不是"
+            return filled
+        }
+        if existing != parsed {
+            let existingText = existing == true ? "是" : "不是"
+            let rereadText = parsed ? "是" : "不是"
+            return retainingIssues(
+                row,
+                adding: ["是否应急原格复识与原读数不一致（原：\(existingText)，复识：\(rereadText)），请核对原图"]
+            )
+        }
+        return row
     }
 
     /// 发图时下面那句话：这一家里有应急计划用 urgent，没有用 normal

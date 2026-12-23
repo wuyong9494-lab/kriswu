@@ -597,6 +597,98 @@ final class DeepSeekPlanReaderTests: XCTestCase {
         XCTAssertEqual(Set(result.rows.filter { !PassPlan.isExcludedFromSending($0) }.map(\.info)), ["通道1", "通道2"])
     }
 
+    func testSpreadsheetHallucinatedBadgeDoesNotOverrideExplicitNoAndPromptDistinguishesColumns() async throws {
+        let json = """
+        {"complete":true,"row_count":1,
+        "headers":["卫星","地面站","圈次","数传开始时间","创建时间","是否应急","是否重点保障"],
+        "rows":[{"cells":["SAT-1","喀什-1","101","2026-12-20 08:00:00","2026-12-19 12:00:00","不是","是"],
+        "uncertain":false,"emergency_badge":true,"warnings":[]}]}
+        """
+        final class PromptHolder: @unchecked Sendable { var text = "" }
+        let holder = PromptHolder()
+        let response = try Self.body(json)
+        let result = try await DeepSeekPlanReader.read(imageData: Self.jpeg, apiKey: Self.key) { request in
+            let payload = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+            let content = ((payload?["messages"] as? [[String: Any]])?.first?["content"] as? [[String: Any]])
+            holder.text = content?.first(where: { ($0["type"] as? String) == "text" })?["text"] as? String ?? ""
+            return (response, Self.http(200))
+        }
+        let row = try XCTUnwrap(result.rows.first)
+        XCTAssertNil(row.emergencyBadge)
+        XCTAssertEqual(PassPlan.emergency(row, layout: result.layout), false, "导出表格不应被误标 emergency_badge 覆盖「不是」")
+        XCTAssertTrue(row.recognitionIssues?.contains(where: { $0.contains("应急") }) == true)
+        XCTAssertTrue(holder.text.contains("是否重点保障"), "提示词必须明确区分「是否应急」与「是否重点保障」")
+        XCTAssertTrue(holder.text.contains("emergency_badge 一律填 false"))
+    }
+
+    func testWebTableLeadingEmergencyBadgeCellPreventsRightShift() async throws {
+        let json = """
+        {"complete":true,"row_count":1,
+        "headers":["No.","圈号","卫星名称","地面站","数传开始时间","数传结束时间","状态"],
+        "rows":[{"cells":["应急","1","201","试验一号","喀什-1","2026-12-20 08:00:00","2026-12-20 08:10:00","等待数传"],
+        "uncertain":false,"emergency_badge":false,"warnings":[]}]}
+        """
+        let response = try Self.body(json)
+        let result = try await DeepSeekPlanReader.read(imageData: Self.jpeg, apiKey: Self.key) { _ in
+            (response, Self.http(200))
+        }
+        let row = try XCTUnwrap(result.rows.first)
+        XCTAssertEqual(row.orbit, "201")
+        XCTAssertEqual(row.station, "喀什-1")
+        XCTAssertEqual(row.emergencyBadge, true)
+        XCTAssertEqual(PassPlan.emergency(row, layout: result.layout), true)
+    }
+
+    func testHighResOCRCrossChecksEmergencyMismatchAndFillsBlankEmergencyCell() async throws {
+        let ocrJSON = """
+        {"pages":[{"index":0,"text":"| 计划编号 | 卫星 | 地面站 | 数传开始时间 | 创建时间 | 是否应急 | 是否重点保障 |\\n| --- | --- | --- | --- | --- | --- | --- |\\n| P-1 | SAT-1 | 喀什-1 | 2026-12-20 08:00:00 | 2026-12-19 10:00:00 | 不是 | 是 |\\n| P-2 | SAT-2 | 密云-2 | 2026-12-20 09:00:00 | 2026-12-19 10:00:00 | 是 | 不是 |\\n| P-3 | SAT-3 | 三亚-1 | 2026-12-20 10:00:00 | 2026-12-19 10:00:00 | 不是 | 不是 |"}]}
+        """
+        let chatJSON = """
+        {"complete":true,"row_count":3,
+        "headers":["计划编号","卫星","地面站","数传开始时间","创建时间","是否应急","是否重点保障"],
+        "rows":[
+          {"cells":["P-1","SAT-1","喀什-1","2026-12-20 08:00:00","2026-12-19 10:00:00","是","是"]},
+          {"cells":["P-2","SAT-2","密云-2","2026-12-20 09:00:00","2026-12-19 10:00:00","不是","不是"]},
+          {"cells":["P-3","SAT-3","三亚-1","2026-12-20 10:00:00","2026-12-19 10:00:00","","不是"]}
+        ]}
+        """
+        let chatResponse = try Self.body(chatJSON)
+        let result = try await DeepSeekPlanReader.read(imageData: Self.jpeg, apiKey: Self.key, useOCR: true) { request in
+            if request.url?.absoluteString == "https://api.deepseek.com/v1/tools/ocr" {
+                return (Data(ocrJSON.utf8), Self.http(200, url: "https://api.deepseek.com/v1/tools/ocr"))
+            }
+            return (chatResponse, Self.http(200))
+        }
+        XCTAssertEqual(result.rows.count, 3)
+        XCTAssertTrue(result.rows[0].recognitionIssues?.contains(where: { $0.contains("AI：是 vs OCR：不是") }) == true)
+        XCTAssertTrue(result.rows[1].recognitionIssues?.contains(where: { $0.contains("AI：不是 vs OCR：是") }) == true)
+        XCTAssertEqual(PassPlan.emergency(result.rows[2], layout: result.layout), false)
+        XCTAssertTrue(result.rows[2].recognitionIssues?.contains(where: { $0.contains("高精 OCR 补全（不是）") }) == true)
+    }
+
+    func testMergedAdjacentYesNoCellsSplitCleanlyInDeepSeekReading() async throws {
+        let json = """
+        {"complete":true,"row_count":3,
+        "headers":["卫星","地面站","数传开始时间","创建时间","是否应急","是否重点保障"],
+        "rows":[
+          {"cells":["SAT-1","喀什-1","2026-12-20 08:00:00","2026-12-19 10:00:00","不是是",""]},
+          {"cells":["SAT-2","密云-2","2026-12-20 09:00:00","2026-12-19 10:00:00","","不是不是"]},
+          {"cells":["SAT-3","三亚-1","2026-12-20 10:00:00","2026-12-19 10:00:00","是不是",""]}
+        ]}
+        """
+        let response = try Self.body(json)
+        let result = try await DeepSeekPlanReader.read(imageData: Self.jpeg, apiKey: Self.key) { _ in
+            (response, Self.http(200))
+        }
+        XCTAssertEqual(result.rows.map { PassPlan.emergency($0, layout: result.layout) }, [false, false, true])
+        XCTAssertEqual(result.rows[0].cells[4], "不是")
+        XCTAssertEqual(result.rows[0].cells[5], "是")
+        XCTAssertEqual(result.rows[1].cells[4], "不是")
+        XCTAssertEqual(result.rows[1].cells[5], "不是")
+        XCTAssertEqual(result.rows[2].cells[4], "是")
+        XCTAssertEqual(result.rows[2].cells[5], "不是")
+    }
+
     private static func body(_ content: String, finish: String = "stop") throws -> Data {
         try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": finish, "message": ["content": content]]]])
     }

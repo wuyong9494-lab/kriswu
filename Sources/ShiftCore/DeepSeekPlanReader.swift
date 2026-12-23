@@ -371,7 +371,7 @@ public enum DeepSeekPlanReader {
             pageLabel: pageLabel,
             transport: transport
         )
-        return try reading(table, carriedHeaders: carriedHeaders)
+        return try reading(table, carriedHeaders: carriedHeaders, ocrText: ocrText)
     }
 
     private static func validatedAPIKey(_ apiKey: String) throws -> String {
@@ -803,7 +803,11 @@ public enum DeepSeekPlanReader {
         return String(text[start...end])
     }
 
-    private static func reading(_ table: Table, carriedHeaders: [String]? = nil) throws -> PassPlan.Reading {
+    private static func reading(
+        _ table: Table,
+        carriedHeaders: [String]? = nil,
+        ocrText: String? = nil
+    ) throws -> PassPlan.Reading {
         let rawHeaders = table.headers.map(clean)
         let headers: [String]
         let usedCarriedHeaders: Bool
@@ -841,6 +845,8 @@ public enum DeepSeekPlanReader {
 
         // Infer dominant 4-digit year from table cells if any timestamp omits the year.
         let inferredYear = inferYear(in: table.rows) ?? Calendar.current.component(.year, from: Date())
+        let ocrAuditRows = ocrText.map { extractOCREmergencyAudit(from: $0, fallbackYear: inferredYear) } ?? []
+        let planCodeIdx = PassPlanBurstEngine.planCodeColumnIndex(in: layout)
 
         var pageWarnings: [String] = []
         if table.complete == false {
@@ -861,6 +867,14 @@ public enum DeepSeekPlanReader {
             if headerLikeMatches >= 3 { continue }
 
             var issues: [String] = []
+            var inferredLeadingBadge = false
+            if cells.count == headers.count + 1,
+               layout.emergencyIndex == nil,
+               !headers[0].filter({ !$0.isWhitespace }).contains("应急"),
+               cells[0].filter({ !$0.isWhitespace }) == "应急" {
+                cells.removeFirst()
+                inferredLeadingBadge = true
+            }
             if cells.count < headers.count {
                 cells.append(contentsOf: Array(repeating: "", count: headers.count - cells.count))
                 issues.append(usedCarriedHeaders
@@ -876,6 +890,8 @@ public enum DeepSeekPlanReader {
                                   : "该行多出单元格，请核对原图是否串列")
                 }
             }
+
+            cells = PassPlan.normalizeYesNoCells(cells, layout: layout)
 
             var values: [PassPlan.Column: String] = [:]
             for (index, slot) in layout.slots.enumerated() where index < cells.count {
@@ -931,11 +947,50 @@ public enum DeepSeekPlanReader {
             }
 
             row.cells = cells
-            let explicitEmergency = PassPlan.emergency(row, layout: layout)
-            if raw.emergency_badge && explicitEmergency == false {
-                issues.append("左侧应急标签与「是否应急」列不一致，请核对原图")
+            let effectiveBadge = raw.emergency_badge || inferredLeadingBadge
+            let explicitEmergency = PassPlan.emergencyColumnValue(row, layout: layout)
+            if layout.emergencyIndex != nil {
+                if tableKind == .spreadsheet {
+                    // Excel/spreadsheet tables do not carry web left-margin badges; never let a hallucinated badge override `是否应急`.
+                    row.emergencyBadge = nil
+                    if effectiveBadge && explicitEmergency == false {
+                        issues.append("待核对：模型误标左侧应急角标，与「是否应急」列（不是）不一致，已按表格列保留，请核对原图")
+                    }
+                } else {
+                    if effectiveBadge && explicitEmergency == false {
+                        issues.append("左侧应急标签与是否应急列不一致，请核对原图")
+                    }
+                    row.emergencyBadge = effectiveBadge ? true : nil
+                }
+            } else {
+                row.emergencyBadge = effectiveBadge ? true : nil
             }
-            row.emergencyBadge = raw.emergency_badge ? true : nil
+
+            // Cross-check emergency status against high-res OCR table when uniquely matched.
+            if !ocrAuditRows.isEmpty,
+               let ocrMatch = uniqueOCREmergencyMatch(
+                   for: row,
+                   planCodeIndex: planCodeIdx,
+                   in: ocrAuditRows
+               ) {
+                if let emIdx = layout.emergencyIndex {
+                    let aiEm = PassPlan.emergencyColumnValue(row, layout: layout)
+                    if aiEm == nil, let ocrEm = ocrMatch.explicitEmergency {
+                        while row.cells.count <= emIdx { row.cells.append("") }
+                        row.cells[emIdx] = ocrEm ? "是" : "不是"
+                        issues.append("「是否应急」由高精 OCR 补全（\(ocrEm ? "是" : "不是")），请对照原图确认")
+                    } else if let aiVal = aiEm, let ocrVal = ocrMatch.explicitEmergency, aiVal != ocrVal {
+                        issues.append("「是否应急」与高精 OCR 不一致（AI：\(aiVal ? "是" : "不是") vs OCR：\(ocrVal ? "是" : "不是")），请核对原图")
+                    }
+                } else if let ocrBadge = ocrMatch.leadingBadge {
+                    if ocrBadge && row.emergencyBadge != true {
+                        row.emergencyBadge = true
+                        issues.append("高精 OCR 检出左侧应急角标，请对照原图确认")
+                    } else if !ocrBadge && row.emergencyBadge == true {
+                        issues.append("左侧应急角标与高精 OCR 不一致，请核对原图")
+                    }
+                }
+            }
 
             if raw.uncertain {
                 issues.append("DeepSeek 标注该行识别存疑，请对照原图核对")
@@ -960,6 +1015,158 @@ public enum DeepSeekPlanReader {
             layout: layout,
             mergedDuplicateCount: deduped.mergedCount
         )
+    }
+
+    private struct OCREmergencyAuditRow {
+        let planCode: String?
+        let normalizedStart: String
+        let normalizedStation: String
+        let explicitEmergency: Bool?
+        let leadingBadge: Bool?
+    }
+
+    private static func extractTableRows(from ocrText: String) -> [[String]] {
+        var rows: [[String]] = []
+        // 1. Markdown pipe table rows
+        for rawLine in ocrText.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.contains("|") else { continue }
+            var trimmed = line
+            if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+            if trimmed.hasSuffix("|") { trimmed.removeLast() }
+            let cells = trimmed.components(separatedBy: "|").map { clean($0) }
+            guard (3...40).contains(cells.count) else { continue }
+            let isSeparator = cells.allSatisfy { cell in
+                let compact = cell.filter { !$0.isWhitespace }
+                return !compact.isEmpty && compact.allSatisfy { $0 == "-" || $0 == ":" }
+            }
+            if !isSeparator {
+                rows.append(cells)
+            }
+        }
+        // 2. HTML table rows
+        if rows.isEmpty && ocrText.localizedCaseInsensitiveContains("<tr") {
+            let ns = ocrText as NSString
+            if let trRegex = try? NSRegularExpression(pattern: #"<tr\b[^>]*>([\s\S]*?)</tr>"#, options: [.caseInsensitive]),
+               let cellRegex = try? NSRegularExpression(pattern: #"<t[hd]\b[^>]*>([\s\S]*?)</t[hd]>"#, options: [.caseInsensitive]),
+               let stripTagRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#, options: []) {
+                let matches = trRegex.matches(in: ocrText, range: NSRange(location: 0, length: ns.length))
+                for match in matches {
+                    let rowHTML = ns.substring(with: match.range(at: 1))
+                    let rowNS = rowHTML as NSString
+                    let cellMatches = cellRegex.matches(in: rowHTML, range: NSRange(location: 0, length: rowNS.length))
+                    let cells = cellMatches.map { cm -> String in
+                        let inner = rowNS.substring(with: cm.range(at: 1))
+                        let stripped = stripTagRegex.stringByReplacingMatches(
+                            in: inner,
+                            range: NSRange(location: 0, length: (inner as NSString).length),
+                            withTemplate: ""
+                        )
+                        return clean(stripped)
+                    }
+                    if (3...40).contains(cells.count) {
+                        rows.append(cells)
+                    }
+                }
+            }
+        }
+        return rows
+    }
+
+    private static func extractOCREmergencyAudit(from ocrText: String, fallbackYear: Int) -> [OCREmergencyAuditRow] {
+        let tableRows = extractTableRows(from: ocrText)
+        guard tableRows.count >= 2 else { return [] }
+
+        var headerRowIndex: Int?
+        var keptIndices: [Int] = []
+        var layout: PassPlan.Layout?
+
+        for (idx, cells) in tableRows.prefix(12).enumerated() {
+            guard cells.allSatisfy({ $0.count <= 100 }) else { continue }
+            let kept = cells.indices.filter { !cells[$0].trimmingCharacters(in: .whitespaces).isEmpty }
+            guard kept.count >= 3 else { continue }
+            let probe = PassPlanBurstEngine.sanitizedLayout(
+                PassPlan.Layout(labels: kept.map { (cells[$0], Double($0)) })
+            )
+            let cols = probe.columns
+            if cols.contains(.start), cols.contains(.station),
+               cols.contains(.satellite) || cols.contains(.satelliteID) {
+                headerRowIndex = idx
+                keptIndices = kept
+                layout = probe
+                break
+            }
+        }
+
+        guard let headerIdx = headerRowIndex, let ocrLayout = layout,
+              let startIdx = ocrLayout.slots.firstIndex(where: { $0.column == .start }),
+              let stationIdx = ocrLayout.slots.firstIndex(where: { $0.column == .station }) else {
+            return []
+        }
+
+        let leadingRange = 0..<(keptIndices.first ?? 0)
+        let dataRows = tableRows[(headerIdx + 1)...]
+        let hasLeadingBadgeCol = !leadingRange.isEmpty && dataRows.contains { cells in
+            leadingRange.contains { $0 < cells.count && cells[$0].filter { !$0.isWhitespace } == "应急" }
+        }
+        let ocrCodeIdx = PassPlanBurstEngine.planCodeColumnIndex(in: ocrLayout)
+
+        var auditRows: [OCREmergencyAuditRow] = []
+        for rawCells in dataRows {
+            guard rawCells.count >= keptIndices.count else { continue }
+            var mapped = keptIndices.map { $0 < rawCells.count ? rawCells[$0] : "" }
+            mapped = PassPlan.normalizeYesNoCells(mapped, layout: ocrLayout)
+            guard startIdx < mapped.count, stationIdx < mapped.count,
+                  let startParsed = parseTime(mapped[startIdx], fallbackYear: fallbackYear) else { continue }
+            let normStation = PassPlanBurstEngine.normalizedStationForDedup(mapped[stationIdx])
+            guard !normStation.isEmpty else { continue }
+
+            let code: String?
+            if let ci = ocrCodeIdx, ci < mapped.count {
+                let c = mapped[ci].filter { !$0.isWhitespace }.lowercased()
+                code = c.isEmpty ? nil : c
+            } else {
+                code = nil
+            }
+
+            let tempRow = PassPlanRow(station: mapped[stationIdx], start: startParsed.formatted, cells: mapped)
+            let explicitEm = PassPlan.emergencyColumnValue(tempRow, layout: ocrLayout)
+            let leadingBadge: Bool? = hasLeadingBadgeCol
+                ? leadingRange.contains { $0 < rawCells.count && rawCells[$0].filter { !$0.isWhitespace } == "应急" }
+                : nil
+
+            auditRows.append(
+                OCREmergencyAuditRow(
+                    planCode: code,
+                    normalizedStart: PassPlanBurstEngine.normalizedTimeKey(startParsed.formatted),
+                    normalizedStation: normStation,
+                    explicitEmergency: explicitEm,
+                    leadingBadge: leadingBadge
+                )
+            )
+        }
+        return auditRows
+    }
+
+    private static func uniqueOCREmergencyMatch(
+        for row: PassPlanRow,
+        planCodeIndex: Int?,
+        in ocrRows: [OCREmergencyAuditRow]
+    ) -> OCREmergencyAuditRow? {
+        if let ci = planCodeIndex, ci < row.cells.count {
+            let code = row.cells[ci].filter { !$0.isWhitespace }.lowercased()
+            if !code.isEmpty {
+                let byCode = ocrRows.filter { $0.planCode == code }
+                if byCode.count == 1 { return byCode[0] }
+            }
+        }
+        let normStart = PassPlanBurstEngine.normalizedTimeKey(row.start)
+        let normStation = PassPlanBurstEngine.normalizedStationForDedup(row.station)
+        guard !normStart.isEmpty, !normStation.isEmpty else { return nil }
+        let byTimeStation = ocrRows.filter {
+            $0.normalizedStart == normStart && $0.normalizedStation == normStation
+        }
+        return byTimeStation.count == 1 ? byTimeStation[0] : nil
     }
 
     private struct ParsedTime {
@@ -1241,7 +1448,9 @@ public enum DeepSeekPlanReader {
         2. 逐行转录图中所有可见任务行，每行 cells 长度与 headers 一致；卫星名称与编号字母数字、地面站中文全称与连字符、圈号、状态一字不差保留。严禁自行去重或省略：即使图中连续多行出现相同的卫星、地面站、圈号、时间或完全重复的任务行，也必须逐行原样全部输出；若表格存在纵向合并单元格导致后续行卫星或地面站空白，请按合并范围补全每行对应值，切勿留空丢行。
         3. 汉字保真最高优先级：逐字核对地面站名、卫星名、状态列中的每个中文汉字，严禁把形近字自动脑补或改写成其他词；有高分辨率 OCR 底稿时，汉字和数字优先以 OCR 底稿为准并用原图复核。
         4. 时间列按原图完整年月日时分秒转录（例如 2026-11-24 09:06:12）：网页表同时有「数传开始时间」和「数传结束时间」时分别保留原值，结束时间看不清留空并标 uncertain=true；导出表格只有「数传开始时间」和「创建时间」时，严禁把「创建时间」当成「数传结束时间」，不要编造或互相替代。
-        5. emergency_badge 仅当该行表格左侧有独立「应急」角标时为 true。
+        5. 应急判断严格区分两种版式：
+           - 若表格包含「是否应急」列（如导出的 Excel/表格）：emergency_badge 一律填 false，严禁因行高亮、红字、图例或「是否重点保障=是」设为 true；严格按原图竖列对齐「是否应急」与紧邻的「是否重点保障」列，严禁左右串列、合并两格或把「是否重点保障」的「是」填入「是否应急」；看不清或与 OCR 底稿冲突时该格留空 "" 并设 uncertain=true。
+           - 若表格不含「是否应急」列（如网页列表）：仅当该行表格最左侧（No. 列之外）肉眼清晰可见独立「应急」角标时 emergency_badge 才为 true；严禁把「应急」角标文字塞进 cells 导致整行右移串列；无角标行一律为 false。
         6. warnings 填入该行可见的黄色警告文字；无警告用 []。
         7. 如果某一行有字迹模糊或不确定，请照实转录可读部分并将该行 uncertain 设为 true（不要丢弃整张表）。只有图片底部或首尾明显被裁切缺行时才将 complete 设为 false。\(extra)
         """
