@@ -9,6 +9,7 @@ if __package__:
     from .verify_court_pressure import verify as verify_pressure
     from .verify_court_pursuit import verify as verify_pursuit
     from .verify_wu_brace import check, read
+    from .verify_wu_idle import verify as verify_idle, verify_lift
     from .verify_wu_line import verify as verify_line
     from .verify_wu_linked_arm import verify as verify_linked_arm
     from .verify_wu_opener import verify as verify_opener
@@ -18,6 +19,7 @@ else:
     from verify_court_pressure import verify as verify_pressure
     from verify_court_pursuit import verify as verify_pursuit
     from verify_wu_brace import check, read
+    from verify_wu_idle import verify as verify_idle, verify_lift
     from verify_wu_line import verify as verify_line
     from verify_wu_linked_arm import verify as verify_linked_arm
     from verify_wu_opener import verify as verify_opener
@@ -160,6 +162,9 @@ if __name__ == "__main__":
         verify_shoulder(args.directory)
     if any(args.directory.glob("follow_*.csv")):
         verify_linked_arm(args.directory)
+    if (args.directory / "idle_wrist.csv").exists():
+        verify_idle(args.directory)
+        verify_lift(args.directory)
     if (args.directory / "pressure_clearance.csv").exists():
         verify_pressure(args.directory)
     if (args.directory / "lines.csv").exists() or any(args.directory.glob("line_*.csv")):
