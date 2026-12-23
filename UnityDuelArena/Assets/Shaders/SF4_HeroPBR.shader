@@ -27,6 +27,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
         _RimIntensity ("Rim Intensity", Range(0, 2.0)) = 0.0
         _IsStage ("Is Stage Environment", Float) = 0.0
         [HideInInspector] _CourtBladeFinish ("Wu steel in court light", Float) = 0.0
+        [HideInInspector] _CourtLowReflection ("Low reflection on Wu's steel", Range(0,1)) = 1.0
         [HideInInspector] _CourtParryGlint ("Wu parry glint", Float) = 0.0
         [HideInInspector] _BladeSteel ("Steel response on Wu's weapon atlas", Float) = 0.0
         [HideInInspector] _UseGorgetColor ("Linear collar vertex color", Float) = 0.0
@@ -95,6 +96,7 @@ Shader "BladeRift/URP/SF4_HeroPBR"
             float  _BladeSteel;
             float  _CourtParryGlint;
             float  _CourtBladeFinish;
+            float  _CourtLowReflection;
             float  _UseLobbyLook;
             float  _UseGorgetColor;
             float4 _LobbySurface;
@@ -476,6 +478,16 @@ Shader "BladeRift/URP/SF4_HeroPBR"
                         half catchLight = skyStrip * polish * (.105h + .485h * upright);
                         fillBounce += half3(.225h, .266h, .315h)
                             * (blade * garment * catchLight * headroom);
+
+                        // The dark arch cuts off the sky strip below the waist.
+                        // Reflect the open lane across the grind as it rolls down.
+                        // This atlas is shared with the hilt and the unpolished spine.
+                        half low = (1.0h - upright) * (1.0h - smoothstep(1.06h, 1.78h, (half)IN.positionWS.y));
+                        half grind = smoothstep(.839h, .849h, atlasV) * steel;
+                        half sideLight = lerp(.32h, .68h, bevel) * polish * (1.0h - .55h * skyStrip);
+                        half lowReflection = low * grind * sideLight * headroom * garment
+                            * (half)_CourtLowReflection * (1.0h - (half)_CourtParryGlint);
+                        fillBounce += archSky * lowReflection;
                     }
                     fillBounce += archSky * (steel * garment * response * headroom);
                 }

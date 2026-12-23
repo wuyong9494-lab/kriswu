@@ -1704,7 +1704,8 @@ namespace BladeRift.SF4.Editor
                 bool thirdStudy = filmSwings == "third";
                 // Keep every simulation and mesh probe, limit costly GPU readback
                 // to the parry release and its optional finishing stroke.
-                bool returnStudy = filmSwings == "return";
+                bool reflectStudy = filmSwings == "reflect";
+                bool returnStudy = filmSwings == "return" || reflectStudy;
                 if (filmSwings == "cadence" || thirdStudy || returnStudy)
                 {
                     syncCadence=true;
@@ -1717,6 +1718,41 @@ namespace BladeRift.SF4.Editor
                     using var handoff = thirdStudy ? null :
                         new StreamWriter(Path.Combine(dir,"handoff.csv"),false);
                     handoff?.WriteLine("side,"+coverageHeader);
+                    // Paired PNGs use the same simulated instant and exposure.
+                    // Toggle only the low lane reflection, preserving sky and parry.
+                    using var reads = reflectStudy ?
+                        new StreamWriter(Path.Combine(dir,"steel_light.csv"),false) : null;
+                    reads?.WriteLine("action,side,t,bx,by,tx,ty,finish,parry");
+                    bool firstPair=true;
+                    void ReflectionPair(string action,int side,int tick,Vector3 rootEnd,Vector3 pointEnd)
+                    {
+                        const string property="_CourtLowReflection";
+                        var materials = new HashSet<Material>();
+                        foreach(var sk in f.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                        foreach(var mat in sk.sharedMaterials)
+                            if(mat!=null && mat.HasProperty("_BladeSteel") && mat.GetFloat("_BladeSteel")>.5f)
+                                materials.Add(mat);
+                        if (materials.Count!=1) throw new InvalidDataException($"Wu steel material count {materials.Count}");
+                        foreach (var mat in materials)
+                        {
+                            if (!mat.HasProperty(property) || mat.GetFloat(property)!=1f)
+                                throw new InvalidDataException("Missing court reflection");
+                            string file=$"{action}_{side}_{tick:D3}.png";
+                            try
+                            {
+                                mat.SetFloat(property,0f);
+                                SaveCourtFrame(h,Path.Combine(dir,"base_"+file),rt,img,firstPair,true);
+                                firstPair=false;
+                            }
+                            finally { mat.SetFloat(property,1f); }
+                            SaveCourtFrame(h,Path.Combine(dir,"lit_"+file),rt,img,false,true);
+                            var b=cam.WorldToViewportPoint(rootEnd);
+                            var p=cam.WorldToViewportPoint(pointEnd);
+                            reads.WriteLine(string.Join(",",action,side,tick,CourtNumber(b.x),CourtNumber(b.y),
+                                CourtNumber(p.x),CourtNumber(p.y),CourtNumber(mat.GetFloat("_CourtBladeFinish")),
+                                CourtNumber(mat.GetFloat("_CourtParryGlint"))));
+                        }
+                    }
                     var cases = thirdStudy ? new[]{"16","19","22","31","37"} :
                         new[]{"jab","heavy","forward","back","down","up","kickD","combo","combo16","combo17"};
                     foreach (int face in new[]{1,-1})
@@ -1792,6 +1828,10 @@ namespace BladeRift.SF4.Editor
                             }
                             // Continuous practice footage, including repeated hit-stop
                             // frames and the entire unqueued transition back to idle.
+                            if (reflectStudy && hz==60 &&
+                                ((sample=="combo" && (frame is 30 or 34 or 36 or 44 or 45)) ||
+                                 (sample=="forward" && (frame is 8 or 14 or 24 or 28))))
+                                ReflectionPair(sample,face,frame,heel,point);
                             if (!thirdStudy && !returnStudy && sample=="combo" && hz==60)
                                 SaveCourtFrame(h,Path.Combine(dir,$"pair_{face}_{frame:D3}.jpg"),
                                     rt,img,face==1 && frame==0,false);
@@ -1879,7 +1919,13 @@ namespace BladeRift.SF4.Editor
                                 bool filmResponse = returnStudy
                                     ? (action=="deflect" && i>=6 && i<=29) || (action=="last" && i>=25 && i<=74)
                                     : action=="last" || i>=6 && i<=29;
-                                if (filmResponse)
+                                if (reflectStudy)
+                                {
+                                    if ((action=="last" && (i is 34 or 37 or 46 or 48 or 50 or 54 or 60 or 65)) ||
+                                        (action=="deflect" && i==14) || (action=="block" && i==14))
+                                        ReflectionPair(action,direction,i,guard,point);
+                                }
+                                else if (filmResponse)
                                     SaveCourtFrame(h,Path.Combine(dir,$"{action}_{direction}_{i:D3}.jpg"),rt,img,false,false);
                             }
                         }
