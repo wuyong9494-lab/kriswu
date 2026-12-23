@@ -1780,76 +1780,86 @@ namespace BladeRift.SF4
                 returnHips.Restore();
             }
 
-            // A blocked cut can leave the long pommel level with the stepping
-            // knee. On release the empty hand sweeps across the other thigh.
-            // Work from the displayed thigh after foot IK, independently of
-            // how the locomotion clips were sampled or blended this frame.
-            HitJoint retreatArm, retreatFree;
-            float retreatFacing, retreatExit;
+            // Hold the last displayed line of a blocked heavy, including
+            // the final turn and planted foot IK. Never sample a preview rig.
+            HitJoint retreatArm, retreatFore, retreatWrist, retreatFree;
+            SF4WuSwordForm.Pose retreatSource;
+            float retreatFacing, retreatAge, retreatExit;
 
             public void UndoRetreat()
             {
-                retreatFree.Restore();
+                retreatWrist.Restore();
+                retreatFore.Restore();
                 retreatArm.Restore();
+                retreatFree.Restore();
             }
 
             public void ResetRetreat()
             {
                 UndoRetreat();
-                retreatFacing = retreatExit = 0f;
+                retreatFacing = retreatAge = retreatExit = 0f;
             }
 
             public void GuideRetreat(SF4FighterController f)
             {
+                if (arm == null || fore == null || hand == null) return;
                 bool back = f.desiredLocomotionClip == "backstep";
-                if (f.CurrentMove != MoveId.None || !f.UseCourtGuard || !f.CanGiveGround ||
-                    f.IsGuarding || f.IsCrouching || f.IsDefeatedNow || f.StunTicks > 0 || f.DizzyTicks > 0 ||
-                    (!back && f.desiredLocomotionClip != "idle") || retreatFacing * f.Facing < 0f)
+                bool collecting = f.wardStepFacing * f.Facing > 0f && f.wardHandoff == 0f &&
+                    (f.CurrentMove == MoveId.Heavy || (f.CurrentMove == MoveId.None && !back));
+                if (!collecting && (retreatFacing * f.Facing <= 0f || f.CurrentMove != MoveId.None ||
+                    !f.UseCourtGuard || !f.CanGiveGround || f.IsCrouching || f.IsDefeatedNow ||
+                    f.StunTicks > 0 || f.DizzyTicks > 0 ||
+                    (!back && (f.desiredLocomotionClip != "idle" || f.IsGuarding))))
                 {
                     retreatFacing = 0f;
                     return;
                 }
-                if (back && f.wardHandoff > 0f && f.wardStepFacing * f.Facing > 0f)
+                Quaternion mirror = f.Facing < 0f ? Quaternion.AngleAxis(180f,Vector3.up) : Quaternion.identity;
+                var live = new SF4WuSwordForm.Pose(0, Quaternion.Inverse(mirror) * arm.rotation,
+                    fore.localRotation, hand.localRotation);
+                if (collecting)
+                {
+                    retreatSource = live;
                     retreatFacing = f.Facing;
-                if (retreatFacing == 0f) return;
-                if (back) retreatExit = 0f;
-                else if (!f.hitStopFrozenNow) retreatExit += 60f * Mathf.Clamp(f.lastVisualDt,0f,.034f);
-                if (retreatExit >= 14f)
+                    retreatAge = retreatExit = 0f;
+                    return;
+                }
+
+                // Holding back also sets IsGuarding. The locomotion clip
+                // distinguishes it from an explicit stationary block.
+                if (retreatAge <= 0f && (!back || f.wardHandoff <= 0f))
+                {
+                    retreatFacing = 0f;
+                    return;
+                }
+                float dt = f.hitStopFrozenNow ? 0f : 60f * Mathf.Clamp(f.lastVisualDt,0f,.034f);
+                if (back)
+                {
+                    retreatAge = Mathf.Min(8f,retreatAge + dt);
+                    retreatExit = Mathf.Max(0f,retreatExit - dt);
+                }
+                else retreatExit += dt;
+                if (retreatExit >= 13f)
                 {
                     retreatFacing = 0f;
                     return;
                 }
 
-                // Surface centres in Wu's hand spaces, measured from the end
-                // cap of the hilt and the glove's thumb/index web respectively.
-                if (f.wardHandoff > 0f && f.wardHandoff < 10f && hand != null)
-                    ClearThigh(ref retreatArm, arm, hand.TransformPoint(new Vector3(.090f,-.018f,.461f)),
-                        f.thighRightBone, f.kneeRightBone, true, 1f - EaseStep(f.wardHandoff,5f,10f));
-                if (retreatExit > 0f && freeHand != null)
-                    ClearThigh(ref retreatFree, freeArm, freeHand.TransformPoint(new Vector3(-.077f,.089f,.032f)),
-                        f.thighLeftBone, f.kneeLeftBone, false, 1f - EaseStep(retreatExit,9f,14f));
-            }
-
-            static void ClearThigh(ref HitJoint saved, Transform upper, Vector3 probe,
-                Transform hip, Transform knee, bool hilt, float weight)
-            {
-                if (upper == null || hip == null || knee == null) return;
-                Vector3 thigh = knee.position - hip.position;
-                if (thigh.sqrMagnitude < .001f) return;
-                Vector3 fromHip = probe - hip.position;
-                Vector3 away = fromHip - thigh * Mathf.Clamp01(Vector3.Dot(thigh,fromHip) / thigh.sqrMagnitude);
-                float range = away.magnitude;
-                float start = hilt ? .365f : .310f;
-                if (range >= start || range < .001f) return;
-                // Lift the whole chain along the tangent. No wrist twist, elbow
-                // extension, finger adjustment or independent sword transform.
-                Vector3 swing = Vector3.Cross(probe - upper.position, away / range);
-                float leverage = swing.magnitude;
-                if (leverage < .05f) return;
-                float lead = (hilt ? 2.25f : 2.05f) * EaseStep(range,start,hilt ? .18f : .16f);
-                float room = (.180f - range) * Mathf.Rad2Deg / leverage;
-                float angle = weight * Mathf.Clamp(Mathf.Max(lead,room),0f,7f);
-                saved.AimFrom(upper, Quaternion.AngleAxis(angle,swing / leverage) * upper.rotation);
+                if (retreatExit < 10f)
+                {
+                    var line = SF4WuSwordForm.Retreat(retreatSource,live,EaseStep(retreatAge,0f,8f),
+                        EaseStep(retreatExit,0f,10f),EaseStep(retreatExit,7f,10f));
+                    retreatArm.AimFrom(arm,mirror * line.arm);
+                    retreatFore.AimFrom(fore,fore.parent.rotation * line.elbow);
+                    retreatWrist.AimFrom(hand,hand.parent.rotation * line.wrist);
+                }
+                // Give the empty hand room over the hanging left plates.
+                float open = EaseStep(retreatExit,1.5f,6f) * (1f - EaseStep(retreatExit,7f,12.5f));
+                if (open > 0f && freeArm != null)
+                {
+                    var axis = new Vector3(.4f * f.Facing,.08f,.91f * f.Facing);
+                    retreatFree.AimFrom(freeArm,Quaternion.AngleAxis(4.6f * open,axis) * freeArm.rotation);
+                }
             }
 
             HitJoint hitSpine, hitChest, hitArm, hitSleeve, hitHand;

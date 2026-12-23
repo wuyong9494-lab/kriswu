@@ -247,6 +247,10 @@ def check_retreat(root):
     paths = defaultdict(list)
     for r in rows(root / "retreat.csv"):
         paths[r["test"], int(r["side"])].append(r)
+    hands = {}
+    for r in rows(root / "retreat_rig.csv"):
+        if r["bone"] in ("WuView_hand_r", "WuView_hand_l"):
+            hands[r["test"], int(r["side"]), int(r["t"]), r["bone"]] = tuple(float(r[k]) for k in "xyz")
     cases = [(30, 0, 75), (30, 1, 75), (60, 0, 75), (90, 0, 75),
              (120, 0, 75), (120, 0, 72), (120, 0, 79)]
     require(len(paths) == len(cases)*4, "Incomplete retreat coverage")
@@ -264,6 +268,15 @@ def check_retreat(root):
                 require(int(track[-1]["restores"]) > int(track[0]["restores"]), "Missing restore checks")
             old, new = [[tuple(r[c] for c in state) for r in track] for track in tracks]
             require(old == new, f"Changed gameplay during retreat {side} {hz} Hz {offset} {start}")
+            # Identical game state alone will also pass if the displayed
+            # correction never runs. Check both arms and the final release.
+            for bone in ("WuView_hand_r", "WuView_hand_l"):
+                def positions(track):
+                    return [hands[r["test"], side, int(r["t"]), bone] for r in track]
+                left, right = map(positions, tracks)
+                travel = [math.dist(a, b) for a, b in zip(left, right)]
+                require(max(travel) > .01, f"Missing retreat motion {side} {hz} {start} {bone}")
+                require(max(travel[0], travel[-1]) < .001, f"Retreat leaked into idle {side} {bone}")
 
 
 def verify(root):

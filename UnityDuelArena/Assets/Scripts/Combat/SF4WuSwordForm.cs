@@ -59,6 +59,24 @@ namespace BladeRift.SF4
         static readonly Pose guard = new Pose(0, new Quaternion(-0.3135614f,0.8633647f,0.0816084f,-0.3868084f),
             new Quaternion(0.5192841f,0.0706025f,-0.1637774f,0.8357849f),
             new Quaternion(-0.1855607f,0.2073302f,0.0543035f,0.9589747f));
+        // When walking back the right shoulder crosses behind the chest.
+        // Hold the odachi outside that shoulder in the new stance. Retain
+        // the same guard flexion, hand, thumb and grip socket.
+        static readonly Pose retreatGuard = new Pose(0,
+            new Quaternion(.2982327f,-.5410947f,-.1266401f,.7760387f), guard.elbow, guard.wrist);
+
+        internal static Pose Retreat(Pose incoming, Pose live, float rise, float lower, float settle)
+        {
+            Pose guardLine = incoming.Blend(retreatGuard, rise);
+            Pose line = guardLine.Blend(relaxed.Blend(live, settle), lower);
+            // The butt of the long grip has to clear the thigh before the
+            // point stands up. Let the elbow take a smaller arc coming home.
+            float lift = 14f * (4f * rise * (1f - rise)) * (1f - lower)
+                       + 9f * (4f * lower * (1f - lower));
+            return new Pose(0, Quaternion.AngleAxis(lift, new Vector3(.85f,0f,.42f)) * line.arm,
+                line.elbow, line.wrist);
+        }
+
         // Lead the step with the elbow, lift the grip through age 6,
         // drive the upper arm across the target at 10 and finish low at 13.
         // Rejoin at 17 before the queued cut takes over.
