@@ -1798,6 +1798,16 @@ namespace BladeRift.SF4
                         : Mathf.Clamp01(Mathf.Min(ticks,23f-ticks)/6f);
                     float lift = 7f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(ticks/6f));
                     var bend = new Vector3(-33f*f.Facing*fold,-29f*fold,(8f*fold+lift)*f.Facing);
+                    if (broken)
+                    {
+                        // Hold the palm outside the descending edge. On the
+                        // release swing the elbow past the skirt plates before
+                        // the glove drops to the thigh. Mirror at the shoulder.
+                        float clear = Mathf.SmoothStep(0f,1f,Mathf.Min((ticks-12f)/8f,(37f-ticks)/8f));
+                        float skirt = Mathf.SmoothStep(0f,1f,Mathf.Min((ticks-30f)/7f,(43f-ticks)/5f));
+                        bend.x -= 8f * f.Facing * clear;
+                        bend.z += 6f * f.Facing * (skirt-clear);
+                    }
                     hitFreeArm.Aim(Quaternion.AngleAxis(bend.magnitude,bend)*freeArm.rotation);
                 }
                 if (!broken && arm != null && hand != null && followTime < settle)

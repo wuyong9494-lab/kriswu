@@ -1411,7 +1411,8 @@ namespace BladeRift.SF4.Editor
             bool postureArc = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "posture";
             bool exitStudy = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "exit";
             bool impactStudy = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "outcomes";
-            bool timeContacts = impactStudy || exitStudy || postureArc || (fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "contact");
+            bool rateStudy = fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "rates";
+            bool timeContacts = rateStudy || impactStudy || exitStudy || postureArc || (fitOnly && Environment.GetEnvironmentVariable("COURT_SWINGS") == "contact");
             using var h = new TestHarness(hero, hero == HeroId.XuXiao ? HeroId.SunDeng : HeroId.XuXiao, assets,
                 withAtmosphere:timeContacts);
             var f=h.P1;
@@ -1440,7 +1441,7 @@ namespace BladeRift.SF4.Editor
             void SetTrial(bool active, bool practice=false) => h.Engine.SetLaunchConfigForTest(new MatchLaunchConfig {
                 playerHero=hero, opponentHero=g.Hero, glbRootPath=assets, stageTheme=StageThemeId.Sanctuary,
                 aiDifficulty=1, courtRules=true, enable20ClashBind=true, courtTrial=active, roundsToWin=active ? 1 : 2,
-                practiceMode=practice, practiceDummyMode=0
+                practiceMode=practice, practiceDummyMode=0, p2ControlMode=rateStudy ? 1 : 0
             });
             SetTrial(false);
             // Always retain every tick. Optional contact sheets can omit redundant
@@ -1781,7 +1782,7 @@ namespace BladeRift.SF4.Editor
                         SaveCourtFrame(h,Path.Combine(dir,$"touch_{action}_{side}_{tick:D3}.jpg"),rt,img,firstContactPicture,false);
                         firstContactPicture=false;
                     }
-                    if (impactStudy)
+                    if (impactStudy || rateStudy)
                     {
                         // Drive both controllers. The earlier practice dummy
                         // cannot exercise a timed guard on the visitor's side.
@@ -1791,10 +1792,20 @@ namespace BladeRift.SF4.Editor
                         outcomes.WriteLine("side,test,t,move,age,stop,hp,foeHP,posture,foePosture,stun,dizzy,guard,blocks,parries,recoil,body,clip,bind,edge,flex,wrist,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,u,v,lightR,lightG,lightB");
                         try
                         {
+                            string[] casesToRun = rateStudy ? new[]{"miss","hit","held","turned","break"} :
+                                new[]{"miss","hit","held","old","turned","high","low","break"};
+                            using var clockLog = rateStudy ? new StreamWriter(Path.Combine(dir,"render_ticks.csv")) : null;
+                            clockLog?.WriteLine("side,test,t,sim,draw");
                             foreach (int face in new[]{1,-1})
-                            foreach (string scenario in new[]{"miss","hit","held","old","turned","high","low","break"})
+                            foreach (string scenario in casesToRun)
+                            foreach (int rate in rateStudy ? new[]{30,60,90,120} : new[]{60})
+                            foreach (int offset in rateStudy && rate==30 ? new[]{0,1} : new[]{0})
                             {
+                                string trackName = rateStudy ? $"{scenario}_{rate}_{offset}" : scenario;
                                 Begin(face, scenario=="miss" ? 4.35f : 1.62f);
+                                int originTick=engine.TickCount;
+                                int lastSimTick = scenario=="break" ? 102 : scenario=="turned" ? 58 : 45;
+                                int lastPhoto=-1;
                                 engine.CompareOldHeavyDeflectForTest = scenario=="old";
                                 f.LastHitWasHigh = scenario=="high";
                                 f.LastHitWasLow = scenario=="low";
@@ -1802,16 +1813,32 @@ namespace BladeRift.SF4.Editor
                                 int blockStart=engine.BothBlockSerialForTest, parryStart=engine.BothDeflectSerialForTest;
                                 bool timed=scenario is "old" or "turned" or "high" or "low" or "break";
                                 steel.Sample(out _,out var prevCut,out _);
-                                for (int tick=0; tick<(scenario=="break" ? 100 : 90); tick++)
+                                int frameLimit = rateStudy ? rate*3 : (scenario=="break" ? 100 : 90);
+                                for (int tick=0; tick<frameLimit; tick++)
                                 {
                                     bool hold=scenario=="held" ? tick<40 : timed && tick==contactAge-3;
-                                    Step(new FighterInputState {weaponHeldHeavy=tick==0}, new FighterInputState {guardHeld=hold});
+                                    int simulation=tick;
+                                    if (rateStudy)
+                                    {
+                                        // Feed both local controllers before the normal render accumulator.
+                                        // A draw may have zero, one or two 60 Hz simulation steps.
+                                        hold = scenario=="held" ? engine.TickCount-originTick < 40 :
+                                            timed && f.CurrentMove==MoveId.Heavy && f.MoveAge>=contactAge-4;
+                                        engine.PushGuestSampleForTest(new FighterInputState {guardHeld=hold});
+                                        float interval=offset==1 && tick==0 ? 1f/60f : 1f/rate;
+                                        engine.StepDeterministicIntroFrame(interval,
+                                            new FighterInputState {weaponHeldHeavy=tick==0});
+                                        h.HitFeel.FitFinalPoseForCapture();
+                                        simulation=engine.TickCount-originTick-1;
+                                        if (simulation<16) continue;
+                                    }
+                                    else Step(new FighterInputState {weaponHeldHeavy=tick==0}, new FighterInputState {guardHeld=hold});
                                     f.SampleDisplayBlade(out var heel,out var bound);
                                     steel.Sample(out var tip,out var sharp,out var edge);
                                     var uv=cam.WorldToViewportPoint(tip);
                                     var origin=f.transform.position;
                                     var tint=h.Atmo.AccentForTest.color;
-                                    outcomes.WriteLine(string.Join(",",face,scenario,tick,(int)f.CurrentMove,f.MoveAge,
+                                    outcomes.WriteLine(string.Join(",",face,trackName,tick,(int)f.CurrentMove,f.MoveAge,
                                         engine.HitStopTicks,f.Health,g.Health,f.GuardMeter,g.GuardMeter,f.StunTicks,f.DizzyTicks,
                                         hold?1:0,engine.BothBlockSerialForTest-blockStart,engine.BothDeflectSerialForTest-parryStart,
                                         f.SteelRecoilForTest?1:0,f.LocomotionForTest,f.SourceClip,
@@ -1820,8 +1847,22 @@ namespace BladeRift.SF4.Editor
                                         CourtPos(fore.position-origin),CourtPos(hand.position-origin),CourtPos(heel-origin),CourtPos(tip-origin),
                                         CourtNumber(uv.x),CourtNumber(uv.y),CourtNumber(tint.r),CourtNumber(tint.g),CourtNumber(tint.b)));
                                     prevCut=sharp;
-                                    probes.Test(face,scenario,tick,grip);
-                                    RecordRig(scenario,face,tick);
+                                    probes.Test(face,trackName,tick,grip);
+                                    RecordRig(trackName,face,tick);
+                                    if (rateStudy)
+                                    {
+                                        // Save actual camera frames at the close passes. Probe geometry
+                                        // at every draw even when software readback is skipped.
+                                        bool photo = rate==120 && simulation!=lastPhoto &&
+                                            (scenario=="break" ? simulation>=42 && simulation<=64 :
+                                             scenario=="turned" ? simulation>=22 && simulation<=31 :
+                                             f.MoveAge>=22 && f.MoveAge<=26 && engine.HitStopTicks==0);
+                                        if (photo) lastPhoto=simulation;
+                                        clockLog.WriteLine(string.Join(",",face,trackName,tick,simulation,photo?1:0));
+                                        RecordContact(trackName,face,tick,photo);
+                                        if (simulation>=lastSimTick) break;
+                                        continue;
+                                    }
                                     bool show = scenario switch
                                     {
                                         "high" or "low" => false,

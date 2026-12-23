@@ -450,6 +450,7 @@ if (modernSpTTL > 0) modernSpTTL--;
         public int[] Wins => wins;
 #if UNITY_EDITOR
         public void PushHostSampleForTest(FighterInputState sample) => HandleHostInput(sample);
+        public void PushGuestSampleForTest(FighterInputState sample) => HandleGuestInput(sample);
         public int CourtCutSoundsForTest { get; private set; }
         public string CourtBodyForTest { get; private set; }
         public Vector4 CourtMixForTest { get; private set; }
