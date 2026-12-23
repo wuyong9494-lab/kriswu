@@ -1068,16 +1068,17 @@ namespace BladeRift.SF4
                 if (f.StunTicks == 0 && !f.IsGrappleVictim)
                 {
                     int age = f.MoveAge;
-                    // Guide the empty sleeve under the rising grip. Keep the
-                    // elbow hinge and the hand's local rotation on the clip.
+                    // Lead the free elbow down and toward the trailing hip.
+                    // Otherwise the empty glove appears to take the sword
+                    // on the last frame before Cross in the far view.
                     if (preparing && (age == 16 || age == 17))
-                        clearSleeve = age == 16 ? new Vector3(0f, -3f, -4f) : new Vector3(0f, -2f, -5f);
+                        clearSleeve = age == 16 ? new Vector3(7f, -8f, -13f) : new Vector3(8f, -4f, -13f);
                     else if (second)
                     {
                         float arc = age switch { 4 => .54f, 5 or 6 => 1f, 7 => .64f, 8 => .26f, _ => 0f };
                         clearSleeve = arc * new Vector3(-10f, 5f, -5f);
                         if (plainSecond && age <= 1)
-                            clearSleeve = age == 0 ? new Vector3(0f, -4f, -10f) : new Vector3(0f, -2f, -7f);
+                            clearSleeve = age == 0 ? new Vector3(-4f, -7f, -14f) : new Vector3(0f, -5f, -15f);
                         if (age == 19 || age == 20) clearSleeve.x = age == 19 ? -4f : -8f;
                     }
                     else if (f.CurrentMove == MoveId.WeaponForward && PlainGroundCut(f))

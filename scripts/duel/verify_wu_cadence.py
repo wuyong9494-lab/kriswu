@@ -73,7 +73,7 @@ def check_handoff(root, runs):
         data = runs[side, tag]
         r = data[i]
         early = tag.startswith("combo_")
-        if observed[side, tag, i] < (.25 if early else .16):
+        if observed[side, tag, i] < (.36 if early else .22):
             raise ValueError(f"Hidden grip {side} {tag} frame {i}")
         if i and (side, tag, i-1) in expected:
             travel = math.dist(point(data[i-1], "t"), point(r, "t"))
