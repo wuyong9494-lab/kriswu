@@ -2520,8 +2520,110 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
         private Transform meetingArm;
         private Quaternion sourceArm, resultArm;
 
+        // A settled two-handed guard arrests the long cut considerably further
+        // out than a body hit. Keep the extra step in roomLocal so it is gone
+        // before every collision sweep. No preparation on a last-second parry.
+        private Vector3 wardRoom, wardTarget;
+        private bool wardApproach, wardPoseReady, wardTouch;
+        private float wardLift;
+        private SF4FighterController wardPartner;
+        private Vector3 wardPoint;
+
+        private void PrepareGuardPass(SF4FighterController other, bool free)
+        {
+            wardPoseReady = wardTouch = false;
+            wardPartner = null;
+            wardTarget = Vector3.zero;
+            wardLift = 0f;
+            bool cutting = Hero == HeroId.WuYong;
+            var wu = cutting ? this : other;
+            var guard = cutting ? other : this;
+            Vector3 delta = guard.transform.position - wu.transform.position;
+            if (!free || wu.Hero != HeroId.WuYong || guard.Hero != HeroId.XuXiao ||
+                wu.CurrentMove != MoveId.Heavy || wu.MoveStartedAirborne || wu.RiposteArmed ||
+                wu.CourtReply || wu.StunTicks > 0 || wu.DizzyTicks > 0 ||
+                delta.x*wu.Facing <= 0f || wu.Facing*guard.Facing >= 0f)
+            {
+                wardApproach = false;
+                return;
+            }
+
+            int age = wu.MoveAge;
+            if (age <= 16)
+                wardApproach = guard.IsGuarding && guard.ParryWindowTicks == 0 &&
+                    guard.CatchTicks == 0 && guard.CurrentMove == MoveId.None;
+            if ((!wu.MoveConnected && !guard.IsGuarding) || (wu.MoveConnected && !wu.HeavyMetGuard))
+                wardApproach = false;
+            if (!wardApproach) return;
+
+            float range = Mathf.Abs(delta.x);
+            float enter = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(4f,19f,age));
+            float close = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(1.84f,2.14f,range));
+            float settle = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(34f,66f,age));
+            // At the bind the distal edge is 2.14 m from the opposing root
+            // in the fighting plane. Step outside, then recover on that side.
+            float clear = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(28f,43f,age));
+            float pass = .30f + .24f*clear + .115f*Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(18f,22f,age));
+            float space = Mathf.Clamp(2.14f-range,0f,1.26f);
+            float share = cutting ? -.46f : .54f;
+            wardTarget = new Vector3(wu.Facing*space*settle,0f,-wu.Facing*pass-delta.z) * (share*enter*close);
+            if (cutting)
+            {
+                float up = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(16f,22f,age));
+                float down = Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(22f,26f,age));
+                wardLift = 7f * Facing * up * down * close;
+            }
+            if (wu.HeavyMetGuard && age == 22 && close > .9f)
+                wardPartner = other;
+        }
+
+        // Either fighter can be rendered first. Resolve once from both finished
+        // poses, after foot IK and before the impact is drawn. The guard is
+        // rigid in both hands. Move only the cutting arm on its shoulder radius.
+        private void FinishGuardPass()
+        {
+            wardPoseReady = true;
+            if (wardPartner == null || !wardPartner.wardPoseReady || wardPartner.wardPartner != this) return;
+            var wu = Hero == HeroId.WuYong ? this : wardPartner;
+            var guard = wu == this ? wardPartner : this;
+            if (wu.meetingArm == null || wu.wuDisplay?.blade == null) return;
+            guard.SampleDisplayBlade(out var heel,out var tip);
+            Vector3 shaft = tip-heel;
+            float length = shaft.magnitude;
+            if (length < .35f) return;
+            // Measured on the sharpened curve, about 90% out to the point.
+            // The straight marker chord is several centimetres off the edge.
+            var blade = wu.wuDisplay.blade;
+            Vector3 edge = blade.TransformPoint(new Vector3(-.149f,-.00333f,-1.405f));
+            Vector3 tangent = blade.TransformDirection(new Vector3(-.4f,0f,-1f));
+            Vector3 normal = Vector3.Cross(tangent,shaft).normalized;
+            Vector3 axis = shaft/length;
+            Vector3 pivot = wu.meetingArm.position;
+            Vector3 offset = heel + .013f*normal - pivot;
+            float along = Vector3.Dot(offset,axis);
+            float square = along*along + (edge-pivot).sqrMagnitude - offset.sqrMagnitude;
+            if (square < 0f) return;
+            float slide = Mathf.Clamp(-along-Mathf.Sqrt(square),length*.14f,length*.48f);
+            Vector3 target = offset+axis*slide;
+            Quaternion fit = Quaternion.FromToRotation(edge-pivot,target);
+            // Reject impossible catches rather than snapping across the guard.
+            if (Quaternion.Angle(Quaternion.identity,fit)>5f ||
+                Mathf.Abs(target.magnitude-(edge-pivot).magnitude)>.02f) return;
+            wu.meetingArm.rotation = fit * wu.meetingArm.rotation;
+            wu.resultArm = wu.meetingArm.localRotation;
+            wu.wardPoint = heel+axis*slide + .009f*normal;
+            wu.wardTouch = true;
+        }
+
+        internal bool TryGuardPoint(out Vector3 point)
+        {
+            point = wardPoint;
+            return wardTouch && HeavyMetGuard && CurrentMove == MoveId.Heavy;
+        }
+
         internal void PrepareBladeMeeting(SF4FighterController other, bool free, bool sharedStop)
         {
+            PrepareGuardPass(other,free);
             if (!free || StunTicks <= 0 || CurrentMove != MoveId.None)
                 xuRecovering = false;
             passingLead = passingYaw = 0f;
@@ -2571,10 +2673,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         private void MeetBlade()
         {
-            if (meetWeight == 0f && meetAngle == 0f && passingLead == 0f) return;
+            if (meetWeight == 0f && meetAngle == 0f && passingLead == 0f && wardLift == 0f) return;
             var socket = wuDisplay != null ? wuDisplay.SwordArm : upperArmRightBone;
             if (socket == null) return;
-            float desired = 0f;
+            float desired = wardLift;
             if (meetWeight > 0f || passingLead > 0f)
             {
                 // In the fighting plane, intersect the sword with the circle
@@ -2686,6 +2788,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             RemoveDisplayRoom();
             roomX = roomTarget = wuStrideX = wuStrideLimit = 0f;
             meetSpace = meetTarget = meetWeight = meetAngle = passingLead = passingYaw = 0f;
+            wardApproach = wardPoseReady = wardTouch = false;
+            wardPartner = null;
+            wardLift = 0f;
+            wardRoom = wardTarget = Vector3.zero;
             plantedRoom = releaseTime = 0f;
             xuRecovering = false;
             transform.position = pos;
@@ -5352,7 +5458,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     meetSpace = Mathf.MoveTowards(meetSpace, meetTarget, meetingDt*rate);
                 }
             }
-            roomLocal = transform.InverseTransformVector(Vector3.right * (roomX + wuStrideX + meetSpace));
+            if (!CanGiveGround) wardRoom = Vector3.zero;
+            else if (!hitStopFrozenNow || wardPartner != null)
+                wardRoom = Vector3.MoveTowards(wardRoom,wardTarget,Mathf.Min(lastVisualDt,.034f)*5.6f);
+            roomLocal = transform.InverseTransformVector(Vector3.right * (roomX + wuStrideX + meetSpace) + wardRoom);
             // Never feed this displacement into the next collision sweep.
             // RemoveDisplayRoom undoes it together with the ordinary stride.
             if (stepReturn > 0f)
@@ -5579,6 +5688,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 (CatchTicks > 0 || IsGuarding || RiposteWindowTicks >= SF4CourtTempo.ReplyTicks - 2));
 
             MeetBlade();
+            FinishGuardPass();
 #if UNITY_EDITOR
             RecordRawHit();
 #endif

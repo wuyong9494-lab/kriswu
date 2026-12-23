@@ -259,7 +259,8 @@ namespace BladeRift.SF4
                     if (b.incoming != null)
                     {
                         b.incoming.SampleCrossing(out var c, out var d);
-                        b.point = GuardPoint(a, tip, c, d, cam);
+                        b.point = b.kind==CourtTouch.Guard && b.incoming.TryGuardPoint(out var bind)
+                            ? bind : GuardPoint(a, tip, c, d, cam);
                     }
                     else
                         b.point = CutPoint(b.source, b.point, b.cutZone, cam);

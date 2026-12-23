@@ -1830,7 +1830,7 @@ namespace BladeRift.SF4.Editor
                                 string trackName = rateStudy ? $"{scenario}_{rate}_{offset}" : scenario;
                                 Begin(face, scenario=="miss" ? 4.35f : 1.62f);
                                 int originTick=engine.TickCount;
-                                int lastSimTick = scenario=="break" ? 102 : scenario=="turned" ? 58 : 45;
+                                int lastSimTick = scenario=="break" ? 102 : scenario=="turned" ? 58 : scenario=="held" ? 98 : 45;
                                 int lastPhoto=-1;
                                 engine.CompareOldHeavyDeflectForTest = scenario=="old";
                                 f.LastHitWasHigh = scenario=="high";
@@ -1902,7 +1902,7 @@ namespace BladeRift.SF4.Editor
                                             (scenario=="break" ? (simulation>=42 && simulation<=64) ||
                                                 (simulation>=90 && simulation<=100) :
                                              scenario=="turned" ? simulation>=22 && simulation<=31 :
-                                             scenario=="held" ? simulation>=16 && simulation<=45 :
+                                             scenario=="held" ? simulation>=16 && simulation<=98 :
                                              f.MoveAge>=22 && f.MoveAge<=26 && engine.HitStopTicks==0);
                                         if (photo) lastPhoto=simulation;
                                         clockLog.WriteLine(string.Join(",",face,trackName,tick,simulation,photo?1:0));
