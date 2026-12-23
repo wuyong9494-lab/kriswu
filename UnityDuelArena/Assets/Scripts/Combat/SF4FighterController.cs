@@ -384,6 +384,7 @@ namespace BladeRift.SF4
             MoveId startingCut, lastFormMove;
             bool turningFromCross, stepToCross, riseFromReady;
             float cutDrop;
+            bool linkedLift, socketGuided;
             int joinAge;
             SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
             float releaseSeconds;
@@ -430,6 +431,7 @@ namespace BladeRift.SF4
             // Return the torso blend duration, never the strike timing.
             public float BeginCut(MoveId move, float fallback)
             {
+                linkedLift = move == MoveId.Finisher && stepToCross && lastFormMove == MoveId.Cross;
                 startingCut = MoveId.None;
                 turningFromCross = stepToCross = riseFromReady = false;
                 if (!tracking || !frontActive) return fallback;
@@ -586,6 +588,45 @@ namespace BladeRift.SF4
                     Vector3.forward) * swordSocket;
             }
 
+            // Solve in the current rig, not against an idealized fixed arm
+            // length. The two segment lengths fix a circle for the elbow. Transport the
+            // original bend plane so neither facing can pick the other elbow.
+            bool GuideLinkedShoulder(SF4FighterController f)
+            {
+                bool second = stepToCross && f.CurrentMove == MoveId.Cross;
+                bool third = linkedLift && turningFromCross && f.CurrentMove == MoveId.Finisher;
+                if ((!second && !third) || f.MoveStartedAirborne || f.StunTicks > 0) return false;
+                Vector3 key = SF4WuSwordForm.LinkedShoulder(third, f.MoveAge);
+                if (key == Vector3.zero) return false;
+
+                Vector3 axis = new Vector3(key.x, 0f, key.y);
+                Vector3 socket = Quaternion.AngleAxis(axis.magnitude, axis) * arm.localPosition;
+                Vector3 shoulder = arm.parent.TransformPoint(socket);
+                Vector3 upper = fore.position - arm.position;
+                Vector3 lower = hand.position - fore.position;
+                Vector3 aim = hand.position - shoulder;
+                float distance = aim.magnitude;
+                Vector3 normal = Vector3.Cross(upper, lower);
+                if (distance < .001f || normal.sqrMagnitude < 1e-8f) return false;
+                float along = (upper.sqrMagnitude - lower.sqrMagnitude + aim.sqrMagnitude) / (2f * distance);
+                float radiusSq = upper.sqrMagnitude - along * along;
+                if (radiusSq <= 1e-6f) return false;
+
+                Vector3 direction = aim / distance;
+                Vector3 bend = Quaternion.AngleAxis(key.z, direction) *
+                    (Quaternion.FromToRotation(upper + lower, aim) * normal.normalized);
+                Vector3 nextUpper = direction * along + Vector3.Cross(direction, bend) * Mathf.Sqrt(radiusSq);
+                Quaternion swing = Quaternion.LookRotation(bend, nextUpper) *
+                    Quaternion.Inverse(Quaternion.LookRotation(normal, upper));
+                Quaternion foreWorld = Quaternion.FromToRotation(lower, aim - nextUpper) * fore.rotation;
+                Quaternion gripWorld = hand.rotation;
+                arm.localPosition = socket;
+                arm.rotation = swing * arm.rotation;
+                fore.rotation = foreWorld;
+                hand.rotation = gripWorld;
+                return true;
+            }
+
             void FrontForm(SF4FighterController f, float dt, bool defending)
             {
                 // The finisher leaves the trailing shoulder in front. Carry the
@@ -671,11 +712,14 @@ namespace BladeRift.SF4
                 arm.localRotation=q;
                 fore.localRotation=live ? Quaternion.RotateTowards(previousFore,pose.elbow,22f*time) : pose.elbow;
                 hand.localRotation=live ? Quaternion.RotateTowards(previousHand,pose.wrist,23f*time) : pose.wrist;
-                if (sleeve!=null) sleeve.localRotation=Quaternion.AngleAxis(-.45f*Twist(arm.localRotation),Vector3.up);
-                if (cuff!=null) cuff.localRotation=Quaternion.AngleAxis(.5f*(Twist(hand.localRotation)+25f),Vector3.up);
+                // The next grip and the speed limits use the authored line.
+                // Never accumulate the socket solution over a hit stop.
                 previous=arm.localRotation; previousFore=fore.localRotation; previousHand=hand.localRotation;
                 lastFormMove = f.CurrentMove;
                 priorWorld=arm.rotation; priorFacing=f.Facing;
+                socketGuided = GuideLinkedShoulder(f);
+                if (sleeve!=null) sleeve.localRotation=Quaternion.AngleAxis(-.45f*Twist(arm.localRotation),Vector3.up);
+                if (cuff!=null) cuff.localRotation=Quaternion.AngleAxis(.5f*(Twist(hand.localRotation)+25f),Vector3.up);
                 tracking=frontActive=true;
             }
 
@@ -920,7 +964,8 @@ namespace BladeRift.SF4
                 RemoveFreeFold();
                 freeFold = stepFold = recoilReturn = openHandTurn = 0f;
                 usedStepCut = stepToCross = false;
-                if (arm != null && (restWeight > 0f || cutDrop > 0f)) arm.localPosition = swordSocket;
+                if (arm != null && (restWeight > 0f || cutDrop > 0f || socketGuided)) arm.localPosition = swordSocket;
+                linkedLift = socketGuided = false;
                 lineWeight = restWeight = cutDrop = 0f;
                 lastFormMove = MoveId.None;
                 releaseSeconds = 0f;

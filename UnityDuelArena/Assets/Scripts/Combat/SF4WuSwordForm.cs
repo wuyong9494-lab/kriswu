@@ -454,6 +454,46 @@ namespace BladeRift.SF4
             new Pose(15, new Quaternion(-0.2403285f,0.4240767f,0.8350750f,0.2550506f), new Quaternion(0.3389586f,0.2493970f,-0.0412941f,0.9062025f), new Quaternion(-0.03431257f,0.57119945f,0.22287794f,0.78922700f)),
         };
 
+        // The second swing tips the torso under the high shoulder. Guide
+        // the display socket along its clavicle sphere without shifting the
+        // blade. X/Y are the local rotation vector about X/Z in degrees.
+        // Z is the elbow plane turn around the shoulder-to-wrist direction.
+        static readonly Vector3[] shoulderArc =
+        {
+            // Linked Cross, ages 3 through 20. A freeze repeats the same key.
+            new Vector3(-0.388f, 11.143f, 2.627f),
+            new Vector3(-3.027f, 19.964f, 7.753f),
+            new Vector3(-13.821f, 24.393f, 10.447f),
+            new Vector3(-20.215f, 32.533f, 6.692f),
+            new Vector3(-18.869f, 36.640f, -8.182f),
+            new Vector3(-14.157f, 37.090f, -22.519f),
+            new Vector3(-13.410f, 36.942f, -27.654f),
+            new Vector3(-16.118f, 36.653f, -24.334f),
+            new Vector3(-11.482f, 35.537f, -17.146f),
+            new Vector3(-5.323f, 33.665f, -8.503f),
+            new Vector3(-12.907f, 32.025f, -2.023f),
+            new Vector3(-8.764f, 30.209f, 2.979f),
+            new Vector3(0.663f, 28.430f, 8.528f),
+            new Vector3(3.677f, 28.038f, 11.559f),
+            new Vector3(4.759f, 25.577f, 10.412f),
+            new Vector3(4.526f, 23.777f, 7.405f),
+            new Vector3(3.461f, 22.636f, 3.734f),
+            new Vector3(2.118f, 20.899f, -0.211f),
+            // The next three keys let the shoulder rise into the finisher.
+            new Vector3(-0.674f, 17.408f, 0.948f),
+            new Vector3(-1.598f, 11.230f, 1.170f),
+            new Vector3(-1.048f, 4.550f, 0.954f),
+        };
+
+        internal static Vector3 LinkedShoulder(bool nextCut, int age)
+        {
+            if (nextCut) return age >= 0 && age < 3 ? shoulderArc[18 + age] : Vector3.zero;
+            if (age < 3 || age >= 25) return Vector3.zero;
+            if (age <= 20) return shoulderArc[age - 3];
+            // No third input. Ease out on the second cut's own recovery.
+            return shoulderArc[17] * Mathf.SmoothStep(1f, 0f, (age - 20f) / 5f);
+        }
+
         internal static int TurnTicks => crossTurn.Length;
 
         internal static Pose TurnFromCross(Pose origin, int age)

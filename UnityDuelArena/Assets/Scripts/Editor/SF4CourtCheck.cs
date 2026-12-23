@@ -1562,6 +1562,12 @@ namespace BladeRift.SF4.Editor
                     using var linkMesh = auditGrip
                         ? new StreamWriter(Path.Combine(dir,$"link_surfaces_{side}.csv"),false) : null;
                     linkMesh?.WriteLine(surfaceHeader);
+                    using var followPixels = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"follow_pixels_{side}.csv"),false) : null;
+                    followPixels?.WriteLine(coverageHeader);
+                    using var followMesh = auditGrip
+                        ? new StreamWriter(Path.Combine(dir,$"follow_surfaces_{side}.csv"),false) : null;
+                    followMesh?.WriteLine(surfaceHeader);
                     using var leadPixels = fullArc
                         ? new StreamWriter(Path.Combine(dir,$"lead_pixels_{side}.csv"),false) : null;
                     leadPixels?.WriteLine(coverageHeader);
@@ -1698,6 +1704,8 @@ namespace BladeRift.SF4.Editor
                                         freeHand.position-freeFore.position))));
                             }
                         }
+                        else if (followPixels!=null && key=="combo" && tick>=37 && tick<=51)
+                            MeasureSwordHand(followPixels,cam,f,g,grip,key,tick,followMesh);
                         else if (auditGrip && key=="combo" && tick>=22 && tick<=36)
                         {
                             var middle=MeasureSwordHand(linkPixels,cam,f,g,grip,key,tick,linkMesh);
@@ -1850,7 +1858,7 @@ namespace BladeRift.SF4.Editor
                             (filmBrace && (key=="tap" || key=="combo" || key=="block" || key=="reply")))
                             RecordShoulder(side,key,tick,"");
                         // Keep the battle camera before the diagnostic cuts below.
-                        if (gripOnly && key=="combo" && (tick<=39 || (tick>=48 && tick<=75)))
+                        if (gripOnly && key=="combo" && tick<=75)
                             SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
                         if (filmCuts && ((key=="combo" && tick<=75) || (key=="tap" && tick>=6)))
                             SaveCourtFrame(h,Path.Combine(dir,$"cut_{side}_{key}_{tick:D3}.jpg"),rt,img,false,false);
