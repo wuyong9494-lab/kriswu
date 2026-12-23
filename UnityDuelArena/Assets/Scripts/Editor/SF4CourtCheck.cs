@@ -1802,8 +1802,9 @@ namespace BladeRift.SF4.Editor
                         // Optional repeat after a renderer timeout. Preserve the
                         // simulation, both rigs and every collision probe. Avoid
                         // reading back another movie when it has already rendered.
-                        bool repeatStills = rateStudy &&
-                            Environment.GetEnvironmentVariable("COURT_RETURN_STILLS")=="1";
+                        string stills = Environment.GetEnvironmentVariable("COURT_RETURN_STILLS");
+                        bool retreatStills = rateStudy && stills=="retreat";
+                        bool repeatStills = rateStudy && stills=="1";
                         using var outcomes = new StreamWriter(Path.Combine(dir,"heavy_outcomes.csv"), false);
                         outcomes.WriteLine("side,test,t,move,age,stop,hp,foeHP,posture,foePosture,stun,dizzy,guard,blocks,parries,recoil,body,clip,bind,edge,flex,wrist,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,u,v,lightR,lightG,lightB");
                         try
@@ -1909,6 +1910,14 @@ namespace BladeRift.SF4.Editor
                                              scenario=="turned" ? simulation>=22 && simulation<=31 :
                                              scenario=="held" ? simulation>=16 && simulation<=98 :
                                              f.MoveAge>=22 && f.MoveAge<=26 && engine.HitStopTicks==0);
+                                        if (photo && retreatStills)
+                                            photo = scenario switch
+                                            {
+                                                "held" => simulation==76,
+                                                "turned" => simulation==26,
+                                                "break" => simulation==56,
+                                                _ => f.MoveAge==24
+                                            };
                                         if (photo && repeatStills)
                                             photo = scenario switch
                                             {
@@ -1982,7 +1991,7 @@ namespace BladeRift.SF4.Editor
                                                     CourtPos(bone.position),CourtNumber(rotation.x),CourtNumber(rotation.y),
                                                     CourtNumber(rotation.z),CourtNumber(rotation.w),CourtPos(bone.lossyScale)));
                                             }
-                                            if (tick==77 || tick==83)
+                                            if (!retreatStills && (tick==77 || tick==83))
                                                 SaveCourtFrame(h,Path.Combine(dir,$"exit_{input}_{side}_{tick:D3}.jpg"),rt,img,false,false);
                                         }
                                         f.AuditHitForTest=false;

@@ -2720,6 +2720,18 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 Finish();
             }
 
+            // The pelvis can keep turning after we solve the handoff. Keep
+            // the incoming boot position, orientation and knee bend plane.
+            public void Replant(Quaternion upper, Transform sole, float facing)
+            {
+                hip.rotation = upper;
+                Vector3 delta = last - boot.position;
+                SolveTwoBoneLegIK(hip,knee,boot,sole,delta.x,sole.position.y + delta.y,1f,
+                    Vector3.right*facing,delta.z,true);
+                last = boot.position;
+                Finish();
+            }
+
             static void Undo(Transform bone, Quaternion shown, Quaternion source)
             {
                 if (bone != null && Mathf.Abs(Quaternion.Dot(bone.localRotation,shown)) > .999999f)
@@ -2813,6 +2825,20 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 wardRear.Release(wardHandoff,tick,soleLeftMarker,true,wardStepFacing);
                 wardLeadLeg.Release(wardHandoff,tick,soleRightMarker,false,wardStepFacing);
+                // Abruptly dropping the outgoing yaw moves the shoulder by a
+                // hand span on the first draw, especially at high refresh.
+                if (desiredLocomotionClip == "backstep" && wardHandoff < 6f
+#if UNITY_EDITOR
+                    && !SkipRetreatGuideForTest
+#endif
+                    )
+                {
+                    Quaternion left = thighLeftBone.rotation, right = thighRightBone.rotation;
+                    float angle = GuardTurn(phase) * (1f - EaseStep(wardHandoff,0f,6f));
+                    wuDisplay.TurnAfterBind(pelvisBone,spineBone,angle,0f);
+                    wardRear.Replant(left,soleLeftMarker,wardStepFacing);
+                    wardLeadLeg.Replant(right,soleRightMarker,wardStepFacing);
+                }
                 return;
             }
             if (phase < 56f)
@@ -2892,6 +2918,14 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             return arch * arch;
         }
 
+        private float GuardTurn(float phase)
+        {
+            Vector3 hips = (thighRightBone.position - thighLeftBone.position) * wardStepFacing;
+            float heading = Mathf.Lerp(15f, 164f, EaseStep(phase, 59f, 78f));
+            float change = Mathf.DeltaAngle(Mathf.Atan2(-hips.z, hips.x) * Mathf.Rad2Deg, heading);
+            return Mathf.Clamp(change,-43f,43f);
+        }
+
         // The closing pose has the right leg forward. Idle has the left
         // leg forward. Blending the two poses rotates both boots in a single
         // arc. Turn on successive supports, starting under the raised point.
@@ -2910,11 +2944,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             float turn = EaseStep(phase, 56f, 60f) * (1f - EaseStep(phase, 79f, 83f));
             if (turn > 0f)
             {
-                Vector3 hips = (thighRightBone.position - thighLeftBone.position) * wardStepFacing;
-                float heading = Mathf.Lerp(15f, 164f, EaseStep(phase, 59f, 78f));
-                float change = Mathf.DeltaAngle(Mathf.Atan2(-hips.z, hips.x) * Mathf.Rad2Deg, heading);
                 float carry = settling ? 1f - EaseStep(phase, 65f, 69.5f) : 0f;
-                wuDisplay.TurnAfterBind(pelvisBone, spineBone, turn * Mathf.Clamp(change, -43f, 43f), carry);
+                wuDisplay.TurnAfterBind(pelvisBone, spineBone, turn * GuardTurn(phase), carry);
             }
 
             // Metres from the settled stance. Keep the depth offset during
