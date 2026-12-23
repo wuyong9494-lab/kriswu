@@ -1019,10 +1019,12 @@ namespace BladeRift.SF4
             // Retract only the display socket on a constant-radius clavicle arc.
             // Its local axis mirrors with the rig. Leave the shared clavicle and
             // the captured upper arm, elbow and wrist rotations untouched.
-            bool ImmediateLift(SF4FighterController f) =>
-                linkedLift && !lowPass && !lateLift && turningFromCross && f.UseCourtGuard &&
+            bool GroundedLift(SF4FighterController f) =>
+                linkedLift && turningFromCross && f.UseCourtGuard &&
                 f.CurrentMove == MoveId.Finisher && !f.MoveStartedAirborne && !f.IsGrappleVictim &&
                 f.KnockdownTicks == 0 && !f.IsDefeatedNow && f.StunTicks == 0;
+
+            bool ImmediateLift(SF4FighterController f) => !lowPass && !lateLift && GroundedLift(f);
 
             void ClearFreeShoulder(SF4FighterController f, float dt)
             {
@@ -1038,6 +1040,18 @@ namespace BladeRift.SF4
                 {
                     float ease = f.MoveAge switch { 0 => .38f, 1 => 1f, 2 => .53f, _ => .17f };
                     freeArm.localPosition = Quaternion.AngleAxis(5.66f * ease, new Vector3(-1f,0f,1f)) * freeSocket;
+                    retraction = 0f;
+                    temporaryFreeShift = true;
+                    return;
+                }
+                // On a buffered third cut the outside sleeve crosses the
+                // glove while the torso is still blending. Continue the arc
+                // from Cross 20 for the first lift sample only. Start from
+                // bind space even if the camera draws this tick twice.
+                if (lowPass && f.MoveAge == 0 && GroundedLift(f))
+                {
+                    var axis = new Vector3(-10f, 0f, 3f);
+                    freeArm.localPosition = Quaternion.AngleAxis(axis.magnitude, axis) * freeSocket;
                     retraction = 0f;
                     temporaryFreeShift = true;
                     return;
@@ -1071,7 +1085,7 @@ namespace BladeRift.SF4
                     { 13 => .44f, 14 => 1.3f, 15 => 2f, 16 => 1.06f, _ => 0f } : 0f;
                 float retract = 23f * retraction + relax;
                 freeArm.localPosition = cross && stepToCross && f.MoveAge >= 16 && f.MoveAge <= 20
-                    ? SF4WuSwordForm.FreeShoulderArc(freeSocket, f.MoveAge, retract)
+                    ? SF4WuSwordForm.FreeShoulderArc(freeSocket, f.MoveAge, retract, lowPass)
                     : Quaternion.AngleAxis(retract, Vector3.right) * freeSocket;
             }
 

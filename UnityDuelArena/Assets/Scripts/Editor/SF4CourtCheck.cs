@@ -1852,9 +1852,13 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(g.PoseClockForTest),f.LinkedPathForTest,tapped,CourtNumber(alignment)));
                             probes.Test(face,id,sampleFrame,grip);
                             if (timeContacts)
-                                RecordContact(id,face,sampleFrame,exitStudy ? !follow && hz==60 : !postureArc && hz==60 &&
-                                    ((sample=="heavy" && frame>=18 && frame<=36) ||
-                                     (sample=="combo" && frame>=5 && frame<=48)));
+                            {
+                                bool film = exitStudy
+                                    ? (!follow && hz==60) || (pressAfter==16 && sampleFrame<=(hz/4))
+                                    : !postureArc && hz==60 && ((sample=="heavy" && frame>=18 && frame<=36) ||
+                                                               (sample=="combo" && frame>=5 && frame<=48));
+                                RecordContact(id,face,sampleFrame,film);
+                            }
                             if (timeContacts && !postureArc && !exitStudy && ((id=="combo_90_0" && frame>=69 && frame<=73) ||
                                                  (id=="kickD_120_0" && frame>=1 && frame<=5)))
                                 SaveCourtFrame(h,Path.Combine(dir,$"sleeve_{id}_{face}_{frame:D3}.jpg"),rt,img,false,false);

@@ -852,13 +852,13 @@ namespace BladeRift.SF4
             };
         }
 
-        internal static Vector3 FreeShoulderArc(Vector3 socket, int age, float retract)
+        internal static Vector3 FreeShoulderArc(Vector3 socket, int age, float retract, bool buffered)
         {
             // Steer around the resting socket, retaining the clavicle length.
-            float turn = age switch { 18 => 21f, 19 => 16f, 20 => 8f, _ => retract };
+            float turn = age switch { 18 => 21f, 19 => 16f, 20 => buffered ? 5.8f : 8f, _ => retract };
             float arc = age switch
             {
-                16 => -3f, 17 => -10f, 18 => -28f, 19 => -66f, 20 => -46f, _ => 0f
+                16 => -3f, 17 => -10f, 18 => -28f, 19 => -66f, 20 => buffered ? -84f : -46f, _ => 0f
             };
             return Quaternion.AngleAxis(arc, socket) * (Quaternion.AngleAxis(turn, Vector3.right) * socket);
         }

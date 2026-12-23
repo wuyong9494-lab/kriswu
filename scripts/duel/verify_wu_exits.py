@@ -95,12 +95,18 @@ def verify(root):
                     checked += 1
                 if hits != cases.get(case, [(3, 16, 7857)]):
                     raise ValueError(f"Contact change {side} {tag} {hits}")
-                # Consecutive 60 Hz samples give one step per tick. A 30 Hz
-                # draw can span two poses and faster modes can repeat a tick.
-                if hz == 60 and case in cases:
+                if case in cases:
                     m = metrics(data, case == "heavy")
                     print(tag, side, "arm, forearm, blade, wrist, tip, reversal", *(round(x, 4) for x in m))
-                    limits = (15, 19, 19, .16, .37, .08) if case == "heavy" else (14, 15, 13, .12, .36, .08)
+                    # A 30 Hz camera can span two steps. Faster displays may
+                    # repeat the same key while the torso continues to blend.
+                    # Limit the biggest jump, not the size of the whole swing.
+                    if case == "heavy":
+                        limits = (21, 33, 31, .24, .68, .12) if hz == 30 else (13, 18, 18, .15, .35, .08)
+                    elif hz == 30:
+                        limits = (20, 18, 20, .16, .70, .16)
+                    else:
+                        limits = (12, 12, 11, .10, .35, .05 if hz == 60 else .09)
                     if any(x > cap for x, cap in zip(m, limits)):
                         raise ValueError(f"Recovery jump {side} {tag} {m}")
     if meshes or len(runs) != 2*len(RATES)*(len(cases)+len(links)):
