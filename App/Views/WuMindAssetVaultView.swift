@@ -242,10 +242,11 @@ private struct WuMindNewCharacterAssetSheet: View {
                     }
                 }
                 Section("正面定妆照（可选，也可保存后一键 AI 生成三视图）") {
+                    let currentPickedImage = pickedImage
                     PhotosPicker(selection: $pickedItem, matching: .images) {
                         HStack {
-                            if let pickedImage {
-                                Image(uiImage: pickedImage)
+                            if let currentPickedImage {
+                                Image(uiImage: currentPickedImage)
                                     .resizable()
                                     .scaledToFill()
                                     .frame(width: 56, height: 74)
@@ -254,7 +255,7 @@ private struct WuMindNewCharacterAssetSheet: View {
                                 Image(systemName: "photo.badge.plus")
                                     .font(.title3)
                             }
-                            Text(pickedImage == nil ? "从相册选择参考照片" : "已选择，点击更换")
+                            Text(currentPickedImage == nil ? "从相册选择参考照片" : "已选择，点击更换")
                         }
                     }
                 }
