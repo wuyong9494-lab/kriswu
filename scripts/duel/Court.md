@@ -408,3 +408,20 @@ python3 scripts/duel/verify_court_edges.py build/sf4-screenshots --strict --csv 
 - 每个采样点使用同一台 640 × 360 对局相机和同一模拟帧。先将材质的 `_CourtLowReflection` 临时设为零，拍摄 `base_*.png`，再恢复并拍摄 `lit_*.png`。竖刀碰撞时两次渲染之间仍可能出现特效变化，因此格挡样本只供人工核对。
 - 脚本以刀镡到刀尖的投影为轴线，排除两端。从颜色变化达到 5 个等级的像素中提取每个横截面的刀身中位亮度，与原帧两侧 9 至 11 像素处的背景比较。两侧背景中位亮度均不超过 82、各自极差不超过 36 才计入。单位是 8 位 sRGB 亮度差，数值不代表整刀可见率。
 - `stroke` 为有效横截面至少 30 条的挥刀帧，`sparse` 为样本较少的挥刀帧，`lift` 为提刀对照，`impact` 为格挡特效帧。每个动作和朝向分别检查对比度增量、过曝及刀身外的大幅变化。采集场地为 Sanctuary，竹林祠和手机显示仍需分别检查。
+
+### 吴庸的命中时机和左右袖甲
+
+使用 `[contact-time] [steel-fit] [unity-only]` 生成 Unity 的 `court-bouts`。先将脚本指向解压目录。在 Blender 使用与 Unity 相同的吴庸 GLB。对照目录可用上一版 `[low-steel]` 同组输入。
+
+```sh
+python3 scripts/duel/verify_wu_contact_time.py "$CAPTURE" --csv contacts.csv --control "$PREVIOUS"
+blender -b -t 2 --factory-startup --python-exit-code 1 -P scripts/duel/verify_wu_sleeve.py -- "$CAPTURE" --glb "$WU_GLB"
+blender -b -t 2 --factory-startup --python-exit-code 1 -P scripts/duel/check_wu_cuff.py -- --glb "$WU_GLB"
+bash scripts/duel/test_court_tempo.sh
+```
+
+- 练习场以 30、60、90、120 Hz 推进主循环，30 Hz 错开两种采样起点。格挡、精准格挡和破势追斩另用两人固定步输入。横向比对两个朝向的动作、血量、命中停顿、刀刃接触位置等数据。测试场景为 Sanctuary。
+- `contact_time.csv` 的 `serial` 在每局重置，`sounds` 是本场景中吴庸命中混音的累计调度次数。只有递增时的混音参数属于新事件。检查降血或成功防守当帧的火星计数、顶点、受力强度和音效分支。重斩、弹刀与破势检查亮光在最终刀刃位置亮起，遵守场景原有的高度下限和朝相机偏移。下一帧须开始衰减。
+- 追斩测试将对手初始体势设为 25 点，在弹开后输入一次攻击。另在 `ko_light.csv` 记录对手仅剩 1 点体力时同一次追斩，核对致胜火花和终结灯光前九帧的衰减。对局逻辑中没有设置这些初始条件。
+- Blender 用 `rig.csv` 导出的显示骨骼位置、旋转和缩放，对右手套和左右袖甲分别蒙皮，逐帧检测两个网格三角面相交。范围包括防守、起手、停顿、收势和致胜斩。旧版仅有朝右的骨骼时可用 `--right-only`，缺少缩放列时沿用原模型导入比例。此检测不包含 GPU 顶点变形或每一件配饰。`check_wu_cuff.py` 单独检查原始手腕关键姿势。
+- Mono 测试用代替音频桥接的记录器检查实际 C# 混音逻辑。Unity 编辑器采集不测 iPhone 的扬声器延迟、触感或实际音量。批处理也不覆盖设备触控、手柄和高刷持续负载。
