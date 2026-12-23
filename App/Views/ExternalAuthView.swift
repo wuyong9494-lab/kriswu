@@ -68,7 +68,7 @@ struct ExternalAuthView: View {
                     TextField("昵称（选填）", text: $nickname)
                         .textContentType(.nickname)
                 } footer: {
-                    Text("外部账号可使用 WuMind、游戏和个人设置。")
+                    Text("外部账号可使用 Yong、游戏和个人设置。")
                 }
 
                 if let statusBanner { Label(statusBanner, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
@@ -190,14 +190,14 @@ struct ExternalAccountProfileView: View {
                         LabeledContent("手机号", value: phone)
                     }
                     if let wallet = account.externalProfile?.wumindUserID, !wallet.isEmpty {
-                        LabeledContent("WuMind 账号", value: wallet)
+                        LabeledContent("Yong 账号", value: wallet)
                             .textSelection(.enabled)
                     }
                     Button("绑定或切换账号") { showingExternalAuth = true }
                         .accessibilityIdentifier("external.profile.bindAccount")
                 }
 
-                Section("WuMind") {
+                Section("Yong") {
                     Button { showingWallet = true } label: { Label("钱包与用量", systemImage: "creditcard") }
                     NavigationLink { AIProviderListView() } label: {
                         Label("创作工具", systemImage: "square.grid.2x2")
@@ -212,7 +212,7 @@ struct ExternalAccountProfileView: View {
                     Button("切换到内部人员入口") { confirmReturnInternal = true }
                         .accessibilityIdentifier("external.profile.switchInternal")
                 } footer: {
-                    Text("当前可访问 WuMind、游戏和个人设置。内部值班功能需要值班网站账号。")
+                    Text("当前可访问 Yong、游戏和个人设置。内部值班功能需要值班网站账号。")
                 }
             }
             .appList()

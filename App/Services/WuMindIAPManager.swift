@@ -55,7 +55,7 @@ final class WuMindIAPManager: ObservableObject {
 
     func purchase(pack: WuMindIAPPack, store: WuMindStore) async {
         guard store.hasGatewayURL else {
-            statusNote = "请先在管理员后台配置 WUMIND 计费网关地址，内购完成后才能安全验签入账。"
+            statusNote = "请先在管理员后台配置 Yong 计费网关地址，内购完成后才能安全验签入账。"
             return
         }
         guard !store.managedConfig.isAutoCreditPaused else {

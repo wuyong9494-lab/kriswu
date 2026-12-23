@@ -91,7 +91,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
             IconBadge(icon: "calendar.badge.clock", size: 72)
             Text("欢迎使用值班提醒").font(DS.Font.display)
-            Text("连接值班网站，查看排班并设置提醒。使用 WuMind 和游戏可从外部人员入口登录。")
+            Text("连接值班网站，查看排班并设置提醒。使用 Yong 和游戏可从外部人员入口登录。")
                 .font(DS.Font.body)
                 .foregroundStyle(.secondary)
 

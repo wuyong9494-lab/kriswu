@@ -393,7 +393,7 @@ enum WuMindChannel: String, Codable, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .ownAPI: return "自带 API"
-        case .managed: return "WUMIND 内置"
+        case .managed: return "Yong 内置"
         }
     }
 

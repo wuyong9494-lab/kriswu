@@ -141,7 +141,7 @@ struct WuMindSyncSheet: View {
         } header: {
             Text("设备配对")
         } footer: {
-            Text("绑定后两台设备各自持有独立令牌，互不踢下线，共享同一个 WUMIND 账户余额、账单与云端加密同步库。")
+            Text("绑定后两台设备各自持有独立令牌，互不踢下线，共享同一个 Yong 账户余额、账单与云端加密同步库。")
         }
     }
 

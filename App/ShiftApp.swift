@@ -431,7 +431,7 @@ struct RootView: View {
     ]
 
     private let externalTabs: [FloatingTabBar<ExternalTab>.Item] = [
-        .init(tab: .wumind, title: "WUMIND", icon: "sparkles"),
+        .init(tab: .wumind, title: "Yong", icon: "sparkles"),
         .init(tab: .games, title: "游戏", icon: "gamecontroller"),
         .init(tab: .profile, title: "我的", icon: "person.crop.circle"),
     ]
@@ -621,7 +621,7 @@ struct RootView: View {
             ? WuMindStore.shared.currentStorageOwnerID
             : WuMindStore.shared.activeStorageOwnerID
         guard WuMindSpotlightPolicy.canOpen(parsed, activeOwnerID: activeOwner) else {
-            ToastCenter.shared.show("该记录属于其他 WUMIND 账号，当前无法打开。", style: .error)
+            ToastCenter.shared.show("该记录属于其他 Yong 账号，当前无法打开。", style: .error)
             return
         }
         switch parsed.target {

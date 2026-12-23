@@ -95,7 +95,7 @@ final class WuMindComposerDraftState: ObservableObject {
 
 
 
-/// Flagship multi-model AI aggregator workspace ("WUMIND").
+/// Flagship multi-model AI aggregator workspace ("Yong").
 /// Presented full-screen without the bottom duty tab bar; supports dual channels
 /// (Own API Keys vs WUMIND Managed Real-Time Metered Gateway), file & photo uploads,
 /// Skills center, direct GitHub repository context, persistent local session history,
@@ -198,14 +198,16 @@ struct WuMindWorkspaceView: View {
 
     enum WuMindMainTab: String, CaseIterable, Identifiable {
         case chat = "对话"
-        case workbench = "工作台"
-        case works = "作品"
+        case workbench = "创作"
+        case works = "资产"
+        case profile = "我的"
         var id: String { rawValue }
         var iconName: String {
             switch self {
             case .chat: return "bubble.left.and.bubble.right.fill"
-            case .workbench: return "square.grid.2x2.fill"
+            case .workbench: return "sparkles.rectangle.stack.fill"
             case .works: return "square.stack.3d.up.fill"
+            case .profile: return "person.crop.circle.fill"
             }
         }
         var accessibilityID: String {
@@ -213,6 +215,7 @@ struct WuMindWorkspaceView: View {
             case .chat: return "wumind.tab.chat"
             case .workbench: return "wumind.tab.workbench"
             case .works: return "wumind.tab.works"
+            case .profile: return "wumind.tab.profile"
             }
         }
     }
@@ -705,7 +708,7 @@ struct WuMindWorkspaceView: View {
             temporaryTurns = [WuMindTurn(
                 question: "检查对话折叠", reasoning: "此文本只用于验证思考折叠。",
                 reasoningSeconds: 3, answer: preview + "\n\n## 示例详情\n\n" + detail,
-                modelLabel: "WuMind 界面样例", provider: .deepSeek, isDeepThinking: true, state: .complete
+                modelLabel: "Yong 界面样例", provider: .deepSeek, isDeepThinking: true, state: .complete
             )]
             return
         }
@@ -745,7 +748,7 @@ struct WuMindWorkspaceView: View {
             do {
                 _ = try await store.registerWuMindUser(displayName: name)
                 if store.hasGatewayURL {
-                    ToastCenter.shared.show("已登录 WuMind", style: .success)
+                    ToastCenter.shared.show("已登录 Yong", style: .success)
                     if store.channel == .managed { try? await store.syncManagedGatewayConfig() }
                 } else {
                     ToastCenter.shared.show("本机资料已保存。内置服务尚未配置，请联系管理员。", style: .info)
@@ -872,13 +875,13 @@ struct WuMindWorkspaceView: View {
     }
 
     private func buildConversationMarkdown() -> String {
-        let title = store.activeConversation?.title ?? "WUMIND 对话记录"
+        let title = store.activeConversation?.title ?? "Yong 对话记录"
         return WuMindConversationExporter.markdown(title: title, turns: makeExportTurns())
     }
 
     private func exportConversationMarkdownFile() {
         let md = buildConversationMarkdown()
-        let rawTitle = (store.activeConversation?.title ?? "WUMIND-对话")
+        let rawTitle = (store.activeConversation?.title ?? "Yong-对话")
             .replacingOccurrences(of: "/", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let filename = "\(rawTitle.isEmpty ? "WUMIND-对话" : String(rawTitle.prefix(32))).md"
@@ -892,7 +895,7 @@ struct WuMindWorkspaceView: View {
     }
 
     private func exportConversationPDF() {
-        let title = store.activeConversation?.title ?? "WUMIND 对话记录"
+        let title = store.activeConversation?.title ?? "Yong 对话记录"
         let html = WuMindConversationExporter.printableHTML(title: title, turns: makeExportTurns())
         guard let url = WuMindConversationPDFExporter.renderPDF(html: html, title: title) else {
             ToastCenter.shared.show("生成 PDF 失败，请改用 Markdown 导出。", style: .error)
@@ -916,9 +919,9 @@ struct WuMindWorkspaceView: View {
             return "结合 \(repo.repo.fullName) 提问，或输入消息…"
         }
         if let skill = store.activeSkill {
-            return "以「\(skill.name)」模式向 WUMIND 提问…"
+            return "以「\(skill.name)」模式向 Yong 提问…"
         }
-        return "问 WuMind，或输入 / 快捷指令 · @ 引用上下文"
+        return "问 Yong，或输入 / 快捷指令 · @ 引用上下文"
     }
 
     private var compactComposerModelTitle: String {
@@ -1135,7 +1138,7 @@ struct WuMindWorkspaceView: View {
         }
         if store.channel == .managed {
             guard store.hasGatewayURL else {
-                ToastCenter.shared.show("此版本尚未配置 WuMind 内置服务，请联系管理员。", style: .warning)
+                ToastCenter.shared.show("此版本尚未配置 Yong 内置服务，请联系管理员。", style: .warning)
                 return
             }
             guard store.activeManagedModel != nil else {
@@ -1396,7 +1399,7 @@ struct WuMindWorkspaceView: View {
         }
 
         // Notice: temporary mode intentionally omits long-term user memories!
-        let systemPrompt = "你是 WUMIND AI 助手。当前处于「临时无痕聊天」模式，请直接、专业、清晰地回答用户问题。"
+        let systemPrompt = "你是 Yong AI 助手。当前处于「临时无痕聊天」模式，请直接、专业、清晰地回答用户问题。"
 
         temporaryTask?.cancel()
         temporaryTask = Task { @MainActor in

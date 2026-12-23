@@ -36,6 +36,19 @@ import {
   extractAndValidateGeneratedImages,
 } from "./image-payload.js";
 import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
+import {
+  signKlingJWT,
+  getKlingOfficialConfig,
+  getVolcengineArkConfig,
+  cameraControlFallbackPrompt,
+  motionBrushFallbackPrompt,
+  buildKlingOfficialVideoRequest,
+  buildKlingOfficialExtendRequest,
+  buildKlingOfficialLipSyncRequest,
+  parseKlingTaskStatus,
+  buildArkOfficialVideoRequest,
+  parseArkTaskStatus,
+} from "./official-video-providers.js";
 
 const MICROS_PER_YUAN = 1_000_000;
 
@@ -899,6 +912,17 @@ export async function handleManagedVideoCreate(request, env, {
     }
     return { stripped: copy, changed };
   };
+  const cameraControl = body.cameraControl || body.camera_control || null;
+  const motionBrush = body.motionBrush || body.motion_brush || null;
+  const returnLastFrame = body.returnLastFrame !== false && body.return_last_frame !== false;
+  const preferOfficialDirect = body.preferOfficialDirect !== false;
+  const klingDirect = (preferOfficialDirect && lowerModelID.startsWith("kling-")) ? getKlingOfficialConfig(env) : null;
+  const arkDirect = (preferOfficialDirect && lowerModelID.startsWith("doubao-seedance-")) ? getVolcengineArkConfig(env) : null;
+  const effectiveRoute = klingDirect ? "kling_official" : (arkDirect ? "volcengine_ark" : model.upstreamProvider);
+  let activePrompt = prompt;
+  if (!klingDirect) {
+    activePrompt = `${activePrompt}${cameraControlFallbackPrompt(cameraControl)}${motionBrushFallbackPrompt(motionBrush)}`.slice(0, 4000);
+  }
   let submitURL = "";
   let storedVideoBase = supply.baseOrigin;
 
@@ -907,13 +931,57 @@ export async function handleManagedVideoCreate(request, env, {
     let rawText = "";
     let lastHeaders = null;
     let lastBodyObj = null;
-    if (protocol === "gemini_interactions" && supply.style === "gemini") {
+    if (klingDirect) {
+      const jwtToken = await signKlingJWT(klingDirect.accessKey, klingDirect.secretKey);
+      const klingReq = buildKlingOfficialVideoRequest(klingDirect, model.id, {
+        prompt,
+        negativePrompt: typeof body.negative_prompt === "string" ? body.negative_prompt : (typeof body.negativePrompt === "string" ? body.negativePrompt : ""),
+        seconds: paramCheck.seconds,
+        resolution,
+        aspectRatio,
+        firstFrame: safeFirstFrame,
+        lastFrame: safeLastFrame,
+        wantAudio,
+        cameraControl,
+        motionBrush,
+      });
+      submitURL = storedVideoBase = klingReq.url;
+      lastHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${jwtToken}` };
+      lastBodyObj = klingReq.body;
+      upstreamRes = await upstreamFetch(submitURL, {
+        method: "POST",
+        headers: lastHeaders,
+        body: JSON.stringify(lastBodyObj),
+      }, UPSTREAM_TIMEOUTS.media);
+      rawText = await upstreamRes.text();
+    } else if (arkDirect) {
+      const arkReq = buildArkOfficialVideoRequest(arkDirect, model.id, {
+        prompt: activePrompt,
+        seconds: paramCheck.seconds,
+        resolution,
+        aspectRatio,
+        firstFrame: safeFirstFrame,
+        lastFrame: safeLastFrame,
+        referenceImages: safeRefImages,
+        wantAudio,
+        returnLastFrame,
+      });
+      submitURL = storedVideoBase = arkReq.url;
+      lastHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${arkDirect.apiKey}` };
+      lastBodyObj = arkReq.body;
+      upstreamRes = await upstreamFetch(submitURL, {
+        method: "POST",
+        headers: lastHeaders,
+        body: JSON.stringify(lastBodyObj),
+      }, UPSTREAM_TIMEOUTS.media);
+      rawText = await upstreamRes.text();
+    } else if (protocol === "gemini_interactions" && supply.style === "gemini") {
       submitURL = `${supply.baseOrigin}/v1beta/interactions`;
       storedVideoBase = submitURL;
       lastHeaders = { "Content-Type": "application/json", "x-goog-api-key": supply.key };
       lastBodyObj = {
         model: model.id,
-        input: prompt,
+        input: activePrompt,
         response_format: {
           type: "video",
           delivery: "uri",
@@ -933,7 +1001,7 @@ export async function handleManagedVideoCreate(request, env, {
       rawText = await upstreamRes.text();
     } else if (protocol === "gemini_veo" && supply.style === "gemini") {
       submitURL = `${supply.chatURL}/${encodeURIComponent(model.id)}:predictLongRunning`;
-      const veoInstance = { prompt };
+      const veoInstance = { prompt: activePrompt };
       if (safeInputRef && /^data:image\//i.test(safeInputRef)) {
         const match = safeInputRef.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/is);
         if (match) {
@@ -960,7 +1028,7 @@ export async function handleManagedVideoCreate(request, env, {
       rawText = await upstreamRes.text();
     } else if (protocol === "grok_videos" && supply.provider === "grok") {
       submitURL = supply.videosURL;
-      const grokBody = { model: model.id, prompt, duration: paramCheck.seconds, aspect_ratio: aspectRatio, resolution };
+      const grokBody = { model: model.id, prompt: activePrompt, duration: paramCheck.seconds, aspect_ratio: aspectRatio, resolution };
       if (safeInputRef) grokBody.image = { url: safeInputRef };
       lastHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${supply.key}` };
       lastBodyObj = grokBody;
@@ -986,7 +1054,7 @@ export async function handleManagedVideoCreate(request, env, {
       if (supply.provider === "aihubmix") {
         submitURL = storedVideoBase = asyncVideosURL;
         wireBody = buildAIHubMixNativeVideoPayload(model.id, {
-          prompt,
+          prompt: activePrompt,
           seconds: paramCheck.seconds,
           size: paramCheck.size,
           aspectRatio,
@@ -1154,17 +1222,19 @@ export async function handleManagedVideoCreate(request, env, {
       return json({ error: "上游视频接口返回无法解析的响应，本次未扣费。", code: "invalid_upstream_response" }, 502);
     }
 
-    const upstreamJobID = String(created.id || created.request_id || created.name || "").trim();
+    const upstreamJobID = String(
+      created.id || created.data?.task_id || created.task_id || created.request_id || created.name || ""
+    ).trim();
     if (!upstreamJobID) {
       if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "video_missing_job_id" });
       return json({ error: "上游视频接口未返回任务编号，本次未扣费。", code: "invalid_job_response" }, 502);
     }
 
     const localJobID = `VID-${randomCode(12)}`;
-    const rawInitSt = String(created.status || "queued").toLowerCase();
-    const initialStatus = rawInitSt === "pending" ? "queued" : rawInitSt;
+    const rawInitSt = String(created.status || created.data?.task_status || "queued").toLowerCase();
+    const initialStatus = (rawInitSt === "pending" || rawInitSt === "submitted") ? "queued" : (rawInitSt === "processing" || rawInitSt === "running" ? "in_progress" : (rawInitSt === "succeed" || rawInitSt === "succeeded" ? "completed" : rawInitSt));
     const initialProgress = Number(created.progress || 0);
-    const createdOutputURL = created.output?.[0]?.content_url || created.output?.find?.((o) => o?.content_url || o?.url)?.content_url || created.url || created.output?.find?.((o) => o?.url)?.url || null;
+    const createdOutputURL = created.output?.[0]?.content_url || created.output?.find?.((o) => o?.content_url || o?.url)?.content_url || created.url || created.output?.find?.((o) => o?.url)?.url || created.data?.task_result?.videos?.[0]?.url || created.content?.video_url || null;
 
     await env.DB.prepare(
       `INSERT INTO video_jobs
@@ -1174,7 +1244,7 @@ export async function handleManagedVideoCreate(request, env, {
       localJobID,
       user.id,
       upstreamJobID,
-      model.upstreamProvider,
+      effectiveRoute,
       storedVideoBase,
       model.id,
       reservationID,
@@ -1195,7 +1265,7 @@ export async function handleManagedVideoCreate(request, env, {
       title: prompt.slice(0, 48),
       prompt,
       modelID: model.id,
-      params: workParams,
+      params: { ...workParams, upstreamRoute: effectiveRoute },
       status: initialStatus === "completed" ? "completed" : "in_progress",
       progress: Math.max(5, initialProgress),
       upstreamJobID: localJobID,
@@ -1207,6 +1277,7 @@ export async function handleManagedVideoCreate(request, env, {
       id: localJobID,
       workID,
       upstreamJobID,
+      upstreamRoute: effectiveRoute,
       model: model.id,
       endpoint: submitURL,
       status: initialStatus,
@@ -1278,11 +1349,13 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
   const supply = buildUpstreamSupplyEndpoints(job.upstream_route, env);
   if (!supply) return json({ error: "上游视频通道密钥已不可用。" }, 503);
 
+  const isKlingOfficial = supply.style === "kling_official";
+  const isVolcengineArk = supply.style === "volcengine_ark";
   const isGeminiInteractions = supply.style === "gemini" && (
     String(job.upstream_base_url || "").includes("/v1beta/interactions") ||
     String(job.model_id || "").toLowerCase().startsWith("gemini-omni-")
   );
-  const pollBase = String(job.upstream_base_url || "").includes("/videos")
+  const pollBase = String(job.upstream_base_url || "").includes("/videos") || isVolcengineArk
     ? String(job.upstream_base_url).replace(/\/+$/, "")
     : (supply.videoPollBaseURL || supply.videosURL || `${supply.baseOrigin}/v1/videos`);
 
@@ -1292,8 +1365,14 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
       ? `${supply.baseOrigin}/v1beta/${job.upstream_job_id.replace(/^\/+/, "")}`
       : `${pollBase}/${encodeURIComponent(job.upstream_job_id)}`;
   const headers = { Accept: "application/json", ...(supply.extraHeaders || {}) };
-  if (supply.style === "gemini") headers["x-goog-api-key"] = supply.key;
-  else headers.Authorization = `Bearer ${supply.key}`;
+  if (isKlingOfficial) {
+    const jwt = await signKlingJWT(supply.accessKey, supply.secretKey);
+    headers.Authorization = `Bearer ${jwt}`;
+  } else if (supply.style === "gemini") {
+    headers["x-goog-api-key"] = supply.key;
+  } else {
+    headers.Authorization = `Bearer ${supply.key}`;
+  }
 
   const res = await upstreamFetch(pollURL, { method: "GET", headers }, UPSTREAM_TIMEOUTS.poll);
   const rawText = await res.text();
@@ -1310,9 +1389,25 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
   let status = "in_progress";
   let progress = Number(data.progress || job.progress || 10);
   let errorMsg = null;
+  let lastFrameURL = null;
+  let upstreamVideoID = null;
   let downloadURL = data.output?.[0]?.content_url || data.output?.find?.((o) => o?.content_url || o?.url)?.content_url || data.url || data.video?.url || data.output?.find?.((o) => o?.url)?.url || job.download_url || null;
 
-  if (isGeminiInteractions) {
+  if (isKlingOfficial) {
+    const parsedK = parseKlingTaskStatus(data);
+    status = parsedK.status;
+    progress = parsedK.progress;
+    downloadURL = parsedK.downloadURL || downloadURL;
+    upstreamVideoID = parsedK.upstreamVideoID || null;
+    errorMsg = parsedK.errorMsg;
+  } else if (isVolcengineArk) {
+    const parsedA = parseArkTaskStatus(data);
+    status = parsedA.status;
+    progress = parsedA.progress;
+    downloadURL = parsedA.downloadURL || downloadURL;
+    lastFrameURL = parsedA.lastFrameURL || null;
+    errorMsg = parsedA.errorMsg;
+  } else if (isGeminiInteractions) {
     const rawSt = String(data.status || "in_progress").toLowerCase();
     const part = extractGeminiInteractionVideoPart(data);
     if (rawSt === "failed" || rawSt === "cancelled") {
@@ -1398,12 +1493,16 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
   return json({
     id: job.id,
     workID: job.work_id || null,
+    upstreamJobID: job.upstream_job_id,
+    upstreamVideoID,
+    upstreamRoute: job.upstream_route,
     model: job.model_id,
     status,
     progress: clampedProgress,
     seconds: String(job.seconds),
     size: job.size,
     error: errorMsg,
+    lastFrameURL,
     contentPath: status === "completed" ? `/v1/videos/${encodeURIComponent(job.id)}/content` : null,
     billing: billingReceipt,
   });
@@ -1524,8 +1623,14 @@ export async function handleManagedVideoContent(request, env, jobID, { json, aut
   const parsedContent = new URL(contentURL);
   const parsedSupply = new URL(supply.baseOrigin);
   if (parsedContent.host.toLowerCase() === parsedSupply.host.toLowerCase()) {
-    if (supply.style === "gemini") headers["x-goog-api-key"] = supply.key;
-    else headers.Authorization = `Bearer ${supply.key}`;
+    if (supply.style === "kling_official") {
+      const jwt = await signKlingJWT(supply.accessKey, supply.secretKey);
+      headers.Authorization = `Bearer ${jwt}`;
+    } else if (supply.style === "gemini") {
+      headers["x-goog-api-key"] = supply.key;
+    } else {
+      headers.Authorization = `Bearer ${supply.key}`;
+    }
   }
 
   const res = await upstreamFetch(contentURL, { method: "GET", headers }, UPSTREAM_TIMEOUTS.download);
@@ -1549,9 +1654,283 @@ export async function handleManagedVideoContent(request, env, jobID, { json, aut
     status: 200,
     headers: {
       "Content-Type": "video/mp4",
-      "Content-Disposition": `attachment; filename="wumind_${job.id}.mp4"`,
+      "Content-Disposition": `attachment; filename="yong_${job.id}.mp4"`,
       "Cache-Control": "private, max-age=3600",
     },
+  });
+}
+
+/**
+ * POST /v1/videos/extend — Native Kling video-extend when source job is Kling Official;
+ * otherwise seamlessly submits a first-frame continuation job using lastFrameImage on Ark/AIHubMix.
+ */
+export async function handleManagedVideoExtend(request, env, {
+  json,
+  authenticateUser,
+  loadCommercialConfig,
+  parseAIHubMixAllowlist,
+  randomCode,
+}) {
+  const user = await authenticateUser(request, env);
+  if (!user) return json({ error: "未授权，请重新登录 Yong 账号。", code: "unauthorized" }, 401);
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式不正确。" }, 400); }
+
+  const sourceJobID = String(body.sourceJobID || body.source_job_id || "").trim();
+  const prompt = String(body.prompt || "无缝延续上一镜画面动作、角色姿态与光影氛围").trim().slice(0, 4000);
+  const seconds = Math.max(4, Math.min(15, Number(body.seconds || 5) || 5));
+  const resolution = ["480p", "720p", "1080p"].includes(String(body.resolution || "").toLowerCase())
+    ? String(body.resolution).toLowerCase()
+    : "480p";
+  const aspectRatio = ["9:16", "16:9", "3:4", "1:1"].includes(String(body.aspectRatio || body.aspect_ratio || ""))
+    ? String(body.aspectRatio || body.aspect_ratio)
+    : "9:16";
+  const lastFrameImage = typeof body.lastFrameImage === "string" && body.lastFrameImage.trim()
+    ? body.lastFrameImage.trim()
+    : (typeof body.last_frame_image === "string" ? body.last_frame_image.trim() : "");
+
+  const sourceJob = sourceJobID
+    ? await env.DB.prepare("SELECT * FROM video_jobs WHERE id = ? AND user_id = ?").bind(sourceJobID, user.id).first()
+    : null;
+  const klingDirect = getKlingOfficialConfig(env);
+
+  if (sourceJob && sourceJob.upstream_route === "kling_official" && klingDirect && sourceJob.upstream_job_id) {
+    const config = await loadCommercialConfig(env);
+    const resolved = await resolveCatalogModelForExecution(env, config, sourceJob.model_id, "video", parseAIHubMixAllowlist);
+    const rateInfo = resolved.model
+      ? resolveVideoPerSecondPricing(resolved.model, resolution)
+      : { perSecondYuan: 0.9189, officialPerSecondUSD: 0.0845, resolvedResolution: resolution };
+    const perSecondMicros = Math.max(10_000, yuanToMicros(rateInfo.perSecondYuan));
+    const reserveMicros = perSecondMicros * seconds;
+    const isExempt = isUserBillingExempt(env, user);
+    const idempotencyKey = extractIdempotencyKey(request, body);
+    let reservationID = `EXEMPT-${randomCode(10)}`;
+    if (!isExempt) {
+      const reserve = await reserveCreditAtomic(env, {
+        userID: user.id,
+        idempotencyKey,
+        kind: "video",
+        modelID: sourceJob.model_id,
+        reserveMicros,
+        ttlSeconds: 1800,
+        randomCode,
+      });
+      if (reserve.duplicateSettled && reserve.cachedResponse) return json({ ...reserve.cachedResponse, idempotentReplay: true });
+      if (reserve.duplicateInFlight) return json({ error: "相同视频续写任务正在处理中。", code: "duplicate_in_flight" }, 409);
+      if (reserve.insufficient) {
+        return json({ error: `可用余额不足（需预留 ¥${microsToYuan(reserve.requiredMicros)}）`, code: "insufficient_balance" }, 402);
+      }
+      reservationID = reserve.reservationID;
+    } else {
+      const capCheck = await checkAdminExemptQuota(env, user, reserveMicros);
+      if (!capCheck.allowed) return json({ error: capCheck.error, code: capCheck.code }, capCheck.status);
+    }
+
+    const jwt = await signKlingJWT(klingDirect.accessKey, klingDirect.secretKey);
+    const extReq = buildKlingOfficialExtendRequest(klingDirect, {
+      upstreamTaskID: sourceJob.upstream_job_id,
+      prompt,
+      duration: seconds,
+      mode: resolution === "1080p" ? "pro" : "std",
+    });
+    const upstreamRes = await upstreamFetch(extReq.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify(extReq.body),
+    }, UPSTREAM_TIMEOUTS.media);
+    const rawText = await upstreamRes.text();
+    if (!upstreamRes.ok) {
+      if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `kling_extend_http_${upstreamRes.status}` });
+      const { clean } = sanitizeErrorMessage(upstreamRes.status, rawText, { key: klingDirect.secretKey, extraHeaders: {} });
+      return json({ error: `可灵官方视频延长失败（${clean}），本次未扣费。`, code: "kling_extend_failed" }, 502);
+    }
+    const created = JSON.parse(rawText);
+    const upstreamJobID = String(created.data?.task_id || created.id || "").trim();
+    if (!upstreamJobID) {
+      if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "kling_extend_missing_id" });
+      return json({ error: "可灵未返回续写任务编号，本次未扣费。" }, 502);
+    }
+    const localJobID = `VID-${randomCode(12)}`;
+    const workID = `WRK-${randomCode(12)}`;
+    await env.DB.prepare(
+      `INSERT INTO video_jobs
+       (id, user_id, upstream_job_id, upstream_route, upstream_base_url, model_id, reservation_id, seconds, size, status, progress, is_admin_exempt, estimated_cost_micros, work_id)
+       VALUES (?, ?, ?, 'kling_official', ?, ?, ?, ?, ?, 'queued', 5, ?, ?, ?)`
+    ).bind(
+      localJobID, user.id, upstreamJobID, extReq.url, sourceJob.model_id, reservationID,
+      seconds, sourceJob.size || "720x1280", isExempt ? 1 : 0, reserveMicros, workID
+    ).run();
+    return json({
+      id: localJobID,
+      workID,
+      upstreamJobID,
+      upstreamRoute: "kling_official",
+      mode: "native_kling_extend",
+      model: sourceJob.model_id,
+      status: "queued",
+      progress: 5,
+      seconds: String(seconds),
+      size: sourceJob.size || "720x1280",
+      resolution,
+      reservedYuan: isExempt ? 0 : microsToYuan(reserveMicros),
+      adminExempt: isExempt,
+    });
+  }
+
+  // Seamless fallback: first-frame continuation via POST /v1/videos (works on Ark & AIHubMix immediately!)
+  const fallbackModelID = String(body.model || sourceJob?.model_id || "doubao-seedance-1-0-pro-fast-251015").trim();
+  if (!lastFrameImage) {
+    return json({
+      error: "请先提供原视频尾帧图片（lastFrameImage）以进行无缝续写。",
+      code: "missing_last_frame",
+    }, 400);
+  }
+  const sizeForAspect = resolution === "1080p"
+    ? (aspectRatio === "16:9" ? "1920x1080" : (aspectRatio === "1:1" ? "1440x1440" : "1080x1920"))
+    : (resolution === "480p"
+      ? (aspectRatio === "16:9" ? "854x480" : (aspectRatio === "1:1" ? "480x480" : "480x854"))
+      : (aspectRatio === "16:9" ? "1280x720" : (aspectRatio === "1:1" ? "720x720" : "720x1280")));
+  const proxyReq = new Request(new URL("/v1/videos", request.url).toString(), {
+    method: "POST",
+    headers: request.headers,
+    body: JSON.stringify({
+      model: fallbackModelID,
+      prompt,
+      seconds: String(seconds),
+      size: sizeForAspect,
+      resolution,
+      aspectRatio,
+      first_frame: lastFrameImage,
+      returnLastFrame: true,
+    }),
+  });
+  return await handleManagedVideoCreate(proxyReq, env, {
+    json,
+    authenticateUser,
+    loadCommercialConfig,
+    parseAIHubMixAllowlist,
+    randomCode,
+  });
+}
+
+/**
+ * POST /v1/videos/lip-sync — Native Kling Official Lip-Sync endpoint.
+ * Returns structured 503 (`official_kling_required`) until KLING_ACCESS_KEY + KLING_SECRET_KEY are set on the Worker.
+ */
+export async function handleManagedVideoLipSync(request, env, {
+  json,
+  authenticateUser,
+  randomCode,
+}) {
+  const user = await authenticateUser(request, env);
+  if (!user) return json({ error: "未授权，请重新登录 Yong 账号。", code: "unauthorized" }, 401);
+
+  const klingDirect = getKlingOfficialConfig(env);
+  if (!klingDirect) {
+    return json({
+      error: "独立对口型需要开通可灵官方直连通道：请在 Cloudflare Worker 环境变量中添加 KLING_ACCESS_KEY 与 KLING_SECRET_KEY（无需改代码，保存即生效）。当前可先使用支持原生音的模型或本地配音混流。",
+      code: "official_kling_required",
+      requiredEnvKeys: ["KLING_ACCESS_KEY", "KLING_SECRET_KEY"],
+    }, 503);
+  }
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式不正确。" }, 400); }
+
+  const sourceJobID = String(body.sourceJobID || body.source_job_id || "").trim();
+  const videoURL = typeof body.videoURL === "string" ? body.videoURL.trim() : (typeof body.video_url === "string" ? body.video_url.trim() : "");
+  const audioURL = typeof body.audioURL === "string" ? body.audioURL.trim() : (typeof body.audio_url === "string" ? body.audio_url.trim() : "");
+  const text = String(body.text || "").trim();
+  const voiceID = String(body.voiceID || body.voice_id || "zh-female-1").trim();
+  const voiceSpeed = Number(body.voiceSpeed || body.voice_speed || 1.0);
+  if (!text && !audioURL) {
+    return json({ error: "请填写中文台词或提供音频地址以驱动对口型。", code: "missing_lip_sync_input" }, 400);
+  }
+
+  const sourceJob = sourceJobID
+    ? await env.DB.prepare("SELECT * FROM video_jobs WHERE id = ? AND user_id = ?").bind(sourceJobID, user.id).first()
+    : null;
+  const resolvedVideoURL = videoURL || sourceJob?.download_url || "";
+  if (!resolvedVideoURL && !sourceJob?.upstream_job_id) {
+    return json({ error: "找不到原视频来源，请传入 sourceJobID 或 videoURL。", code: "missing_source_video" }, 400);
+  }
+
+  const seconds = Math.max(5, Number(sourceJob?.seconds || body.seconds || 5));
+  const reserveMicros = Math.max(500_000, yuanToMicros(0.65 * seconds)); // ¥0.65/s lip-sync reservation
+  const isExempt = isUserBillingExempt(env, user);
+  const idempotencyKey = extractIdempotencyKey(request, body);
+  let reservationID = `EXEMPT-${randomCode(10)}`;
+  if (!isExempt) {
+    const reserve = await reserveCreditAtomic(env, {
+      userID: user.id,
+      idempotencyKey,
+      kind: "video",
+      modelID: "kling-lip-sync",
+      reserveMicros,
+      ttlSeconds: 1800,
+      randomCode,
+    });
+    if (reserve.duplicateSettled && reserve.cachedResponse) return json({ ...reserve.cachedResponse, idempotentReplay: true });
+    if (reserve.duplicateInFlight) return json({ error: "相同对口型任务正在处理中。", code: "duplicate_in_flight" }, 409);
+    if (reserve.insufficient) {
+      return json({ error: `可用余额不足（需预留 ¥${microsToYuan(reserve.requiredMicros)}）`, code: "insufficient_balance" }, 402);
+    }
+    reservationID = reserve.reservationID;
+  } else {
+    const capCheck = await checkAdminExemptQuota(env, user, reserveMicros);
+    if (!capCheck.allowed) return json({ error: capCheck.error, code: capCheck.code }, capCheck.status);
+  }
+
+  const jwt = await signKlingJWT(klingDirect.accessKey, klingDirect.secretKey);
+  const lsReq = buildKlingOfficialLipSyncRequest(klingDirect, {
+    upstreamVideoID: !resolvedVideoURL && sourceJob?.upstream_route === "kling_official" ? sourceJob.upstream_job_id : null,
+    videoURL: resolvedVideoURL || null,
+    text,
+    voiceID,
+    voiceSpeed,
+    audioURL: audioURL || null,
+  });
+  const upstreamRes = await upstreamFetch(lsReq.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
+    body: JSON.stringify(lsReq.body),
+  }, UPSTREAM_TIMEOUTS.media);
+  const rawText = await upstreamRes.text();
+  if (!upstreamRes.ok) {
+    if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `kling_lipsync_http_${upstreamRes.status}` });
+    const { clean } = sanitizeErrorMessage(upstreamRes.status, rawText, { key: klingDirect.secretKey, extraHeaders: {} });
+    return json({ error: `可灵对口型提交失败（${clean}），本次未扣费。`, code: "kling_lipsync_failed" }, 502);
+  }
+  const created = JSON.parse(rawText);
+  const upstreamJobID = String(created.data?.task_id || created.id || "").trim();
+  if (!upstreamJobID) {
+    if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "kling_lipsync_missing_id" });
+    return json({ error: "可灵对口型未返回任务编号，本次未扣费。" }, 502);
+  }
+  const localJobID = `VID-${randomCode(12)}`;
+  const workID = `WRK-${randomCode(12)}`;
+  await env.DB.prepare(
+    `INSERT INTO video_jobs
+     (id, user_id, upstream_job_id, upstream_route, upstream_base_url, model_id, reservation_id, seconds, size, status, progress, is_admin_exempt, estimated_cost_micros, work_id)
+     VALUES (?, ?, ?, 'kling_official', ?, 'kling-lip-sync', ?, ?, ?, 'queued', 5, ?, ?, ?)`
+  ).bind(
+    localJobID, user.id, upstreamJobID, lsReq.url, reservationID,
+    seconds, sourceJob?.size || "720x1280", isExempt ? 1 : 0, reserveMicros, workID
+  ).run();
+
+  return json({
+    id: localJobID,
+    workID,
+    upstreamJobID,
+    upstreamRoute: "kling_official",
+    model: "kling-lip-sync",
+    status: "queued",
+    progress: 5,
+    seconds: String(seconds),
+    size: sourceJob?.size || "720x1280",
+    reservedYuan: isExempt ? 0 : microsToYuan(reserveMicros),
+    adminExempt: isExempt,
   });
 }
 

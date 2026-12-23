@@ -61,7 +61,7 @@ enum WuMindChatBuildService {
             let gateway = store.gatewayBaseURL
             guard store.hasGatewayURL else { throw BuildError.unavailable("内置网关尚未配置，请联系管理员。") }
             guard store.managedSessionToken != nil else {
-                throw BuildError.unavailable("请先登录 WuMind 账号。")
+                throw BuildError.unavailable("请先登录 Yong 账号。")
             }
             if tool == .image {
                 let models = hasReference ? store.enabledManagedImageEditModels : store.enabledManagedImageModels.filter(\.supportsTextToImage)

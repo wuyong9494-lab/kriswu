@@ -258,7 +258,7 @@ struct WuMindCustomizationsSheet: View {
                     } header: {
                         Text("自带 API 通道联网搜索增强（可选）")
                     } footer: {
-                        Text("联网搜索独立于聊天模型。自带 API 时优先使用个人 Tavily / Brave Key（仅存本机钥匙串）；没有个人搜索 Key 时，可用已登录的 WUMIND 网关（按网关显示的规则计费）。个人搜索失败不会自动切到网关扣费。")
+                        Text("联网搜索独立于聊天模型。自带 API 时优先使用个人 Tavily / Brave Key（仅存本机钥匙串）；没有个人搜索 Key 时，可用已登录的 Yong 网关（按网关显示的规则计费）。个人搜索失败不会自动切到网关扣费。")
                     }
                     Section("工具说明") {
                         Text(spec.agentPromptHint)
@@ -1572,14 +1572,14 @@ struct WuMindSettingsSheet: View {
                 }
             }
             .appList()
-            .navigationTitle("WuMind 设置")
+            .navigationTitle("Yong 设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
-            .confirmationDialog("清空全部 WUMIND 本机对话历史？", isPresented: $confirmingClearAll, titleVisibility: .visible) {
+            .confirmationDialog("清空全部 Yong 本机对话历史？", isPresented: $confirmingClearAll, titleVisibility: .visible) {
                 Button("清空全部历史", role: .destructive) {
                     store.deleteAllConversations()
                 }

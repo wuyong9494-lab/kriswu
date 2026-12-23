@@ -452,7 +452,7 @@ struct WuMindAgentWorkspaceView: View {
                             .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
                     }
                 }
-                Text("注：在 WUMIND 之外的外部 App 持续录屏广播需在 App Store Connect 为 Broadcast Upload Extension 配置独立签名文件；当前已内置完整 ReplayKit 会话管理、跨页指导状态机与一键停止共享。")
+                Text("注：在 Yong 之外的外部 App 持续录屏广播需在 App Store Connect 为 Broadcast Upload Extension 配置独立签名文件；当前已内置完整 ReplayKit 会话管理、跨页指导状态机与一键停止共享。")
                     .font(DS.Font.caption).foregroundStyle(.secondary)
             }
             .card()

@@ -832,7 +832,7 @@ private struct WuMindMainTabContentView: View {
                 onEditAndBranchTurn: onEditAndBranchTurn
             )
         case .workbench:
-            WuMindWorkbenchView(
+            WuMindStudioHubView(
                 store: store,
                 elevatedSurface: elevatedSurface,
                 subtleBorder: subtleBorder,
@@ -873,27 +873,17 @@ private struct WuMindMainTabContentView: View {
                 }
             )
         case .works:
-            WuMindWorksView(
-                initialFilter: nil,
-                isEmbedded: true,
-                onReopenPPT: { deck, workID in
-                    WuMindPPTWorkflowStore.shared.loadExternalDeck(deck, workID: workID)
-                    onOpenTool(.ppt)
-                },
-                onReopenScene3D: { json, workID in
-                    WuMindSpatial3DStore.shared.openProjectJSON(json, linkedWorkID: workID)
-                    onOpenTool(.spatial3d)
-                },
-                onRetryWork: { failed in
-                    switch failed.workType {
-                    case .image: onOpenTool(.image)
-                    case .video: onOpenTool(.video)
-                    case .ppt: onOpenTool(.ppt)
-                    case .scene3d: onOpenTool(.spatial3d)
-                    case .document: onOpenTool(.tender)
-                    case .code: onOpenTool(.code)
-                    }
-                }
+            WuMindAssetVaultView()
+        case .profile:
+            WuMindProfileTabView(
+                store: store,
+                onOpenWallet: onOpenWallet,
+                onOpenModelHub: onOpenModelHub,
+                onOpenProjects: onOpenProjects,
+                onOpenSchedules: onOpenSchedules,
+                onOpenSkills: onOpenSkills,
+                onOpenSettings: onOpenSettings,
+                onOpenConnectors: onOpenInChatConnectors
             )
         }
     }
@@ -1543,7 +1533,7 @@ private struct WuMindTopBarView: View {
                         showBrandPrefix: true,
                         showModel: false
                     )
-                    Text(compactHeaderModelName.isEmpty ? "WUMIND" : compactHeaderModelName)
+                    Text(compactHeaderModelName.isEmpty ? "Yong" : compactHeaderModelName)
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -1595,7 +1585,7 @@ private struct WuMindTopBarView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("返回 WUMIND 主页")
+                    .accessibilityLabel("返回 Yong 主页")
                     .accessibilityIdentifier("wumind.chat.backHome")
                 } else if let onClose {
                     Button(action: onClose) {
@@ -1629,7 +1619,7 @@ private struct WuMindHeaderModelPickerLabel: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(store.channel == .managed ? DS.Palette.accent : store.activeProviderForDisplay.brandColor)
             if showBrandPrefix {
-                Text("WUMIND")
+                Text("Yong")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -3119,7 +3109,7 @@ private struct WuMindHistoryDrawerFooterView: View {
                 onOpenSchedules()
             }
             WuMindHistoryDrawerActionRow(
-                title: store.managedBalanceYuan.map { String(format: "WUMIND 钱包（¥%.2f）", $0) } ?? "WUMIND 钱包与用量",
+                title: store.managedBalanceYuan.map { String(format: "Yong 钱包（¥%.2f）", $0) } ?? "Yong 钱包与用量",
                 icon: "creditcard",
                 onDismissKeyboard: onDismissKeyboard
             ) {
@@ -3135,7 +3125,7 @@ private struct WuMindHistoryDrawerFooterView: View {
                 onOpenSync()
             }
             WuMindHistoryDrawerActionRow(
-                title: "WUMIND 设置与长期记忆",
+                title: "Yong 设置与长期记忆",
                 icon: "gearshape.fill",
                 onDismissKeyboard: onDismissKeyboard
             ) {
@@ -3267,7 +3257,7 @@ private struct WuMindMandatoryRegistrationView: View {
                 }
 
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    Text("创建或登录 WuMind 账号").font(DS.Font.title)
+                    Text("创建或登录 Yong 账号").font(DS.Font.title)
                     Text("用昵称保存个人作品和账单；若已在手机端注册，可直接用跨设备配对码登录。")
                         .font(DS.Font.body)
                         .foregroundStyle(.secondary)
@@ -3287,13 +3277,13 @@ private struct WuMindMandatoryRegistrationView: View {
                     AppErrorBannerCard(message: regError)
                     Button {
                         Haptics.tap()
-                        let name = trimmedName.isEmpty ? (AppStore.shared.myRosterName ?? "WuMind 用户") : trimmedName
+                        let name = trimmedName.isEmpty ? (AppStore.shared.myRosterName ?? "Yong 用户") : trimmedName
                         store.registerLocalWuMindProfile(displayName: name)
-                        ToastCenter.shared.show("已以本机模式进入 WuMind（网络恢复后可在钱包一键连接云端）", style: .info)
+                        ToastCenter.shared.show("已以本机模式进入 Yong（网络恢复后可在钱包一键连接云端）", style: .info)
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "ipad.and.iphone")
-                            Text("先以本机模式进入 WuMind（支持自有 API）")
+                            Text("先以本机模式进入 Yong（支持自有 API）")
                                 .font(DS.Font.callout)
                         }
                         .frame(maxWidth: .infinity)
@@ -3304,7 +3294,7 @@ private struct WuMindMandatoryRegistrationView: View {
                 }
 
                 AppPrimaryCTA(
-                    title: "注册并进入 WuMind",
+                    title: "注册并进入 Yong",
                     isLoading: regBusy,
                     isDisabled: trimmedName.isEmpty || pairingBusy,
                     action: onSubmit
@@ -3315,7 +3305,7 @@ private struct WuMindMandatoryRegistrationView: View {
 
                 DisclosureGroup(isExpanded: $showPairingSection) {
                     VStack(alignment: .leading, spacing: DS.Space.s) {
-                        Text("在已登录的 iPhone 端打开 WuMind › 侧边栏 › 跨设备同步，生成配对码后输入下方即可同步账号与余额。")
+                        Text("在已登录的 iPhone 端打开 Yong › 侧边栏 › 跨设备同步，生成配对码后输入下方即可同步账号与余额。")
                             .font(DS.Font.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -3348,7 +3338,7 @@ private struct WuMindMandatoryRegistrationView: View {
                     }
                     .padding(.top, DS.Space.xs)
                 } label: {
-                    Label("已有 WuMind 账号？使用跨设备配对码登录", systemImage: "qrcode.viewfinder")
+                    Label("已有 Yong 账号？使用跨设备配对码登录", systemImage: "qrcode.viewfinder")
                         .font(DS.Font.callout)
                         .foregroundStyle(.primary)
                 }
@@ -3372,7 +3362,7 @@ private struct WuMindMandatoryRegistrationView: View {
             defer { pairingBusy = false }
             do {
                 _ = try await store.claimDevicePairingCode(code)
-                ToastCenter.shared.show("已同步并登录已有 WuMind 账号", style: .success)
+                ToastCenter.shared.show("已同步并登录已有 Yong 账号", style: .success)
                 if store.channel == .managed {
                     try? await store.syncManagedGatewayConfig()
                 }
@@ -3968,7 +3958,7 @@ struct WuMindWorkspaceAlertsModifier: ViewModifier {
             } message: {
                 Text("退出临时聊天后可使用联网搜索，或继续接受不联网的回答。")
             }
-            .confirmationDialog("清空所有 WUMIND 历史对话？", isPresented: $confirmingClearAll, titleVisibility: .visible) {
+            .confirmationDialog("清空所有 Yong 历史对话？", isPresented: $confirmingClearAll, titleVisibility: .visible) {
                 Button("清空全部历史", role: .destructive) {
                     store.stopGeneration()
                     store.deleteAllConversations()

@@ -1,0 +1,296 @@
+import PhotosUI
+import SwiftUI
+import UIKit
+
+/// Unified **资产 (Asset Vault)** tab combining:
+/// 1) Generated Works Gallery (`WuMindWorksView(isEmbedded: true)`)
+/// 2) Cross-Project Character Asset Vault (3-view turnaround face lock + fixed voice preset)
+struct WuMindAssetVaultView: View {
+    enum VaultTab: String, CaseIterable, Identifiable {
+        case works = "作品库"
+        case characters = "角色资产库"
+        var id: String { rawValue }
+    }
+
+    @ObservedObject private var vault = WuMindCharacterVaultStore.shared
+    @ObservedObject private var dramaStore = WuMindShortDramaStore.shared
+    @State private var selectedTab: VaultTab = .works
+    @State private var showingCreateCharacter = false
+    @State private var toastText: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                HStack {
+                    Text("资产")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(selectedTab == .characters ? WuMindStudioTheme.cinemaTextPrimary : .primary)
+                    Spacer()
+                    if selectedTab == .characters {
+                        Button {
+                            showingCreateCharacter = true
+                        } label: {
+                            Label("新建角色", systemImage: "plus")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(WuMindStudioTheme.cinemaTextPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Picker("资产视图", selection: $selectedTab) {
+                    ForEach(VaultTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+            .background(selectedTab == .characters ? WuMindStudioTheme.cinemaBG : Color.clear)
+
+            if selectedTab == .works {
+                WuMindWorksView(isEmbedded: true)
+            } else {
+                characterVaultContent
+            }
+        }
+        .background(selectedTab == .characters ? WuMindStudioTheme.cinemaBG.ignoresSafeArea() : DS.Palette.background.ignoresSafeArea())
+        .sheet(isPresented: $showingCreateCharacter) {
+            WuMindNewCharacterAssetSheet()
+        }
+    }
+
+    private var characterVaultContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if let notice = vault.lastNotice ?? toastText {
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(WuMindStudioTheme.economyGreen)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(WuMindStudioTheme.economyGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                }
+                if let err = vault.lastError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(WuMindStudioTheme.dangerRed)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(WuMindStudioTheme.dangerRed.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                if vault.assets.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "person.crop.rectangle.stack.fill")
+                            .font(.system(size: 40))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
+                        Text("还没有跨剧角色资产")
+                            .font(.headline)
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                        Text("保存角色正面 / 侧面 / 全身三视图与专属音色后，\n所有短剧和单镜头视频都能一键复用同一张脸。")
+                            .font(.caption)
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            showingCreateCharacter = true
+                        } label: {
+                            Text("创建第一位主角")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 10)
+                                .background(WuMindStudioTheme.cinemaTextPrimary, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 60)
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                        ForEach(vault.assets) { asset in
+                            characterCard(asset)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func characterCard(_ asset: WuMindCharacterAsset) -> some View {
+        let isGen = vault.generatingAssetIDs.contains(asset.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                viewThumb(asset.frontPortraitBase64, label: "正")
+                viewThumb(asset.sidePortraitBase64, label: "侧")
+                viewThumb(asset.fullBodyPortraitBase64, label: "身")
+            }
+
+            HStack {
+                Text(asset.name)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                    .lineLimit(1)
+                Spacer()
+                Text("\(asset.turnaroundCount)/3")
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                    .foregroundStyle(asset.turnaroundCount == 3 ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
+            }
+
+            Text(asset.roleSummary.isEmpty ? asset.appearancePrompt : asset.roleSummary)
+                .font(.caption2)
+                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                .lineLimit(2)
+
+            HStack(spacing: 6) {
+                Button {
+                    vault.generateTurnaroundViews(for: asset.id)
+                } label: {
+                    HStack(spacing: 3) {
+                        if isGen { ProgressView().controlSize(.mini).tint(.white) }
+                        Text(isGen ? "生成中" : "补齐三视图")
+                    }
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(WuMindStudioTheme.officialCyan)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+                    .background(WuMindStudioTheme.officialCyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .disabled(isGen)
+
+                Button {
+                    dramaStore.importCharacterFromVault(asset)
+                    toastText = "已将「\(asset.name)」导入当前短剧片场！"
+                    Haptics.success()
+                } label: {
+                    Text("进短剧")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: 28)
+                        .background(WuMindStudioTheme.cinemaTextPrimary, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 1)
+        )
+        .contextMenu {
+            Button(role: .destructive) {
+                vault.deleteAsset(id: asset.id)
+            } label: {
+                Label("删除角色", systemImage: "trash")
+            }
+        }
+    }
+
+    private func viewThumb(_ base64: String?, label: String) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            if let img = WuMindCharacterVaultStore.decodeUIImage(from: base64) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                WuMindStudioTheme.cinemaElevated
+                    .overlay(
+                        Text(label)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
+                    )
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 68)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+private struct WuMindNewCharacterAssetSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var vault = WuMindCharacterVaultStore.shared
+
+    @State private var name = ""
+    @State private var roleSummary = ""
+    @State private var wardrobeNotes = ""
+    @State private var appearancePrompt = ""
+    @State private var voicePreset: WuMindDramaVoicePreset = .warmFemale
+    @State private var pickedItem: PhotosPickerItem?
+    @State private var pickedImage: UIImage?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("角色基本信息") {
+                    TextField("角色姓名（如：林晚）", text: $name)
+                    TextField("人设定位（如：女主 · 冷静侦探）", text: $roleSummary)
+                    TextField("固定服装与配饰", text: $wardrobeNotes)
+                    TextField("五官/气质外貌描述（供三视图生成）", text: $appearancePrompt, axis: .vertical)
+                        .lineLimit(2...5)
+                    Picker("固定音色", selection: $voicePreset) {
+                        ForEach(WuMindDramaVoicePreset.allCases) { preset in
+                            Text(preset.displayName).tag(preset)
+                        }
+                    }
+                }
+                Section("正面定妆照（可选，也可保存后一键 AI 生成三视图）") {
+                    PhotosPicker(selection: $pickedItem, matching: .images) {
+                        HStack {
+                            if let pickedImage {
+                                Image(uiImage: pickedImage)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 56, height: 74)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            } else {
+                                Image(systemName: "photo.badge.plus")
+                                    .font(.title3)
+                            }
+                            Text(pickedImage == nil ? "从相册选择参考照片" : "已选择，点击更换")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("新建角色资产")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        let dataURI = pickedImage.flatMap { WuMindCharacterVaultStore.jpegDataURI(from: $0) }
+                        let asset = WuMindCharacterAsset(
+                            name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名角色" : name.trimmingCharacters(in: .whitespacesAndNewlines),
+                            roleSummary: roleSummary.trimmingCharacters(in: .whitespacesAndNewlines),
+                            wardrobeNotes: wardrobeNotes.trimmingCharacters(in: .whitespacesAndNewlines),
+                            appearancePrompt: appearancePrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                            voicePreset: voicePreset,
+                            frontPortraitBase64: dataURI
+                        )
+                        vault.addAsset(asset)
+                        dismiss()
+                    }
+                    .fontWeight(.bold)
+                }
+            }
+            .onChange(of: pickedItem) { item in
+                guard let item else { return }
+                Task { @MainActor in
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let img = UIImage(data: data) {
+                        pickedImage = img
+                    }
+                }
+            }
+        }
+    }
+}

@@ -420,7 +420,7 @@ struct SwapHelperView: View {
                             let prompt = "请帮我将下面这段换班请求润色得更礼貌自然、简明不客套（只输出最终微信消息）：\n\n\(message)"
                             WuMindStore.shared.handoffDutyDraftToWuMind(prompt)
                         } label: {
-                            Label("WuMind润色", systemImage: "sparkles")
+                            Label("Yong润色", systemImage: "sparkles")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)

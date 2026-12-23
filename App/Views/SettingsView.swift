@@ -424,7 +424,7 @@ struct SettingsView: View {
             Picker("启动默认工作区", selection: $store.settings.defaultLaunchWorkspace) {
                 Text("工作区首页").tag("home")
                 Text("On Duty 值班").tag("duty")
-                Text("WuMind AI").tag("wumind")
+                Text("Yong AI").tag("wumind")
                 Text("Games 游戏").tag("games")
             }
             .accessibilityIdentifier("settings.defaultLaunchWorkspace")

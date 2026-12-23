@@ -201,7 +201,7 @@ extension WuMindStore {
     func destinationLabel(for targetChannel: WuMindChannel, provider targetProvider: WuMindProvider) -> String {
         if targetChannel == .managed {
             let host = URL(string: gatewayBaseURL)?.host ?? "未配置网关"
-            return "WUMIND 托管网关 (\(host))"
+            return "Yong 托管网关 (\(host))"
         }
         if let ext = targetProvider.multiProvider,
            let customHost = AIProviderEndpoints.displayHost(for: ext), !customHost.isEmpty {

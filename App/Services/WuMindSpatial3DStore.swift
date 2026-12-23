@@ -154,7 +154,7 @@ final class WuMindSpatial3DStore: ObservableObject {
         }
 
         isGenerating = true
-        generationStatus = "正在用 WUMIND 构思独立可拆 3D 空间构件与尺寸结构…"
+        generationStatus = "正在用 Yong 构思独立可拆 3D 空间构件与尺寸结构…"
         let effectivePrompt = cleanPrompt.isEmpty ? "根据上传图纸与参考图片生成可编辑 3D 空间工程" : cleanPrompt
 
         generationTask = Task { [weak self] in
@@ -204,7 +204,7 @@ final class WuMindSpatial3DStore: ObservableObject {
                 self.lastWalkabilityReport = built.sceneType == .gameScene
                     ? WuMindSpatial3DEngine.verifyWalkableRoute(scene: built)
                     : nil
-                self.commitNewScene(built, notice: "已通过 WUMIND 生成「\(built.title)」（\(built.nodes.count) 个独立可选构件）。")
+                self.commitNewScene(built, notice: "已通过 Yong 生成「\(built.title)」（\(built.nodes.count) 个独立可选构件）。")
             } catch is CancellationError {
                 // Cancelled cleanly
             } catch {
@@ -889,7 +889,7 @@ enum WuMindSpatialPlanPDFRenderer {
                 .font: UIFont.systemFont(ofSize: 16, weight: .bold),
                 .foregroundColor: UIColor(white: 0.1, alpha: 1),
             ]
-            "WUMIND AI 3D 空间工坊 · 平面尺寸标注图｜\(scene.title)".draw(
+            "Yong AI 3D 空间工坊 · 平面尺寸标注图｜\(scene.title)".draw(
                 in: CGRect(x: 38, y: 34, width: 540, height: 24),
                 withAttributes: titleAttrs
             )

@@ -514,13 +514,13 @@ struct DutyHandoffView: View {
                 Haptics.tap()
                 WuMindStore.shared.handoffDutyDraftToWuMind(handoffDraftText())
             } label: {
-                Label("交给 WuMind 生成交班摘要", systemImage: "sparkles")
+                Label("交给 Yong 生成交班摘要", systemImage: "sparkles")
             }
             .accessibilityIdentifier("duty.handoff.wumind")
         } header: {
             Text("交班输出与归档")
         } footer: {
-            Text("「复制/分享交班简报」完全在本地按事实汇总，零外发；「交给 WuMind」仅填入输入框作为草稿。")
+            Text("「复制/分享交班简报」完全在本地按事实汇总，零外发；「交给 Yong」仅填入输入框作为草稿。")
         }
     }
 

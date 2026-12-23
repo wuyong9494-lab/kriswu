@@ -173,7 +173,7 @@ struct WuMindModelHubSheet: View {
                                     HStack(spacing: 5) {
                                         Image(systemName: ch == .managed ? "bolt.shield.fill" : "key.fill")
                                             .font(.system(size: 10.5, weight: .semibold))
-                                        Text(ch == .managed ? "WUMIND 内置" : "自有通道")
+                                        Text(ch == .managed ? "Yong 内置" : "自有通道")
                                             .font(.caption.weight(.semibold))
                                             .lineLimit(1)
                                     }
@@ -265,7 +265,7 @@ struct WuMindModelHubSheet: View {
                 .scrollDismissesKeyboard(.interactively)
                 .appBackground()
             }
-            .navigationTitle("WUMIND 模型与能力中心")
+            .navigationTitle("Yong 模型与能力中心")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1098,10 +1098,10 @@ struct WuMindModelHubSheet: View {
                         return "\(item.id) · \(detail)"
                     }
                     if case .managedGatewayConfigInvalid = availability {
-                        return "\(item.id) · WuMind 网关地址无效或未配置（不读本机 Key）"
+                        return "\(item.id) · Yong 网关地址无效或未配置（不读本机 Key）"
                     }
                     if case .managedModelNotEnabled = availability {
-                        return "\(item.id) · WuMind 内置暂未开通"
+                        return "\(item.id) · Yong 内置暂未开通"
                     }
                     return "\(item.provider.displayName) · \(item.id)"
                 }()
@@ -1154,7 +1154,7 @@ struct WuMindModelHubSheet: View {
     private var videoCapabilitySection: some View {
         let managedVideos = store.enabledManagedVideoModels
         return VStack(alignment: .leading, spacing: 12) {
-            LabeledContent(store.channel == .managed ? "WUMIND 内置视频" : "自有 Key 视频") {
+            LabeledContent(store.channel == .managed ? "Yong 内置视频" : "自有 Key 视频") {
                 Text("可用 \(managedVideos.count) 个")
                     .font(.caption.weight(.semibold).monospacedDigit())
             }
@@ -1272,7 +1272,7 @@ struct WuMindModelHubSheet: View {
                         Text("语音合成与录音转写（TTS / STT）")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.primary)
-                        Text("支持 WUMIND 内置通道 · 离线系统朗读 · 自有 Key")
+                        Text("支持 Yong 内置通道 · 离线系统朗读 · 自有 Key")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

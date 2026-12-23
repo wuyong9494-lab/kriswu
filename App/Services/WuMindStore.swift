@@ -75,6 +75,13 @@ final class WuMindStore: ObservableObject {
     }
     @Published var managedPaymentOrders: [WuMindPaymentOrder] = []
     @Published var lastUpstreamBalanceNotice: String? = nil
+    @Published private(set) var officialCapabilities: WuMindOfficialChannelStatus? = nil
+
+    struct VideoModelTierSection: Identifiable, Sendable {
+        let id: String
+        let title: String
+        let models: [WuMindCatalogModel]
+    }
 
     // Cached O(1) catalog snapshots (rebuilt only when catalog/config/selection changes)
     private var _cachedCallableCatalogModels: [WuMindCatalogModel] = []
@@ -82,6 +89,7 @@ final class WuMindStore: ObservableObject {
     private var _cachedEnabledManagedImageModels: [WuMindCatalogModel] = []
     private var _cachedEnabledManagedImageEditModels: [WuMindCatalogModel] = []
     private var _cachedEnabledManagedVideoModels: [WuMindCatalogModel] = []
+    private var _cachedGroupedVideoModelSections: [VideoModelTierSection] = []
     private var _cachedActiveManagedModel: WuMindPricingItem? = nil
 
     // Cross-Device Zero-Knowledge Sync state
@@ -300,6 +308,14 @@ final class WuMindStore: ObservableObject {
             }
             return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
         }
+        let econ = _cachedEnabledManagedVideoModels.filter { $0.videoCostTier == "economy" }
+        let bal = _cachedEnabledManagedVideoModels.filter { $0.videoCostTier == "balanced" }
+        let flag = _cachedEnabledManagedVideoModels.filter { $0.videoCostTier == "flagship" }
+        var sections: [VideoModelTierSection] = []
+        if !econ.isEmpty { sections.append(.init(id: "economy", title: "极速省钱（推荐日常）", models: econ)) }
+        if !bal.isEmpty { sections.append(.init(id: "balanced", title: "均衡声画", models: bal)) }
+        if !flag.isEmpty { sections.append(.init(id: "flagship", title: "电影旗舰（高价慎选）", models: flag)) }
+        _cachedGroupedVideoModelSections = sections
         updateActiveManagedModelCache()
     }
 
@@ -328,13 +344,25 @@ final class WuMindStore: ObservableObject {
         _cachedEnabledManagedVideoModels
     }
 
+    /// Pre-grouped O(1) cost-tier sections for zero-lag video model pickers.
+    var groupedManagedVideoModelSections: [VideoModelTierSection] {
+        _cachedGroupedVideoModelSections
+    }
+
+    func refreshOfficialCapabilities() async {
+        guard hasGatewayURL else { return }
+        if let status = try? await WuMindGatewayClient().fetchGatewayCapabilities(gatewayURL: gatewayBaseURL) {
+            officialCapabilities = status
+        }
+    }
+
     var activeManagedModel: WuMindPricingItem? {
         _cachedActiveManagedModel
     }
 
     var activeModelDisplayName: String {
         if channel == .managed {
-            return activeManagedModel?.displayName ?? "WUMIND 内置模型"
+            return activeManagedModel?.displayName ?? "Yong 内置模型"
         }
         let name = selectedModelName.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? selectedProvider.displayName : name
@@ -435,7 +463,7 @@ final class WuMindStore: ObservableObject {
     func registerWuMindUser(displayName: String, role: String? = nil) async throws -> String {
         let cleanName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty else {
-            throw WuMindGatewayClient.GatewayError.serverMessage("请先输入您的姓名或昵称以完成 WUMIND 用户注册。")
+            throw WuMindGatewayClient.GatewayError.serverMessage("请先输入您的姓名或昵称以完成 Yong 用户注册。")
         }
         let resolvedRole = role ?? (AppAccountManager.shared.isExternalRestricted ? "external" : "internal_duty")
 
@@ -451,7 +479,7 @@ final class WuMindStore: ObservableObject {
                 return existingToken
             }
             if let profile = AppAccountManager.shared.externalProfile, profile.loginMethod != "guest" {
-                throw WuMindGatewayClient.GatewayError.serverMessage("请重新登录 WuMind，以连接当前网关的账号。")
+                throw WuMindGatewayClient.GatewayError.serverMessage("请重新登录 Yong，以连接当前网关的账号。")
             }
             let gateway = gatewayBaseURL
             let owner = currentStorageOwnerID
@@ -526,13 +554,13 @@ final class WuMindStore: ObservableObject {
             return existing
         }
         if let profile = AppAccountManager.shared.externalProfile, profile.loginMethod != "guest" {
-            throw WuMindGatewayClient.GatewayError.serverMessage("请重新登录 WuMind，以连接当前网关的账号。")
+            throw WuMindGatewayClient.GatewayError.serverMessage("请重新登录 Yong，以连接当前网关的账号。")
         }
         let requestedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedName = registeredDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let externalName = (AppAccountManager.shared.externalProfile?.nickname ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let rosterName = (AppStore.shared.myRosterName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveName = [requestedName, savedName, externalName, rosterName].first(where: { !$0.isEmpty }) ?? "WuMind 用户"
+        let effectiveName = [requestedName, savedName, externalName, rosterName].first(where: { !$0.isEmpty }) ?? "Yong 用户"
         let role = registeredRole.isEmpty
             ? (AppAccountManager.shared.isExternalRestricted ? "external" : "internal_duty")
             : registeredRole
@@ -691,7 +719,7 @@ final class WuMindStore: ObservableObject {
     var activeDataDestinationLabel: String {
         if channel == .managed {
             let host = URL(string: gatewayBaseURL)?.host ?? "未配置网关"
-            return "WUMIND 托管网关 (\(host))"
+            return "Yong 托管网关 (\(host))"
         }
         if let ext = selectedProvider.multiProvider,
            let customHost = AIProviderEndpoints.displayHost(for: ext), !customHost.isEmpty {
@@ -766,7 +794,7 @@ final class WuMindStore: ObservableObject {
     }
 
     func exportConversationsMarkdown() -> String {
-        var out: [String] = ["# WUMIND 对话记录导出（\(Date().formatted(date: .abbreviated, time: .shortened))）"]
+        var out: [String] = ["# Yong 对话记录导出（\(Date().formatted(date: .abbreviated, time: .shortened))）"]
         for convo in sortedConversations {
             out.append("\n## \(convo.title)（\(convo.modelDisplayName)）")
             for turn in convo.turns {
@@ -1556,7 +1584,7 @@ final class WuMindStore: ObservableObject {
         let destinationLabel = activeDataDestinationLabel
         pendingCallTrace = WuMindCallTraceRecord(
             clientRequestID: stableClientRequestID,
-            selectedChannel: activeChannel == .managed ? "WuMind 内置" : "自有 API",
+            selectedChannel: activeChannel == .managed ? "Yong 内置" : "自有 API",
             selectedProvider: provider.rawValue,
             selectedModelID: foregroundModelID.isEmpty ? resolvedModelID : foregroundModelID,
             requestedDeepThinking: requestedDeepThinking,
@@ -1673,7 +1701,7 @@ final class WuMindStore: ObservableObject {
 
         activeGenerationTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            var currentStage = activeChannel == .managed ? "WUMIND 钱包鉴权与余额校验" : "准备上下文与通道连接"
+            var currentStage = activeChannel == .managed ? "Yong 钱包鉴权与余额校验" : "准备上下文与通道连接"
             do {
                 let userToken: String? = activeChannel == .managed
                     ? try await self.ensureManagedAccount()
@@ -1728,7 +1756,7 @@ final class WuMindStore: ObservableObject {
 
                     searchPass: while true {
                         var lastFailure = validGatewayURL
-                            ? "请登录 WuMind 后使用内置联网搜索。"
+                            ? "请登录 Yong 后使用内置联网搜索。"
                             : "当前版本的内置搜索网关尚未配置，请联系管理员。"
                         if let reason = readyGateway?.failure, route == .gateway {
                             lastFailure = reason
@@ -2202,7 +2230,7 @@ final class WuMindStore: ObservableObject {
                 let fallbackMsg = activeChannel == .managed
                     ? (hadPartialOutput
                         ? "流式接收中途断开，已保留已收到的片段（为避免重复计费不会自动重发）。请先点击「查询原任务结果」，确认未完成后再重发。"
-                        : "WUMIND 计费网关暂不可用，本次未扣费。")
+                        : "Yong 计费网关暂不可用，本次未扣费。")
                     : (hadPartialOutput
                         ? "流式接收中途断开，已保留已收到的片段（未自动重发）。如需重跑请点击「立即重试发送」。"
                         : "未收到完整回复，请检查网络或 API Key。")
@@ -2260,7 +2288,7 @@ final class WuMindStore: ObservableObject {
             return "该轮次没有可查询的原任务编号，请直接重新发送。"
         }
         guard hasGatewayURL, let token = managedSessionToken, !token.isEmpty else {
-            return "未连接到 WUMIND 内置网关，无法查询原任务状态。"
+            return "未连接到 Yong 内置网关，无法查询原任务状态。"
         }
         let owner = currentStorageOwnerID
         let gateway = gatewayBaseURL
@@ -2645,7 +2673,7 @@ final class WuMindStore: ObservableObject {
             let cost = account.isBillingExempt ? 0 : config.webSearchCostYuan
             return .init(failure: nil, perSearchCostYuan: cost)
         } catch let error as WuMindGatewayClient.GatewayError {
-            let reason = error == .unauthorized ? "WUMIND 网关登录已失效，请重新登录。" : (error.errorDescription ?? "无法检查网关搜索状态。")
+            let reason = error == .unauthorized ? "Yong 网关登录已失效，请重新登录。" : (error.errorDescription ?? "无法检查网关搜索状态。")
             return .init(failure: reason, perSearchCostYuan: nil)
         } catch {
             return .init(failure: "暂时无法连接内置搜索，请检查网络或联系管理员。", perSearchCostYuan: nil)
@@ -2732,7 +2760,7 @@ final class WuMindStore: ObservableObject {
         }
         guard route == .gateway, let token = userToken, !token.isEmpty,
               gatewayURL == gatewayBaseURL, token == currentSessionToken() else {
-            return fail("unauthorized", "请登录 WuMind 后使用内置联网搜索。")
+            return fail("unauthorized", "请登录 Yong 后使用内置联网搜索。")
         }
 
         do {
@@ -2757,7 +2785,7 @@ final class WuMindStore: ObservableObject {
                     finalResponse = response
                 case .error(let httpStatus, let code, let detail):
                     if httpStatus == 401 || code == "unauthorized" {
-                        return fail(code, "WUMIND 网关登录已失效，请重新登录。")
+                        return fail(code, "Yong 网关登录已失效，请重新登录。")
                     }
                     return fail(code, detail)
                 case .searchResults, .pageResult:
@@ -2777,7 +2805,7 @@ final class WuMindStore: ObservableObject {
             let results = response.results.filter { WuMindAgentTools.isUsableSearchURL($0.url) }
             let status = response.evidenceStatus
             if status != "ok" && status != "no_results" {
-                return fail(status, response.error ?? "WUMIND 网关搜索不可用。", cost: response.costYuan)
+                return fail(status, response.error ?? "Yong 网关搜索不可用。", cost: response.costYuan)
             }
             guard status == "ok", !results.isEmpty else {
                 return fail("no_results", "联网搜索未搜到有效结果。", cost: response.costYuan)
@@ -2785,7 +2813,7 @@ final class WuMindStore: ObservableObject {
             if updateChat { appendSearchCitations(results) }
             let fullCount = results.filter(\.isFullTextRead).count
             let failedCount = results.filter(\.isFetchFailed).count
-            let label = response.provider.isEmpty ? "WUMIND 网关" : "WUMIND · \(response.provider)"
+            let label = response.provider.isEmpty ? "Yong 网关" : "Yong · \(response.provider)"
             var summary = "\(label) 搜得 \(results.count) 条"
             if fullCount > 0 { summary += " · 已读原文 \(fullCount) 篇" }
             else if failedCount > 0 { summary += " · 仅摘要（原文打不开）" }
@@ -2798,7 +2826,7 @@ final class WuMindStore: ObservableObject {
                 searchResults: results
             )
         } catch let error as WuMindGatewayClient.GatewayError {
-            let reason = error == .unauthorized ? "WUMIND 网关登录已失效，请重新登录。" : (error.errorDescription ?? "联网搜索受阻。")
+            let reason = error == .unauthorized ? "Yong 网关登录已失效，请重新登录。" : (error.errorDescription ?? "联网搜索受阻。")
             return fail("upstream_error", reason)
         } catch is CancellationError {
             return fail("cancelled", "联网搜索已取消。")
@@ -2867,7 +2895,7 @@ final class WuMindStore: ObservableObject {
                 ? repoArg
                 : (attachedGitHubContext?.repo.fullName ?? project(for: convo)?.attachedRepoFullName ?? "")
             guard !targetRepo.isEmpty else {
-                return WuMindAgentTools.ToolResult(succeeded: false, summary: "未指定 GitHub 仓库", observationText: "请提供 owner/repo 参数或先在 WUMIND 连接 GitHub 仓库。")
+                return WuMindAgentTools.ToolResult(succeeded: false, summary: "未指定 GitHub 仓库", observationText: "请提供 owner/repo 参数或先在 Yong 连接 GitHub 仓库。")
             }
             let token = Keychain.githubToken
             let client = WuMindGitHubClient()
@@ -3466,7 +3494,7 @@ final class WuMindStore: ObservableObject {
             }
         }
 
-        let convoTitle = conversations.first(where: { $0.id == conversationID })?.title ?? "WUMIND"
+        let convoTitle = conversations.first(where: { $0.id == conversationID })?.title ?? "Yong"
         activeTurnID = nil
         activeGenerationConversationID = nil
         activeGenerationTask = nil
@@ -3529,9 +3557,9 @@ final class WuMindStore: ObservableObject {
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let bodyText = cleanPreview.isEmpty
-            ? "回复已生成，回到 WUMIND 查看。"
+            ? "回复已生成，回到 Yong 查看。"
             : String(cleanPreview.prefix(64)) + (cleanPreview.count > 64 ? "…" : "")
-        let notifTitle = "WUMIND · \(title)"
+        let notifTitle = "Yong · \(title)"
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
                 return

@@ -702,6 +702,9 @@ public struct WuMindManagedVideoJob: Codable, Equatable, Sendable {
     public let id: String
     public let workID: String?
     public let upstreamJobID: String?
+    public let upstreamVideoID: String?
+    public let upstreamRoute: String?
+    public let mode: String?
     public let model: String
     public let endpoint: String?
     public let status: String
@@ -711,12 +714,16 @@ public struct WuMindManagedVideoJob: Codable, Equatable, Sendable {
     public let reservedYuan: Double?
     public let adminExempt: Bool?
     public let error: String?
+    public let lastFrameURL: String?
     public let contentPath: String?
     public let billing: WuMindBillingReceipt?
     public let idempotentReplay: Bool?
 
     public var isCompleted: Bool { status == "completed" }
     public var isFailed: Bool { status == "failed" }
+    public var isOfficialDirect: Bool {
+        upstreamRoute == "kling_official" || upstreamRoute == "volcengine_ark"
+    }
 }
 
 // MARK: - Private Cross-Device "My Works" (我的作品)
@@ -1308,6 +1315,13 @@ extension WuMindGatewayClient {
         return try await performJSON(req, maxBytes: 32 * 1024 * 1024)
     }
 
+    public func fetchGatewayCapabilities(gatewayURL: String) async throws -> WuMindOfficialChannelStatus {
+        let url = try makeURL(base: gatewayURL, path: "/v1/public/capabilities")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.httpMethod = "GET"
+        return try await performJSON(req, retryOnTransientNetworkError: true)
+    }
+
     public func submitManagedVideo(
         gatewayURL: String,
         userToken: String,
@@ -1322,7 +1336,10 @@ extension WuMindGatewayClient {
         referenceImages: [String] = [],
         soundEnabled: Bool? = nil,
         resolution: String? = nil,
-        aspectRatio: String? = nil
+        aspectRatio: String? = nil,
+        cameraControl: WuMindCameraControl6Axis? = nil,
+        motionBrush: WuMindMotionBrushPayload? = nil,
+        returnLastFrame: Bool = true
     ) async throws -> WuMindManagedVideoJob {
         let url = try makeURL(base: gatewayURL, path: "/v1/videos")
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
@@ -1337,6 +1354,7 @@ extension WuMindGatewayClient {
             "prompt": prompt,
             "seconds": String(seconds),
             "size": size,
+            "returnLastFrame": returnLastFrame,
         ]
         if let res = resolution?.trimmingCharacters(in: .whitespacesAndNewlines), !res.isEmpty {
             body["resolution"] = res
@@ -1364,6 +1382,82 @@ extension WuMindGatewayClient {
         }
         if let soundEnabled {
             body["sound"] = soundEnabled ? "on" : "off"
+        }
+        if let cameraControl, !cameraControl.isNeutral {
+            body["cameraControl"] = cameraControl.toGatewayDict()
+        }
+        if let motionBrush, !motionBrush.isEmpty {
+            body["motionBrush"] = motionBrush.toGatewayDict()
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await performJSON(req)
+    }
+
+    public func submitManagedVideoExtend(
+        gatewayURL: String,
+        userToken: String,
+        sourceJobID: String? = nil,
+        modelID: String? = nil,
+        prompt: String,
+        seconds: Int = 5,
+        resolution: String = "480p",
+        aspectRatio: String = "9:16",
+        lastFrameImage: String? = nil,
+        idempotencyKey: String? = nil
+    ) async throws -> WuMindManagedVideoJob {
+        let url = try makeURL(base: gatewayURL, path: "/v1/videos/extend")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
+            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
+        }
+        var body: [String: Any] = [
+            "prompt": prompt,
+            "seconds": seconds,
+            "resolution": resolution,
+            "aspectRatio": aspectRatio,
+        ]
+        if let sourceJobID, !sourceJobID.isEmpty { body["sourceJobID"] = sourceJobID }
+        if let modelID, !modelID.isEmpty { body["model"] = modelID }
+        if let lastFrameImage, !lastFrameImage.isEmpty { body["lastFrameImage"] = lastFrameImage }
+        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
+            body["idempotencyKey"] = String(idem.prefix(96))
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await performJSON(req)
+    }
+
+    public func submitManagedVideoLipSync(
+        gatewayURL: String,
+        userToken: String,
+        sourceJobID: String? = nil,
+        videoURL: String? = nil,
+        text: String,
+        voiceID: String = "zh-female-1",
+        voiceSpeed: Double = 1.0,
+        audioURL: String? = nil,
+        idempotencyKey: String? = nil
+    ) async throws -> WuMindManagedVideoJob {
+        let url = try makeURL(base: gatewayURL, path: "/v1/videos/lip-sync")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
+            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
+        }
+        var body: [String: Any] = [
+            "text": text,
+            "voiceID": voiceID,
+            "voiceSpeed": voiceSpeed,
+        ]
+        if let sourceJobID, !sourceJobID.isEmpty { body["sourceJobID"] = sourceJobID }
+        if let videoURL, !videoURL.isEmpty { body["videoURL"] = videoURL }
+        if let audioURL, !audioURL.isEmpty { body["audioURL"] = audioURL }
+        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
+            body["idempotencyKey"] = String(idem.prefix(96))
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try await performJSON(req)

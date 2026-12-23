@@ -618,7 +618,7 @@ struct AIImageToolView: View {
                         refreshManagedCatalogIfNeeded(force: true)
                     } label: {
                         Label(
-                            "WuMind 内置（走网关与 WuMind 余额）",
+                            "Yong 内置（走网关与 Yong 余额）",
                             systemImage: useManagedGateway ? "checkmark.circle.fill" : "bolt.shield"
                         )
                     }
@@ -707,7 +707,7 @@ struct AIImageToolView: View {
     private var modelPicker: some View {
         Menu {
             if useManagedGateway {
-                Section("WuMind 内置已开通生图（网关实测）") {
+                Section("Yong 内置已开通生图（网关实测）") {
                     if wmStore.enabledManagedImageModels.isEmpty {
                         Text("当前网关尚未启用内置生图模型")
                     } else {
@@ -1084,6 +1084,18 @@ struct AIImageToolView: View {
                         Label("保存到相册", systemImage: "square.and.arrow.down")
                     }
                     Button {
+                        let title = String(session.rawPrompt.prefix(12)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        _ = WuMindCharacterVaultStore.shared.saveImageAsAsset(
+                            name: title.isEmpty ? "新角色" : title,
+                            image: uiImage,
+                            appearancePrompt: session.rawPrompt
+                        )
+                        Haptics.success()
+                        showToast("已存入「资产 › 角色资产库」，可跨剧锁脸复用")
+                    } label: {
+                        Label("存为角色资产", systemImage: "person.crop.rectangle.stack.fill")
+                    }
+                    Button {
                         UIPasteboard.general.string = session.rawPrompt
                         showToast("已复制提示词")
                     } label: {
@@ -1134,7 +1146,7 @@ struct AIImageToolView: View {
             switch route {
             case .managedGateway:
                 let host = (try? WuMindGatewayClient.normalizedGatewayURL(wmStore.gatewayBaseURL).host) ?? "未配置网关"
-                return "路由：WuMind 内置 · \(host)"
+                return "路由：Yong 内置 · \(host)"
             case .ownAIHubMix:
                 let host = credentialSnapshot.aihubmixConnection?.resolvedHost ?? "aihubmix.com"
                 return "路由：自有 API · AIHubMix（\(host)）"
@@ -1385,7 +1397,7 @@ struct AIImageToolView: View {
     private var compactModelChip: some View {
         Menu {
             if useManagedGateway {
-                Section("WuMind 内置已开通生图") {
+                Section("Yong 内置已开通生图") {
                     if wmStore.enabledManagedImageModels.isEmpty {
                         Text("当前网关尚未启用内置生图模型")
                     } else {
@@ -1902,13 +1914,13 @@ struct AIImageToolView: View {
             return
         case .managedModelNotEnabled(_, let name, _):
             Haptics.warning()
-            let msg = "\(name) 在 WuMind 内置通道暂未开通，不会要求填写厂商 Key 或自动切换自有 API。"
+            let msg = "\(name) 在 Yong 内置通道暂未开通，不会要求填写厂商 Key 或自动切换自有 API。"
             failureMessage = msg
             lastClassifiedError = AIImageClassifiedError(category: .modelNotEnabled, title: "模型未开通", message: msg, httpStatus: 403)
             return
         case .managedCatalogSyncing:
             Haptics.warning()
-            showToast("正在同步 WuMind 内置目录，请稍候…")
+            showToast("正在同步 Yong 内置目录，请稍候…")
             return
         case .managedGatewayConfigInvalid(let detail):
             Haptics.warning()
@@ -1918,7 +1930,7 @@ struct AIImageToolView: View {
         case .managedLoginRequired(let detail):
             Haptics.warning()
             failureMessage = detail
-            lastClassifiedError = AIImageClassifiedError(category: .missingConnection, title: "需登录 WuMind 账号", message: detail)
+            lastClassifiedError = AIImageClassifiedError(category: .missingConnection, title: "需登录 Yong 账号", message: detail)
             return
         case .missingConnection(_, let title, let detail, let action):
             Haptics.warning()
@@ -2035,7 +2047,7 @@ struct AIImageToolView: View {
         // PATH 1: WuMind 内置 (Managed Billing Gateway) — NEVER reads local vendor keys, NEVER falls back to Own API!
         if useManagedGateway {
             guard let managedModel = activeManagedImageModel else {
-                let msg = "\(targetModel.shortStudioName) 在 WuMind 内置通道暂未开通（不会要求填写厂商 Key，也不会静默切至自有 API）。"
+                let msg = "\(targetModel.shortStudioName) 在 Yong 内置通道暂未开通（不会要求填写厂商 Key，也不会静默切至自有 API）。"
                 failureMessage = msg
                 lastClassifiedError = AIImageClassifiedError(category: .modelNotEnabled, title: "模型未开通", message: msg, httpStatus: 403)
                 recordDiagnostic(
@@ -2181,9 +2193,9 @@ struct AIImageToolView: View {
                             return "幂等回放（0 重复扣费）"
                         }
                         if let b = res.billing {
-                            return String(format: "WuMind 实扣 ¥%.3f · 余额 ¥%.2f", b.costYuan, b.balanceYuan)
+                            return String(format: "Yong 实扣 ¥%.3f · 余额 ¥%.2f", b.costYuan, b.balanceYuan)
                         }
-                        return res.billingResult ?? "WuMind 已结算"
+                        return res.billingResult ?? "Yong 已结算"
                     }()
                     recordDiagnostic(
                         .sanitized(
@@ -2395,7 +2407,7 @@ struct AIImageToolView: View {
                         endpointDisplay: firstSlot.endpointDisplay,
                         httpStatus: firstSlot.httpStatus,
                         errorCategory: decodedAny ? nil : .apiError,
-                        billingResult: ownTarget.route == .ownAIHubMix ? "AIHubMix 计费（WuMind ¥0）" : "厂商自有计费（WuMind ¥0）",
+                        billingResult: ownTarget.route == .ownAIHubMix ? "AIHubMix 计费（Yong ¥0）" : "厂商自有计费（Yong ¥0）",
                         idempotencyKey: idemKey,
                         succeeded: decodedAny
                     )
@@ -2435,7 +2447,7 @@ struct AIImageToolView: View {
                         endpointDisplay: targetModel.provider.resolvedHost(baseURL: ownTarget.baseURL),
                         httpStatus: classified.httpStatus,
                         errorCategory: classified.category,
-                        billingResult: "未扣 WuMind 余额",
+                        billingResult: "未扣 Yong 余额",
                         idempotencyKey: idemKey,
                         succeeded: false
                     )

@@ -212,7 +212,7 @@ extension WuMindStore {
         guard hasGatewayURL else {
             if let idx = scheduledTasks.firstIndex(where: { $0.id == id }) {
                 scheduledTasks[idx].serverConfirmed = false
-                scheduledTasks[idx].syncError = "未配置 WUMIND 网关地址，无法同步到云端。"
+                scheduledTasks[idx].syncError = "未配置 Yong 网关地址，无法同步到云端。"
                 scheduleSave()
             }
             return
@@ -244,7 +244,7 @@ extension WuMindStore {
                 scheduledTasks[idx].serverConfirmed = false
                 scheduledTasks[idx].cloudSynced = false
                 scheduledTasks[idx].serverStatus = "sync_failed"
-                scheduledTasks[idx].syncError = "未配置 WUMIND 网关地址，任务尚未在云端安排。"
+                scheduledTasks[idx].syncError = "未配置 Yong 网关地址，任务尚未在云端安排。"
                 scheduleSave()
             }
             return

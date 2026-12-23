@@ -43,11 +43,14 @@ import {
 import {
   handleManagedImageRoute,
   handleManagedVideoCreate,
+  handleManagedVideoExtend,
+  handleManagedVideoLipSync,
   handleManagedVideoStatus,
   handleManagedVideoContent,
   handleManagedAudioSpeech,
   handleManagedAudioTranscriptions,
 } from "./media-routes.js";
+import { buildOfficialChannelCapabilities } from "./official-video-providers.js";
 import {
   isUserBillingExempt,
   checkAdminExemptQuota,
@@ -4299,6 +4302,7 @@ export default {
     }
 
     if (request.method === "GET" && (path === "/health" || path === "/v1/health")) {
+      const caps = buildOfficialChannelCapabilities(env);
       return json({
         ok: true,
         service: "wumind-billing-gateway",
@@ -4306,6 +4310,7 @@ export default {
         autoCreditPaused: String(env.AUTO_CREDIT_PAUSED || "true").toLowerCase() === "true",
         appleProductionIAPEnabled: String(env.ALLOW_APPLE_PRODUCTION_IAP || "false").toLowerCase() === "true",
         r2WorksConfigured: isWorksObjectStorageConfigured(env),
+        officialChannels: caps.officialChannels,
       });
     }
 
@@ -4314,6 +4319,9 @@ export default {
 
       if (request.method === "GET" && path === "/v1/public/config") {
         return json(await loadCommercialConfig(env));
+      }
+      if (request.method === "GET" && path === "/v1/public/capabilities") {
+        return json(buildOfficialChannelCapabilities(env));
       }
       if (request.method === "GET" && path === "/v1/public/models") {
         return await handlePublicModels(request, env);
@@ -4417,6 +4425,24 @@ export default {
       }
       if (request.method === "POST" && path === "/v1/videos") {
         return await handleManagedVideoCreate(request, env, {
+          json,
+          authenticateUser,
+          loadCommercialConfig,
+          parseAIHubMixAllowlist,
+          randomCode,
+        });
+      }
+      if (request.method === "POST" && path === "/v1/videos/extend") {
+        return await handleManagedVideoExtend(request, env, {
+          json,
+          authenticateUser,
+          loadCommercialConfig,
+          parseAIHubMixAllowlist,
+          randomCode,
+        });
+      }
+      if (request.method === "POST" && path === "/v1/videos/lip-sync") {
+        return await handleManagedVideoLipSync(request, env, {
           json,
           authenticateUser,
           loadCommercialConfig,

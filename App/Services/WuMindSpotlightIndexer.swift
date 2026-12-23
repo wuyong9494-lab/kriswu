@@ -197,9 +197,9 @@ final class WuMindSpotlightIndexer {
                 return ItemPayload(
                     uniqueIdentifier: WuMindSpotlightPolicy.conversationIdentifier(ownerID: ownerID, conversationID: convo.id),
                     domainIdentifier: domain,
-                    title: title.isEmpty ? "WUMIND 对话" : title,
-                    contentDescription: snippet.isEmpty ? "WUMIND AI 对话记录" : snippet,
-                    keywords: ["WUMIND", "AI", "对话", convo.modelDisplayName],
+                    title: title.isEmpty ? "Yong 对话" : title,
+                    contentDescription: snippet.isEmpty ? "Yong AI 对话记录" : snippet,
+                    keywords: ["Yong", "AI", "对话", convo.modelDisplayName],
                     contentModificationDate: convo.updatedAt,
                     thumbnailFileURL: nil
                 )
@@ -215,14 +215,14 @@ final class WuMindSpotlightIndexer {
         let title = work.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let promptSnippet = WuMindSpotlightPolicy.sanitizedSnippet(from: work.prompt, limit: 160)
         let desc = promptSnippet.isEmpty
-            ? "WUMIND \(work.workType.title)作品"
+            ? "Yong \(work.workType.title)作品"
             : "\(work.workType.title) · \(promptSnippet)"
         return ItemPayload(
             uniqueIdentifier: WuMindSpotlightPolicy.workIdentifier(ownerID: ownerID, workID: work.id),
             domainIdentifier: domain,
-            title: title.isEmpty ? "WUMIND \(work.workType.title)" : title,
+            title: title.isEmpty ? "Yong \(work.workType.title)" : title,
             contentDescription: desc,
-            keywords: ["WUMIND", "作品", work.workType.title, work.modelID],
+            keywords: ["Yong", "作品", work.workType.title, work.modelID],
             contentModificationDate: work.updatedAt,
             thumbnailFileURL: thumbnailURL
         )

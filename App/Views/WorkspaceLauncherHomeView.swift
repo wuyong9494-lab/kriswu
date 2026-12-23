@@ -84,13 +84,13 @@ struct WorkspaceLauncherHomeView: View {
 
                         WorkspaceLauncherCard(
                             iconName: "WorkspaceWuMindIcon",
-                            title: "WuMind",
+                            title: "Yong",
                             microStatus: wumindMicroStatus,
                             cardWidth: cardW,
                             cardHeight: cardH,
                             orbitalVariant: .lower,
                             accessibilityID: "workspace.home.wumind",
-                            accessibilityLabel: "WuMind",
+                            accessibilityLabel: "Yong",
                             action: onSelectWuMind
                         )
 
@@ -129,13 +129,13 @@ struct WorkspaceLauncherHomeView: View {
 
                         WorkspaceLauncherCard(
                             iconName: "WorkspaceWuMindIcon",
-                            title: "WuMind",
+                            title: "Yong",
                             microStatus: wumindMicroStatus,
                             cardWidth: cardW,
                             cardHeight: cardH,
                             orbitalVariant: .lower,
                             accessibilityID: "workspace.home.wumind",
-                            accessibilityLabel: "WuMind",
+                            accessibilityLabel: "Yong",
                             action: onSelectWuMind
                         )
 

@@ -428,7 +428,7 @@ struct DiagnosticsView: View {
             Row(label: "小组件数据", value: widget.map { "\($0.days.count) 天，更新于 \(fmt($0.updated))" } ?? "读不到（App Group 未生效）",
                 ok: widget != nil),
             Row(label: "App Group", value: WidgetStore.groupID, ok: nil),
-            Row(label: "当前图标", value: app.alternateIconName ?? "WUMIND（固定品牌图标）", ok: app.alternateIconName == nil),
+            Row(label: "当前图标", value: app.alternateIconName ?? "Yong（固定品牌图标）", ok: app.alternateIconName == nil),
         ]
 
         var weChatRows = [Row(label: "微信推送", value: s.weChatEnabled ? "开" : "关", ok: nil)]

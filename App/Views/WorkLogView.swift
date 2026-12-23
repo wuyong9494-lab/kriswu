@@ -142,7 +142,7 @@ struct WorkLogView: View {
                     } label: {
                         Image(systemName: "sparkles")
                     }
-                    .accessibilityLabel("交给 WuMind 整理这天的留痕")
+                    .accessibilityLabel("交给 Yong 整理这天的留痕")
                     .accessibilityIdentifier("worklog.handoff.wumind")
                 }
                 // 点了才写文字汇总；照片、录音按原来的文件类型分享（微信、文件 App 都认得）

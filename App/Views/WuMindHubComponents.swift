@@ -29,7 +29,7 @@ struct WuMindRechargeGuideSheet: View {
         NavigationStack {
             List {
                 Section("费用由谁结算") {
-                    Text("内置通道使用 WuMind 钱包余额。自有通道使用你的 Key，费用由所选服务商结算。")
+                    Text("内置通道使用 Yong 钱包余额。自有通道使用你的 Key，费用由所选服务商结算。")
                 }
                 Section("充值") {
                     Text("在钱包中选择当前可用的充值方式。兑换码由管理员发放，兑换后可在账单查看。")
@@ -39,7 +39,7 @@ struct WuMindRechargeGuideSheet: View {
                     Text("模型价格按每百万 Token 展示。消息下方列出当次用量和费用，钱包账单可查看明细。联网搜索按次计费。")
                 }
                 Section("多设备") {
-                    Text("在 WuMind 设置中打开跨设备同步，按提示配对此账号的其他设备。")
+                    Text("在 Yong 设置中打开跨设备同步，按提示配对此账号的其他设备。")
                 }
             }
             .appList()

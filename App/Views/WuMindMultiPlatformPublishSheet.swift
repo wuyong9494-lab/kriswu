@@ -456,7 +456,7 @@ struct WuMindMultiPlatformPublishSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("《人工智能生成合成内容标识办法》合规保障")
                         .font(.caption.weight(.bold))
-                    Text("导出成片右上角与各平台封面默认保留「AI生成 · WUMIND」显式标识，并向 MP4 写入隐式标识元数据；抖音代发自动携带 #AI生成 并需经过平台审核。")
+                    Text("导出成片右上角与各平台封面默认保留「AI生成 · Yong」显式标识，并向 MP4 写入隐式标识元数据；抖音代发自动携带 #AI生成 并需经过平台审核。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

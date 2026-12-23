@@ -408,7 +408,7 @@ struct WuMindAdminUserDetailPage: View {
             // 1. Account Overview & Direct Credit CTA
             Section("账号与余额概览") {
                 LabeledContent("昵称", value: user.displayName.isEmpty ? "未命名用户" : user.displayName)
-                LabeledContent("WUMIND 账号", value: user.userID)
+                LabeledContent("Yong 账号", value: user.userID)
                 LabeledContent("正式可用余额", value: String(format: "¥%.2f", user.availableYuan ?? user.balanceYuan))
                 if let reserved = user.reservedYuan, reserved > 0 {
                     LabeledContent("任务预留冻结", value: String(format: "¥%.2f", reserved))
@@ -458,9 +458,9 @@ struct WuMindAdminUserDetailPage: View {
                     usageBucketRow(title: "近 7 天（网关）", bucket: summary.last7Days)
                     usageBucketRow(title: "累计（网关）", bucket: summary.allTime)
                 } header: {
-                    Text("WUMIND 网关用量统计")
+                    Text("Yong 网关用量统计")
                 } footer: {
-                    Text(detail?.scopeNote ?? "仅统计通过 WUMIND 内置计费网关发起的请求；自有 API Key 直连厂商产生的费用由厂商计费，不在此显示为 0。")
+                    Text(detail?.scopeNote ?? "仅统计通过 Yong 内置计费网关发起的请求；自有 API Key 直连厂商产生的费用由厂商计费，不在此显示为 0。")
                 }
             }
 
@@ -1009,7 +1009,7 @@ struct WuMindAdminPricingPage: View {
             }
             LabeledContent("计费单位", value: model.billingUnitLabel)
             LabeledContent("官方基准", value: model.officialPriceSummary)
-            LabeledContent("WuMind 售价", value: model.pricingSummary)
+            LabeledContent("Yong 售价", value: model.pricingSummary)
 
             Button {
                 if selected { selectedIDs.remove(model.id) }
@@ -1114,7 +1114,7 @@ struct WuMindAdminPricingPage: View {
                     LabeledContent("计费单位", value: model.billingUnitLabel)
                     LabeledContent("实测状态", value: model.probeStatusTitle)
                     LabeledContent("官方基准", value: model.officialPriceSummary)
-                    LabeledContent("WUMIND 售价", value: model.pricingSummary)
+                    LabeledContent("Yong 售价", value: model.pricingSummary)
                 }
                 Section {
                     Toggle("向用户端开放启用", isOn: $enableDraft)

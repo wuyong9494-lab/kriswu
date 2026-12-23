@@ -130,10 +130,23 @@ struct AIVideoToolView: View {
     @State private var pendingHighCostMessage = ""
 
     // Flagship I2V, camera, audio, enhancer & multi-job controls
+    @ObservedObject private var vaultStore = WuMindCharacterVaultStore.shared
     @State private var showingRefPhotoPicker = false
     @State private var pickedRefPhotoItem: PhotosPickerItem? = nil
     @State private var refImageDataURI: String? = nil
     @State private var refThumbnail: UIImage? = nil
+    @State private var showingLastFramePicker = false
+    @State private var pickedLastFrameItem: PhotosPickerItem? = nil
+    @State private var lastFrameDataURI: String? = nil
+    @State private var lastFrameThumbnail: UIImage? = nil
+    @State private var showingCameraCapture = false
+    @State private var selectedCharacterAssetID: UUID? = nil
+    @State private var cameraControl6Axis: WuMindCameraControl6Axis = .neutral
+    @State private var showingCameraControlSheet = false
+    @State private var motionBrushPayload: WuMindMotionBrushPayload = .init()
+    @State private var showingMotionBrushSheet = false
+    @State private var extendTargetClip: GeneratedClip? = nil
+    @State private var lipSyncTargetClip: GeneratedClip? = nil
     @State private var tailFrameHint: String = ""
     @State private var cameraMotion: CameraMotionPreset = .none
     @State private var nativeAudioEnabled: Bool = true
@@ -141,6 +154,11 @@ struct AIVideoToolView: View {
     @State private var isEnhancingPrompt: Bool = false
     @State private var toastMessage: String? = nil
     @State private var recentJobBadges: [(id: String, model: String, status: String)] = []
+
+    private var selectedCharacterAsset: WuMindCharacterAsset? {
+        guard let id = selectedCharacterAssetID else { return nil }
+        return vaultStore.assets.first(where: { $0.id == id })
+    }
 
     @FocusState private var promptFocused: Bool
 
@@ -416,10 +434,77 @@ struct AIVideoToolView: View {
         .background(
             Color.clear
                 .photosPicker(isPresented: $showingRefPhotoPicker, selection: $pickedRefPhotoItem, matching: .images)
+                .photosPicker(isPresented: $showingLastFramePicker, selection: $pickedLastFrameItem, matching: .images)
         )
         .onChange(of: pickedRefPhotoItem) { item in
             guard let item else { return }
             handlePickedReferencePhoto(item)
+        }
+        .onChange(of: pickedLastFrameItem) { item in
+            guard let item else { return }
+            handlePickedLastFramePhoto(item)
+        }
+        .sheet(isPresented: $showingCameraCapture) {
+            WuMindFirstFrameCameraPicker { image in
+                if let uri = WuMindCharacterVaultStore.jpegDataURI(from: image) {
+                    refImageDataURI = uri
+                    refThumbnail = image
+                    showToast("随手实拍已设为首帧，可直接画运动轨迹！")
+                    Haptics.success()
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showingMotionBrushSheet) {
+            WuMindMotionBrushSheet(
+                backgroundImage: refThumbnail,
+                modelID: activeManagedVideoModel?.id ?? model.id,
+                officialCapabilities: wmStore.officialCapabilities,
+                payload: $motionBrushPayload
+            )
+        }
+        .sheet(isPresented: $showingCameraControlSheet) {
+            WuMindCameraControlSheet(
+                modelID: activeManagedVideoModel?.id ?? model.id,
+                officialCapabilities: wmStore.officialCapabilities,
+                control: $cameraControl6Axis
+            )
+        }
+        .sheet(item: $extendTargetClip) { clip in
+            WuMindLipSyncExtendSheet(
+                mode: .extend,
+                sourceTitle: String(clip.prompt.prefix(24)),
+                localVideoURL: clip.fileURL,
+                sourceJobID: nil,
+                defaultDialogue: "",
+                defaultModelID: activeManagedVideoModel?.id ?? model.id,
+                defaultResolution: resolution.rawValue,
+                defaultAspectRatio: clip.aspect.rawValue,
+                onSubmitExtend: { extPrompt, extSeconds, lastFrameURI in
+                    await runClipExtend(source: clip, prompt: extPrompt, seconds: extSeconds, lastFrameURI: lastFrameURI)
+                },
+                onSubmitLipSync: { text, voiceID, speed in
+                    await runClipLipSync(source: clip, text: text, voiceID: voiceID, speed: speed)
+                }
+            )
+        }
+        .sheet(item: $lipSyncTargetClip) { clip in
+            WuMindLipSyncExtendSheet(
+                mode: .lipSync,
+                sourceTitle: String(clip.prompt.prefix(24)),
+                localVideoURL: clip.fileURL,
+                sourceJobID: nil,
+                defaultDialogue: "",
+                defaultModelID: activeManagedVideoModel?.id ?? model.id,
+                defaultResolution: resolution.rawValue,
+                defaultAspectRatio: clip.aspect.rawValue,
+                onSubmitExtend: { extPrompt, extSeconds, lastFrameURI in
+                    await runClipExtend(source: clip, prompt: extPrompt, seconds: extSeconds, lastFrameURI: lastFrameURI)
+                },
+                onSubmitLipSync: { text, voiceID, speed in
+                    await runClipLipSync(source: clip, text: text, voiceID: voiceID, speed: speed)
+                }
+            )
         }
         .sheet(isPresented: $showingAdvancedSheet) {
             videoAdvancedSheet
@@ -457,7 +542,10 @@ struct AIVideoToolView: View {
             ProviderKeyView(provider: provider) { _ in }
         }
         .task(id: useManagedGateway) {
-            if useManagedGateway && wmStore.hasGatewayURL { try? await wmStore.syncManagedGatewayConfig() }
+            if useManagedGateway && wmStore.hasGatewayURL {
+                try? await wmStore.syncManagedGatewayConfig()
+                await wmStore.refreshOfficialCapabilities()
+            }
             clampParametersForActiveModel()
         }
         .onAppear {
@@ -582,11 +670,11 @@ struct AIVideoToolView: View {
                     }
 
                     let channel = useManagedGateway
-                        ? (wmStore.isBillingExempt ? "WUMIND 内置 · 免扣费" : "WUMIND 内置通道")
+                        ? (wmStore.isBillingExempt ? "Yong 内置 · 免扣费" : "Yong 内置通道")
                         : (AIProviderEndpoints.displayHost(for: model.provider) ?? "官方直连")
                     LabeledContent("当前通道", value: channel)
 
-                    Button(useManagedGateway ? "切换至自有 Key" : "改用 WUMIND 内置通道") {
+                    Button(useManagedGateway ? "切换至自有 Key" : "改用 Yong 内置通道") {
                         Haptics.select()
                         wmStore.setChannel(useManagedGateway ? .ownAPI : .managed)
                         errorMessage = nil
@@ -806,6 +894,26 @@ struct AIVideoToolView: View {
                     .controlSize(.small)
 
                     Button {
+                        extendTargetClip = clip
+                        Haptics.tap()
+                    } label: {
+                        Label("续写+5s", systemImage: "plus.rectangle.on.rectangle")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        lipSyncTargetClip = clip
+                        Haptics.tap()
+                    } label: {
+                        Label("对口型", systemImage: "mouth")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
                         WuMindShortDramaStore.shared.importClipAsShot(
                             videoURL: clip.fileURL,
                             prompt: clip.prompt,
@@ -927,45 +1035,16 @@ struct AIVideoToolView: View {
                 HStack(spacing: 7) {
                     Menu {
                         if useManagedGateway {
-                            let allModels = wmStore.enabledManagedVideoModels
-                            let economy = allModels.filter { $0.videoCostTier == "economy" }
-                            let balanced = allModels.filter { $0.videoCostTier == "balanced" }
-                            let flagship = allModels.filter { $0.videoCostTier == "flagship" }
-                            if !economy.isEmpty {
-                                Section("极速省钱（推荐日常）") {
-                                    ForEach(economy) { m in
+                            ForEach(wmStore.groupedManagedVideoModelSections) { section in
+                                Section(section.title) {
+                                    ForEach(section.models) { m in
                                         Button {
                                             managedSelectedVideoID = m.id
                                             clampParametersForActiveModel()
                                         } label: {
+                                            let iconName = section.id == "economy" ? "bolt.fill" : (section.id == "flagship" ? "sparkles" : "film")
                                             Label("\(m.displayName)（\(m.pricingSummary(forResolution: resolution.rawValue))）",
-                                                  systemImage: m.id == activeModelID ? "checkmark" : "bolt.fill")
-                                        }
-                                    }
-                                }
-                            }
-                            if !balanced.isEmpty {
-                                Section("均衡声画") {
-                                    ForEach(balanced) { m in
-                                        Button {
-                                            managedSelectedVideoID = m.id
-                                            clampParametersForActiveModel()
-                                        } label: {
-                                            Label("\(m.displayName)（\(m.pricingSummary(forResolution: resolution.rawValue))）",
-                                                  systemImage: m.id == activeModelID ? "checkmark" : "film")
-                                        }
-                                    }
-                                }
-                            }
-                            if !flagship.isEmpty {
-                                Section("电影旗舰（高价慎选）") {
-                                    ForEach(flagship) { m in
-                                        Button {
-                                            managedSelectedVideoID = m.id
-                                            clampParametersForActiveModel()
-                                        } label: {
-                                            Label("\(m.displayName)（\(m.pricingSummary(forResolution: resolution.rawValue))）",
-                                                  systemImage: m.id == activeModelID ? "checkmark" : "sparkles")
+                                                  systemImage: m.id == activeModelID ? "checkmark" : iconName)
                                         }
                                     }
                                 }
@@ -1040,6 +1119,23 @@ struct AIVideoToolView: View {
 
                     Button {
                         promptFocused = false
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                            showingCameraCapture = true
+                        } else {
+                            showingRefPhotoPicker = true
+                        }
+                    } label: {
+                        videoPill(
+                            icon: "camera.fill",
+                            text: "随手实拍",
+                            highlighted: false
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("随手实拍照片设为首帧")
+
+                    Button {
+                        promptFocused = false
                         showingRefPhotoPicker = true
                     } label: {
                         videoPill(
@@ -1050,6 +1146,71 @@ struct AIVideoToolView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("选择图生视频首帧参考图")
+
+                    Button {
+                        promptFocused = false
+                        showingLastFramePicker = true
+                    } label: {
+                        videoPill(
+                            icon: lastFrameDataURI == nil ? "photo.on.rectangle" : "checkmark.rectangle.fill",
+                            text: lastFrameDataURI == nil ? "尾帧图" : "已选尾帧",
+                            highlighted: lastFrameDataURI != nil
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("选择尾帧过渡参考图")
+
+                    Menu {
+                        if vaultStore.assets.isEmpty {
+                            Text("角色资产库暂无角色（可先在「资产」创建）")
+                        } else {
+                            Button("不使用角色资产") { selectedCharacterAssetID = nil }
+                            ForEach(vaultStore.assets) { asset in
+                                Button {
+                                    selectedCharacterAssetID = asset.id
+                                    if refImageDataURI == nil, let img = WuMindCharacterVaultStore.decodeUIImage(from: asset.primaryPortraitBase64) {
+                                        refImageDataURI = asset.primaryPortraitBase64
+                                        refThumbnail = img
+                                    }
+                                    showToast("已绑定角色「\(asset.name)」（\(asset.turnaroundCount) 视角锁脸）")
+                                    Haptics.select()
+                                } label: {
+                                    Label("\(asset.name)（\(asset.turnaroundCount)/3 视角）", systemImage: selectedCharacterAssetID == asset.id ? "checkmark" : "person.crop.circle")
+                                }
+                            }
+                        }
+                    } label: {
+                        videoPill(
+                            icon: "person.crop.rectangle.stack",
+                            text: selectedCharacterAsset?.name ?? "角色库",
+                            highlighted: selectedCharacterAsset != nil
+                        )
+                    }
+                    .tint(.primary)
+
+                    Button {
+                        promptFocused = false
+                        showingMotionBrushSheet = true
+                    } label: {
+                        videoPill(
+                            icon: "scribble.variable",
+                            text: motionBrushPayload.isEmpty ? "运动笔刷" : "轨迹(\(motionBrushPayload.strokeCount))",
+                            highlighted: !motionBrushPayload.isEmpty
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        promptFocused = false
+                        showingCameraControlSheet = true
+                    } label: {
+                        videoPill(
+                            icon: "camera.aperture",
+                            text: cameraControl6Axis.isNeutral ? "6轴运镜" : "6轴已调",
+                            highlighted: !cameraControl6Axis.isNeutral
+                        )
+                    }
+                    .buttonStyle(.plain)
 
                     Menu {
                         ForEach(CameraMotionPreset.allCases) { preset in
@@ -1140,7 +1301,11 @@ struct AIVideoToolView: View {
                 let estUSD = m.estimatedVideoUpstreamUSD(seconds: durationSeconds, resolution: resolution.rawValue)
                     ?? (est / ((m.fxUsdToCny ?? 7.25) * (m.markupMultiplier ?? 1.5)))
                 HStack(spacing: 6) {
-                    Text(String(format: "预估 ¥%.2f（上游约 $%.2f · %d秒 · %@ · %@）", est, estUSD, durationSeconds, resolution.rawValue, m.displayName))
+                    WuMindChannelStatusBadge(
+                        modelID: m.id,
+                        capabilities: wmStore.officialCapabilities
+                    )
+                    Text(String(format: "预估 ¥%.2f（$%.2f · %ds · %@）", est, estUSD, durationSeconds, resolution.rawValue))
                         .font(.caption2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(est >= 5.0 ? .orange : DS.Palette.textPrimary)
                         .lineLimit(1)
@@ -1293,6 +1458,10 @@ struct AIVideoToolView: View {
         }
         let trimmed = effectivePrompt
         let submittedRef = refImageDataURI
+        let submittedLastFrame = lastFrameDataURI
+        let submittedCharacterRefs = selectedCharacterAsset?.allReferenceImagesBase64 ?? []
+        let submittedCameraControl: WuMindCameraControl6Axis? = cameraControl6Axis.isNeutral ? nil : cameraControl6Axis
+        let submittedMotionBrush: WuMindMotionBrushPayload? = motionBrushPayload.isEmpty ? nil : motionBrushPayload
         let submittedSound = nativeAudioEnabled
 
         promptFocused = false
@@ -1378,7 +1547,7 @@ struct AIVideoToolView: View {
             unconfirmedJob = nil
             isGenerating = true
             activeJobID = nil
-            progress = .init(stage: "正在通过 WUMIND 网关提交视频任务…", percent: 5, elapsedSeconds: 0)
+            progress = .init(stage: "正在通过 Yong 网关提交视频任务…", percent: 5, elapsedSeconds: 0)
             let started = Date()
             presentGenerationStage(prompt: trimmed)
 
@@ -1401,9 +1570,14 @@ struct AIVideoToolView: View {
                         size: sizeStr,
                         idempotencyKey: idemKey,
                         inputReference: submittedRef,
+                        lastFrame: submittedLastFrame,
+                        referenceImages: submittedCharacterRefs,
                         soundEnabled: submittedSound,
                         resolution: selectedResolution.rawValue,
-                        aspectRatio: selectedAspect.rawValue
+                        aspectRatio: selectedAspect.rawValue,
+                        cameraControl: submittedCameraControl,
+                        motionBrush: submittedMotionBrush,
+                        returnLastFrame: true
                     )
                 } catch is CancellationError {
                     isGenerating = false
@@ -1705,6 +1879,182 @@ struct AIVideoToolView: View {
         activeClipID = clip.id
         player.play()
     }
+
+    private func handlePickedLastFramePhoto(_ item: PhotosPickerItem) {
+        Task { @MainActor in
+            defer { pickedLastFrameItem = nil }
+            guard let raw = try? await item.loadTransferable(type: Data.self), !raw.isEmpty else {
+                showToast("读取尾帧参考图失败")
+                return
+            }
+            let prepared = await Task.detached(priority: .userInitiated) { () -> (String, UIImage)? in
+                guard let image = UIImage(data: raw) else { return nil }
+                let maxSide: CGFloat = 1024
+                let origW = image.size.width * image.scale
+                let origH = image.size.height * image.scale
+                let scale = min(1.0, maxSide / max(1, max(origW, origH)))
+                let target = CGSize(width: max(1, (origW * scale).rounded()), height: max(1, (origH * scale).rounded()))
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1.0
+                let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+                    image.draw(in: CGRect(origin: .zero, size: target))
+                }
+                guard let jpeg = resized.jpegData(compressionQuality: 0.82) else { return nil }
+                return ("data:image/jpeg;base64,\(jpeg.base64EncodedString())", resized)
+            }.value
+            guard let (uri, thumb) = prepared else {
+                showToast("尾帧图格式不支持")
+                return
+            }
+            self.lastFrameDataURI = uri
+            self.lastFrameThumbnail = thumb
+            showToast("已载入图生视频尾帧参考图")
+        }
+    }
+
+    private func runClipExtend(
+        source: GeneratedClip,
+        prompt extendPrompt: String,
+        seconds extendSeconds: Int,
+        lastFrameURI: String?
+    ) async -> String? {
+        guard wmStore.hasGatewayURL else {
+            return "内置视频通道暂不可用，请先检查网关配置。"
+        }
+        let gateway = wmStore.gatewayBaseURL
+        let modelID = activeManagedVideoModel?.id ?? managedSelectedVideoID
+        let modelDisplay = activeManagedVideoModel?.displayName ?? modelID
+        let effectivePrompt = extendPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "自然延续上一镜头动作、光影与构图：\(source.prompt)"
+            : extendPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let started = Date()
+        do {
+            let token = try await wmStore.ensureManagedAccount()
+            guard wmStore.gatewayBaseURL == gateway else {
+                throw WuMindGatewayClient.GatewayError.invalidGatewayURL
+            }
+            let client = WuMindGatewayClient()
+            var job = try await client.submitManagedVideoExtend(
+                gatewayURL: gateway,
+                userToken: token,
+                sourceJobID: nil,
+                modelID: modelID,
+                prompt: effectivePrompt,
+                seconds: max(3, min(10, extendSeconds)),
+                resolution: resolution.rawValue,
+                aspectRatio: source.aspect.rawValue,
+                lastFrameImage: lastFrameURI,
+                idempotencyKey: "ext-\(UUID().uuidString.prefix(12))"
+            )
+            while !job.isCompleted && !job.isFailed {
+                try Task.checkCancellation()
+                try await Task.sleep(nanoseconds: 4_000_000_000)
+                job = try await client.fetchManagedVideoStatus(
+                    gatewayURL: gateway,
+                    userToken: token,
+                    jobID: job.id
+                )
+            }
+            if job.isFailed {
+                return job.error ?? "视频续写失败，预留额度已退还。"
+            }
+            let mp4 = try await client.downloadManagedVideoContent(
+                gatewayURL: gateway,
+                userToken: token,
+                jobID: job.id
+            )
+            let outURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("yong_extend_\(UUID().uuidString.prefix(8)).mp4")
+            try mp4.write(to: outURL, options: .atomic)
+            let clip = GeneratedClip(
+                prompt: "续写：\(effectivePrompt)",
+                modelName: modelDisplay,
+                aspect: source.aspect,
+                duration: extendSeconds,
+                fileURL: outURL,
+                elapsedSeconds: Date().timeIntervalSince(started)
+            )
+            clips.insert(clip, at: 0)
+            play(clip)
+            try? await wmStore.refreshManagedAccount()
+            showToast("已完成 +\(extendSeconds)s 镜头续写")
+            Haptics.success()
+            return nil
+        } catch is CancellationError {
+            return "已取消续写"
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func runClipLipSync(
+        source: GeneratedClip,
+        text: String,
+        voiceID: String,
+        speed: Double
+    ) async -> String? {
+        guard wmStore.hasGatewayURL else {
+            return "内置视频通道暂不可用，请先检查网关配置。"
+        }
+        let gateway = wmStore.gatewayBaseURL
+        let started = Date()
+        do {
+            let token = try await wmStore.ensureManagedAccount()
+            guard wmStore.gatewayBaseURL == gateway else {
+                throw WuMindGatewayClient.GatewayError.invalidGatewayURL
+            }
+            let client = WuMindGatewayClient()
+            var job = try await client.submitManagedVideoLipSync(
+                gatewayURL: gateway,
+                userToken: token,
+                sourceJobID: nil,
+                videoURL: nil,
+                text: text,
+                voiceID: voiceID,
+                voiceSpeed: speed,
+                audioURL: nil,
+                idempotencyKey: "lip-\(UUID().uuidString.prefix(12))"
+            )
+            while !job.isCompleted && !job.isFailed {
+                try Task.checkCancellation()
+                try await Task.sleep(nanoseconds: 4_000_000_000)
+                job = try await client.fetchManagedVideoStatus(
+                    gatewayURL: gateway,
+                    userToken: token,
+                    jobID: job.id
+                )
+            }
+            if job.isFailed {
+                return job.error ?? "对口型生成失败。"
+            }
+            let mp4 = try await client.downloadManagedVideoContent(
+                gatewayURL: gateway,
+                userToken: token,
+                jobID: job.id
+            )
+            let outURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("yong_lipsync_\(UUID().uuidString.prefix(8)).mp4")
+            try mp4.write(to: outURL, options: .atomic)
+            let clip = GeneratedClip(
+                prompt: "对口型：\(text)",
+                modelName: source.modelName,
+                aspect: source.aspect,
+                duration: source.duration,
+                fileURL: outURL,
+                elapsedSeconds: Date().timeIntervalSince(started)
+            )
+            clips.insert(clip, at: 0)
+            play(clip)
+            try? await wmStore.refreshManagedAccount()
+            showToast("已完成对口型重生成")
+            Haptics.success()
+            return nil
+        } catch is CancellationError {
+            return "已取消对口型"
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
 }
 
 private struct VideoClipPoster: View {
@@ -1789,7 +2139,7 @@ struct WuMindVideoGenerationStage: View {
 
             VStack(spacing: 14) {
                 HStack {
-                    Label("WuMind", systemImage: "sparkles")
+                    Label("Yong", systemImage: "sparkles")
                         .font(.title2.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
@@ -2004,6 +2354,41 @@ private final class VideoAlbumSaver: NSObject {
             guard let bits = pointerBits, let ptr = UnsafeMutableRawPointer(bitPattern: bits) else { return }
             let saver = Unmanaged<VideoAlbumSaver>.fromOpaque(ptr).takeRetainedValue()
             saver.completion(succeeded)
+        }
+    }
+}
+
+private struct WuMindFirstFrameCameraPicker: UIViewControllerRepresentable {
+    var onCapture: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        let parent: WuMindFirstFrameCameraPicker
+        init(_ parent: WuMindFirstFrameCameraPicker) { self.parent = parent }
+
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            if let image = (info[.editedImage] as? UIImage) ?? (info[.originalImage] as? UIImage) {
+                parent.onCapture(image)
+            }
+            parent.dismiss()
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.dismiss()
         }
     }
 }

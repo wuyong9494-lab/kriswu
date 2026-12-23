@@ -757,7 +757,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       };
     } else if (isHappyWan) {
       supportedParams = {
-        seconds: ["4", "5", "6", "8", "10", "12", "15"],
+        seconds: ["4", "5", "6", "8", "10", "12", "15", "30", "45"],
         defaultSeconds: "5",
         sizes: ALL_VIDEO_SIZES,
         defaultSize: "1280x720",
@@ -778,7 +778,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       const isWan26Plus = isWan3 || lower.startsWith("wan2.6") || lower.startsWith("wan2.7");
       const supportsRef = isWan3 || isWan27R2V || isWan27I2V || isWan26I2V || lower.includes("i2v") || lower.includes("r2v");
       supportedParams = {
-        seconds: isWan3 ? ["4", "5", "6", "8", "10", "15"] : (isWan26Plus ? ["4", "5", "8", "10", "15"] : ["5", "10"]),
+        seconds: isWan3 ? ["5", "10", "15", "20", "30"] : (isWan26Plus ? ["4", "5", "8", "10", "15"] : ["5", "10"]),
         defaultSeconds: "5",
         sizes: (isWan3 || isWan25) ? ALL_VIDEO_SIZES : HD_VIDEO_SIZES,
         defaultSize: "1280x720",
@@ -791,8 +791,9 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
         protocol: "aihubmix_videos",
       };
     } else if (isKling) {
+      const isKlingV3OrO1 = /v3|o1|omni/i.test(lower);
       supportedParams = {
-        seconds: ["5", "10"],
+        seconds: isKlingV3OrO1 ? ["5", "10", "15"] : ["5", "10"],
         defaultSeconds: "5",
         sizes: ALL_VIDEO_SIZES,
         defaultSize: "1280x720",
@@ -808,7 +809,7 @@ export function classifyModelMetadata(modelID, upstreamProvider = "aihubmix", ra
       const isSeedance2FastOrMini = lower.includes("2-0-fast") || lower.includes("2-0-mini") || lower.includes("2.0-fast") || lower.includes("2.0-mini");
       const isSeedance10 = lower.includes("1-0") || lower.includes("1.0");
       supportedParams = {
-        seconds: lower.includes("2-5") ? ["4", "5", "6", "8", "10", "12", "15"] : ["4", "5", "6", "8", "10", "12"],
+        seconds: lower.includes("2-5") ? ["4", "5", "8", "10", "15", "20", "30"] : ["4", "5", "6", "8", "10", "12"],
         defaultSeconds: "5",
         sizes: isSeedance2FastOrMini ? ["480x854", "854x480", "720x1280", "1280x720", "768x1024", "1024x1024"] : ALL_VIDEO_SIZES,
         defaultSize: "854x480",
@@ -1105,6 +1106,37 @@ export function buildUpstreamSupplyEndpoints(upstreamProvider, env) {
         modelsURL: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
         chatURL: "https://generativelanguage.googleapis.com/v1beta/models",
         style: "gemini",
+        extraHeaders: {},
+      };
+    }
+    case "kling_official": {
+      const ak = (env.KLING_ACCESS_KEY || "").trim();
+      const sk = (env.KLING_SECRET_KEY || "").trim();
+      if (!ak || !sk) return null;
+      const base = String(env.KLING_BASE_URL || "https://api.klingai.com").trim().replace(/\/+$/, "");
+      return {
+        provider: "kling_official",
+        key: sk,
+        accessKey: ak,
+        secretKey: sk,
+        baseOrigin: base,
+        videosURL: `${base}/v1/videos/text2video`,
+        videoPollBaseURL: `${base}/v1/videos/text2video`,
+        style: "kling_official",
+        extraHeaders: {},
+      };
+    }
+    case "volcengine_ark": {
+      const key = (env.VOLCENGINE_ARK_API_KEY || "").trim();
+      if (!key) return null;
+      const base = String(env.VOLCENGINE_ARK_BASE_URL || "https://ark.cn-beijing.volces.com").trim().replace(/\/+$/, "");
+      return {
+        provider: "volcengine_ark",
+        key,
+        baseOrigin: base,
+        videosURL: `${base}/api/v3/contents/generations/tasks`,
+        videoPollBaseURL: `${base}/api/v3/contents/generations/tasks`,
+        style: "volcengine_ark",
         extraHeaders: {},
       };
     }

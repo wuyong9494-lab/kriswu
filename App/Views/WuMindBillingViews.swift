@@ -78,7 +78,7 @@ struct WuMindWalletSheet: View {
             }
             .appList()
             .scrollDismissesKeyboard(.immediately)
-            .navigationTitle("WUMIND 钱包与计费")
+            .navigationTitle("Yong 钱包与计费")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if store.hasGatewayURL {
@@ -241,7 +241,7 @@ struct WuMindWalletSheet: View {
                     Button {
                         activateAccount()
                     } label: {
-                        Label("一键激活 WUMIND 内置账号", systemImage: "sparkles")
+                        Label("一键激活 Yong 内置账号", systemImage: "sparkles")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
@@ -508,7 +508,7 @@ struct WuMindWalletSheet: View {
                     Label("管理员尚未上传收款二维码", systemImage: "qrcode")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
-                    Text("管理员可在「设置 › 身份（登录管理员）› WUMIND 商业与计费管理」上传微信 / 支付宝收款码与自定义定价。")
+                    Text("管理员可在「设置 › 身份（登录管理员）› Yong 商业与计费管理」上传微信 / 支付宝收款码与自定义定价。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -802,7 +802,7 @@ struct WuMindWalletSheet: View {
 
     private var gatewayEndpointSection: some View {
         Section("内置通道") {
-            Text(store.hasGatewayURL ? "使用此版本配置的 WuMind 服务。" : "此版本尚未配置内置服务，请联系管理员。")
+            Text(store.hasGatewayURL ? "使用此版本配置的 Yong 服务。" : "此版本尚未配置内置服务，请联系管理员。")
                 .foregroundStyle(.secondary)
         }
     }
@@ -946,7 +946,7 @@ struct WuMindWalletSheet: View {
                 startOrderAutoPolling(orderID: order.id)
                 if let urlStr = order.checkoutURL, let payURL = URL(string: urlStr),
                    payURL.scheme?.lowercased() == "https" {
-                    feedback = "已为你拉起在线支付（订单 \(order.id)），付款后切回 WUMIND 将自动到账！"
+                    feedback = "已为你拉起在线支付（订单 \(order.id)），付款后切回 Yong 将自动到账！"
                     openURL(payURL)
                 } else {
                     feedback = "已创建订单 \(order.id)（¥\(String(format: "%.2f", order.amountYuan))），单号已复制；正在每 3 秒自动检测到账。"

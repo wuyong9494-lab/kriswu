@@ -32,6 +32,7 @@ struct WuMindShortDramaView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var dramaStore = WuMindShortDramaStore.shared
     @ObservedObject private var chatStore = WuMindStore.shared
+    @ObservedObject private var vaultStore = WuMindCharacterVaultStore.shared
 
     @Binding var showingAPIConfig: Bool
 
@@ -43,6 +44,12 @@ struct WuMindShortDramaView: View {
     @State private var inspectingShotID: UUID?
     @State private var editingCharacter: WuMindDramaCharacter?
     @State private var lightboxCharacter: WuMindDramaCharacter?
+    @State private var motionBrushShot: WuMindDramaShot?
+    @State private var cameraControlShot: WuMindDramaShot?
+    @State private var extendShotTarget: WuMindDramaShot?
+    @State private var lipSyncShotTarget: WuMindDramaShot?
+    @State private var showing1080pUpgradeConfirm = false
+    @State private var pending1080pEstimate: (yuan: Double, upstreamUSD: Double, shotCount: Int) = (0, 0, 0)
     @State private var showingMultiPlatformPublish = false
     @State private var roughCutPlayer: AVPlayer?
     @State private var isSavingToAlbum = false
@@ -106,6 +113,23 @@ struct WuMindShortDramaView: View {
                 }
             }
 
+            if !dramaStore.project.shots.isEmpty {
+                WuMindDramaTimelineView(
+                    dramaStore: dramaStore,
+                    onInspectShot: { sid in inspectingShotID = sid },
+                    onOpenMotionBrush: { shot in motionBrushShot = shot },
+                    onOpenCameraControl: { shot in cameraControlShot = shot },
+                    onOpenExtend: { shot in extendShotTarget = shot },
+                    onOpenLipSync: { shot in lipSyncShotTarget = shot },
+                    onUpgrade1080p: {
+                        pending1080pEstimate = dramaStore.estimated1080pUpgradeCost(using: chatStore)
+                        if pending1080pEstimate.shotCount > 0 {
+                            showing1080pUpgradeConfirm = true
+                        }
+                    }
+                )
+            }
+
             switch currentStep {
             case .script:
                 scriptStepView
@@ -142,8 +166,101 @@ struct WuMindShortDramaView: View {
                 }
             )
         }
+        .sheet(item: $motionBrushShot) { shot in
+            let bgImage = WuMindCharacterVaultStore.decodeUIImage(from: shot.keyframeImageBase64)
+                ?? WuMindCharacterVaultStore.decodeUIImage(from: dramaStore.project.character(for: shot)?.referenceImageBase64)
+            let binding = Binding<WuMindMotionBrushPayload>(
+                get: { dramaStore.shotMotionBrushByID[shot.id] ?? .init() },
+                set: { dramaStore.shotMotionBrushByID[shot.id] = $0 }
+            )
+            WuMindMotionBrushSheet(
+                backgroundImage: bgImage,
+                modelID: dramaStore.resolvedManagedVideoModel(for: shot)?.id ?? shot.preferredManagedModelID ?? "",
+                officialCapabilities: chatStore.officialCapabilities,
+                payload: binding
+            )
+        }
+        .sheet(item: $cameraControlShot) { shot in
+            let binding = Binding<WuMindCameraControl6Axis>(
+                get: { dramaStore.shotCameraControlByID[shot.id] ?? .neutral },
+                set: { dramaStore.shotCameraControlByID[shot.id] = $0 }
+            )
+            WuMindCameraControlSheet(
+                modelID: dramaStore.resolvedManagedVideoModel(for: shot)?.id ?? shot.preferredManagedModelID ?? "",
+                officialCapabilities: chatStore.officialCapabilities,
+                control: binding
+            )
+        }
+        .sheet(item: $extendShotTarget) { shot in
+            WuMindLipSyncExtendSheet(
+                mode: .extend,
+                sourceTitle: shot.title,
+                localVideoURL: shot.activeTake.flatMap { dramaStore.mediaURL(for: $0) },
+                sourceJobID: nil,
+                defaultDialogue: shot.dialogue,
+                defaultModelID: dramaStore.resolvedManagedVideoModel(for: shot)?.id ?? shot.preferredManagedModelID ?? "",
+                defaultResolution: (shot.preferredResolution ?? dramaStore.project.resolution).rawValue,
+                defaultAspectRatio: dramaStore.project.aspectRatio.rawValue,
+                onSubmitExtend: { prompt, seconds, lastFrameURI in
+                    await dramaStore.extendShot(
+                        shotID: shot.id,
+                        prompt: prompt,
+                        extraSeconds: seconds,
+                        lastFrameDataURI: lastFrameURI
+                    )
+                },
+                onSubmitLipSync: { text, voiceID, speed in
+                    await dramaStore.applyLipSync(
+                        shotID: shot.id,
+                        dialogue: text,
+                        voiceID: voiceID,
+                        voiceSpeed: speed
+                    )
+                }
+            )
+        }
+        .sheet(item: $lipSyncShotTarget) { shot in
+            WuMindLipSyncExtendSheet(
+                mode: .lipSync,
+                sourceTitle: shot.title,
+                localVideoURL: shot.activeTake.flatMap { dramaStore.mediaURL(for: $0) },
+                sourceJobID: nil,
+                defaultDialogue: shot.dialogue,
+                defaultModelID: dramaStore.resolvedManagedVideoModel(for: shot)?.id ?? shot.preferredManagedModelID ?? "",
+                defaultResolution: (shot.preferredResolution ?? dramaStore.project.resolution).rawValue,
+                defaultAspectRatio: dramaStore.project.aspectRatio.rawValue,
+                onSubmitExtend: { prompt, seconds, lastFrameURI in
+                    await dramaStore.extendShot(
+                        shotID: shot.id,
+                        prompt: prompt,
+                        extraSeconds: seconds,
+                        lastFrameDataURI: lastFrameURI
+                    )
+                },
+                onSubmitLipSync: { text, voiceID, speed in
+                    await dramaStore.applyLipSync(
+                        shotID: shot.id,
+                        dialogue: text,
+                        voiceID: voiceID,
+                        voiceSpeed: speed
+                    )
+                }
+            )
+        }
         .sheet(isPresented: $showingMultiPlatformPublish) {
             WuMindMultiPlatformPublishSheet()
+        }
+        .confirmationDialog(
+            "升档至 1080P 精修？",
+            isPresented: $showing1080pUpgradeConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(String(format: "确认升档 %d 镜（预估 ¥%.2f / $%.2f）", pending1080pEstimate.shotCount, pending1080pEstimate.yuan, pending1080pEstimate.upstreamUSD)) {
+                dramaStore.upgradeDraftShotsTo1080p()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将沿用已锁定的角色定妆照与首帧锚点，把已出片的草稿镜头重新渲染为 1080P 精修画质。")
         }
         .onAppear {
             WuMindShortDramaAudioSession.activatePlayback()
@@ -689,6 +806,28 @@ struct WuMindShortDramaView: View {
                     .accessibilityAddTraits(.isHeader)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
+                if !vaultStore.assets.isEmpty {
+                    Menu {
+                        ForEach(vaultStore.assets) { asset in
+                            Button {
+                                dramaStore.importCharacterFromVault(asset)
+                            } label: {
+                                Label("\(asset.name)（\(asset.turnaroundCount)/3 视角）", systemImage: "person.crop.circle.badge.plus")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "square.and.arrow.down")
+                            Text("资产库")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(DS.Palette.surfaceSunken, in: Capsule())
+                    }
+                    .tint(DS.Palette.textPrimary)
+                }
+
                 if chatStore.channel == .managed, !chars.isEmpty {
                     Button {
                         dramaStore.generateAllMissingCharacterPortraits()
@@ -822,6 +961,15 @@ struct WuMindShortDramaView: View {
                     .tint(DS.Palette.accent)
                     .disabled(isGenerating)
                 }
+
+                Button {
+                    dramaStore.saveCharacterToVault(char.id)
+                } label: {
+                    Label("存资产库", systemImage: "square.and.arrow.up")
+                        .font(.caption2.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                }
+                .buttonStyle(.bordered)
 
                 Button {
                     editingCharacter = char
