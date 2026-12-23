@@ -721,6 +721,16 @@ namespace BladeRift.SF4
                             (defending ? lift : SF4WuSwordForm.LowerSeconds));
                     }
                 }
+                if (f.CurrentMove != MoveId.None || defending || f.StunTicks > 0 ||
+                    f.desiredLocomotionClip != "idle" || !tracking)
+                    stepSettle = 0f;
+                else if (lastFormMove == MoveId.DashBack || lastFormMove == MoveId.DashForward)
+                {
+                    settlingDash = lastFormMove;
+                    stepSettle = 6f / 60f;
+                }
+                else if (!f.hitStopFrozenNow)
+                    stepSettle = Mathf.Max(0f,stepSettle-dt);
                 if (LeavingRise && f.CurrentMove == MoveId.None && defending && f.StunTicks == 0)
                     brace = Mathf.Max(brace,.76f);
                 LeavingRise = f.CourtReply && f.CurrentMove==MoveId.WeaponUp && f.ReplyLanded;
@@ -749,6 +759,8 @@ namespace BladeRift.SF4
                     pose = SF4WuSwordForm.ShowLine(pose, f.MoveAge, lineWeight);
                 }
                 pose = ReleaseGrip(f, pose, defending, dt);
+                if (stepSettle > 0f)
+                    pose = SF4WuSwordForm.StepEnd(settlingDash, 26f-stepSettle*60f, pose);
                 Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
                 // Free the pommel from the rising thigh on either side of a
                 // throw. Keep following the player's guard input during this
@@ -966,8 +978,8 @@ namespace BladeRift.SF4
                 if (!f.hitStopFrozenNow)
                 {
                     float fold = 0f;
-                    if (f.CurrentMove == MoveId.None && f.StunTicks == 0 && (defending ||
-                        (f.RiposteWindowTicks > 0 && brace > .30f))) fold = 25f;
+                    if (f.CurrentMove == MoveId.None && (defending ||
+                        (f.StunTicks == 0 && f.RiposteWindowTicks > 0 && brace > .30f))) fold = 25f;
                     else if (f.CourtReply && f.MoveAge <= 9 && guardFold > 0f)
                         fold = 27f * Mathf.SmoothStep(1f,0f,(f.MoveAge-5f)/5f);
                     guardFold = Mathf.MoveTowards(guardFold,fold,(fold > guardFold ? 600f : 390f)*Mathf.Max(0f,dt));
@@ -1141,7 +1153,8 @@ namespace BladeRift.SF4
             // The hips keep rising for several steps after a roll or a throw.
             // Ease the loaded hilt past the knee before releasing the guard.
             float pivotExit, throwRecovery;
-            float guardFold;
+            float guardFold, stepSettle;
+            MoveId settlingDash;
             bool bracedFinish, bracedLow;
             float stepRecovery;
             // Sink through the returning thigh with the hilt outside it.
@@ -1151,7 +1164,13 @@ namespace BladeRift.SF4
                 if (f.CurrentMove == MoveId.WeaponForward && f.CourtReply) stepRecovery = .10f;
                 else if (f.CurrentMove != MoveId.None || f.StunTicks > 0) stepRecovery = 0f;
                 else if (!f.hitStopFrozenNow) stepRecovery = Mathf.Max(0f,stepRecovery-dt);
-                if (f.StunTicks > 0 || f.IsGrappleVictim || f.MoveStartedAirborne) return;
+                if (f.IsGrappleVictim || f.MoveStartedAirborne) return;
+                if (f.IsGuarding && f.CurrentMove == MoveId.None && f.BlockSlideTicks > 0)
+                {
+                    float recoil = Mathf.SmoothStep(0f,1f,Mathf.Min(f.BlockSlideTicks,12-f.BlockSlideTicks)/3f);
+                    arm.rotation = Quaternion.AngleAxis(7f*recoil,new Vector3(f.Facing,0f,.38f*f.Facing))*arm.rotation;
+                }
+                if (f.StunTicks > 0) return;
                 float arc = 0f;
                 if (f.CurrentMove == MoveId.WeaponDown && bracedLow && f.CourtReply)
                 {
@@ -1507,7 +1526,8 @@ namespace BladeRift.SF4
                 RestoreShoulder();
                 throwRecovery = pivotExit = guardFold = 0f;
                 bracedFinish = bracedLow = LeavingRise = false;
-                stepRecovery = 0f;
+                stepRecovery = stepSettle = 0f;
+                settlingDash = MoveId.None;
                 leavingCarry = frontActive = false;
                 tracking=false;
                 finisherReturn=0f;

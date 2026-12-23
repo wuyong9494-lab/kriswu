@@ -1099,7 +1099,10 @@ namespace BladeRift.SF4.Editor
                         }
                         // The grip hand is deliberately in contact. The empty
                         // glove must clear the guard, hilt and blade.
-                        bool offHand=tag.Contains("reed_glove_l");
+                        // Both gloves share Reed_Glove_Leather. Match the mesh or
+                        // object, never the material prefix, to identify the left.
+                        bool offHand=(sk.name+" "+sk.sharedMesh.name).IndexOf(
+                            "Reed_Glove_L",StringComparison.OrdinalIgnoreCase)>=0;
                         if ((!offHand && tag.Contains("reed_glove")) || tag.Contains("wpn_")) continue;
                         string part=offHand ? "offHand" : tag.Contains("flame_legs") ? "legs" : tag.Contains("flame_top") ? "top" :
                             tag.Contains("flame_details") ? "details" : tag.Contains("flame_armor") ? "armor" :
@@ -1588,6 +1591,8 @@ namespace BladeRift.SF4.Editor
                     ? new HashSet<string>(StringComparer.Ordinal) {
                         "jab","up","down","back","forward","heavy","kick","kickU","kickD","kickF","kickB","combo","reply"
                     } : null;
+                using var stepCheck = fitOnly && armLog!=null
+                    ? new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"step_steel.csv")) : null;
                 using var armorCheck = formKeys!=null ? new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"form_steel.csv")) : null;
                 using var plant=armLog!=null ? new StreamWriter(Path.Combine(dir,"plant.csv"),false) : null;
                 plant?.WriteLine("side,test,t,age,stop,frozen,hp,otherhp,x,y,z,leftX,leftY,leftZ,rightX,rightY,rightZ,"+
@@ -2173,6 +2178,8 @@ namespace BladeRift.SF4.Editor
                             steel.Sample(out var point,out var cut,out var edge);
                             if (armorCheck!=null && formKeys.Contains(key))
                                 armorCheck.Test(side,key,tick,grip);
+                            if (key=="probe" || key=="retreat" || key=="tap" || key=="block" || key=="break")
+                                stepCheck?.Test(side,key,tick,grip);
                             var travel=cut-lastCut;
                             lastCut=cut;
                             var fd=SF4HeroCatalog.FrameData(hero,f.CurrentMove,f.IsBeastForm,f.MoveChargeTicks);

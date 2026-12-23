@@ -70,6 +70,8 @@ def verify(root):
     surfaces, clashes = defaultdict(set), []
     for row in rows("reply_steel.csv"):
         key = int(row["side"]), row["test"], int(row["t"])
+        if row["part"] == "offHand" and "offHand" in surfaces[key]:
+            raise ValueError(f"Multiple empty gloves at {key}")
         surfaces[key].add(row["part"])
         assert int(row["triangles"]) > 0
         for section in ("blade", "guard", "tail"):

@@ -50,7 +50,7 @@ def motion_checks(base):
 
 
 def mesh_checks(base, shots):
-    groups = {"form": SHOTS, "flinch": {"flinch"}, "pivot": {"rollF", "rollB", "throwF", "throwB"}}
+    groups = {"step": {"probe","retreat","tap","block","break"}, "form": SHOTS, "flinch": {"flinch"}, "pivot": {"rollF", "rollB", "throwF", "throwB"}}
     errors = []
     for prefix, labels in groups.items():
         expected = {(s, k, t) for k, t in shots if k in labels for s in (-1, 1)}
@@ -58,6 +58,8 @@ def mesh_checks(base, shots):
         hits = set()
         for r in read(base / (prefix + "_steel.csv")):
             key = int(r["side"]), r["test"], int(r["t"])
+            if r["part"] == "offHand" and "offHand" in coverage[key]:
+                raise ValueError(f"Multiple empty gloves at {key}")
             coverage[key].add(r["part"])
             if int(r["triangles"]) <= 0:
                 raise ValueError(f"Empty surface {key}")
@@ -78,7 +80,7 @@ def verify(base):
     parts = {"WuView_arm_r", "WuView_forearm_r", "WuView_hand_r", "WuView_weapon_r",
              "WuView_arm_l", "WuView_hand_l", "head", "chest", "pelvis"}
     shots = defaultdict(set)
-    keys = {"jab","combo","heavy","up","forward","down","back","reply","kick",
+    keys = {"probe","retreat","tap","block","break","jab","combo","heavy","up","forward","down","back","reply","kick",
             "kickU","kickD","kickB","kickF","flinch","rollF","rollB","throwF","throwB"}
     with (base/"rig.csv").open(newline="") as src:
         for row in csv.DictReader(src):
