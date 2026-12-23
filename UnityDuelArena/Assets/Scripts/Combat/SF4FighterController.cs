@@ -541,7 +541,7 @@ namespace BladeRift.SF4
             {
                 // Posture break starts at the high catch, unlike the third
                 // cut of a combo. Rejoin at the frame before contact.
-                if (bracedFinish && move == MoveId.Finisher && age < 15)
+                if (bracedFinish && move == MoveId.Finisher)
                     return SF4WuSwordForm.BreakFromGuard(age);
                 if (startingCut != MoveId.None && startingCut == move && age < joinAge)
                 {
@@ -588,8 +588,25 @@ namespace BladeRift.SF4
                 f.CurrentMove == MoveId.WeaponForward && PlainGroundCut(f) &&
                 !f.IsGrappleVictim && f.KnockdownTicks == 0 && !f.IsDefeatedNow;
 
+            // Consume the existing contact impulse. It is frozen with the
+            // blades and decays once after release, even on high-refresh draws.
+            static float GuardLoad(SF4FighterController f)
+            {
+                if (f.CurrentMove != MoveId.None || f.IsDefeatedNow || f.IsGrappleVictim ||
+                    f.KnockdownTicks > 0 || f.DizzyTicks > 0) return 0f;
+                bool turned = f.RiposteWindowTicks > 0;
+                if (!turned && !f.IsGuarding) return 0f;
+                return Mathf.SmoothStep(0f, turned ? .54f : 1f, f.ImpactContactIntensity * 2f);
+            }
+
             public void WindChest(SF4FighterController f)
             {
+                float load = GuardLoad(f);
+                if (load > 0f)
+                {
+                    ApplyWorldDeltaRotation(f.chestBone, 3.2f * f.Facing * load, Vector3.forward);
+                    return;
+                }
                 bool advancing = AdvancingCut(f);
                 if (advancing || PlantedSecond(f))
                 {
@@ -845,6 +862,19 @@ namespace BladeRift.SF4
                 var pose = f.CourtReply && f.CurrentMove == MoveId.WeaponUp
                     ? SF4WuSwordForm.HighReply(f.MoveAge)
                     : SwordPose(f.CurrentMove, f.MoveAge, follow, usedStepCut);
+                if (f.CurrentMove == MoveId.None && brace > 0f)
+                {
+                    // Close the elbow against the pauldron. Opposite turns
+                    // about one hinge translate the hilt without tipping the
+                    // blade back through the face or bending the wrist.
+                    float load = GuardLoad(f) * brace;
+                    if (load > 0f)
+                    {
+                        Quaternion flex = Quaternion.AngleAxis(10f * load, new Vector3(.925f, 0f, -.38f));
+                        pose = new SF4WuSwordForm.Pose(pose.age, pose.arm * Quaternion.Inverse(flex),
+                            flex * pose.elbow, pose.wrist);
+                    }
+                }
                 if (PreparingSecondCut(f))
                     pose = SF4WuSwordForm.LeadStepLink(pose, f.MoveAge);
                 else if (AdvancingCut(f))

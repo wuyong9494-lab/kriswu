@@ -18,7 +18,7 @@ namespace BladeRift.SF4
             public float age, speed, heading, side, edge;
             public Color tint;
             public int count;
-            public bool active, steelCut;
+            public bool active, steelCut, finishingCut;
             public float sweep;
             public SF4FighterController source, incoming;
             public SF4Collision.Capsule cutZone;
@@ -194,6 +194,10 @@ namespace BladeRift.SF4
             slots[next] = new Burst { kind=kind, crossing=crossing, point=point, edge=edge, side=side, active=true,
                 speed=speed, heading=heading, tint=tint, count=count,
                 reply=reply, sweep=reply==MoveId.None ? 0f : edge-Mathf.PI*.5f,
+                // A guard breaking and the subsequent cut are separate
+                // contacts. Only the landed sword stroke carries a cut zone.
+                finishingCut = kind==CourtTouch.Break && actor.Hero==HeroId.WuYong &&
+                    incoming==null && cutZone.radius>0f && actor.CurrentMove==MoveId.Finisher,
                 steelCut = kind==CourtTouch.Cut && actor.Hero==HeroId.WuYong && cutZone.radius>0f,
                 source = incoming != null || cutZone.radius > 0f ? actor : null, incoming = incoming, cutZone = cutZone };
             next=(next+1)%slots.Length;
@@ -240,7 +244,7 @@ namespace BladeRift.SF4
                         b.point = CutPoint(b.source, b.point, b.cutZone, cam);
                     Vector3 axis = tip-a;
                     b.edge = Mathf.Atan2(axis.y, axis.x*b.side);
-                    if (b.steelCut || b.reply!=MoveId.None)
+                    if (b.steelCut || b.finishingCut || b.reply!=MoveId.None)
                     {
                         var trail=b.source.ActiveBladeTrail;
                         Vector3 motion=trail!=null ? trail.CutTravel(b.point) : Vector3.zero;
@@ -283,6 +287,7 @@ namespace BladeRift.SF4
 #if UNITY_EDITOR
             if (control) reply=false;
 #endif
+            if (b.finishingCut) { DrawLastCut(b,p); return; }
             if (reply) { DrawReply(b,p); return; }
             float t=b.age;
             float glow=Mathf.Clamp01(1f-t/.116f);
@@ -306,6 +311,16 @@ namespace BladeRift.SF4
                 // Keep the blade centre readable over light armour. Most of
                 // the light now travels away from the wrist with the filings.
                 Beam(p,Vector3.right*(.15f*glow),.14f*glow,b.tint,(steelCut ? .22f : .39f)*glow);
+            }
+
+            if (b.kind==CourtTouch.Deflect && glow>0f)
+            {
+                // A pair of thin, opposed glints opens across the catch.
+                // Holding guard keeps only the short blue contact.
+                Vector3 across=new Vector3(-along.y*b.side,along.x*b.side,0f);
+                float spread=Mathf.Clamp01(t*24f);
+                Stroke(p,across,.13f+.18f*spread,.17f+.27f*spread,.066f*b.side,
+                    .014f*glow,white,glow);
             }
 
             if (steelCut)
@@ -365,6 +380,27 @@ namespace BladeRift.SF4
                     indices.Add(j+3); indices.Add(j+1); indices.Add(j+4);
                 }
             }
+        }
+
+        // Carry one tapered line through the actual strike, then let the
+        // fragments fall. The direction is sampled only once at contact.
+        void DrawLastCut(Burst b,Vector3 p)
+        {
+            float t=b.age;
+            Vector3 travel=new Vector3(b.side*Mathf.Cos(b.sweep),Mathf.Sin(b.sweep),0f);
+            float fade=Mathf.Clamp01(1f-t/.148f);
+            if (fade>0f)
+            {
+                float sweep=Mathf.SmoothStep(0f,1f,t/.108f);
+                float tail=Mathf.Lerp(.53f,.08f,sweep);
+                float reach=Mathf.Lerp(.15f,.74f,sweep);
+                float bend=.056f*b.side;
+                Stroke(p,travel,tail,reach,bend,.056f*fade,b.tint,.54f*fade);
+                Stroke(p,travel,tail,reach,bend,.018f*fade,new Color(4.6f,3.1f,1.5f),fade);
+                Beam(p,new Vector3(b.side*Mathf.Cos(b.edge),Mathf.Sin(b.edge),0f)*.26f,
+                    .032f*fade,b.tint,fade);
+            }
+            DrawFilings(b,p,t);
         }
 
         // One additive mesh shared with ordinary contacts. A return cut leaves

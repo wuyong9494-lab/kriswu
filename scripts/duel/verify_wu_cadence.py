@@ -90,6 +90,46 @@ def check_handoff(root, runs):
     print("Grip coverage", len(expected), "samples, minimum", round(min(observed.values()), 3))
 
 
+def check_finish(root):
+    """Test the same incoming light cut against hold, deflect, and low posture."""
+    tracks = defaultdict(list)
+    for r in rows(root / "last_cut.csv"):
+        tracks[int(r["side"]), r["test"]].append(r)
+    parts = Counter()
+    for r in rows(root / "last_steel.csv"):
+        key = int(r["side"]), r["test"], int(r["t"])
+        parts[key] += 1
+        if any(int(r[k]) for k in ("blade", "guard", "tail")):
+            raise ValueError(f"Guard or finishing cut hit {r['part']} at {key}")
+    for side in (1, -1):
+        for test, count in (("block", 42), ("deflect", 42), ("last", 100)):
+            data = tracks[side, test]
+            if [int(r["t"]) for r in data] != list(range(count)):
+                raise ValueError(f"Missing guard sequence {side} {test}")
+            for frame, r in enumerate(data):
+                if parts[side, test, frame] != 8 or not 0 <= float(r["bind"]) < .005:
+                    raise ValueError(f"Missing surface or grip {side} {test} {frame}")
+            events = tuple(int(data[-1][key]) for key in ("blocks", "deflects", "breaks"))
+            if events != (int(test == "block"), int(test != "block"), int(test == "last")):
+                raise ValueError(f"Wrong guard result {side} {test} {events}")
+            catch = next(r for r in data if int(r["blocks"]) or int(r["deflects"]))
+            dx = float(catch["tx"]) - float(catch["bx"])
+            dy = float(catch["ty"]) - float(catch["by"])
+            if dy < 1.15 or abs(dx) > .46:
+                raise ValueError(f"Guard failed to meet upright {side} {test}")
+            if test != "last":
+                continue
+            hits = [r for a, r in zip(data, data[1:]) if int(r["foeHP"]) < int(a["foeHP"])]
+            if len(hits) != 1 or hits[0]["move"] != "3" or hits[0]["age"] != "16" or float(hits[0]["edge"]) <= 0:
+                raise ValueError(f"Expected one edge-first posture finish {side}")
+            stroke = [r for r in data if r["move"] == "3" and 10 <= int(r["age"]) <= 32]
+            if min(map(side_length, stroke)) < .73 or sum(int(r["input"]) for r in data) != 1:
+                raise ValueError(f"Foreshortening or repeated strike {side}")
+            if not any(int(r["dizzy"]) > 0 for r in data):
+                raise ValueError(f"Missing posture window {side}")
+    print("Six guard trials,", len(parts), "frames")
+
+
 def verify(root):
     runs = defaultdict(list)
     for row in rows(root / "cadence.csv"):
@@ -175,6 +215,7 @@ def verify(root):
                     if any(r[k] != runs[-side, tag][frame][k] for k in ("age", "move", "stop", "hp")):
                         errors[tag, "asymmetric result"] += 1
     check_handoff(root, runs)
+    check_finish(root)
     if set(runs) != {(s, f"{m}_{hz}_{ph}") for s in (1, -1) for m in MOVES for hz, ph in RATES}:
         raise ValueError("Unexpected cadence run")
     if set(surfaces) != frames:
