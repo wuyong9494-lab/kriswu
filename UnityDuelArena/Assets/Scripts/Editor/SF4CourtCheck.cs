@@ -1854,7 +1854,8 @@ namespace BladeRift.SF4.Editor
                                         // Save actual camera frames at the close passes. Probe geometry
                                         // at every draw even when software readback is skipped.
                                         bool photo = rate==120 && simulation!=lastPhoto &&
-                                            (scenario=="break" ? simulation>=42 && simulation<=64 :
+                                            (scenario=="break" ? (simulation>=42 && simulation<=64) ||
+                                                (simulation>=90 && simulation<=100) :
                                              scenario=="turned" ? simulation>=22 && simulation<=31 :
                                              f.MoveAge>=22 && f.MoveAge<=26 && engine.HitStopTicks==0);
                                         if (photo) lastPhoto=simulation;

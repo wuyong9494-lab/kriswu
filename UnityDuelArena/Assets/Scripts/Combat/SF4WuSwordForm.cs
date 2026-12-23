@@ -251,7 +251,12 @@ namespace BladeRift.SF4
         internal static Pose BrokenHeavy(int contact, int elapsed)
         {
             Pose caught = GroundHeavyExit(contact, heavy[Mathf.Clamp(contact, 0, heavy.Length - 1)]);
-            return caught.Blend(ready[0], Mathf.SmoothStep(0f, 1f, elapsed / 7f));
+            Pose swept = caught.Blend(ready[0], Mathf.SmoothStep(0f, 1f, elapsed / 7f));
+            // Keep a little reach as the belt plates pass the pommel.
+            // The fingers, wrist and steel travel together on the forearm.
+            float reach = Mathf.SmoothStep(0f,1f,Mathf.Min((elapsed-3f)/3f,(11f-elapsed)/5f));
+            return new Pose(swept.age, swept.arm,
+                Quaternion.AngleAxis(-2f*reach,Vector3.right) * swept.elbow, swept.wrist);
         }
 
         // Hold contact for the shared stop, then let the elbow pick up the

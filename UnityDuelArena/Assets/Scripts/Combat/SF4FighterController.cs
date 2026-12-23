@@ -349,7 +349,7 @@ namespace BladeRift.SF4
             readonly Transform freeArm, freeFore, freeHand;
             readonly Vector3 freeSocket, swordSocket;
             float restWeight;
-            float retraction, freeFold, stepFold, openHandTurn, stepExit;
+            float retraction, freeFold, stepFold, openHandTurn, stepExit, breakExit;
             bool usedStepCut, carryBladeHome, plainStep;
             float lineWeight;
             Quaternion freeSource, freeResult;
@@ -1261,6 +1261,22 @@ namespace BladeRift.SF4
                     float foldRate = fold > guardFold ? (highGuardExit ? 1200f : 600f) : 390f;
                     guardFold = Mathf.MoveTowards(guardFold,fold,foldRate*Mathf.Max(0f,dt));
                 }
+                // The guard cord swings across the empty cuff when the
+                // stagger ends. Open before the blend, carry it through the
+                // first three steps of idle, then lower over five more.
+                if (BreakingHeavy(f))
+                {
+                    breakExit = f.StunTicks < 5 ? 8f/60f : 0f;
+                    clearSleeve.z += 5f * Mathf.SmoothStep(0f,1f,(5f-f.StunTicks)/4f);
+                }
+                else if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || defending ||
+                         f.DizzyTicks > 0 || f.desiredLocomotionClip != "idle")
+                    breakExit = 0f;
+                else if (breakExit > 0f)
+                {
+                    clearSleeve.z += 5f * Mathf.SmoothStep(0f,1f,breakExit * 12f);
+                    if (!f.hitStopFrozenNow) breakExit = Mathf.Max(0f,breakExit-dt);
+                }
                 clearSleeve.y -= guardFold;
                 float pull = PlantedSecond(f) ? CutPulse(f.MoveAge, 6, 11, 13, 19) : 0f;
                 // If a parry goes unanswered, give the returning edge room
@@ -1825,7 +1841,7 @@ namespace BladeRift.SF4
             {
                 RemoveFreeFold();
                 turnedHeavy = -1;
-                freeFold = stepFold = recoilReturn = openHandTurn = stepExit = 0f;
+                freeFold = stepFold = recoilReturn = openHandTurn = stepExit = breakExit = 0f;
                 carryBladeHome = usedStepCut = stepToCross = plainStep = lowSweep = false;
                 if (arm != null && (restWeight > 0f || cutDrop > 0f || socketGuided)) arm.localPosition = swordSocket;
                 lowPass = linkedLift = socketGuided = lateLift = hasLiftWrist = false;
