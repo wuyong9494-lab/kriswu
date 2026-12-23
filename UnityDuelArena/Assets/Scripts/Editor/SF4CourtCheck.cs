@@ -1084,7 +1084,7 @@ namespace BladeRift.SF4.Editor
                 readonly SkinnedMeshRenderer sword;
                 readonly int[] indices;
                 readonly Vector3[] verts = new Vector3[1611];
-                public WeaponCheck(SF4FighterController owner, string path)
+                public WeaponCheck(SF4FighterController owner, string path, SF4FighterController rival=null)
                 {
                     for (int i=0; i<Count; ++i) sections[i]=new List<Face>();
                     foreach (var sk in owner.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -1097,6 +1097,7 @@ namespace BladeRift.SF4.Editor
                             sword=sk; indices=sk.sharedMesh.triangles;
                             continue;
                         }
+                        if (rival!=null) continue;
                         // The grip hand is deliberately in contact. The empty
                         // glove must clear the guard, hilt and blade.
                         // Both gloves share Reed_Glove_Leather. Match the mesh or
@@ -1108,6 +1109,16 @@ namespace BladeRift.SF4.Editor
                             tag.Contains("flame_details") ? "details" : tag.Contains("flame_armor") ? "armor" :
                             tag.Contains("flame_body") ? "body" : "other";
                         skins.Add((sk,part,sk.sharedMesh.triangles));
+                    }
+                    // Keep opponent contacts separate. Crossing a defending
+                    // blade, armour, or one's own sleeve are different events.
+                    if (rival!=null)
+                    {
+                        foreach (var sk in rival.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                        {
+                            if (sk.sharedMesh==null) continue;
+                            skins.Add((sk,sk.sharedMesh.name.Replace(',', '_'),sk.sharedMesh.triangles));
+                        }
                     }
                     if (sword==null || skins.Count==0) throw new InvalidDataException("Missing steel or armour");
                     log = new StreamWriter(path,false);
@@ -1796,6 +1807,21 @@ namespace BladeRift.SF4.Editor
                                 new[]{"miss","hit","held","old","turned","high","low","break"};
                             using var clockLog = rateStudy ? new StreamWriter(Path.Combine(dir,"render_ticks.csv")) : null;
                             clockLog?.WriteLine("side,test,t,sim,draw");
+                            using var rivalProbe = rateStudy ? new SwordGloveProbe.WeaponCheck(
+                                f,Path.Combine(dir,"rival_skin.csv"),g) : null;
+                            using var bindLog = rateStudy ? new StreamWriter(Path.Combine(dir,"guard_axes.csv")) : null;
+                            using var guardRig = rateStudy ? new StreamWriter(Path.Combine(dir,"guard_rig.csv")) : null;
+                            var guardBones = new List<Transform>();
+                            if (rateStudy)
+                            {
+                                foreach (var skin in g.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                                foreach (var bone in skin.bones)
+                                    if (bone!=null && !guardBones.Contains(bone)) guardBones.Add(bone);
+                                guardRig.WriteLine("test,side,t,bone,x,y,z,qx,qy,qz,qw,sx,sy,sz");
+                                bindLog.WriteLine("test,side,t,sim,age,stop,hero,fx,fy,fz,gx,gy,gz,"+
+                                    "ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,px,py,pz,"+
+                                    "au,av,ad,bu,bv,bd,cu,cv,cd,du,dv,dd,pu,pv,pd,fRoom,fStride,gRoom");
+                            }
                             foreach (int face in new[]{1,-1})
                             foreach (string scenario in casesToRun)
                             foreach (int rate in rateStudy ? new[]{30,60,90,120} : new[]{60})
@@ -1851,6 +1877,25 @@ namespace BladeRift.SF4.Editor
                                     RecordRig(trackName,face,tick);
                                     if (rateStudy)
                                     {
+                                        if (scenario=="held")
+                                        {
+                                            rivalProbe.Test(face,trackName,tick,grip);
+                                            g.SampleCrossing(out var guardHeel,out var guardTip);
+                                            var spark=h.Vfx.CourtPointForTest;
+                                            string Project(Vector3 v) => CourtPos(cam.WorldToViewportPoint(v));
+                                            bindLog.WriteLine(string.Join(",",trackName,face,tick,simulation,f.MoveAge,
+                                                engine.HitStopTicks,g.Hero,CourtPos(origin),CourtPos(g.transform.position),
+                                                CourtPos(guardHeel),CourtPos(guardTip),CourtPos(heel),CourtPos(bound),CourtPos(spark),
+                                                Project(guardHeel),Project(guardTip),Project(heel),Project(bound),Project(spark),
+                                                CourtNumber(f.DisplayRoomForTest),CourtNumber(f.WuStrideForTest),CourtNumber(g.DisplayRoomForTest)));
+                                            foreach (var bone in guardBones)
+                                            {
+                                                var rotation=bone.rotation;
+                                                guardRig.WriteLine(string.Join(",",trackName,face,tick,bone.name,
+                                                    CourtPos(bone.position-origin),CourtNumber(rotation.x),CourtNumber(rotation.y),
+                                                    CourtNumber(rotation.z),CourtNumber(rotation.w),CourtPos(bone.lossyScale)));
+                                            }
+                                        }
                                         // Save actual camera frames at the close passes. Probe geometry
                                         // at every draw even when software readback is skipped.
                                         bool photo = rate==120 && simulation!=lastPhoto &&
