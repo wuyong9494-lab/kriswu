@@ -7385,7 +7385,10 @@ if (cornerWallSplat) breaksBlockNow = true;
                     // counter is P1-only and can never be a source of VFX state.
                     MoveId reply = kind == CourtTouch.Reply && atk.Hero == HeroId.WuYong &&
                         def.Health < healthBeforeContact ? data.move : MoveId.None;
-                    CourtFlash flash = heavy || counterHit || isCrit || postureFinish || data.isShadowSkill || data.isPhase2Ultimate
+                    // KO and revival reserve the same lamp before the late pose pass.
+                    // Keep the steel sparks but do not overwrite the longer finish.
+                    bool litCut = heavy || counterHit || isCrit || postureFinish || data.isShadowSkill || data.isPhase2Ultimate;
+                    CourtFlash flash = litCut && (def.Health > 0 || IsTrainingSandbox)
                         ? new CourtFlash(stageAtmosphere, new Color(1.22f,.77f,.4f), 2.8f, .082f) : default;
                     vfxPool?.SpawnCourtContact(kind, contactPt, atk, heavy || counterHit || isCrit,
                         armorTarget, cutZone: cutZone, reply: reply, flash: flash);

@@ -30,3 +30,6 @@ sed -n '/private struct FighterActionBuffer$/,/^        }$/p' "$src/Combat/SF4Co
 sed "/PRODUCTION_BUFFER/r $scratch/Buffer.cs" "$here/CourtInputTests.cs" > "$scratch/GuardInput.cs"
 "${compiler[@]}" -langversion:latest -out:"$scratch/GuardInput.exe" "$scratch/Types.cs" "$scratch/GuardInput.cs"
 "${runtime[@]}" "$scratch/GuardInput.exe"
+"${compiler[@]}" -langversion:latest -out:"$scratch/CutSoundTests.exe" \
+    "$src/Combat/SF4CourtCutMix.cs" "$here/CourtCutSoundTests.cs"
+"${runtime[@]}" "$scratch/CutSoundTests.exe"

@@ -1628,7 +1628,7 @@ namespace BladeRift.SF4.Editor
                     foreach (var skin in f.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                     foreach (var bone in skin.bones)
                         if (bone!=null && !fitBones.Contains(bone)) fitBones.Add(bone);
-                    fit.WriteLine("test,side,t,move,age,face,bone,x,y,z,qx,qy,qz,qw");
+                    fit.WriteLine("test,side,t,move,age,face,bone,x,y,z,qx,qy,qz,qw"+(timeContacts ? ",sx,sy,sz" : ""));
                 }
                 void RecordRig(string key,int side,int tick)
                 {
@@ -1637,7 +1637,8 @@ namespace BladeRift.SF4.Editor
                     {
                         var q=bone.rotation;
                         fit.WriteLine(string.Join(",",key,side,tick,(int)f.CurrentMove,f.MoveAge,(int)f.Facing,bone.name,
-                            CourtPos(bone.position-root),CourtNumber(q.x),CourtNumber(q.y),CourtNumber(q.z),CourtNumber(q.w)));
+                            CourtPos(bone.position-root),CourtNumber(q.x),CourtNumber(q.y),CourtNumber(q.z),CourtNumber(q.w)) +
+                            (timeContacts ? ","+CourtPos(bone.lossyScale) : ""));
                     }
                 }
                 var socket=freeArm!=null ? freeArm.localPosition : Vector3.zero;
@@ -1844,7 +1845,10 @@ namespace BladeRift.SF4.Editor
                                 RecordContact(id,face,sampleFrame,hz==60 &&
                                     ((sample=="heavy" && frame>=18 && frame<=36) ||
                                      (sample=="combo" && frame>=5 && frame<=48)));
-                            if (face==1) RecordRig(id,face,sampleFrame);
+                            if (timeContacts && ((id=="combo_90_0" && frame>=69 && frame<=73) ||
+                                                 (id=="kickD_120_0" && frame>=1 && frame<=5)))
+                                SaveCourtFrame(h,Path.Combine(dir,$"sleeve_{id}_{face}_{frame:D3}.jpg"),rt,img,false,false);
+                            if (face==1 || timeContacts) RecordRig(id,face,sampleFrame);
                             // Measure the grip at game resolution, including self and opponent
                             // occlusion. Sample both render phases when testing late taps.
                             if (handoff!=null && sample.StartsWith("combo",StringComparison.Ordinal) &&
@@ -1942,7 +1946,7 @@ namespace BladeRift.SF4.Editor
                                     CourtNumber(direction*(f.HeadTransform.position.x-freeArm.position.x)),
                                     CourtNumber(f.HeadTransform.position.y-freeArm.position.y)));
                                 previousPoint=bladePoint;
-                                if (direction==1) RecordRig(action,direction,i);
+                                if (direction==1 || timeContacts) RecordRig(action,direction,i);
                                 responseCheck.Test(direction,action,i,grip);
                                 bool filmResponse = returnStudy
                                     ? (action=="deflect" && i>=6 && i<=29) || (action=="last" && i>=25 && i<=74)
@@ -1957,6 +1961,34 @@ namespace BladeRift.SF4.Editor
                                 }
                                 else if (filmResponse)
                                     SaveCourtFrame(h,Path.Combine(dir,$"{action}_{direction}_{i:D3}.jpg"),rt,img,false,false);
+                            }
+                        }
+                        if (timeContacts)
+                        {
+                            // Replay the same posture cut as a round winner. The KO lamp
+                            // must survive the deferred contact draw on both sides.
+                            using var ko = new StreamWriter(Path.Combine(dir,"ko_light.csv"),false);
+                            ko.WriteLine("side,t,health,ko,light,kind,vertices");
+                            foreach (int direction in new[]{1,-1})
+                            {
+                                Begin(direction,1.30f);
+                                g.GuardMeter=25;
+                                g.Health=1;
+                                int parries=engine.DeflectsForTest;
+                                bool answered=false;
+                                for (int i=0;i<=45;i++)
+                                {
+                                    var player=new FighterInputState { guardHeld=i==incoming.startup-3 };
+                                    if (!answered && engine.DeflectsForTest>parries && engine.HitStopTicks==0)
+                                        answered=player.weaponPressed=true;
+                                    Step(player,new FighterInputState { weaponPressed=i==0 });
+                                    RecordRig("ko",direction,i);
+                                    ko.WriteLine(string.Join(",",direction,i,g.Health,engine.IsKoSequenceActive ? 1 : 0,
+                                        CourtNumber(h.Atmo.AccentForTest.intensity),h.Vfx.CourtContactForTest,
+                                        h.Vfx.CourtVerticesForTest));
+                                    if (i>=34) SaveCourtFrame(h,Path.Combine(dir,$"ko_{direction}_{i:D3}.jpg"),
+                                        rt,img,false,false);
+                                }
                             }
                         }
                     }
