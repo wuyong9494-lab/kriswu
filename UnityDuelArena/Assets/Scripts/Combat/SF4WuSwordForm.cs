@@ -275,6 +275,29 @@ namespace BladeRift.SF4
             age < reply.Length ? reply[Mathf.Max(0, age)] :
             reply[reply.Length-1].Blend(ready[0], (age-reply.Length+1)/8f);
 
+        // Standalone posture break, from an upright deflection. Carry
+        // the pommel past the leading thigh, outside the skirt as weight
+        // changes feet. The linked third strike keeps its own turn.
+        internal static Pose BreakFromGuard(int age) => breakLift[Mathf.Max(0,age)];
+        static readonly Pose[] breakLift =
+        {
+            new Pose(0, new Quaternion(-0.31902847f,0.85513813f,0.11570166f,-0.39188358f), new Quaternion(0.52761384f,0.08537574f,-0.15426665f,0.83098521f), new Quaternion(-0.18807961f,0.23613708f,0.04589777f,0.95223880f)),
+            new Pose(1, new Quaternion(-0.25636216f,0.86939512f,0.20534794f,-0.36913791f), new Quaternion(0.54711596f,0.09859924f,-0.14653523f,0.81821131f), new Quaternion(-0.14130419f,0.28042447f,0.03127917f,0.94890298f)),
+            new Pose(2, new Quaternion(-0.15132063f,0.88023711f,0.30991572f,-0.32594009f), new Quaternion(0.58218761f,0.10264012f,-0.14906190f,0.79265575f), new Quaternion(-0.06894753f,0.32207883f,0.01855623f,0.94401649f)),
+            new Pose(3, new Quaternion(-0.05841575f,0.89136452f,0.37236718f,-0.25179272f), new Quaternion(0.62168106f,0.09660663f,-0.16247236f,0.76012009f), new Quaternion(-0.00520850f,0.34829138f,0.02400149f,0.93706452f)),
+            new Pose(4, new Quaternion(-0.01272198f,0.88963206f,0.41350558f,-0.19340654f), new Quaternion(0.64618276f,0.09089700f,-0.17494377f,0.73727895f), new Quaternion(0.04530552f,0.36666446f,0.03438166f,0.92861321f)),
+            new Pose(5, new Quaternion(-0.02753438f,0.89121558f,0.42047087f,-0.16787164f), new Quaternion(0.64980763f,0.08816826f,-0.17992130f,0.73321533f), new Quaternion(0.06519460f,0.37977657f,0.04883207f,0.92148513f)),
+            new Pose(6, new Quaternion(-0.09897907f,0.88661522f,0.45179250f,0.00038183f), new Quaternion(0.66936994f,0.08366594f,-0.18751943f,0.71398905f), new Quaternion(0.10829415f,0.45638860f,-0.02815574f,0.88271687f)),
+            new Pose(7, new Quaternion(-0.19191033f,0.90018754f,0.38288781f,0.07892870f), new Quaternion(0.63685003f,0.07838124f,-0.18646061f,0.74398311f), new Quaternion(0.09662841f,0.47027778f,-0.05721083f,0.87534489f)),
+            new Pose(8, new Quaternion(-0.25348037f,0.91862205f,0.30216173f,0.02407333f), new Quaternion(0.56604479f,0.05270716f,-0.19012078f,0.80041823f), new Quaternion(0.04870605f,0.45130128f,-0.04547202f,0.88988043f)),
+            new Pose(9, new Quaternion(-0.36355722f,0.88487211f,0.28582569f,-0.05595681f), new Quaternion(0.49698182f,0.03424004f,-0.18109329f,0.84796339f), new Quaternion(-0.01332634f,0.43848170f,-0.02289194f,0.89834969f)),
+            new Pose(10, new Quaternion(-0.47259650f,0.80655782f,0.34323807f,-0.09112990f), new Quaternion(0.41113626f,0.03831890f,-0.14878920f,0.89853237f), new Quaternion(-0.02352927f,0.42893284f,0.01509023f,0.90290380f)),
+            new Pose(11, new Quaternion(-0.49002229f,0.75692666f,0.42226070f,-0.09293058f), new Quaternion(0.38619379f,0.06324795f,-0.12819313f,0.91127415f), new Quaternion(-0.05241658f,0.41624743f,0.09538169f,0.90271419f)),
+            new Pose(12, new Quaternion(-0.46723455f,0.71068452f,0.52548547f,0.02200920f), new Quaternion(0.33554753f,0.13615690f,-0.08359782f,0.92837522f), new Quaternion(-0.04276590f,0.44387081f,0.15479395f,0.88158301f)),
+            new Pose(13, new Quaternion(-0.41485466f,0.65382670f,0.61803455f,0.13579235f), new Quaternion(0.27959366f,0.20544637f,-0.04910597f,0.93659371f), new Quaternion(-0.02183222f,0.47013582f,0.22076120f,0.85426001f)),
+            new Pose(14, new Quaternion(-0.33346831f,0.59948010f,0.68507089f,0.24515378f), new Quaternion(0.26280885f,0.25910613f,-0.03109429f,0.92888571f), new Quaternion(-0.02858259f,0.51055418f,0.25335545f,0.82117506f)),
+        };
+
         static readonly Pose[] reply =
         {
             new Pose(0, new Quaternion(-0.31884531f,0.86073171f,0.07277584f,-0.39010545f), new Quaternion(0.54450551f,0.08031632f,-0.16343777f,0.81874974f), new Quaternion(-0.18498233f,0.23638557f,0.06509282f,0.95166503f)),

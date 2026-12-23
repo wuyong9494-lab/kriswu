@@ -1084,7 +1084,7 @@ namespace BladeRift.SF4.Editor
                 readonly SkinnedMeshRenderer sword;
                 readonly int[] indices;
                 readonly Vector3[] verts = new Vector3[1611];
-                public WeaponCheck(SF4FighterController owner, string path)
+                public WeaponCheck(SF4FighterController owner, string path, bool includeOffHand=true)
                 {
                     for (int i=0; i<Count; ++i) sections[i]=new List<Face>();
                     foreach (var sk in owner.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -1097,8 +1097,11 @@ namespace BladeRift.SF4.Editor
                             sword=sk; indices=sk.sharedMesh.triangles;
                             continue;
                         }
-                        if (tag.Contains("reed_glove") || tag.Contains("wpn_")) continue;
-                        string part=tag.Contains("flame_legs") ? "legs" : tag.Contains("flame_top") ? "top" :
+                        // The grip hand is deliberately in contact. The empty
+                        // glove must clear the guard, hilt and blade.
+                        bool offHand=includeOffHand && tag.Contains("reed_glove_l");
+                        if ((!offHand && tag.Contains("reed_glove")) || tag.Contains("wpn_")) continue;
+                        string part=offHand ? "offHand" : tag.Contains("flame_legs") ? "legs" : tag.Contains("flame_top") ? "top" :
                             tag.Contains("flame_details") ? "details" : tag.Contains("flame_armor") ? "armor" :
                             tag.Contains("flame_body") ? "body" : "other";
                         skins.Add((sk,part,sk.sharedMesh.triangles));
@@ -1686,11 +1689,11 @@ namespace BladeRift.SF4.Editor
                 string replies = Environment.GetEnvironmentVariable("COURT_REPLIES");
                 if (fitOnly && hero == HeroId.WuYong && !string.IsNullOrEmpty(replies))
                 {
-                    using var checks = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"reply_steel.csv"));
+                    using var checks = new SwordGloveProbe.WeaponCheck(f,Path.Combine(dir,"reply_steel.csv"),includeOffHand:true);
                     using var answers = new StreamWriter(Path.Combine(dir,"replies.csv"),false);
                     answers.WriteLine("side,test,t,deflect,blocks,stop,window,press,move,age,reply,landed,credit,guard,foeGuard,foeLow,hp,foeHP,gap,roll,elbow,wrist,bind,vx,vy,edge,sx,sy,sz,ex,ey,ez,wx,wy,wz,bx,by,bz,tx,ty,tz,shot");
                     foreach (int face in new[]{1,-1})
-                    foreach (string sample in new[]{"rise","step","sand","riseCancel","stepCancel","sandCancel",
+                    foreach (string sample in new[]{"rise","step","sand","riseCancel","stepCancel","sandCancel","riseTap",
                         "stepBuffer","sandBuffer","sandStand","sandCrouch","stepStand","stepBroken"})
                     {
                         Begin(face,1.30f);
@@ -1719,7 +1722,9 @@ namespace BladeRift.SF4.Editor
                                 // Release the direction and send a late heavy edge. Neither should
                                 // replace the buffered action or re-open a second counter.
                                 if(bufferTap && f.MoveAge==4 && f.CourtReplyForTest) p.weaponHeldHeavy=true;
-                                if(sample.EndsWith("Cancel") && f.ReplyLandedForTest && engine.HitStopTicks==0)
+                                if (tapped && (sample.EndsWith("Cancel") || sample=="riseTap") &&
+                                    engine.HitStopTicks==0 && (f.ReplyLandedForTest ||
+                                        (sample!="riseTap" && f.CurrentMove==MoveId.None && t<92)))
                                     p.guardHeld=true;
                             }
                             Step(p,q);
@@ -1732,10 +1737,9 @@ namespace BladeRift.SF4.Editor
                                 shot=$"answer_{sample}_{face}_{t:000}.jpg";
                                 SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
                             }
-                            if(face==1 && !bufferTap && (t<46 || sample.EndsWith("Cancel")))
+                            if(face==1 && !bufferTap && (t<46 || sample.EndsWith("Cancel") || sample=="riseTap"))
                                 RecordRig(sample,face,t);
-                            if(baseCut || sample.EndsWith("Cancel") || letGuard || sample=="stepBroken")
-                                checks.Test(face,sample,t,grip);
+                            checks.Test(face,sample,t,grip);
                             answers.WriteLine(string.Join(",",face,sample,t,engine.DeflectsForTest-beforeDeflect,
                                 engine.BlocksForTest-beforeBlock,engine.HitStopTicks,f.RiposteWindowTicks,
                                 p.weaponPressed?1:0,f.CurrentMove,f.MoveAge,f.CourtReplyForTest?1:0,

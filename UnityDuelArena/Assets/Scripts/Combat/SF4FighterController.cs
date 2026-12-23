@@ -519,6 +519,10 @@ namespace BladeRift.SF4
 
             SF4WuSwordForm.Pose SwordPose(MoveId move, int age, float follow, bool stepCut)
             {
+                // Posture break starts at the high catch, unlike the third
+                // cut of a combo. Rejoin at the frame before contact.
+                if (bracedFinish && move == MoveId.Finisher && age < 15)
+                    return SF4WuSwordForm.BreakFromGuard(age);
                 if (startingCut != MoveId.None && startingCut == move && age < joinAge)
                 {
                     if (riseFromReady) return SF4WuSwordForm.RiseFromReady(age);
@@ -563,6 +567,10 @@ namespace BladeRift.SF4
             }
 
             public bool LeavingFinisher => finisherReturn > 0f;
+            // The parry rise can cancel twenty-seven steps earlier than an
+            // ordinary attack. Its last active frame is already a high grip.
+            public bool LeavingRise { get; private set; }
+            public float RiseFacing => LeavingRise ? priorFacing : 0f;
             public float StepExitFacing => usedStepCut && carryBladeHome ? priorFacing : 0f;
             // Wu's display arm shares clavicle_r with the combat rig. Swing
             // only its socket on the bind radius. The idle clip lifts the
@@ -713,6 +721,9 @@ namespace BladeRift.SF4
                             (defending ? lift : SF4WuSwordForm.LowerSeconds));
                     }
                 }
+                if (LeavingRise && f.CurrentMove == MoveId.None && defending && f.StunTicks == 0)
+                    brace = Mathf.Max(brace,.76f);
+                LeavingRise = f.CourtReply && f.CurrentMove==MoveId.WeaponUp && f.ReplyLanded;
                 SettleShoulder(f, dt, defending);
                 // Follow the torso's existing poise cycle and the actual
                 // contact spring. No autonomous timer or extra impact event.
@@ -788,7 +799,7 @@ namespace BladeRift.SF4
                 fore.localRotation=live ? Quaternion.RotateTowards(previousFore,pose.elbow,22f*time) : pose.elbow;
                 hand.localRotation=live ? Quaternion.RotateTowards(previousHand,pose.wrist,23f*time) : pose.wrist;
                 SettleAfterPivot(f,dt,defending);
-                GuideReply(f);
+
                 // The next grip and the speed limits use the authored line.
                 // Never accumulate the socket solution over a hit stop.
                 previous=arm.localRotation; previousFore=fore.localRotation; previousHand=hand.localRotation;
@@ -800,6 +811,7 @@ namespace BladeRift.SF4
                 lastFormMove = f.CurrentMove;
                 priorWorld=arm.rotation; priorFacing=f.Facing;
                 socketGuided = GuideLinkedShoulder(f);
+                GuideReply(f,dt);
                 // The thigh rises as the first post-throw guard comes up.
                 // Guide the hilt out on the lift and lead with the elbow on
                 // release. Both corrections vanish at either planted pose.
@@ -942,7 +954,7 @@ namespace BladeRift.SF4
                     {
                         // ReleaseGrip consumes the first tick later in FrontForm.
                         if (stepExit > 0f)
-                            clearSleeve = new Vector3(-8f,-8f,0f) * Mathf.SmoothStep(0f,1f,
+                            clearSleeve = new Vector3(-8f,-20f,0f) * Mathf.SmoothStep(0f,1f,
                                 Mathf.Clamp01(stepExit*30f));
                         else if (!defending && brace > 0f && brace < .8f)
                             clearSleeve.x = -7f * Mathf.SmoothStep(0f,1f,Mathf.Min(brace,.8f-brace)*3.33f);
@@ -958,7 +970,7 @@ namespace BladeRift.SF4
                         (f.RiposteWindowTicks > 0 && brace > .30f))) fold = 25f;
                     else if (f.CourtReply && f.MoveAge <= 9 && guardFold > 0f)
                         fold = 27f * Mathf.SmoothStep(1f,0f,(f.MoveAge-5f)/5f);
-                    guardFold = Mathf.MoveTowards(guardFold,fold,(fold > guardFold ? 600f : 420f)*Mathf.Max(0f,dt));
+                    guardFold = Mathf.MoveTowards(guardFold,fold,(fold > guardFold ? 600f : 390f)*Mathf.Max(0f,dt));
                 }
                 clearSleeve.y -= guardFold;
                 if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
@@ -1000,6 +1012,14 @@ namespace BladeRift.SF4
                     clearSleeve.x *= f.Facing;
                     clearSleeve.z *= f.Facing;
                     ApplyWorldDeltaRotation(freeArm, clearSleeve.magnitude, clearSleeve);
+                }
+                // Fan the empty hand around the pommel as the second
+                // stroke turns. Preserve both clavicle and elbow lengths.
+                if (second && f.MoveAge >= 4 && f.MoveAge <= 8)
+                {
+                    float u = f.MoveAge switch { 4 => .18f, 5 => .5f, 6 => 1f, 7 => .6f, _ => .2f };
+                    Vector3 sweep = new Vector3(0f,10f,-9f*f.Facing);
+                    ApplyWorldDeltaRotation(freeArm,sweep.magnitude*u,sweep);
                 }
                 freeResult = freeArm.localRotation;
                 folded = true;
@@ -1122,11 +1142,15 @@ namespace BladeRift.SF4
             // Ease the loaded hilt past the knee before releasing the guard.
             float pivotExit, throwRecovery;
             float guardFold;
-            bool bracedFinish, bracedLow, settlingStep;
+            bool bracedFinish, bracedLow;
+            float stepRecovery;
             // Sink through the returning thigh with the hilt outside it.
             // Follow the actual guard on entry, including a delayed reply.
-            void GuideReply(SF4FighterController f)
+            void GuideReply(SF4FighterController f, float dt)
             {
+                if (f.CurrentMove == MoveId.WeaponForward && f.CourtReply) stepRecovery = .10f;
+                else if (f.CurrentMove != MoveId.None || f.StunTicks > 0) stepRecovery = 0f;
+                else if (!f.hitStopFrozenNow) stepRecovery = Mathf.Max(0f,stepRecovery-dt);
                 if (f.StunTicks > 0 || f.IsGrappleVictim || f.MoveStartedAirborne) return;
                 float arc = 0f;
                 if (f.CurrentMove == MoveId.WeaponDown && bracedLow && f.CourtReply)
@@ -1135,13 +1159,17 @@ namespace BladeRift.SF4
                     arc = 11f * Mathf.SmoothStep(0f,1f,(age+1f)/3f) *
                         Mathf.SmoothStep(1f,0f,(age-3f)/4f);
                 }
-                else if (f.CurrentMove == MoveId.Finisher && bracedFinish)
+                else if (f.CurrentMove == MoveId.None)
                 {
-                    float age = f.MoveAge;
-                    arc = 14f * Mathf.SmoothStep(0f,1f,(age+1f)/4f) *
-                        Mathf.SmoothStep(1f,0f,(age-5f)/4f)
-                        + 13f * Mathf.SmoothStep(0f,1f,(age-9f)/3f) *
-                        Mathf.SmoothStep(1f,0f,(age-12f)/3f);
+                    if (stepRecovery > 0f && brace > 0f)
+                        arc = 16f * Mathf.SmoothStep(0f,1f,stepRecovery*24f);
+                    else if (f.RiposteWindowTicks > 0)
+                    {
+                        // The cloak rises as the body straightens. Sweep
+                        // around the belt on a delayed release, not through it.
+                        arc = 16f * Mathf.SmoothStep(0f,1f,(1f-brace)/.4f) *
+                            Mathf.SmoothStep(0f,1f,(brace-.12f)/.38f);
+                    }
                 }
                 if (arc > 0f)
                     arm.rotation = Quaternion.AngleAxis(arc, new Vector3(f.Facing,0f,.38f*f.Facing)) * arm.rotation;
@@ -1154,9 +1182,7 @@ namespace BladeRift.SF4
                 if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.IsGrappleVictim)
                     pivotExit = 0f;
                 bool lifted = f.CurrentMove == MoveId.None && f.StunTicks == 0 &&
-                    (defending || brace > 0f) && (f.RiposteWindowTicks>0 || lastFormMove==MoveId.WeaponForward || settlingStep);
-                if (!f.hitStopFrozenNow)
-                    settlingStep = lifted && (lastFormMove==MoveId.WeaponForward || settlingStep) && brace < 1f;
+                    (defending || brace > 0f) && f.RiposteWindowTicks>0;
                 if (pivotExit <= 0f && !lifted) return;
                 if (!f.hitStopFrozenNow) pivotExit = Mathf.Max(0f, pivotExit - dt);
                 Vector3 point = blade.TransformPoint(new Vector3(-.2541094f, -.003329f, -1.5455f));
@@ -1480,7 +1506,8 @@ namespace BladeRift.SF4
                 hitFacing = 0f;
                 RestoreShoulder();
                 throwRecovery = pivotExit = guardFold = 0f;
-                bracedFinish = bracedLow = settlingStep = false;
+                bracedFinish = bracedLow = LeavingRise = false;
+                stepRecovery = 0f;
                 leavingCarry = frontActive = false;
                 tracking=false;
                 finisherReturn=0f;
@@ -1620,7 +1647,7 @@ namespace BladeRift.SF4
         private Vector3[] poseVelAxes;
         private float[] poseVelDegPerSec;
         private Vector3 poseSnapPelvisPos;
-        private float stepExitFacing;
+        private float stepExitFacing, riseExitFacing;
         private Vector3 poseCleanPelvisPos;
         private bool hasSnapPelvisPos;
         private bool hasCleanPelvisPos;
@@ -3397,7 +3424,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                         if (wuDisplay != null && UseCourtGuard && primary == "guard" && StunTicks == 0)
                         {
                             // The wider turn out of the finisher keeps its own fade.
-                            if (wuDisplay.LeavingFinisher) blendDur = 7f / 60f;
+                            if (wuDisplay.LeavingRise) blendDur = 8f / 60f;
+                            else if (wuDisplay.LeavingFinisher) blendDur = 7f / 60f;
                             else if (wuDisplay.LeavingCrossing && CatchTicks == 0) blendDur = WuDisplayPose.RecoilLift;
                             else blendDur = SF4WuSwordForm.ChestSeconds;
                         }
@@ -4485,6 +4513,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             poseBlendActive = false;
             poseBlendElapsed = 0f;
             hasSnapPelvisPos = false;
+            riseExitFacing = 0f;
             if (clearRenderedFlag)
             {
                 wuDisplay?.Reset();
@@ -4562,6 +4591,13 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             {
                 hasSnapPelvisPos = false;
             }
+            // A tap can hand the same blend on to idle one tick later.
+            // Once the torso has settled there is no excess left to carry.
+            if (wuDisplay != null && UseCourtGuard && CurrentMove == MoveId.None &&
+                desiredLocomotionClip == "guard" && wuDisplay.LeavingRise)
+                riseExitFacing = wuDisplay.RiseFacing;
+            else if (!poseBlendActive || desiredLocomotionClip != "idle" || CurrentMove != MoveId.None)
+                riseExitFacing = 0f;
             // Only a direct ground step-to-idle transition may keep the
             // outgoing hip travel. A walk, block or fresh cut replaces it.
             stepExitFacing = CurrentMove == MoveId.None && desiredLocomotionClip == "idle" &&
@@ -4780,9 +4816,12 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     // The step cut still has forward lean when the idle cap
                     // takes over. Keep just the already blended excess on the
                     // display root until the hips come back inside that cap.
-                    if (poseBlendActive && hasSnapPelvisPos && stepExitFacing * Facing > 0f &&
-                        CurrentMove == MoveId.None && desiredLocomotionClip == "idle" &&
-                        !IsGuarding && StunTicks == 0 && DizzyTicks == 0 && !introPoseActive &&
+                    bool returningStep = stepExitFacing * Facing > 0f &&
+                        desiredLocomotionClip == "idle" && !IsGuarding;
+                    bool returningRise = riseExitFacing * Facing > 0f &&
+                        (desiredLocomotionClip == "guard" || desiredLocomotionClip == "idle");
+                    if (poseBlendActive && hasSnapPelvisPos && (returningStep || returningRise) &&
+                        CurrentMove == MoveId.None && StunTicks == 0 && DizzyTicks == 0 && !introPoseActive &&
                         !IsGrappleVictim && pelvisBone.parent != null && UseCourtGuard)
                     {
                         float outgoing = Mathf.Min(.48f, poseSnapPelvisPos.z - pelvisRestLocalPos.z);

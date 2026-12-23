@@ -178,7 +178,9 @@ jobs:
           grep -E "SF4Preflight|SF4VisualSelfCheck|SF4iOSFrameworkBuilder|SF4ShaderError" build/sf4-screenshots/unity_visual_check.log || true
           if [[ "$ENTRY" == CaptureSwordFit ]]; then
             if [[ -n "$COURT_REPLIES" ]]; then
-              python3 scripts/duel/verify_wu_replies.py build/sf4-screenshots
+              opts=()
+              if [[ "$COURT_REPLIES" == film ]]; then opts+=(--require-images); fi
+              python3 scripts/duel/verify_wu_replies.py build/sf4-screenshots "${opts[@]}"
               exit 0
             fi
             python3 scripts/duel/verify_wu_fit.py build/sf4-screenshots

@@ -1,5 +1,6 @@
-"""Check the real, post-skinning deflection replies, including mirrored buffered taps."""
+"""Check post-skinning Wu deflection replies against real combat and buffered inputs."""
 import csv
+import math
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -13,42 +14,73 @@ def verify(root):
     trials = defaultdict(list)
     for row in rows("replies.csv"):
         trials[int(row["side"]), row["test"]].append(row)
-    clashes = []
-    sampled = set()
-    for row in rows("reply_steel.csv"):
-        key = int(row["side"]), row["test"], int(row["t"])
-        sampled.add(key)
-        for part in ("blade", "guard", "tail"):
-            if int(row[part]):
-                clashes.append((key, row["part"], part))
-    expected = {"rise": "WeaponUp", "step": "WeaponForward", "sand": "WeaponDown"}
-    samples = ("rise", "step", "sand", "riseCancel", "stepCancel", "sandCancel",
+    expected = {"rise": ("WeaponUp", 15), "step": ("WeaponForward", 14), "sand": ("WeaponDown", 16)}
+    samples = ("rise", "step", "sand", "riseCancel", "stepCancel", "sandCancel", "riseTap",
                "stepBuffer", "sandBuffer", "sandStand", "sandCrouch", "stepStand", "stepBroken")
     assert set(trials) == {(side, name) for side in (1, -1) for name in samples}
+    shots = set()
+    peak = 0.
     for (side, name), run in trials.items():
-        assert [int(r["t"]) for r in run] == list(range(104)), (side, name)
-        assert sum(int(r["press"]) for r in run) == 1, (side, name)
-        moves = {r["move"] for r in run if r["move"] != "None"}
-        wanted = "Finisher" if name == "stepBroken" else expected[name[:4]]
-        assert moves == {wanted}, (side, name, moves)
-        assert max(float(r["bind"]) for r in run) < .001, (side, name, "blade mount")
-        assert run[-1]["move"] == "None", (side, name, "recovery")
-        if not name.endswith("Buffer"):
-            assert all((side, name, t) in sampled for t in range(104))
-        if name[:4] == name or name.endswith(("Buffer", "Cancel")):
-            assert run[-1]["credit"] == "1" and any(r["landed"] == "1" for r in run), (side, name)
-        if name in ("sandCrouch", "stepStand", "stepBroken"):
-            assert run[-1]["credit"] == "0", (side, name)
-        if name == "sandStand":
-            assert run[-1]["credit"] == "1", (side, name)
+        key = (side, name)
+        assert [int(r["t"]) for r in run] == list(range(104)), key
+        assert sum(int(r["press"]) for r in run) == 1, key
+        assert run[-1]["deflect"] == "1" and run[-1]["hp"] == run[0]["hp"], key
+        moves = [r for r in run if r["move"] != "None"]
+        broken = name == "stepBroken"
+        wanted, startup = ("Finisher", 16) if broken else expected[name[:4]]
+        assert {r["move"] for r in moves} == {wanted}, key
+        assert int(moves[0]["age"]) == 0 and run[-1]["move"] == "None", (key, "recovery")
+        assert all(0 <= float(r["bind"]) < .001 and 0 < float(r["vx"]) < 1 and
+                   0 < float(r["vy"]) < 1 for r in run), (key, "mount or camera")
+        assert all(0 <= float(r["wrist"]) < 32 and 0 <= float(r["elbow"]) < 132 for r in run), key
+        # Look for the actual hit/block freeze, not the press or the frame before it.
+        contacts = [r for prev, r in zip(run, run[1:]) if r["move"] != "None"
+                    and int(r["stop"]) > int(prev["stop"])]
+        assert len(contacts) == 1 and int(contacts[0]["age"]) == startup, (key, "timing")
+        hit = contacts[0]
+        assert float(hit["edge"]) > (.75 if name == "sandCrouch" else .80), (key, hit["edge"])
+        blocked = name in ("sandCrouch", "stepStand")
+        if name.endswith(("Stand", "Crouch")):
+            prior = run[int(hit["t"]) - 1]
+            assert prior["foeGuard"] == "1" and (prior["foeLow"] == "1") == name.endswith("Crouch"), key
+        assert (int(run[-1]["foeHP"]) < int(run[0]["foeHP"])) != blocked, (key, "damage")
+        credit = int(not blocked and not broken)
+        assert int(run[-1]["credit"]) == credit and max(int(r["landed"]) for r in run) == credit, key
+        if not broken:
+            assert int(moves[0]["reply"]) == 1
+            if name.endswith("Buffer"):
+                assert int(moves[0]["t"]) == 1 + next(int(r["t"]) for r in run if r["press"] == "1")
+            if name.endswith("Cancel") or name == "riseTap":
+                normal_end = max(int(r["t"]) for r in trials[side, name[:4]] if r["move"] != "None")
+                assert int(moves[-1]["t"]) == normal_end - (27 if name.startswith("rise") else 0), key
+                assert any(r["guard"] == "1" for r in run[int(moves[-1]["t"])+1:]), key
         mirror = trials[-side, name]
         for r, twin in zip(run, mirror):
             for k in ("deflect", "stop", "move", "age", "hp", "foeHP", "credit", "blocks"):
                 assert r[k] == twin[k], (side, name, r["t"], k)
             if r["shot"]:
-                assert (root / r["shot"]).is_file()
-    assert not clashes, (len(clashes), clashes[:4])
-    print(f"Wu replies: {len(trials)} exchanges, {len(sampled)} steel samples, no body contacts")
+                assert (root / r["shot"]).stat().st_size > 1024
+                shots.add((side, name, int(r["t"])))
+        wrists = [[float(r["w" + c]) for c in "xyz"] for r in run]
+        speed = max(math.dist(a, b) for a, b in zip(wrists, wrists[1:]))
+        assert speed < .27, (key, "wrist jump", speed)
+        peak = max(peak, speed)
+    if shots or "--require-images" in sys.argv:
+        assert shots == {(s, k, t) for s in (-1, 1) for k in expected for t in range(0, 92, 2)}
+    surfaces, clashes = defaultdict(set), []
+    for row in rows("reply_steel.csv"):
+        key = int(row["side"]), row["test"], int(row["t"])
+        surfaces[key].add(row["part"])
+        assert int(row["triangles"]) > 0
+        for section in ("blade", "guard", "tail"):
+            if int(row[section]):
+                clashes.append((key, row["part"], section))
+    assert set(surfaces) == {(s, k, t) for s, k in trials for t in range(104)}
+    for key, parts in surfaces.items():
+        assert {"body", "top", "legs", "armor", "details", "offHand"} <= parts, key
+    assert not clashes, (len(clashes), clashes[:6])
+    print(f"Wu: {len(trials)} exchanges, {len(surfaces)} steel samples, {len(shots)} shots, "
+          f"max wrist step {peak:.3f} m, no body contacts")
 
 
 if __name__ == "__main__":
