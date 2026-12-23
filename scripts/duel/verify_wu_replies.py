@@ -39,6 +39,18 @@ def verify(root):
         assert len(contacts) == 1 and int(contacts[0]["age"]) == startup, (key, "timing")
         hit = contacts[0]
         assert float(hit["edge"]) > (.75 if name == "sandCrouch" else .80), (key, hit["edge"])
+        # A high catch can replace the startup, but it must still lead to
+        # a full stroke. Sample the ordinary finish before any guard cancel.
+        if name in expected:
+            load, follow, elbow, wrist = {
+                "rise": (7, 14, .10, .30),
+                "step": (8, 17, .20, .32),
+                "sand": (6, 20, .14, .21),
+            }[name]
+            a, b = (next(r for r in moves if int(r["age"]) == age) for age in (load, follow))
+            for axis, minimum in (("ey", elbow), ("wy", wrist)):
+                drop = float(a[axis]) - float(b[axis])
+                assert drop >= minimum, (key, axis, "short stroke", drop)
         blocked = name in ("sandCrouch", "stepStand")
         if name.endswith(("Stand", "Crouch")):
             prior = run[int(hit["t"]) - 1]

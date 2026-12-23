@@ -410,7 +410,8 @@ namespace BladeRift.SF4
             new Pose(49, new Quaternion(-0.22444805f,0.86239219f,0.45373810f,-0.00495100f), new Quaternion(0.29165950f,0.19060497f,-0.05583267f,0.93567473f), new Quaternion(-0.14296161f,0.51986271f,0.13107552f,0.83193987f)),
             new Pose(50, new Quaternion(-0.20607191f,0.86585264f,0.45584081f,0.00653700f), new Quaternion(0.28347945f,0.20001888f,-0.05139957f,0.93647741f), new Quaternion(-0.13701183f,0.52689511f,0.13994209f,0.82705835f)),
         };
-        // Drop diagonally, skim the floor in front, then lift the guard.
+        // Carry the elbow above the shoulder through age 8, then draw
+        // the low diagonal across the advancing leg. Contact is at 16.
         static readonly Pose[] down =
         {
             new Pose(0, new Quaternion(-0.19973691f,0.90583861f,0.34554985f,-0.14197494f), new Quaternion(0.24472429f,0.25836484f,-0.03066605f,0.93403278f), new Quaternion(-0.14420266f,0.35779773f,0.11026796f,0.91598436f)),
@@ -467,7 +468,8 @@ namespace BladeRift.SF4
             new Pose(51, new Quaternion(-0.26115504f,0.74679713f,0.61115210f,0.02419100f), new Quaternion(0.40644829f,0.23608791f,-0.05230811f,0.88109372f), new Quaternion(-0.10043117f,0.52402936f,0.19672504f,0.82256068f)),
             new Pose(52, new Quaternion(-0.24667911f,0.76583033f,0.59384126f,0.00242500f), new Quaternion(0.41046084f,0.23561568f,-0.05282414f,0.87932745f), new Quaternion(-0.10006727f,0.52398724f,0.19728759f,0.82249713f)),
         };
-        // Draw the hilt back before the long step and let the point lead the recovery.
+        // The same cut follows a step or a deflection. Lift outside the
+        // sleeve at age 8 and drive the elbow down through 14 to 17.
         static readonly Pose[] forward =
         {
             new Pose(0, new Quaternion(-0.19247896f,0.90226880f,0.34622292f,-0.17027196f), new Quaternion(0.31729227f,0.25568874f,-0.03817704f,0.91240967f), new Quaternion(-0.16845595f,0.30284060f,0.11823272f,0.93055424f)),
@@ -523,7 +525,7 @@ namespace BladeRift.SF4
             new Pose(50, new Quaternion(-0.37022326f,0.78026024f,0.43341656f,-0.25744666f), new Quaternion(0.28760595f,0.01142973f,-0.10228066f,0.95220315f), new Quaternion(-0.16669000f,0.49858417f,0.15672226f,0.83610191f)),
             new Pose(51, new Quaternion(-0.36463301f,0.77186586f,0.45660519f,-0.25055451f), new Quaternion(0.29184286f,0.00280897f,-0.11888401f,0.94904502f), new Quaternion(-0.17848639f,0.49949349f,0.13471100f,0.83695986f)),
         };
-        // Close the elbow, cut on the retreat, leave a high guard on the way out.
+        // Lift on the retreat. Let the elbow fall with the grip past age 16.
         static readonly Pose[] back =
         {
             new Pose(0, new Quaternion(-0.16327885f,0.91211618f,0.36653067f,-0.08390092f), new Quaternion(0.32006716f,0.18507519f,-0.06246505f,0.92703954f), new Quaternion(-0.15838556f,0.49723392f,0.17908573f,0.83402682f)),
