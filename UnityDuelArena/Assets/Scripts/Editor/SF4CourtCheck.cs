@@ -1989,6 +1989,60 @@ namespace BladeRift.SF4.Editor
                                     }
                                 }
                                 finally { f.AuditHitForTest=false; }
+                                // Keep the same controller path for both variants. Only
+                                // bypass the displayed shoulder guide on the control run.
+                                using var steps = new StreamWriter(Path.Combine(dir,"retreat.csv"),false);
+                                using var bonesOut = new StreamWriter(Path.Combine(dir,"retreat_rig.csv"),false);
+                                steps.WriteLine("side,test,t,sim,move,rival,age,clip,block,guard,stun,stop,hp,rivalHp,restores,error,bind");
+                                bonesOut.WriteLine("test,side,t,bone,x,y,z,qx,qy,qz,qw,sx,sy,sz");
+                                try
+                                {
+                                    foreach (int side in new[]{1,-1})
+                                    foreach (int rate in new[]{30,60,90,120})
+                                    foreach (int offset in rate==30 ? new[]{0,1} : new[]{0})
+                                    foreach (int start in rate==120 ? new[]{75,72,79} : new[]{75})
+                                    foreach (bool prior in new[]{true,false})
+                                    {
+                                        Begin(side,1.62f);
+                                        string lane = $"{(prior ? "old" : "new")}_{rate}_{offset}_{start}";
+                                        int first = engine.TickCount, blocks = engine.BothBlockSerialForTest;
+                                        int restoredAt = f.HitRestoresForTest;
+                                        f.SkipRetreatGuideForTest = prior;
+                                        f.AuditHitForTest = true;
+                                        for (int tick=0; tick<rate*3; tick++)
+                                        {
+                                            int next = engine.TickCount-first;
+                                            engine.PushGuestSampleForTest(new FighterInputState {guardHeld=next<40});
+                                            var own = new FighterInputState {
+                                                weaponHeldHeavy=tick==0,
+                                                moveX=next>=start && next<start+11 ? -side : 0
+                                            };
+                                            float interval=offset==1 && tick==0 ? 1f/60f : 1f/rate;
+                                            engine.StepDeterministicIntroFrame(interval,own);
+                                            h.HitFeel.FitFinalPoseForCapture();
+                                            int sim=engine.TickCount-first-1;
+                                            if (sim < start-3) continue;
+                                            f.SampleDisplayBlade(out _,out var marker);
+                                            steel.Sample(out var endPoint,out _,out _);
+                                            steps.WriteLine(string.Join(",",side,lane,tick,sim,(int)f.CurrentMove,(int)g.CurrentMove,
+                                                f.MoveAge,f.SourceClip,engine.BothBlockSerialForTest-blocks,f.IsGuarding?1:0,
+                                                f.StunTicks,engine.HitStopTicks,f.Health,g.Health,f.HitRestoresForTest-restoredAt,
+                                                CourtNumber(f.HitRestoreErrorForTest),CourtNumber(Vector3.Distance(marker,endPoint))));
+                                            foreach (var bone in fitBones)
+                                            {
+                                                var rotation=bone.rotation;
+                                                bonesOut.WriteLine(string.Join(",",lane,side,tick,bone.name,
+                                                    CourtPos(bone.position),CourtNumber(rotation.x),CourtNumber(rotation.y),
+                                                    CourtNumber(rotation.z),CourtNumber(rotation.w),CourtPos(bone.lossyScale)));
+                                            }
+                                            if (rate==60 && (sim==78 || sim==91 || sim==92))
+                                                SaveCourtFrame(h,Path.Combine(dir,$"retreat_{lane}_{side}_{sim:D3}.jpg"),rt,img,false,false);
+                                            if (sim>=start+28) break;
+                                        }
+                                        f.AuditHitForTest = f.SkipRetreatGuideForTest = false;
+                                    }
+                                }
+                                finally { f.AuditHitForTest = f.SkipRetreatGuideForTest = false; }
                             }
                         }
                         finally

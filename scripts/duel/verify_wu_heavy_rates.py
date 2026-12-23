@@ -241,7 +241,33 @@ def check_guard_inputs(root):
         require(peak < 9.6, f"Ankle snap during {name} {side}: {peak:.2f} m/s")
 
 
+def check_retreat(root):
+    # Simulate with both live controllers. Compare game events, not the
+    # world-space position of the moving hand or tip.
+    paths = defaultdict(list)
+    for r in rows(root / "retreat.csv"):
+        paths[r["test"], int(r["side"])].append(r)
+    cases = [(30, 0, 75), (30, 1, 75), (60, 0, 75), (90, 0, 75),
+             (120, 0, 75), (120, 0, 72), (120, 0, 79)]
+    require(len(paths) == len(cases)*4, "Incomplete retreat coverage")
+    state = "t sim move rival age clip block guard stun stop hp rivalHp".split()
+    for hz, offset, start in cases:
+        for side in (1, -1):
+            tracks = [paths[f"{variant}_{hz}_{offset}_{start}", side] for variant in ("old", "new")]
+            for track in tracks:
+                require(track and int(track[0]["sim"]) < start and int(track[-1]["sim"]) >= start+28,
+                        "Missing retreat entry or recovery")
+                require(any(r["clip"] == "backstep" for r in track) and track[-1]["clip"] == "idle",
+                        "Missing retreat transition")
+                require(all(r["block"] == "1" and float(r["error"]) < .0001 and float(r["bind"]) < .001
+                            for r in track), "Retreat changed the grip or the restored hit volumes")
+                require(int(track[-1]["restores"]) > int(track[0]["restores"]), "Missing restore checks")
+            old, new = [[tuple(r[c] for c in state) for r in track] for track in tracks]
+            require(old == new, f"Changed gameplay during retreat {side} {hz} Hz {offset} {start}")
+
+
 def verify(root):
+    check_retreat(root)
     check_guard_inputs(root)
     clock = table(root / "render_ticks.csv")
     poses = table(root / "heavy_outcomes.csv")

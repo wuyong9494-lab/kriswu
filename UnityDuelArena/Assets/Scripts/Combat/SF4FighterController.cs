@@ -1780,6 +1780,78 @@ namespace BladeRift.SF4
                 returnHips.Restore();
             }
 
+            // A blocked cut can leave the long pommel level with the stepping
+            // knee. On release the empty hand sweeps across the other thigh.
+            // Work from the displayed thigh after foot IK, independently of
+            // how the locomotion clips were sampled or blended this frame.
+            HitJoint retreatArm, retreatFree;
+            float retreatFacing, retreatExit;
+
+            public void UndoRetreat()
+            {
+                retreatFree.Restore();
+                retreatArm.Restore();
+            }
+
+            public void ResetRetreat()
+            {
+                UndoRetreat();
+                retreatFacing = retreatExit = 0f;
+            }
+
+            public void GuideRetreat(SF4FighterController f)
+            {
+                bool back = f.desiredLocomotionClip == "backstep";
+                if (f.CurrentMove != MoveId.None || !f.UseCourtGuard || !f.CanGiveGround ||
+                    f.IsGuarding || f.IsCrouching || f.IsDefeatedNow || f.StunTicks > 0 || f.DizzyTicks > 0 ||
+                    (!back && f.desiredLocomotionClip != "idle") || retreatFacing * f.Facing < 0f)
+                {
+                    retreatFacing = 0f;
+                    return;
+                }
+                if (back && f.wardHandoff > 0f && f.wardStepFacing * f.Facing > 0f)
+                    retreatFacing = f.Facing;
+                if (retreatFacing == 0f) return;
+                if (back) retreatExit = 0f;
+                else if (!f.hitStopFrozenNow) retreatExit += 60f * Mathf.Clamp(f.lastVisualDt,0f,.034f);
+                if (retreatExit >= 14f)
+                {
+                    retreatFacing = 0f;
+                    return;
+                }
+
+                // Surface centres in Wu's hand spaces, measured from the end
+                // cap of the hilt and the glove's thumb/index web respectively.
+                if (f.wardHandoff > 0f && f.wardHandoff < 10f && hand != null)
+                    ClearThigh(ref retreatArm, arm, hand.TransformPoint(new Vector3(.090f,-.018f,.461f)),
+                        f.thighRightBone, f.kneeRightBone, true, 1f - EaseStep(f.wardHandoff,5f,10f));
+                if (retreatExit > 0f && freeHand != null)
+                    ClearThigh(ref retreatFree, freeArm, freeHand.TransformPoint(new Vector3(-.077f,.089f,.032f)),
+                        f.thighLeftBone, f.kneeLeftBone, false, 1f - EaseStep(retreatExit,9f,14f));
+            }
+
+            static void ClearThigh(ref HitJoint saved, Transform upper, Vector3 probe,
+                Transform hip, Transform knee, bool hilt, float weight)
+            {
+                if (upper == null || hip == null || knee == null) return;
+                Vector3 thigh = knee.position - hip.position;
+                if (thigh.sqrMagnitude < .001f) return;
+                Vector3 fromHip = probe - hip.position;
+                Vector3 away = fromHip - thigh * Mathf.Clamp01(Vector3.Dot(thigh,fromHip) / thigh.sqrMagnitude);
+                float range = away.magnitude;
+                float start = hilt ? .365f : .310f;
+                if (range >= start || range < .001f) return;
+                // Lift the whole chain along the tangent. No wrist twist, elbow
+                // extension, finger adjustment or independent sword transform.
+                Vector3 swing = Vector3.Cross(probe - upper.position, away / range);
+                float leverage = swing.magnitude;
+                if (leverage < .05f) return;
+                float lead = (hilt ? 2.25f : 2.05f) * EaseStep(range,start,hilt ? .18f : .16f);
+                float room = (.180f - range) * Mathf.Rad2Deg / leverage;
+                float angle = weight * Mathf.Clamp(Mathf.Max(lead,room),0f,7f);
+                saved.AimFrom(upper, Quaternion.AngleAxis(angle,swing / leverage) * upper.rotation);
+            }
+
             HitJoint hitSpine, hitChest, hitArm, hitSleeve, hitHand;
             HitJoint hitFreeArm, hitFreeFore, hitFreeHand;
             float hitFacing, followTime;
@@ -1906,6 +1978,7 @@ namespace BladeRift.SF4
 
             public void Reset()
             {
+                ResetRetreat();
                 RestoreHit();
                 hitFacing = 0f;
                 RestoreShoulder();
@@ -3190,6 +3263,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             HitRestoreErrorForTest = Mathf.Max(Error(head,hitHead),Error(torso,hitChest),Error(legs,hitLegs));
             HitRestoresForTest++;
         }
+        public bool SkipRetreatGuideForTest { get; set; }
         public float CleanAdvanceForTest => poseCleanPelvisPos.z - pelvisRestLocalPos.z;
         public float StepReturnForTest { get; private set; }
         public (Transform body, Transform left, Transform right) ContactShadowsForTest =>
@@ -3198,6 +3272,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 #endif
         private void RemoveDisplayRoom()
         {
+            wuDisplay?.UndoRetreat();
             wuDisplay?.UndoBindTurn();
             wardRear.Restore();
             wardLeadLeg.Restore();
@@ -3225,6 +3300,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             wardPartner = null;
             wardLift = wardExit = wardYaw = wardYawTarget = wardBank = wardLead = 0f;
             wardRoom = wardTarget = Vector3.zero;
+            wuDisplay?.ResetRetreat();
             wardStepFacing = wardHandoff = wardStepClock = 0f;
             plantedRoom = releaseTime = 0f;
             xuRecovering = false;
@@ -6130,6 +6206,10 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             if (wuDisplay != null && !wuDisplay.BreakingHeavy(this))
                 wuDisplay.FollowHit(this, lastVisualDt);
             StepThroughGuard();
+#if UNITY_EDITOR
+            if (!SkipRetreatGuideForTest)
+#endif
+                wuDisplay?.GuideRetreat(this);
             // Use the final pose, including room offset and planted foot IK.
             UpdateContactShadows();
 
