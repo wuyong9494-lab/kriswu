@@ -10,6 +10,7 @@ if __package__:
     from .verify_court_pursuit import verify as verify_pursuit
     from .verify_wu_brace import check, read
     from .verify_wu_line import verify as verify_line
+    from .verify_wu_linked_arm import verify as verify_linked_arm
     from .verify_wu_opener import verify as verify_opener
     from .verify_wu_release import FIRST_IDLE
     from .verify_wu_shoulder import verify as verify_shoulder
@@ -18,6 +19,7 @@ else:
     from verify_court_pursuit import verify as verify_pursuit
     from verify_wu_brace import check, read
     from verify_wu_line import verify as verify_line
+    from verify_wu_linked_arm import verify as verify_linked_arm
     from verify_wu_opener import verify as verify_opener
     from verify_wu_release import FIRST_IDLE
     from verify_wu_shoulder import verify as verify_shoulder
@@ -156,6 +158,8 @@ if __name__ == "__main__":
     # is present require both, including the return on each facing.
     if any(args.directory.glob("sword_legs_*.csv")) or any(args.directory.glob("pivot_surfaces_*.csv")):
         verify_shoulder(args.directory)
+    if any(args.directory.glob("follow_*.csv")):
+        verify_linked_arm(args.directory)
     if (args.directory / "pressure_clearance.csv").exists():
         verify_pressure(args.directory)
     if (args.directory / "lines.csv").exists() or any(args.directory.glob("line_*.csv")):

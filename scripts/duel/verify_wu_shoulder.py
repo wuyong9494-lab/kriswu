@@ -79,14 +79,15 @@ def check_lead(track, masks, side, move):
     check(arc >= (40 if move == "up" else 57), f"Short projected arc {side} {move}")
 
 
-def check_surface(path, side, key, last):
-    move = {"rise": "up", "pivot": "kickB"}[key]
+def check_surface(path, side, key, last, first=0):
+    move = {"rise": "up", "pivot": "kickB", "follow": "combo"}[key]
     masks = read(path / f"{key}_pixels_{side}.csv")
     mesh = read(path / f"{key}_surfaces_{side}.csv")
-    check(len(mesh) == len(masks) == last + 1, f"Missing glove audit {side} {key}")
-    for t, (p, m) in enumerate(zip(masks, mesh)):
+    check(len(mesh) == len(masks) == last - first + 1, f"Missing glove audit {side} {key}")
+    for t, (p, m) in enumerate(zip(masks, mesh), first):
         tag = f"{side} {key} glove at {t}"
         check(int(p["t"]) == int(m["t"]) == t and p["hands"] == "1" and p["test"] == move
+              and int(p["yaw"]) == int(p["pitch"]) == 0
               and int(m["gloveFaces"]) > 0 and 0 <= float(m["gloveBindError"]) < .00001, tag)
         check(int(p["total"]) > 0 and p["total"] == m["total"] and p["visible"] == m["visible"]
               and 0 <= int(p["visible"]) <= int(p["total"]), f"Invalid mask {tag}")

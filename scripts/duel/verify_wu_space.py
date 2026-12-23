@@ -12,10 +12,12 @@ def rows(path):
         yield from csv.DictReader(f)
 
 
-def hand_coverage(path, side, data, errors, check_retraction):
+def hand_coverage(path, side, data, errors, check_retraction, *, combo_only=False):
     """Depth samples from both fighters. A positive 2D grip gap can hide a buried hand."""
     expected = {(name, t) for name, ticks in (("forward", (10, 13, 14, 24, 28)),
                                              ("combo", (32, 35, 36, 45, 49))) for t in ticks}
+    if combo_only:
+        expected = {key for key in expected if key[0] == "combo"}
     if not path.is_file():
         errors.append((side, "missing hand coverage"))
         return
@@ -56,11 +58,11 @@ def hand_coverage(path, side, data, errors, check_retraction):
         errors.append((side, "missing hand samples", sorted(expected)))
 
 
-def cross_recovery(root, side, arm, errors):
+def cross_recovery(root, side, arm, errors, *, grip_capture=False):
     """The late recoil once unfurled 87 degrees in five active ticks."""
     label = "R" if side > 0 else "L"
     for t in range(30, 58):
-        frame = root / f"cross_{label}_{t:03}.jpg"
+        frame = root / (f"cut_{side}_combo_{t:03}.jpg" if grip_capture else f"cross_{label}_{t:03}.jpg")
         if not frame.is_file() or not frame.stat().st_size:
             errors.append((side, t, "missing chain frame"))
     active = [r for r in arm if r["move"] == "2" and 12 <= int(r["age"]) <= 20
@@ -211,7 +213,7 @@ def audit(root):
     return bool(errors)
 
 
-def compare_blades(old, new):
+def compare_exchanges(old, new):
     """Match both live weapon segments, including the active crossing window."""
     files = [list(rows(path / "round_WuYong.csv")) for path in (old, new)]
     if not files[0] or len(files[0]) != len(files[1]):
@@ -230,6 +232,9 @@ def compare_blades(old, new):
             peak = max(peak, delta)
     print(f"{len(files[0])} paired weapon samples, maximum change {1000*peak:.4f} mm")
 
+
+def compare_blades(old, new):
+    compare_exchanges(old, new)
     # The three-hit chain is a ward-only sequence. Check the live grip,
     # sword base and skinned tip in world space, separately from round data.
     tracks = [[r for r in rows(path / "ward.csv") if r["test"] == "combo"] for path in (old, new)]
