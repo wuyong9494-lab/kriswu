@@ -22,16 +22,23 @@ def read(source):
         return list(csv.DictReader(stream))
 
 
+STEPS = {"probe", "retreat", "tap", "block", "break"}
+
+
 def motion_checks(base):
     samples = defaultdict(list)
     for r in read(base / "ward.csv"):
-        if r["test"] in SHOTS:
+        if r["test"] in SHOTS | STEPS:
             samples[int(r["side"]), r["test"]].append(r)
     for side in (-1, 1):
-        for tag in sorted(SHOTS):
+        for tag in sorted(SHOTS | STEPS):
             trial = samples[side, tag]
             if not trial or [int(r["t"]) for r in trial] != list(range(len(trial))):
                 raise ValueError(f"Missing movement {side} {tag}")
+            if tag in STEPS:
+                hands = [[float(row["w"+c]) for c in "xyz"] for row in trial]
+                if max(math.dist(a, b) for a, b in zip(hands, hands[1:])) >= .21:
+                    raise ValueError(f"Hand jump on {side} {tag}")
             for r in trial:
                 if not (0 <= float(r["bindError"]) < .005 and int(r["face"]) == side
                         and 0 < float(r["viewTipX"]) < 1 and 0 < float(r["viewTipY"]) < 1):
@@ -50,7 +57,7 @@ def motion_checks(base):
 
 
 def mesh_checks(base, shots):
-    groups = {"step": {"probe","retreat","tap","block","break"}, "form": SHOTS, "flinch": {"flinch"}, "pivot": {"rollF", "rollB", "throwF", "throwB"}}
+    groups = {"step": STEPS, "form": SHOTS, "flinch": {"flinch"}, "pivot": {"rollF", "rollB", "throwF", "throwB"}}
     errors = []
     for prefix, labels in groups.items():
         expected = {(s, k, t) for k, t in shots if k in labels for s in (-1, 1)}
@@ -80,7 +87,7 @@ def verify(base):
     parts = {"WuView_arm_r", "WuView_forearm_r", "WuView_hand_r", "WuView_weapon_r",
              "WuView_arm_l", "WuView_hand_l", "head", "chest", "pelvis"}
     shots = defaultdict(set)
-    keys = {"probe","retreat","tap","block","break","jab","combo","heavy","up","forward","down","back","reply","kick",
+    keys = STEPS | {"jab","combo","heavy","up","forward","down","back","reply","kick",
             "kickU","kickD","kickB","kickF","flinch","rollF","rollB","throwF","throwB"}
     with (base/"rig.csv").open(newline="") as src:
         for row in csv.DictReader(src):
