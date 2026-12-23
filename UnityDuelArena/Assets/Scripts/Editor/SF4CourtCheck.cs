@@ -1770,6 +1770,11 @@ namespace BladeRift.SF4.Editor
                                 CourtNumber(g.PoseClockForTest),f.LinkedPathForTest,tapped,CourtNumber(alignment)));
                             probes.Test(face,id,sampleFrame,grip);
                             if (face==1) RecordRig(id,face,sampleFrame);
+                            // Continuous practice footage, including repeated hit-stop
+                            // frames and the entire unqueued transition back to idle.
+                            if (!thirdStudy && sample=="combo" && hz==60)
+                                SaveCourtFrame(h,Path.Combine(dir,$"pair_{face}_{frame:D3}.jpg"),
+                                    rt,img,face==1 && frame==0,false);
                             if (!thirdStudy) continue;
                             if (f.CurrentMove==MoveId.Finisher)
                             {
