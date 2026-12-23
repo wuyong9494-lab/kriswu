@@ -793,6 +793,18 @@ namespace BladeRift.SF4
                 lastFormMove = f.CurrentMove;
                 priorWorld=arm.rotation; priorFacing=f.Facing;
                 socketGuided = GuideLinkedShoulder(f);
+                // The thigh rises as the first post-throw guard comes up.
+                // Guide the hilt out on the lift and lead with the elbow on
+                // release. Both corrections vanish at either planted pose.
+                // As with the linked lift, do not accumulate this socket
+                // solution in the next step's angular velocity limit.
+                if (throwRecovery > 0f && brace > 0f && brace < 1f)
+                {
+                    float reach = 4f * brace * (1f - brace);
+                    Vector3 guide = defending ? new Vector3(6f*f.Facing,0f,5f*f.Facing)
+                                              : new Vector3(0f,7f,0f);
+                    arm.rotation = Quaternion.AngleAxis(guide.magnitude*reach,guide)*arm.rotation;
+                }
                 if (sleeve!=null) sleeve.localRotation=Quaternion.AngleAxis(-.45f*Twist(arm.localRotation),Vector3.up);
                 if (cuff!=null) cuff.localRotation=Quaternion.AngleAxis(.5f*(Twist(hand.localRotation)+25f),Vector3.up);
                 tracking=frontActive=true;

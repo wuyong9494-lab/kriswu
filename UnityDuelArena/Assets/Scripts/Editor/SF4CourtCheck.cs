@@ -1580,6 +1580,7 @@ namespace BladeRift.SF4.Editor
                 // The fit reel uses the same 60 Hz telemetry, without the
                 // redundant stills used by the separate grip and scene audits.
                 bool filmFit = fitOnly && Environment.GetEnvironmentVariable("COURT_ARCS") == "1";
+                bool filmPivots = fitOnly && Environment.GetEnvironmentVariable("COURT_PIVOTS") == "1";
                 var formKeys = (fullArc || fitOnly) && armLog!=null
                     ? new HashSet<string>(StringComparer.Ordinal) {
                         "jab","up","down","back","forward","heavy","kick","kickU","kickD","kickF","kickB","combo","reply"
@@ -2411,7 +2412,7 @@ namespace BladeRift.SF4.Editor
                             var root=f.transform.position;
                             string shot="";
                             if (fitOnly && facing==1) RecordRig(key,facing,t);
-                            if((!fitOnly || filmFit) && (t%4==0 || exit==1))
+                            if((!fitOnly || filmFit || filmPivots) && (t%4==0 || exit==1))
                             {
                                 shot=$"carry_{facing}_{key}_{t:000}.jpg";
                                 SaveCourtFrame(h,Path.Combine(dir,shot),rt,img,false,false);
