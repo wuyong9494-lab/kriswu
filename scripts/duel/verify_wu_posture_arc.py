@@ -56,7 +56,7 @@ def measure(data, key):
     def travel(joint):
         return math.dist(point(loaded, joint), point(hit, joint))
 
-    return dict(side=key[0], test=key[1], apexAge=peak["age"], loadAge=loaded["age"],
+    return dict(side=key[0], test=key[1], apexAge=int(peak["age"]), loadAge=int(loaded["age"]),
                 hitFrame=end, apexUpper=turn(peak, hit, "se"), apexArc=turn(peak, hit, "bt"),
                 upper=turn(loaded, hit, "se"), arc=turn(loaded, hit, "bt"),
                 elbow=travel("e"), wrist=travel("w"), heel=travel("b"), tip=travel("t"),
