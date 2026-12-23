@@ -252,7 +252,7 @@ jobs:
     name: BladeRift standalone lobby on iPhone Simulator
     # An opt-in alternative for lobby captures when hosted arm64 machines are unavailable.
     runs-on: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 'macos-15-intel' || 'macos-15' }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 46 || 30 }}
     permissions:
       contents: read
     steps:
