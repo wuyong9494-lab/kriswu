@@ -2598,6 +2598,30 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 if (toe != null) shownT = toe.localRotation;
             }
 
+            // Locomotion is blended from clean clips. Carry only the displayed
+            // leg across a late walk or block input. A new attack owns its
+            // entire pose from the first frame, including both feet.
+            Quaternion thighWorld, kneeLocal, ankleWorld, toeLocal;
+            public void Hold()
+            {
+                thighWorld = hip.rotation;
+                kneeLocal = shownK;
+                ankleWorld = boot.rotation;
+                toeLocal = shownT;
+            }
+
+            public void Release(float weight, Transform sole)
+            {
+                Quaternion incoming = boot.rotation;
+                hip.rotation = Quaternion.Slerp(hip.rotation,thighWorld,weight);
+                knee.localRotation = Quaternion.Slerp(knee.localRotation,kneeLocal,weight);
+                boot.rotation = Quaternion.Slerp(incoming,ankleWorld,weight);
+                toe.localRotation = Quaternion.Slerp(toe.localRotation,toeLocal,weight);
+                if (sole.position.y < 0f)
+                    SolveTwoBoneLegIK(hip,knee,boot,sole,0f,.002f,weight,Vector3.right,0f,true);
+                Finish();
+            }
+
             static void Undo(Transform bone, Quaternion shown, Quaternion source)
             {
                 if (bone != null && Mathf.Abs(Quaternion.Dot(bone.localRotation,shown)) > .999999f)
@@ -2614,7 +2638,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
 
         private GuardLeg wardRear, wardLeadLeg;
         private Vector3 wardRearStart, wardLeadStart;
-        private float wardStepFacing, wardStepClock;
+        private float wardStepFacing, wardStepClock, wardHandoff;
         private Transform wardToe, wardRearToe;
         private Quaternion wardRearLevel, wardRearToeLevel;
 
@@ -2623,16 +2647,16 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             int age = MoveAge;
             bool cutting = CurrentMove == MoveId.Heavy && wardApproach && HeavyMetGuard &&
                 age >= 22 && !MoveStartedAirborne;
-            bool settling = CurrentMove == MoveId.None && wardExit > 0f && wardStepClock >= 55f &&
-                desiredLocomotionClip == "idle" &&
-                !IsCrouching && !IsGuarding && StunTicks == 0 && DizzyTicks == 0 && CanGiveGround;
-            if (Hero != HeroId.WuYong || wuDisplay == null || (!cutting && !settling) ||
+            bool grounded = CurrentMove == MoveId.None && !IsCrouching && StunTicks == 0 && DizzyTicks == 0 &&
+                CanGiveGround && !IsDefeatedNow && !MoveStartedAirborne && UseCourtGuard;
+            bool finishing = grounded && wardStepClock >= 55f && wardStepFacing * Facing > 0f;
+            if (Hero != HeroId.WuYong || wuDisplay == null || (!cutting && !finishing) ||
                 wuDisplay.SwordArm == null || pelvisBone == null || spineBone == null ||
                 thighLeftBone == null || kneeLeftBone == null || footLeftBone == null ||
                 thighRightBone == null || kneeRightBone == null || footRightBone == null ||
                 soleLeftMarker == null || soleRightMarker == null)
             {
-                wardStepFacing = 0f;
+                wardStepFacing = wardHandoff = 0f;
                 return;
             }
 
@@ -2644,6 +2668,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 wardRearLevel = footLeftBone.rotation;
                 wardRearToeLevel = wardRearToe.localRotation;
                 wardStepFacing = Facing;
+                wardHandoff = 0f;
                 wardStepClock = 22f;
                 wardRearStart = footLeftBone.position;
                 wardLeadStart = footRightBone.position;
@@ -2658,9 +2683,32 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             // samples on fast displays without advancing into the next step.
             if (cutting && age > 22)
                 wardStepClock = Mathf.Clamp(wardStepClock + 60f*lastScaledDt,age-.65f,age+.5f);
-            float phase = settling ? wardExit : wardStepClock;
+            // A rival's next command cancels the shared blade pass. It must
+            // not cancel Wu's own weight transfer. Keep a separate draw clock.
+            float tick = 60f * Mathf.Clamp(lastVisualDt,0f,.034f);
+            if (finishing)
+                wardStepClock = wardExit > 0f ? wardExit :
+                    Mathf.Min(84f,Mathf.Max(65f,wardStepClock) + tick);
+            float phase = wardStepClock;
+            bool yieldLegs = finishing && (wardHandoff > 0f || IsGuarding || desiredLocomotionClip != "idle");
+            if (yieldLegs)
+            {
+                wardHandoff += tick;
+                if (wardHandoff >= 7f)
+                {
+                    wardStepFacing = wardHandoff = 0f;
+                    return;
+                }
+            }
             wardRear.Save(thighLeftBone,kneeLeftBone,footLeftBone,wardRearToe);
             wardLeadLeg.Save(thighRightBone,kneeRightBone,footRightBone,wardToe);
+            if (yieldLegs)
+            {
+                float weight = 1f - EaseStep(wardHandoff,0f,7f);
+                wardRear.Release(weight,soleLeftMarker);
+                wardLeadLeg.Release(weight,soleRightMarker);
+                return;
+            }
             if (phase < 56f)
             {
                 float lean = EaseStep(phase,22f,32f) * Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(33f,42f,phase));
@@ -2668,9 +2716,14 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 StepGuardBoot(false, phase, 32f, 44f, .665f, .082f, .066f, 48f, 56f, lean);
             }
             if (cutting && age >= 54) wuDisplay.SaveBindExit();
-            if (phase > 48f) RecoverGuardStance(phase, settling);
+            if (phase > 48f) RecoverGuardStance(phase, finishing);
             wardRear.Finish();
             wardLeadLeg.Finish();
+            if (phase >= 54f)
+            {
+                wardRear.Hold();
+                wardLeadLeg.Hold();
+            }
         }
 
         private void StepGuardBoot(bool rear, float phase, float start, float land, float stride,
@@ -2741,6 +2794,8 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             Vector3 leftAnkle = footLeftBone.position;
             Vector3 rightAnkle = footRightBone.position;
             float on = EaseStep(phase, 48f, 53f);
+            // At 84 the idle clip owns the whole pose except sole height.
+            // Keep the boot geometry above the floor until an input takes over.
             float steer = on * (1f - EaseStep(phase, 81f, 84f));
             float shift = EaseStep(phase, 48f, 56f);
             float gather = EaseStep(phase, 56f, 67f);
@@ -3142,7 +3197,7 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
             wardPartner = null;
             wardLift = wardExit = wardYaw = wardYawTarget = wardBank = wardLead = 0f;
             wardRoom = wardTarget = Vector3.zero;
-            wardStepFacing = 0f;
+            wardStepFacing = wardHandoff = wardStepClock = 0f;
             plantedRoom = releaseTime = 0f;
             xuRecovering = false;
             transform.position = pos;

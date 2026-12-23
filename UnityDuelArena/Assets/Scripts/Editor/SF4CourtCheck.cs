@@ -1920,6 +1920,54 @@ namespace BladeRift.SF4.Editor
                                     RecordContact(scenario,face,tick,show);
                                 }
                             }
+                            // Interrupt the handoff on a live two-controller bout.
+                            // Keep this separate from the fixed-rate capture matrix.
+                            if (rateStudy)
+                            {
+                                using var changes = new StreamWriter(Path.Combine(dir,"guard_inputs.csv"),false);
+                                changes.WriteLine("side,test,t,sim,move,rival,age,clip,block,guard,stun,stop,hp,rivalHp,"+
+                                    "lx,ly,lz,rx,ry,rz,sx,sy,sz,ex,ey,ez,wx,wy,wz,tx,ty,tz,restores,error");
+                                try
+                                {
+                                    foreach (int side in new[]{1,-1})
+                                    foreach (string input in new[]{"step","cover","cut","rival"})
+                                    {
+                                        Begin(side,1.62f);
+                                        int first=engine.TickCount;
+                                        int blockedAt=engine.BothBlockSerialForTest;
+                                        int restoredAt=f.HitRestoresForTest;
+                                        f.AuditHitForTest=true;
+                                        for (int tick=0; tick<98; ++tick)
+                                        {
+                                            var own = new FighterInputState {
+                                                weaponHeldHeavy=tick==0,
+                                                moveX=input=="step" && tick>=75 && tick<86 ? -side : 0,
+                                                guardHeld=input=="cover" && tick>=75 && tick<86,
+                                                weaponPressed=input=="cut" && tick==75
+                                            };
+                                            engine.PushGuestSampleForTest(new FighterInputState {
+                                                guardHeld=tick<40,
+                                                weaponPressed=input=="rival" && tick==75
+                                            });
+                                            engine.StepDeterministicIntroFrame(1f/60f,own);
+                                            h.HitFeel.FitFinalPoseForCapture();
+                                            if (tick<64) continue;
+                                            steel.Sample(out var endPoint,out _,out _);
+                                            changes.WriteLine(string.Join(",",side,input,tick,engine.TickCount-first-1,
+                                                (int)f.CurrentMove,(int)g.CurrentMove,f.MoveAge,f.SourceClip,
+                                                engine.BothBlockSerialForTest-blockedAt,f.IsGuarding?1:0,
+                                                f.StunTicks,engine.HitStopTicks,f.Health,g.Health,
+                                                CourtPos(f.FootLeftTransform.position),CourtPos(f.FootRightTransform.position),
+                                                CourtPos(arm.position),CourtPos(fore.position),CourtPos(hand.position),
+                                                CourtPos(endPoint),f.HitRestoresForTest-restoredAt,CourtNumber(f.HitRestoreErrorForTest)));
+                                            if (tick==77 || tick==83)
+                                                SaveCourtFrame(h,Path.Combine(dir,$"exit_{input}_{side}_{tick:D3}.jpg"),rt,img,false,false);
+                                        }
+                                        f.AuditHitForTest=false;
+                                    }
+                                }
+                                finally { f.AuditHitForTest=false; }
+                            }
                         }
                         finally
                         {
