@@ -1044,6 +1044,52 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(salvaged?.shots.count, 2)
         XCTAssertEqual(salvaged?.shots.last?.durationSeconds, 10.0)
     }
+
+    func testFlexibleJSONFallbackHandlesNestedFieldsSnakeCaseAndNewlines() {
+        let messyFlexible = """
+        前置思考内容...</think>
+        {
+          "script": {
+            "title": "凌晨零点信号",
+            "episode_synopsis": "值班长查获内网异常日志。",
+            "characters": [
+              { "character_name": "林岚", "role": "主控长", "appearance_tag": "深蓝战术夹克", "voice_preset": "brightFemale" }
+            ],
+            "shots": [
+              {
+                "shot_title": "警报骤响",
+                "story_beat_tag": "黄金钩子",
+                "scene_setting": "暴雨夜总控室，冷蓝顶光",
+                "shot_type": "近景",
+                "camera_movement": "缓慢推镜",
+                "actionBeat": { "start": "猛然抬头", "turn": "按停告警键开口" },
+                "visual_prompt": "9:16 电影级画面
+        雨水顺着落地窗滑落",
+                "speaker": "林岚",
+                "line": "三号站链路刚被人掐断了。",
+                "emotion": "震惊克制",
+                "sfxCue": ["暴雨拍窗", "低频心跳"],
+                "duration_seconds": "8秒"
+              }
+            ]
+          }
+        }
+        """
+        let parsed = WuMindShortDramaEngine.parseStoryboardStrict(
+            from: messyFlexible,
+            premise: "暴雨夜值班室断联",
+            genre: .suspense,
+            targetDurationSeconds: 60
+        )
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.title, "凌晨零点信号")
+        XCTAssertEqual(parsed?.characters.first?.name, "林岚")
+        XCTAssertEqual(parsed?.shots.first?.durationSeconds, 8.0)
+        XCTAssertTrue(parsed?.shots.first?.actionBeat.contains("猛然抬头") == true)
+        XCTAssertTrue(parsed?.shots.first?.actionBeat.contains("按停告警键开口") == true)
+        XCTAssertEqual(parsed?.shots.first?.sfxCue, "暴雨拍窗 + 低频心跳")
+        XCTAssertTrue(parsed?.shots.first?.visualPrompt.contains("雨水顺着落地窗滑落") == true)
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

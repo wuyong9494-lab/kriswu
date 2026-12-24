@@ -1882,7 +1882,33 @@ public enum WuMindShortDramaEngine {
            - `sfxCue`（真实环境音与动作音效层次）
         4. 【严控台词防漏词与拖慢】：6秒镜 12~18 字、8秒镜 18~25 字、10秒镜 24~32 字，台词必须口语化、有冲突、有潜台词，既不拖慢语速也不吞字。
         5. 总时长目标约 \(targetSec) 秒，\(project.aspectRatio.label) 画幅。
-        6. 只输出与分镜格式完全一致的严格合法 JSON（含 title, episodeSynopsis, visualStyleAnchor, characters, shots），不要任何解释文字。
+        6. 所有字段值必须是单层纯字符串（除 `durationSeconds` 为数字外），严禁嵌套对象或数组；字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下扁平 JSON 字段输出：
+        {
+          "title": "剧名",
+          "episodeSynopsis": "本集大纲",
+          "visualStyleAnchor": "统一画风锚点",
+          "characters": [
+            { "name": "角色姓名", "roleSummary": "定位", "appearanceTag": "固定外形与服装", "voice": "brightFemale" }
+          ],
+          "shots": [
+            {
+              "title": "镜头短标题",
+              "storyBeatTag": "黄金钩子",
+              "sceneSetting": "地点时间光影",
+              "framing": "近景",
+              "cameraMovement": "缓慢推镜",
+              "cameraPreset": "slowPushIn",
+              "actionBeat": "动作与微表情节拍",
+              "visualPrompt": "60~120字电影级画面描述",
+              "characterName": "角色姓名",
+              "dialogue": "口语化中文台词",
+              "emotionTone": "情绪与语气",
+              "sfxCue": "环境音与音效",
+              "durationSeconds": 6
+            }
+          ]
+        }
+        voice 仅可取：warmFemale / brightFemale / steadyMale / deepMale / narrator；cameraPreset 仅可取：staticLock / slowPushIn / slowPullOut / panLeft / panRight / orbit / lowAngle / handheld / dollyZoom。
 
         原始创意：\(project.premise)
         现有草稿：
@@ -1931,7 +1957,33 @@ public enum WuMindShortDramaEngine {
         2. 开场第 1 镜必须直接承接上集末尾危机/对白，3 秒抓人。
         3. 【严控台词防漏词与拖慢】：6秒镜 12~18 字、8秒镜 18~25 字、10秒镜 24~32 字，禁止过短导致拖慢语速，也禁止过长导致吞字。
         4. `title` 为简洁本集副标题（不要带"第X集"或逗号），每镜 `title` 不要带"第N镜·"前缀。
-        5. 只输出与单集格式完全一致的严格合法 JSON（含 title, episodeSynopsis, visualStyleAnchor, characters, shots）。
+        5. 所有字段值必须是单层纯字符串（除 `durationSeconds` 为数字外），严禁嵌套对象或数组；字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下扁平 JSON 字段输出：
+        {
+          "title": "本集副标题",
+          "episodeSynopsis": "本集大纲",
+          "visualStyleAnchor": "统一画风锚点",
+          "characters": [
+            { "name": "角色姓名", "roleSummary": "定位", "appearanceTag": "固定外形与服装", "voice": "brightFemale" }
+          ],
+          "shots": [
+            {
+              "title": "镜头短标题",
+              "storyBeatTag": "黄金钩子",
+              "sceneSetting": "地点时间光影",
+              "framing": "近景",
+              "cameraMovement": "缓慢推镜",
+              "cameraPreset": "slowPushIn",
+              "actionBeat": "动作与微表情节拍",
+              "visualPrompt": "60~120字电影级画面描述",
+              "characterName": "角色姓名",
+              "dialogue": "口语化中文台词",
+              "emotionTone": "情绪与语气",
+              "sfxCue": "环境音与音效",
+              "durationSeconds": 6
+            }
+          ]
+        }
+        voice 仅可取：warmFemale / brightFemale / steadyMale / deepMale / narrator；cameraPreset 仅可取：staticLock / slowPushIn / slowPullOut / panLeft / panRight / orbit / lowAngle / handheld / dollyZoom。
         """
     }
 
@@ -2002,9 +2054,21 @@ public enum WuMindShortDramaEngine {
     ) -> WuMindShortDramaProject? {
         let cleaned = extractJSONObject(from: rawOutput)
         guard !cleaned.isEmpty,
-              let data = cleaned.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(RawDramaPayload.self, from: data),
-              let rawShots = decoded.shots, !rawShots.isEmpty else {
+              let data = cleaned.data(using: .utf8) else {
+            return nil
+        }
+
+        let decoded: RawDramaPayload
+        if let fast = try? JSONDecoder().decode(RawDramaPayload.self, from: data),
+           let fastShots = fast.shots, !fastShots.isEmpty {
+            decoded = fast
+        } else if let flexible = parseFlexibleRawPayload(from: data),
+                  let flexShots = flexible.shots, !flexShots.isEmpty {
+            decoded = flexible
+        } else {
+            return nil
+        }
+        guard let rawShots = decoded.shots, !rawShots.isEmpty else {
             return nil
         }
 
@@ -2638,6 +2702,36 @@ public enum WuMindShortDramaEngine {
                 case actionBeat, visualPrompt, characterName, dialogue, emotionTone, sfxCue, durationSeconds
             }
 
+            init(
+                title: String? = nil,
+                storyBeatTag: String? = nil,
+                sceneSetting: String? = nil,
+                framing: String? = nil,
+                cameraMovement: String? = nil,
+                cameraPreset: String? = nil,
+                actionBeat: String? = nil,
+                visualPrompt: String? = nil,
+                characterName: String? = nil,
+                dialogue: String? = nil,
+                emotionTone: String? = nil,
+                sfxCue: String? = nil,
+                durationSeconds: Double? = nil
+            ) {
+                self.title = title
+                self.storyBeatTag = storyBeatTag
+                self.sceneSetting = sceneSetting
+                self.framing = framing
+                self.cameraMovement = cameraMovement
+                self.cameraPreset = cameraPreset
+                self.actionBeat = actionBeat
+                self.visualPrompt = visualPrompt
+                self.characterName = characterName
+                self.dialogue = dialogue
+                self.emotionTone = emotionTone
+                self.sfxCue = sfxCue
+                self.durationSeconds = durationSeconds
+            }
+
             init(from decoder: Decoder) throws {
                 let c = try decoder.container(keyedBy: CodingKeys.self)
                 title = try c.decodeIfPresent(String.self, forKey: .title)
@@ -2673,6 +2767,169 @@ public enum WuMindShortDramaEngine {
         let shots: [RawShot]?
     }
 
+    private static func coerceString(_ value: Any?) -> String? {
+        guard let value else { return nil }
+        if value is NSNull { return nil }
+        if let str = value as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if let num = value as? NSNumber {
+            return num.stringValue
+        }
+        if let arr = value as? [Any] {
+            let parts = arr.compactMap { coerceString($0) }
+            return parts.isEmpty ? nil : parts.joined(separator: " + ")
+        }
+        if let dict = value as? [String: Any] {
+            let parts = dict.keys.sorted().compactMap { key in coerceString(dict[key]) }
+            return parts.isEmpty ? nil : parts.joined(separator: "，")
+        }
+        return nil
+    }
+
+    private static func coerceDouble(_ value: Any?) -> Double? {
+        guard let value, !(value is NSNull) else { return nil }
+        if let d = value as? Double { return d }
+        if let i = value as? Int { return Double(i) }
+        if let num = value as? NSNumber { return num.doubleValue }
+        if let s = value as? String,
+           let regex = try? NSRegularExpression(pattern: #"\d+(?:\.\d+)?"#),
+           let match = regex.firstMatch(in: s, range: NSRange(s.startIndex..<s.endIndex, in: s)),
+           let range = Range(match.range, in: s) {
+            return Double(s[range])
+        }
+        return nil
+    }
+
+    private static func pickValue(in dict: [String: Any], keys: [String]) -> Any? {
+        for k in keys {
+            if let v = dict[k], !(v is NSNull) { return v }
+        }
+        let lowered = Dictionary(uniqueKeysWithValues: dict.map { ($0.key.lowercased(), $0.value) })
+        for k in keys {
+            if let v = lowered[k.lowercased()], !(v is NSNull) { return v }
+        }
+        return nil
+    }
+
+    private static func parseFlexibleRawPayload(from data: Data) -> RawDramaPayload? {
+        guard let rootObj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            return nil
+        }
+
+        var container: [String: Any] = [:]
+        var rawShotArray: [Any]? = nil
+
+        if let arr = rootObj as? [Any] {
+            rawShotArray = arr
+        } else if var dict = rootObj as? [String: Any] {
+            // Unwrap common nested envelopes emitted by LLMs (e.g. { "script": { ... } }).
+            let wrappers = ["drama", "script", "data", "result", "project", "episode"]
+            for _ in 0..<2 {
+                if pickValue(in: dict, keys: ["shots", "storyboard", "scenes", "分镜", "镜头"]) != nil {
+                    break
+                }
+                if let nestedKey = wrappers.first(where: { dict[$0] is [String: Any] }),
+                   let nested = dict[nestedKey] as? [String: Any] {
+                    dict = nested
+                } else {
+                    break
+                }
+            }
+            container = dict
+            if let foundShots = pickValue(in: dict, keys: ["shots", "storyboard", "scenes", "shot_list", "shotList", "分镜", "镜头"]) as? [Any] {
+                rawShotArray = foundShots
+            }
+        } else {
+            return nil
+        }
+
+        guard let shotList = rawShotArray, !shotList.isEmpty else { return nil }
+
+        let charsRaw = pickValue(in: container, keys: ["characters", "cast", "roles", "角色", "人物"]) as? [Any] ?? []
+        let characters: [RawDramaPayload.RawCharacter] = charsRaw.compactMap { item in
+            guard let c = item as? [String: Any] else { return nil }
+            let name = coerceString(pickValue(in: c, keys: ["name", "character_name", "characterName", "姓名", "角色名"]))
+            guard let validName = name, !validName.isEmpty else { return nil }
+            return RawDramaPayload.RawCharacter(
+                name: validName,
+                roleSummary: coerceString(pickValue(in: c, keys: ["roleSummary", "role_summary", "role", "identity", "定位", "角色定位"])),
+                appearanceTag: coerceString(pickValue(in: c, keys: ["appearanceTag", "appearance_tag", "appearance", "look", "costume", "外形", "外貌"])),
+                voice: coerceString(pickValue(in: c, keys: ["voice", "voicePreset", "voice_preset", "音色"]))
+            )
+        }
+
+        let shots: [RawDramaPayload.RawShot] = shotList.compactMap { item in
+            guard let s = item as? [String: Any] else { return nil }
+            return RawDramaPayload.RawShot(
+                title: coerceString(pickValue(in: s, keys: ["title", "shot_title", "shotTitle", "name", "标题"])),
+                storyBeatTag: coerceString(pickValue(in: s, keys: ["storyBeatTag", "story_beat_tag", "storyBeat", "beat", "节拍"])),
+                sceneSetting: coerceString(pickValue(in: s, keys: ["sceneSetting", "scene_setting", "scene", "setting", "environment", "lighting", "场景", "场景与光影"])),
+                framing: coerceString(pickValue(in: s, keys: ["framing", "shotType", "shot_type", "cameraFraming", "camera_framing", "景别"])),
+                cameraMovement: coerceString(pickValue(in: s, keys: ["cameraMovement", "camera_movement", "movement", "camera", "运镜"])),
+                cameraPreset: coerceString(pickValue(in: s, keys: ["cameraPreset", "camera_preset", "preset"])),
+                actionBeat: coerceString(pickValue(in: s, keys: ["actionBeat", "action_beat", "action", "performance", "blocking", "动作", "表演"])),
+                visualPrompt: coerceString(pickValue(in: s, keys: ["visualPrompt", "visual_prompt", "prompt", "visual", "description", "画面描述", "画面提示词"])),
+                characterName: coerceString(pickValue(in: s, keys: ["characterName", "character_name", "speaker", "character", "角色"])),
+                dialogue: coerceString(pickValue(in: s, keys: ["dialogue", "line", "lines", "speech", "subtitle", "台词"])),
+                emotionTone: coerceString(pickValue(in: s, keys: ["emotionTone", "emotion_tone", "emotion", "tone", "情绪"])),
+                sfxCue: coerceString(pickValue(in: s, keys: ["sfxCue", "sfx_cue", "sfx", "sound", "audio", "音效"])),
+                durationSeconds: coerceDouble(pickValue(in: s, keys: ["durationSeconds", "duration_seconds", "duration", "seconds", "时长"]))
+            )
+        }
+        guard !shots.isEmpty else { return nil }
+
+        return RawDramaPayload(
+            title: coerceString(pickValue(in: container, keys: ["title", "drama_title", "dramaTitle", "name", "剧名"])),
+            episodeSynopsis: coerceString(pickValue(in: container, keys: ["episodeSynopsis", "episode_synopsis", "synopsis", "summary", "outline", "大纲"])),
+            visualStyleAnchor: coerceString(pickValue(in: container, keys: ["visualStyleAnchor", "visual_style_anchor", "visualStyle", "styleAnchor", "style", "画风锚点"])),
+            characters: characters.isEmpty ? nil : characters,
+            shots: shots
+        )
+    }
+
+    private static func sanitizeJSONControlChars(in raw: String) -> String {
+        var result = String()
+        result.reserveCapacity(raw.count)
+        var inString = false
+        var escaped = false
+        for ch in raw {
+            if inString {
+                if escaped {
+                    result.append(ch)
+                    escaped = false
+                    continue
+                }
+                if ch == "\\" {
+                    result.append(ch)
+                    escaped = true
+                    continue
+                }
+                if ch == "\"" {
+                    result.append(ch)
+                    inString = false
+                    continue
+                }
+                if ch == "\n" || ch == "\r" {
+                    result.append(" ")
+                    continue
+                }
+                if ch == "\t" {
+                    result.append(" ")
+                    continue
+                }
+                result.append(ch)
+            } else {
+                if ch == "\"" {
+                    inString = true
+                }
+                result.append(ch)
+            }
+        }
+        return result
+    }
+
     private static func naturalTitleClause(from premise: String) -> String {
         let clean = premise.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return "都市反转微短剧" }
@@ -2688,18 +2945,21 @@ public enum WuMindShortDramaEngine {
 
     private static func extractJSONObject(from text: String) -> String {
         var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 1. Strip <think>...</think> reasoning blocks emitted by reasoning models
+        // 1. Strip <think>...</think> reasoning blocks AND orphan leading ...</think> emitted by reasoning models
         if let thinkRegex = try? NSRegularExpression(pattern: #"<think>[\s\S]*?</think>"#, options: [.caseInsensitive]) {
             let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
             trimmed = thinkRegex.stringByReplacingMatches(in: trimmed, options: [], range: range, withTemplate: "")
             trimmed = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let orphanClose = trimmed.range(of: "</think>", options: .caseInsensitive) {
+            trimmed = String(trimmed[orphanClose.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         // 2. Strip markdown code fences anywhere in text (```json ... ```)
         if let fenceRegex = try? NSRegularExpression(pattern: #"```(?:json)?\s*([\s\S]*?)```"#, options: [.caseInsensitive]),
            let match = fenceRegex.firstMatch(in: trimmed, options: [], range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)),
            let innerRange = Range(match.range(at: 1), in: trimmed) {
             let inner = String(trimmed[innerRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if inner.contains("{") {
+            if inner.contains("{") || inner.contains("[") {
                 trimmed = inner
             }
         } else if let fenceStart = trimmed.range(of: "```") {
@@ -2709,16 +2969,55 @@ public enum WuMindShortDramaEngine {
             }
         }
 
-        // 3. Slice from first '{' and handle balanced object OR truncated "shots": [...] salvage
-        guard let first = trimmed.firstIndex(of: "{") else {
-            return ""
-        }
-        let body = String(trimmed[first...])
+        // 3. Slice from first '{' (or bare top-level '[') and handle balanced object OR truncated "shots": [...] salvage
+        let firstObj = trimmed.firstIndex(of: "{")
+        let firstArr = trimmed.firstIndex(of: "[")
+        let isBareArray: Bool = {
+            guard let a = firstArr else { return false }
+            guard let o = firstObj else { return true }
+            return a < o
+        }()
         let removeTrailingCommas: (String) -> String = { raw in
             guard let regex = try? NSRegularExpression(pattern: #",\s*([}\]])"#) else { return raw }
             let r = NSRange(raw.startIndex..<raw.endIndex, in: raw)
             return regex.stringByReplacingMatches(in: raw, options: [], range: r, withTemplate: "$1")
         }
+
+        if isBareArray, let startArr = firstArr {
+            let arrBody = String(trimmed[startArr...])
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for idx in arrBody.indices {
+                let ch = arrBody[idx]
+                if inString {
+                    if escaped {
+                        escaped = false
+                    } else if ch == "\\" {
+                        escaped = true
+                    } else if ch == "\"" {
+                        inString = false
+                    }
+                    continue
+                }
+                if ch == "\"" {
+                    inString = true
+                } else if ch == "[" {
+                    depth += 1
+                } else if ch == "]" {
+                    depth -= 1
+                    if depth == 0 {
+                        return sanitizeJSONControlChars(in: removeTrailingCommas(String(arrBody[...idx])))
+                    }
+                }
+            }
+            return sanitizeJSONControlChars(in: removeTrailingCommas(arrBody))
+        }
+
+        guard let first = firstObj else {
+            return ""
+        }
+        let body = String(trimmed[first...])
 
         // Prefer the first balanced top-level JSON object (ignores trailing warning text like ⚠️ ...).
         var depth = 0
@@ -2743,7 +3042,7 @@ public enum WuMindShortDramaEngine {
             } else if ch == "}" {
                 depth -= 1
                 if depth == 0 {
-                    return removeTrailingCommas(String(body[...idx]))
+                    return sanitizeJSONControlChars(in: removeTrailingCommas(String(body[...idx])))
                 }
             }
         }
@@ -2777,21 +3076,21 @@ public enum WuMindShortDramaEngine {
                         }
                     } else if ch == "]" && arrDepth == 0 {
                         let candidate = String(body[...cursor]) + "}"
-                        return removeTrailingCommas(candidate)
+                        return sanitizeJSONControlChars(in: removeTrailingCommas(candidate))
                     }
                 }
                 cursor = body.index(after: cursor)
             }
             if let endIdx = lastCompleteShotEnd {
                 let candidate = String(body[...endIdx]) + "]}"
-                return removeTrailingCommas(candidate)
+                return sanitizeJSONControlChars(in: removeTrailingCommas(candidate))
             }
         }
 
         guard let last = body.lastIndex(of: "}"), body.startIndex < last else {
-            return body
+            return sanitizeJSONControlChars(in: body)
         }
-        return removeTrailingCommas(String(body[...last]))
+        return sanitizeJSONControlChars(in: removeTrailingCommas(String(body[...last])))
     }
 
     private static func fallbackProject(

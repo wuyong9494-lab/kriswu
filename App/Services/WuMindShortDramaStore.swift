@@ -499,11 +499,27 @@ final class WuMindShortDramaStore: ObservableObject {
         let models = WuMindStore.shared.enabledManagedVideoModels
         let healthy = models.filter { !isAvoidedDefaultVideoModel($0) }
         let pool = healthy.isEmpty ? models : healthy
-        if let cheapHit = pool.first(where: { $0.id.lowercased().contains("seedance-1-5-pro") })
-            ?? pool.first(where: { $0.id.lowercased().contains("seedance-2-0-mini") })
-            ?? pool.first(where: { $0.id.lowercased().contains("wan3.0-video") })
-            ?? pool.first(where: { $0.id.lowercased() == "happywan" })
-            ?? pool.first(where: { $0.id.lowercased().contains("kling-v3-omni") })
+        let pickOrder: [String] = project.autoLockCharacterPortraits
+            ? [
+                "wan3.0-video",
+                "happywan",
+                "wan2.5-i2v-preview",
+                "kling-v3-omni",
+                "minimax-h3",
+                "seedance-1-5-pro",
+                "seedance-2-0-mini",
+            ]
+            : [
+                "seedance-1-5-pro",
+                "seedance-2-0-mini",
+                "wan3.0-video",
+                "happywan",
+                "kling-v3-omni",
+            ]
+        let matched = pickOrder.compactMap { needle in
+            pool.first(where: { $0.id.lowercased().contains(needle) })
+        }.first
+        if let cheapHit = matched
             ?? pool.first(where: { $0.videoCostTier == "economy" })
             ?? pool.first {
             applyDefaultManagedModelToAllShots(cheapHit.id, includeRendered: false)
@@ -622,16 +638,34 @@ final class WuMindShortDramaStore: ObservableObject {
         guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
         let shot = project.shots[idx]
         let currentID = resolvedManagedVideoModel(for: shot)?.id ?? shot.preferredManagedModelID ?? ""
-        let pool = WuMindStore.shared.enabledManagedVideoModels.filter {
-            $0.id != currentID && !isAvoidedDefaultVideoModel($0)
+        let errText = shotErrorByID[shotID] ?? ""
+        let isRealPersonFailure = errText.contains("真人认证")
+            || errText.contains("真人照片")
+            || errText.localizedCaseInsensitiveContains("real_person")
+        let avoidSeedance = isRealPersonFailure
+            || currentID.lowercased().contains("seedance")
+            || project.autoLockCharacterPortraits
+
+        let pool = WuMindStore.shared.enabledManagedVideoModels.filter { model in
+            model.id != currentID
+                && !isAvoidedDefaultVideoModel(model)
+                && (!avoidSeedance || !model.id.lowercased().contains("seedance"))
         }
-        let priority = [
-            "doubao-seedance-1-5-pro-251215",
-            "doubao-seedance-2-0-mini-260615",
-            "wan3.0-video",
-            "kling-v3-omni",
-            "happywan",
-        ]
+        let priority = avoidSeedance
+            ? [
+                "wan3.0-video",
+                "happywan",
+                "kling-v3-omni",
+                "minimax-h3",
+                "wan2.5-i2v-preview",
+            ]
+            : [
+                "wan3.0-video",
+                "happywan",
+                "kling-v3-omni",
+                "doubao-seedance-1-5-pro-251215",
+                "doubao-seedance-2-0-mini-260615",
+            ]
         let replacement = priority.compactMap { id in pool.first(where: { $0.id == id }) }.first ?? pool.first
         guard let replacement else {
             lastError = "暂无其他可用的备选视频模型，请先在模型广场检查启用状态。"
@@ -648,6 +682,22 @@ final class WuMindShortDramaStore: ObservableObject {
             reshootInstruction: "",
             keepDialogueAndVoice: true,
             updatedDialogue: nil
+        )
+    }
+
+    /// Retries a shot using the current model with pure text-to-video (bypassing character portrait & keyframe refs).
+    func retryShotWithoutReferenceImages(shotID: UUID) {
+        guard let shot = project.shots.first(where: { $0.id == shotID }) else { return }
+        let modelName = resolvedManagedVideoModel(for: shot)?.displayName ?? shot.preferredEngine.shortBadge
+        lastNotice = "已移除真人参考图，改用「\(modelName)」纯文字描述重拍本镜。"
+        shootOrReshootSingleShot(
+            shotID: shotID,
+            engine: shot.preferredEngine,
+            preferredManagedModelID: shot.preferredManagedModelID,
+            reshootInstruction: "",
+            keepDialogueAndVoice: true,
+            updatedDialogue: nil,
+            bypassReferenceImages: true
         )
     }
 
@@ -786,18 +836,21 @@ final class WuMindShortDramaStore: ObservableObject {
 
         // Automatic 1-shot retry on a proven reliable structured-JSON model when using managed gateway.
         if chatStore.channel == .managed {
-            let priority = ["deepseek-chat", "gemini-2.5-flash", "gpt-5.4", "claude-sonnet-4-6"]
+            let priority = ["gpt-5.4-mini", "deepseek-v3.2", "claude-sonnet-4-6", "gpt-5.4", "deepseek-v4-flash"]
             let enabled = chatStore.enabledManagedModels
             let retryCandidate = priority.first(where: { cand in
                 cand != primaryModelID && enabled.contains(where: { $0.id == cand })
             }) ?? enabled.first(where: { $0.id != primaryModelID })?.id
 
             if let retryModel = retryCandidate {
+                let retrySystemPrompt = primaryReturnedText.count > 200
+                    ? "\(systemPrompt)\n【重要】上一次输出未通过 JSON 校验：请严格只输出扁平合法 JSON，所有字段值均为纯字符串（durationSeconds 为数字），禁止嵌套对象或数组，字符串内禁止使用英文双引号。"
+                    : systemPrompt
                 self.storyboardStatus = "切换至 \(retryModel) 重试生成完整分镜 JSON…"
                 do {
                     let retryRes = try await chatStore.runStatelessChat(
                         messages: messages,
-                        systemPrompt: systemPrompt,
+                        systemPrompt: retrySystemPrompt,
                         deepThinking: false,
                         overrideModelID: retryModel,
                         includeWarningsInAnswer: false,
@@ -2052,7 +2105,8 @@ final class WuMindShortDramaStore: ObservableObject {
         preferredManagedModelID: String? = nil,
         reshootInstruction: String,
         keepDialogueAndVoice: Bool,
-        updatedDialogue: String?
+        updatedDialogue: String?,
+        bypassReferenceImages: Bool = false
     ) {
         shotTasksByID[shotID]?.cancel()
         shotErrorByID.removeValue(forKey: shotID)
@@ -2065,7 +2119,8 @@ final class WuMindShortDramaStore: ObservableObject {
                 reshootInstruction: reshootInstruction,
                 keepDialogueAndVoice: keepDialogueAndVoice,
                 updatedDialogue: updatedDialogue,
-                suppressGlobalError: false
+                suppressGlobalError: false,
+                bypassReferenceImages: bypassReferenceImages
             )
         }
         shotTasksByID[shotID] = t
@@ -2080,7 +2135,8 @@ final class WuMindShortDramaStore: ObservableObject {
         reshootInstruction: String,
         keepDialogueAndVoice: Bool,
         updatedDialogue: String?,
-        suppressGlobalError: Bool
+        suppressGlobalError: Bool,
+        bypassReferenceImages: Bool = false
     ) async -> Bool {
         guard let shot = project.shots.first(where: { $0.id == shotID }) else { return false }
         let useManaged = WuMindStore.shared.channel == .managed
@@ -2227,11 +2283,12 @@ final class WuMindShortDramaStore: ObservableObject {
         let projectID = currentProject.id
         let shotTitle = shot.title
         let gatewayBaseURL = WuMindStore.shared.gatewayBaseURL
-        let idempotencyKey = "drama-\(projectID.uuidString.prefix(8))-\(shotID.uuidString.prefix(8))-t\(nextTakeNumber)"
+        let idempotencyKey = "drama-\(projectID.uuidString.prefix(8))-\(shotID.uuidString.prefix(8))-t\(nextTakeNumber)" + (bypassReferenceImages ? "-noref" : "")
         let taskChainID = "drama-\(projectID.uuidString)"
-        let modelSupportsRef = (managedModel?.supportedParams?.supportsInputReference == true)
+        let rawModelSupportsRef = (managedModel?.supportedParams?.supportsInputReference == true)
             || (managedModel?.supportsReferenceImage == true)
             || engine.supportsReferenceImage
+        let modelSupportsRef = !bypassReferenceImages && rawModelSupportsRef
         let modelSupportsNativeAudio = managedModel?.supportedParams?.supportsNativeAudio ?? true
         let audioMode = currentProject.audioMode
         let requestNativeAudio = (audioMode != .unifiedNeuralDubbing) && modelSupportsNativeAudio
@@ -2288,9 +2345,9 @@ final class WuMindShortDramaStore: ObservableObject {
         var upstreamConfirmedFailed = false
         do {
             // Stage 0: 3-Layer Character Lock (Canonical Portrait -> Shot Keyframe Anchor -> Fallback Frame)
-            var chosenRefBase64: String? = initialReferenceImage
+            var chosenRefBase64: String? = bypassReferenceImages ? nil : initialReferenceImage
             var usedKeyframeAnchor = false
-            if useManaged, currentProject.autoLockCharacterPortraits, let char = character {
+            if !bypassReferenceImages, useManaged, currentProject.autoLockCharacterPortraits, let char = character {
                 var portraitB64 = char.referenceImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines)
                 if portraitB64 == nil || portraitB64?.isEmpty == true {
                     setShotProgress(.init(

@@ -9,6 +9,22 @@ import UIKit
 /// - 3-Layer face lock: canonical studio portrait + 9:16 first-frame anchor + optional last-frame transition + subject reference
 /// - Tappable visual storyboard cards with real rendered video thumbnails & fullscreen director studio sheet
 /// - Full-duration zero-drop 9:16 MP4 export with A/B track transitions, exact aligned subtitles, audio mixing & album save
+private func dramaModelMenuLabel(_ model: WuMindCatalogModel, activeRes: String) -> String {
+    let lower = model.id.lowercased()
+    let hint: String
+    if lower.contains("doubao-seedance") {
+        hint = " · 需无真人图"
+    } else if lower.contains("wan3.0-video")
+                || lower.contains("kling-v3-omni")
+                || lower == "happywan"
+                || lower.contains("minimax-h3") {
+        hint = " · 支持锁脸"
+    } else {
+        hint = ""
+    }
+    return "\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))\(hint)"
+}
+
 @MainActor
 struct WuMindShortDramaView: View {
     private enum DirectorStep: Int, CaseIterable, Identifiable {
@@ -834,7 +850,7 @@ struct WuMindShortDramaView: View {
                                         dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
                                     } label: {
                                         HStack {
-                                            Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
                                             if dramaStore.project.defaultManagedModelID == model.id { Image(systemName: "checkmark") }
                                         }
                                     }
@@ -848,7 +864,7 @@ struct WuMindShortDramaView: View {
                                         dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
                                     } label: {
                                         HStack {
-                                            Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
                                             if dramaStore.project.defaultManagedModelID == model.id { Image(systemName: "checkmark") }
                                         }
                                     }
@@ -862,7 +878,7 @@ struct WuMindShortDramaView: View {
                                         dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
                                     } label: {
                                         HStack {
-                                            Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
                                             if dramaStore.project.defaultManagedModelID == model.id { Image(systemName: "checkmark") }
                                         }
                                     }
@@ -1582,7 +1598,7 @@ private struct WuMindGlobalModelBar: View {
                                     dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
                                 } label: {
                                     HStack {
-                                        Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                        Text(dramaModelMenuLabel(model, activeRes: activeRes))
                                         if model.id == current.id { Image(systemName: "checkmark") }
                                     }
                                 }
@@ -1596,7 +1612,7 @@ private struct WuMindGlobalModelBar: View {
                                     dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
                                 } label: {
                                     HStack {
-                                        Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                        Text(dramaModelMenuLabel(model, activeRes: activeRes))
                                         if model.id == current.id { Image(systemName: "checkmark") }
                                     }
                                 }
@@ -1610,7 +1626,7 @@ private struct WuMindGlobalModelBar: View {
                                     dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
                                 } label: {
                                     HStack {
-                                        Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                        Text(dramaModelMenuLabel(model, activeRes: activeRes))
                                         if model.id == current.id { Image(systemName: "checkmark") }
                                     }
                                 }
@@ -1958,6 +1974,9 @@ private struct WuMindStoryboardShotCard: View {
             }
 
             if let shotError, !isRenderingThisShot {
+                let isRealPersonError = shotError.contains("真人认证")
+                    || shotError.contains("真人照片")
+                    || shotError.localizedCaseInsensitiveContains("real_person")
                 let isClosedError = shotError.contains("关闭")
                     || shotError.localizedCaseInsensitiveContains("closed")
                     || shotError.localizedCaseInsensitiveContains("unavailable")
@@ -1974,23 +1993,34 @@ private struct WuMindStoryboardShotCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(spacing: 8) {
-                        if isClosedError && chatStore.channel == .managed {
-                            Button("换模型重试") {
+                        if isRealPersonError && chatStore.channel == .managed {
+                            Button("改用锁脸模型重试") {
                                 dramaStore.switchShotToRecommendedModelAndRetry(shotID: shot.id)
                             }
                             .buttonStyle(YongPrimaryButtonStyle(compact: true))
+                            Button("去人脸图直出") {
+                                dramaStore.retryShotWithoutReferenceImages(shotID: shot.id)
+                            }
+                            .buttonStyle(YongSecondaryButtonStyle(compact: true))
+                        } else {
+                            if isClosedError && chatStore.channel == .managed {
+                                Button("换模型重试") {
+                                    dramaStore.switchShotToRecommendedModelAndRetry(shotID: shot.id)
+                                }
+                                .buttonStyle(YongPrimaryButtonStyle(compact: true))
+                            }
+                            Button("重试") {
+                                dramaStore.shootOrReshootSingleShot(
+                                    shotID: shot.id,
+                                    engine: shot.preferredEngine,
+                                    preferredManagedModelID: shot.preferredManagedModelID,
+                                    reshootInstruction: "",
+                                    keepDialogueAndVoice: true,
+                                    updatedDialogue: nil
+                                )
+                            }
+                            .buttonStyle(YongSecondaryButtonStyle(compact: true, destructive: true))
                         }
-                        Button("重试") {
-                            dramaStore.shootOrReshootSingleShot(
-                                shotID: shot.id,
-                                engine: shot.preferredEngine,
-                                preferredManagedModelID: shot.preferredManagedModelID,
-                                reshootInstruction: "",
-                                keepDialogueAndVoice: true,
-                                updatedDialogue: nil
-                            )
-                        }
-                        .buttonStyle(YongSecondaryButtonStyle(compact: true, destructive: true))
                         Spacer()
                     }
                 }
@@ -2018,7 +2048,7 @@ private struct WuMindStoryboardShotCard: View {
                                         Haptics.tap()
                                     } label: {
                                         HStack {
-                                            Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
                                             if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
                                         }
                                     }
@@ -2033,7 +2063,7 @@ private struct WuMindStoryboardShotCard: View {
                                         Haptics.tap()
                                     } label: {
                                         HStack {
-                                            Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
                                             if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
                                         }
                                     }
@@ -2048,7 +2078,7 @@ private struct WuMindStoryboardShotCard: View {
                                         Haptics.tap()
                                     } label: {
                                         HStack {
-                                            Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))")
+                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
                                             if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
                                         }
                                     }
@@ -2507,21 +2537,21 @@ struct WuMindShotDetailStudioSheet: View {
                                     if !economy.isEmpty {
                                         Section("极速省钱（推荐日常）") {
                                             ForEach(economy) { model in
-                                                Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))").tag(model.id)
+                                                Text(dramaModelMenuLabel(model, activeRes: activeRes)).tag(model.id)
                                             }
                                         }
                                     }
                                     if !balanced.isEmpty {
                                         Section("均衡声画") {
                                             ForEach(balanced) { model in
-                                                Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))").tag(model.id)
+                                                Text(dramaModelMenuLabel(model, activeRes: activeRes)).tag(model.id)
                                             }
                                         }
                                     }
                                     if !flagship.isEmpty {
                                         Section("电影旗舰（高价慎选）") {
                                             ForEach(flagship) { model in
-                                                Text("\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))").tag(model.id)
+                                                Text(dramaModelMenuLabel(model, activeRes: activeRes)).tag(model.id)
                                             }
                                         }
                                     }
