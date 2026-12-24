@@ -1877,6 +1877,64 @@ public enum WuMindShortDramaEngine {
         """
     }
 
+    public static func scriptImportSystemPrompt(
+        rawScript: String,
+        genre: WuMindDramaGenre,
+        targetDurationSeconds: Int,
+        aspectRatio: WuMindDramaAspectRatio = .portrait9x16
+    ) -> String {
+        let clampedDuration = max(30, min(180, targetDurationSeconds))
+        let trimmed = rawScript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cappedScript = trimmed.count > 10_000 ? String(trimmed.prefix(10_000)) : trimmed
+        return """
+        你是专业影视分镜统筹与执行导演。用户提供了一份【现有剧本 / 小说节选 / 对白稿】，请将其忠实拆解为可直接拍摄的 \(aspectRatio.label) 结构化分镜脚本 JSON。
+        绝对忠实原则（最高优先级）：
+        1. 严禁篡改原故事走向、严禁删减关键情节、严禁替换或捏造人物姓名（严格保留原文中的角色名称，严禁改成“主角A/对手B”）。
+        2. 尽量原封不动保留原文台词！若单句台词过长超过单镜自然语速，只允许拆分为相邻两镜衔接，不要重写台词含义。
+        3. 若原文缺少画面描述、运镜、景别、光影或音效，请以专业导演标准补齐全部拍摄细节字段：
+           - `storyBeatTag`：黄金钩子 / 悬念推进 / 冲突升级 / 高潮反转 / 卡点尾钩
+           - `sceneSetting`：具体地点、时间天气、主辅光源与色温氛围（20~40字）
+           - `framing`：远景 / 全景 / 中景 / 近景 / 特写
+           - `cameraMovement`：具体运镜方式描述
+           - `cameraPreset`：仅可取 staticLock / slowPushIn / slowPullOut / panLeft / panRight / orbit / lowAngle / handheld / dollyZoom
+           - `actionBeat`：起→承→转肢体动作、眼神与微表情节拍，说话镜确保嘴唇清晰面向镜头（30~60字）
+           - `visualPrompt`：60~120字电影级中文画面描述（含 \(aspectRatio.shortLabel) 构图、景深、光影、服装连续性与口型朝向）
+           - `emotionTone`：说话情绪与语气指导
+           - `sfxCue`：环境声与动作音效设计
+           - `durationSeconds`：仅取 6、8 或 10（数字类型），参考单集目标约 \(clampedDuration) 秒及题材「\(genre.rawValue)」。
+        4. 为每位出场角色生成严谨的 `appearanceTag`（年龄/脸型五官/固定发型/固定服装材质颜色/配饰）与合适的 `voice`（warmFemale / brightFemale / steadyMale / deepMale / narrator）。
+        5. 所有字段值必须是单层纯字符串（除 `durationSeconds` 为数字外），字符串内部引用请用「」或“”，禁止未转义英文双引号 `"`，只输出严格合法的 JSON，不要任何解释文字。
+        {
+          "title": "从剧本提取的剧名",
+          "episodeSynopsis": "60~100字忠实概括原文情节",
+          "visualStyleAnchor": "统一摄影风格、镜头质感与光影色温",
+          "characters": [
+            { "name": "原角色名", "roleSummary": "角色定位", "appearanceTag": "固定外形与服装", "voice": "brightFemale" }
+          ],
+          "shots": [
+            {
+              "title": "简洁镜头名",
+              "storyBeatTag": "黄金钩子",
+              "sceneSetting": "地点时间光影",
+              "framing": "近景",
+              "cameraMovement": "缓慢推镜",
+              "cameraPreset": "slowPushIn",
+              "actionBeat": "动作与表情节拍",
+              "visualPrompt": "60~120字电影级中文画面描述",
+              "characterName": "原角色名",
+              "dialogue": "保留原文台词",
+              "emotionTone": "情绪与语气",
+              "sfxCue": "环境音与音效",
+              "durationSeconds": 6
+            }
+          ]
+        }
+
+        用户提供的原始剧本：
+        \(cappedScript)
+        """
+    }
+
     public static func scriptPolishSystemPrompt(for project: WuMindShortDramaProject) -> String {
         let draft = exportScriptMarkdown(for: project)
         let targetSec = max(60, min(180, project.targetDurationSeconds))

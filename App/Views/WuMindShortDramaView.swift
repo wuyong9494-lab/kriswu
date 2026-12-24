@@ -3,6 +3,7 @@ import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Flagship WUMIND Short-Drama Studio (短剧工坊) benchmarked against Kling (可灵) & Jimeng (即梦):
 /// - Global & per-shot multi-model switching (Kling 3.0 Omni / Seedance 2.5 / 2.0 / Wan 3.0 / HappyWan / MiniMax H3 / Gemini Omni / Veo 3.1 / Sora 2)
@@ -13,7 +14,7 @@ private func dramaModelMenuLabel(_ model: WuMindCatalogModel, activeRes: String)
     let lower = model.id.lowercased()
     let hint: String
     if lower.contains("doubao-seedance") {
-        hint = " · 需无真人图"
+        hint = " · 文生直出"
     } else if lower.contains("wan3.0-video")
                 || lower.contains("kling-v3-omni")
                 || lower == "happywan"
@@ -62,6 +63,7 @@ struct WuMindShortDramaView: View {
     @State private var cameraControlShot: WuMindDramaShot?
     @State private var extendShotTarget: WuMindDramaShot?
     @State private var lipSyncShotTarget: WuMindDramaShot?
+    @State private var showingImportScriptSheet = false
     @State private var showingNextEpisodeSheet = false
     @State private var showingDramaSettingsSheet = false
     @State private var showing1080pUpgradeConfirm = false
@@ -280,6 +282,15 @@ struct WuMindShortDramaView: View {
         .sheet(isPresented: $showingMultiPlatformPublish) {
             WuMindMultiPlatformPublishSheet()
                 .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showingImportScriptSheet) {
+            WuMindImportScriptSheet(
+                dramaStore: dramaStore,
+                chatStore: chatStore,
+                defaultGenre: selectedGenre,
+                defaultDurationSeconds: targetDuration
+            )
+            .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showingNextEpisodeSheet) {
             WuMindNextEpisodeSheet(
@@ -541,11 +552,103 @@ struct WuMindShortDramaView: View {
 
     // MARK: - Step 1: Script
 
+    private var dramaQuickActionsBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                premiseFocused = false
+                dramaStore.createBlankProject()
+                premiseInput = ""
+                Haptics.tap()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    premiseFocused = true
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 16, weight: .bold))
+                    Text("新建剧本")
+                        .font(.system(size: 15, weight: .bold))
+                }
+                .foregroundStyle(Color.black)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("ai.drama.newBlank")
+
+            Button {
+                premiseFocused = false
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                showingImportScriptSheet = true
+                Haptics.tap()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("导入脚本")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.22), lineWidth: 0.8)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("ai.drama.importScript")
+
+            Menu {
+                Section("按需载入示例剧本（不会自动弹出）") {
+                    ForEach(WuMindShortDramaStore.SampleDramaTemplate.allCases) { tpl in
+                        Button {
+                            premiseFocused = false
+                            dramaStore.loadSampleTemplate(tpl)
+                            Haptics.tap()
+                        } label: {
+                            Label(tpl.title, systemImage: "film")
+                        }
+                    }
+                }
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("示例")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                .frame(width: 52, height: 48)
+                .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6)
+                )
+            }
+            .tint(Color.white)
+            .accessibilityIdentifier("ai.drama.loadSample")
+        }
+    }
+
     private var scriptStepView: some View {
         VStack(alignment: .leading, spacing: 14) {
+            dramaQuickActionsBar
+
             premiseComposerCard
 
-            if !dramaStore.project.shots.isEmpty {
+            if dramaStore.project.shots.isEmpty {
+                AppSectionCard {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("空白创作台已就绪")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.white)
+                        Text("在上方输入故事创意生成分镜，或点击「导入脚本」直接粘贴 / 选择 .txt / .md 剧本文件。示例剧本仅在你点击右上「示例」时才会载入。")
+                            .font(WuMindStudioTheme.Typo.meta)
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    }
+                }
+            } else {
                 let overCount = dramaStore.project.shots.filter {
                     WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: $0.dialogue, shotSeconds: $0.durationSeconds).isOverBudget
                 }.count
@@ -1175,27 +1278,6 @@ struct WuMindShortDramaView: View {
                         compactBadge(icon: "aspectratio", text: dramaStore.project.aspectRatio.shortLabel)
                     }
                     .tint(.primary)
-
-                    Button {
-                        premiseFocused = false
-                        dramaStore.loadSampleDrama()
-                        Haptics.tap()
-                    } label: {
-                        compactBadge(icon: "sparkles", text: "样板剧")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("ai.drama.loadSample")
-
-                    Button {
-                        premiseFocused = false
-                        dramaStore.createBlankProject()
-                        premiseInput = ""
-                        Haptics.tap()
-                    } label: {
-                        compactBadge(icon: "plus.rectangle", text: "新建")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("ai.drama.newBlank")
                 }
             }
 
@@ -3886,4 +3968,273 @@ private struct WuMindDramaSettingsSheet: View {
         }
     }
 }
+
+@MainActor
+private struct WuMindImportScriptSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var dramaStore: WuMindShortDramaStore
+    @ObservedObject var chatStore: WuMindStore
+
+    @State private var titleHint: String = ""
+    @State private var rawScript: String = ""
+    @State private var selectedGenre: WuMindDramaGenre
+    @State private var targetDurationSeconds: Int
+    @State private var showingFileImporter = false
+    @State private var importErrorMessage: String?
+
+    init(
+        dramaStore: WuMindShortDramaStore,
+        chatStore: WuMindStore,
+        defaultGenre: WuMindDramaGenre,
+        defaultDurationSeconds: Int
+    ) {
+        self.dramaStore = dramaStore
+        self.chatStore = chatStore
+        _selectedGenre = State(initialValue: defaultGenre)
+        _targetDurationSeconds = State(initialValue: defaultDurationSeconds)
+    }
+
+    private var allowedTypes: [UTType] {
+        var types: [UTType] = [.plainText]
+        if let md = UTType(filenameExtension: "md") {
+            types.append(md)
+        }
+        return types
+    }
+
+    private func decodeScriptFile(from url: URL) throws -> String {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+        }
+        let data = try Data(contentsOf: url)
+        if let utf8 = String(data: data, encoding: .utf8) {
+            return utf8
+        }
+        if let utf16 = String(data: data, encoding: .utf16) {
+            return utf16
+        }
+        let gbEncoding = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+            )
+        )
+        if let gb = String(data: data, encoding: gbEncoding) {
+            return gb
+        }
+        throw NSError(
+            domain: "WuMindImportScript",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "无法识别文件编码，请另存为 UTF-8 格式的 .txt 或 .md 文件。"]
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    TextField("剧名（选填，留空自动从脚本提取）", text: $titleHint)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.white)
+                        .padding(12)
+                        .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+
+                    HStack(spacing: 8) {
+                        Button {
+                            importErrorMessage = nil
+                            showingFileImporter = true
+                            Haptics.tap()
+                        } label: {
+                            Label("从文件导入 (.txt/.md)", systemImage: "doc.badge.plus")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            importErrorMessage = nil
+                            if let pasted = UIPasteboard.general.string, !pasted.isEmpty {
+                                rawScript = pasted
+                                Haptics.success()
+                            } else {
+                                importErrorMessage = "剪贴板中没有可粘贴的文本。"
+                                Haptics.warning()
+                            }
+                        } label: {
+                            Label("粘贴", systemImage: "doc.on.clipboard")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 38)
+                                .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            rawScript = ""
+                            importErrorMessage = nil
+                            Haptics.tap()
+                        } label: {
+                            Text("清空")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 38)
+                                .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(rawScript.isEmpty)
+                    }
+
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $rawScript)
+                            .scrollContentBackground(.hidden)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.white)
+                            .frame(minHeight: 220)
+                            .padding(10)
+                            .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+
+                        if rawScript.isEmpty {
+                            Text("在此粘贴现有脚本、小说节选或人物对话，例如：\n第一场 雨夜码头\n周野：别动，箱子里的航图被调包了。\n沈微：不可能，钥匙一直在我手里。")
+                                .font(.subheadline)
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
+                                .padding(16)
+                                .allowsHitTesting(false)
+                        }
+                    }
+
+                    HStack {
+                        Text("忠实保留原角色名、剧情节拍与台词，AI 仅补齐景别/光影/运镜/音效。")
+                            .font(.caption2)
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                        Spacer()
+                        Text("已输入 \(rawScript.count) 字")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    }
+
+                    if let importErrorMessage {
+                        Text(importErrorMessage)
+                            .font(.caption)
+                            .foregroundStyle(Color.orange)
+                    }
+
+                    HStack(spacing: 10) {
+                        Menu {
+                            ForEach(WuMindDramaGenre.allCases) { genre in
+                                Button(genre.rawValue) { selectedGenre = genre }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "theatermasks")
+                                Text(selectedGenre.rawValue)
+                                Image(systemName: "chevron.down").font(.system(size: 10))
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(WuMindStudioTheme.cinemaSurface, in: Capsule())
+                            .overlay(Capsule().stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+                        }
+                        .tint(Color.white)
+
+                        Menu {
+                            Button("60 秒（标准完整集）") { targetDurationSeconds = 60 }
+                            Button("75 秒（强剧情中集）") { targetDurationSeconds = 75 }
+                            Button("90 秒（高密度反转集）") { targetDurationSeconds = 90 }
+                            Button("120 秒（完整双分钟集）") { targetDurationSeconds = 120 }
+                            Divider()
+                            Button("36 秒（短测草稿）") { targetDurationSeconds = 36 }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "timer")
+                                Text("目标约 \(targetDurationSeconds) 秒")
+                                Image(systemName: "chevron.down").font(.system(size: 10))
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(WuMindStudioTheme.cinemaSurface, in: Capsule())
+                            .overlay(Capsule().stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+                        }
+                        .tint(Color.white)
+
+                        Spacer()
+                    }
+
+                    Button {
+                        let cleaned = rawScript.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleaned.isEmpty else {
+                            importErrorMessage = "请先粘贴脚本或选择 .txt / .md 文件。"
+                            Haptics.warning()
+                            return
+                        }
+                        dramaStore.importScript(
+                            rawText: cleaned,
+                            titleHint: titleHint,
+                            genre: selectedGenre,
+                            targetDurationSeconds: targetDurationSeconds,
+                            using: chatStore
+                        )
+                        dismiss()
+                    } label: {
+                        Label("智能拆解为分镜剧本", systemImage: "wand.and.stars")
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                    }
+                    .buttonStyle(YongPrimaryButtonStyle())
+                    .disabled(rawScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dramaStore.isGeneratingStoryboard)
+                    .padding(.top, 4)
+                }
+                .padding(16)
+            }
+            .background(WuMindStudioTheme.cinemaBG)
+            .preferredColorScheme(.dark)
+            .navigationTitle("导入脚本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { dismiss() }
+                        .foregroundStyle(Color.white)
+                }
+            }
+            .fileImporter(
+                isPresented: $showingFileImporter,
+                allowedContentTypes: allowedTypes,
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let first = urls.first else { return }
+                    do {
+                        let content = try decodeScriptFile(from: first)
+                        rawScript = content
+                        if titleHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            let base = first.deletingPathExtension().lastPathComponent
+                            if !base.isEmpty { titleHint = base }
+                        }
+                        importErrorMessage = nil
+                        Haptics.success()
+                    } catch {
+                        importErrorMessage = error.localizedDescription
+                        Haptics.warning()
+                    }
+                case .failure(let error):
+                    importErrorMessage = "读取文件失败：\(error.localizedDescription)"
+                    Haptics.warning()
+                }
+            }
+        }
+    }
+}
+
 

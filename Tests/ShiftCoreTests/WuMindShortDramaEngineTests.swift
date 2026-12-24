@@ -1193,6 +1193,79 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertNil(decodedLegacy.originalVideoFilename)
         XCTAssertEqual(decodedLegacy.videoFilename, "shot_1_take1.mp4")
     }
+
+    func testScriptImportSystemPromptAndParsePreservesDialogue() {
+        let rawScript = """
+        《海港密码》
+        第一场 雾夜码头
+        周野：别动，箱子里的航图已经被调包了。
+        沈微：不可能，钥匙从昨晚到现在一直挂在我脖子上。
+        """
+        let prompt = WuMindShortDramaEngine.scriptImportSystemPrompt(
+            rawScript: rawScript,
+            genre: .suspense,
+            targetDurationSeconds: 60,
+            aspectRatio: .portrait9x16
+        )
+        XCTAssertTrue(prompt.contains("周野：别动，箱子里的航图已经被调包了。"))
+        XCTAssertTrue(prompt.contains("严禁替换或捏造人物姓名"))
+        XCTAssertTrue(prompt.contains("保留原文台词"))
+
+        let importedJSON = """
+        {
+          "title": "海港密码",
+          "episodeSynopsis": "雾夜码头周野发现箱中航图被调包，沈微坚称钥匙从未离身。",
+          "visualStyleAnchor": "冷灰海雾电影写实摄影",
+          "characters": [
+            { "name": "周野", "roleSummary": "港务调查员", "appearanceTag": "30岁男性深色风衣", "voice": "deepMale" },
+            { "name": "沈微", "roleSummary": "档案保管员", "appearanceTag": "26岁女性米白针织衫", "voice": "warmFemale" }
+          ],
+          "shots": [
+            {
+              "title": "码头拦阻",
+              "storyBeatTag": "黄金钩子",
+              "sceneSetting": "深夜雾中集装箱码头，橙色探照灯穿透海雾",
+              "framing": "中景",
+              "cameraMovement": "缓慢推镜",
+              "cameraPreset": "slowPushIn",
+              "actionBeat": "周野抬手按住箱盖，正面看向沈微说话",
+              "visualPrompt": "9:16 雾夜码头，冷蓝海雾与暖橙灯光交错，周野神色紧绷面向镜头开口",
+              "characterName": "周野",
+              "dialogue": "别动，箱子里的航图已经被调包了。",
+              "emotionTone": "压抑警告",
+              "sfxCue": "海浪拍岸与远方汽笛",
+              "durationSeconds": 6
+            },
+            {
+              "title": "钥匙对质",
+              "storyBeatTag": "冲突升级",
+              "sceneSetting": "码头集装箱阴影下，探照灯斜照面庞",
+              "framing": "近景",
+              "cameraMovement": "固定机位",
+              "cameraPreset": "staticLock",
+              "actionBeat": "沈微攥紧颈间铜钥匙迎视镜头反驳",
+              "visualPrompt": "9:16 竖屏近景，沈微眉心紧锁展示颈间铜钥匙，眼神坚定",
+              "characterName": "沈微",
+              "dialogue": "不可能，钥匙从昨晚到现在一直挂在我脖子上。",
+              "emotionTone": "震惊而坚定",
+              "sfxCue": "金属轻响与低频风声",
+              "durationSeconds": 6
+            }
+          ]
+        }
+        """
+        let parsed = WuMindShortDramaEngine.parseStoryboardStrict(
+            from: importedJSON,
+            premise: rawScript,
+            genre: .suspense,
+            targetDurationSeconds: 60
+        )
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.title, "海港密码")
+        XCTAssertEqual(parsed?.characters.map(\.name), ["周野", "沈微"])
+        XCTAssertEqual(parsed?.shots.first?.dialogue, "别动，箱子里的航图已经被调包了。")
+        XCTAssertEqual(parsed?.shots.last?.dialogue, "不可能，钥匙从昨晚到现在一直挂在我脖子上。")
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

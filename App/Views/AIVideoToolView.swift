@@ -154,6 +154,7 @@ struct AIVideoToolView: View {
     @State private var isEnhancingPrompt: Bool = false
     @State private var toastMessage: String? = nil
     @State private var recentJobBadges: [(id: String, model: String, status: String)] = []
+    @State private var showVideoInspirations: Bool = false
 
     private var selectedCharacterAsset: WuMindCharacterAsset? {
         guard let id = selectedCharacterAssetID else { return nil }
@@ -776,32 +777,51 @@ struct AIVideoToolView: View {
     }
 
     private var emptyStage: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("镜头示例")
-                .font(DS.Font.headline)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                Haptics.tap()
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showVideoInspirations.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: showVideoInspirations ? "chevron.down" : "sparkles")
+                        .font(.caption.weight(.semibold))
+                    Text(showVideoInspirations ? "收起镜头灵感示例" : "查看镜头灵感示例")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, DS.Space.s)
+                .frame(minHeight: 40)
+                .background(cardBg, in: RoundedRectangle(cornerRadius: DS.Radius.m))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.m).strokeBorder(WuMindStudioTheme.cinemaBorder))
+            }
+            .buttonStyle(.plain)
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 290 : 146), spacing: DS.Space.xs)], spacing: DS.Space.xs) {
-                ForEach(Self.inspirations) { card in
-                    Button {
-                        Haptics.tap()
-                        prompt = card.prompt
-                        promptFocused = true
-                    } label: {
-                        VStack(alignment: .leading, spacing: DS.Space.xs) {
-                            Label(card.title, systemImage: card.icon)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Text(card.subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+            if showVideoInspirations {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 290 : 146), spacing: DS.Space.xs)], spacing: DS.Space.xs) {
+                    ForEach(Self.inspirations) { card in
+                        Button {
+                            Haptics.tap()
+                            prompt = card.prompt
+                            promptFocused = true
+                        } label: {
+                            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                                Label(card.title, systemImage: card.icon)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text(card.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                            .padding(DS.Space.s)
+                            .background(cardBg, in: RoundedRectangle(cornerRadius: DS.Radius.m))
+                            .overlay(RoundedRectangle(cornerRadius: DS.Radius.m).strokeBorder(WuMindStudioTheme.cinemaBorder))
                         }
-                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                        .padding(DS.Space.s)
-                        .background(cardBg, in: RoundedRectangle(cornerRadius: DS.Radius.m))
-                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.m).strokeBorder(WuMindStudioTheme.cinemaBorder))
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }

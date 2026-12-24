@@ -39,6 +39,23 @@ final class WuMindShortDramaStore: ObservableObject {
         static let klingBaseURL = "wumind.drama.kling.baseURL"
         static let douyinAccountName = "wumind.drama.douyin.accountName"
         static let maxParallelShots = "wumind.drama.maxParallelShots"
+        static let cleanedDefaultSample = "wumind.drama.cleanedDefaultSample.v1"
+    }
+
+    enum SampleDramaTemplate: String, CaseIterable, Identifiable {
+        case rainStationSuspense
+        case boardroomTwist
+        case timeLoopDuty
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .rainStationSuspense: return "深夜值班室的秘密（悬疑反转）"
+            case .boardroomTwist: return "顶层会议室的匿名录音（都市爽剧）"
+            case .timeLoopDuty: return "第 7 次日落校准（轻科幻）"
+            }
+        }
     }
 
     @Published var project: WuMindShortDramaProject
@@ -170,22 +187,21 @@ final class WuMindShortDramaStore: ObservableObject {
             self.maxParallelShots = max(1, min(4, parsedPar))
         }
 
-        let initialProject: WuMindShortDramaProject
-        if let restored = Self.loadSavedProject(ownerID: owner) {
-            initialProject = restored
-        } else {
-            initialProject = WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: Self.initialPreferredEngine())
+        let initialResult = Self.resolveInitialProject(ownerID: owner)
+        self.project = initialResult.project
+        var loadedEpisodes = Self.loadSavedEpisodes(ownerID: owner, fallback: initialResult.project)
+        if let cleanedID = initialResult.removedUntouchedSampleID {
+            loadedEpisodes.removeAll { $0.id == cleanedID }
         }
-        self.project = initialProject
-        self.episodes = Self.loadSavedEpisodes(ownerID: owner, fallback: initialProject)
+        self.episodes = loadedEpisodes
 
         let authorized = Keychain.douyinOpenID != nil && Keychain.douyinAccessToken != nil
-        if let savedVariants = Self.loadSavedPublishVariants(projectID: initialProject.id),
+        if let savedVariants = Self.loadSavedPublishVariants(projectID: initialResult.project.id),
            savedVariants.count == WuMindPublishPlatform.allCases.count {
             self.publishVariants = savedVariants
         } else {
             self.publishVariants = WuMindMultiPlatformPublishEngine.buildVariants(
-                from: initialProject,
+                from: initialResult.project,
                 douyinAccountName: savedDouyinName,
                 douyinAuthorized: authorized
             )
@@ -232,21 +248,59 @@ final class WuMindShortDramaStore: ObservableObject {
         let savedDouyinName = Self.readSetting(prefix: DefaultsKey.douyinAccountName, ownerID: normalized) ?? ""
         douyinAccountName = savedDouyinName
 
-        let nextProject = Self.loadSavedProject(ownerID: normalized)
-            ?? WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: Self.initialPreferredEngine())
-        project = nextProject
-        episodes = Self.loadSavedEpisodes(ownerID: normalized, fallback: nextProject)
+        let nextResult = Self.resolveInitialProject(ownerID: normalized)
+        project = nextResult.project
+        var nextEpisodes = Self.loadSavedEpisodes(ownerID: normalized, fallback: nextResult.project)
+        if let cleanedID = nextResult.removedUntouchedSampleID {
+            nextEpisodes.removeAll { $0.id == cleanedID }
+        }
+        episodes = nextEpisodes
         let authorized = Keychain.douyinOpenID != nil && Keychain.douyinAccessToken != nil
-        if let savedVariants = Self.loadSavedPublishVariants(projectID: nextProject.id),
+        if let savedVariants = Self.loadSavedPublishVariants(projectID: nextResult.project.id),
            savedVariants.count == WuMindPublishPlatform.allCases.count {
             publishVariants = savedVariants
         } else {
             publishVariants = WuMindMultiPlatformPublishEngine.buildVariants(
-                from: nextProject,
+                from: nextResult.project,
                 douyinAccountName: savedDouyinName,
                 douyinAuthorized: authorized
             )
         }
+    }
+
+    static func makeBlankProject(title: String = "未命名短剧") -> WuMindShortDramaProject {
+        WuMindShortDramaProject(
+            title: title,
+            premise: "",
+            genre: .suspense,
+            targetDurationSeconds: 60,
+            characters: [],
+            shots: [],
+            globalSubtitlesEnabled: true,
+            globalVoiceoverEnabled: false
+        )
+    }
+
+    private static func isUntouchedLegacySample(_ project: WuMindShortDramaProject) -> Bool {
+        project.title == "深夜值班室的秘密" && project.shots.allSatisfy { !$0.isRendered }
+    }
+
+    private static func resolveInitialProject(ownerID: String) -> (project: WuMindShortDramaProject, removedUntouchedSampleID: UUID?) {
+        let cleanedKey = WuMindAccountStorageScope.scopedDefaultsKey(prefix: DefaultsKey.cleanedDefaultSample, ownerID: ownerID)
+        let alreadyCleaned = UserDefaults.standard.string(forKey: cleanedKey) == "1"
+        if let restored = loadSavedProject(ownerID: ownerID) {
+            if !alreadyCleaned {
+                UserDefaults.standard.set("1", forKey: cleanedKey)
+                if isUntouchedLegacySample(restored) {
+                    return (makeBlankProject(), restored.id)
+                }
+            }
+            return (restored, nil)
+        }
+        if !alreadyCleaned {
+            UserDefaults.standard.set("1", forKey: cleanedKey)
+        }
+        return (makeBlankProject(), nil)
     }
 
     private static func initialPreferredEngine() -> WuMindDramaVideoEngine {
@@ -1746,12 +1800,285 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     func loadSampleDrama() {
+        loadSampleTemplate(.rainStationSuspense)
+    }
+
+    func loadSampleTemplate(_ template: SampleDramaTemplate) {
         cancelActiveTask()
         exportedMP4URL = nil
         lastError = nil
-        project = WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: preferredConfiguredEngine())
-        lastNotice = "已载入 6 镜 36 秒竖屏悬疑样板，可直接试剪、配参考图或单镜生成与重拍。"
+        let engine = preferredConfiguredEngine()
+        switch template {
+        case .rainStationSuspense:
+            project = WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: engine)
+        case .boardroomTwist:
+            let su = WuMindDramaCharacter(
+                name: "苏晚",
+                roleSummary: "法务总监",
+                appearanceTag: "29岁中国女性，冷白皮干练短发，身穿米白色修身西装套装内搭黑色丝质衬衫，戴细框金丝眼镜，气场沉静锐利",
+                voicePreset: .brightFemale
+            )
+            let gu = WuMindDramaCharacter(
+                name: "顾沉",
+                roleSummary: "集团副总",
+                appearanceTag: "35岁中国男性，深邃眉眼背头造型，身穿炭黑色双排扣定制西装与酒红领带，神情傲慢微沉",
+                voicePreset: .deepMale
+            )
+            project = WuMindShortDramaProject(
+                title: "顶层会议室的匿名录音",
+                premise: "董事会上副总准备甩锅法务总监，她却当众放出三分钟前录下的加密通话。",
+                genre: .urban,
+                targetDurationSeconds: 36,
+                visualStyleAnchor: WuMindShortDramaEngine.defaultVisualStyleAnchor(for: .urban),
+                autoLockCharacterPortraits: true,
+                audioMode: .smartAuto,
+                characters: [su, gu],
+                shots: [
+                    WuMindDramaShot(
+                        title: "第1镜·公开问责",
+                        cameraFraming: .wide,
+                        cameraMovement: "低机位缓推",
+                        visualPrompt: "9:16 竖屏现代奢华顶层落地窗会议室，冷白顶光下炭黑西装男子拍桌指责，城市高楼背景虚化",
+                        dialogue: "苏总监，这份亏空合同签的可是你的名字。",
+                        characterID: gu.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第2镜·冷静迎击",
+                        cameraFraming: .closeUp,
+                        cameraMovement: "稳步推近",
+                        visualPrompt: "9:16 竖屏电影级近景，米白西装女子淡定摘下眼镜放在会议桌上，嘴角微扬直视镜头",
+                        dialogue: "顾总急什么，真正的签字人还没进门呢。",
+                        characterID: su.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第3镜·投屏反转",
+                        cameraFraming: .medium,
+                        cameraMovement: "快切横移",
+                        visualPrompt: "9:16 竖屏会议室大屏骤然亮起音频波形图，众人惊讶抬头，女子轻点平板播放键",
+                        dialogue: "听听这段录音，是谁凌晨两点改了审批权限？",
+                        characterID: su.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第4镜·局势逆转",
+                        cameraFraming: .closeUp,
+                        cameraMovement: "微晃手持",
+                        visualPrompt: "9:16 竖屏特写，炭黑西装男子瞳孔骤缩冷汗微渗，背景玻璃窗映出刺眼日光",
+                        dialogue: "你……你什么时候把我私人电话录音的？",
+                        characterID: gu.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第5镜·绝杀底牌",
+                        cameraFraming: .medium,
+                        cameraMovement: "环绕慢推",
+                        visualPrompt: "9:16 竖屏电影光影，女子起身合上文件夹环视全场，身后落地窗光线洒出轮廓光",
+                        dialogue: "就在你让我背锅的前五分钟，审计已经到了楼下。",
+                        characterID: su.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第6镜·电梯尾钩",
+                        cameraFraming: .extremeCloseUp,
+                        cameraMovement: "急推定格",
+                        visualPrompt: "9:16 竖屏高对比特写，电梯门缓缓打开映出数名西装审计员身影，女子手机亮起『董事会密件』",
+                        dialogue: "顾总，真正的好戏，现在才刚开始。",
+                        characterID: su.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                ]
+            )
+        case .timeLoopDuty:
+            let qiao = WuMindDramaCharacter(
+                name: "乔夏",
+                roleSummary: "光学校准师",
+                appearanceTag: "26岁中国女性，短卷发琥珀色瞳孔，身穿浅灰工装冲锋衣配橙色反光胸牌，手腕戴复古银表",
+                voicePreset: .warmFemale
+            )
+            let lu = WuMindDramaCharacter(
+                name: "陆行",
+                roleSummary: "观测站站长",
+                appearanceTag: "34岁中国男性，瘦削清晰侧脸戴黑框眼镜，身穿深藏青科研棉服内搭白色圆领T恤，神色疲惫克制",
+                voicePreset: .steadyMale
+            )
+            project = WuMindShortDramaProject(
+                title: "第 7 次日落校准",
+                premise: "高原观测站连续七天停在日落前十分钟，光学师发现只有自己的旧银表还在往前走。",
+                genre: .sciFi,
+                targetDurationSeconds: 36,
+                visualStyleAnchor: WuMindShortDramaEngine.defaultVisualStyleAnchor(for: .sciFi),
+                autoLockCharacterPortraits: true,
+                audioMode: .smartAuto,
+                characters: [qiao, lu],
+                shots: [
+                    WuMindDramaShot(
+                        title: "第1镜·静止晚霞",
+                        cameraFraming: .wide,
+                        cameraMovement: "航拍慢推",
+                        visualPrompt: "9:16 竖屏高原天文台宏大远景，漫天赤金云层像静止油画般凝固，女子抬头望天",
+                        dialogue: "站长，天空已经第七次卡在六点五十分了。",
+                        characterID: qiao.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第2镜·腕表异常",
+                        cameraFraming: .extremeCloseUp,
+                        cameraMovement: "推焦微距",
+                        visualPrompt: "9:16 竖屏特写，女子手腕复古银表秒针逆着晚霞微光清晰走动，表盘反射金红云色",
+                        dialogue: "所有电子钟都停了，只有这块表多走了七分钟。",
+                        characterID: qiao.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第3镜·站长隐瞒",
+                        cameraFraming: .closeUp,
+                        cameraMovement: "缓慢推镜",
+                        visualPrompt: "9:16 竖屏观测室内冷暖交错，深藏青棉服男子推了推眼镜，神色凝重低头看向终端屏",
+                        dialogue: "别碰主镜校准键，上次有人按下去就再没回来。",
+                        characterID: lu.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第4镜·残缺日志",
+                        cameraFraming: .medium,
+                        cameraMovement: "手持跟拍",
+                        visualPrompt: "9:16 竖屏昏暗控制台前，女子翻出泛黄实验日志，屏幕上闪烁『LOOP-06 SUCCESS』",
+                        dialogue: "可这行字写着，第六次成功离开的人是我自己。",
+                        characterID: qiao.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第5镜·窗外异象",
+                        cameraFraming: .medium,
+                        cameraMovement: "快速摇镜",
+                        visualPrompt: "9:16 竖屏落地观测窗外金红夕阳瞬间出现细微像素裂纹，一道蓝白光束从地平线升起",
+                        dialogue: "来不及了，天幕边界要崩塌了，必须现在校准！",
+                        characterID: lu.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                    WuMindDramaShot(
+                        title: "第6镜·倒计时按下",
+                        cameraFraming: .closeUp,
+                        cameraMovement: "急推定格",
+                        visualPrompt: "9:16 竖屏电影感尾镜，女子眼神决绝将银表贴上控制台光感区，暖白光瞬间吞没屏幕",
+                        dialogue: "如果是第7次，这一次换我带大家天黑。",
+                        characterID: qiao.id,
+                        durationSeconds: 6.0,
+                        preferredEngine: engine
+                    ),
+                ]
+            )
+        }
+        lastNotice = "已载入示例模板《\(project.title)》（共 \(project.shots.count) 镜），可直接编辑、试剪或单镜重拍。"
         persistProject()
+    }
+
+    func importScript(
+        rawText: String,
+        titleHint: String = "",
+        genre: WuMindDramaGenre,
+        targetDurationSeconds: Int,
+        using chatStore: WuMindStore
+    ) {
+        let cleanRaw = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanRaw.isEmpty else {
+            lastError = "请先粘贴脚本正文，或导入 .txt / .md 文件。"
+            return
+        }
+        let cleanTitleHint = titleHint.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        storyboardTask?.cancel()
+        lastStoryboardSucceeded = false
+        lastError = nil
+        lastNotice = nil
+        exportedMP4URL = nil
+        isGeneratingStoryboard = true
+        storyboardStatus = "正在忠实拆解导入脚本为结构化分镜…"
+        beginBackgroundProtection(name: "WuMindShortDramaImportScript")
+
+        let preferredEngine = preferredConfiguredEngine()
+        let prevProject = project
+        let targetAspect = prevProject.aspectRatio
+        let targetResolution = prevProject.resolution
+        let targetDefaultModel = prevProject.defaultManagedModelID
+        let targetAudioMode = prevProject.audioMode
+        storyboardTask = Task { @MainActor [weak self] in
+            defer {
+                self?.isGeneratingStoryboard = false
+                self?.storyboardStatus = ""
+                self?.endBackgroundProtection()
+            }
+            do {
+                let sys = WuMindShortDramaEngine.scriptImportSystemPrompt(
+                    rawScript: cleanRaw,
+                    genre: genre,
+                    targetDurationSeconds: targetDurationSeconds,
+                    aspectRatio: targetAspect
+                )
+                let userMsg = AIProviderMessage(
+                    role: .user,
+                    text: "请忠实拆解以下现有脚本（保留原角色名与原台词）\(cleanTitleHint.isEmpty ? "" : "\n剧名提示：\(cleanTitleHint)")：\n\(String(cleanRaw.prefix(10_000)))"
+                )
+                guard let parsed = try await self?.runStructuredScriptChat(
+                    messages: [userMsg],
+                    systemPrompt: sys,
+                    premise: String(cleanRaw.prefix(300)),
+                    genre: genre,
+                    targetDurationSeconds: targetDurationSeconds,
+                    defaultEngine: preferredEngine,
+                    using: chatStore
+                ) else {
+                    self?.lastError = "导入脚本拆解格式异常，已保留当前项目，请重试或精简脚本后导入。"
+                    Haptics.warning()
+                    return
+                }
+                try Task.checkCancellation()
+                guard let self else { return }
+                if !self.project.shots.isEmpty {
+                    Self.upsertEpisode(self.project, into: &self.episodes)
+                }
+                var hydrated = parsed
+                if !cleanTitleHint.isEmpty {
+                    hydrated.title = cleanTitleHint
+                    hydrated.seriesTitle = cleanTitleHint
+                }
+                hydrated.resolution = targetResolution
+                hydrated.aspectRatio = targetAspect
+                hydrated.defaultManagedModelID = targetDefaultModel
+                hydrated.audioMode = targetAudioMode
+                self.project = hydrated
+                self.takeThumbnails.removeAll()
+                self.shotErrorByID.removeAll()
+                self.exportedMP4URL = nil
+                self.lastExportSummary = nil
+                self.lastStoryboardSucceeded = true
+                self.persistProject()
+                let title = WuMindShortDramaEngine.sanitizedProjectTitle(hydrated.title)
+                self.lastNotice = "已导入脚本《\(title)》，共拆解 \(hydrated.shots.count) 镜（已保留原角色与原台词）。"
+                Haptics.success()
+            } catch is CancellationError {
+                self?.lastStoryboardSucceeded = false
+            } catch {
+                guard let self else { return }
+                self.lastStoryboardSucceeded = false
+                let errText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.lastError = "导入脚本失败（\(errText)），已保留当前项目，请检查网络或切换模型后重试。"
+                Haptics.warning()
+            }
+        }
     }
 
     func generateStoryboard(
@@ -2570,9 +2897,14 @@ final class WuMindShortDramaStore: ObservableObject {
         var upstreamConfirmedFailed = false
         do {
             // Stage 0: 3-Layer Character Lock (Canonical Portrait -> Shot Keyframe Anchor -> Fallback Frame)
-            var chosenRefBase64: String? = bypassReferenceImages ? nil : initialReferenceImage
+            // Managed Seedance models reject photorealistic face images without enterprise Volcengine real-person KYC,
+            // so submit high-fidelity text prompts directly instead of burning image credits or triggering HTTP 400 blocks.
+            let isSeedanceManaged = useManaged && (managedModel?.id.lowercased().contains("doubao-seedance") == true)
+            let effectiveBypassRef = bypassReferenceImages || isSeedanceManaged
+            let allowRefPayloads = modelSupportsRef && !effectiveBypassRef
+            var chosenRefBase64: String? = effectiveBypassRef ? nil : initialReferenceImage
             var usedKeyframeAnchor = false
-            if !bypassReferenceImages, useManaged, currentProject.autoLockCharacterPortraits, let char = character {
+            if !effectiveBypassRef, useManaged, currentProject.autoLockCharacterPortraits, let char = character {
                 var portraitB64 = char.referenceImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines)
                 if portraitB64 == nil || portraitB64?.isEmpty == true {
                     setShotProgress(.init(
@@ -2582,7 +2914,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     ))
                     portraitB64 = await self.ensureCharacterPortraitLocked(characterID: char.id, forceRegenerate: false)
                 }
-                if modelSupportsRef {
+                if allowRefPayloads {
                     let needFreshKeyframe = (shot.keyframeImageBase64?.isEmpty != false) || !cleanInstruction.isEmpty
                     if needFreshKeyframe {
                         setShotProgress(.init(
@@ -2609,14 +2941,14 @@ final class WuMindShortDramaStore: ObservableObject {
                 } else if let portraitB64, !portraitB64.isEmpty {
                     chosenRefBase64 = portraitB64
                 }
-            } else if modelSupportsRef {
+            } else if allowRefPayloads {
                 if let existingKF = shot.keyframeImageBase64, !existingKF.isEmpty {
                     chosenRefBase64 = existingKF
                     usedKeyframeAnchor = true
                 }
             }
 
-            if modelSupportsRef && (chosenRefBase64?.isEmpty != false) {
+            if allowRefPayloads && (chosenRefBase64?.isEmpty != false) {
                 if let donorFrame = await self.extractFrameBase64FromPreviousSameCharacterTake(for: shot),
                    !donorFrame.isEmpty {
                     chosenRefBase64 = donorFrame
@@ -2626,13 +2958,13 @@ final class WuMindShortDramaStore: ObservableObject {
             try Task.checkCancellation()
             let latestShot = self.project.shots.first(where: { $0.id == shotID }) ?? shot
             let latestChar = self.project.character(for: latestShot) ?? character
-            let passFirstFrame = modelSupportsRef ? formatDataURI(chosenRefBase64) : nil
-            let passLastFrame = (modelSupportsRef && (managedModel?.supportedParams?.supportsFirstLastFrame ?? true))
+            let passFirstFrame = allowRefPayloads ? formatDataURI(chosenRefBase64) : nil
+            let passLastFrame = (allowRefPayloads && (managedModel?.supportedParams?.supportsFirstLastFrame ?? true))
                 ? formatDataURI(latestShot.endKeyframeImageBase64)
                 : nil
-            let passPortraitURI = modelSupportsRef ? formatDataURI(latestChar?.referenceImageBase64) : nil
+            let passPortraitURI = allowRefPayloads ? formatDataURI(latestChar?.referenceImageBase64) : nil
             let subjectRefURIs: [String] = {
-                guard modelSupportsRef,
+                guard allowRefPayloads,
                       (managedModel?.supportedParams?.supportsSubjectReference ?? true),
                       let portraitURI = passPortraitURI else {
                     return []
@@ -2726,6 +3058,9 @@ final class WuMindShortDramaStore: ObservableObject {
                 )
                 submittedJobID = submitted.id
                 remoteWorkID = submitted.workID
+                if submitted.realPersonRefStripped == true && !suppressGlobalError {
+                    self.lastNotice = "即梦 Seedance 已自动以纯文字高还原模式提交（避免真人脸审核拦截）；如需参考图锁脸可切换可灵 3.0 Omni / 通义万相 Wan 3.0。"
+                }
                 WuMindWorksStore.shared.updateProgress(id: workID, status: submitted.status, progress: max(12, submitted.progress ?? 12), upstreamJobID: submitted.id, videoJobOrigin: .init(gateway: gatewayBaseURL, accountID: accountID, jobID: submitted.id))
                 let pollStart = Date()
                 var currentJob = submitted
@@ -3249,15 +3584,13 @@ final class WuMindShortDramaStore: ObservableObject {
         let owner = ownerID ?? WuMindAccountScopeRegistry.shared.activeOwnerID
         if let url = projectJSONURL(ownerID: owner, create: false),
            let data = try? Data(contentsOf: url),
-           let decoded = try? JSONDecoder().decode(WuMindShortDramaProject.self, from: data),
-           !decoded.shots.isEmpty {
+           let decoded = try? JSONDecoder().decode(WuMindShortDramaProject.self, from: data) {
             return decoded
         }
         // One-time legacy fallback strictly for original local owner
         if owner == "local",
            let legacyData = try? Data(contentsOf: legacyRootDir().appendingPathComponent("current_project.json")),
-           let decoded = try? JSONDecoder().decode(WuMindShortDramaProject.self, from: legacyData),
-           !decoded.shots.isEmpty {
+           let decoded = try? JSONDecoder().decode(WuMindShortDramaProject.self, from: legacyData) {
             return decoded
         }
         return nil

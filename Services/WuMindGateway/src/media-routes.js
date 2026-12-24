@@ -912,6 +912,38 @@ export async function handleManagedVideoCreate(request, env, {
     }
     return { stripped: copy, changed };
   };
+  const stripImageRefFields = (obj) => {
+    if (!obj || typeof obj !== "object") return { stripped: obj, changed: false };
+    let changed = false;
+    const copy = { ...obj };
+    for (const k of [
+      "frame_images",
+      "input_references",
+      "input_reference",
+      "image_url",
+      "first_frame",
+      "last_frame",
+      "reference_images",
+    ]) {
+      if (k in copy) {
+        delete copy[k];
+        changed = true;
+      }
+    }
+    if (Array.isArray(copy.content)) {
+      const hasTextItem = copy.content.some((item) => item && item.type === "text");
+      if (hasTextItem) {
+        const filtered = copy.content.filter((item) => !(item && item.type === "image_url"));
+        if (filtered.length !== copy.content.length) {
+          copy.content = filtered;
+          changed = true;
+        }
+      }
+    }
+    return { stripped: copy, changed };
+  };
+  const allowRealPersonTextFallback = body.allowRealPersonTextFallback !== false;
+  let realPersonRefStripped = false;
   const cameraControl = body.cameraControl || body.camera_control || null;
   const motionBrush = body.motionBrush || body.motion_brush || null;
   const returnLastFrame = body.returnLastFrame !== false && body.return_last_frame !== false;
@@ -1207,6 +1239,31 @@ export async function handleManagedVideoCreate(request, env, {
         const stripRetryText = await stripRetryRes.text();
         upstreamRes = stripRetryRes;
         rawText = stripRetryText;
+        lastBodyObj = stripped;
+      }
+    }
+
+    // Safety net: if ByteDance/Volcengine rejects a photorealistic face image with doubao_real_person_required,
+    // automatically strip image reference fields and retry ONCE on the exact same model as text-to-video.
+    if (!upstreamRes.ok
+      && (upstreamRes.status === 400 || upstreamRes.status === 422 || upstreamRes.status === 403)
+      && /doubao_real_person_required|real[-_ ]?person/i.test(rawText)
+      && allowRealPersonTextFallback
+      && lastBodyObj && lastHeaders) {
+      const { stripped, changed } = stripImageRefFields(lastBodyObj);
+      if (changed) {
+        const rpRetryRes = await upstreamFetch(submitURL, {
+          method: "POST",
+          headers: lastHeaders,
+          body: JSON.stringify(stripped),
+        }, UPSTREAM_TIMEOUTS.media);
+        const rpRetryText = await rpRetryRes.text();
+        upstreamRes = rpRetryRes;
+        rawText = rpRetryText;
+        lastBodyObj = stripped;
+        if (rpRetryRes.ok) {
+          realPersonRefStripped = true;
+        }
       }
     }
 
@@ -1298,7 +1355,7 @@ export async function handleManagedVideoCreate(request, env, {
       title: prompt.slice(0, 48),
       prompt,
       modelID: model.id,
-      params: { ...workParams, upstreamRoute: effectiveRoute },
+      params: { ...workParams, upstreamRoute: effectiveRoute, ...(realPersonRefStripped ? { realPersonRefStripped: true } : {}) },
       status: initialStatus === "completed" ? "completed" : "in_progress",
       progress: Math.max(5, initialProgress),
       upstreamJobID: localJobID,
@@ -1322,6 +1379,7 @@ export async function handleManagedVideoCreate(request, env, {
       officialUnitUSD: rateInfo.officialPerSecondUSD,
       reservedYuan: isExempt ? 0 : microsToYuan(reserveMicros),
       adminExempt: isExempt,
+      ...(realPersonRefStripped ? { realPersonRefStripped: true } : {}),
     });
   } catch (err) {
     if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "video_submit_exception" });

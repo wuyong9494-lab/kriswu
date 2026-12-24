@@ -233,9 +233,12 @@ test("AIHubMix unified /ai/v1/videos routing, face-lock retry, real-person error
           return Response.json({ id: "seed_retry_ok", status: "in_progress" });
         }
         if (parsed.prompt === "real person test") {
-          return Response.json({
-            error: { code: "doubao_real_person_required", message: "This request uses a real-person image." },
-          }, { status: 400 });
+          if (parsed.frame_images || parsed.input_references || parsed.image_url || parsed.input_reference) {
+            return Response.json({
+              error: { code: "doubao_real_person_required", message: "This request uses a real-person image." },
+            }, { status: 400 });
+          }
+          return Response.json({ id: "seed_rp_stripped_ok", status: "in_progress" });
         }
         assert.equal(parsed.image, undefined);
         return Response.json({ id: "seed_ok_1", status: "in_progress" });
@@ -364,17 +367,32 @@ test("AIHubMix unified /ai/v1/videos routing, face-lock retry, real-person error
     assert.equal(seedRetry.status, 200);
     assert.equal(seedanceComboCalls, 2);
 
-    // 4. Seedance real-person rejection returns clear Chinese guidance
+    // 4. Seedance real-person rejection automatically strips image refs and retries once on the same model
     const seedRP = await call("POST", "/v1/videos", {
       model: "doubao-seedance-2-0-fast-260128",
       prompt: "real person test",
       seconds: "5",
       size: "720x1280",
       first_frame: "data:image/jpeg;base64,/9j/REAL==",
+      reference_images: ["data:image/jpeg;base64,/9j/REALREF=="],
     }, { ...authHdr, "Idempotency-Key": "seed-rp-1" });
-    assert.equal(seedRP.status, 400);
-    assert.equal(seedRP.data.code, "doubao_real_person_required");
-    assert.ok(seedRP.data.error.includes("可灵 3.0 Omni"));
+    assert.equal(seedRP.status, 200);
+    assert.equal(seedRP.data.realPersonRefStripped, true);
+    assert.equal(seedRP.data.model, "doubao-seedance-2-0-fast-260128");
+    assert.equal(seedRP.data.upstreamJobID, "seed_rp_stripped_ok");
+
+    // 4b. When caller explicitly opts out, still return structured doubao_real_person_required error
+    const seedRPOptOut = await call("POST", "/v1/videos", {
+      model: "doubao-seedance-2-0-fast-260128",
+      prompt: "real person test",
+      seconds: "5",
+      size: "720x1280",
+      first_frame: "data:image/jpeg;base64,/9j/REAL==",
+      allowRealPersonTextFallback: false,
+    }, { ...authHdr, "Idempotency-Key": "seed-rp-optout-1" });
+    assert.equal(seedRPOptOut.status, 400);
+    assert.equal(seedRPOptOut.data.code, "doubao_real_person_required");
+    assert.ok(seedRPOptOut.data.error.includes("可灵 3.0 Omni"));
 
     // 5. HappyWan native call
     const hwRes = await call("POST", "/v1/videos", {

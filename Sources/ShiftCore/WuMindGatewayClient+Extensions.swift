@@ -718,6 +718,7 @@ public struct WuMindManagedVideoJob: Codable, Equatable, Sendable {
     public let contentPath: String?
     public let billing: WuMindBillingReceipt?
     public let idempotentReplay: Bool?
+    public let realPersonRefStripped: Bool?
 
     public var isCompleted: Bool { status == "completed" }
     public var isFailed: Bool { status == "failed" }
