@@ -380,7 +380,7 @@ struct AIVideoToolView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .background(canvasBg.ignoresSafeArea())
+                .background(YongAmbientCanvas())
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if studioMode == .singleClip {
                         generateBar
@@ -1014,172 +1014,41 @@ struct AIVideoToolView: View {
     }
 
     private var generateBar: some View {
-        VStack(spacing: 8) {
-            // Optional slim I2V reference image strip
-            if let refThumbnail {
-                HStack(spacing: 10) {
-                    Image(uiImage: refThumbnail)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .accessibilityLabel("首帧参考图预览")
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("图生视频首帧已就绪")
-                            .font(.caption.weight(.semibold))
-                        if !tailFrameHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("尾帧引导：\(tailFrameHint)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    Button {
-                        self.refImageDataURI = nil
-                        self.refThumbnail = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("移除首帧参考图")
+        let pending = unconfirmedJob
+        let activeEstText: String? = {
+            guard useManagedGateway, let m = activeManagedVideoModel, m.unitPriceYuan > 0 else { return nil }
+            let est = m.estimatedVideoCostYuan(seconds: durationSeconds, resolution: resolution.rawValue)
+            return String(format: "¥%.2f", est)
+        }()
+        return YongFloatingComposerSurface(cornerRadius: 22, padding: 12) {
+            // Top Row (IMG_4636 exact): [ + 首帧 ] ⇄ [ + 尾帧 ] + @资产 + 拍摄
+            YongKeyframePairBar(
+                firstImage: refThumbnail,
+                lastImage: lastFrameThumbnail,
+                firstLabel: "首帧",
+                lastLabel: "尾帧",
+                onTapFirst: {
+                    promptFocused = false
+                    showingRefPhotoPicker = true
+                },
+                onTapLast: {
+                    promptFocused = false
+                    showingLastFramePicker = true
+                },
+                onClearFirst: {
+                    refImageDataURI = nil
+                    refThumbnail = nil
+                },
+                onClearLast: {
+                    lastFrameDataURI = nil
+                    lastFrameThumbnail = nil
+                },
+                onSwap: {
+                    swap(&refImageDataURI, &lastFrameDataURI)
+                    swap(&refThumbnail, &lastFrameThumbnail)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-
-            // Horizontal control pill bar: Model / Aspect / Duration / I2V / Camera / Audio / Advanced
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    Menu {
-                        if useManagedGateway {
-                            ForEach(wmStore.groupedManagedVideoModelSections) { section in
-                                Section(section.title) {
-                                    ForEach(section.models) { m in
-                                        Button {
-                                            managedSelectedVideoID = m.id
-                                            clampParametersForActiveModel()
-                                        } label: {
-                                            let iconName = section.id == "economy" ? "bolt.fill" : (section.id == "flagship" ? "sparkles" : "film")
-                                            Label("\(m.displayName)（\(m.pricingSummary(forResolution: resolution.rawValue))）",
-                                                  systemImage: m.id == activeModelID ? "checkmark" : iconName)
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            ForEach(ownAPIModels) { item in
-                                Button {
-                                    model = item
-                                    UserDefaults.standard.set(item.id, forKey: Self.lastModelKey)
-                                    clampParametersForActiveModel()
-                                } label: {
-                                    let configured = Keychain.providerChatAPIKey(item.provider) != nil
-                                    Label(
-                                        "\(item.displayName)\(configured ? "" : "（待配 Key）")",
-                                        systemImage: item.id == model.id ? "checkmark" : "film"
-                                    )
-                                }
-                            }
-                        }
-                    } label: {
-                        videoPill(icon: "film", text: activeModelDisplayName)
-                    }
-                    .tint(.primary)
-                    .accessibilityIdentifier("ai.video.model")
-
-                    Menu {
-                        ForEach(validResolutions) { res in
-                            Button {
-                                resolution = res
-                                Haptics.select()
-                            } label: {
-                                if useManagedGateway, let m = activeManagedVideoModel, m.pricingMode == "per_second" {
-                                    let rate = m.perSecondYuan(forResolution: res.rawValue)
-                                    Label(
-                                        String(format: "%@（¥%.2f/秒）", res.displayLabel, rate),
-                                        systemImage: resolution == res ? "checkmark" : "sparkles.rectangle.stack"
-                                    )
-                                } else {
-                                    Label(res.displayLabel, systemImage: resolution == res ? "checkmark" : "sparkles.rectangle.stack")
-                                }
-                            }
-                        }
-                    } label: {
-                        videoPill(
-                            icon: "sparkles.rectangle.stack",
-                            text: resolution.rawValue,
-                            highlighted: resolution != .sd480
-                        )
-                    }
-                    .tint(.primary)
-                    .accessibilityIdentifier("ai.video.resolution")
-
-                    Menu {
-                        ForEach(validAspects) { ratio in
-                            Button(ratio.displayLabel) { aspect = ratio }
-                        }
-                    } label: {
-                        videoPill(icon: aspect == .portrait9x16 ? "rectangle.portrait" : "rectangle", text: aspect.displayLabel)
-                    }
-                    .tint(.primary)
-                    .accessibilityIdentifier("ai.video.aspect")
-
-                    Menu {
-                        ForEach(validDurations, id: \.self) { sec in
-                            Button("\(sec) 秒") { durationSeconds = sec }
-                        }
-                    } label: {
-                        videoPill(icon: "timer", text: "\(durationSeconds)s")
-                    }
-                    .tint(.primary)
-                    .accessibilityIdentifier("ai.video.duration")
-
-                    Button {
-                        promptFocused = false
-                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                            showingCameraCapture = true
-                        } else {
-                            showingRefPhotoPicker = true
-                        }
-                    } label: {
-                        videoPill(
-                            icon: "camera.fill",
-                            text: "随手实拍",
-                            highlighted: false
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("随手实拍照片设为首帧")
-
-                    Button {
-                        promptFocused = false
-                        showingRefPhotoPicker = true
-                    } label: {
-                        videoPill(
-                            icon: refImageDataURI == nil ? "photo.badge.plus" : "photo.fill",
-                            text: refImageDataURI == nil ? "首帧图" : "已选首帧",
-                            highlighted: refImageDataURI != nil
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("选择图生视频首帧参考图")
-
-                    Button {
-                        promptFocused = false
-                        showingLastFramePicker = true
-                    } label: {
-                        videoPill(
-                            icon: lastFrameDataURI == nil ? "photo.on.rectangle" : "checkmark.rectangle.fill",
-                            text: lastFrameDataURI == nil ? "尾帧图" : "已选尾帧",
-                            highlighted: lastFrameDataURI != nil
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("选择尾帧过渡参考图")
-
+            ) {
+                HStack(spacing: 6) {
                     Menu {
                         if vaultStore.assets.isEmpty {
                             Text("角色资产库暂无角色（可先在「资产」创建）")
@@ -1192,7 +1061,7 @@ struct AIVideoToolView: View {
                                         refImageDataURI = asset.primaryPortraitBase64
                                         refThumbnail = img
                                     }
-                                    showToast("已绑定角色「\(asset.name)」（\(asset.turnaroundCount) 视角锁脸）")
+                                    showToast("已引用「\(asset.name)」（\(asset.turnaroundCount) 视角锁脸）")
                                     Haptics.select()
                                 } label: {
                                     Label("\(asset.name)（\(asset.turnaroundCount)/3 视角）", systemImage: selectedCharacterAssetID == asset.id ? "checkmark" : "person.crop.circle")
@@ -1200,185 +1069,254 @@ struct AIVideoToolView: View {
                             }
                         }
                     } label: {
-                        videoPill(
-                            icon: "person.crop.rectangle.stack",
-                            text: selectedCharacterAsset?.name ?? "角色库",
-                            highlighted: selectedCharacterAsset != nil
-                        )
+                        HStack(spacing: 4) {
+                            Text("@")
+                                .font(.system(size: 13, weight: .bold))
+                            Text(selectedCharacterAsset?.name ?? "资产")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(selectedCharacterAsset != nil ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.9))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .background(WuMindStudioTheme.klingTileFill, in: Capsule(style: .continuous))
+                        .overlay(Capsule().stroke(selectedCharacterAsset != nil ? WuMindStudioTheme.klingLimeStart.opacity(0.5) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
                     }
-                    .tint(.primary)
+                    .tint(Color.white)
 
                     Button {
                         promptFocused = false
-                        showingMotionBrushSheet = true
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                            showingCameraCapture = true
+                        } else {
+                            showingRefPhotoPicker = true
+                        }
                     } label: {
-                        videoPill(
-                            icon: "scribble.variable",
-                            text: motionBrushPayload.isEmpty ? "运动笔刷" : "轨迹(\(motionBrushPayload.strokeCount))",
-                            highlighted: !motionBrushPayload.isEmpty
-                        )
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.88))
+                            .frame(width: 32, height: 32)
+                            .background(WuMindStudioTheme.klingTileFill, in: Circle())
+                            .overlay(Circle().stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("随手实拍照片设为首帧")
+                }
+            }
 
+            // Middle: clean multi-line prompt field + inline AI enhancer
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(
+                    "描述你想生成的画面… 可点 @ 快速引用角色资产",
+                    text: $sessionStore.prompt,
+                    axis: .vertical
+                )
+                .lineLimit(2...5)
+                .font(.system(size: 14.5, weight: .regular))
+                .foregroundStyle(Color.white)
+                .focused($promptFocused)
+                .accessibilityLabel("镜头描述")
+                .accessibilityIdentifier("ai.video.prompt")
+
+                VStack(spacing: 6) {
                     Button {
-                        promptFocused = false
-                        showingCameraControlSheet = true
+                        enhanceVideoPromptWithAI()
                     } label: {
-                        videoPill(
-                            icon: "camera.aperture",
-                            text: cameraControl6Axis.isNeutral ? "6轴运镜" : "6轴已调",
-                            highlighted: !cameraControl6Axis.isNeutral
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    Menu {
-                        ForEach(CameraMotionPreset.allCases) { preset in
-                            Button {
-                                Haptics.select()
-                                cameraMotion = preset
-                            } label: {
-                                Label(preset == .none ? "不指定运镜" : preset.title, systemImage: cameraMotion == preset ? "checkmark" : "video")
+                        Group {
+                            if isEnhancingPrompt {
+                                ProgressView().controlSize(.mini).tint(WuMindStudioTheme.klingLimeStart)
+                            } else {
+                                Image(systemName: "wand.and.stars")
+                                    .font(.system(size: 13, weight: .semibold))
                             }
                         }
-                    } label: {
-                        videoPill(icon: "video", text: cameraMotion.title, highlighted: cameraMotion != .none)
-                    }
-                    .tint(.primary)
-
-                    Button {
-                        Haptics.select()
-                        nativeAudioEnabled.toggle()
-                    } label: {
-                        videoPill(
-                            icon: nativeAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash",
-                            text: nativeAudioEnabled ? "音效开" : "静音",
-                            highlighted: nativeAudioEnabled
-                        )
+                        .frame(width: 30, height: 30)
+                        .background(WuMindStudioTheme.klingTileFill, in: Circle())
+                        .overlay(Circle().stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.65))
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(nativeAudioEnabled ? "关闭原生音效" : "开启原生音效")
+                    .disabled(isGenerating || isEnhancingPrompt || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("AI 润色视频提示词")
 
-                    Button {
-                        promptFocused = false
-                        showingAdvancedSheet = true
-                    } label: {
-                        videoPill(
-                            icon: "slider.horizontal.3",
-                            text: "高级",
-                            highlighted: !negativePrompt.isEmpty || !tailFrameHint.isEmpty
-                        )
+                    if promptFocused {
+                        Button { promptFocused = false } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .font(.system(size: 12))
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                .frame(width: 30, height: 26)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("收起键盘")
+                        .accessibilityIdentifier("ai.video.dismissKeyboard")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("高级视频设置")
                 }
             }
+            .padding(.top, 2)
 
-            // Compact prompt field + AI enhancer + keyboard dismiss
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("描述画面、镜头运动、光影与音效…", text: $sessionStore.prompt, axis: .vertical)
-                    .lineLimit(1...4)
-                    .font(DS.Font.body)
-                    .focused($promptFocused)
-                    .accessibilityLabel("镜头描述")
-                    .accessibilityIdentifier("ai.video.prompt")
+            // Bottom Toolbar (IMG_4636 exact): hairline pills + sliders + Electric-Lime Generate CTA
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Menu {
+                            if useManagedGateway {
+                                ForEach(wmStore.groupedManagedVideoModelSections) { section in
+                                    Section(section.title) {
+                                        ForEach(section.models) { m in
+                                            Button {
+                                                managedSelectedVideoID = m.id
+                                                clampParametersForActiveModel()
+                                            } label: {
+                                                let iconName = section.id == "economy" ? "bolt.fill" : (section.id == "flagship" ? "sparkles" : "film")
+                                                Label("\(m.displayName)（\(m.pricingSummary(forResolution: resolution.rawValue))）",
+                                                      systemImage: m.id == activeModelID ? "checkmark" : iconName)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                ForEach(ownAPIModels) { item in
+                                    Button {
+                                        model = item
+                                        UserDefaults.standard.set(item.id, forKey: Self.lastModelKey)
+                                        clampParametersForActiveModel()
+                                    } label: {
+                                        let configured = Keychain.providerChatAPIKey(item.provider) != nil
+                                        Label(
+                                            "\(item.displayName)\(configured ? "" : "（待配 Key）")",
+                                            systemImage: item.id == model.id ? "checkmark" : "film"
+                                        )
+                                    }
+                                }
+                            }
+                        } label: {
+                            videoPill(icon: "cube.transparent", text: activeModelDisplayName)
+                        }
+                        .tint(Color.white)
+                        .accessibilityIdentifier("ai.video.model")
+
+                        Menu {
+                            Section("分辨率") {
+                                ForEach(validResolutions) { res in
+                                    Button {
+                                        resolution = res
+                                        Haptics.select()
+                                    } label: {
+                                        Label(res.displayLabel, systemImage: resolution == res ? "checkmark" : "sparkles.rectangle.stack")
+                                    }
+                                }
+                            }
+                            Section("画幅比例") {
+                                ForEach(validAspects) { ratio in
+                                    Button {
+                                        aspect = ratio
+                                        Haptics.select()
+                                    } label: {
+                                        Label(ratio.displayLabel, systemImage: aspect == ratio ? "checkmark" : "aspectratio")
+                                    }
+                                }
+                            }
+                            Section("时长") {
+                                ForEach(validDurations, id: \.self) { sec in
+                                    Button {
+                                        durationSeconds = sec
+                                        Haptics.select()
+                                    } label: {
+                                        Label("\(sec) 秒", systemImage: durationSeconds == sec ? "checkmark" : "timer")
+                                    }
+                                }
+                            }
+                        } label: {
+                            videoPill(
+                                icon: "slider.vertical.3",
+                                text: "\(resolution.rawValue)·\(aspect == .portrait9x16 ? "9:16" : "16:9")·\(durationSeconds)s",
+                                highlighted: resolution != .sd480
+                            )
+                        }
+                        .tint(Color.white)
+                        .accessibilityIdentifier("ai.video.resolution")
+
+                        Menu {
+                            Button {
+                                promptFocused = false
+                                showingMotionBrushSheet = true
+                            } label: {
+                                Label(motionBrushPayload.isEmpty ? "运动笔刷" : "运动笔刷（\(motionBrushPayload.strokeCount)轨）", systemImage: "scribble.variable")
+                            }
+                            Button {
+                                promptFocused = false
+                                showingCameraControlSheet = true
+                            } label: {
+                                Label(cameraControl6Axis.isNeutral ? "6 轴运镜" : "6 轴运镜（已调）", systemImage: "camera.aperture")
+                            }
+                            Button {
+                                Haptics.select()
+                                nativeAudioEnabled.toggle()
+                            } label: {
+                                Label(nativeAudioEnabled ? "原生音效：开" : "原生音效：关", systemImage: nativeAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash")
+                            }
+                            Button {
+                                promptFocused = false
+                                showingAdvancedSheet = true
+                            } label: {
+                                Label("负向提示词 / 高级参数", systemImage: "gearshape")
+                            }
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle((!motionBrushPayload.isEmpty || !cameraControl6Axis.isNeutral) ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.9))
+                                .frame(width: 34, height: 34)
+                                .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
+                        }
+                        .tint(Color.white)
+                        .accessibilityLabel("高级视频与运镜设置")
+                    }
+                }
 
                 Button {
-                    enhanceVideoPromptWithAI()
+                    if let pending {
+                        resumeUnconfirmedJob(pending)
+                    } else {
+                        startGeneration()
+                    }
                 } label: {
-                    Group {
-                        if isEnhancingPrompt {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "wand.and.stars")
-                                .font(.system(size: 14, weight: .semibold))
+                    HStack(spacing: 5) {
+                        if isGenerating {
+                            ProgressView().controlSize(.mini).tint(Color.black)
                         }
+                        Text(isGenerating ? "生成中" : (pending == nil ? (activeEstText.map { "生成 \($0)" } ?? "生成") : "恢复进度"))
                     }
-                    .frame(width: 34, height: 34)
-                    .background(DS.Palette.accent.opacity(0.14), in: Circle())
-                    .foregroundStyle(DS.Palette.accent)
+                    .frame(minHeight: 16)
                 }
-                .buttonStyle(.plain)
-                .disabled(isGenerating || isEnhancingPrompt || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("AI 润色视频提示词")
-
-                if promptFocused {
-                    Button { promptFocused = false } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .frame(width: 34, height: 34)
-                    }
-                    .accessibilityLabel("收起键盘")
-                    .accessibilityIdentifier("ai.video.dismissKeyboard")
-                }
+                .buttonStyle(YongPrimaryButtonStyle())
+                .disabled(pending == nil && !canSubmit)
+                .accessibilityIdentifier("ai.video.generate")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-            // Real-time cost estimate pill + balance
-            if useManagedGateway, let m = activeManagedVideoModel, m.unitPriceYuan > 0 {
-                let est = m.estimatedVideoCostYuan(seconds: durationSeconds, resolution: resolution.rawValue)
-                let estUSD = m.estimatedVideoUpstreamUSD(seconds: durationSeconds, resolution: resolution.rawValue)
-                    ?? (est / ((m.fxUsdToCny ?? 7.25) * (m.markupMultiplier ?? 1.5)))
-                HStack(spacing: 6) {
-                    WuMindChannelStatusBadge(
-                        modelID: m.id,
-                        capabilities: wmStore.officialCapabilities
-                    )
-                    Text(String(format: "预估 ¥%.2f（$%.2f · %ds · %@）", est, estUSD, durationSeconds, resolution.rawValue))
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(est >= 5.0 ? .orange : DS.Palette.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if wmStore.isBillingExempt {
-                        Text("免扣费").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                    } else if let bal = wmStore.managedBalanceYuan {
-                        Text(String(format: "余额 ¥%.2f", bal))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(bal < est ? DS.Palette.danger : .secondary)
-                    }
-                }
-            }
-
-            let pending = unconfirmedJob
-            AppPrimaryCTA(
-                title: isGenerating ? "正在生成" : (pending == nil ? "生成视频" : "恢复查询进度（原任务）"),
-                icon: pending == nil ? "play.fill" : "arrow.clockwise",
-                isLoading: isGenerating,
-                isDisabled: pending == nil && !canSubmit
-            ) {
-                if let pending {
-                    resumeUnconfirmedJob(pending)
-                } else {
-                    startGeneration()
-                }
-            }
-            .accessibilityIdentifier("ai.video.generate")
         }
-        .padding(.horizontal, DS.Space.m)
-        .padding(.top, 8)
-        .padding(.bottom, DS.Space.xs)
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
         .frame(maxWidth: DS.readableWidth)
         .frame(maxWidth: .infinity)
-        .background(WuMindStudioTheme.cinemaSurface)
-        .overlay(alignment: .top) { Divider() }
     }
 
     private func videoPill(icon: String, text: String, highlighted: Bool = false) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: icon).font(.caption2.weight(.semibold))
-            Text(text).font(.caption.weight(.medium)).lineLimit(1)
+            Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+            Text(text).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
         }
-        .foregroundStyle(highlighted ? DS.Palette.accent : DS.Palette.textPrimary)
+        .foregroundStyle(highlighted ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.92))
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.vertical, 6)
         .frame(minHeight: 34)
         .background(
-            highlighted ? DS.Palette.accent.opacity(0.14) : DS.Palette.surfaceSunken,
-            in: Capsule()
+            highlighted ? WuMindStudioTheme.klingLimeStart.opacity(0.14) : WuMindStudioTheme.klingTileFill,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .overlay(
-            Capsule().strokeBorder(highlighted ? DS.Palette.accent.opacity(0.45) : WuMindStudioTheme.cinemaBorder, lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(highlighted ? WuMindStudioTheme.klingLimeStart.opacity(0.45) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.7)
         )
     }
 

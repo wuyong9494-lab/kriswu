@@ -1266,6 +1266,55 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(parsed?.shots.first?.dialogue, "别动，箱子里的航图已经被调包了。")
         XCTAssertEqual(parsed?.shots.last?.dialogue, "不可能，钥匙从昨晚到现在一直挂在我脖子上。")
     }
+
+    func testP1P2FieldsCodableBackwardsCompatibility() throws {
+        var project = WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: .kling)
+        project.bgmTrackPreset = .suspensePulse
+        project.bgmVolume = 0.22
+        project.bgmAutoDucking = true
+        project.kenBurnsEnabled = true
+        project.showSafeAreaGuides = true
+        project.exportPreset = .smooth1080p60
+        let take = WuMindShotTake(
+            takeNumber: 1,
+            engine: .kling,
+            modelID: "kling-v3-omni",
+            promptUsed: "test",
+            revisionNote: "首版",
+            videoFilename: "shot.mp4",
+            durationSeconds: 5.0,
+            estimatedCostYuan: 1.0,
+            usedReferenceImage: true,
+            gatewayJobID: "VID-TEST1234",
+            upstreamRoute: "kling_official",
+            isStarred: true
+        )
+        project.shots[0].takes = [take]
+        project.shots[0].activeTakeID = take.id
+        project.shots[0].extraReferenceImagesBase64 = ["data:image/jpeg;base64,AAA", "data:image/jpeg;base64,BBB"]
+
+        let encoded = try JSONEncoder().encode(project)
+        let decoded = try JSONDecoder().decode(WuMindShortDramaProject.self, from: encoded)
+        XCTAssertEqual(decoded.bgmTrackPreset, .suspensePulse)
+        XCTAssertEqual(decoded.exportPreset, .smooth1080p60)
+        XCTAssertTrue(decoded.kenBurnsEnabled)
+        XCTAssertTrue(decoded.showSafeAreaGuides)
+        XCTAssertEqual(decoded.shots[0].activeTake?.gatewayJobID, "VID-TEST1234")
+        XCTAssertEqual(decoded.shots[0].activeTake?.upstreamRoute, "kling_official")
+        XCTAssertEqual(decoded.shots[0].activeTake?.isStarred, true)
+        XCTAssertEqual(decoded.shots[0].extraReferenceImagesBase64.count, 2)
+
+        // Legacy payload missing all P1/P2 keys must still decode cleanly with defaults
+        var dict = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        for key in ["bgmTrackPreset", "bgmCustomFilename", "bgmVolume", "bgmAutoDucking", "kenBurnsEnabled", "showSafeAreaGuides", "exportPreset"] {
+            dict.removeValue(forKey: key)
+        }
+        let legacyDecoded = try JSONDecoder().decode(WuMindShortDramaProject.self, from: JSONSerialization.data(withJSONObject: dict))
+        XCTAssertEqual(legacyDecoded.bgmTrackPreset, .none)
+        XCTAssertEqual(legacyDecoded.exportPreset, .standard1080p30)
+        XCTAssertFalse(legacyDecoded.kenBurnsEnabled)
+        XCTAssertTrue(legacyDecoded.bgmAutoDucking)
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

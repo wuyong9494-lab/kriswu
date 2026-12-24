@@ -83,27 +83,32 @@ struct WuMindProfileTabView: View {
                         subtitle: "解锁无损尾帧接续 / 国内低延迟直连 / 更低官方成本",
                         connected: caps?.officialChannels.volcengineArkDirect == true
                     )
+                    channelRow(
+                        title: "火山引擎视觉 / 即梦直连",
+                        subtitle: "支持配置火山引擎 AK/SK 与即梦推理接入点",
+                        connected: caps?.officialChannels.volcengineVisualDirect == true
+                    )
 
                     if caps?.hasAnyOfficialDirect != true {
                         VStack(alignment: .leading, spacing: 7) {
-                            Text("管理员一步激活官方直连（无需改代码）")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(WuMindStudioTheme.flagshipAmber)
-                            Text("在 Cloudflare Worker → wumind-billing-gateway → Variables & Secrets 添加以下密钥并保存，App 将自动切换为官方直连：")
+                            Text("管理员直接在 App 后台配置官方直连")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                            Text("无需登录 Cloudflare 或修改代码：点击「充值 / 明细」或「Yong 设置 → 管理员计费后台 → 官方直连 API 配置」，即可直接填入可灵、即梦与火山引擎密钥，AES-256 加密保存并即时生效。")
                                 .font(.system(size: 11))
                                 .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                             HStack(spacing: 6) {
-                                envKeyChip("KLING_ACCESS_KEY")
-                                envKeyChip("KLING_SECRET_KEY")
+                                envKeyChip("可灵 AK/SK")
+                                envKeyChip("火山方舟 Key")
+                                envKeyChip("火山引擎 AK/SK")
                             }
-                            envKeyChip("VOLCENGINE_ARK_API_KEY")
                         }
                         .padding(11)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(WuMindStudioTheme.flagshipAmber.opacity(0.28), lineWidth: 0.5)
+                                .stroke(WuMindStudioTheme.klingLimeStart.opacity(0.28), lineWidth: 0.6)
                         )
                     }
                 }
@@ -126,12 +131,12 @@ struct WuMindProfileTabView: View {
                 .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
+                        .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.75)
                 )
             }
             .padding(16)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(YongAmbientCanvas())
         .preferredColorScheme(.dark)
         .task {
             await store.refreshOfficialCapabilities()

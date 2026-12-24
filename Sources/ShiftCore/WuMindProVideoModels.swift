@@ -278,11 +278,18 @@ public struct WuMindOfficialChannelStatus: Codable, Equatable, Sendable {
     public struct Channels: Codable, Equatable, Sendable {
         public var klingDirect: Bool
         public var volcengineArkDirect: Bool
+        public var volcengineVisualDirect: Bool?
         public var aihubmix: Bool
 
-        public init(klingDirect: Bool = false, volcengineArkDirect: Bool = false, aihubmix: Bool = false) {
+        public init(
+            klingDirect: Bool = false,
+            volcengineArkDirect: Bool = false,
+            volcengineVisualDirect: Bool? = false,
+            aihubmix: Bool = false
+        ) {
             self.klingDirect = klingDirect
             self.volcengineArkDirect = volcengineArkDirect
+            self.volcengineVisualDirect = volcengineVisualDirect
             self.aihubmix = aihubmix
         }
     }
@@ -324,6 +331,8 @@ public struct WuMindOfficialChannelStatus: Codable, Equatable, Sendable {
     }
 
     public var hasAnyOfficialDirect: Bool {
-        officialChannels.klingDirect || officialChannels.volcengineArkDirect
+        officialChannels.klingDirect
+            || officialChannels.volcengineArkDirect
+            || (officialChannels.volcengineVisualDirect == true)
     }
 }

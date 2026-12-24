@@ -1793,6 +1793,11 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
                 onSaveThreshold: { saveThreshold() }
             )
 
+            WuMindAdminOfficialProvidersSection(
+                gatewayURL: routing.gatewayBaseURL,
+                adminSecret: Keychain.wuMindGatewayAdminSecret(for: routing.gatewayBaseURL) ?? ""
+            )
+
             Section {
                 LabeledContent("当前版本的网关", value: routing.hasGatewayURL ? routing.gatewayBaseURL : "待管理员配置构建地址")
                     .accessibilityIdentifier("wumind.admin.gatewayURL")

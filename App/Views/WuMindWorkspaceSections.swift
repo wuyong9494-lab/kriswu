@@ -668,7 +668,7 @@ private struct WuMindWorkspaceMainColumn: View {
                 )
             }
         }
-        .background(canvasBackground.ignoresSafeArea())
+        .background(YongAmbientCanvas())
     }
 }
 
@@ -1664,7 +1664,7 @@ private struct WuMindMainTabSwitcherBarView: View {
                         Text(tab.rawValue)
                             .font(.system(size: 10.5, weight: active ? .semibold : .regular))
                     }
-                    .foregroundStyle(active ? Color.white : Color(red: 0.39, green: 0.39, blue: 0.42)) // #63636B
+                    .foregroundStyle(active ? WuMindStudioTheme.klingLimeStart : Color(red: 0.44, green: 0.45, blue: 0.49))
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .contentShape(Rectangle())
                 }
@@ -1676,9 +1676,9 @@ private struct WuMindMainTabSwitcherBarView: View {
         .frame(maxWidth: 470)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
-        .background(Color.black)
+        .background(WuMindStudioTheme.klingComposerFill.opacity(0.96))
         .background(alignment: .top) {
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+            Rectangle().fill(WuMindStudioTheme.klingRimBorder).frame(height: 0.65)
         }
     }
 }

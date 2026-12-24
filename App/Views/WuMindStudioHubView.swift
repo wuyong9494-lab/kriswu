@@ -69,11 +69,11 @@ struct WuMindStudioHubView: View {
                         .padding(.vertical, 7)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(active ? Color.white : Color(red: 0.071, green: 0.071, blue: 0.082)) // #121215
+                                .fill(active ? AnyShapeStyle(WuMindStudioTheme.klingLimeGradient) : AnyShapeStyle(WuMindStudioTheme.klingTileFill))
                         )
                         .overlay(
                             Capsule(style: .continuous)
-                                .stroke(active ? Color.clear : WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
+                                .stroke(active ? Color.clear : WuMindStudioTheme.klingRimBorder, lineWidth: 0.65)
                         )
                     }
                     .buttonStyle(.plain)
@@ -84,13 +84,13 @@ struct WuMindStudioHubView: View {
             .padding(.horizontal, 14)
             .padding(.top, 8)
             .padding(.bottom, 8)
-            .background(Color.black)
+            .background(Color.clear)
 
             if selectedSection != .tools {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(WuMindStudioTheme.economyGreen)
-                        .frame(width: 5, height: 5)
+                        .fill(WuMindStudioTheme.klingLimeStart)
+                        .frame(width: 5.5, height: 5.5)
                     Text("YONG · \(WuMindStudioTheme.brandTagline)")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
@@ -99,7 +99,7 @@ struct WuMindStudioHubView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
-                .background(Color.black)
+                .background(Color.clear)
             }
 
             switch selectedSection {
@@ -112,7 +112,7 @@ struct WuMindStudioHubView: View {
                         .padding(.vertical, 10)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .background(Color.black.ignoresSafeArea())
+                .background(Color.clear)
             case .image:
                 AIImageToolView()
             case .tools:
@@ -134,7 +134,7 @@ struct WuMindStudioHubView: View {
                 )
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(YongAmbientCanvas())
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingDramaAPIConfig) {
             WuMindShortDramaAPISheet()

@@ -934,7 +934,7 @@ struct WuMindWorkspaceView: View {
     }
 
     private var activeAccentColor: Color {
-        store.channel == .managed ? .indigo : store.activeProviderForDisplay.brandColor
+        store.channel == .managed ? WuMindStudioTheme.klingLimeStart : store.activeProviderForDisplay.brandColor
     }
 
     private func performArchive(_ convo: WuMindConversation) {

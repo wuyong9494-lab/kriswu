@@ -182,7 +182,7 @@ struct WuMindLipSyncExtendSheet: View {
                     Label("待开通可灵官方直连", systemImage: "bolt.slash")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(WuMindStudioTheme.flagshipAmber)
-                    Text("独立对口型需要管理员在 Cloudflare Worker 添加 KLING_ACCESS_KEY 与 KLING_SECRET_KEY（无需改代码，保存即自动解锁）。当前可先使用 Seedance 1.5 / 2.0 或 Kling v3 Omni 原生音直出。")
+                    Text("独立对口型需要开通可灵官方直连：请直接前往 App「管理后台 → 官方直连 API 配置」填写可灵 Access Key 与 Secret Key（保存即自动解锁，无需登录 Cloudflare）。当前可先使用 Seedance 1.5 / 2.0 或 Kling v3 Omni 原生音直出。")
                         .font(.caption2)
                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                 }

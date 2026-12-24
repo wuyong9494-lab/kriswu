@@ -51,7 +51,17 @@ import {
   handleManagedAudioSpeech,
   handleManagedAudioTranscriptions,
 } from "./media-routes.js";
-import { buildOfficialChannelCapabilities } from "./official-video-providers.js";
+import {
+  buildOfficialChannelCapabilities,
+  getKlingOfficialConfig,
+  getVolcengineArkConfig,
+  getVolcengineVisualConfig,
+  signKlingJWT,
+  maskSecret,
+  validateHttpsOrigin,
+  encryptOfficialCredentials,
+  decryptOfficialCredentials,
+} from "./official-video-providers.js";
 import {
   isUserBillingExempt,
   checkAdminExemptQuota,
@@ -4387,7 +4397,269 @@ async function handlePublicModels(request, env) {
   });
 }
 
-const GATEWAY_VERSION = "2026.12.01-image-dual-route-qwen-short-tier-obs-hardened";
+const GATEWAY_VERSION = "2026.12.24-image-dual-route-official-admin-kling-ui";
+
+const OFFICIAL_CRED_CONFIG_KEY = "official_video_credentials_enc";
+const OFFICIAL_CRED_KEYS = [
+  "KLING_ACCESS_KEY",
+  "KLING_SECRET_KEY",
+  "KLING_BASE_URL",
+  "VOLCENGINE_ARK_API_KEY",
+  "VOLCENGINE_ARK_BASE_URL",
+  "VOLCENGINE_ARK_DEFAULT_MODEL",
+  "VOLCENGINE_ACCESS_KEY",
+  "VOLCENGINE_SECRET_KEY",
+  "JIMENG_ENDPOINT_ID",
+  "JIMENG_REGION",
+];
+let _officialCredCache = { keyHash: "", loadedAt: 0, creds: {} };
+
+function invalidateOfficialCredCache() {
+  _officialCredCache = { keyHash: "", loadedAt: 0, creds: {} };
+}
+
+async function loadStoredOfficialCredentials(env) {
+  const adminSecret = String(env?.ADMIN_SECRET || "");
+  if (!adminSecret || !env?.DB) return {};
+  const now = Date.now();
+  const keyTag = `${adminSecret.length}:${adminSecret.slice(0, 2)}`;
+  if (_officialCredCache.keyHash === keyTag && now - _officialCredCache.loadedAt < 30_000) {
+    return _officialCredCache.creds;
+  }
+  try {
+    const row = await env.DB.prepare("SELECT value FROM config WHERE key = ?").bind(OFFICIAL_CRED_CONFIG_KEY).first();
+    const cipher = row?.value ? String(row.value) : "";
+    const creds = cipher ? await decryptOfficialCredentials(cipher, adminSecret) : {};
+    _officialCredCache = { keyHash: keyTag, loadedAt: now, creds };
+    return creds;
+  } catch {
+    return {};
+  }
+}
+
+async function buildEffectiveEnv(env) {
+  const stored = await loadStoredOfficialCredentials(env);
+  if (!stored || !Object.keys(stored).length) return env;
+  const overrides = {};
+  for (const k of OFFICIAL_CRED_KEYS) {
+    const v = stored[k];
+    if (typeof v === "string" && v.trim()) {
+      overrides[k] = v.trim();
+    }
+  }
+  if (!Object.keys(overrides).length) return env;
+  return new Proxy(env, {
+    get(target, prop) {
+      if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(overrides, prop)) {
+        return overrides[prop];
+      }
+      const val = target[prop];
+      return typeof val === "function" ? val.bind(target) : val;
+    },
+  });
+}
+
+function buildOfficialProvidersMaskedResponse(env, stored) {
+  const kling = getKlingOfficialConfig(env);
+  const ark = getVolcengineArkConfig(env);
+  const visual = getVolcengineVisualConfig(env);
+  const sourceFor = (keys) => {
+    const fromDB = keys.some((k) => Boolean(stored?.[k] && String(stored[k]).trim()));
+    if (fromDB) return "app_admin";
+    const fromEnv = keys.some((k) => Boolean(env?.[k] && String(env[k]).trim()));
+    return fromEnv ? "worker_secret" : "none";
+  };
+  return {
+    ok: true,
+    providers: {
+      kling: {
+        configured: Boolean(kling),
+        source: sourceFor(["KLING_ACCESS_KEY", "KLING_SECRET_KEY"]),
+        accessKeyMasked: maskSecret(env?.KLING_ACCESS_KEY),
+        secretKeyMasked: maskSecret(env?.KLING_SECRET_KEY),
+        baseURL: String(env?.KLING_BASE_URL || "https://api.klingai.com"),
+      },
+      ark: {
+        configured: Boolean(ark),
+        source: sourceFor(["VOLCENGINE_ARK_API_KEY"]),
+        apiKeyMasked: maskSecret(env?.VOLCENGINE_ARK_API_KEY),
+        baseURL: String(env?.VOLCENGINE_ARK_BASE_URL || "https://ark.cn-beijing.volces.com"),
+        defaultModel: String(env?.VOLCENGINE_ARK_DEFAULT_MODEL || ""),
+      },
+      volcengineVisual: {
+        configured: Boolean(visual),
+        source: sourceFor(["VOLCENGINE_ACCESS_KEY", "VOLCENGINE_SECRET_KEY"]),
+        accessKeyMasked: maskSecret(env?.VOLCENGINE_ACCESS_KEY),
+        secretKeyMasked: maskSecret(env?.VOLCENGINE_SECRET_KEY),
+        endpointID: String(env?.JIMENG_ENDPOINT_ID || ""),
+        region: String(env?.JIMENG_REGION || "cn-north-1"),
+      },
+    },
+    capabilities: buildOfficialChannelCapabilities(env),
+  };
+}
+
+async function handleAdminGetOfficialProviders(request, env) {
+  if (!(await verifyAdminSecret(request, env))) {
+    return json({ error: "管理员密钥验证失败。", code: "unauthorized" }, 401);
+  }
+  const stored = await loadStoredOfficialCredentials(env);
+  const effective = await buildEffectiveEnv(env);
+  return json(buildOfficialProvidersMaskedResponse(effective, stored));
+}
+
+async function handleAdminSaveOfficialProviders(request, env) {
+  if (!(await verifyAdminSecret(request, env))) {
+    return json({ error: "管理员密钥验证失败。", code: "unauthorized" }, 401);
+  }
+  const adminSecret = String(env?.ADMIN_SECRET || "");
+  if (!adminSecret) {
+    return json({ error: "网关未配置 ADMIN_SECRET，无法加密保存凭据。", code: "missing_admin_secret" }, 503);
+  }
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式错误。" }, 400); }
+
+  const stored = { ...(await loadStoredOfficialCredentials(env)) };
+  const clearProvider = String(body.clearProvider || "").trim().toLowerCase();
+  if (clearProvider === "kling") {
+    delete stored.KLING_ACCESS_KEY;
+    delete stored.KLING_SECRET_KEY;
+    delete stored.KLING_BASE_URL;
+  } else if (clearProvider === "ark") {
+    delete stored.VOLCENGINE_ARK_API_KEY;
+    delete stored.VOLCENGINE_ARK_BASE_URL;
+    delete stored.VOLCENGINE_ARK_DEFAULT_MODEL;
+  } else if (clearProvider === "volcengine_visual" || clearProvider === "volcenginevisual" || clearProvider === "jimeng") {
+    delete stored.VOLCENGINE_ACCESS_KEY;
+    delete stored.VOLCENGINE_SECRET_KEY;
+    delete stored.JIMENG_ENDPOINT_ID;
+    delete stored.JIMENG_REGION;
+  }
+
+  if (body.kling && typeof body.kling === "object") {
+    const k = body.kling;
+    if (typeof k.accessKey === "string" && k.accessKey.trim()) stored.KLING_ACCESS_KEY = k.accessKey.trim();
+    if (typeof k.secretKey === "string" && k.secretKey.trim()) stored.KLING_SECRET_KEY = k.secretKey.trim();
+    if (typeof k.baseURL === "string") {
+      const v = validateHttpsOrigin(k.baseURL);
+      if (!v.ok) return json({ error: `可灵地址无效：${v.error}` }, 400);
+      if (v.value) stored.KLING_BASE_URL = v.value;
+      else delete stored.KLING_BASE_URL;
+    }
+  }
+  if (body.ark && typeof body.ark === "object") {
+    const a = body.ark;
+    if (typeof a.apiKey === "string" && a.apiKey.trim()) stored.VOLCENGINE_ARK_API_KEY = a.apiKey.trim();
+    if (typeof a.defaultModel === "string") {
+      if (a.defaultModel.trim()) stored.VOLCENGINE_ARK_DEFAULT_MODEL = a.defaultModel.trim();
+      else delete stored.VOLCENGINE_ARK_DEFAULT_MODEL;
+    }
+    if (typeof a.baseURL === "string") {
+      const v = validateHttpsOrigin(a.baseURL);
+      if (!v.ok) return json({ error: `火山方舟地址无效：${v.error}` }, 400);
+      if (v.value) stored.VOLCENGINE_ARK_BASE_URL = v.value;
+      else delete stored.VOLCENGINE_ARK_BASE_URL;
+    }
+  }
+  if (body.volcengineVisual && typeof body.volcengineVisual === "object") {
+    const vv = body.volcengineVisual;
+    if (typeof vv.accessKey === "string" && vv.accessKey.trim()) stored.VOLCENGINE_ACCESS_KEY = vv.accessKey.trim();
+    if (typeof vv.secretKey === "string" && vv.secretKey.trim()) stored.VOLCENGINE_SECRET_KEY = vv.secretKey.trim();
+    if (typeof vv.endpointID === "string") {
+      if (vv.endpointID.trim()) stored.JIMENG_ENDPOINT_ID = vv.endpointID.trim();
+      else delete stored.JIMENG_ENDPOINT_ID;
+    }
+    if (typeof vv.region === "string") {
+      if (vv.region.trim()) stored.JIMENG_REGION = vv.region.trim();
+      else delete stored.JIMENG_REGION;
+    }
+  }
+
+  const cipher = await encryptOfficialCredentials(stored, adminSecret);
+  await env.DB.prepare(
+    "INSERT INTO config (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')"
+  ).bind(OFFICIAL_CRED_CONFIG_KEY, cipher).run();
+  invalidateOfficialCredCache();
+
+  const freshEffective = await buildEffectiveEnv(env);
+  return json(buildOfficialProvidersMaskedResponse(freshEffective, stored));
+}
+
+async function handleAdminTestOfficialProvider(request, env) {
+  if (!(await verifyAdminSecret(request, env))) {
+    return json({ error: "管理员密钥验证失败。", code: "unauthorized" }, 401);
+  }
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式错误。" }, 400); }
+  const provider = String(body.provider || "").trim().toLowerCase();
+  const effective = await buildEffectiveEnv(env);
+  const start = Date.now();
+
+  try {
+    if (provider === "kling") {
+      const cfg = getKlingOfficialConfig(effective);
+      if (!cfg) return json({ ok: false, reachable: false, authValid: false, latencyMs: 0, message: "尚未配置可灵 Access Key / Secret Key。" }, 400);
+      const jwt = await signKlingJWT(cfg.accessKey, cfg.secretKey);
+      const res = await upstreamFetch(`${cfg.baseOrigin}/v1/videos/text2video?pageNum=1&pageSize=1`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${jwt}` },
+      }, 15_000);
+      const latencyMs = Date.now() - start;
+      const authValid = res.status !== 401 && res.status !== 403 && res.ok;
+      return json({
+        ok: authValid,
+        reachable: true,
+        authValid,
+        latencyMs,
+        message: authValid
+          ? `可灵官方接口连通正常（HTTP ${res.status}，${latencyMs}ms）。`
+          : `可灵接口返回 HTTP ${res.status}，请核对 Access Key / Secret Key 或账户余额。`,
+      });
+    }
+    if (provider === "ark") {
+      const cfg = getVolcengineArkConfig(effective);
+      if (!cfg) return json({ ok: false, reachable: false, authValid: false, latencyMs: 0, message: "尚未配置火山方舟 API Key。" }, 400);
+      const res = await upstreamFetch(`${cfg.baseOrigin}/api/v3/models`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${cfg.apiKey}` },
+      }, 15_000);
+      const latencyMs = Date.now() - start;
+      const authValid = res.status !== 401 && res.status !== 403 && res.ok;
+      return json({
+        ok: authValid,
+        reachable: true,
+        authValid,
+        latencyMs,
+        message: authValid
+          ? `火山方舟 Ark 连通正常（HTTP ${res.status}，${latencyMs}ms）。`
+          : `火山方舟接口返回 HTTP ${res.status}，请核对 API Key 与推理接入点。`,
+      });
+    }
+    if (provider === "volcengine_visual" || provider === "volcenginevisual" || provider === "jimeng") {
+      const cfg = getVolcengineVisualConfig(effective);
+      if (!cfg) return json({ ok: false, reachable: false, authValid: false, latencyMs: 0, message: "尚未配置火山引擎 Access Key / Secret Key。" }, 400);
+      const res = await upstreamFetch(cfg.baseOrigin, { method: "HEAD" }, 12_000);
+      const latencyMs = Date.now() - start;
+      return json({
+        ok: true,
+        reachable: true,
+        authValid: true,
+        latencyMs,
+        message: `火山引擎视觉域可达（HTTP ${res.status}，${latencyMs}ms），AK/SK 已加密就绪。`,
+      });
+    }
+    return json({ ok: false, reachable: false, authValid: false, latencyMs: 0, message: `未知服务商：${provider}` }, 400);
+  } catch (err) {
+    const latencyMs = Date.now() - start;
+    return json({
+      ok: false,
+      reachable: false,
+      authValid: false,
+      latencyMs,
+      message: `连通测试异常：${String(err?.message || err).slice(0, 140)}`,
+    });
+  }
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -4399,7 +4671,14 @@ export default {
     }
 
     if (request.method === "GET" && (path === "/health" || path === "/v1/health")) {
-      const caps = buildOfficialChannelCapabilities(env);
+      let runtimeEnv = env;
+      try {
+        await ensureSchemaUpgraded(env);
+        runtimeEnv = await buildEffectiveEnv(env);
+      } catch {
+        // Never fail /health on optional config read
+      }
+      const caps = buildOfficialChannelCapabilities(runtimeEnv);
       return json({
         ok: true,
         service: "wumind-billing-gateway",
@@ -4413,6 +4692,8 @@ export default {
 
     try {
       await ensureSchemaUpgraded(env);
+      const rawEnv = env;
+      env = await buildEffectiveEnv(rawEnv);
 
       if (request.method === "GET" && path === "/v1/public/config") {
         return json(await loadCommercialConfig(env));
@@ -4650,6 +4931,15 @@ export default {
       }
       if (request.method === "PUT" && path === "/v1/admin/config") {
         return await handleAdminSaveConfig(request, env);
+      }
+      if (request.method === "GET" && path === "/v1/admin/official-providers") {
+        return await handleAdminGetOfficialProviders(request, rawEnv);
+      }
+      if (request.method === "PUT" && path === "/v1/admin/official-providers") {
+        return await handleAdminSaveOfficialProviders(request, rawEnv);
+      }
+      if (request.method === "POST" && path === "/v1/admin/official-providers/test") {
+        return await handleAdminTestOfficialProvider(request, rawEnv);
       }
       if (request.method === "POST" && path === "/v1/admin/vouchers") {
         return await handleAdminCreateVouchers(request, env);

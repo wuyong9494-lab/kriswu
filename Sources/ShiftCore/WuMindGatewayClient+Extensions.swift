@@ -2037,5 +2037,137 @@ extension WuMindGatewayClient {
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         return try await performJSON(req, maxBytes: 4 * 1024 * 1024)
     }
+
+    public func fetchOfficialProvidersAdmin(
+        gatewayURL: String,
+        adminSecret: String
+    ) async throws -> WuMindOfficialProvidersAdminStatus {
+        let url = try makeURL(base: gatewayURL, path: "/v1/admin/official-providers")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        req.httpMethod = "GET"
+        req.setValue(adminSecret, forHTTPHeaderField: "X-WuMind-Admin-Secret")
+        return try await performJSON(req, maxBytes: 1 * 1024 * 1024)
+    }
+
+    public func saveOfficialProvidersAdmin(
+        gatewayURL: String,
+        adminSecret: String,
+        payload: WuMindOfficialProvidersUpdatePayload
+    ) async throws -> WuMindOfficialProvidersAdminStatus {
+        let url = try makeURL(base: gatewayURL, path: "/v1/admin/official-providers")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(adminSecret, forHTTPHeaderField: "X-WuMind-Admin-Secret")
+        req.httpBody = try JSONEncoder().encode(payload)
+        return try await performJSON(req, maxBytes: 1 * 1024 * 1024)
+    }
+
+    public func testOfficialProviderAdmin(
+        gatewayURL: String,
+        adminSecret: String,
+        provider: String
+    ) async throws -> WuMindOfficialProviderTestResult {
+        let url = try makeURL(base: gatewayURL, path: "/v1/admin/official-providers/test")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(adminSecret, forHTTPHeaderField: "X-WuMind-Admin-Secret")
+        req.httpBody = try JSONEncoder().encode(["provider": provider])
+        return try await performJSON(req, maxBytes: 1 * 1024 * 1024)
+    }
 }
+
+public struct WuMindOfficialProvidersAdminStatus: Codable, Equatable, Sendable {
+    public struct KlingStatus: Codable, Equatable, Sendable {
+        public let configured: Bool
+        public let source: String
+        public let accessKeyMasked: String
+        public let secretKeyMasked: String
+        public let baseURL: String
+    }
+    public struct ArkStatus: Codable, Equatable, Sendable {
+        public let configured: Bool
+        public let source: String
+        public let apiKeyMasked: String
+        public let baseURL: String
+        public let defaultModel: String
+    }
+    public struct VolcengineVisualStatus: Codable, Equatable, Sendable {
+        public let configured: Bool
+        public let source: String
+        public let accessKeyMasked: String
+        public let secretKeyMasked: String
+        public let endpointID: String
+        public let region: String
+    }
+    public struct Providers: Codable, Equatable, Sendable {
+        public let kling: KlingStatus
+        public let ark: ArkStatus
+        public let volcengineVisual: VolcengineVisualStatus
+    }
+    public let ok: Bool
+    public let providers: Providers
+    public let capabilities: WuMindOfficialChannelStatus?
+}
+
+public struct WuMindOfficialProvidersUpdatePayload: Codable, Equatable, Sendable {
+    public struct KlingPatch: Codable, Equatable, Sendable {
+        public var accessKey: String?
+        public var secretKey: String?
+        public var baseURL: String?
+        public init(accessKey: String? = nil, secretKey: String? = nil, baseURL: String? = nil) {
+            self.accessKey = accessKey
+            self.secretKey = secretKey
+            self.baseURL = baseURL
+        }
+    }
+    public struct ArkPatch: Codable, Equatable, Sendable {
+        public var apiKey: String?
+        public var baseURL: String?
+        public var defaultModel: String?
+        public init(apiKey: String? = nil, baseURL: String? = nil, defaultModel: String? = nil) {
+            self.apiKey = apiKey
+            self.baseURL = baseURL
+            self.defaultModel = defaultModel
+        }
+    }
+    public struct VolcengineVisualPatch: Codable, Equatable, Sendable {
+        public var accessKey: String?
+        public var secretKey: String?
+        public var endpointID: String?
+        public var region: String?
+        public init(accessKey: String? = nil, secretKey: String? = nil, endpointID: String? = nil, region: String? = nil) {
+            self.accessKey = accessKey
+            self.secretKey = secretKey
+            self.endpointID = endpointID
+            self.region = region
+        }
+    }
+    public var kling: KlingPatch?
+    public var ark: ArkPatch?
+    public var volcengineVisual: VolcengineVisualPatch?
+    public var clearProvider: String?
+
+    public init(
+        kling: KlingPatch? = nil,
+        ark: ArkPatch? = nil,
+        volcengineVisual: VolcengineVisualPatch? = nil,
+        clearProvider: String? = nil
+    ) {
+        self.kling = kling
+        self.ark = ark
+        self.volcengineVisual = volcengineVisual
+        self.clearProvider = clearProvider
+    }
+}
+
+public struct WuMindOfficialProviderTestResult: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let reachable: Bool
+    public let authValid: Bool
+    public let latencyMs: Int
+    public let message: String
+}
+
 

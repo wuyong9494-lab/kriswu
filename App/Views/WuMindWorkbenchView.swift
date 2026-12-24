@@ -168,7 +168,7 @@ struct WuMindWorkbenchView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.black.ignoresSafeArea())
+            .background(YongAmbientCanvas())
             .refreshable { await worksStore.syncFromCloud() }
             .accessibilityIdentifier("wumind.workbench.scroll")
         }

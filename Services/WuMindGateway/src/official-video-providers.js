@@ -57,6 +57,87 @@ export async function signKlingJWT(accessKey, secretKey, nowSeconds = Math.floor
   return `${signingInput}.${base64UrlEncodeBytes(sig)}`;
 }
 
+export function maskSecret(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s.length <= 6) return "••••";
+  return `${s.slice(0, 3)}••••${s.slice(-4)}`;
+}
+
+export function validateHttpsOrigin(raw) {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return { ok: true, value: "" };
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "接口地址格式不正确，请输入合法的 HTTPS 地址。" };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, error: "接口地址必须使用 HTTPS 协议。" };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "接口地址不能包含用户名或密码。" };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".local") ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  ) {
+    return { ok: false, error: "不允许使用本机或内网地址。" };
+  }
+  return { ok: true, value: `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "") };
+}
+
+function bytesToBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function deriveCredentialsKey(secret) {
+  const material = await crypto.subtle.digest(
+    "SHA-256",
+    textEncoder.encode(`wumind-official-creds-v1:${String(secret || "")}`)
+  );
+  return crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+export async function encryptOfficialCredentials(obj, secret) {
+  if (!secret) throw new Error("Missing ADMIN_SECRET for credential encryption");
+  const key = await deriveCredentialsKey(secret);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plain = textEncoder.encode(JSON.stringify(obj || {}));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain));
+  return `v1.${bytesToBase64(iv)}.${bytesToBase64(cipher)}`;
+}
+
+export async function decryptOfficialCredentials(cipherText, secret) {
+  if (!cipherText || !secret) return {};
+  const parts = String(cipherText).split(".");
+  if (parts.length !== 3 || parts[0] !== "v1") return {};
+  const key = await deriveCredentialsKey(secret);
+  const iv = base64ToBytes(parts[1]);
+  const cipher = base64ToBytes(parts[2]);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
+  const parsed = JSON.parse(new TextDecoder().decode(plain));
+  return parsed && typeof parsed === "object" ? parsed : {};
+}
+
 export function getKlingOfficialConfig(env) {
   const accessKey = String(env?.KLING_ACCESS_KEY || "").trim();
   const secretKey = String(env?.KLING_SECRET_KEY || "").trim();
@@ -74,21 +155,39 @@ export function getVolcengineArkConfig(env) {
   const apiKey = String(env?.VOLCENGINE_ARK_API_KEY || "").trim();
   if (!apiKey) return null;
   const rawBase = String(env?.VOLCENGINE_ARK_BASE_URL || "https://ark.cn-beijing.volces.com").trim().replace(/\/+$/, "");
+  const defaultModel = String(env?.VOLCENGINE_ARK_DEFAULT_MODEL || env?.JIMENG_ENDPOINT_ID || "").trim();
   return {
     provider: "volcengine_ark",
     apiKey,
     baseOrigin: rawBase || "https://ark.cn-beijing.volces.com",
+    defaultModel,
+  };
+}
+
+export function getVolcengineVisualConfig(env) {
+  const accessKey = String(env?.VOLCENGINE_ACCESS_KEY || "").trim();
+  const secretKey = String(env?.VOLCENGINE_SECRET_KEY || "").trim();
+  if (!accessKey || !secretKey) return null;
+  return {
+    provider: "volcengine_visual",
+    accessKey,
+    secretKey,
+    endpointID: String(env?.JIMENG_ENDPOINT_ID || "").trim(),
+    region: String(env?.JIMENG_REGION || "cn-north-1").trim() || "cn-north-1",
+    baseOrigin: "https://visual.volcengineapi.com",
   };
 }
 
 export function buildOfficialChannelCapabilities(env) {
   const kling = getKlingOfficialConfig(env);
   const ark = getVolcengineArkConfig(env);
+  const visual = getVolcengineVisualConfig(env);
   const aihubmix = Boolean(String(env?.AIHUBMIX_API_KEY || "").trim());
   return {
     officialChannels: {
       klingDirect: Boolean(kling),
       volcengineArkDirect: Boolean(ark),
+      volcengineVisualDirect: Boolean(visual),
       aihubmix,
     },
     supportedProFeatures: {
@@ -102,6 +201,7 @@ export function buildOfficialChannelCapabilities(env) {
     setupEnvKeys: {
       kling: ["KLING_ACCESS_KEY", "KLING_SECRET_KEY"],
       volcengineArk: ["VOLCENGINE_ARK_API_KEY"],
+      volcengineVisual: ["VOLCENGINE_ACCESS_KEY", "VOLCENGINE_SECRET_KEY"],
     },
   };
 }
@@ -348,8 +448,11 @@ export function buildArkOfficialVideoRequest(config, modelID, {
       }
     }
   }
+  const resolvedModel = (config.defaultModel && /^ep-/i.test(config.defaultModel) && lower.includes("seedance"))
+    ? config.defaultModel
+    : modelID;
   const body = {
-    model: modelID,
+    model: resolvedModel,
     content,
     resolution: ["480p", "720p", "1080p"].includes(String(resolution || "").toLowerCase())
       ? String(resolution).toLowerCase()

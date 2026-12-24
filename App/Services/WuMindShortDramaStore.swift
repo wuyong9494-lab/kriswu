@@ -2894,6 +2894,7 @@ final class WuMindShortDramaStore: ObservableObject {
         let geminiBase = AIProviderEndpoints.baseURL(for: .gemini)
 
         var submittedJobID: String? = nil
+        var submittedUpstreamRoute: String? = nil
         var upstreamConfirmedFailed = false
         do {
             // Stage 0: 3-Layer Character Lock (Canonical Portrait -> Shot Keyframe Anchor -> Fallback Frame)
@@ -2965,11 +2966,20 @@ final class WuMindShortDramaStore: ObservableObject {
             let passPortraitURI = allowRefPayloads ? formatDataURI(latestChar?.referenceImageBase64) : nil
             let subjectRefURIs: [String] = {
                 guard allowRefPayloads,
-                      (managedModel?.supportedParams?.supportsSubjectReference ?? true),
-                      let portraitURI = passPortraitURI else {
+                      (managedModel?.supportedParams?.supportsSubjectReference ?? true) else {
                     return []
                 }
-                return [portraitURI]
+                var out: [String] = []
+                if let portraitURI = passPortraitURI {
+                    out.append(portraitURI)
+                }
+                for raw in latestShot.extraReferenceImagesBase64 {
+                    if let uri = formatDataURI(raw), !out.contains(uri) {
+                        out.append(uri)
+                    }
+                    if out.count >= 4 { break }
+                }
+                return out
             }()
             let passInputRef = passFirstFrame
             let hasRefLocked = (passFirstFrame != nil || !subjectRefURIs.isEmpty)
@@ -3057,6 +3067,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     returnLastFrame: true
                 )
                 submittedJobID = submitted.id
+                submittedUpstreamRoute = submitted.upstreamRoute
                 remoteWorkID = submitted.workID
                 if submitted.realPersonRefStripped == true && !suppressGlobalError {
                     self.lastNotice = "即梦 Seedance 已自动以纯文字高还原模式提交（避免真人脸审核拦截）；如需参考图锁脸可切换可灵 3.0 Omni / 通义万相 Wan 3.0。"
@@ -3286,7 +3297,9 @@ final class WuMindShortDramaStore: ObservableObject {
                 hasDubbedAudio: hasDubbedAudio,
                 usedKeyframeAnchor: usedKeyframeAnchor && hasRefLocked,
                 usedLastFrame: passLastFrame != nil,
-                usedSubjectReference: !subjectRefURIs.isEmpty
+                usedSubjectReference: !subjectRefURIs.isEmpty,
+                gatewayJobID: submittedJobID,
+                upstreamRoute: submittedUpstreamRoute
             )
 
             let beforeSnapshot = self.project
@@ -3722,7 +3735,7 @@ final class WuMindShortDramaStore: ObservableObject {
             var job = try await client.submitManagedVideoExtend(
                 gatewayURL: gateway,
                 userToken: token,
-                sourceJobID: nil,
+                sourceJobID: shot.activeTake?.gatewayJobID,
                 modelID: model?.id,
                 prompt: effectivePrompt,
                 seconds: safeSecs,
@@ -3767,7 +3780,9 @@ final class WuMindShortDramaStore: ObservableObject {
                 hasDubbedAudio: false,
                 usedKeyframeAnchor: lastFrameDataURI != nil,
                 usedLastFrame: false,
-                usedSubjectReference: false
+                usedSubjectReference: false,
+                gatewayJobID: job.id,
+                upstreamRoute: job.upstreamRoute
             )
             let newShot = WuMindDramaShot(
                 title: "\(shot.title) · 续写",
@@ -3834,7 +3849,7 @@ final class WuMindShortDramaStore: ObservableObject {
             var job = try await client.submitManagedVideoLipSync(
                 gatewayURL: gateway,
                 userToken: token,
-                sourceJobID: nil,
+                sourceJobID: shot.activeTake?.gatewayJobID,
                 videoURL: nil,
                 text: cleanDialogue,
                 voiceID: voiceID,
@@ -3878,7 +3893,9 @@ final class WuMindShortDramaStore: ObservableObject {
                 hasDubbedAudio: true,
                 usedKeyframeAnchor: false,
                 usedLastFrame: false,
-                usedSubjectReference: false
+                usedSubjectReference: false,
+                gatewayJobID: job.id,
+                upstreamRoute: job.upstreamRoute
             )
             project = WuMindShortDramaEngine.applySingleShotTake(
                 project: project,
@@ -3900,6 +3917,209 @@ final class WuMindShortDramaStore: ObservableObject {
         } catch {
             return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
+    }
+
+    // MARK: - P1/P2 Director Controls (Multi-Element, Keyframe Swap/Chain, Batch Draw, Star/Prune, BGM & Export Preset)
+
+    func addExtraReferenceImage(base64: String, for shotID: UUID) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        let clean = base64.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if project.shots[idx].extraReferenceImagesBase64.count >= 4 {
+            lastNotice = "单镜最多绑定 4 张多主体要素参考图。"
+            return
+        }
+        project.shots[idx].extraReferenceImagesBase64.append(clean)
+        project.updatedAt = Date()
+        persistProject()
+        Haptics.tap()
+    }
+
+    func removeExtraReferenceImage(at index: Int, for shotID: UUID) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }),
+              project.shots[idx].extraReferenceImagesBase64.indices.contains(index) else { return }
+        project.shots[idx].extraReferenceImagesBase64.remove(at: index)
+        project.updatedAt = Date()
+        persistProject()
+        Haptics.tap()
+    }
+
+    func swapFirstAndLastFrame(for shotID: UUID) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        let first = project.shots[idx].keyframeImageBase64
+        project.shots[idx].keyframeImageBase64 = project.shots[idx].endKeyframeImageBase64
+        project.shots[idx].endKeyframeImageBase64 = first
+        project.updatedAt = Date()
+        persistProject()
+        Haptics.tap()
+    }
+
+    func inheritPreviousShotLastFrame(for shotID: UUID) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }), idx > 0 else {
+            lastError = "第 1 镜没有上一镜可继承尾帧。"
+            return
+        }
+        let prevShot = project.shots[idx - 1]
+        guard let prevTake = prevShot.activeTake, let videoURL = mediaURL(for: prevTake) else {
+            lastError = "上一镜尚未出片，请先生成上一镜视频后再继承尾帧。"
+            return
+        }
+        Task { @MainActor [weak self] in
+            let asset = AVURLAsset(url: videoURL)
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: 960, height: 960)
+            let dur = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? prevTake.durationSeconds
+            let targetTime = CMTime(seconds: max(0.0, dur - 0.08), preferredTimescale: 600)
+            do {
+                let cgImg: CGImage
+                if #available(iOS 16.0, *) {
+                    cgImg = try await gen.image(at: targetTime).image
+                } else {
+                    cgImg = try gen.copyCGImage(at: targetTime, actualTime: nil)
+                }
+                let uiImg = UIImage(cgImage: cgImg)
+                guard let jpeg = uiImg.jpegData(compressionQuality: 0.85)?.base64EncodedString() else { return }
+                guard let self, let liveIdx = self.project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+                self.project.shots[liveIdx].keyframeImageBase64 = jpeg
+                self.project.updatedAt = Date()
+                self.persistProject()
+                self.lastNotice = "已提取上一镜尾帧作为本镜首帧，确保连贯衔接。"
+                Haptics.success()
+            } catch {
+                self?.lastError = "提取上一镜尾帧失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func toggleStarTake(shotID: UUID, takeID: UUID) {
+        guard let sIdx = project.shots.firstIndex(where: { $0.id == shotID }),
+              let tIdx = project.shots[sIdx].takes.firstIndex(where: { $0.id == takeID }) else { return }
+        project.shots[sIdx].takes[tIdx].isStarred.toggle()
+        project.updatedAt = Date()
+        persistProject()
+        Haptics.select()
+    }
+
+    func pruneUnstarredTakes(shotID: UUID) {
+        guard let sIdx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        let shot = project.shots[sIdx]
+        let keepIDs = Set(shot.takes.filter { $0.isStarred || $0.id == shot.activeTakeID }.map(\.id))
+        let removed = shot.takes.filter { !keepIDs.contains($0.id) }
+        guard !removed.isEmpty else {
+            lastNotice = "没有可清理的未标星废片。"
+            return
+        }
+        let dir = Self.projectMediaDir(projectID: project.id, create: false)
+        for take in removed {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(take.videoFilename))
+            if let raw = take.originalVideoFilename {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(raw))
+            }
+        }
+        project.shots[sIdx].takes.removeAll { !keepIDs.contains($0.id) }
+        project.updatedAt = Date()
+        persistProject()
+        lastNotice = "已清理 \(removed.count) 个未标星版本，释放存储空间。"
+        Haptics.success()
+    }
+
+    func shootBatchTakes(shotID: UUID, count: Int) {
+        guard let shot = project.shots.first(where: { $0.id == shotID }) else { return }
+        let clamped = max(2, min(4, count))
+        lastError = nil
+        lastNotice = "正在为「\(shot.title)」并发抽卡 \(clamped) 个版本，完成后可在 Take 列表对比标星…"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var successCount = 0
+            for i in 1...clamped {
+                let ok = await self.executeSingleShot(
+                    shotID: shotID,
+                    engine: shot.preferredEngine,
+                    preferredManagedModelID: shot.preferredManagedModelID,
+                    reshootInstruction: "抽卡版本 \(i)/\(clamped)",
+                    keepDialogueAndVoice: true,
+                    updatedDialogue: nil,
+                    suppressGlobalError: true
+                )
+                if ok { successCount += 1 }
+            }
+            self.lastNotice = "「\(shot.title)」抽卡完成：成功 \(successCount)/\(clamped) 版，可点击 ★ 标星留存最佳画面。"
+            if successCount > 0 { Haptics.success() } else { Haptics.warning() }
+        }
+    }
+
+    func setBGMPreset(_ preset: WuMindDramaBGMPreset) {
+        project.bgmTrackPreset = preset
+        project.updatedAt = Date()
+        exportedMP4URL = nil
+        lastExportSummary = nil
+        persistProject()
+        Haptics.select()
+    }
+
+    func importCustomBGM(from url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+        }
+        let ext = url.pathExtension.isEmpty ? "m4a" : url.pathExtension.lowercased()
+        let filename = "bgm_custom.\(ext)"
+        let dir = Self.projectMediaDir(projectID: project.id, create: true)
+        let dest = dir.appendingPathComponent(filename)
+        do {
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.copyItem(at: url, to: dest)
+            project.bgmCustomFilename = filename
+            project.bgmTrackPreset = .customAudio
+            project.updatedAt = Date()
+            exportedMP4URL = nil
+            lastExportSummary = nil
+            persistProject()
+            lastNotice = "已导入自定义 BGM：\(url.lastPathComponent)"
+            Haptics.success()
+        } catch {
+            lastError = "导入背景音乐失败：\(error.localizedDescription)"
+            Haptics.warning()
+        }
+    }
+
+    func setBGMVolume(_ value: Double) {
+        project.bgmVolume = max(0.0, min(1.0, value))
+        project.updatedAt = Date()
+        exportedMP4URL = nil
+        persistProject()
+    }
+
+    func setBGMAutoDucking(_ enabled: Bool) {
+        project.bgmAutoDucking = enabled
+        project.updatedAt = Date()
+        exportedMP4URL = nil
+        persistProject()
+        Haptics.select()
+    }
+
+    func setKenBurnsEnabled(_ enabled: Bool) {
+        project.kenBurnsEnabled = enabled
+        project.updatedAt = Date()
+        exportedMP4URL = nil
+        persistProject()
+        Haptics.select()
+    }
+
+    func setShowSafeAreaGuides(_ enabled: Bool) {
+        project.showSafeAreaGuides = enabled
+        project.updatedAt = Date()
+        persistProject()
+        Haptics.select()
+    }
+
+    func setExportPreset(_ preset: WuMindDramaExportPreset) {
+        project.exportPreset = preset
+        project.updatedAt = Date()
+        exportedMP4URL = nil
+        persistProject()
+        Haptics.select()
     }
 
     private static func projectMediaDir(projectID: UUID, create: Bool) -> URL {
@@ -4278,9 +4498,79 @@ enum WuMindShortDramaComposer {
         ).url
     }
 
+    static func generatePresetBGMFile(
+        preset: WuMindDramaBGMPreset,
+        durationSeconds: Double,
+        outputURL: URL
+    ) -> Bool {
+        guard preset != .none, preset != .customAudio, durationSeconds > 0.5 else { return false }
+        let sampleRate = 22_050
+        let totalSamples = Int(min(240.0, durationSeconds + 1.0) * Double(sampleRate))
+        guard totalSamples > 0 else { return false }
+
+        let freqs: [Double]
+        let pulseHz: Double
+        switch preset {
+        case .suspensePulse:
+            freqs = [55.0, 82.41, 110.0, 130.81] // dark A minor drone
+            pulseHz = 1.6
+        case .urbanCinema:
+            freqs = [110.0, 164.81, 220.0, 261.63]
+            pulseHz = 0.5
+        case .warmAcoustic:
+            freqs = [130.81, 196.0, 246.94, 293.66]
+            pulseHz = 0.35
+        case .sciFiAmbient:
+            freqs = [73.42, 110.0, 146.83, 220.0]
+            pulseHz = 0.25
+        case .none, .customAudio:
+            return false
+        }
+
+        var pcm = Data(capacity: 44 + totalSamples * 2)
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { pcm.append(contentsOf: $0) }
+        }
+        let dataBytes = UInt32(totalSamples * 2)
+        pcm.append(contentsOf: "RIFF".utf8)
+        appendLE(dataBytes + 36)
+        pcm.append(contentsOf: "WAVEfmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1))
+        appendLE(UInt16(1))
+        appendLE(UInt32(sampleRate))
+        appendLE(UInt32(sampleRate * 2))
+        appendLE(UInt16(2))
+        appendLE(UInt16(16))
+        pcm.append(contentsOf: "data".utf8)
+        appendLE(dataBytes)
+
+        let fadeSamples = min(sampleRate * 2, totalSamples / 6)
+        for i in 0..<totalSamples {
+            let t = Double(i) / Double(sampleRate)
+            var sum = 0.0
+            for (idx, f) in freqs.enumerated() {
+                let detune = 1.0 + Double(idx) * 0.002
+                sum += sin(2.0 * .pi * f * detune * t) * (idx == 0 ? 0.42 : 0.16)
+            }
+            let pulse = 0.72 + 0.28 * sin(2.0 * .pi * pulseHz * t)
+            let fadeIn = fadeSamples > 0 ? min(1.0, Double(i) / Double(fadeSamples)) : 1.0
+            let fadeOut = fadeSamples > 0 ? min(1.0, Double(totalSamples - 1 - i) / Double(fadeSamples)) : 1.0
+            let sample = max(-1.0, min(1.0, sum * pulse * fadeIn * fadeOut * 0.35))
+            appendLE(Int16(sample * 32_767.0))
+        }
+        do {
+            try pcm.write(to: outputURL, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// Exports a real 9:16 H.264 MP4 preserving 100% of every rendered clip unless the user explicitly trimmed it,
     /// using alternating A/B video tracks for transitions, real measured CMTime segment alignment for subtitles,
-    /// safe AAC audio clamping, and post-export duration verification.
+    /// safe AAC audio clamping, optional BGM auto-ducking & Ken Burns zoom, and post-export duration verification.
     @MainActor
     static func exportVerticalMP4WithSummary(
         project: WuMindShortDramaProject,
@@ -4292,8 +4582,24 @@ enum WuMindShortDramaComposer {
         onProgress: @escaping @Sendable (String) async -> Void
     ) async throws -> WuMindShortDramaExportSummary {
         guard !project.shots.isEmpty else { throw ComposerError.emptyShots }
-        let px = project.resolution.pixelSize(for: project.aspectRatio)
-        let renderSize = CGSize(width: px.width, height: px.height)
+        let basePx = project.resolution.pixelSize(for: project.aspectRatio)
+        let renderSize: CGSize = {
+            if project.exportPreset == .ultra4K30 {
+                return project.aspectRatio == .portrait9x16
+                    ? CGSize(width: 2160, height: 3840)
+                    : (project.aspectRatio == .landscape16x9 ? CGSize(width: 3840, height: 2160) : CGSize(width: 2160, height: 2160))
+            }
+            if project.exportPreset == .smooth1080p60 || project.exportPreset == .standard1080p30 {
+                let targetShort = max(basePx.width, 1080)
+                if project.aspectRatio == .portrait9x16 {
+                    return CGSize(width: 1080, height: 1920)
+                } else if project.aspectRatio == .landscape16x9 {
+                    return CGSize(width: 1920, height: 1080)
+                }
+                return CGSize(width: targetShort, height: targetShort)
+            }
+            return CGSize(width: basePx.width, height: basePx.height)
+        }()
 
         let tempWorkDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("wumind-drama-export-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -4575,7 +4881,16 @@ enum WuMindShortDramaComposer {
                 inst.timeRange = soloRange
                 inst.backgroundColor = UIColor.black.cgColor
                 let layerInst = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTracksPool[cur.trackIndex])
-                layerInst.setTransform(cur.transform, at: soloStart)
+                if project.kenBurnsEnabled {
+                    let cx = renderSize.width * 0.5
+                    let cy = renderSize.height * 0.5
+                    let zoom = CGAffineTransform(translationX: cx, y: cy)
+                        .scaledBy(x: 1.05, y: 1.05)
+                        .translatedBy(x: -cx, y: -cy)
+                    layerInst.setTransformRamp(fromStart: cur.transform, toEnd: cur.transform.concatenating(zoom), timeRange: soloRange)
+                } else {
+                    layerInst.setTransform(cur.transform, at: soloStart)
+                }
                 if transitionStyle == .dipToBlack {
                     let dipDur = CMTime(seconds: min(0.18, CMTimeGetSeconds(soloRange.duration) * 0.2), preferredTimescale: 600)
                     if i > 0, CMTimeGetSeconds(dipDur) > 0.04 {
@@ -4601,10 +4916,50 @@ enum WuMindShortDramaComposer {
             composition.removeTrack(voiceoverTrack)
         }
 
-        // Per-shot audio ducking when both original video audio and overlaid voiceover exist
-        var audioMix: AVMutableAudioMix? = nil
+        // Optional BGM Track (procedural preset WAV or custom imported audio file) with auto-ducking
+        let totalExportSeconds = max(0.5, CMTimeGetSeconds(cursor))
+        var bgmAudioTrack: AVMutableCompositionTrack? = nil
+        if project.bgmTrackPreset != .none {
+            let bgmSourceURL: URL? = {
+                if project.bgmTrackPreset == .customAudio, let customName = project.bgmCustomFilename {
+                    let url = mediaDirectory.appendingPathComponent(customName)
+                    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+                }
+                let wavURL = tempWorkDir.appendingPathComponent("bgm_preset_\(project.bgmTrackPreset.rawValue).wav")
+                return generatePresetBGMFile(preset: project.bgmTrackPreset, durationSeconds: totalExportSeconds, outputURL: wavURL) ? wavURL : nil
+            }()
+            if let bgmSourceURL {
+                let bgmAsset = AVURLAsset(url: bgmSourceURL)
+                if let srcBGMTrack = try? await bgmAsset.loadTracks(withMediaType: .audio).first,
+                   let bgmDur = try? await bgmAsset.load(.duration),
+                   CMTimeGetSeconds(bgmDur) > 0.2,
+                   let compBGM = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                    var bgmCursor: CMTime = .zero
+                    var insertedAnyBGM = false
+                    while CMTimeCompare(bgmCursor, cursor) < 0 {
+                        let remaining = CMTimeSubtract(cursor, bgmCursor)
+                        let chunk = CMTimeMinimum(bgmDur, remaining)
+                        guard CMTimeGetSeconds(chunk) > 0.05 else { break }
+                        do {
+                            try compBGM.insertTimeRange(CMTimeRange(start: .zero, duration: chunk), of: srcBGMTrack, at: bgmCursor)
+                            bgmCursor = CMTimeAdd(bgmCursor, chunk)
+                            insertedAnyBGM = true
+                        } catch {
+                            break
+                        }
+                    }
+                    if insertedAnyBGM {
+                        bgmAudioTrack = compBGM
+                    } else {
+                        composition.removeTrack(compBGM)
+                    }
+                }
+            }
+        }
+
+        // Per-shot audio ducking for original audio / voiceover + BGM track
+        var audioMixParams: [AVMutableAudioMixInputParameters] = []
         if hasOriginalAudio, hasVoiceoverAudio, !duckRanges.isEmpty, let originalAudioTrack, let voiceoverTrack {
-            let mix = AVMutableAudioMix()
             let origParams = AVMutableAudioMixInputParameters(track: originalAudioTrack)
             origParams.setVolume(1.0, at: .zero)
             for range in duckRanges {
@@ -4613,13 +4968,44 @@ enum WuMindShortDramaComposer {
             }
             let voParams = AVMutableAudioMixInputParameters(track: voiceoverTrack)
             voParams.setVolume(1.0, at: .zero)
-            mix.inputParameters = [origParams, voParams]
-            audioMix = mix
+            audioMixParams.append(origParams)
+            audioMixParams.append(voParams)
         }
+        if let bgmAudioTrack {
+            let baseVol = Float(max(0.0, min(1.0, project.bgmVolume)))
+            let duckedVol = baseVol * 0.16
+            let bgmParams = AVMutableAudioMixInputParameters(track: bgmAudioTrack)
+            bgmParams.setVolume(baseVol, at: .zero)
+            if project.bgmAutoDucking {
+                let rawDialogueRanges: [CMTimeRange] = insertedSegments.compactMap { seg in
+                    guard renderedShots.indices.contains(seg.shotIndex) else { return nil }
+                    let text = renderedShots[seg.shotIndex].dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return text.isEmpty ? nil : CMTimeRange(start: seg.startTime, duration: CMTimeSubtract(seg.endTime, seg.startTime))
+                }.sorted { CMTimeCompare($0.start, $1.start) < 0 }
+                var lastEnd: CMTime = .zero
+                for range in rawDialogueRanges {
+                    let s = CMTimeCompare(range.start, lastEnd) > 0 ? range.start : lastEnd
+                    let e = CMTimeAdd(range.start, range.duration)
+                    guard CMTimeCompare(e, s) > 0 else { continue }
+                    let segDur = CMTimeSubtract(e, s)
+                    let ramp = CMTimeMinimum(CMTime(seconds: 0.12, preferredTimescale: 600), CMTimeMultiplyByFloat64(segDur, multiplier: 0.4))
+                    bgmParams.setVolumeRamp(fromStartVolume: baseVol, toEndVolume: duckedVol, timeRange: CMTimeRange(start: s, duration: ramp))
+                    let recoverStart = CMTimeSubtract(e, ramp)
+                    bgmParams.setVolumeRamp(fromStartVolume: duckedVol, toEndVolume: baseVol, timeRange: CMTimeRange(start: recoverStart, duration: ramp))
+                    lastEnd = e
+                }
+            }
+            audioMixParams.append(bgmParams)
+        }
+        let audioMix: AVMutableAudioMix? = audioMixParams.isEmpty ? nil : {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = audioMixParams
+            return mix
+        }()
 
         let videoComposition = AVMutableVideoComposition()
         videoComposition.renderSize = renderSize
-        videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
+        videoComposition.frameDuration = CMTime(value: 1, timescale: project.exportPreset == .smooth1080p60 ? 60 : 30)
         videoComposition.instructions = videoInstructions
 
         // Align subtitle cues strictly to measured AVComposition segment timings, clamping cross-dissolve overlaps so two pills never stack.

@@ -1425,3 +1425,379 @@ struct WuMindAdminManualCreditConfirmSheet: View {
         }
     }
 }
+
+// MARK: - Official Direct Video Providers Admin Config (Kling / Volcengine Ark / Jimeng Visual)
+
+@MainActor
+struct WuMindAdminOfficialProvidersSection: View {
+    let gatewayURL: String
+    let adminSecret: String
+
+    @State private var status: WuMindOfficialProvidersAdminStatus?
+    @State private var isLoading = false
+    @State private var isBusy = false
+    @State private var bannerText: String?
+    @State private var bannerIsError = false
+    @State private var testResults: [String: WuMindOfficialProviderTestResult] = [:]
+
+    // Kling drafts
+    @State private var klingAK = ""
+    @State private var klingSK = ""
+    @State private var klingBaseURL = "https://api.klingai.com"
+
+    // Volcengine Ark / Seedance drafts
+    @State private var arkAPIKey = ""
+    @State private var arkDefaultModel = ""
+    @State private var arkBaseURL = "https://ark.cn-beijing.volces.com"
+
+    // Volcengine Visual / Jimeng drafts
+    @State private var visualAK = ""
+    @State private var visualSK = ""
+    @State private var visualEndpointID = ""
+    @State private var visualRegion = "cn-north-1"
+
+    private var canCallAdmin: Bool {
+        !gatewayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !adminSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        Section {
+            if !canCallAdmin {
+                Text("请先在下方保存管理员密钥（ADMIN_SECRET），保存后即可直接在此配置可灵、即梦与火山引擎 API。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                if let bannerText {
+                    Label(bannerText, systemImage: bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(bannerIsError ? .red : .green)
+                }
+
+                // 1. Kling Open Platform
+                providerCard(
+                    title: "可灵 AI 官方直连（Kling）",
+                    subtitle: "解锁独立对口型、原生延长、6轴运镜与动态笔刷",
+                    configured: status?.providers.kling.configured == true,
+                    source: status?.providers.kling.source ?? "none",
+                    providerKey: "kling",
+                    testResult: testResults["kling"]
+                ) {
+                    if let ak = status?.providers.kling.accessKeyMasked, !ak.isEmpty {
+                        Text("已保存 AK：\(ak) · SK：\(status?.providers.kling.secretKeyMasked ?? "••••")")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    SecureField("Access Key（留空保持不变）", text: $klingAK)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("Secret Key（留空保持不变）", text: $klingSK)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Base URL（默认 https://api.klingai.com）", text: $klingBaseURL)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        .textFieldStyle(.roundedBorder)
+                } onSave: {
+                    savePayload(
+                        .init(kling: .init(
+                            accessKey: klingAK.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : klingAK,
+                            secretKey: klingSK.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : klingSK,
+                            baseURL: klingBaseURL
+                        )),
+                        label: "可灵官方直连",
+                        clearDrafts: { klingAK = ""; klingSK = "" }
+                    )
+                } onTest: {
+                    runTest(provider: "kling")
+                } onClear: {
+                    clearProvider("kling", label: "可灵官方直连")
+                }
+
+                // 2. Volcengine Ark (Jimeng Seedance)
+                providerCard(
+                    title: "火山方舟 · 即梦 Seedance（Ark）",
+                    subtitle: "支持官方直连、无损尾帧接续与企业白名单真人锁脸",
+                    configured: status?.providers.ark.configured == true,
+                    source: status?.providers.ark.source ?? "none",
+                    providerKey: "ark",
+                    testResult: testResults["ark"]
+                ) {
+                    if let key = status?.providers.ark.apiKeyMasked, !key.isEmpty {
+                        Text("已保存 API Key：\(key)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    SecureField("ARK API Key（留空保持不变）", text: $arkAPIKey)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Endpoint / Model ID（如 ep-xxxx，选填）", text: $arkDefaultModel)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Base URL（默认 https://ark.cn-beijing.volces.com）", text: $arkBaseURL)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        .textFieldStyle(.roundedBorder)
+                } onSave: {
+                    savePayload(
+                        .init(ark: .init(
+                            apiKey: arkAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : arkAPIKey,
+                            baseURL: arkBaseURL,
+                            defaultModel: arkDefaultModel
+                        )),
+                        label: "火山方舟 Ark",
+                        clearDrafts: { arkAPIKey = "" }
+                    )
+                } onTest: {
+                    runTest(provider: "ark")
+                } onClear: {
+                    clearProvider("ark", label: "火山方舟 Ark")
+                }
+
+                // 3. Volcengine Visual / Jimeng
+                providerCard(
+                    title: "火山引擎视觉 / 即梦直连",
+                    subtitle: "管理火山引擎 AK/SK 与即梦推理接入点",
+                    configured: status?.providers.volcengineVisual.configured == true,
+                    source: status?.providers.volcengineVisual.source ?? "none",
+                    providerKey: "volcengine_visual",
+                    testResult: testResults["volcengine_visual"]
+                ) {
+                    if let ak = status?.providers.volcengineVisual.accessKeyMasked, !ak.isEmpty {
+                        Text("已保存 AK：\(ak) · SK：\(status?.providers.volcengineVisual.secretKeyMasked ?? "••••")")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    SecureField("Volcengine Access Key（留空保持不变）", text: $visualAK)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("Volcengine Secret Key（留空保持不变）", text: $visualSK)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .textFieldStyle(.roundedBorder)
+                    HStack(spacing: 8) {
+                        TextField("即梦接入点 ID（选填）", text: $visualEndpointID)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("Region", text: $visualRegion)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .frame(width: 98)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                } onSave: {
+                    savePayload(
+                        .init(volcengineVisual: .init(
+                            accessKey: visualAK.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : visualAK,
+                            secretKey: visualSK.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : visualSK,
+                            endpointID: visualEndpointID,
+                            region: visualRegion
+                        )),
+                        label: "火山引擎视觉 / 即梦",
+                        clearDrafts: { visualAK = ""; visualSK = "" }
+                    )
+                } onTest: {
+                    runTest(provider: "volcengine_visual")
+                } onClear: {
+                    clearProvider("volcengine_visual", label: "火山引擎视觉 / 即梦")
+                }
+            }
+        } header: {
+            HStack {
+                Text("官方直连 API 配置（可灵 / 即梦 / 火山引擎）")
+                Spacer()
+                if isLoading || isBusy {
+                    ProgressView().controlSize(.mini)
+                } else if canCallAdmin {
+                    Button {
+                        Task { await loadStatus() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise").font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } footer: {
+            Text("所有密钥通过 AES-256-GCM 加密保存在云端网关 D1 数据库，绝不以明文返回或打包进 App，保存后即时全员生效，无需登录 Cloudflare。")
+        }
+        .task(id: "\(gatewayURL)|\(adminSecret)") {
+            guard canCallAdmin else { return }
+            await loadStatus()
+        }
+    }
+
+    @ViewBuilder
+    private func providerCard<Fields: View>(
+        title: String,
+        subtitle: String,
+        configured: Bool,
+        source: String,
+        providerKey: String,
+        testResult: WuMindOfficialProviderTestResult?,
+        @ViewBuilder fields: () -> Fields,
+        onSave: @escaping () -> Void,
+        onTest: @escaping () -> Void,
+        onClear: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(configured ? (source == "worker_secret" ? "环境变量已连" : "已连接") : "未配置")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(configured ? Color.green : Color.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background((configured ? Color.green : Color.gray).opacity(0.14), in: Capsule())
+            }
+
+            fields()
+
+            if let testResult {
+                Text(testResult.message)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(testResult.ok ? .green : .orange)
+            }
+
+            HStack(spacing: 8) {
+                Button("保存配置", action: onSave)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(isBusy)
+                Button("测试连通", action: onTest)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isBusy || !configured)
+                Spacer()
+                if configured && source == "app_admin" {
+                    Button("清除", role: .destructive, action: onClear)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isBusy)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("wumind.admin.provider.\(providerKey)")
+    }
+
+    private func loadStatus() async {
+        guard canCallAdmin else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let res = try await WuMindGatewayClient().fetchOfficialProvidersAdmin(
+                gatewayURL: gatewayURL,
+                adminSecret: adminSecret
+            )
+            applyStatus(res)
+            bannerText = nil
+        } catch {
+            bannerIsError = true
+            bannerText = "读取官方 API 配置失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+        }
+    }
+
+    private func applyStatus(_ res: WuMindOfficialProvidersAdminStatus) {
+        status = res
+        if !res.providers.kling.baseURL.isEmpty { klingBaseURL = res.providers.kling.baseURL }
+        if !res.providers.ark.baseURL.isEmpty { arkBaseURL = res.providers.ark.baseURL }
+        if !res.providers.ark.defaultModel.isEmpty { arkDefaultModel = res.providers.ark.defaultModel }
+        if !res.providers.volcengineVisual.endpointID.isEmpty { visualEndpointID = res.providers.volcengineVisual.endpointID }
+        if !res.providers.volcengineVisual.region.isEmpty { visualRegion = res.providers.volcengineVisual.region }
+    }
+
+    private func savePayload(
+        _ payload: WuMindOfficialProvidersUpdatePayload,
+        label: String,
+        clearDrafts: @escaping () -> Void
+    ) {
+        isBusy = true
+        bannerText = nil
+        Task { @MainActor in
+            defer { isBusy = false }
+            do {
+                let res = try await WuMindGatewayClient().saveOfficialProvidersAdmin(
+                    gatewayURL: gatewayURL,
+                    adminSecret: adminSecret,
+                    payload: payload
+                )
+                applyStatus(res)
+                clearDrafts()
+                bannerIsError = false
+                bannerText = "已加密保存「\(label)」配置，云端即时生效。"
+                await WuMindStore.shared.refreshOfficialCapabilities()
+                Haptics.success()
+            } catch {
+                bannerIsError = true
+                bannerText = "保存「\(label)」失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                Haptics.warning()
+            }
+        }
+    }
+
+    private func clearProvider(_ key: String, label: String) {
+        isBusy = true
+        bannerText = nil
+        Task { @MainActor in
+            defer { isBusy = false }
+            do {
+                let res = try await WuMindGatewayClient().saveOfficialProvidersAdmin(
+                    gatewayURL: gatewayURL,
+                    adminSecret: adminSecret,
+                    payload: .init(clearProvider: key)
+                )
+                applyStatus(res)
+                testResults.removeValue(forKey: key)
+                bannerIsError = false
+                bannerText = "已清除「\(label)」的后台配置。"
+                await WuMindStore.shared.refreshOfficialCapabilities()
+                Haptics.tap()
+            } catch {
+                bannerIsError = true
+                bannerText = "清除失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            }
+        }
+    }
+
+    private func runTest(provider: String) {
+        isBusy = true
+        Task { @MainActor in
+            defer { isBusy = false }
+            do {
+                let res = try await WuMindGatewayClient().testOfficialProviderAdmin(
+                    gatewayURL: gatewayURL,
+                    adminSecret: adminSecret,
+                    provider: provider
+                )
+                testResults[provider] = res
+                if res.ok { Haptics.success() } else { Haptics.warning() }
+            } catch {
+                testResults[provider] = WuMindOfficialProviderTestResult(
+                    ok: false,
+                    reachable: false,
+                    authValid: false,
+                    latencyMs: 0,
+                    message: "测试请求失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                )
+                Haptics.warning()
+            }
+        }
+    }
+}
+

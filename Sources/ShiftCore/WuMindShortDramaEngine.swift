@@ -1277,6 +1277,9 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
     public var usedKeyframeAnchor: Bool
     public var usedLastFrame: Bool
     public var usedSubjectReference: Bool
+    public var gatewayJobID: String?
+    public var upstreamRoute: String?
+    public var isStarred: Bool
     public var createdAt: Date
 
     public init(
@@ -1296,6 +1299,9 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         usedKeyframeAnchor: Bool = false,
         usedLastFrame: Bool = false,
         usedSubjectReference: Bool = false,
+        gatewayJobID: String? = nil,
+        upstreamRoute: String? = nil,
+        isStarred: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -1314,13 +1320,17 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.usedKeyframeAnchor = usedKeyframeAnchor
         self.usedLastFrame = usedLastFrame
         self.usedSubjectReference = usedSubjectReference
+        self.gatewayJobID = gatewayJobID
+        self.upstreamRoute = upstreamRoute
+        self.isStarred = isStarred
         self.createdAt = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, takeNumber, engine, modelID, promptUsed, revisionNote
         case videoFilename, originalVideoFilename, durationSeconds, estimatedCostYuan
-        case usedReferenceImage, hasNativeAudio, hasDubbedAudio, usedKeyframeAnchor, usedLastFrame, usedSubjectReference, createdAt
+        case usedReferenceImage, hasNativeAudio, hasDubbedAudio, usedKeyframeAnchor, usedLastFrame, usedSubjectReference
+        case gatewayJobID, upstreamRoute, isStarred, createdAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -1341,6 +1351,9 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.usedKeyframeAnchor = try c.decodeIfPresent(Bool.self, forKey: .usedKeyframeAnchor) ?? false
         self.usedLastFrame = try c.decodeIfPresent(Bool.self, forKey: .usedLastFrame) ?? false
         self.usedSubjectReference = try c.decodeIfPresent(Bool.self, forKey: .usedSubjectReference) ?? false
+        self.gatewayJobID = try c.decodeIfPresent(String.self, forKey: .gatewayJobID)
+        self.upstreamRoute = try c.decodeIfPresent(String.self, forKey: .upstreamRoute)
+        self.isStarred = try c.decodeIfPresent(Bool.self, forKey: .isStarred) ?? false
         self.createdAt = try c.decode(Date.self, forKey: .createdAt)
     }
 }
@@ -1361,6 +1374,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var characterID: UUID?
     public var keyframeImageBase64: String?
     public var endKeyframeImageBase64: String?
+    public var extraReferenceImagesBase64: [String]
     public var cameraPreset: WuMindCameraMotionPreset?
     public var userDidCustomTrim: Bool
     public var durationSeconds: Double
@@ -1391,6 +1405,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         characterID: UUID? = nil,
         keyframeImageBase64: String? = nil,
         endKeyframeImageBase64: String? = nil,
+        extraReferenceImagesBase64: [String] = [],
         cameraPreset: WuMindCameraMotionPreset? = nil,
         userDidCustomTrim: Bool = false,
         durationSeconds: Double = 6.0,
@@ -1426,6 +1441,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         self.characterID = characterID
         self.keyframeImageBase64 = keyframeImageBase64
         self.endKeyframeImageBase64 = endKeyframeImageBase64
+        self.extraReferenceImagesBase64 = Array(extraReferenceImagesBase64.prefix(4))
         self.cameraPreset = cameraPreset
         self.userDidCustomTrim = userDidCustomTrim
         self.durationSeconds = safeDur
@@ -1445,7 +1461,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         case id, title, cameraFraming, cameraMovement
         case sceneSetting, actionBeat, emotionTone, sfxCue, storyBeatTag
         case visualPrompt, dialogue, subtitleText
-        case characterID, keyframeImageBase64, endKeyframeImageBase64, cameraPreset, userDidCustomTrim
+        case characterID, keyframeImageBase64, endKeyframeImageBase64, extraReferenceImagesBase64, cameraPreset, userDidCustomTrim
         case durationSeconds, trimStartSeconds, trimEndSeconds
         case preferredEngine, preferredManagedModelID, preferredResolution, preferredAudioMode
         case takes, activeTakeID, subtitleEnabled, voiceoverEnabled
@@ -1468,6 +1484,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         let characterID = try c.decodeIfPresent(UUID.self, forKey: .characterID)
         let keyframe = try c.decodeIfPresent(String.self, forKey: .keyframeImageBase64)
         let endKeyframe = try c.decodeIfPresent(String.self, forKey: .endKeyframeImageBase64)
+        let extraRefs = try c.decodeIfPresent([String].self, forKey: .extraReferenceImagesBase64) ?? []
         let camPreset = try c.decodeIfPresent(WuMindCameraMotionPreset.self, forKey: .cameraPreset)
         let customTrim = try c.decodeIfPresent(Bool.self, forKey: .userDidCustomTrim) ?? false
         let duration = try c.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 6.0
@@ -1498,6 +1515,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             characterID: characterID,
             keyframeImageBase64: keyframe,
             endKeyframeImageBase64: endKeyframe,
+            extraReferenceImagesBase64: extraRefs,
             cameraPreset: camPreset,
             userDidCustomTrim: customTrim,
             durationSeconds: duration,
@@ -1560,6 +1578,52 @@ public struct WuMindSubtitleCue: Equatable, Sendable {
     }
 }
 
+public enum WuMindDramaBGMPreset: String, CaseIterable, Codable, Identifiable, Sendable {
+    case none
+    case suspensePulse
+    case urbanCinema
+    case warmAcoustic
+    case sciFiAmbient
+    case customAudio
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .none: return "无配乐"
+        case .suspensePulse: return "悬疑脉动"
+        case .urbanCinema: return "都市电影"
+        case .warmAcoustic: return "温暖抒情"
+        case .sciFiAmbient: return "科幻氛围"
+        case .customAudio: return "自定义音频"
+        }
+    }
+}
+
+public enum WuMindDramaExportPreset: String, CaseIterable, Codable, Identifiable, Sendable {
+    case standard1080p30
+    case smooth1080p60
+    case ultra4K30
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .standard1080p30: return "1080P · 30fps 标准母版"
+        case .smooth1080p60: return "1080P · 60fps 丝滑补帧"
+        case .ultra4K30: return "4K · 30fps 超清母版"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .standard1080p30: return "1080P·30"
+        case .smooth1080p60: return "1080P·60"
+        case .ultra4K30: return "4K·30"
+        }
+    }
+}
+
 public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var seriesID: UUID
@@ -1579,6 +1643,13 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
     public var defaultManagedModelID: String?
     public var transitionStyle: WuMindDramaTransitionStyle
     public var subtitleStyle: WuMindDramaSubtitleStyle
+    public var bgmTrackPreset: WuMindDramaBGMPreset
+    public var bgmCustomFilename: String?
+    public var bgmVolume: Double
+    public var bgmAutoDucking: Bool
+    public var kenBurnsEnabled: Bool
+    public var showSafeAreaGuides: Bool
+    public var exportPreset: WuMindDramaExportPreset
     public var characters: [WuMindDramaCharacter]
     public var shots: [WuMindDramaShot]
     public var globalSubtitlesEnabled: Bool
@@ -1608,6 +1679,13 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         defaultManagedModelID: String? = nil,
         transitionStyle: WuMindDramaTransitionStyle = .hardCut,
         subtitleStyle: WuMindDramaSubtitleStyle = .dramaPill,
+        bgmTrackPreset: WuMindDramaBGMPreset = .none,
+        bgmCustomFilename: String? = nil,
+        bgmVolume: Double = 0.28,
+        bgmAutoDucking: Bool = true,
+        kenBurnsEnabled: Bool = false,
+        showSafeAreaGuides: Bool = false,
+        exportPreset: WuMindDramaExportPreset = .standard1080p30,
         characters: [WuMindDramaCharacter],
         shots: [WuMindDramaShot],
         globalSubtitlesEnabled: Bool = true,
@@ -1637,6 +1715,13 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         self.defaultManagedModelID = defaultManagedModelID
         self.transitionStyle = transitionStyle
         self.subtitleStyle = subtitleStyle
+        self.bgmTrackPreset = bgmTrackPreset
+        self.bgmCustomFilename = bgmCustomFilename
+        self.bgmVolume = max(0.0, min(1.0, bgmVolume))
+        self.bgmAutoDucking = bgmAutoDucking
+        self.kenBurnsEnabled = kenBurnsEnabled
+        self.showSafeAreaGuides = showSafeAreaGuides
+        self.exportPreset = exportPreset
         self.characters = characters
         self.shots = shots
         self.globalSubtitlesEnabled = globalSubtitlesEnabled
@@ -1652,6 +1737,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         case id, seriesID, seriesTitle, episodeNumber, previousEpisodeSummary
         case title, premise, genre, targetDurationSeconds, episodeSynopsis, resolution, aspectRatio
         case visualStyleAnchor, autoLockCharacterPortraits, audioMode, defaultManagedModelID, transitionStyle, subtitleStyle
+        case bgmTrackPreset, bgmCustomFilename, bgmVolume, bgmAutoDucking, kenBurnsEnabled, showSafeAreaGuides, exportPreset
         case characters, shots, globalSubtitlesEnabled, globalVoiceoverEnabled
         case totalGenerations, singleShotReshoots, estimatedTotalCostYuan, createdAt, updatedAt
     }
@@ -1679,6 +1765,13 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         let defaultManagedID = try c.decodeIfPresent(String.self, forKey: .defaultManagedModelID)
         let transitionStyle = try c.decodeIfPresent(WuMindDramaTransitionStyle.self, forKey: .transitionStyle) ?? .hardCut
         let subtitleStyle = try c.decodeIfPresent(WuMindDramaSubtitleStyle.self, forKey: .subtitleStyle) ?? .dramaPill
+        let bgmPreset = try c.decodeIfPresent(WuMindDramaBGMPreset.self, forKey: .bgmTrackPreset) ?? .none
+        let bgmCustom = try c.decodeIfPresent(String.self, forKey: .bgmCustomFilename)
+        let bgmVol = try c.decodeIfPresent(Double.self, forKey: .bgmVolume) ?? 0.28
+        let bgmDuck = try c.decodeIfPresent(Bool.self, forKey: .bgmAutoDucking) ?? true
+        let kenBurns = try c.decodeIfPresent(Bool.self, forKey: .kenBurnsEnabled) ?? false
+        let safeGuides = try c.decodeIfPresent(Bool.self, forKey: .showSafeAreaGuides) ?? false
+        let exportPreset = try c.decodeIfPresent(WuMindDramaExportPreset.self, forKey: .exportPreset) ?? .standard1080p30
         let characters = try c.decodeIfPresent([WuMindDramaCharacter].self, forKey: .characters) ?? []
         let shots = try c.decodeIfPresent([WuMindDramaShot].self, forKey: .shots) ?? []
         let totalGen = try c.decodeIfPresent(Int.self, forKey: .totalGenerations) ?? 0
@@ -1706,6 +1799,13 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
             defaultManagedModelID: defaultManagedID,
             transitionStyle: transitionStyle,
             subtitleStyle: subtitleStyle,
+            bgmTrackPreset: bgmPreset,
+            bgmCustomFilename: bgmCustom,
+            bgmVolume: bgmVol,
+            bgmAutoDucking: bgmDuck,
+            kenBurnsEnabled: kenBurns,
+            showSafeAreaGuides: safeGuides,
+            exportPreset: exportPreset,
             characters: characters,
             shots: shots,
             globalSubtitlesEnabled: globalSub,

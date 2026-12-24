@@ -415,6 +415,7 @@ struct AIImageToolView: View {
                 .zIndex(5)
             }
         }
+        .background(YongAmbientCanvas())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             generateBar
         }
@@ -1202,54 +1203,14 @@ struct AIImageToolView: View {
     // MARK: - Compact Bottom Composer Dock
 
     private var generateBar: some View {
-        VStack(spacing: 8) {
-            // Optional slim reference image preview strip
-            if let referenceThumbnail {
-                HStack(spacing: 10) {
-                    Image(uiImage: referenceThumbnail)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .accessibilityLabel("参考图预览")
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("图生图参考已就绪")
-                            .font(.caption.weight(.semibold))
-                        if let referencePrepNote {
-                            Text(referencePrepNote)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    Button {
-                        referenceImage = nil
-                        self.referenceThumbnail = nil
-                        referencePrepNote = nil
-                        referencePrepMs = 0
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("移除参考图")
-                    .disabled(isGenerating)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-
-            // Single horizontal chip bar: Model / Aspect / Count / Style / Ref / Advanced
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    compactModelChip
-                    compactAspectChip
-                    compactCountChip
-                    compactStyleChip
-
+        let estText: String? = {
+            guard useManagedGateway, let m = activeManagedImageModel, m.unitPriceYuan > 0 else { return nil }
+            let count = referenceImage != nil ? 1 : batchCount
+            return String(format: "¥%.2f", m.unitPriceYuan * Double(count))
+        }()
+        return YongFloatingComposerSurface(cornerRadius: 22, padding: 12) {
+            HStack(spacing: 10) {
+                ZStack(alignment: .topTrailing) {
                     Menu {
                         Button {
                             dismissKeyboard()
@@ -1260,140 +1221,184 @@ struct AIImageToolView: View {
                             showingRefFileImporter = true
                         } label: { Label("从文件导入参考图", systemImage: "folder") }
                     } label: {
-                        composerPill(
-                            icon: referenceImage == nil ? "photo.badge.plus" : "photo.fill",
-                            text: referenceImage == nil ? "参考图" : "换参考图",
-                            highlighted: referenceImage != nil
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(WuMindStudioTheme.klingTileFill)
+                            if let referenceThumbnail {
+                                Image(uiImage: referenceThumbnail)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 60, height: 60)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            } else {
+                                VStack(spacing: 3) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(Color.white.opacity(0.9))
+                                    Text("参考图")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                }
+                            }
+                        }
+                        .frame(width: 60, height: 60)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(referenceImage != nil ? WuMindStudioTheme.klingLimeStart.opacity(0.65) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.75)
                         )
                     }
                     .disabled(isGenerating)
                     .accessibilityIdentifier("ai.image.addReference")
 
+                    if referenceImage != nil {
+                        Button {
+                            referenceImage = nil
+                            self.referenceThumbnail = nil
+                            referencePrepNote = nil
+                            referencePrepMs = 0
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .frame(width: 18, height: 18)
+                                .background(Color.black.opacity(0.78), in: Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: 4, y: -4)
+                        .accessibilityLabel("移除参考图")
+                        .disabled(isGenerating)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField(
+                        referenceImage == nil ? "描述主体、构图、光线与氛围…" : "描述如何修改参考图…",
+                        text: $sessionStore.prompt,
+                        axis: .vertical
+                    )
+                    .font(.system(size: 14.5, weight: .regular))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(2...5)
+                    .focused($promptFocused)
+                    .disabled(isGenerating)
+                    .submitLabel(.send)
+                    .onSubmit { handleGenerateTap() }
+                    .accessibilityLabel("画面描述")
+                    .accessibilityIdentifier("ai.image.prompt")
+
+                    if let referencePrepNote {
+                        Text(referencePrepNote)
+                            .font(.caption2)
+                            .foregroundStyle(WuMindStudioTheme.klingLimeStart.opacity(0.9))
+                            .lineLimit(1)
+                    }
+                }
+
+                VStack(spacing: 6) {
                     Button {
-                        dismissKeyboard()
-                        Haptics.tap()
-                        showingAdvancedSheet = true
+                        enhancePromptWithAI()
                     } label: {
-                        composerPill(
-                            icon: "slider.horizontal.3",
-                            text: "高级",
-                            highlighted: !negativePrompt.isEmpty || seedLockEnabled
-                        )
+                        Group {
+                            if isEnhancingPrompt {
+                                ProgressView().controlSize(.mini).tint(WuMindStudioTheme.klingLimeStart)
+                            } else {
+                                Image(systemName: "wand.and.stars")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                        }
+                        .frame(width: 30, height: 30)
+                        .background(WuMindStudioTheme.klingTileFill, in: Circle())
+                        .overlay(Circle().stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.65))
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
                     }
                     .buttonStyle(.plain)
-                    .disabled(isGenerating)
-                    .accessibilityLabel("高级出图参数")
-                    .accessibilityIdentifier("ai.image.settings")
+                    .disabled(isGenerating || isEnhancingPrompt || cleanedPrompt.isEmpty)
+                    .accessibilityLabel("AI 润色提示词")
+
+                    if promptFocused {
+                        Button { dismissKeyboard() } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .font(.system(size: 12))
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                .frame(width: 30, height: 26)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("收起键盘")
+                        .accessibilityIdentifier("ai.image.dismissKeyboard")
+                    }
                 }
             }
 
-            // Prompt input row with inline AI prompt enhancer
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(
-                    referenceImage == nil ? "描述主体、构图、光线与氛围…" : "描述如何修改参考图…",
-                    text: $sessionStore.prompt,
-                    axis: .vertical
-                )
-                .font(DS.Font.body)
-                .lineLimit(1...4)
-                .focused($promptFocused)
-                .disabled(isGenerating)
-                .submitLabel(.send)
-                .onSubmit { handleGenerateTap() }
-                .accessibilityLabel("画面描述")
-                .accessibilityIdentifier("ai.image.prompt")
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        compactModelChip
+                        compactAspectChip
+                        compactCountChip
+                        compactStyleChip
+
+                        Button {
+                            dismissKeyboard()
+                            Haptics.tap()
+                            showingAdvancedSheet = true
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle((!negativePrompt.isEmpty || seedLockEnabled) ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.9))
+                                .frame(width: 34, height: 34)
+                                .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isGenerating)
+                        .accessibilityLabel("高级出图参数")
+                        .accessibilityIdentifier("ai.image.settings")
+                    }
+                }
 
                 Button {
-                    enhancePromptWithAI()
+                    if isGenerating { stopGeneration() } else { handleGenerateTap() }
                 } label: {
-                    Group {
-                        if isEnhancingPrompt {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "wand.and.stars")
-                                .font(.system(size: 14, weight: .semibold))
+                    HStack(spacing: 5) {
+                        if isGenerating {
+                            Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold))
                         }
+                        Text(isGenerating ? "停止" : (estText.map { "生成 \($0)" } ?? "生成"))
                     }
-                    .frame(width: 34, height: 34)
-                    .background(DS.Palette.accent.opacity(0.14), in: Circle())
-                    .foregroundStyle(DS.Palette.accent)
+                    .frame(minHeight: 16)
                 }
-                .buttonStyle(.plain)
-                .disabled(isGenerating || isEnhancingPrompt || cleanedPrompt.isEmpty)
-                .accessibilityLabel("AI 润色提示词")
-
-                if promptFocused {
-                    Button { dismissKeyboard() } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .frame(width: 34, height: 34)
-                    }
-                    .accessibilityLabel("收起键盘")
-                    .accessibilityIdentifier("ai.image.dismissKeyboard")
-                }
+                .buttonStyle(YongPrimaryButtonStyle())
+                .disabled(!isGenerating && !isPromptValid)
+                .accessibilityIdentifier("ai.image.generate")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-            // Single cost estimate + balance row (zero duplication)
-            if useManagedGateway, let m = activeManagedImageModel, m.unitPriceYuan > 0 {
-                let count = referenceImage != nil ? 1 : batchCount
-                let est = m.unitPriceYuan * Double(count)
-                HStack(spacing: 6) {
-                    Text(String(format: "预估 ¥%.2f（%d 张 · %@）", est, count, quality.shortLabel))
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(DS.Palette.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if wmStore.isBillingExempt {
-                        Text("免扣费")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    } else if let bal = wmStore.managedBalanceYuan {
-                        Text(String(format: "余额 ¥%.2f", bal))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(bal < est ? DS.Palette.danger : .secondary)
-                    }
-                }
-            }
-
-            AppPrimaryCTA(
-                title: isGenerating ? "停止生成" : (referenceImage == nil ? "生成图片" : "生成编辑图"),
-                icon: isGenerating ? "stop.fill" : "sparkles",
-                tint: isGenerating ? DS.Palette.danger : DS.Palette.accent,
-                isDisabled: !isGenerating && !isPromptValid
-            ) {
-                if isGenerating { stopGeneration() } else { handleGenerateTap() }
-            }
-            .accessibilityIdentifier("ai.image.generate")
         }
-        .padding(.horizontal, DS.Space.m)
-        .padding(.top, 8)
-        .padding(.bottom, DS.Space.xs)
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
         .frame(maxWidth: DS.readableWidth)
         .frame(maxWidth: .infinity)
-        .background(WuMindStudioTheme.cinemaSurface)
-        .overlay(alignment: .top) { Divider() }
     }
 
     private func composerPill(icon: String, text: String, highlighted: Bool = false) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon)
-                .font(.caption2.weight(.semibold))
+                .font(.system(size: 11, weight: .semibold))
             Text(text)
-                .font(.caption.weight(.medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .lineLimit(1)
         }
-        .foregroundStyle(highlighted ? DS.Palette.accent : DS.Palette.textPrimary)
+        .foregroundStyle(highlighted ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.92))
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.vertical, 6)
         .frame(minHeight: 34)
         .background(
-            highlighted ? DS.Palette.accent.opacity(0.14) : DS.Palette.surfaceSunken,
-            in: Capsule()
+            highlighted ? WuMindStudioTheme.klingLimeStart.opacity(0.14) : WuMindStudioTheme.klingTileFill,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .overlay(
-            Capsule().strokeBorder(highlighted ? DS.Palette.accent.opacity(0.45) : WuMindStudioTheme.cinemaBorder, lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(highlighted ? WuMindStudioTheme.klingLimeStart.opacity(0.45) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.7)
         )
     }
 

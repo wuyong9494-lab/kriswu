@@ -1920,7 +1920,7 @@ export async function handleManagedVideoLipSync(request, env, {
   const klingDirect = getKlingOfficialConfig(env);
   if (!klingDirect) {
     return json({
-      error: "独立对口型需要开通可灵官方直连通道：请在 Cloudflare Worker 环境变量中添加 KLING_ACCESS_KEY 与 KLING_SECRET_KEY（无需改代码，保存即生效）。当前可先使用支持原生音的模型或本地配音混流。",
+      error: "独立对口型需要开通可灵官方直连：请直接前往 App「管理后台 → 官方直连 API 配置」填写可灵 Access Key 与 Secret Key（保存即生效，无需改代码或登录 Cloudflare）。当前可先使用支持原生音的模型或免费本地配音混流。",
       code: "official_kling_required",
       requiredEnvKeys: ["KLING_ACCESS_KEY", "KLING_SECRET_KEY"],
     }, 503);

@@ -1,10 +1,11 @@
 import AVKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Cinema Darkroom **Director Console (导演片场)** for Short-Drama Studio:
-/// - Top 55%: live 9:16 stage with subtitle overlay
-/// - Middle: magnetic horizontal filmstrip video track + dialogue waveform strip + subtitle track strip
-/// - Bottom: active-shot quick director bar (Reshoot / Motion Brush / 6-Axis Cam / Extend +5s / Lip-Sync / 1080p Upgrade)
+/// Kling-Grade Obsidian-Emerald **4-Track NLE Director Console (导演片场)** for Short-Drama Studio:
+/// - Hero stage with subtitle preview & toggleable Douyin/Xiaohongshu safe-area overlay
+/// - 4 color-coded magnetic tracks: Video filmstrip · Dialogue waveform · BGM (preset/custom + auto-ducking) · Subtitle/SFX
+/// - Quick director bar (Reshoot / Motion Brush / 6-Axis Cam / Extend +5s / Lip-Sync / Reorder)
 struct WuMindDramaTimelineView: View {
     @ObservedObject var dramaStore: WuMindShortDramaStore
     @ObservedObject private var progressStore = WuMindDramaProgressStore.shared
@@ -19,6 +20,7 @@ struct WuMindDramaTimelineView: View {
 
     @State private var selectedShotID: UUID?
     @State private var previewPlayer: AVPlayer?
+    @State private var showingBGMImporter = false
 
     private var shots: [WuMindDramaShot] {
         dramaStore.project.shots
@@ -35,18 +37,39 @@ struct WuMindDramaTimelineView: View {
         shots.filter { $0.isRendered && ($0.preferredResolution ?? dramaStore.project.resolution) != .fhd1080 }.count
     }
 
+    private var totalTimelineWidth: CGFloat {
+        let clips = shots.reduce(CGFloat(0)) { $0 + max(68, CGFloat($1.durationSeconds) * 14) }
+        let gaps = CGFloat(max(0, shots.count - 1)) * 24
+        return max(260, clips + gaps)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Hero Stage
             stageView
 
-            // Magnetic Filmstrip Track + Audio Waveform + Subtitle Strip
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
-                    Label("磁吸时间线 · \(shots.count) 镜", systemImage: "film")
+                    Label("4轨磁吸时间线 · \(shots.count) 镜", systemImage: "film.stack")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                     Spacer()
+
+                    Button {
+                        dramaStore.setShowSafeAreaGuides(!dramaStore.project.showSafeAreaGuides)
+                    } label: {
+                        WuMindCinemaPill("安全区", icon: "viewfinder", isActive: dramaStore.project.showSafeAreaGuides)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        dramaStore.setKenBurnsEnabled(!dramaStore.project.kenBurnsEnabled)
+                    } label: {
+                        WuMindCinemaPill("微推镜", icon: "arrow.up.left.and.arrow.down.right", isActive: dramaStore.project.kenBurnsEnabled)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 6) {
                     Button {
                         cycleTransition()
                     } label: {
@@ -57,6 +80,40 @@ struct WuMindDramaTimelineView: View {
                         )
                     }
                     .buttonStyle(.plain)
+
+                    Menu {
+                        ForEach(WuMindDramaBGMPreset.allCases.filter { $0 != .customAudio }) { preset in
+                            Button {
+                                dramaStore.setBGMPreset(preset)
+                            } label: {
+                                Label(preset.displayName, systemImage: dramaStore.project.bgmTrackPreset == preset ? "checkmark" : "music.note")
+                            }
+                        }
+                        Divider()
+                        Button {
+                            showingBGMImporter = true
+                        } label: {
+                            Label("导入本地音频 (.mp3/.m4a/.wav)", systemImage: "folder.badge.plus")
+                        }
+                        if dramaStore.project.bgmTrackPreset != .none {
+                            Toggle("对白自动闪避", isOn: Binding(
+                                get: { dramaStore.project.bgmAutoDucking },
+                                set: { dramaStore.setBGMAutoDucking($0) }
+                            ))
+                        }
+                    } label: {
+                        WuMindCinemaPill(
+                            dramaStore.project.bgmTrackPreset == .none
+                                ? "配乐"
+                                : "\(dramaStore.project.bgmTrackPreset.displayName)\(dramaStore.project.bgmAutoDucking ? "·闪避" : "")",
+                            icon: "music.note",
+                            tint: dramaStore.project.bgmTrackPreset == .none ? WuMindStudioTheme.cinemaTextSecondary : WuMindStudioTheme.klingLimeStart
+                        )
+                    }
+                    .tint(Color.white)
+
+                    Spacer()
+
                     if draftCount > 0 {
                         Button(action: onUpgrade1080p) {
                             HStack(spacing: 4) {
@@ -66,8 +123,8 @@ struct WuMindDramaTimelineView: View {
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(WuMindStudioTheme.economyGreen, in: Capsule())
+                            .padding(.vertical, 5)
+                            .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -75,7 +132,7 @@ struct WuMindDramaTimelineView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 5) {
-                        // Video Filmstrip Track
+                        // Track 1: Video Filmstrip
                         HStack(spacing: 6) {
                             ForEach(Array(shots.enumerated()), id: \.element.id) { idx, shot in
                                 filmstripTile(index: idx, shot: shot)
@@ -87,19 +144,19 @@ struct WuMindDramaTimelineView: View {
                                             .font(.system(size: 8, weight: .bold))
                                             .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                                             .frame(width: 18, height: 18)
-                                            .background(WuMindStudioTheme.cinemaElevated, in: Circle())
+                                            .background(WuMindStudioTheme.klingTileFill, in: Circle())
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
                         }
 
-                        // Dialogue / Audio Waveform Track
+                        // Track 2: Dialogue Waveform (Cyan)
                         HStack(spacing: 6) {
                             ForEach(shots) { shot in
                                 let width = max(68, CGFloat(shot.durationSeconds) * 14)
                                 let hasDialogue = !shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                HStack(spacing: 2) {
+                                HStack(spacing: 3) {
                                     Image(systemName: hasDialogue ? "waveform" : "speaker.slash")
                                         .font(.system(size: 9))
                                         .foregroundStyle(hasDialogue ? WuMindStudioTheme.officialCyan : WuMindStudioTheme.cinemaTextTertiary)
@@ -111,7 +168,7 @@ struct WuMindDramaTimelineView: View {
                                 .padding(.horizontal, 6)
                                 .frame(width: width, height: 22)
                                 .background(
-                                    (hasDialogue ? WuMindStudioTheme.officialCyan : Color.white).opacity(hasDialogue ? 0.14 : 0.05),
+                                    (hasDialogue ? WuMindStudioTheme.officialCyan : Color.white).opacity(hasDialogue ? 0.16 : 0.04),
                                     in: RoundedRectangle(cornerRadius: 6)
                                 )
                                 if shot.id != shots.last?.id {
@@ -120,17 +177,47 @@ struct WuMindDramaTimelineView: View {
                             }
                         }
 
-                        // Subtitle Track
+                        // Track 3: BGM Track (Electric-Lime)
+                        HStack(spacing: 6) {
+                            Image(systemName: "music.note")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(dramaStore.project.bgmTrackPreset == .none ? WuMindStudioTheme.cinemaTextTertiary : WuMindStudioTheme.klingLimeStart)
+                            Text(
+                                dramaStore.project.bgmTrackPreset == .none
+                                    ? "BGM 轨 · 点击上方「配乐」添加情绪音乐或导入音频"
+                                    : "BGM · \(dramaStore.project.bgmTrackPreset.displayName) · 音量 \(Int((dramaStore.project.bgmVolume * 100).rounded()))%\(dramaStore.project.bgmAutoDucking ? " · 自动闪避" : "")"
+                            )
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(dramaStore.project.bgmTrackPreset == .none ? WuMindStudioTheme.cinemaTextTertiary : WuMindStudioTheme.klingLimeStart)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(width: totalTimelineWidth, height: 22, alignment: .leading)
+                        .background(
+                            (dramaStore.project.bgmTrackPreset == .none ? Color.white : WuMindStudioTheme.klingLimeStart)
+                                .opacity(dramaStore.project.bgmTrackPreset == .none ? 0.04 : 0.14),
+                            in: RoundedRectangle(cornerRadius: 6)
+                        )
+
+                        // Track 4: Subtitles & SFX Cue
                         HStack(spacing: 6) {
                             ForEach(shots) { shot in
                                 let width = max(68, CGFloat(shot.durationSeconds) * 14)
-                                Text(shot.dialogue.isEmpty ? "—" : shot.dialogue)
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 6)
-                                    .frame(width: width, height: 18, alignment: .leading)
-                                    .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 5))
+                                let hasSFX = !shot.sfxCue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                HStack(spacing: 3) {
+                                    if hasSFX {
+                                        Circle()
+                                            .fill(WuMindStudioTheme.flagshipAmber)
+                                            .frame(width: 4.5, height: 4.5)
+                                    }
+                                    Text(shot.dialogue.isEmpty ? (hasSFX ? "音效:\(shot.sfxCue)" : "—") : shot.dialogue)
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 6)
+                                .frame(width: width, height: 18, alignment: .leading)
+                                .background(WuMindStudioTheme.klingTileFill.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
                                 if shot.id != shots.last?.id {
                                     Spacer().frame(width: 18)
                                 }
@@ -140,11 +227,8 @@ struct WuMindDramaTimelineView: View {
                     .padding(.vertical, 4)
                 }
             }
-            .padding(10)
-            .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 1))
+            .yongObsidianCard(cornerRadius: 18, padding: 11)
 
-            // Quick Director Action Bar for active shot
             if let shot = activeShot {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -157,6 +241,15 @@ struct WuMindDramaTimelineView: View {
                         actionPill("右移", icon: "chevron.right") { moveActiveShot(offset: 1) }
                     }
                 }
+            }
+        }
+        .fileImporter(
+            isPresented: $showingBGMImporter,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let first = urls.first {
+                dramaStore.importCustomBGM(from: first)
             }
         }
         .onAppear {
@@ -182,12 +275,12 @@ struct WuMindDramaTimelineView: View {
 
     private var stageView: some View {
         ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(Color.black)
 
             if let player = previewPlayer {
                 VideoPlayer(player: player)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             } else if let shot = activeShot,
                       let img = WuMindCharacterVaultStore.decodeUIImage(from: shot.keyframeImageBase64)
                         ?? WuMindCharacterVaultStore.decodeUIImage(from: dramaStore.project.character(for: shot)?.referenceImageBase64) {
@@ -195,23 +288,55 @@ struct WuMindDramaTimelineView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "clapperboard.fill")
                         .font(.system(size: 32))
                         .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
-                    Text(shots.isEmpty ? "先生成剧本或加载示例分镜" : "点击下方时间线镜头预览或开始出片")
+                    Text(shots.isEmpty ? "先生成剧本或导入脚本" : "点击下方时间线镜头预览或开始出片")
                         .font(.caption)
                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                 }
+            }
+
+            if dramaStore.project.showSafeAreaGuides {
+                ZStack {
+                    HStack {
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(WuMindStudioTheme.klingLimeStart.opacity(0.65), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                            .frame(width: 48, height: 150)
+                            .overlay(
+                                Text("右侧\n互动区")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(WuMindStudioTheme.klingLimeStart.opacity(0.85))
+                                    .multilineTextAlignment(.center)
+                            )
+                            .padding(.trailing, 8)
+                    }
+                    VStack {
+                        Spacer()
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(WuMindStudioTheme.flagshipAmber.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                            .frame(height: 52)
+                            .overlay(
+                                Text("底部文案 / 字幕避让安全区")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(WuMindStudioTheme.flagshipAmber.opacity(0.9))
+                            )
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
+                    }
+                }
+                .allowsHitTesting(false)
             }
 
             if let shot = activeShot {
                 VStack {
                     HStack(spacing: 6) {
                         let res = (shot.preferredResolution ?? dramaStore.project.resolution).shortLabel
-                        WuMindCinemaPill(res, tint: res.contains("480") ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.officialCyan)
+                        WuMindCinemaPill(res, tint: res.contains("480") ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.officialCyan)
                         WuMindCinemaPill("\(Int(shot.durationSeconds))s", icon: "clock")
                         WuMindCinemaPill(shot.cameraFraming.label)
                         Spacer(minLength: 0)
@@ -235,10 +360,10 @@ struct WuMindDramaTimelineView: View {
                 .allowsHitTesting(false)
             }
         }
-        .frame(height: 250)
+        .frame(height: 256)
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.8)
         )
     }
 
@@ -263,11 +388,11 @@ struct WuMindDramaTimelineView: View {
                         .resizable()
                         .scaledToFill()
                 } else {
-                    WuMindStudioTheme.cinemaElevated
+                    WuMindStudioTheme.klingTileFill
                 }
 
                 LinearGradient(
-                    colors: [.clear, .black.opacity(0.75)],
+                    colors: [.clear, .black.opacity(0.78)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -276,7 +401,7 @@ struct WuMindDramaTimelineView: View {
                     if let pct = progress?.percent {
                         Text("\(pct)%")
                             .font(.system(size: 10, weight: .bold).monospacedDigit())
-                            .foregroundStyle(WuMindStudioTheme.officialCyan)
+                            .foregroundStyle(WuMindStudioTheme.klingLimeStart)
                     }
                     HStack(spacing: 4) {
                         Text("#\(index + 1)")
@@ -284,16 +409,16 @@ struct WuMindDramaTimelineView: View {
                             .foregroundStyle(.white)
                         Text(res)
                             .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(res.contains("480") ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.officialCyan)
+                            .foregroundStyle(res.contains("480") ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.officialCyan)
                     }
                 }
                 .padding(5)
             }
             .frame(width: width, height: 56)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isSelected ? WuMindStudioTheme.cinemaTextPrimary : WuMindStudioTheme.cinemaBorder, lineWidth: isSelected ? 2 : 1)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(isSelected ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.klingRimBorder, lineWidth: isSelected ? 2 : 0.75)
             )
         }
         .buttonStyle(.plain)
