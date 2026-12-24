@@ -586,7 +586,9 @@ private enum ShortDramaVideoHTTP {
         } else {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.httpShouldSetCookies = false
-            result = try await URLSession(configuration: cfg, delegate: BlockRedirects(), delegateQueue: nil).data(for: req)
+            let session = URLSession(configuration: cfg, delegate: BlockRedirects(), delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            result = try await session.data(for: req)
         }
         guard let http = result.1 as? HTTPURLResponse else {
             throw MultiProviderAIError.invalidResponse
@@ -626,7 +628,9 @@ private enum ShortDramaVideoHTTP {
         } else {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.httpShouldSetCookies = false
-            result = try await URLSession(configuration: cfg).data(for: req)
+            let session = URLSession(configuration: cfg)
+            defer { session.finishTasksAndInvalidate() }
+            result = try await session.data(for: req)
         }
         guard let http = result.1 as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
@@ -1263,6 +1267,8 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
     public var revisionNote: String
     /// Relative filename inside the project's media directory (e.g. `shot_<id>_take2.mp4`).
     public var videoFilename: String
+    /// Untouched original video clip filename preserved before cloud TTS dubbing (enables free re-dub & native revert).
+    public var originalVideoFilename: String?
     public var durationSeconds: Double
     public var estimatedCostYuan: Double
     public var usedReferenceImage: Bool
@@ -1281,6 +1287,7 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         promptUsed: String,
         revisionNote: String,
         videoFilename: String,
+        originalVideoFilename: String? = nil,
         durationSeconds: Double,
         estimatedCostYuan: Double,
         usedReferenceImage: Bool,
@@ -1298,6 +1305,7 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.promptUsed = promptUsed
         self.revisionNote = revisionNote
         self.videoFilename = videoFilename
+        self.originalVideoFilename = originalVideoFilename
         self.durationSeconds = durationSeconds
         self.estimatedCostYuan = estimatedCostYuan
         self.usedReferenceImage = usedReferenceImage
@@ -1311,7 +1319,7 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, takeNumber, engine, modelID, promptUsed, revisionNote
-        case videoFilename, durationSeconds, estimatedCostYuan
+        case videoFilename, originalVideoFilename, durationSeconds, estimatedCostYuan
         case usedReferenceImage, hasNativeAudio, hasDubbedAudio, usedKeyframeAnchor, usedLastFrame, usedSubjectReference, createdAt
     }
 
@@ -1324,6 +1332,7 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.promptUsed = try c.decode(String.self, forKey: .promptUsed)
         self.revisionNote = try c.decode(String.self, forKey: .revisionNote)
         self.videoFilename = try c.decode(String.self, forKey: .videoFilename)
+        self.originalVideoFilename = try c.decodeIfPresent(String.self, forKey: .originalVideoFilename)
         self.durationSeconds = try c.decode(Double.self, forKey: .durationSeconds)
         self.estimatedCostYuan = try c.decode(Double.self, forKey: .estimatedCostYuan)
         self.usedReferenceImage = try c.decode(Bool.self, forKey: .usedReferenceImage)
@@ -2401,11 +2410,15 @@ public enum WuMindShortDramaEngine {
     ) -> ReshootPlan {
         let cleanInst = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let detectedFraming = WuMindDramaCameraFraming.detect(in: cleanInst) ?? shot.cameraFraming
+        let baseVisual = shot.visualPrompt
+            .components(separatedBy: "；本次单镜重拍修改要求：")
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? shot.visualPrompt
         let mergedVisual: String
         if cleanInst.isEmpty {
-            mergedVisual = shot.visualPrompt
+            mergedVisual = baseVisual
         } else {
-            mergedVisual = "\(shot.visualPrompt)；本次单镜重拍修改要求：\(cleanInst)"
+            mergedVisual = "\(baseVisual)；本次单镜重拍修改要求：\(cleanInst)"
         }
 
         var draftShot = shot
@@ -2485,10 +2498,17 @@ public enum WuMindShortDramaEngine {
     ) -> WuMindShortDramaProject {
         var next = project
         guard let idx = next.shots.firstIndex(where: { $0.id == shotID }),
-              next.shots[idx].takes.contains(where: { $0.id == takeID }) else {
+              let targetTake = next.shots[idx].takes.first(where: { $0.id == takeID }) else {
             return next
         }
         next.shots[idx].activeTakeID = takeID
+        if next.shots[idx].userDidCustomTrim {
+            let maxDur = max(1.0, targetTake.durationSeconds)
+            let clampedStart = max(0.0, min(maxDur - 1.0, next.shots[idx].trimStartSeconds))
+            let clampedEnd = max(clampedStart + 1.0, min(maxDur, next.shots[idx].trimEndSeconds))
+            next.shots[idx].trimStartSeconds = (clampedStart * 10).rounded() / 10
+            next.shots[idx].trimEndSeconds = (clampedEnd * 10).rounded() / 10
+        }
         next.updatedAt = Date()
         return next
     }
@@ -2511,7 +2531,7 @@ public enum WuMindShortDramaEngine {
         return next
     }
 
-    /// Updates a shot's trim in/out window safely (clamped within `[0, durationSeconds]`, minimum 1.0s).
+    /// Updates a shot's trim in/out window safely (clamped within `[0, effectiveClipDuration]`, minimum 1.0s).
     public static func updateTrim(
         project: WuMindShortDramaProject,
         shotID: UUID,
@@ -2522,7 +2542,7 @@ public enum WuMindShortDramaEngine {
         guard let idx = next.shots.firstIndex(where: { $0.id == shotID }) else {
             return next
         }
-        let dur = max(next.shots[idx].durationSeconds, next.shots[idx].activeTake?.durationSeconds ?? 0)
+        let dur = max(1.0, next.shots[idx].effectiveClipDuration)
         let clampedStart = max(0.0, min(dur - 1.0, trimStart))
         let clampedEnd = max(clampedStart + 1.0, min(dur, trimEnd))
         next.shots[idx].trimStartSeconds = (clampedStart * 10).rounded() / 10
@@ -2541,7 +2561,7 @@ public enum WuMindShortDramaEngine {
         guard let idx = next.shots.firstIndex(where: { $0.id == shotID }) else {
             return next
         }
-        let full = max(next.shots[idx].durationSeconds, next.shots[idx].activeTake?.durationSeconds ?? 0)
+        let full = max(1.0, next.shots[idx].effectiveClipDuration)
         next.shots[idx].trimStartSeconds = 0.0
         next.shots[idx].trimEndSeconds = (full * 10).rounded() / 10
         next.shots[idx].userDidCustomTrim = false
@@ -2811,7 +2831,7 @@ public enum WuMindShortDramaEngine {
         for k in keys {
             if let v = dict[k], !(v is NSNull) { return v }
         }
-        let lowered = Dictionary(uniqueKeysWithValues: dict.map { ($0.key.lowercased(), $0.value) })
+        let lowered = Dictionary(dict.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
         for k in keys {
             if let v = lowered[k.lowercased()], !(v is NSNull) { return v }
         }

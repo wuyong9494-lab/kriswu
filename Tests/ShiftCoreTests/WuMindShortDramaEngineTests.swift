@@ -1115,6 +1115,84 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertNil(decodedLegacy.preferredAudioMode)
         XCTAssertEqual(decodedLegacy.title, "测试分镜")
     }
+
+    func testPickValueHandlesCaseCollidingKeysWithoutCrashing() {
+        let jsonWithCaseCollision = """
+        {
+          "Title": "大写标题",
+          "title": "小写标题",
+          "Shots": [
+            {
+              "Title": "第一镜",
+              "title": "第一镜重复键",
+              "visualPrompt": "暴雨夜值班室，冷蓝屏幕反光",
+              "dialogue": "信号异常，立刻排查。",
+              "durationSeconds": 6
+            }
+          ]
+        }
+        """
+        let parsed = WuMindShortDramaEngine.parseStoryboardStrict(
+            from: jsonWithCaseCollision,
+            premise: "暴雨夜值班室",
+            genre: .suspense,
+            targetDurationSeconds: 30
+        )
+        XCTAssertNotNil(parsed)
+        XCTAssertFalse(parsed?.shots.isEmpty ?? true)
+    }
+
+    func testComposeReshootPromptDoesNotStackDuplicateDirectives() {
+        let project = WuMindShortDramaEngine.sampleVerticalDrama(defaultEngine: .seedance)
+        var shot = project.shots[0]
+        shot.visualPrompt = "冷蓝总控室远景，雨水滑落玻璃窗"
+        let firstPlan = WuMindShortDramaEngine.composeReshootPrompt(
+            shot: shot,
+            instruction: "改成近景，眼神更凌厉",
+            keepDialogueAndVoice: true,
+            character: project.character(for: shot),
+            project: project
+        )
+        shot.visualPrompt = firstPlan.updatedVisualPrompt
+        let secondPlan = WuMindShortDramaEngine.composeReshootPrompt(
+            shot: shot,
+            instruction: "换成特写，增加逆光",
+            keepDialogueAndVoice: false,
+            character: project.character(for: shot),
+            project: project
+        )
+        let occurrences = secondPlan.updatedVisualPrompt.components(separatedBy: "；本次单镜重拍修改要求：").count - 1
+        XCTAssertEqual(occurrences, 1)
+        XCTAssertTrue(secondPlan.updatedVisualPrompt.contains("换成特写，增加逆光"))
+        XCTAssertFalse(secondPlan.updatedVisualPrompt.contains("改成近景，眼神更凌厉"))
+    }
+
+    func testShotTakeOriginalVideoFilenameCodableBackwardsCompatibility() throws {
+        let take = WuMindShotTake(
+            takeNumber: 1,
+            engine: .seedance,
+            modelID: "wan3.0-video",
+            promptUsed: "test",
+            revisionNote: "首版",
+            videoFilename: "shot_1_take1.mp4",
+            originalVideoFilename: "raw_shot_1_take1.mp4",
+            durationSeconds: 6.0,
+            estimatedCostYuan: 1.5,
+            usedReferenceImage: false,
+            hasNativeAudio: true,
+            hasDubbedAudio: true
+        )
+        let encoded = try JSONEncoder().encode(take)
+        let decoded = try JSONDecoder().decode(WuMindShotTake.self, from: encoded)
+        XCTAssertEqual(decoded.originalVideoFilename, "raw_shot_1_take1.mp4")
+
+        var legacyObj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacyObj.removeValue(forKey: "originalVideoFilename")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObj)
+        let decodedLegacy = try JSONDecoder().decode(WuMindShotTake.self, from: legacyData)
+        XCTAssertNil(decodedLegacy.originalVideoFilename)
+        XCTAssertEqual(decodedLegacy.videoFilename, "shot_1_take1.mp4")
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {
