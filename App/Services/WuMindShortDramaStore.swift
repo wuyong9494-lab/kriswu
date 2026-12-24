@@ -377,6 +377,7 @@ final class WuMindShortDramaStore: ObservableObject {
         shotID: UUID,
         visualPrompt: String? = nil,
         dialogue: String? = nil,
+        preferredEngine: WuMindDramaVideoEngine? = nil,
         preferredManagedModelID: String? = nil,
         voiceoverEnabled: Bool? = nil
     ) {
@@ -389,6 +390,9 @@ final class WuMindShortDramaStore: ObservableObject {
             let trimmed = dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
             project.shots[idx].dialogue = trimmed
             project.shots[idx].subtitleText = trimmed
+        }
+        if let preferredEngine {
+            project.shots[idx].preferredEngine = preferredEngine
         }
         if let preferredManagedModelID {
             let trimmed = preferredManagedModelID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1529,7 +1533,7 @@ final class WuMindShortDramaStore: ObservableObject {
             globalSubtitlesEnabled: true,
             globalVoiceoverEnabled: false
         )
-        lastNotice = "已创建空白短剧草稿。输入创意后点击「AI 生成分镜脚本」即可编排。"
+        lastNotice = "已创建空白短剧草稿。输入创意后点击「生成详细分镜脚本」即可编排。"
         persistProject()
     }
 

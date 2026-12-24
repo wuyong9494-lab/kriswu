@@ -111,6 +111,7 @@ struct WuMindStudioHubView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .background(Color.black.ignoresSafeArea())
             case .image:
                 AIImageToolView()

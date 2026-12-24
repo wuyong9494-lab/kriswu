@@ -42,11 +42,21 @@ struct WuMindDramaTimelineView: View {
 
             // Magnetic Filmstrip Track + Audio Waveform + Subtitle Strip
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                HStack(spacing: 6) {
                     Label("磁吸时间线 · \(shots.count) 镜", systemImage: "film")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                     Spacer()
+                    Button {
+                        cycleTransition()
+                    } label: {
+                        WuMindCinemaPill(
+                            dramaStore.project.transitionStyle.displayName.components(separatedBy: "（").first ?? dramaStore.project.transitionStyle.displayName,
+                            icon: "arrow.left.arrow.right",
+                            tint: WuMindStudioTheme.officialCyan
+                        )
+                    }
+                    .buttonStyle(.plain)
                     if draftCount > 0 {
                         Button(action: onUpgrade1080p) {
                             HStack(spacing: 4) {
@@ -156,9 +166,17 @@ struct WuMindDramaTimelineView: View {
             syncPlayer()
         }
         .onChange(of: selectedShotID) { _ in syncPlayer() }
+        .onChange(of: activeShot?.activeTake?.videoFilename) { _ in syncPlayer() }
+        .onChange(of: dramaStore.project.id) { _ in
+            selectedShotID = shots.first?.id
+            syncPlayer()
+        }
         .onChange(of: dramaStore.project.shots.count) { _ in
             if selectedShotID == nil { selectedShotID = shots.first?.id }
             syncPlayer()
+        }
+        .onDisappear {
+            previewPlayer?.pause()
         }
     }
 
@@ -190,24 +208,31 @@ struct WuMindDramaTimelineView: View {
             }
 
             if let shot = activeShot {
-                VStack(spacing: 4) {
+                VStack {
+                    HStack(spacing: 6) {
+                        let res = (shot.preferredResolution ?? dramaStore.project.resolution).shortLabel
+                        WuMindCinemaPill(res, tint: res.contains("480") ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.officialCyan)
+                        WuMindCinemaPill("\(Int(shot.durationSeconds))s", icon: "clock")
+                        WuMindCinemaPill(shot.cameraFraming.label)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+
+                    Spacer(minLength: 0)
+
                     if !shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(shot.dialogue)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 8))
+                            .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8))
                             .lineLimit(2)
-                    }
-                    HStack(spacing: 6) {
-                        let res = (shot.preferredResolution ?? dramaStore.project.resolution).shortLabel
-                        WuMindCinemaPill(res, tint: res.contains("480") ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.officialCyan)
-                        WuMindCinemaPill("\(Int(shot.durationSeconds))s", icon: "clock")
-                        WuMindCinemaPill(shot.cameraFraming.label)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, previewPlayer != nil ? 46 : 12)
                     }
                 }
-                .padding(10)
+                .allowsHitTesting(false)
             }
         }
         .frame(height: 250)
@@ -290,6 +315,7 @@ struct WuMindDramaTimelineView: View {
             return
         }
         previewPlayer?.pause()
+        WuMindShortDramaAudioSession.activatePlayback()
         previewPlayer = AVPlayer(url: url)
     }
 

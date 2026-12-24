@@ -206,10 +206,26 @@ final class WuMindCharacterVaultStore: ObservableObject {
         return "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
     }
 
+    private final class DecodedImageCache: @unchecked Sendable {
+        let cache: NSCache<NSString, UIImage> = {
+            let c = NSCache<NSString, UIImage>()
+            c.countLimit = 80
+            return c
+        }()
+    }
+
+    private static let imageCache = DecodedImageCache()
+
     static func decodeUIImage(from base64OrURI: String?) -> UIImage? {
         guard let raw = base64OrURI?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         let clean = raw.components(separatedBy: ",").last ?? raw
-        guard let data = Data(base64Encoded: clean, options: .ignoreUnknownCharacters) else { return nil }
-        return UIImage(data: data)
+        let key = "\(clean.count)_\(clean.prefix(48))_\(clean.suffix(48))" as NSString
+        if let cached = imageCache.cache.object(forKey: key) {
+            return cached
+        }
+        guard let data = Data(base64Encoded: clean, options: .ignoreUnknownCharacters),
+              let image = UIImage(data: data) else { return nil }
+        imageCache.cache.setObject(image, forKey: key)
+        return image
     }
 }
