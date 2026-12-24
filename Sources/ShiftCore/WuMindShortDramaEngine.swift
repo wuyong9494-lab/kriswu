@@ -2751,7 +2751,10 @@ public enum WuMindShortDramaEngine {
         segments.append("【空间连续锁定】严格保持「\(resolvedSceneGroup)」同一空间陈设、桌椅布局与光影色温，禁止镜头途中跳变到其他无关地点。")
         if !effectiveCast.isEmpty {
             let dna = effectiveCast.map { "「\($0.name)」\($0.appearanceTag)" }.joined(separator: "；")
-            segments.append("【全员角色严格锁定｜禁止换脸换装串脸】出镜角色固定外形：\(dna)。")
+            let header = effectiveCast.count == 1
+                ? "【角色严格锁定｜禁止换脸换装】出镜角色固定外形："
+                : "【全员角色严格锁定｜禁止换脸换装串脸】出镜角色固定外形："
+            segments.append("\(header)\(dna)。")
         }
         if hasReferenceImage {
             segments.append("【首帧参考图锁定】严格延续参考图中人物的五官、发型、肤色、服装与场景光影自然演绎动作，禁止变脸或服装突变。")
