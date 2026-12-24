@@ -1912,9 +1912,9 @@ final class WuMindShortDramaStore: ObservableObject {
             project = WuMindShortDramaProject(
                 title: "第 7 次日落校准",
                 premise: "高原观测站连续七天停在日落前十分钟，光学师发现只有自己的旧银表还在往前走。",
-                genre: .sciFi,
+                genre: .scifi,
                 targetDurationSeconds: 36,
-                visualStyleAnchor: WuMindShortDramaEngine.defaultVisualStyleAnchor(for: .sciFi),
+                visualStyleAnchor: WuMindShortDramaEngine.defaultVisualStyleAnchor(for: .scifi),
                 autoLockCharacterPortraits: true,
                 audioMode: .smartAuto,
                 characters: [qiao, lu],
