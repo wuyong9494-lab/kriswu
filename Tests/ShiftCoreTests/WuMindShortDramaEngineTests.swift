@@ -1315,6 +1315,99 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertFalse(legacyDecoded.kenBurnsEnabled)
         XCTAssertTrue(legacyDecoded.bgmAutoDucking)
     }
+
+    func testContinuitySceneLockMultiCastSmartTransitionsAndDuration() throws {
+        let xu = WuMindDramaCharacter(name: "许知夏", roleSummary: "女主", appearanceTag: "栗色卷发米色针织衫", voicePreset: .warmFemale)
+        let lin = WuMindDramaCharacter(name: "林小满", roleSummary: "闺蜜", appearanceTag: "短发风衣", voicePreset: .brightFemale)
+        let lu = WuMindDramaCharacter(name: "陆景川", roleSummary: "男主", appearanceTag: "黑西装短发", voicePreset: .deepMale)
+
+        let cafe1 = WuMindDramaShot(
+            title: "雨夜重逢",
+            sceneSetting: "暖色咖啡馆与冷蓝雨夜形成强对比",
+            visualPrompt: "9:16 咖啡馆木质卡座，许知夏抬头望向陆景川",
+            dialogue: "怎么会是你？",
+            characterID: xu.id,
+            durationSeconds: 6.0
+        )
+        let cafe2 = WuMindDramaShot(
+            title: "闺蜜让位",
+            sceneSetting: "咖啡馆木质卡座暖灯氛围",
+            visualPrompt: "9:16 咖啡馆内，林小满起身轻拍许知夏肩膀",
+            dialogue: "人我带到了。",
+            characterID: lin.id,
+            durationSeconds: 6.0
+        )
+        let street = WuMindDramaShot(
+            title: "雨夜撑伞",
+            sceneSetting: "雨夜街头霓虹倒影",
+            visualPrompt: "9:16 雨夜街头，陆景川撑伞走向路口",
+            dialogue: "我送你回家。",
+            characterID: lu.id,
+            durationSeconds: 6.0
+        )
+        let flashback = WuMindDramaShot(
+            title: "旧日回声",
+            sceneSetting: "大学校园回忆阳光",
+            visualPrompt: "9:16 回忆画面，大学校园梧桐树下陆景川递伞",
+            dialogue: "那年我就记住你了。",
+            characterID: lu.id,
+            durationSeconds: 6.0
+        )
+        let customOverride = WuMindDramaShot(
+            title: "收尾",
+            sceneSetting: "咖啡馆木质卡座暖灯氛围",
+            visualPrompt: "9:16 咖啡馆内许知夏微笑低头",
+            dialogue: "这次换我追你。",
+            characterID: xu.id,
+            transitionToNext: .dipToBlack,
+            durationSeconds: 6.0
+        )
+
+        let project = WuMindShortDramaProject(
+            title: "今天换我追你",
+            premise: "全程都在咖啡馆内重逢",
+            transitionStyle: .smartAuto,
+            characters: [xu, lin, lu],
+            shots: [cafe1, cafe2, street, flashback, customOverride]
+        )
+
+        // Multi-cast detection picks speaker first, then co-star mentioned in visualPrompt
+        let cast1 = WuMindShortDramaEngine.appearingCharacters(in: cafe1, project: project)
+        XCTAssertEqual(cast1.map(\.name), ["许知夏", "陆景川"])
+
+        // Same scene vs cross scene vs flashback smart transitions
+        XCTAssertTrue(WuMindShortDramaEngine.isSameScene(cafe1, cafe2))
+        XCTAssertFalse(WuMindShortDramaEngine.isSameScene(cafe1, street))
+        XCTAssertTrue(WuMindShortDramaEngine.isFlashbackShot(flashback))
+        XCTAssertEqual(WuMindShortDramaEngine.resolvedTransition(from: cafe1, to: cafe2, projectDefault: .smartAuto), .hardCut)
+        XCTAssertEqual(WuMindShortDramaEngine.resolvedTransition(from: cafe2, to: street, projectDefault: .smartAuto), .crossDissolve)
+        XCTAssertEqual(WuMindShortDramaEngine.resolvedTransition(from: street, to: flashback, projectDefault: .smartAuto), .flashWhite)
+        XCTAssertEqual(WuMindShortDramaEngine.resolvedTransition(from: customOverride, to: cafe1, projectDefault: .smartAuto), .dipToBlack)
+
+        // Keyframe reuse guard rejects rewritten umbrella scene for latte close-up
+        let latteShot = WuMindDramaShot(
+            title: "热拿铁心意",
+            sceneSetting: "咖啡馆木桌特写",
+            visualPrompt: "9:16 咖啡馆热拿铁爱心拉花特写，手指轻触杯身",
+            dialogue: "你爱喝的我都记得。",
+            characterID: lu.id,
+            durationSeconds: 6.0
+        )
+        XCTAssertFalse(WuMindShortDramaEngine.isShotContentCompatibleForKeyframeReuse(old: street, new: latteShot))
+
+        // Duration recommendation avoids jumping 6s + short line to 10s on [5, 10] ladder
+        XCTAssertEqual(WuMindShortDramaEngine.recommendedGenerationDuration(for: cafe1, allowedDurations: [5, 10]), 5)
+        var longShot = cafe1
+        longShot.dialogue = "就在刚才你走进来的时候，我才突然发现自己这么多年其实一直没有忘记过那天晚上的约定。"
+        XCTAssertEqual(WuMindShortDramaEngine.recommendedGenerationDuration(for: longShot, allowedDurations: [5, 10]), 10)
+
+        // Codable round-trip for new continuity fields
+        let encoded = try JSONEncoder().encode(project)
+        let decoded = try JSONDecoder().decode(WuMindShortDramaProject.self, from: encoded)
+        XCTAssertTrue(decoded.sequentialContinuityMode)
+        XCTAssertEqual(decoded.transitionStyle, .smartAuto)
+        XCTAssertEqual(decoded.shots[4].transitionToNext, .dipToBlack)
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

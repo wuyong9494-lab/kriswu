@@ -1269,6 +1269,20 @@ extension WuMindGatewayClient {
 
     // MARK: Managed Media (Image Gen / Reference-Image Edit & Video)
 
+    public struct WuMindLabeledReferenceImage: Sendable {
+        public let data: Data
+        public let mimeType: String
+        public let filename: String
+        public let label: String
+
+        public init(data: Data, mimeType: String = "image/jpeg", filename: String = "reference.jpg", label: String = "") {
+            self.data = data
+            self.mimeType = mimeType
+            self.filename = filename
+            self.label = label
+        }
+    }
+
     public func generateManagedImages(
         gatewayURL: String,
         userToken: String,
@@ -1280,9 +1294,12 @@ extension WuMindGatewayClient {
         n: Int = 1,
         outputFormat: String = "jpeg",
         referenceImage: AIImageTool.ReferenceImage? = nil,
+        referenceImages: [WuMindLabeledReferenceImage] = [],
         idempotencyKey: String? = nil
     ) async throws -> WuMindManagedImageResponse {
-        let path = referenceImage != nil ? "/v1/images/edits" : "/v1/images/generations"
+        let cappedRefs = Array(referenceImages.prefix(4))
+        let hasAnyRef = referenceImage != nil || !cappedRefs.isEmpty
+        let path = hasAnyRef ? "/v1/images/edits" : "/v1/images/generations"
         let url = try makeURL(base: gatewayURL, path: path)
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         req.httpMethod = "POST"
@@ -1302,7 +1319,24 @@ extension WuMindGatewayClient {
         if let ratio = aspectRatio?.trimmingCharacters(in: .whitespacesAndNewlines), !ratio.isEmpty {
             body["aspectRatio"] = ratio
         }
-        if let ref = referenceImage {
+        if !cappedRefs.isEmpty {
+            let serialized = cappedRefs.map { item -> [String: String] in
+                [
+                    "base64Data": item.data.base64EncodedString(),
+                    "mimeType": item.mimeType,
+                    "filename": item.filename,
+                    "label": item.label,
+                ]
+            }
+            body["referenceImages"] = serialized
+            if let first = serialized.first {
+                body["referenceImage"] = [
+                    "base64Data": first["base64Data"] ?? "",
+                    "mimeType": first["mimeType"] ?? "image/jpeg",
+                    "filename": first["filename"] ?? "reference.jpg",
+                ]
+            }
+        } else if let ref = referenceImage {
             body["referenceImage"] = [
                 "base64Data": ref.data.base64EncodedString(),
                 "mimeType": ref.mimeType,

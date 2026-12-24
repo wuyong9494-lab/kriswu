@@ -82,6 +82,9 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var generatingCharacterIDs: Set<UUID> = []
     @Published var isGeneratingAllPortraits = false
     @Published var generatingKeyframeShotID: UUID?
+    @Published var isGeneratingAllKeyframes = false
+    @Published var keyframeBatchProgressText = ""
+    private var keyframeBatchTask: Task<Void, Never>?
     @Published var takeThumbnails: [UUID: UIImage] = [:]
     @Published var lastExportSummary: WuMindShortDramaExportSummary?
     @Published var activeShotProgressByID: [UUID: AIVideoTool.ProgressUpdate] = [:] {
@@ -274,6 +277,8 @@ final class WuMindShortDramaStore: ObservableObject {
             premise: "",
             genre: .suspense,
             targetDurationSeconds: 60,
+            sequentialContinuityMode: true,
+            transitionStyle: .smartAuto,
             characters: [],
             shots: [],
             globalSubtitlesEnabled: true,
@@ -524,6 +529,28 @@ final class WuMindShortDramaStore: ObservableObject {
         project.transitionStyle = style
         exportedMP4URL = nil
         lastExportSummary = nil
+        project.updatedAt = Date()
+        persistProject()
+    }
+
+    func setSequentialContinuityMode(_ enabled: Bool) {
+        project.sequentialContinuityMode = enabled
+        project.updatedAt = Date()
+        persistProject()
+    }
+
+    func setShotTransition(shotID: UUID, transition: WuMindDramaTransitionStyle?) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        project.shots[idx].transitionToNext = transition
+        exportedMP4URL = nil
+        lastExportSummary = nil
+        project.updatedAt = Date()
+        persistProject()
+    }
+
+    func setShotSceneGroup(shotID: UUID, sceneGroup: String) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        project.shots[idx].sceneGroup = sceneGroup.trimmingCharacters(in: .whitespacesAndNewlines)
         project.updatedAt = Date()
         persistProject()
     }
@@ -1047,18 +1074,20 @@ final class WuMindShortDramaStore: ObservableObject {
                         upgraded.characters[i].referenceImageBase64 = fallbackPortrait
                     }
                 }
-                // Preserve existing rendered takes, keyframes & per-shot overrides on matching shot indices.
+                // Preserve existing rendered takes & keyframes ONLY when shot scene, character, and visual content remain compatible.
                 for i in upgraded.shots.indices where i < snapshot.shots.count {
                     let oldShot = snapshot.shots[i]
-                    if !oldShot.takes.isEmpty {
-                        upgraded.shots[i].takes = oldShot.takes
-                        upgraded.shots[i].activeTakeID = oldShot.activeTakeID
-                    }
-                    if upgraded.shots[i].keyframeImageBase64 == nil {
-                        upgraded.shots[i].keyframeImageBase64 = oldShot.keyframeImageBase64
-                    }
-                    if upgraded.shots[i].endKeyframeImageBase64 == nil {
-                        upgraded.shots[i].endKeyframeImageBase64 = oldShot.endKeyframeImageBase64
+                    if WuMindShortDramaEngine.isShotContentCompatibleForKeyframeReuse(old: oldShot, new: upgraded.shots[i]) {
+                        if !oldShot.takes.isEmpty {
+                            upgraded.shots[i].takes = oldShot.takes
+                            upgraded.shots[i].activeTakeID = oldShot.activeTakeID
+                        }
+                        if upgraded.shots[i].keyframeImageBase64 == nil {
+                            upgraded.shots[i].keyframeImageBase64 = oldShot.keyframeImageBase64
+                        }
+                        if upgraded.shots[i].endKeyframeImageBase64 == nil {
+                            upgraded.shots[i].endKeyframeImageBase64 = oldShot.endKeyframeImageBase64
+                        }
                     }
                     upgraded.shots[i].preferredManagedModelID = oldShot.preferredManagedModelID
                     upgraded.shots[i].preferredEngine = oldShot.preferredEngine
@@ -1468,31 +1497,75 @@ final class WuMindShortDramaStore: ObservableObject {
             return existing.isEmpty ? nil : existing
         }
 
-        let shot = project.shots[sIdx]
-        var refPortraitB64: String? = nil
-        if let cid = shot.characterID {
-            refPortraitB64 = await ensureCharacterPortraitLocked(characterID: cid, forceRegenerate: false)
+        // Lock portraits for ALL characters appearing in this shot (speaker + co-stars).
+        let initialShot = project.shots[sIdx]
+        let appearingList = WuMindShortDramaEngine.appearingCharacters(in: initialShot, project: project)
+        var lockedPortraitsByCharID: [UUID: Data] = [:]
+        for c in appearingList {
+            if let b64 = await ensureCharacterPortraitLocked(characterID: c.id, forceRegenerate: false),
+               !b64.isEmpty,
+               let data = Data(base64Encoded: b64) {
+                lockedPortraitsByCharID[c.id] = data
+            }
         }
-        guard let refPortraitB64, !refPortraitB64.isEmpty,
-              let refData = Data(base64Encoded: refPortraitB64) else {
+        let snapshotProject = project
+        guard let currentIdx = snapshotProject.shots.firstIndex(where: { $0.id == shotID }) else {
+            return existing.isEmpty ? nil : existing
+        }
+        let currentShot = snapshotProject.shots[currentIdx]
+        let refreshedCast = WuMindShortDramaEngine.appearingCharacters(in: currentShot, project: snapshotProject)
+        let character = snapshotProject.character(for: currentShot)
+        let sceneLabel = WuMindShortDramaEngine.normalizedSceneGroup(for: currentShot)
+
+        // Build up to 4 labeled reference images: all appearing character portraits first, then nearest earlier same-scene anchor.
+        var labeledRefs: [WuMindGatewayClient.WuMindLabeledReferenceImage] = []
+        var refLabels: [String] = []
+        for c in refreshedCast where labeledRefs.count < 3 {
+            guard let imgData = lockedPortraitsByCharID[c.id] ?? c.referenceImageBase64.flatMap({ Data(base64Encoded: $0) }) else { continue }
+            let label = "角色「\(c.name)」唯一指定定妆照（必须严格锁脸锁装）"
+            labeledRefs.append(.init(
+                data: imgData,
+                mimeType: "image/jpeg",
+                filename: "char_\(c.id.uuidString.prefix(8)).jpg",
+                label: label
+            ))
+            refLabels.append(label)
+        }
+        var hasSceneReference = false
+        if currentIdx > 0, labeledRefs.count < 4 {
+            for j in stride(from: currentIdx - 1, through: 0, by: -1) {
+                let candidate = snapshotProject.shots[j]
+                if WuMindShortDramaEngine.isSameScene(candidate, currentShot),
+                   let kfB64 = candidate.keyframeImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !kfB64.isEmpty,
+                   let kfData = Data(base64Encoded: kfB64) {
+                    let label = "同场次「\(sceneLabel)」固定场景与光影基准图（必须保持同一室内装修/陈设/色温）"
+                    labeledRefs.append(.init(
+                        data: kfData,
+                        mimeType: "image/jpeg",
+                        filename: "scene_\(candidate.id.uuidString.prefix(8)).jpg",
+                        label: label
+                    ))
+                    refLabels.append(label)
+                    hasSceneReference = true
+                    break
+                }
+            }
+        }
+        guard !labeledRefs.isEmpty else {
             return existing.isEmpty ? nil : existing
         }
 
-        let snapshotProject = project
-        guard let currentShot = snapshotProject.shots.first(where: { $0.id == shotID }) else { return nil }
-        let character = snapshotProject.character(for: currentShot)
         let prompt = WuMindShortDramaEngine.shotKeyframePrompt(
             for: currentShot,
             character: character,
             project: snapshotProject,
-            reshootInstruction: reshootInstruction
+            reshootInstruction: reshootInstruction,
+            appearingCharacters: refreshedCast,
+            referenceLabels: refLabels,
+            hasSceneReference: hasSceneReference
         )
         let gatewayBaseURL = store.gatewayBaseURL
-        let refObj = AIImageTool.ReferenceImage(
-            data: refData,
-            mimeType: "image/jpeg",
-            filename: "character_\(currentShot.characterID?.uuidString.prefix(8) ?? "lead").jpg"
-        )
 
         generatingKeyframeShotID = shotID
         defer {
@@ -1511,7 +1584,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 quality: "medium",
                 n: 1,
                 outputFormat: "jpeg",
-                referenceImage: refObj,
+                referenceImages: labeledRefs,
                 idempotencyKey: "drama-kf-\(snapshotProject.id.uuidString.prefix(8))-\(shotID.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
             )
             guard let first = res.data.first,
@@ -1525,6 +1598,68 @@ final class WuMindShortDramaStore: ObservableObject {
             let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             lastNotice = "本镜首帧锚点生成未成功（\(msg)），将改用角色定妆照直接锁脸出片。"
             return existing.isEmpty ? nil : existing
+        }
+    }
+
+    /// Sequentially anchors every shot's first frame in strict order so all same-scene shots chain off
+    /// the preceding same-scene visual anchor AND every appearing character's locked portrait.
+    func generateAllShotKeyframesSequentially(forceRegenerateAll: Bool = false) {
+        guard !isGeneratingAllKeyframes else { return }
+        guard !project.shots.isEmpty else {
+            lastNotice = "当前剧集还没有分镜，请先生成或导入脚本。"
+            return
+        }
+        guard WuMindStore.shared.channel == .managed else {
+            lastError = "连贯锁首帧功能需使用内置通道生图模型。"
+            return
+        }
+        keyframeBatchTask?.cancel()
+        isGeneratingAllKeyframes = true
+        lastError = nil
+        lastNotice = nil
+        keyframeBatchProgressText = "正在锁定全员定妆照…"
+        keyframeBatchTask = Task { @MainActor [weak self] in
+            defer {
+                self?.isGeneratingAllKeyframes = false
+                self?.keyframeBatchProgressText = ""
+                self?.keyframeBatchTask = nil
+            }
+            guard let self else { return }
+
+            // Phase 1: lock missing character portraits in parallel once
+            let missingCharIDs = self.project.characters
+                .filter { ($0.referenceImageBase64 ?? "").isEmpty }
+                .map(\.id)
+            if !missingCharIDs.isEmpty {
+                self.keyframeBatchProgressText = "① 正在并发锁定 \(missingCharIDs.count) 位角色定妆照…"
+                _ = await self.lockPortraitsInParallel(characterIDs: missingCharIDs)
+            }
+            if Task.isCancelled { return }
+
+            // Phase 2: chain keyframes in strict shot order so same-scene shots share consistent set & lighting
+            let shotIDs = self.project.shots.map(\.id)
+            let total = shotIDs.count
+            var generated = 0
+            for (idx, sid) in shotIDs.enumerated() {
+                if Task.isCancelled { return }
+                guard let shot = self.project.shots.first(where: { $0.id == sid }) else { continue }
+                let hasExisting = !(shot.keyframeImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
+                if !forceRegenerateAll && hasExisting {
+                    continue
+                }
+                let sceneLabel = WuMindShortDramaEngine.normalizedSceneGroup(for: shot)
+                self.keyframeBatchProgressText = "② 正在连贯锚定首帧 \(idx + 1)/\(total)（\(sceneLabel)）…"
+                if let b64 = await self.generateShotKeyframeAnchor(shotID: sid, forceRegenerate: forceRegenerateAll),
+                   !b64.isEmpty {
+                    generated += 1
+                }
+            }
+            if !Task.isCancelled {
+                self.lastNotice = generated > 0
+                    ? "已完成 \(generated) 个分镜的同场连贯锁脸首帧，现在开拍可保持人物与场景高度一致。"
+                    : "所有分镜首帧均已锁定，如需重绘请选择「全部重绘连贯首帧」。"
+                Haptics.success()
+            }
         }
     }
 
@@ -1582,6 +1717,8 @@ final class WuMindShortDramaStore: ObservableObject {
             premise: "",
             genre: .suspense,
             targetDurationSeconds: 60,
+            sequentialContinuityMode: true,
+            transitionStyle: .smartAuto,
             characters: [],
             shots: [],
             globalSubtitlesEnabled: true,
@@ -1686,7 +1823,8 @@ final class WuMindShortDramaStore: ObservableObject {
         }
         let targetIDs = filteredIDs
         let total = targetIDs.count
-        let concurrency = max(1, min(4, maxParallelShots))
+        let concurrency = project.sequentialContinuityMode ? 1 : max(1, min(4, maxParallelShots))
+        let useSequential = project.sequentialContinuityMode
         beginBackgroundProtection(name: "WuMindShortDramaBatchParallel")
 
         batchShootTask = Task { @MainActor [weak self] in
@@ -1697,23 +1835,76 @@ final class WuMindShortDramaStore: ObservableObject {
             }
             guard let self else { return }
 
-            // Phase 1: Lock missing character portraits ONCE in parallel so parallel shots share the exact same face!
+            // Phase 1: Lock missing character portraits ONCE across ALL appearing characters (speaker + co-stars)
             if WuMindStore.shared.channel == .managed, self.project.autoLockCharacterPortraits {
                 let referencedCharIDs = self.project.shots
                     .filter { targetIDs.contains($0.id) }
-                    .compactMap(\.characterID)
+                    .flatMap { WuMindShortDramaEngine.appearingCharacters(in: $0, project: self.project).map(\.id) }
                 let missingCharIDs = Array(Set(referencedCharIDs)).filter { cid in
                     (self.project.characters.first(where: { $0.id == cid })?.referenceImageBase64 ?? "").isEmpty
                 }
                 if !missingCharIDs.isEmpty {
-                    self.batchProgressText = "正在并发锁定 \(missingCharIDs.count) 位角色定妆照…"
+                    self.batchProgressText = "① 正在锁定 \(missingCharIDs.count) 位角色定妆照…"
                     _ = await self.lockPortraitsInParallel(characterIDs: missingCharIDs)
                 }
             }
 
             if Task.isCancelled { return }
 
-            // Phase 2: Bounded parallel worker pool (default 3× speed)
+            if useSequential {
+                // Phase 2: Sequentially anchor missing keyframes so same-scene shots chain off earlier scene anchor
+                let orderedTargetIDs = self.project.shots.map(\.id).filter { targetIDs.contains($0) }
+                for (i, sid) in orderedTargetIDs.enumerated() {
+                    if Task.isCancelled { return }
+                    guard let shot = self.project.shots.first(where: { $0.id == sid }) else { continue }
+                    let hasKF = !(shot.keyframeImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
+                    if !hasKF && WuMindStore.shared.channel == .managed && self.project.autoLockCharacterPortraits {
+                        let sceneLabel = WuMindShortDramaEngine.normalizedSceneGroup(for: shot)
+                        self.batchProgressText = "② 正在连贯锁首帧 \(i + 1)/\(orderedTargetIDs.count)（\(sceneLabel)）…"
+                        _ = await self.generateShotKeyframeAnchor(shotID: sid, forceRegenerate: false)
+                    }
+                }
+                if Task.isCancelled { return }
+
+                // Phase 3: Shoot serially in shot order; inherit previous same-scene last frame ONLY if no locked keyframe exists
+                var doneCount = 0
+                var failedCount = 0
+                for (i, sid) in orderedTargetIDs.enumerated() {
+                    if Task.isCancelled { return }
+                    if let sIdx = self.project.shots.firstIndex(where: { $0.id == sid }),
+                       (self.project.shots[sIdx].keyframeImageBase64?.isEmpty != false),
+                       sIdx > 0 {
+                        let prevShot = self.project.shots[sIdx - 1]
+                        let curShot = self.project.shots[sIdx]
+                        if WuMindShortDramaEngine.isSameScene(prevShot, curShot),
+                           let prevTake = prevShot.activeTake,
+                           let prevURL = self.mediaURL(for: prevTake),
+                           let tailB64 = await Self.extractVideoFrameBase64(url: prevURL, atFraction: 0.96, maxSide: 768),
+                           !tailB64.isEmpty {
+                            self.updateShotKeyframeImage(shotID: sid, jpegBase64: tailB64)
+                        }
+                    }
+                    self.batchProgressText = "③ 连贯接力拍摄第 \(i + 1)/\(orderedTargetIDs.count) 镜（已完成 \(doneCount) · 失败 \(failedCount)）"
+                    let ok = await self.executeSingleShotForPool(shotID: sid)
+                    if ok {
+                        doneCount += 1
+                    } else {
+                        failedCount += 1
+                    }
+                }
+                if !Task.isCancelled {
+                    if failedCount == 0 {
+                        self.lastNotice = "连贯接力拍摄完成（\(doneCount)/\(total) 镜全部出片），可前往「3 剪辑成片」合成 \(self.project.resolution.shortLabel) MP4。"
+                        Haptics.success()
+                    } else {
+                        self.lastNotice = "连贯接力拍摄结束：成功 \(doneCount)/\(total) 镜，失败 \(failedCount) 镜（可点「重试失败镜头」一键补拍）。"
+                        Haptics.warning()
+                    }
+                }
+                return
+            }
+
+            // Parallel mode: Bounded worker pool (default 3× speed)
             let onUpdate: @Sendable (Int, Int, Int) async -> Void = { [weak self] active, done, failed in
                 await MainActor.run { [weak self] in
                     guard let self else { return }
@@ -2906,20 +3097,22 @@ final class WuMindShortDramaStore: ObservableObject {
             var chosenRefBase64: String? = effectiveBypassRef ? nil : initialReferenceImage
             var usedKeyframeAnchor = false
             if !effectiveBypassRef, useManaged, currentProject.autoLockCharacterPortraits, let char = character {
-                var portraitB64 = char.referenceImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines)
-                if portraitB64 == nil || portraitB64?.isEmpty == true {
+                let appearingInShot = WuMindShortDramaEngine.appearingCharacters(in: shot, project: currentProject)
+                for castMember in appearingInShot where (castMember.referenceImageBase64?.isEmpty != false) {
                     setShotProgress(.init(
-                        stage: "正在为「\(char.name)」自动生成锁定定妆照…",
+                        stage: "正在为「\(castMember.name)」自动生成锁定定妆照…",
                         percent: 6,
                         elapsedSeconds: 0
                     ))
-                    portraitB64 = await self.ensureCharacterPortraitLocked(characterID: char.id, forceRegenerate: false)
+                    _ = await self.ensureCharacterPortraitLocked(characterID: castMember.id, forceRegenerate: false)
                 }
+                let refreshedPrimaryChar = self.project.character(for: shot) ?? char
+                let portraitB64 = refreshedPrimaryChar.referenceImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines)
                 if allowRefPayloads {
                     let needFreshKeyframe = (shot.keyframeImageBase64?.isEmpty != false) || !cleanInstruction.isEmpty
                     if needFreshKeyframe {
                         setShotProgress(.init(
-                            stage: "正在基于「\(char.name)」定妆照生成首帧锚点…",
+                            stage: "正在基于定妆照与同场基准生成首帧锚点…",
                             percent: 10,
                             elapsedSeconds: 0
                         ))
@@ -2959,19 +3152,23 @@ final class WuMindShortDramaStore: ObservableObject {
             try Task.checkCancellation()
             let latestShot = self.project.shots.first(where: { $0.id == shotID }) ?? shot
             let latestChar = self.project.character(for: latestShot) ?? character
+            let latestAppearing = WuMindShortDramaEngine.appearingCharacters(in: latestShot, project: self.project)
+            let resolvedSceneGroup = WuMindShortDramaEngine.normalizedSceneGroup(for: latestShot)
             let passFirstFrame = allowRefPayloads ? formatDataURI(chosenRefBase64) : nil
             let passLastFrame = (allowRefPayloads && (managedModel?.supportedParams?.supportsFirstLastFrame ?? true))
                 ? formatDataURI(latestShot.endKeyframeImageBase64)
                 : nil
-            let passPortraitURI = allowRefPayloads ? formatDataURI(latestChar?.referenceImageBase64) : nil
             let subjectRefURIs: [String] = {
                 guard allowRefPayloads,
                       (managedModel?.supportedParams?.supportsSubjectReference ?? true) else {
                     return []
                 }
                 var out: [String] = []
-                if let portraitURI = passPortraitURI {
-                    out.append(portraitURI)
+                for castMember in latestAppearing {
+                    if let uri = formatDataURI(castMember.referenceImageBase64), !out.contains(uri) {
+                        out.append(uri)
+                    }
+                    if out.count >= 4 { return out }
                 }
                 for raw in latestShot.extraReferenceImagesBase64 {
                     if let uri = formatDataURI(raw), !out.contains(uri) {
@@ -3003,7 +3200,9 @@ final class WuMindShortDramaStore: ObservableObject {
                     hasLastFrame: passLastFrame != nil,
                     requestNativeAudio: requestNativeAudio,
                     targetDurationSeconds: Double(durationInt),
-                    muteSpokenDialogueForExternalDub: audioMode == .unifiedNeuralDubbing
+                    muteSpokenDialogueForExternalDub: audioMode == .unifiedNeuralDubbing,
+                    appearingCharacters: latestAppearing,
+                    sceneGroup: resolvedSceneGroup
                 )
                 : WuMindShortDramaEngine.ReshootPlan(
                     updatedFraming: promptShot.cameraFraming,
@@ -3016,7 +3215,9 @@ final class WuMindShortDramaStore: ObservableObject {
                         hasLastFrame: passLastFrame != nil,
                         requestNativeAudio: requestNativeAudio,
                         targetDurationSeconds: Double(durationInt),
-                        muteSpokenDialogueForExternalDub: audioMode == .unifiedNeuralDubbing
+                        muteSpokenDialogueForExternalDub: audioMode == .unifiedNeuralDubbing,
+                        appearingCharacters: latestAppearing,
+                        sceneGroup: resolvedSceneGroup
                     ),
                     preservedDialogue: promptShot.dialogue,
                     preservedVoiceLabel: latestChar?.voicePreset.displayName
@@ -3536,6 +3737,8 @@ final class WuMindShortDramaStore: ObservableObject {
         shotRunTokens.removeAll()
         batchShootTask?.cancel()
         batchShootTask = nil
+        keyframeBatchTask?.cancel()
+        keyframeBatchTask = nil
         fullPipelineTask?.cancel()
         fullPipelineTask = nil
         exportTask?.cancel()
@@ -3547,6 +3750,8 @@ final class WuMindShortDramaStore: ObservableObject {
         auditionPlayer?.stop()
         auditioningTargetID = nil
         isGeneratingStoryboard = false
+        isGeneratingAllKeyframes = false
+        keyframeBatchProgressText = ""
         isBatchShooting = false
         isRunningFullPipeline = false
         isPolishingScript = false
@@ -4645,7 +4850,7 @@ enum WuMindShortDramaComposer {
         var hasVoiceoverAudio = false
         let audioMode = project.audioMode
         let transitionStyle = project.transitionStyle
-        let rawTransSec = transitionStyle.durationSeconds
+        var segmentTransitionBefore: [WuMindDramaTransitionStyle] = []
 
         for (index, shot) in project.shots.enumerated() {
             try Task.checkCancellation()
@@ -4688,13 +4893,23 @@ enum WuMindShortDramaComposer {
             guard CMTimeGetSeconds(safeDurCM) > 0.1 else { continue }
             let srcRange = CMTimeRange(start: srcStart, duration: safeDurCM)
 
+            // Resolve smart/per-cut transition between previous rendered shot and this shot
+            let cutStyleBefore: WuMindDramaTransitionStyle = {
+                guard let prevShot = renderedShots.last else { return .hardCut }
+                return WuMindShortDramaEngine.resolvedTransition(
+                    from: prevShot,
+                    to: shot,
+                    projectDefault: transitionStyle
+                )
+            }()
+            let cutTransSec = cutStyleBefore.durationSeconds
             // Alternate A/B video tracks so cross-dissolve transitions overlap seamlessly without black frames
-            let useOverlap = (transitionStyle == .crossDissolve && !insertedSegments.isEmpty && rawTransSec > 0.05)
+            let useOverlap = (cutStyleBefore == .crossDissolve && !insertedSegments.isEmpty && cutTransSec > 0.05)
             let overlapCM: CMTime = {
                 guard useOverlap, let prev = insertedSegments.last else { return .zero }
                 let prevDur = CMTimeGetSeconds(CMTimeSubtract(prev.endTime, prev.startTime))
                 let curDur = CMTimeGetSeconds(safeDurCM)
-                let clamped = min(rawTransSec, min(prevDur, curDur) * 0.25)
+                let clamped = min(cutTransSec, min(prevDur, curDur) * 0.25)
                 return clamped > 0.05 ? CMTime(seconds: clamped, preferredTimescale: 600) : .zero
             }()
             let insertAt = CMTimeSubtract(cursor, overlapCM)
@@ -4724,6 +4939,7 @@ enum WuMindShortDramaComposer {
                 transform: fitTransform,
                 shotIndex: renderedShots.count
             ))
+            segmentTransitionBefore.append(cutStyleBefore)
             renderedShots.append(shot)
 
             let shotAudioMode = shot.preferredAudioMode ?? audioMode
@@ -4876,32 +5092,73 @@ enum WuMindShortDramaComposer {
             let soloStart = hasLeadingOverlap ? (prev?.endTime ?? cur.startTime) : cur.startTime
             let soloEnd = hasTrailingOverlap ? (next?.startTime ?? cur.endTime) : cur.endTime
             if CMTimeCompare(soloEnd, soloStart) > 0 {
-                let soloRange = CMTimeRange(start: soloStart, duration: CMTimeSubtract(soloEnd, soloStart))
-                let inst = AVMutableVideoCompositionInstruction()
-                inst.timeRange = soloRange
-                inst.backgroundColor = UIColor.black.cgColor
-                let layerInst = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTracksPool[cur.trackIndex])
-                if project.kenBurnsEnabled {
+                let soloDurSec = CMTimeGetSeconds(CMTimeSubtract(soloEnd, soloStart))
+                let leadingCut: WuMindDramaTransitionStyle = (i > 0 && i < segmentTransitionBefore.count) ? segmentTransitionBefore[i] : .hardCut
+                let trailingCut: WuMindDramaTransitionStyle = (i + 1 < segmentTransitionBefore.count) ? segmentTransitionBefore[i + 1] : .hardCut
+                let maxSliceSec = max(0.0, soloDurSec * 0.2)
+                let leadSec: Double = {
+                    guard !hasLeadingOverlap, leadingCut == .dipToBlack || leadingCut == .flashWhite else { return 0.0 }
+                    let want = leadingCut == .flashWhite ? 0.14 : 0.16
+                    return min(want, maxSliceSec) > 0.04 ? min(want, maxSliceSec) : 0.0
+                }()
+                let trailSec: Double = {
+                    guard !hasTrailingOverlap, trailingCut == .dipToBlack || trailingCut == .flashWhite else { return 0.0 }
+                    let want = trailingCut == .flashWhite ? 0.14 : 0.16
+                    return min(want, maxSliceSec) > 0.04 ? min(want, maxSliceSec) : 0.0
+                }()
+                let leadEnd = leadSec > 0 ? CMTimeAdd(soloStart, CMTime(seconds: leadSec, preferredTimescale: 600)) : soloStart
+                let trailStart = trailSec > 0 ? CMTimeSubtract(soloEnd, CMTime(seconds: trailSec, preferredTimescale: 600)) : soloEnd
+
+                let makeTransform: (CMTime) -> CGAffineTransform = { t in
+                    guard project.kenBurnsEnabled, soloDurSec > 0.05 else { return cur.transform }
+                    let progress = max(0.0, min(1.0, CMTimeGetSeconds(CMTimeSubtract(t, soloStart)) / soloDurSec))
+                    let scale = 1.0 + 0.05 * CGFloat(progress)
                     let cx = renderSize.width * 0.5
                     let cy = renderSize.height * 0.5
                     let zoom = CGAffineTransform(translationX: cx, y: cy)
-                        .scaledBy(x: 1.05, y: 1.05)
+                        .scaledBy(x: scale, y: scale)
                         .translatedBy(x: -cx, y: -cy)
-                    layerInst.setTransformRamp(fromStart: cur.transform, toEnd: cur.transform.concatenating(zoom), timeRange: soloRange)
-                } else {
-                    layerInst.setTransform(cur.transform, at: soloStart)
+                    return cur.transform.concatenating(zoom)
                 }
-                if transitionStyle == .dipToBlack {
-                    let dipDur = CMTime(seconds: min(0.18, CMTimeGetSeconds(soloRange.duration) * 0.2), preferredTimescale: 600)
-                    if i > 0, CMTimeGetSeconds(dipDur) > 0.04 {
-                        layerInst.setOpacityRamp(fromStartOpacity: 0.0, toEndOpacity: 1.0, timeRange: CMTimeRange(start: soloStart, duration: dipDur))
-                    }
-                    if i + 1 < insertedSegments.count, CMTimeGetSeconds(dipDur) > 0.04 {
-                        layerInst.setOpacityRamp(fromStartOpacity: 1.0, toEndOpacity: 0.0, timeRange: CMTimeRange(start: CMTimeSubtract(soloEnd, dipDur), duration: dipDur))
-                    }
+
+                if leadSec > 0, CMTimeCompare(leadEnd, soloStart) > 0 {
+                    let r = CMTimeRange(start: soloStart, duration: CMTimeSubtract(leadEnd, soloStart))
+                    let inst = AVMutableVideoCompositionInstruction()
+                    inst.timeRange = r
+                    inst.backgroundColor = (leadingCut == .flashWhite ? UIColor.white : UIColor.black).cgColor
+                    let lyr = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTracksPool[cur.trackIndex])
+                    lyr.setTransformRamp(fromStart: makeTransform(soloStart), toEnd: makeTransform(leadEnd), timeRange: r)
+                    lyr.setOpacityRamp(fromStartOpacity: 0.0, toEndOpacity: 1.0, timeRange: r)
+                    inst.layerInstructions = [lyr]
+                    videoInstructions.append(inst)
                 }
-                inst.layerInstructions = [layerInst]
-                videoInstructions.append(inst)
+
+                if CMTimeCompare(trailStart, leadEnd) > 0 {
+                    let r = CMTimeRange(start: leadEnd, duration: CMTimeSubtract(trailStart, leadEnd))
+                    let inst = AVMutableVideoCompositionInstruction()
+                    inst.timeRange = r
+                    inst.backgroundColor = UIColor.black.cgColor
+                    let lyr = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTracksPool[cur.trackIndex])
+                    if project.kenBurnsEnabled {
+                        lyr.setTransformRamp(fromStart: makeTransform(leadEnd), toEnd: makeTransform(trailStart), timeRange: r)
+                    } else {
+                        lyr.setTransform(cur.transform, at: leadEnd)
+                    }
+                    inst.layerInstructions = [lyr]
+                    videoInstructions.append(inst)
+                }
+
+                if trailSec > 0, CMTimeCompare(soloEnd, trailStart) > 0 {
+                    let r = CMTimeRange(start: trailStart, duration: CMTimeSubtract(soloEnd, trailStart))
+                    let inst = AVMutableVideoCompositionInstruction()
+                    inst.timeRange = r
+                    inst.backgroundColor = (trailingCut == .flashWhite ? UIColor.white : UIColor.black).cgColor
+                    let lyr = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTracksPool[cur.trackIndex])
+                    lyr.setTransformRamp(fromStart: makeTransform(trailStart), toEnd: makeTransform(soloEnd), timeRange: r)
+                    lyr.setOpacityRamp(fromStartOpacity: 1.0, toEndOpacity: 0.0, timeRange: r)
+                    inst.layerInstructions = [lyr]
+                    videoInstructions.append(inst)
+                }
             }
         }
 

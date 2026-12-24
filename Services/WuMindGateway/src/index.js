@@ -4397,7 +4397,7 @@ async function handlePublicModels(request, env) {
   });
 }
 
-const GATEWAY_VERSION = "2026.12.24-image-dual-route-official-admin-kling-ui";
+const GATEWAY_VERSION = "2026.12.24-image-dual-route-official-admin-kling-ui-multiref";
 
 const OFFICIAL_CRED_CONFIG_KEY = "official_video_credentials_enc";
 const OFFICIAL_CRED_KEYS = [

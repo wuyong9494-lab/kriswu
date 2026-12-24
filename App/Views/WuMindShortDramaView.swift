@@ -1410,8 +1410,119 @@ struct WuMindShortDramaView: View {
                 }
                 .padding(.vertical, 2)
 
+                // 3-step guided continuity workflow strip
+                let lockedPortraits = dramaStore.project.characters.filter { ($0.referenceImageBase64?.isEmpty == false) }.count
+                let totalCast = dramaStore.project.characters.count
+                let lockedKeyframes = shots.filter { ($0.keyframeImageBase64?.isEmpty == false) }.count
+                let isSeq = dramaStore.project.sequentialContinuityMode
+                VStack(alignment: .leading, spacing: 6) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            if chatStore.channel == .managed, totalCast > 0 {
+                                Button {
+                                    Haptics.tap()
+                                    dramaStore.generateAllMissingCharacterPortraits()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        if dramaStore.isGeneratingAllPortraits {
+                                            ProgressView().controlSize(.mini).tint(lockedPortraits == totalCast ? WuMindStudioTheme.klingLimeStart : Color.black)
+                                        } else {
+                                            Image(systemName: lockedPortraits == totalCast ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus")
+                                                .font(.system(size: 11, weight: .bold))
+                                        }
+                                        Text("① 锁全员脸 \(lockedPortraits)/\(totalCast)")
+                                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                    }
+                                    .foregroundStyle(lockedPortraits == totalCast ? WuMindStudioTheme.klingLimeStart : Color.black)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        lockedPortraits == totalCast ? WuMindStudioTheme.klingTileFill : WuMindStudioTheme.klingLimeStart,
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().stroke(
+                                            lockedPortraits == totalCast ? WuMindStudioTheme.klingLimeStart.opacity(0.55) : Color.clear,
+                                            lineWidth: 0.7
+                                        )
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(dramaStore.isGeneratingAllPortraits)
+
+                                Menu {
+                                    Button {
+                                        dramaStore.generateAllShotKeyframesSequentially(forceRegenerateAll: false)
+                                    } label: {
+                                        Label("补齐未锁首帧（推荐）", systemImage: "photo.stack")
+                                    }
+                                    Button {
+                                        dramaStore.generateAllShotKeyframesSequentially(forceRegenerateAll: true)
+                                    } label: {
+                                        Label("全部重绘连贯首帧", systemImage: "arrow.triangle.2.circlepath")
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        if dramaStore.isGeneratingAllKeyframes {
+                                            ProgressView().controlSize(.mini).tint(Color.black)
+                                        } else {
+                                            Image(systemName: lockedKeyframes == shots.count ? "checkmark.rectangle.stack.fill" : "photo.stack.fill")
+                                                .font(.system(size: 11, weight: .bold))
+                                        }
+                                        Text("② 连贯锁首帧 \(lockedKeyframes)/\(shots.count) ▾")
+                                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                    }
+                                    .foregroundStyle((lockedKeyframes < shots.count && lockedPortraits == totalCast) ? Color.black : WuMindStudioTheme.cinemaTextPrimary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        (lockedKeyframes < shots.count && lockedPortraits == totalCast) ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.klingTileFill,
+                                        in: Capsule()
+                                    )
+                                    .overlay(Capsule().stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(dramaStore.isGeneratingAllKeyframes)
+                            }
+
+                            Button {
+                                Haptics.select()
+                                dramaStore.setSequentialContinuityMode(!isSeq)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: isSeq ? "link" : "bolt.fill")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                    Text(isSeq ? "连贯接力拍" : "并发极速拍")
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                .foregroundStyle(isSeq ? WuMindStudioTheme.officialCyan : WuMindStudioTheme.flagshipAmber)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(WuMindStudioTheme.klingTileFill, in: Capsule())
+                                .overlay(
+                                    Capsule().stroke(
+                                        (isSeq ? WuMindStudioTheme.officialCyan : WuMindStudioTheme.flagshipAmber).opacity(0.45),
+                                        lineWidth: 0.7
+                                    )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    if dramaStore.isGeneratingAllKeyframes && !dramaStore.keyframeBatchProgressText.isEmpty {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini).tint(WuMindStudioTheme.klingLimeStart)
+                            Text(dramaStore.keyframeBatchProgressText)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        }
+                        .padding(.horizontal, 2)
+                    }
+                }
+
                 if storyboardLayoutMode == .list {
-                    LazyVStack(spacing: 12) {
+                    LazyVStack(spacing: 6) {
                         ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
                             WuMindStoryboardShotCard(
                                 shot: shot,
@@ -1422,6 +1533,64 @@ struct WuMindShortDramaView: View {
                                 onOpenDetail: { inspectingShotID = shot.id },
                                 onOpenLipSync: { lipSyncShotTarget = shot }
                             )
+                            if index < shots.count - 1 {
+                                let nextShot = shots[index + 1]
+                                let sameScene = WuMindShortDramaEngine.isSameScene(shot, nextShot)
+                                let isFlash = WuMindShortDramaEngine.isFlashbackShot(shot) != WuMindShortDramaEngine.isFlashbackShot(nextShot)
+                                let resolved = WuMindShortDramaEngine.resolvedTransition(
+                                    from: shot,
+                                    to: nextShot,
+                                    projectDefault: dramaStore.project.transitionStyle
+                                )
+                                let relationLabel = isFlash ? "回忆切换" : (sameScene ? "同场" : "跨场")
+                                let badgeColor: Color = isFlash ? WuMindStudioTheme.flagshipAmber : (sameScene ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.officialCyan)
+                                HStack(spacing: 8) {
+                                    Rectangle()
+                                        .fill(Color.white.opacity(0.08))
+                                        .frame(height: 0.6)
+                                    Menu {
+                                        Button {
+                                            dramaStore.setShotTransition(shotID: shot.id, transition: nil)
+                                        } label: {
+                                            HStack {
+                                                Text("智能场次（自动：\(WuMindShortDramaEngine.resolvedTransition(from: shot, to: nextShot, projectDefault: .smartAuto).shortBadge)）")
+                                                if shot.transitionToNext == nil || shot.transitionToNext == .smartAuto {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                        Divider()
+                                        ForEach(WuMindDramaTransitionStyle.allCases.filter { $0 != .smartAuto }) { style in
+                                            Button {
+                                                dramaStore.setShotTransition(shotID: shot.id, transition: style)
+                                            } label: {
+                                                HStack {
+                                                    Text(style.displayName)
+                                                    if shot.transitionToNext == style { Image(systemName: "checkmark") }
+                                                }
+                                            }
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(badgeColor)
+                                                .frame(width: 4.5, height: 4.5)
+                                            Text("\(relationLabel) · \(resolved.shortBadge) ▾")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3.5)
+                                        .background(WuMindStudioTheme.klingComposerFill, in: Capsule())
+                                        .overlay(Capsule().stroke(badgeColor.opacity(0.32), lineWidth: 0.6))
+                                    }
+                                    .buttonStyle(.plain)
+                                    Rectangle()
+                                        .fill(Color.white.opacity(0.08))
+                                        .frame(height: 0.6)
+                                }
+                                .padding(.vertical, 1)
+                            }
                         }
                     }
                 } else {
@@ -2073,7 +2242,6 @@ private struct WuMindStoryboardShotCard: View {
         let isRenderingThisShot = shotProgress != nil || dramaStore.activeShotGenerationID == shot.id
         let shotError = dramaStore.shotErrorByID[shot.id]
         let effectiveRes = shot.preferredResolution ?? dramaStore.project.resolution
-        let speechAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: shot.dialogue, shotSeconds: shot.durationSeconds)
         let isKeyframing = dramaStore.generatingKeyframeShotID == shot.id
         let resolvedModel = dramaStore.resolvedManagedVideoModel(for: shot)
         let allowedDurations = resolvedModel?.supportedParams?.seconds ?? shot.preferredEngine.supportedDurations
@@ -2082,6 +2250,9 @@ private struct WuMindStoryboardShotCard: View {
             allowedDurations: allowedDurations,
             autoExtendForDialogue: !shot.userDidCustomTrim
         )
+        let speechAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: shot.dialogue, shotSeconds: Double(effectiveModelSeconds))
+        let appearingCast = WuMindShortDramaEngine.appearingCharacters(in: shot, project: dramaStore.project)
+        let sceneGroupLabel = WuMindShortDramaEngine.normalizedSceneGroup(for: shot)
         let modelBadge: String = {
             if chatStore.channel == .managed, let resolvedModel {
                 return resolvedModel.displayName
@@ -2189,7 +2360,16 @@ private struct WuMindStoryboardShotCard: View {
                                         pillTag("首尾帧", color: WuMindStudioTheme.officialCyan)
                                     }
                                 } else {
-                                    if let char = character {
+                                    pillTag(sceneGroupLabel, color: WuMindStudioTheme.officialCyan)
+                                    if !appearingCast.isEmpty {
+                                        let lockedCount = appearingCast.filter { ($0.referenceImageBase64?.isEmpty == false) }.count
+                                        let names = appearingCast.map(\.name).joined(separator: "+")
+                                        let allLocked = (lockedCount == appearingCast.count)
+                                        let label = appearingCast.count > 1
+                                            ? "\(names) · \(allLocked ? "全员已锁脸" : "锁脸\(lockedCount)/\(appearingCast.count)")"
+                                            : "\(names) · \(allLocked ? "已锁脸" : "未定妆")"
+                                        pillTag(label, color: allLocked ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
+                                    } else if let char = character {
                                         pillTag(char.referenceImageBase64 != nil ? "\(char.name) · 已锁脸" : "\(char.name) · 未定妆", color: char.referenceImageBase64 != nil ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
                                     }
                                     if shot.endKeyframeImageBase64 != nil {
@@ -2230,7 +2410,7 @@ private struct WuMindStoryboardShotCard: View {
                                 .foregroundStyle(WuMindStudioTheme.flagshipAmber)
                                 .lineLimit(1)
                         } else if speechAudit.isUnderBudget && !shot.isRendered {
-                            Text("台词偏短（\(speechAudit.charCount)字/\(Int(shot.durationSeconds))s），语速易拖慢，建议缩时长或加台词")
+                            Text("台词偏短（\(speechAudit.charCount)字/\(effectiveModelSeconds)s），语速易拖慢，建议缩时长或加台词")
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(WuMindStudioTheme.flagshipAmber)
                                 .lineLimit(1)
@@ -2747,6 +2927,7 @@ struct WuMindShotDetailStudioSheet: View {
     @State private var reshootInstruction = ""
     @State private var draftVisualPrompt = ""
     @State private var draftDialogue = ""
+    @State private var draftSceneGroup = ""
     @State private var draftSceneSetting = ""
     @State private var draftActionBeat = ""
     @State private var draftEmotionTone = ""
@@ -3033,6 +3214,51 @@ struct WuMindShotDetailStudioSheet: View {
                         // 6. Detailed Script, Dialogue Lip-Sync Audit, Audition & Reshoot
                         Section("分镜脚本、口型台词与配音试听") {
                             let liveAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: draftDialogue, shotSeconds: shot.durationSeconds)
+                            let castInShot = WuMindShortDramaEngine.appearingCharacters(in: shot, project: dramaStore.project)
+                            if !castInShot.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("本镜识别出镜角色（自动全员锁脸）")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 6) {
+                                            ForEach(castInShot) { c in
+                                                let locked = (c.referenceImageBase64?.isEmpty == false)
+                                                Text("\(c.name) · \(locked ? "已锁脸" : "待定妆")")
+                                                    .font(.system(size: 10.5, weight: .semibold))
+                                                    .foregroundStyle(locked ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.flagshipAmber)
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 3.5)
+                                                    .background(WuMindStudioTheme.klingTileFill, in: Capsule())
+                                                    .overlay(Capsule().stroke((locked ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.flagshipAmber).opacity(0.4), lineWidth: 0.6))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("所属场次（同场镜头填一致名称，如「咖啡馆」）")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                TextField("留空将自动识别场次：\(WuMindShortDramaEngine.normalizedSceneGroup(for: shot))", text: $draftSceneGroup)
+                                    .font(.caption)
+                            }
+
+                            Picker("衔接下一镜转场", selection: Binding<WuMindDramaTransitionStyle>(
+                                get: { shot.transitionToNext ?? .smartAuto },
+                                set: { nextVal in
+                                    dramaStore.setShotTransition(shotID: shot.id, transition: nextVal == .smartAuto ? nil : nextVal)
+                                }
+                            )) {
+                                ForEach(WuMindDramaTransitionStyle.allCases) { style in
+                                    Text(style.displayName).tag(style)
+                                }
+                            }
+                            .font(.caption)
+                            .pickerStyle(.menu)
+                            .tint(WuMindStudioTheme.klingLimeStart)
+
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("场景与光影")
                                     .font(.system(size: 10.5, weight: .medium))
@@ -3663,6 +3889,7 @@ struct WuMindShotDetailStudioSheet: View {
             emotionTone: draftEmotionTone,
             sfxCue: draftSFXCue
         )
+        dramaStore.setShotSceneGroup(shotID: shotID, sceneGroup: draftSceneGroup)
     }
 
     private func navigateShot(delta: Int) {
@@ -3683,6 +3910,7 @@ struct WuMindShotDetailStudioSheet: View {
             ?? ""
         draftVisualPrompt = shot.visualPrompt
         draftDialogue = shot.dialogue
+        draftSceneGroup = shot.sceneGroup
         draftSceneSetting = shot.sceneSetting
         draftActionBeat = shot.actionBeat
         draftEmotionTone = shot.emotionTone

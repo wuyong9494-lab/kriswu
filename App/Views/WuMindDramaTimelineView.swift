@@ -132,19 +132,56 @@ struct WuMindDramaTimelineView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 5) {
-                        // Track 1: Video Filmstrip
+                        // Track 1: Video Filmstrip with per-cut smart/custom transition pills
                         HStack(spacing: 6) {
                             ForEach(Array(shots.enumerated()), id: \.element.id) { idx, shot in
                                 filmstripTile(index: idx, shot: shot)
                                 if idx < shots.count - 1 {
-                                    Button {
-                                        cycleTransition()
+                                    let nextShot = shots[idx + 1]
+                                    let resolved = WuMindShortDramaEngine.resolvedTransition(
+                                        from: shot,
+                                        to: nextShot,
+                                        projectDefault: dramaStore.project.transitionStyle
+                                    )
+                                    let isCustom = (shot.transitionToNext != nil && shot.transitionToNext != .smartAuto)
+                                    Menu {
+                                        Button {
+                                            dramaStore.setShotTransition(shotID: shot.id, transition: nil)
+                                        } label: {
+                                            HStack {
+                                                Text("智能场次（自动：\(WuMindShortDramaEngine.resolvedTransition(from: shot, to: nextShot, projectDefault: .smartAuto).shortBadge)）")
+                                                if shot.transitionToNext == nil || shot.transitionToNext == .smartAuto {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                        Divider()
+                                        ForEach(WuMindDramaTransitionStyle.allCases.filter { $0 != .smartAuto }) { style in
+                                            Button {
+                                                dramaStore.setShotTransition(shotID: shot.id, transition: style)
+                                            } label: {
+                                                HStack {
+                                                    Text(style.displayName)
+                                                    if shot.transitionToNext == style { Image(systemName: "checkmark") }
+                                                }
+                                            }
+                                        }
                                     } label: {
-                                        Image(systemName: "arrow.left.arrow.right")
-                                            .font(.system(size: 8, weight: .bold))
-                                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                                            .frame(width: 18, height: 18)
-                                            .background(WuMindStudioTheme.klingTileFill, in: Circle())
+                                        Text(resolved.shortBadge)
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundStyle(isCustom ? Color.black : WuMindStudioTheme.officialCyan)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 4)
+                                            .background(
+                                                isCustom ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.klingTileFill,
+                                                in: Capsule()
+                                            )
+                                            .overlay(
+                                                Capsule().stroke(
+                                                    isCustom ? Color.clear : WuMindStudioTheme.officialCyan.opacity(0.45),
+                                                    lineWidth: 0.6
+                                                )
+                                            )
                                     }
                                     .buttonStyle(.plain)
                                 }

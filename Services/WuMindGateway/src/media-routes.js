@@ -134,9 +134,28 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
   }
 
   const refObj = body.referenceImage && typeof body.referenceImage === "object" ? body.referenceImage : null;
-  const hasReferenceImage = Boolean(forceEditMode || (refObj && typeof refObj.base64Data === "string" && refObj.base64Data.trim().length > 0));
-  if (forceEditMode && (!refObj || !refObj.base64Data)) {
-    return json({ error: "图生图/参考图编辑接口缺少 referenceImage.base64Data。", code: "missing_reference_image", requestID, route: "managed_gateway" }, 400);
+  const rawRefArray = Array.isArray(body.referenceImages) ? body.referenceImages : [];
+  const rawRefObjects = [];
+  const seenRefData = new Set();
+  const pushRawRef = (candidate) => {
+    if (!candidate || typeof candidate !== "object" || rawRefObjects.length >= 4) return;
+    const rawB64 = typeof candidate.base64Data === "string" ? candidate.base64Data.trim() : "";
+    if (!rawB64) return;
+    const cleanB64 = rawB64.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
+    if (!cleanB64 || seenRefData.has(cleanB64)) return;
+    seenRefData.add(cleanB64);
+    rawRefObjects.push({
+      cleanBase64: cleanB64,
+      mimeType: typeof candidate.mimeType === "string" && candidate.mimeType.startsWith("image/") ? candidate.mimeType : "image/png",
+      filename: String(candidate.filename || "reference.png").slice(0, 64),
+      label: typeof candidate.label === "string" ? candidate.label.trim().slice(0, 120) : "",
+    });
+  };
+  for (const item of rawRefArray) pushRawRef(item);
+  if (rawRefObjects.length === 0 && refObj) pushRawRef(refObj);
+  const hasReferenceImage = Boolean(forceEditMode || rawRefObjects.length > 0);
+  if (forceEditMode && rawRefObjects.length === 0) {
+    return json({ error: "图生图/参考图编辑接口缺少 referenceImage.base64Data 或 referenceImages。", code: "missing_reference_image", requestID, route: "managed_gateway" }, 400);
   }
 
   const n = Math.min(4, Math.max(1, parseInt(body.n || 1, 10) || 1));
@@ -300,7 +319,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
 
   let workID = `WRK-${randomCode(12)}`;
   const workParams = { size, aspectRatio, quality, outputFormat, n, hasReferenceImage };
-  const refMeta = hasReferenceImage ? [{ filename: String(refObj?.filename || "reference.png").slice(0, 64), mimeType: String(refObj?.mimeType || "image/png") }] : [];
+  const refMeta = rawRefObjects.map((r) => ({ filename: r.filename, mimeType: r.mimeType, ...(r.label ? { label: r.label } : {}) }));
   const gatewaySubmitMs = Math.max(1, Date.now() - requestStartMs);
   const upstreamStartMs = Date.now();
   let targetURL = "";
@@ -329,19 +348,24 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
     const isGeminiOfficial = (modelProtocol === "gemini_generate_content" || isGeminiImageModel) && supply.style === "gemini";
     const isAIHubMixGemini = (modelProtocol === "aihubmix_gemini_image" || isGeminiImageModel) && supply.provider === "aihubmix";
 
-    // Pre-validate reference image bytes once when present
-    let refMime = "image/png";
-    let refCleanBase64 = "";
-    let refBytes = null;
-    if (hasReferenceImage && refObj?.base64Data) {
-      refMime = typeof refObj.mimeType === "string" && refObj.mimeType.startsWith("image/") ? refObj.mimeType : "image/png";
-      refCleanBase64 = String(refObj.base64Data).replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
-      refBytes = decodeBase64Bytes(refCleanBase64);
-      if (refBytes.length === 0 || refBytes.length > 10 * 1024 * 1024) {
+    // Pre-validate reference image bytes once when present (<= 10MB each, <= 20MB total)
+    const validatedRefs = [];
+    let totalRefBytes = 0;
+    for (const rawRef of rawRefObjects) {
+      const bytes = decodeBase64Bytes(rawRef.cleanBase64);
+      totalRefBytes += bytes.length;
+      if (bytes.length === 0 || bytes.length > 10 * 1024 * 1024 || totalRefBytes > 20 * 1024 * 1024) {
         if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "invalid_reference_image_size" });
-        await upsertWorkFromGatewayTask(env, { id: workID, userID: user.id, workType: "image", title: prompt.slice(0, 48), prompt, modelID: model.id, params: workParams, status: "failed", progress: 0, errorMessage: "参考图文件为空或超过 10MB 限制。" });
-        return json({ error: "参考图文件为空或超过 10MB 限制。", code: "invalid_reference_image", requestID, route: "managed_gateway", billingResult: "released_no_charge", workID }, 400);
+        await upsertWorkFromGatewayTask(env, { id: workID, userID: user.id, workType: "image", title: prompt.slice(0, 48), prompt, modelID: model.id, params: workParams, status: "failed", progress: 0, errorMessage: "参考图文件为空或超过大小限制（单张 10MB / 总计 20MB）。" });
+        return json({ error: "参考图文件为空或超过大小限制（单张 10MB / 总计 20MB）。", code: "invalid_reference_image", requestID, route: "managed_gateway", billingResult: "released_no_charge", workID }, 400);
       }
+      validatedRefs.push({
+        mime: rawRef.mimeType,
+        cleanBase64: rawRef.cleanBase64,
+        bytes,
+        filename: rawRef.filename,
+        label: rawRef.label,
+      });
     }
 
     const callAIHubMixUnified = async () => {
@@ -355,8 +379,12 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
         output_format: outputFormat,
         response_format: "b64_json",
       };
-      if (hasReferenceImage && refCleanBase64) {
-        unifiedPayload.image = `data:${refMime};base64,${refCleanBase64}`;
+      if (validatedRefs.length > 0) {
+        const dataURIs = validatedRefs.map((r) => `data:${r.mime};base64,${r.cleanBase64}`);
+        unifiedPayload.image = dataURIs[0];
+        if (dataURIs.length > 1) {
+          unifiedPayload.images = dataURIs;
+        }
       }
       const res = await upstreamFetch(targetURL, {
         method: "POST",
@@ -378,8 +406,12 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
         : supply.chatURL;
       targetURL = `${geminiBase}/${encodeURIComponent(model.id)}:generateContent`;
       const parts = [];
-      if (hasReferenceImage && refCleanBase64) {
-        parts.push({ inline_data: { mime_type: refMime, data: refCleanBase64 } });
+      for (let i = 0; i < validatedRefs.length; i++) {
+        const ref = validatedRefs[i];
+        if (ref.label || validatedRefs.length > 1) {
+          parts.push({ text: `[参考图${i + 1}${ref.label ? `：${ref.label}` : ""}]` });
+        }
+        parts.push({ inline_data: { mime_type: ref.mime, data: ref.cleanBase64 } });
       }
       parts.push({ text: prompt });
       const geminiBody = JSON.stringify({
@@ -453,8 +485,6 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
       // Real multipart/form-data POST /v1/images/edits (OpenAI & AIHubMix GPT-Image spec)
       routeLabel = "managed_gateway:openai_images";
       targetURL = supply.imageEditURL || `${supply.baseOrigin}/v1/images/edits`;
-      const ext = refMime.includes("jpeg") || refMime.includes("jpg") ? "jpg" : refMime.includes("webp") ? "webp" : "png";
-
       const form = new FormData();
       form.append("model", model.id);
       form.append("prompt", prompt);
@@ -462,7 +492,12 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
       form.append("size", size);
       form.append("quality", quality);
       form.append("output_format", outputFormat);
-      form.append("image", new Blob([refBytes], { type: refMime }), String(refObj.filename || `reference.${ext}`).slice(0, 64));
+      const multipartField = validatedRefs.length > 1 ? "image[]" : "image";
+      for (let i = 0; i < validatedRefs.length; i++) {
+        const ref = validatedRefs[i];
+        const ext = ref.mime.includes("jpeg") || ref.mime.includes("jpg") ? "jpg" : ref.mime.includes("webp") ? "webp" : "png";
+        form.append(multipartField, new Blob([ref.bytes], { type: ref.mime }), String(ref.filename || `reference_${i + 1}.${ext}`).slice(0, 64));
+      }
 
       upstreamRes = await upstreamFetch(targetURL, {
         method: "POST",
