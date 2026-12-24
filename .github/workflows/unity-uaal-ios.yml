@@ -352,9 +352,9 @@ jobs:
   archive-and-deliver-shiftreminder:
     name: 纯 Swift 极速打包 ShiftReminder 并上传内外测 TestFlight
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_only_build != '') }}
-    # macos-15 已预装 Xcode 26.3（下面步骤会显式选择最新 Xcode 26+），避免 macos-26 池排队超时
-    runs-on: macos-15
-    timeout-minutes: 55
+    # 使用标准 Intel 池 macos-26-intel（已预装 Xcode 26.6，与 star-tiles-validation.yml 一致），避开 macOS arm64 容量拥堵导致的 15 分钟排队取消
+    runs-on: macos-26-intel
+    timeout-minutes: 75
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
