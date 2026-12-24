@@ -1149,9 +1149,9 @@ public enum WuMindDramaAudioMode: String, CaseIterable, Codable, Identifiable, S
     public var summary: String {
         switch self {
         case .smartAuto:
-            return "保留视频原生对白与音效；若某镜无有效声音，自动用角色云端神经音色补全"
+            return "保留视频原生对白与音效；若某镜无有效声音，自动用角色云端神经音色补全（不与原声重叠）"
         case .unifiedNeuralDubbing:
-            return "全片台词统一使用角色固定云端神经配音，原声自动压低至 18%"
+            return "全片台词统一使用角色固定云端神经配音，原声彻底静音避免重叠"
         case .nativeOnly:
             return "不叠加 AI 配音，仅保留视频模型自身生成的音轨"
         }
@@ -1360,6 +1360,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var preferredEngine: WuMindDramaVideoEngine
     public var preferredManagedModelID: String?
     public var preferredResolution: WuMindDramaResolution?
+    public var preferredAudioMode: WuMindDramaAudioMode?
     public var takes: [WuMindShotTake]
     public var activeTakeID: UUID?
     public var subtitleEnabled: Bool
@@ -1389,6 +1390,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         preferredEngine: WuMindDramaVideoEngine = .seedance,
         preferredManagedModelID: String? = nil,
         preferredResolution: WuMindDramaResolution? = nil,
+        preferredAudioMode: WuMindDramaAudioMode? = nil,
         takes: [WuMindShotTake] = [],
         activeTakeID: UUID? = nil,
         subtitleEnabled: Bool = true,
@@ -1423,6 +1425,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         self.preferredEngine = preferredEngine
         self.preferredManagedModelID = preferredManagedModelID
         self.preferredResolution = preferredResolution
+        self.preferredAudioMode = preferredAudioMode
         self.takes = takes
         self.activeTakeID = activeTakeID ?? takes.last?.id
         self.subtitleEnabled = subtitleEnabled
@@ -1435,7 +1438,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         case visualPrompt, dialogue, subtitleText
         case characterID, keyframeImageBase64, endKeyframeImageBase64, cameraPreset, userDidCustomTrim
         case durationSeconds, trimStartSeconds, trimEndSeconds
-        case preferredEngine, preferredManagedModelID, preferredResolution
+        case preferredEngine, preferredManagedModelID, preferredResolution, preferredAudioMode
         case takes, activeTakeID, subtitleEnabled, voiceoverEnabled
     }
 
@@ -1464,6 +1467,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         let engine = try c.decodeIfPresent(WuMindDramaVideoEngine.self, forKey: .preferredEngine) ?? .seedance
         let managedID = try c.decodeIfPresent(String.self, forKey: .preferredManagedModelID)
         let preferredResolution = try c.decodeIfPresent(WuMindDramaResolution.self, forKey: .preferredResolution)
+        let preferredAudioMode = try c.decodeIfPresent(WuMindDramaAudioMode.self, forKey: .preferredAudioMode)
         let takes = try c.decodeIfPresent([WuMindShotTake].self, forKey: .takes) ?? []
         let activeTakeID = try c.decodeIfPresent(UUID.self, forKey: .activeTakeID)
         let subtitleEnabled = try c.decodeIfPresent(Bool.self, forKey: .subtitleEnabled) ?? true
@@ -1493,6 +1497,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             preferredEngine: engine,
             preferredManagedModelID: managedID,
             preferredResolution: preferredResolution,
+            preferredAudioMode: preferredAudioMode,
             takes: takes,
             activeTakeID: activeTakeID,
             subtitleEnabled: subtitleEnabled,

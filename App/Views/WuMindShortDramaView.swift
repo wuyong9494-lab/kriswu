@@ -2804,6 +2804,44 @@ struct WuMindShotDetailStudioSheet: View {
                                 }
                             }
 
+                            let effectiveShotAudioMode = shot.preferredAudioMode ?? dramaStore.project.audioMode
+                            VStack(alignment: .leading, spacing: 4) {
+                                Picker("本镜声音方案", selection: Binding<String>(
+                                    get: { shot.preferredAudioMode?.rawValue ?? "project" },
+                                    set: { raw in
+                                        dramaStore.updateShotAudioMode(
+                                            shotID: shot.id,
+                                            audioMode: raw == "project" ? nil : WuMindDramaAudioMode(rawValue: raw)
+                                        )
+                                    }
+                                )) {
+                                    Text("跟随全剧（\(dramaStore.project.audioMode.displayName)）").tag("project")
+                                    ForEach(WuMindDramaAudioMode.allCases) { mode in
+                                        Text(mode.displayName).tag(mode.rawValue)
+                                    }
+                                }
+                                .font(.caption)
+
+                                Text(effectiveShotAudioMode.summary)
+                                    .font(.caption2)
+                                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                            }
+
+                            if let char = character {
+                                Picker("角色音色（\(char.name)）", selection: Binding<WuMindDramaVoicePreset>(
+                                    get: { char.voicePreset },
+                                    set: { newVoice in
+                                        dramaStore.updateCharacterVoice(characterID: char.id, voice: newVoice)
+                                        Haptics.tap()
+                                    }
+                                )) {
+                                    ForEach(WuMindDramaVoicePreset.allCases) { preset in
+                                        Text(preset.displayName).tag(preset)
+                                    }
+                                }
+                                .font(.caption)
+                            }
+
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("情绪与语气")
                                     .font(.system(size: 10.5, weight: .medium))

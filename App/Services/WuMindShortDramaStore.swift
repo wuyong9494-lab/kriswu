@@ -582,6 +582,16 @@ final class WuMindShortDramaStore: ObservableObject {
         Haptics.tap()
     }
 
+    func updateShotAudioMode(shotID: UUID, audioMode: WuMindDramaAudioMode?) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        project.shots[idx].preferredAudioMode = audioMode
+        project.updatedAt = Date()
+        exportedMP4URL = nil
+        lastExportSummary = nil
+        persistProject()
+        Haptics.tap()
+    }
+
     func updateShotDirectorFields(
         shotID: UUID,
         sceneSetting: String? = nil,
@@ -2290,7 +2300,7 @@ final class WuMindShortDramaStore: ObservableObject {
             || engine.supportsReferenceImage
         let modelSupportsRef = !bypassReferenceImages && rawModelSupportsRef
         let modelSupportsNativeAudio = managedModel?.supportedParams?.supportsNativeAudio ?? true
-        let audioMode = currentProject.audioMode
+        let audioMode = shot.preferredAudioMode ?? currentProject.audioMode
         let requestNativeAudio = (audioMode != .unifiedNeuralDubbing) && modelSupportsNativeAudio
         let formatDataURI: (String?) -> String? = { rawOpt in
             guard let raw = rawOpt?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
@@ -2636,7 +2646,7 @@ final class WuMindShortDramaStore: ObservableObject {
             let shouldAutoDub: Bool = {
                 switch audioMode {
                 case .smartAuto:
-                    return (!hasNativeAudio || !modelSupportsNativeAudio) && !effectiveDialogue.isEmpty
+                    return !hasNativeAudio && !effectiveDialogue.isEmpty
                 case .unifiedNeuralDubbing:
                     return !effectiveDialogue.isEmpty
                 case .nativeOnly:
@@ -2678,8 +2688,8 @@ final class WuMindShortDramaStore: ObservableObject {
                         videoURL: fileURL,
                         audioURL: voURL,
                         hasExistingAudio: hasNativeAudio,
-                        duckExistingAudio: audioMode == .unifiedNeuralDubbing || (audioMode == .smartAuto && hasNativeAudio),
-                        muteOriginalAudio: audioMode == .unifiedNeuralDubbing,
+                        duckExistingAudio: false,
+                        muteOriginalAudio: true,
                         outputURL: muxOutURL
                     )) != nil,
                        let dubbedBytes = try? Data(contentsOf: muxOutURL),
@@ -3820,42 +3830,16 @@ enum WuMindShortDramaComposer {
             renderedShots.append(shot)
 
             let clipAudible = await clipHasAudibleAudioTrack(url: clipURL)
+            let shotAudioMode = shot.preferredAudioMode ?? audioMode
 
-            // Safe audio range clamped strictly to actual source audio duration
-            if let originalAudioTrack,
-               let srcAudio = try? await asset.loadTracks(withMediaType: .audio).first,
-               let srcAudioRange = try? await srcAudio.load(.timeRange) {
-                let audioStart = CMTimeMaximum(srcStart, srcAudioRange.start)
-                let audioEndLimit = CMTimeAdd(srcAudioRange.start, srcAudioRange.duration)
-                let desiredAudioEnd = CMTimeMinimum(CMTimeAdd(srcStart, actualInsertedDur), audioEndLimit)
-                let safeAudioDur = CMTimeSubtract(desiredAudioEnd, audioStart)
-                if CMTimeGetSeconds(safeAudioDur) > 0.08 {
-                    let audioSrcRange = CMTimeRange(start: audioStart, duration: safeAudioDur)
-                    // Avoid overlapping audio collisions on the single originalAudioTrack during dissolve
-                    let audioInsertAt = CMTimeMaximum(insertAt, hasOriginalAudio ? originalAudioTrack.timeRange.end : .zero)
-                    if CMTimeCompare(audioInsertAt, actualEnd) < 0 {
-                        let clippedAudioDur = CMTimeMinimum(safeAudioDur, CMTimeSubtract(actualEnd, audioInsertAt))
-                        if CMTimeGetSeconds(clippedAudioDur) > 0.08 {
-                            if (try? originalAudioTrack.insertTimeRange(
-                                CMTimeRange(start: audioSrcRange.start, duration: clippedAudioDur),
-                                of: srcAudio,
-                                at: audioInsertAt
-                            )) != nil {
-                                hasOriginalAudio = true
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Smart audio synthesis: never double-dub already-dubbed clips; auto-dub silent clips in smartAuto mode.
+            // Smart audio synthesis: never double-dub already-dubbed clips; never overlap cloud voiceover with original audio.
             let cleanDialogue = shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
             let shouldSynthesizeDub: Bool = {
                 guard !cleanDialogue.isEmpty, voiceoverTrack != nil else { return false }
-                if take.hasDubbedAudio && audioMode != .nativeOnly {
+                if take.hasDubbedAudio && shotAudioMode != .nativeOnly {
                     return false
                 }
-                switch audioMode {
+                switch shotAudioMode {
                 case .smartAuto:
                     return !clipAudible
                 case .unifiedNeuralDubbing:
@@ -3865,6 +3849,7 @@ enum WuMindShortDramaComposer {
                 }
             }()
 
+            var insertedDubForShot = false
             if shouldSynthesizeDub, let voiceoverTrack {
                 await onProgress("2/3 正在合成第 \(index + 1)/\(totalCount) 镜云端神经配音轨…")
                 let preset = character?.voicePreset ?? .narrator
@@ -3903,9 +3888,38 @@ enum WuMindShortDramaComposer {
                                     usedDur = voDur
                                 }
                                 hasVoiceoverAudio = true
-                                if audioMode == .unifiedNeuralDubbing && clipAudible {
+                                insertedDubForShot = true
+                                if shotAudioMode == .unifiedNeuralDubbing && clipAudible {
                                     duckRanges.append(CMTimeRange(start: voInsertAt, duration: usedDur))
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Only insert source clip audio when cloud voiceover was NOT inserted for this shot (prevents double-voice overlap).
+            if !insertedDubForShot,
+               let originalAudioTrack,
+               let srcAudio = try? await asset.loadTracks(withMediaType: .audio).first,
+               let srcAudioRange = try? await srcAudio.load(.timeRange) {
+                let audioStart = CMTimeMaximum(srcStart, srcAudioRange.start)
+                let audioEndLimit = CMTimeAdd(srcAudioRange.start, srcAudioRange.duration)
+                let desiredAudioEnd = CMTimeMinimum(CMTimeAdd(srcStart, actualInsertedDur), audioEndLimit)
+                let safeAudioDur = CMTimeSubtract(desiredAudioEnd, audioStart)
+                if CMTimeGetSeconds(safeAudioDur) > 0.08 {
+                    let audioSrcRange = CMTimeRange(start: audioStart, duration: safeAudioDur)
+                    // Avoid overlapping audio collisions on the single originalAudioTrack during dissolve
+                    let audioInsertAt = CMTimeMaximum(insertAt, hasOriginalAudio ? originalAudioTrack.timeRange.end : .zero)
+                    if CMTimeCompare(audioInsertAt, actualEnd) < 0 {
+                        let clippedAudioDur = CMTimeMinimum(safeAudioDur, CMTimeSubtract(actualEnd, audioInsertAt))
+                        if CMTimeGetSeconds(clippedAudioDur) > 0.08 {
+                            if (try? originalAudioTrack.insertTimeRange(
+                                CMTimeRange(start: audioSrcRange.start, duration: clippedAudioDur),
+                                of: srcAudio,
+                                at: audioInsertAt
+                            )) != nil {
+                                hasOriginalAudio = true
                             }
                         }
                     }
@@ -3985,7 +3999,7 @@ enum WuMindShortDramaComposer {
             let origParams = AVMutableAudioMixInputParameters(track: originalAudioTrack)
             origParams.setVolume(1.0, at: .zero)
             for range in duckRanges {
-                origParams.setVolume(0.18, at: range.start)
+                origParams.setVolume(0.0, at: range.start)
                 origParams.setVolume(1.0, at: CMTimeAdd(range.start, range.duration))
             }
             let voParams = AVMutableAudioMixInputParameters(track: voiceoverTrack)
@@ -4438,8 +4452,8 @@ enum WuMindShortDramaComposer {
         videoURL: URL,
         audioURL: URL,
         hasExistingAudio: Bool,
-        duckExistingAudio: Bool,
-        muteOriginalAudio: Bool = false,
+        duckExistingAudio: Bool = false,
+        muteOriginalAudio: Bool = true,
         outputURL: URL
     ) async throws -> URL {
         try? FileManager.default.removeItem(at: outputURL)
@@ -4457,7 +4471,7 @@ enum WuMindShortDramaComposer {
         }
 
         var origAudioTrack: AVMutableCompositionTrack? = nil
-        if hasExistingAudio && duckExistingAudio,
+        if hasExistingAudio && duckExistingAudio && !muteOriginalAudio,
            let srcOrigAudio = try? await videoAsset.loadTracks(withMediaType: .audio).first,
            let dstOrigAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
             try? dstOrigAudio.insertTimeRange(fullRange, of: srcOrigAudio, at: .zero)

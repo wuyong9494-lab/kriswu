@@ -1090,6 +1090,31 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(parsed?.shots.first?.sfxCue, "暴雨拍窗 + 低频心跳")
         XCTAssertTrue(parsed?.shots.first?.visualPrompt.contains("雨水顺着落地窗滑落") == true)
     }
+
+    func testShotPreferredAudioModeRoundTripsAndDefaultsNilOnLegacyJSON() throws {
+        var shot = WuMindDramaShot(
+            title: "测试分镜",
+            visualPrompt: "雨夜街角，霓虹倒影",
+            dialogue: "站住，别动。",
+            preferredAudioMode: .unifiedNeuralDubbing
+        )
+        let encoded = try JSONEncoder().encode(shot)
+        let decoded = try JSONDecoder().decode(WuMindDramaShot.self, from: encoded)
+        XCTAssertEqual(decoded.preferredAudioMode, .unifiedNeuralDubbing)
+
+        shot.preferredAudioMode = nil
+        let encodedNil = try JSONEncoder().encode(shot)
+        let decodedNil = try JSONDecoder().decode(WuMindDramaShot.self, from: encodedNil)
+        XCTAssertNil(decodedNil.preferredAudioMode)
+
+        // Legacy JSON without preferredAudioMode key should decode cleanly as nil
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        obj.removeValue(forKey: "preferredAudioMode")
+        let legacyData = try JSONSerialization.data(withJSONObject: obj)
+        let decodedLegacy = try JSONDecoder().decode(WuMindDramaShot.self, from: legacyData)
+        XCTAssertNil(decodedLegacy.preferredAudioMode)
+        XCTAssertEqual(decodedLegacy.title, "测试分镜")
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {
