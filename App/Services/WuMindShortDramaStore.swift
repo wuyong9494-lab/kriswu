@@ -118,6 +118,7 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var isPolishingScript = false
     @Published var fixingPacingShotIDs: Set<UUID> = []
     @Published var isBatchFixingPacing = false
+    @Published var isRepairingContinuity = false
     @Published var auditioningTargetID: UUID?
     @Published var isRunningQA = false
     @Published var qaProgressText = ""
@@ -3224,6 +3225,7 @@ final class WuMindShortDramaStore: ObservableObject {
         titleHint: String = "",
         genre: WuMindDramaGenre,
         targetDurationSeconds: Int,
+        mode: WuMindScriptImportMode = .strictOriginal,
         using chatStore: WuMindStore
     ) {
         let cleanRaw = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3237,9 +3239,13 @@ final class WuMindShortDramaStore: ObservableObject {
         lastStoryboardSucceeded = false
         lastError = nil
         lastNotice = nil
+        lastPrePolishSnapshotID = nil
         exportedMP4URL = nil
         isGeneratingStoryboard = true
-        storyboardStatus = "正在忠实拆解导入脚本为结构化分镜…"
+        let modelLabel = effectiveScriptModelDisplayName(using: chatStore)
+        storyboardStatus = mode == .strictOriginal
+            ? "正在用 \(modelLabel) 严格按原脚本拆解分镜（不改台词、不凑时长）…"
+            : "正在用 \(modelLabel) 拆解并按 \(targetDurationSeconds) 秒同场扩充…"
         beginBackgroundProtection(name: "WuMindShortDramaImportScript")
 
         let preferredEngine = preferredConfiguredEngine()
@@ -3260,11 +3266,12 @@ final class WuMindShortDramaStore: ObservableObject {
                     genre: genre,
                     targetDurationSeconds: targetDurationSeconds,
                     aspectRatio: targetAspect,
-                    allowedVideoDurations: self?.activeModelAllowedDurations() ?? [5, 6, 8, 10]
+                    allowedVideoDurations: self?.activeModelAllowedDurations() ?? [5, 6, 8, 10],
+                    mode: mode
                 )
                 let userMsg = AIProviderMessage(
                     role: .user,
-                    text: "请忠实拆解以下现有脚本（保留原角色名与原台词）\(cleanTitleHint.isEmpty ? "" : "\n剧名提示：\(cleanTitleHint)")：\n\(String(cleanRaw.prefix(10_000)))"
+                    text: "请忠实拆解以下现有脚本（保留原角色名、原台词与动作先后顺序，严禁时间倒流或镜头重叠）\(cleanTitleHint.isEmpty ? "" : "\n剧名提示：\(cleanTitleHint)")：\n\(String(cleanRaw.prefix(10_000)))"
                 )
                 guard let parsed = try await self?.runStructuredScriptChat(
                     messages: [userMsg],
@@ -3273,6 +3280,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     genre: genre,
                     targetDurationSeconds: targetDurationSeconds,
                     defaultEngine: preferredEngine,
+                    allowContinuationExpansion: mode == .expandToDuration,
                     using: chatStore
                 ) else {
                     self?.lastError = "导入脚本拆解格式异常，已保留当前项目，请重试或精简脚本后导入。"
@@ -3289,6 +3297,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     hydrated.title = cleanTitleHint
                     hydrated.seriesTitle = cleanTitleHint
                 }
+                hydrated.sourceScriptText = cleanRaw
                 hydrated.resolution = targetResolution
                 hydrated.aspectRatio = targetAspect
                 hydrated.defaultManagedModelID = targetDefaultModel
@@ -3301,7 +3310,11 @@ final class WuMindShortDramaStore: ObservableObject {
                 self.lastStoryboardSucceeded = true
                 self.persistProject()
                 let title = WuMindShortDramaEngine.sanitizedProjectTitle(hydrated.title)
-                self.lastNotice = "已导入脚本《\(title)》，共拆解 \(hydrated.shots.count) 镜（已保留原角色与原台词）。"
+                let continuityIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: hydrated)
+                let issueSuffix = continuityIssues.isEmpty
+                    ? ""
+                    : "；检测到 \(continuityIssues.count) 处相邻镜重叠/时序风险，可点「一键 AI 修复重镜/时序」"
+                self.lastNotice = "已用 \(modelLabel) 导入脚本《\(title)》（\(mode.shortLabel)），共拆解 \(hydrated.shots.count) 镜\(issueSuffix)。"
                 Haptics.success()
             } catch is CancellationError {
                 self?.lastStoryboardSucceeded = false
@@ -3310,6 +3323,74 @@ final class WuMindShortDramaStore: ObservableObject {
                 self.lastStoryboardSucceeded = false
                 let errText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 self.lastError = "导入脚本失败（\(errText)），已保留当前项目，请检查网络或切换模型后重试。"
+                Haptics.warning()
+            }
+        }
+    }
+
+    func oneTapRepairContinuityAndOverlap(using chatStore: WuMindStore) {
+        guard !isRepairingContinuity else { return }
+        let issues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: project)
+        guard !issues.isEmpty else {
+            lastNotice = "当前相邻分镜未检测到重叠或时序倒置问题。"
+            Haptics.success()
+            return
+        }
+        saveProjectSnapshot(label: "修复时序重叠前备份")
+        let backupID = project.snapshots.first?.id
+        let snapshot = project
+        let overrideModel = resolvedScriptModelID(using: chatStore)
+        let modelLabel = effectiveScriptModelDisplayName(using: chatStore)
+        let prompt = WuMindShortDramaEngine.continuityOverlapRepairPrompt(for: snapshot, issues: issues)
+
+        isRepairingContinuity = true
+        lastError = nil
+        lastNotice = "正在用 \(modelLabel) 修复 \(issues.count) 处相邻镜重叠/时序倒置…"
+        Task { @MainActor [weak self] in
+            defer { self?.isRepairingContinuity = false }
+            guard let self else { return }
+            do {
+                let res = try await chatStore.runStatelessChat(
+                    messages: [AIProviderMessage(role: .user, text: prompt)],
+                    systemPrompt: "你是严谨的影视连戏监督，只修复存在时序倒置或重叠的问题分镜，严格只返回合法 JSON。",
+                    deepThinking: false,
+                    overrideModelID: overrideModel,
+                    includeWarningsInAnswer: false
+                )
+                guard self.project.id == snapshot.id else { return }
+                let repairs = WuMindShortDramaEngine.parseContinuityRepairList(from: res.answer)
+                var fixedCount = 0
+                for item in repairs {
+                    guard let idx = self.project.shots.firstIndex(where: { $0.id == item.id }),
+                          !self.project.shots[idx].isLocked else { continue }
+                    if let action = item.actionBeat {
+                        self.project.shots[idx].actionBeat = action
+                    }
+                    if let visual = item.visualPrompt {
+                        self.project.shots[idx].visualPrompt = visual
+                    }
+                    if let dial = item.dialogue {
+                        self.project.shots[idx].dialogue = dial
+                        self.project.shots[idx].subtitleText = dial
+                    }
+                    fixedCount += 1
+                }
+                if fixedCount > 0 {
+                    self.project.updatedAt = Date()
+                    self.lastPrePolishSnapshotID = backupID
+                    self.persistProject()
+                    let remaining = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: self.project).count
+                    let remHint = remaining == 0 ? "已全部消除重叠与倒置" : "剩余 \(remaining) 处建议人工复核"
+                    self.lastNotice = "已用 \(modelLabel) 修复 \(fixedCount) 镜（\(remHint)，可点「撤销扩写」一键还原）。"
+                    Haptics.success()
+                } else {
+                    self.lastError = "时序修复返回格式异常，已保留原剧本，请重试或切换编剧模型。"
+                    Haptics.warning()
+                }
+            } catch is CancellationError {
+                // Clean cancellation
+            } catch {
+                self.lastError = "修复重镜/时序失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
                 Haptics.warning()
             }
         }

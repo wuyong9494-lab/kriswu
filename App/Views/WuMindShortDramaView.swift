@@ -992,12 +992,13 @@ struct WuMindShortDramaView: View {
     @ViewBuilder
     private var directorDiagnosticsCard: some View {
         let optPlan = dramaStore.currentDurationOptimizationPlan()
-        if optPlan.savedSeconds > 0 || !optPlan.splitSuggestions.isEmpty {
+        let continuityIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: dramaStore.project)
+        if optPlan.savedSeconds > 0 || !optPlan.splitSuggestions.isEmpty || !continuityIssues.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "gauge.with.dots.needle.33percent")
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
-                    Text("导演降本与台词对齐诊断")
+                        .foregroundStyle(continuityIssues.isEmpty ? WuMindStudioTheme.klingLimeStart : Color.orange)
+                    Text("导演降本与连戏诊断")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.white)
                     Spacer()
@@ -1015,9 +1016,52 @@ struct WuMindShortDramaView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                Text(optPlan.summary)
-                    .font(.caption2)
-                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+
+                if !continuityIssues.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Color.orange)
+                            Text("检测到 \(continuityIssues.count) 处相邻镜重叠/时序风险")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(Color.orange)
+                            Spacer()
+                            Button {
+                                dramaStore.oneTapRepairContinuityAndOverlap(using: chatStore)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if dramaStore.isRepairingContinuity {
+                                        ProgressView().controlSize(.mini).tint(.black)
+                                    }
+                                    Text("一键 AI 修复重镜/时序")
+                                }
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.orange, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(dramaStore.isRepairingContinuity)
+                        }
+                        ForEach(continuityIssues) { issue in
+                            Text("· \(issue.summary)")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color.orange.opacity(0.92))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(8)
+                    .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.orange.opacity(0.32), lineWidth: 0.5))
+                }
+
+                if optPlan.savedSeconds > 0 || !optPlan.splitSuggestions.isEmpty {
+                    Text(optPlan.summary)
+                        .font(.caption2)
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                }
 
                 ForEach(dramaStore.project.shots.filter { optPlan.splitSuggestions[$0.id] != nil }) { s in
                     if let hint = optPlan.splitSuggestions[s.id] {
@@ -5275,6 +5319,8 @@ private struct WuMindImportScriptSheet: View {
     @State private var rawScript: String = ""
     @State private var selectedGenre: WuMindDramaGenre
     @State private var targetDurationSeconds: Int
+    @State private var importMode: WuMindScriptImportMode = .strictOriginal
+    @State private var showingScriptModelPicker = false
     @State private var showingFileImporter = false
     @State private var importErrorMessage: String?
 
@@ -5423,6 +5469,63 @@ private struct WuMindImportScriptSheet: View {
                             .foregroundStyle(Color.orange)
                     }
 
+                    HStack(spacing: 8) {
+                        Button {
+                            showingScriptModelPicker = true
+                            Haptics.tap()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "cpu")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("拆解模型：\(dramaStore.effectiveScriptModelDisplayName(using: chatStore))")
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 11)
+                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                            .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+
+                        Menu {
+                            ForEach(WuMindScriptImportMode.allCases) { mode in
+                                Button {
+                                    importMode = mode
+                                    Haptics.select()
+                                } label: {
+                                    HStack {
+                                        Text(mode.displayName)
+                                        if importMode == mode { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(importMode.shortLabel)
+                                    .font(.caption.weight(.semibold))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .foregroundStyle(importMode == .strictOriginal ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.officialCyan)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 36)
+                            .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+                        }
+                        .tint(Color.white)
+                    }
+
+                    Text(importMode.detail)
+                        .font(.caption2)
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+
                     HStack(spacing: 10) {
                         Menu {
                             ForEach(WuMindDramaGenre.allCases) { genre in
@@ -5443,27 +5546,40 @@ private struct WuMindImportScriptSheet: View {
                         }
                         .tint(Color.white)
 
-                        Menu {
-                            Button("60 秒（标准完整集）") { targetDurationSeconds = 60 }
-                            Button("75 秒（强剧情中集）") { targetDurationSeconds = 75 }
-                            Button("90 秒（高密度反转集）") { targetDurationSeconds = 90 }
-                            Button("120 秒（完整双分钟集）") { targetDurationSeconds = 120 }
-                            Divider()
-                            Button("36 秒（短测草稿）") { targetDurationSeconds = 36 }
-                        } label: {
+                        if importMode == .expandToDuration {
+                            Menu {
+                                Button("60 秒（标准完整集）") { targetDurationSeconds = 60 }
+                                Button("75 秒（强剧情中集）") { targetDurationSeconds = 75 }
+                                Button("90 秒（高密度反转集）") { targetDurationSeconds = 90 }
+                                Button("120 秒（完整双分钟集）") { targetDurationSeconds = 120 }
+                                Divider()
+                                Button("36 秒（短测草稿）") { targetDurationSeconds = 36 }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "timer")
+                                    Text("目标约 \(targetDurationSeconds) 秒")
+                                    Image(systemName: "chevron.down").font(.system(size: 10))
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 36)
+                                .background(WuMindStudioTheme.cinemaSurface, in: Capsule())
+                                .overlay(Capsule().stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+                            }
+                            .tint(Color.white)
+                        } else {
                             HStack(spacing: 5) {
-                                Image(systemName: "timer")
-                                Text("目标约 \(targetDurationSeconds) 秒")
-                                Image(systemName: "chevron.down").font(.system(size: 10))
+                                Image(systemName: "checkmark.shield")
+                                Text("按原剧本自然时长")
                             }
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(WuMindStudioTheme.klingLimeStart)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 36)
                             .background(WuMindStudioTheme.cinemaSurface, in: Capsule())
-                            .overlay(Capsule().stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6))
+                            .overlay(Capsule().stroke(WuMindStudioTheme.klingLimeStart.opacity(0.35), lineWidth: 0.6))
                         }
-                        .tint(Color.white)
 
                         Spacer()
                     }
@@ -5480,12 +5596,16 @@ private struct WuMindImportScriptSheet: View {
                             titleHint: titleHint,
                             genre: selectedGenre,
                             targetDurationSeconds: targetDurationSeconds,
+                            mode: importMode,
                             using: chatStore
                         )
                         dismiss()
                     } label: {
-                        Label("智能拆解为分镜剧本", systemImage: "wand.and.stars")
-                            .frame(maxWidth: .infinity, minHeight: 28)
+                        Label(
+                            importMode == .strictOriginal ? "严格按原脚本拆解为分镜" : "按目标时长拆解并扩充",
+                            systemImage: "wand.and.stars"
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 28)
                     }
                     .buttonStyle(YongPrimaryButtonStyle())
                     .disabled(rawScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dramaStore.isGeneratingStoryboard)
@@ -5502,6 +5622,9 @@ private struct WuMindImportScriptSheet: View {
                     Button("关闭") { dismiss() }
                         .foregroundStyle(Color.white)
                 }
+            }
+            .sheet(isPresented: $showingScriptModelPicker) {
+                WuMindScriptModelPickerSheet(dramaStore: dramaStore, chatStore: chatStore)
             }
             .fileImporter(
                 isPresented: $showingFileImporter,

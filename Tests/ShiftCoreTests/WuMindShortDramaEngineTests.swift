@@ -1471,7 +1471,8 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             rawScript: "许知夏：你怎么在这里？",
             genre: .romance,
             targetDurationSeconds: 120,
-            aspectRatio: .portrait9x16
+            aspectRatio: .portrait9x16,
+            mode: .expandToDuration
         )
         XCTAssertTrue(importPrompt.contains("16 个分镜"))
         XCTAssertTrue(importPrompt.contains("106~"))
@@ -1978,6 +1979,156 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(merged.project.characters[0].name, "沈砚")
         XCTAssertEqual(merged.project.characters[0].referenceImageBase64, "portrait_b64")
         XCTAssertEqual(merged.project.sceneLibrary.first?.anchorImageBase64, "scene_b64")
+    }
+
+    func testStrictScriptImportModeAndContinuityOverlapAudit() throws {
+        // 1. Strict import prompt forbids padding/rewriting and includes unidirectional timeline rule
+        let strictPrompt = WuMindShortDramaEngine.scriptImportSystemPrompt(
+            rawScript: "周野：先别走，听我说完。\n沈微转身推门走出咖啡馆。",
+            genre: .suspense,
+            targetDurationSeconds: 90,
+            aspectRatio: .portrait9x16,
+            mode: .strictOriginal
+        )
+        XCTAssertTrue(strictPrompt.contains("严格按原脚本自然拆镜"))
+        XCTAssertTrue(strictPrompt.contains("时间线严格单向推进"))
+        XCTAssertFalse(strictPrompt.contains("严禁偷工减料只输出 8 镜"))
+
+        // 2. Causal rewind detection: Shot 1 departs silently, Shot 2 speaks "走之前..." in same scene
+        let hero = WuMindDramaCharacter(name: "周野", roleSummary: "男主", appearanceTag: "黑夹克", voicePreset: .steadyMale)
+        let rewindShot1 = WuMindDramaShot(
+            title: "静默离场",
+            sceneSetting: "咖啡馆靠门",
+            sceneGroup: "咖啡馆",
+            actionBeat: "周野神色冷峻，转身推门走出咖啡馆，没有回头。",
+            visualPrompt: "中景，周野推门走出咖啡馆背影",
+            dialogue: "",
+            characterID: hero.id,
+            durationSeconds: 5.0
+        )
+        let rewindShot2 = WuMindDramaShot(
+            title: "临走放话",
+            sceneSetting: "咖啡馆木桌旁",
+            sceneGroup: "咖啡馆",
+            actionBeat: "周野走之前回头冷冷盯着对方开口。",
+            visualPrompt: "近景，周野目光压迫",
+            dialogue: "你别后悔今天的选择。",
+            characterID: hero.id,
+            durationSeconds: 5.0
+        )
+        let rewindProject = WuMindShortDramaProject(
+            title: "咖啡馆对峙",
+            premise: "周野离开前放话",
+            characters: [hero],
+            shots: [rewindShot1, rewindShot2]
+        )
+        let rewindIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: rewindProject)
+        XCTAssertTrue(rewindIssues.contains(where: { $0.kind == .causalRewind }), "应检出先离场后说话的时序倒置")
+
+        // 3. Valid order: Shot 1 speaks while seated, Shot 2 stands up and exits silently -> 0 issues
+        let cleanShot1 = WuMindDramaShot(
+            title: "当面放话",
+            sceneSetting: "咖啡馆木桌旁",
+            sceneGroup: "咖啡馆",
+            actionBeat: "周野坐在桌前身体微前倾，语气平静地把话说完。",
+            visualPrompt: "近景，暖黄吊灯下周野正面开口，眼神冷静锐利。",
+            dialogue: "你别后悔今天的选择。",
+            characterID: hero.id,
+            durationSeconds: 5.0
+        )
+        let cleanShot2 = WuMindDramaShot(
+            title: "决然离去",
+            sceneSetting: "咖啡馆玻璃门边",
+            sceneGroup: "咖啡馆",
+            actionBeat: "周野站起身，大步迈向门口推开玻璃门走了出去，留下一阵冷风。",
+            visualPrompt: "全景，门口逆光轮廓，风铃晃动门慢慢合上。",
+            dialogue: "",
+            characterID: hero.id,
+            durationSeconds: 5.0
+        )
+        let cleanProject = WuMindShortDramaProject(
+            title: "咖啡馆对峙",
+            premise: "说完再走",
+            characters: [hero],
+            shots: [cleanShot1, cleanShot2]
+        )
+        XCTAssertTrue(WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: cleanProject).isEmpty)
+
+        // 4. Duplicate dialogue & high visual/action overlap
+        let dupShot1 = WuMindDramaShot(
+            title: "重复1",
+            sceneSetting: "走廊",
+            sceneGroup: "走廊",
+            actionBeat: "主角猛地推开门走进去，目光紧盯着桌上的蓝色档案袋",
+            visualPrompt: "冷蓝灯光下走廊尽头，主角推开门盯着蓝色档案袋一动不动",
+            dialogue: "这份档案绝对不能落到他手里。",
+            characterID: hero.id,
+            durationSeconds: 6.0
+        )
+        let dupShot2 = WuMindDramaShot(
+            title: "重复2",
+            sceneSetting: "走廊",
+            sceneGroup: "走廊",
+            actionBeat: "主角猛地推开门走进去，目光紧盯着桌上的蓝色档案袋",
+            visualPrompt: "冷蓝灯光下走廊尽头，主角推开门盯着蓝色档案袋一动不动",
+            dialogue: "这份档案绝对不能落到他手里。",
+            characterID: hero.id,
+            durationSeconds: 6.0
+        )
+        let dupProject = WuMindShortDramaProject(title: "测试", premise: "测试", characters: [hero], shots: [dupShot1, dupShot2])
+        let dupIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: dupProject)
+        XCTAssertTrue(dupIssues.contains(where: { $0.kind == .duplicateDialogue }))
+        XCTAssertTrue(dupIssues.contains(where: { $0.kind == .highOverlap }))
+
+        // 5. parseContinuityRepairList handles markdown-fenced JSON
+        let targetID = UUID()
+        let rawRepair = """
+        ```json
+        {"repairs":[{"id":"\(targetID.uuidString)","actionBeat":"保持坐姿说完台词","visualPrompt":"近景聚焦眼神","dialogue":"你别后悔。"}]}
+        ```
+        """
+        let parsed = WuMindShortDramaEngine.parseContinuityRepairList(from: rawRepair)
+        XCTAssertEqual(parsed.count, 1)
+        XCTAssertEqual(parsed[0].id, targetID)
+        XCTAssertEqual(parsed[0].actionBeat, "保持坐姿说完台词")
+        XCTAssertEqual(parsed[0].dialogue, "你别后悔。")
+
+        // 6. sourceScriptText Codable round-trip + backward compatibility when absent
+        var withSource = cleanProject
+        withSource.sourceScriptText = "第一场 周野：你别后悔今天的选择。"
+        let encoded = try JSONEncoder().encode(withSource)
+        let decoded = try JSONDecoder().decode(WuMindShortDramaProject.self, from: encoded)
+        XCTAssertEqual(decoded.sourceScriptText, "第一场 周野：你别后悔今天的选择。")
+
+        var dict = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        dict.removeValue(forKey: "sourceScriptText")
+        let legacyData = try JSONSerialization.data(withJSONObject: dict)
+        let legacyDecoded = try JSONDecoder().decode(WuMindShortDramaProject.self, from: legacyData)
+        XCTAssertNil(legacyDecoded.sourceScriptText)
+
+        // 7. splitShotIntoTwoBeats produces distinct sequential prompts without duplicating identical action text
+        let longShot = WuMindDramaShot(
+            title: "长台词",
+            sceneSetting: "办公室",
+            sceneGroup: "办公室",
+            actionBeat: "站起身整理西装，把文件拍在桌上。",
+            visualPrompt: "暖光办公室中景，人物神情坚定",
+            dialogue: "这份合同里每一条我都核对过了，如果你今天不签字，明天董事会上我会公开所有录音证据。",
+            characterID: hero.id,
+            durationSeconds: 10.0
+        )
+        let splitProj = WuMindShortDramaEngine.splitShotIntoTwoBeats(
+            project: WuMindShortDramaProject(title: "合同", premise: "测试", characters: [hero], shots: [longShot]),
+            shotID: longShot.id,
+            allowedDurations: [5, 10]
+        )
+        XCTAssertEqual(splitProj.shots.count, 2)
+        XCTAssertTrue(splitProj.shots[0].actionBeat.contains("未离场"))
+        XCTAssertTrue(splitProj.shots[1].visualPrompt.contains("不重复上一镜动作"))
+        XCTAssertLessThan(
+            WuMindShortDramaEngine.textBigramOverlap(splitProj.shots[0].visualPrompt, splitProj.shots[1].visualPrompt),
+            0.55
+        )
     }
 }
 

@@ -1096,6 +1096,69 @@ public enum WuMindScriptPolishMode: String, CaseIterable, Identifiable, Codable,
     }
 }
 
+public enum WuMindScriptImportMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case strictOriginal
+    case expandToDuration
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .strictOriginal: return "严格按原脚本拆解（不改剧情/台词/不凑时长）"
+        case .expandToDuration: return "按目标时长扩充拆解（保留原戏，同场补空镜）"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .strictOriginal: return "严格忠实原稿"
+        case .expandToDuration: return "按时长扩充"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .strictOriginal:
+            return "逐句按原剧本顺序精准拆镜，绝不改台词、不加戏、不强凑目标时长，杜绝镜头重叠与时间倒流"
+        case .expandToDuration:
+            return "保留全部原角色与原台词顺序，在同场景穿插反应/空镜以匹配目标集长"
+        }
+    }
+}
+
+public enum WuMindContinuityIssueKind: String, Codable, Equatable, Sendable {
+    case causalRewind
+    case highOverlap
+    case duplicateDialogue
+}
+
+public struct WuMindContinuityIssue: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let kind: WuMindContinuityIssueKind
+    public let firstShotIndex: Int
+    public let secondShotIndex: Int
+    public let firstShotID: UUID
+    public let secondShotID: UUID
+    public let summary: String
+
+    public init(
+        kind: WuMindContinuityIssueKind,
+        firstShotIndex: Int,
+        secondShotIndex: Int,
+        firstShotID: UUID,
+        secondShotID: UUID,
+        summary: String
+    ) {
+        self.id = "\(kind.rawValue)-\(firstShotIndex)-\(secondShotIndex)"
+        self.kind = kind
+        self.firstShotIndex = firstShotIndex
+        self.secondShotIndex = secondShotIndex
+        self.firstShotID = firstShotID
+        self.secondShotID = secondShotID
+        self.summary = summary
+    }
+}
+
 public struct WuMindShotPacingFixOptions: Equatable, Sendable {
     public let effectiveSeconds: Int
     public let isUnderBudget: Bool
@@ -2183,6 +2246,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
     public var postGradePreset: WuMindPostGradePreset
     public var activeDirectorCutStyle: WuMindDirectorCutStyle
     public var snapshots: [WuMindProjectSnapshot]
+    public var sourceScriptText: String?
 
     public init(
         id: UUID = UUID(),
@@ -2227,7 +2291,8 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         storyBible: WuMindStoryBible = WuMindStoryBible(),
         postGradePreset: WuMindPostGradePreset = .cinemaNeutral,
         activeDirectorCutStyle: WuMindDirectorCutStyle = .original,
-        snapshots: [WuMindProjectSnapshot] = []
+        snapshots: [WuMindProjectSnapshot] = [],
+        sourceScriptText: String? = nil
     ) {
         self.id = id
         self.seriesID = seriesID ?? id
@@ -2273,6 +2338,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         self.postGradePreset = postGradePreset
         self.activeDirectorCutStyle = activeDirectorCutStyle
         self.snapshots = snapshots
+        self.sourceScriptText = sourceScriptText
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2283,7 +2349,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         case characters, shots, globalSubtitlesEnabled, globalVoiceoverEnabled
         case totalGenerations, singleShotReshoots, estimatedTotalCostYuan, createdAt, updatedAt
         case sceneLibrary, budgetCapYuan, allowSilentRefFallback, actualSpentYuan
-        case storyBible, postGradePreset, activeDirectorCutStyle, snapshots
+        case storyBible, postGradePreset, activeDirectorCutStyle, snapshots, sourceScriptText
     }
 
     public init(from decoder: Decoder) throws {
@@ -2332,6 +2398,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         let postGradePreset = try c.decodeIfPresent(WuMindPostGradePreset.self, forKey: .postGradePreset) ?? .cinemaNeutral
         let activeCutStyle = try c.decodeIfPresent(WuMindDirectorCutStyle.self, forKey: .activeDirectorCutStyle) ?? .original
         let snapshots = try c.decodeIfPresent([WuMindProjectSnapshot].self, forKey: .snapshots) ?? []
+        let sourceScriptText = try c.decodeIfPresent(String.self, forKey: .sourceScriptText)
 
         self.init(
             id: id,
@@ -2376,7 +2443,8 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
             storyBible: storyBible,
             postGradePreset: postGradePreset,
             activeDirectorCutStyle: activeCutStyle,
-            snapshots: snapshots
+            snapshots: snapshots,
+            sourceScriptText: sourceScriptText
         )
     }
 
@@ -2810,6 +2878,13 @@ public enum WuMindShortDramaEngine {
         return (minShots, targetShots, maxShots, minTotalSeconds)
     }
 
+    public static let unidirectionalTimelineRule: String = """
+    【时间线严格单向推进 & 相邻分镜零重叠铁律（极重要）】：
+    - 第 N+1 镜的起点必须严格发生在第 N 镜结束后的下一秒，严禁时间倒流或回溯！
+    - 严禁“先离场再补走前说话”的因果倒置：若剧情为“说完话再转身离开”，必须要么同镜完成「说话→转身离开」，要么第 N 镜「说完台词（人仍在场、不离场）」→第 N+1 镜「转身离开/听者反应」；绝对禁止第 N 镜无台词先走、第 N+1 镜又倒回离开前说台词！
+    - 相邻两镜严禁重复描写同一动作或台词：第 N 镜已做完的动作（如转身、推门、放下杯子、离场）绝不可在第 N+1 镜的 `actionBeat` 或 `visualPrompt` 中重演，每镜只推进新的动作与对白。
+    """
+
     public static func continuationShotsSystemPrompt(
         existingProject: WuMindShortDramaProject,
         remainingSeconds: Int,
@@ -2837,6 +2912,7 @@ public enum WuMindShortDramaEngine {
         \(castLines)
         4. 【剧情无缝衔接】：紧接以下最后 2 镜继续升级冲突、制造反转，并在最后一镜给出强卡点尾钩：
         \(tailShots)
+        \(unidirectionalTimelineRule)
         5. 每镜写足 `title` / `storyBeatTag` / `sceneGroup` / `sceneSetting` / `framing` / `cameraMovement` / `cameraPreset` / `transitionToNext` / `actionBeat` / `visualPrompt`（60~120字）/ `characterName` / `appearingCharacters` / `dialogue`（5~6s 12~18字，8s 18~24字，10s 24~32字）/ `emotionTone` / `sfxCue` / `durationSeconds`。
         6. 只输出严格合法 JSON，不要任何解释文字：
         {
@@ -3054,6 +3130,11 @@ public enum WuMindShortDramaEngine {
         first.title = "\(cleanTitle.isEmpty ? "分镜" : cleanTitle)·前半"
         first.dialogue = part1
         first.subtitleText = part1
+        let origActionClean = original.actionBeat.trimmingCharacters(in: .whitespacesAndNewlines)
+        first.actionBeat = origActionClean.isEmpty
+            ? "人物保持当前站位自然说出前半句台词，暂不触发离场或收尾动作。"
+            : "\(origActionClean)（本镜仅演绎前半段台词与动作，人物保持在场未离场，不要提前触发后半段收尾或离场动作）"
+        first.visualPrompt = "\(original.visualPrompt)（前半镜：聚焦前半句对白与神态，保持当前站位未离场）"
         first.durationSeconds = durFor(part1)
         first.trimStartSeconds = 0
         first.trimEndSeconds = first.durationSeconds
@@ -3064,17 +3145,21 @@ public enum WuMindShortDramaEngine {
         first.qaReport = nil
 
         let secondFraming: WuMindDramaCameraFraming = (original.cameraFraming == .closeUp) ? .medium : .closeUp
+        let sceneLabel = normalizedSceneGroup(for: original)
+        let settingText = original.sceneSetting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "延续同一光影与服化"
+            : original.sceneSetting
         let second = WuMindDramaShot(
             title: "\(cleanTitle.isEmpty ? "分镜" : cleanTitle)·接镜",
             cameraFraming: secondFraming,
             cameraMovement: "微推聚焦神态",
             sceneSetting: original.sceneSetting,
             sceneGroup: original.sceneGroup,
-            actionBeat: "紧接上一镜情绪推进，人物微调眼神与呼吸继续说完后半句台词，唇部清晰自然。",
+            actionBeat: "紧接上一镜尾帧继续推进（严禁重复上一镜已做动作），神态微转自然说完后半句台词并完成收尾动作，唇部清晰。",
             emotionTone: original.emotionTone,
             sfxCue: original.sfxCue,
             storyBeatTag: original.storyBeatTag,
-            visualPrompt: "\(original.visualPrompt)（正反打衔接景别切换至\(secondFraming.label)，保持同一人物与同场次光影连续）",
+            visualPrompt: "紧接上一镜尾帧无缝切至\(secondFraming.label)（不重复上一镜动作）：同场次「\(sceneLabel)」，\(settingText)，聚焦人物说完后半句台词的微表情与收尾动作。",
             dialogue: part2,
             subtitleText: part2,
             characterID: original.characterID,
@@ -3251,6 +3336,11 @@ public enum WuMindShortDramaEngine {
             }
         }
 
+        let continuityIssues = auditStoryboardContinuityAndOverlap(for: project)
+        for ci in continuityIssues {
+            issues.append(ci.summary)
+        }
+
         let actualDur = totalExportDuration(for: project, renderedOnly: rendered > 0)
         let meetsTarget = actualDur >= Double(project.targetDurationSeconds) * 0.90
         if !meetsTarget {
@@ -3298,6 +3388,7 @@ public enum WuMindShortDramaEngine {
         3. 【空间忠实与场次连续铁律（最高优先级）】：
            - 若用户创意指定了单一地点（如“都在咖啡馆内”“就在办公室”），100% 的镜头必须留在同一室内空间，通过全景/中景/近景/过肩/道具特写切换制造电影节奏，绝对禁止擅自编造街头、校园、回忆闪回等额外场景！
            - 若剧情确实需要换场，整集最多不超过 2 个场次；同一地点所有镜头的 `sceneGroup` 字段必须写完全一致的短标签（如 `"太和金殿"` / `"咖啡馆"`）；跨场或回忆切换必须在上一镜 `transitionToNext` 标明（同场写 `hardCut`，跨场写 `crossDissolve`，回忆闪回写 `flashWhite`）。
+        \(unidirectionalTimelineRule)
         4. 给出 `episodeSynopsis`（60~100字分集故事大纲）、全片统一的 `visualStyleAnchor`、以及 `sceneLibrary` 场景库数组（每个场景包含 `name`/`layoutDescription`/`lightingAndPalette`/`keyProps`/`stagingMap`）。
         5. 设定核心角色（按剧情需要 2~5 人），严禁使用“主角A/对手B/路人甲”等占位名！每位角色包含 `appearanceTag`（年龄/脸型五官/发型）、`wardrobeTag`（固定服装材质颜色配饰）、`expressionNotes`（气质神态）。
         6. 严禁照搬示例剧情！每个镜头必须包含以下全部字段：
@@ -3367,7 +3458,8 @@ public enum WuMindShortDramaEngine {
         genre: WuMindDramaGenre,
         targetDurationSeconds: Int,
         aspectRatio: WuMindDramaAspectRatio = .portrait9x16,
-        allowedVideoDurations: [Int] = [5, 6, 8, 10]
+        allowedVideoDurations: [Int] = [5, 6, 8, 10],
+        mode: WuMindScriptImportMode = .strictOriginal
     ) -> String {
         let clampedDuration = max(30, min(180, targetDurationSeconds))
         let budget = recommendedShotCountRange(for: clampedDuration)
@@ -3375,13 +3467,22 @@ public enum WuMindShortDramaEngine {
         let ladderText = (cleanLadder.isEmpty ? [5, 6, 8, 10] : cleanLadder).map(String.init).joined(separator: "、")
         let trimmed = rawScript.trimmingCharacters(in: .whitespacesAndNewlines)
         let cappedScript = trimmed.count > 10_000 ? String(trimmed.prefix(10_000)) : trimmed
+        let durationRule: String = {
+            switch mode {
+            case .strictOriginal:
+                return "4. 【严格按原脚本自然拆镜（严禁凑时长加戏）】：完全以用户原文的实际段落、分镜编号与对白顺序为准，原文有几镜/几轮对话就按原顺序精准拆成对应数量的镜头，严禁为了凑 60 秒或固定镜数而凭空加戏、拉长动作或把同一动作拆成重叠两镜！每镜 `durationSeconds` 按该镜台词自然语速取 **\(ladderText)** 中最贴合的一档。"
+            case .expandToDuration:
+                return "4. 【时长与镜数要求】：拆解目标总时长 **\(clampedDuration) 秒**（建议共 **\(budget.targetShots) 个分镜**，不少于 \(budget.minShots) 个，所有分镜 `durationSeconds` 累加总时长达到 **\(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**；若原文较短，可在不篡改台词和地点的前提下适当拆分动作/反应/空镜特写，严禁偷工减料只输出 8 镜）。"
+            }
+        }()
         return """
         你是专业影视分镜统筹与 6 角色执行导演室。用户提供了一份【现有剧本 / 小说节选 / 对白稿】，请将其忠实拆解为可直接拍摄的 \(aspectRatio.label) 结构化分镜脚本 JSON。
         绝对忠实原则（最高优先级）：
-        1. 严禁篡改原故事走向、严禁删减关键情节、严禁替换或捏造人物姓名（严格保留原文中的角色名称，严禁改成“主角A/对手B”）。
-        2. 尽量原封不动保留原文台词！若单句台词过长超过单镜自然语速，只允许拆分为相邻两镜衔接，不要重写台词含义。
+        1. 严禁篡改原故事走向、严禁删减或调换动作与对白的先后顺序、严禁替换或捏造人物姓名（严格保留原文中的角色名称，严禁改成“主角A/对手B”）。
+        2. 每一句原文台词必须一字不差按原时间顺序出现在对应镜头中！先说话再离开就绝不能写成先离开再说话；若单句台词过长超过单镜自然语速，只允许拆分为相邻两镜衔接，不要重写台词含义。
         3. 【空间忠实原则】：严格忠实于原文发生地点！建立固定 `sceneLibrary`（空间布局/光影色温/关键道具/人物固定站位图），若原文发生在单一场景（如太和金殿/咖啡馆），全部镜头必须保持相同的 `sceneGroup`，禁止擅自增加原文没有的外景。
-        4. 【时长与镜数要求】：拆解目标总时长 **\(clampedDuration) 秒**（建议共 **\(budget.targetShots) 个分镜**，不少于 \(budget.minShots) 个，所有分镜 `durationSeconds` 累加总时长达到 **\(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**；若原文较短，可在不篡改台词和地点的前提下适当拆分动作/反应/空镜特写，严禁偷工减料只输出 8 镜）。
+        \(durationRule)
+        \(unidirectionalTimelineRule)
         5. 请以专业导演标准补齐全部拍摄细节字段：
            - `storyBeatTag`：黄金钩子 / 悬念推进 / 冲突升级 / 高潮反转 / 卡点尾钩
            - `sceneGroup`：短场次标签（与 `sceneLibrary[].name` 完全一致）
@@ -3576,14 +3677,184 @@ public enum WuMindShortDramaEngine {
         }
         voice 仅可取：warmFemale / brightFemale / steadyMale / deepMale / narrator；cameraPreset 仅可取：staticLock / slowPushIn / slowPullOut / panLeft / panRight / orbit / lowAngle / handheld / dollyZoom。
 
+        \(unidirectionalTimelineRule)
         【必须锁定的原剧本清单（不可篡改）】：
         \(canonShotLines)
-
+        \((project.sourceScriptText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? "\n【用户原始导入剧本（绝对基准，严禁违背）】：\n\(String(project.sourceScriptText!.prefix(4_000)))\n" : "")
         原始创意：\(project.premise)
         \(WuMindProductionIntelligence.storyBiblePromptContext(for: project))
         现有草稿：
         \(draft)
         """
+    }
+
+    /// Deterministically detects adjacent-shot causal rewinds (exit before speaking),
+    /// duplicate dialogue lines, and high visual/action overlap.
+    public static func auditStoryboardContinuityAndOverlap(
+        for project: WuMindShortDramaProject
+    ) -> [WuMindContinuityIssue] {
+        guard project.shots.count >= 2 else { return [] }
+        let departureKeywords = [
+            "转身离开", "转身就走", "转身离去", "推门走出", "走出门", "走出房间",
+            "走出咖啡馆", "走出大厅", "径直离开", "拂袖而去", "头也不回",
+            "走了出去", "关门离开", "摔门而出", "迈步离开", "大步离去",
+            "离开了现场", "转身走了"
+        ]
+        let returnKeywords = [
+            "折返", "回头停住", "停住脚步", "停下脚步", "又推门", "重新走进",
+            "拦住", "拉住", "叫住", "追出去", "追上", "回忆", "闪回"
+        ]
+        let rewindKeywords = ["走之前", "离开前", "临走前", "临走时", "出门前", "还没走"]
+
+        var results: [WuMindContinuityIssue] = []
+        for idx in 0..<(project.shots.count - 1) {
+            let a = project.shots[idx]
+            let b = project.shots[idx + 1]
+
+            // 1. Causal rewind (departure in shot N followed by speech/rewind in shot N+1 in the same scene)
+            let aText = "\(a.title) \(a.actionBeat) \(a.visualPrompt)"
+            let bText = "\(b.title) \(b.actionBeat) \(b.visualPrompt) \(b.dialogue)"
+            let aExits = departureKeywords.contains(where: { aText.contains($0) })
+            let bReturns = returnKeywords.contains(where: { bText.contains($0) }) || isFlashbackShot(b)
+            let bRewinds = rewindKeywords.contains(where: { bText.contains($0) })
+            let bDialogueClean = b.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sameSpeaker = (a.characterID != nil && a.characterID == b.characterID)
+                || (!bDialogueClean.isEmpty && a.characterID != nil && b.appearingCharacterIDs.contains(a.characterID!))
+            if aExits && !bReturns && isSameScene(a, b) && (bRewinds || (sameSpeaker && !bDialogueClean.isEmpty)) {
+                results.append(WuMindContinuityIssue(
+                    kind: .causalRewind,
+                    firstShotIndex: idx,
+                    secondShotIndex: idx + 1,
+                    firstShotID: a.id,
+                    secondShotID: b.id,
+                    summary: "第 \(idx + 1) 镜人物已出现离场动作，第 \(idx + 2) 镜却在同场景继续说话/倒带，请调整为先说完话再离场。"
+                ))
+            }
+
+            // 2. Duplicate dialogue across adjacent shots
+            let aDialogueClean = a.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if aDialogueClean.count >= 4 && bDialogueClean.count >= 4
+                && textBigramOverlap(aDialogueClean, bDialogueClean) >= 0.72 {
+                results.append(WuMindContinuityIssue(
+                    kind: .duplicateDialogue,
+                    firstShotIndex: idx,
+                    secondShotIndex: idx + 1,
+                    firstShotID: a.id,
+                    secondShotID: b.id,
+                    summary: "第 \(idx + 1) 镜与第 \(idx + 2) 镜台词高度重复，建议去重以免两镜说出相同内容。"
+                ))
+            }
+
+            // 3. High visual/action overlap across adjacent shots
+            let aAction = a.actionBeat.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bAction = b.actionBeat.trimmingCharacters(in: .whitespacesAndNewlines)
+            let aVisual = "\(aAction) \(a.visualPrompt.trimmingCharacters(in: .whitespacesAndNewlines))"
+            let bVisual = "\(bAction) \(b.visualPrompt.trimmingCharacters(in: .whitespacesAndNewlines))"
+            let actionScore = (aAction.count >= 8 && bAction.count >= 8) ? textBigramOverlap(aAction, bAction) : 0.0
+            let visualScore = (aVisual.count >= 16 && bVisual.count >= 16) ? textBigramOverlap(aVisual, bVisual) : 0.0
+            if actionScore >= 0.65 || visualScore >= 0.62 {
+                let pct = Int((max(actionScore, visualScore) * 100).rounded())
+                results.append(WuMindContinuityIssue(
+                    kind: .highOverlap,
+                    firstShotIndex: idx,
+                    secondShotIndex: idx + 1,
+                    firstShotID: a.id,
+                    secondShotID: b.id,
+                    summary: "第 \(idx + 1) 镜与第 \(idx + 2) 镜画面/动作重叠度达 \(pct)%，容易拍出两段重复画面。"
+                ))
+            }
+        }
+        return results
+    }
+
+    public static func continuityOverlapRepairPrompt(
+        for project: WuMindShortDramaProject,
+        issues: [WuMindContinuityIssue]
+    ) -> String {
+        var affectedIndices = Set<Int>()
+        for issue in issues {
+            affectedIndices.insert(issue.firstShotIndex)
+            affectedIndices.insert(issue.secondShotIndex)
+        }
+        let sortedIndices = affectedIndices.sorted().filter { $0 >= 0 && $0 < project.shots.count }
+        let issueLines = issues.map { "- \($0.summary)" }.joined(separator: "\n")
+        let shotLines = sortedIndices.map { idx in
+            let s = project.shots[idx]
+            let speaker = project.character(for: s)?.name ?? "旁白"
+            return """
+            {
+              "id": "\(s.id.uuidString)",
+              "index": \(idx + 1),
+              "speaker": "\(speaker)",
+              "sceneGroup": "\(normalizedSceneGroup(for: s))",
+              "actionBeat": "\(s.actionBeat.replacingOccurrences(of: "\"", with: "”"))",
+              "visualPrompt": "\(s.visualPrompt.replacingOccurrences(of: "\"", with: "”"))",
+              "dialogue": "\(s.dialogue.replacingOccurrences(of: "\"", with: "”"))"
+            }
+            """
+        }.joined(separator: ",\n")
+        let sourceBlock = (project.sourceScriptText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? "\n【用户原始剧本（绝对事实基准）】：\n\(String(project.sourceScriptText!.prefix(4_000)))\n"
+            : ""
+
+        return """
+        你是专业影视连戏监督。系统检测到当前短剧存在以下相邻分镜的【重叠或时序因果倒置】问题：
+        \(issueLines)
+
+        \(unidirectionalTimelineRule)
+        \(sourceBlock)
+        请**仅修复**下面列出的问题分镜，做到：
+        1. 若出现“先离场再说话/走之前说话”倒置，务必改为：前一镜人物仍在场把话说完（移除提前离场动作），后一镜承接上一镜尾帧再做转身/离开或听者反应（绝不删掉原台词！）。
+        2. 若相邻两镜画面/动作或台词高度重复，保留各自唯一职责，删去后镜对前镜已完成动作/台词的重复描写。
+        3. 严禁编造新剧情、严禁更换人物姓名与地点、严禁改动未列出的其他镜头。
+        4. 只输出严格合法 JSON，不要 markdown 解释文字：
+        {"repairs":[{"id":"<镜头UUID>","actionBeat":"修复后的动作节拍","visualPrompt":"修复后的电影级画面描述","dialogue":"保留原意/原台词，仅在重复或位置错乱时微调"}]}
+
+        待修复分镜：
+        [\(shotLines)]
+        """
+    }
+
+    public static func parseContinuityRepairList(
+        from raw: String
+    ) -> [(id: UUID, actionBeat: String?, visualPrompt: String?, dialogue: String?)] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let jsonCandidate: String = {
+            if let fenceStart = trimmed.range(of: "```"),
+               let bodyStart = trimmed.range(of: "\n", range: fenceStart.upperBound..<trimmed.endIndex),
+               let fenceEnd = trimmed.range(of: "```", range: bodyStart.upperBound..<trimmed.endIndex) {
+                return String(trimmed[bodyStart.upperBound..<fenceEnd.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let first = trimmed.firstIndex(of: "{"),
+               let last = trimmed.lastIndex(of: "}"),
+               first <= last {
+                return String(trimmed[first...last])
+            }
+            return trimmed
+        }()
+        guard let data = jsonCandidate.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let repairs = obj["repairs"] as? [[String: Any]] else {
+            return []
+        }
+        var out: [(id: UUID, actionBeat: String?, visualPrompt: String?, dialogue: String?)] = []
+        for entry in repairs {
+            guard let idStr = entry["id"] as? String,
+                  let uid = UUID(uuidString: idStr.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                continue
+            }
+            let action = (entry["actionBeat"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let visual = (entry["visualPrompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let dial = (entry["dialogue"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            out.append((
+                id: uid,
+                actionBeat: (action?.isEmpty == false) ? action : nil,
+                visualPrompt: (visual?.isEmpty == false) ? visual : nil,
+                dialogue: dial
+            ))
+        }
+        return out
     }
 
     /// Deterministically merges an LLM-polished script back onto the original project while safeguarding
@@ -3619,6 +3890,7 @@ public enum WuMindShortDramaEngine {
         upgraded.postGradePreset = original.postGradePreset
         upgraded.activeDirectorCutStyle = original.activeDirectorCutStyle
         upgraded.snapshots = original.snapshots
+        upgraded.sourceScriptText = original.sourceScriptText
         upgraded.updatedAt = Date()
 
         let origTitle = sanitizedProjectTitle(original.title)
@@ -3971,6 +4243,7 @@ public enum WuMindShortDramaEngine {
         【本集硬性要求】
         1. 【时长与镜数硬性指标】：目标总时长 **\(clampedDuration) 秒**，共 **\(budget.targetShots) 个分镜**（不少于 \(budget.minShots) 个，每镜 `durationSeconds` 仅取数字 **\(ladderText)**）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**！
         2. 开场第 1 镜必须直接承接上集末尾危机/对白，3 秒抓人。
+        \(unidirectionalTimelineRule)
         3. 【严控台词防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字，禁止过短导致拖慢语速，也禁止过长导致吞字。
         4. `title` 为简洁本集副标题（不要带"第X集"或逗号），每镜 `title` 不要带"第N镜·"前缀。
         5. 字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下 JSON 字段输出：
