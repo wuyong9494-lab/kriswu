@@ -847,7 +847,7 @@ public enum WuMindProductionIntelligence {
             guard !lore.actorName.isEmpty else { continue }
             for (idx, shot) in project.shots.enumerated() {
                 if WuMindShortDramaEngine.isFlashbackShot(shot) { continue }
-                let castNames = WuMindShortDramaEngine.appearingCharacters(for: shot, in: project).map(\.name)
+                let castNames = WuMindShortDramaEngine.appearingCharacters(in: shot, project: project).map(\.name)
                 if castNames.contains(lore.actorName) {
                     conflicts.append(WuMindLoreConflict(
                         severity: .error,
@@ -1095,7 +1095,7 @@ public enum WuMindProductionIntelligence {
         }
 
         let character = project.character(for: shot)
-        let cast = WuMindShortDramaEngine.appearingCharacters(for: shot, in: project)
+        let cast = WuMindShortDramaEngine.appearingCharacters(in: shot, project: project)
         var prompt = WuMindShortDramaEngine.composeGenerationPrompt(
             for: shot,
             character: character,

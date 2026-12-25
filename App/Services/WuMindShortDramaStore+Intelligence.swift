@@ -286,7 +286,7 @@ extension WuMindShortDramaStore {
 
     func syncModelLeaderboard(using chatStore: WuMindStore) async {
         guard chatStore.channel == .managed, chatStore.hasGatewayURL,
-              let token = Keychain.wumindGatewayUserToken, !token.isEmpty else { return }
+              let token = try? await chatStore.ensureManagedAccount(), !token.isEmpty else { return }
         do {
             let items = try await WuMindGatewayClient().fetchDramaModelLeaderboard(
                 gatewayURL: chatStore.gatewayBaseURL,
@@ -308,8 +308,7 @@ extension WuMindShortDramaStore {
                 prices[.sd480] = m.perSecondYuan(forResolution: "480p")
                 prices[.hd720] = m.perSecondYuan(forResolution: "720p")
                 prices[.fhd1080] = m.perSecondYuan(forResolution: "1080p")
-                let secStrings = m.supportedParams?.seconds ?? ["5", "6", "8", "10"]
-                let allowed = secStrings.compactMap { Int($0) }.filter { $0 > 0 }
+                let allowed = (m.supportedParams?.seconds ?? [5, 6, 8, 10]).filter { $0 > 0 }
                 let lower = m.id.lowercased()
                 return WuMindCandidateVideoModelSpec(
                     modelID: m.id,
@@ -591,7 +590,7 @@ extension WuMindShortDramaStore {
             project: project,
             modelLongTakePassRate: 0.74,
             yuanPerSecond: 0.72,
-            allowedDurations: activeModelAllowedDurations
+            allowedDurations: activeModelAllowedDurations()
         )
     }
 

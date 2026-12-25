@@ -97,7 +97,7 @@ struct WuMindVirtualStudioSheet: View {
             let blockingPreview = WuMindProductionIntelligence.compileStageBlockingPrompt(
                 stageMap: stageMap,
                 cameraRig: shot.cameraRig,
-                appearingActorNames: WuMindShortDramaEngine.appearingCharacters(for: shot, in: dramaStore.project).map(\.name)
+                appearingActorNames: WuMindShortDramaEngine.appearingCharacters(in: shot, project: dramaStore.project).map(\.name)
             )
             infoCard(title: "编译给视频模型的精确调度指令", body: blockingPreview)
         } else {

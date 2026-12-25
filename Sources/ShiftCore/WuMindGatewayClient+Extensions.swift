@@ -2323,10 +2323,8 @@ extension WuMindGatewayClient {
             "costYuan": costYuan,
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (_, response) = try await session.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw GatewayError.serverMessage("HTTP \(http.statusCode)")
-        }
+        struct Ack: Decodable { let ok: Bool? }
+        let _: Ack = try await performJSON(req)
     }
 
     public func fetchDramaModelLeaderboard(

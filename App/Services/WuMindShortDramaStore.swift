@@ -2342,19 +2342,22 @@ final class WuMindShortDramaStore: ObservableObject {
             let billedSec = Double(shotSnapshot.activeTake?.billedSeconds ?? Int(shotSnapshot.durationSeconds.rounded()))
             let costYuan = shotSnapshot.activeTake?.actualCostYuan ?? shotSnapshot.activeTake?.estimatedCostYuan ?? 0
             recordLocalLeaderboardSample(modelID: modelUsed, category: cat, passed: status == .passed, qaScore: Double(clampedScore) / 100.0, rawYuanPerSecond: billedSec > 0 ? costYuan / billedSec : 0.85)
-            if chatStore.channel == .managed, chatStore.hasGatewayURL, let token = Keychain.wumindGatewayUserToken, !token.isEmpty {
+            if chatStore.channel == .managed, chatStore.hasGatewayURL {
                 let gwURL = chatStore.gatewayBaseURL
-                Task.detached(priority: .utility) {
-                    try? await WuMindGatewayClient().reportDramaModelQuality(
-                        gatewayURL: gwURL,
-                        userToken: token,
-                        modelID: modelUsed,
-                        sceneCategory: cat,
-                        passed: status == .passed,
-                        qaScore: Double(clampedScore) / 100.0,
-                        billedSeconds: billedSec,
-                        costYuan: costYuan
-                    )
+                Task { @MainActor in
+                    guard let token = try? await chatStore.ensureManagedAccount(), !token.isEmpty else { return }
+                    Task.detached(priority: .utility) {
+                        try? await WuMindGatewayClient().reportDramaModelQuality(
+                            gatewayURL: gwURL,
+                            userToken: token,
+                            modelID: modelUsed,
+                            sceneCategory: cat,
+                            passed: status == .passed,
+                            qaScore: Double(clampedScore) / 100.0,
+                            billedSeconds: billedSec,
+                            costYuan: costYuan
+                        )
+                    }
                 }
             }
         }

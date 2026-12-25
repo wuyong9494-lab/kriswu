@@ -514,7 +514,7 @@ public enum WuMindWaveBProduction {
             }
             if !shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { s += 1.5 }
             if cutKind == .characterSpotlight && !focus.isEmpty {
-                let cast = WuMindShortDramaEngine.appearingCharacters(for: shot, in: project).map(\.name)
+                let cast = WuMindShortDramaEngine.appearingCharacters(in: shot, project: project).map(\.name)
                 if cast.contains(focus) { s += 6.0 }
             }
             if idx == 0 { s += 2.0 }
