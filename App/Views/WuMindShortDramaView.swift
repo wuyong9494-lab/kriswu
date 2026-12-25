@@ -86,6 +86,7 @@ struct WuMindShortDramaView: View {
     @State private var showingVirtualStudioSheet = false
     @State private var showingSmartDirectorSheet = false
     @State private var showingWaveBToolkitSheet = false
+    @State private var modelPickerShotID: UUID?
     @FocusState private var premiseFocused: Bool
 
     private var cardBg: Color { WuMindStudioTheme.cinemaSurface }
@@ -140,28 +141,16 @@ struct WuMindShortDramaView: View {
             if let error = dramaStore.lastError {
                 statusBanner(text: error, isError: true)
             }
-            if dramaStore.isGeneratingStoryboard || dramaStore.isPolishingScript {
-                progressCard(
-                    title: dramaStore.storyboardStatus.isEmpty ? "正在撰写详细分镜剧本…" : dramaStore.storyboardStatus,
-                    subtitle: "正在生成四幕结构、场景光影、动作节拍、情绪与音效"
-                )
-            }
-            if dramaStore.isBatchShooting || dramaStore.isRunningFullPipeline {
-                progressCard(
-                    title: dramaStore.batchProgressText.isEmpty ? "正在并发拍摄未出片镜头…" : dramaStore.batchProgressText,
-                    subtitle: "\(dramaStore.maxParallelShots) 路并发渲染 · \(dramaStore.project.resolution.shortLabel) · \(dramaStore.project.aspectRatio.shortLabel)"
-                )
-            }
-            if !dramaStore.activeShotProgressByID.isEmpty, !dramaStore.isBatchShooting {
-                if let idx = dramaStore.project.shots.firstIndex(where: { dramaStore.activeShotProgressByID[$0.id] != nil }),
-                   let prog = dramaStore.activeShotProgressByID[dramaStore.project.shots[idx].id] {
-                    progressCard(
-                        title: String(format: "%02d · %@", idx + 1, prog.stage),
-                        subtitle: "已用 \(Int(prog.elapsedSeconds)) 秒",
-                        percent: prog.percent
-                    )
-                }
-            }
+            WuMindDramaLiveProgressSection(
+                isGeneratingStoryboard: dramaStore.isGeneratingStoryboard,
+                isPolishingScript: dramaStore.isPolishingScript,
+                isBatchShooting: dramaStore.isBatchShooting,
+                isRunningFullPipeline: dramaStore.isRunningFullPipeline,
+                maxParallelShots: dramaStore.maxParallelShots,
+                resolutionLabel: dramaStore.project.resolution.shortLabel,
+                aspectRatioLabel: dramaStore.project.aspectRatio.shortLabel,
+                shotIDs: dramaStore.project.shots.map(\.id)
+            )
 
             switch currentStep {
             case .script:
@@ -186,6 +175,24 @@ struct WuMindShortDramaView: View {
                     showingAPIConfig: $showingAPIConfig
                 )
                 .preferredColorScheme(.dark)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { modelPickerShotID != nil },
+            set: { if !$0 { modelPickerShotID = nil } }
+        )) {
+            if let sid = modelPickerShotID,
+               let targetShot = dramaStore.project.shots.first(where: { $0.id == sid }) {
+                let activeRes = (targetShot.preferredResolution ?? dramaStore.project.resolution).rawValue
+                let resolvedID = dramaStore.resolvedManagedVideoModel(for: targetShot)?.id
+                WuMindShotModelPickerSheet(
+                    shotTitle: WuMindShortDramaEngine.strippedShotTitle(targetShot.title).isEmpty ? "分镜" : WuMindShortDramaEngine.strippedShotTitle(targetShot.title),
+                    activeResolution: activeRes,
+                    selectedModelID: resolvedID,
+                    models: chatStore.enabledManagedVideoModels
+                ) { newModelID in
+                    dramaStore.updateShotDetails(shotID: sid, preferredManagedModelID: newModelID)
+                }
             }
         }
         .sheet(item: $editingCharacter) { char in
@@ -703,15 +710,20 @@ struct WuMindShortDramaView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    if overCount > 0 {
-                        Text("⚠ 检测到 \(overCount) 镜台词偏长，出片时将自动升档时长或智能加速防漏词。")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.orange)
+                    let effectiveCounts: (under: Int, over: Int) = dramaStore.project.shots.reduce(into: (0, 0)) { acc, s in
+                        guard !s.isRendered, !s.isLocked else { return }
+                        let opts = WuMindShortDramaEngine.pacingFixOptions(for: s, allowedDurations: dramaStore.allowedDurations(for: s))
+                        if opts.isUnderBudget { acc.0 += 1 }
+                        else if opts.isOverBudget { acc.1 += 1 }
                     }
-                    if underCount > 0 {
-                        Text("⚠ 检测到 \(underCount) 镜台词偏短、留白过多，易拖慢语速；建议缩短镜头时长或补足台词。")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(WuMindStudioTheme.flagshipAmber)
+                    if overCount > 0 || underCount > 0 || effectiveCounts.under > 0 || effectiveCounts.over > 0 {
+                        WuMindBatchPacingFixBanner(
+                            underCount: max(underCount, effectiveCounts.under),
+                            overCount: max(overCount, effectiveCounts.over),
+                            isBusy: dramaStore.isBatchFixingPacing,
+                            onFixLocally: { dramaStore.oneTapFixAllPacingLocally() },
+                            onAIRepairAll: { dramaStore.oneTapAIRepairAllFlaggedDialogues(using: chatStore) }
+                        )
                     }
 
                     // Expandable full director script preview
@@ -938,24 +950,26 @@ struct WuMindShortDramaView: View {
                             ForEach(chars) { c in
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
-                                        if let img = WuMindCharacterVaultStore.decodeUIImage(from: c.referenceImageBase64) {
-                                            Image(uiImage: img)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(width: 34, height: 34)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        if c.referenceImageBase64?.isEmpty == false {
+                                            WuMindAsyncBase64ThumbnailView(base64: c.referenceImageBase64, maxPixelSize: 160) {
+                                                RoundedRectangle(cornerRadius: 8)
+                                                    .fill(WuMindStudioTheme.cinemaElevated)
+                                            }
+                                            .frame(width: 34, height: 34)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
                                         } else {
                                             RoundedRectangle(cornerRadius: 8)
                                                 .fill(WuMindStudioTheme.cinemaElevated)
                                                 .frame(width: 34, height: 34)
                                                 .overlay(Image(systemName: "person.fill").font(.caption2).foregroundStyle(.secondary))
                                         }
-                                        if let side = WuMindCharacterVaultStore.decodeUIImage(from: c.sideProfileImageBase64) {
-                                            Image(uiImage: side)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(width: 34, height: 34)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        if c.sideProfileImageBase64?.isEmpty == false {
+                                            WuMindAsyncBase64ThumbnailView(base64: c.sideProfileImageBase64, maxPixelSize: 160) {
+                                                RoundedRectangle(cornerRadius: 8)
+                                                    .fill(WuMindStudioTheme.cinemaElevated)
+                                            }
+                                            .frame(width: 34, height: 34)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
                                         }
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(c.name)
@@ -999,12 +1013,13 @@ struct WuMindShortDramaView: View {
                 if !scenes.isEmpty {
                     ForEach(scenes) { sc in
                         HStack(alignment: .top, spacing: 8) {
-                            if let anchorImg = WuMindCharacterVaultStore.decodeUIImage(from: sc.anchorImageBase64) {
-                                Image(uiImage: anchorImg)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 44, height: 58)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            if sc.anchorImageBase64?.isEmpty == false {
+                                WuMindAsyncBase64ThumbnailView(base64: sc.anchorImageBase64, maxPixelSize: 160) {
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(WuMindStudioTheme.cinemaElevated)
+                                }
+                                .frame(width: 44, height: 58)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
                             } else {
                                 RoundedRectangle(cornerRadius: 8)
                                     .fill(WuMindStudioTheme.cinemaElevated)
@@ -1160,12 +1175,13 @@ struct WuMindShortDramaView: View {
                     } label: {
                         VStack(spacing: 4) {
                             ZStack(alignment: .topTrailing) {
-                                if let uiImg = WuMindCharacterVaultStore.decodeUIImage(from: char.referenceImageBase64) {
-                                    Image(uiImage: uiImg)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 48, height: 48)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                if char.referenceImageBase64?.isEmpty == false {
+                                    WuMindAsyncBase64ThumbnailView(base64: char.referenceImageBase64, maxPixelSize: 160) {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(WuMindStudioTheme.cinemaElevated)
+                                    }
+                                    .frame(width: 48, height: 48)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 } else {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                                         .fill(WuMindStudioTheme.cinemaElevated)
@@ -1725,6 +1741,20 @@ struct WuMindShortDramaView: View {
                 }
                 .padding(.vertical, 2)
 
+                let pacingCounts: (under: Int, over: Int) = shots.reduce(into: (0, 0)) { acc, s in
+                    guard !s.isRendered, !s.isLocked else { return }
+                    let opts = WuMindShortDramaEngine.pacingFixOptions(for: s, allowedDurations: dramaStore.allowedDurations(for: s))
+                    if opts.isUnderBudget { acc.0 += 1 }
+                    else if opts.isOverBudget { acc.1 += 1 }
+                }
+                WuMindBatchPacingFixBanner(
+                    underCount: pacingCounts.under,
+                    overCount: pacingCounts.over,
+                    isBusy: dramaStore.isBatchFixingPacing,
+                    onFixLocally: { dramaStore.oneTapFixAllPacingLocally() },
+                    onAIRepairAll: { dramaStore.oneTapAIRepairAllFlaggedDialogues(using: chatStore) }
+                )
+
                 // 3-step guided continuity workflow strip
                 let lockedPortraits = dramaStore.project.characters.filter { ($0.referenceImageBase64?.isEmpty == false) }.count
                 let totalCast = dramaStore.project.characters.count
@@ -1825,28 +1855,43 @@ struct WuMindShortDramaView: View {
                         }
                     }
 
-                    if dramaStore.isGeneratingAllKeyframes && !dramaStore.keyframeBatchProgressText.isEmpty {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.mini).tint(WuMindStudioTheme.klingLimeStart)
-                            Text(dramaStore.keyframeBatchProgressText)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(WuMindStudioTheme.klingLimeStart)
-                        }
-                        .padding(.horizontal, 2)
-                    }
+                    WuMindKeyframeBatchProgressRow(isGeneratingAllKeyframes: dramaStore.isGeneratingAllKeyframes)
                 }
 
                 if storyboardLayoutMode == .list {
+                    let isManaged = chatStore.channel == .managed
+                    let hasManagedModels = !chatStore.enabledManagedVideoModels.isEmpty
                     LazyVStack(spacing: 6) {
                         ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
+                            let resolvedModel = isManaged ? dramaStore.resolvedManagedVideoModel(for: shot) : nil
+                            let shotAllowed = dramaStore.allowedDurations(for: shot)
+                            let shotBadge: String = {
+                                if isManaged, let resolvedModel {
+                                    return resolvedModel.displayName
+                                }
+                                return shot.preferredEngine.shortBadge
+                            }()
                             WuMindStoryboardShotCard(
                                 shot: shot,
                                 index: index,
                                 total: shots.count,
+                                isManagedChannel: isManaged,
+                                hasEnabledManagedModels: hasManagedModels,
+                                modelBadge: shotBadge,
+                                allowedDurations: shotAllowed,
+                                isFixingPacing: dramaStore.fixingPacingShotIDs.contains(shot.id) || dramaStore.isBatchFixingPacing,
                                 dramaStore: dramaStore,
-                                chatStore: chatStore,
                                 onOpenDetail: { inspectingShotID = shot.id },
-                                onOpenLipSync: { lipSyncShotTarget = shot }
+                                onOpenLipSync: { lipSyncShotTarget = shot },
+                                onPickModel: { modelPickerShotID = shot.id },
+                                onAIRepairDialogue: { targetSeconds, mode in
+                                    dramaStore.oneTapAIRepairShotDialogue(
+                                        shotID: shot.id,
+                                        targetSeconds: targetSeconds,
+                                        mode: mode,
+                                        using: chatStore
+                                    )
+                                }
                             )
                             if index < shots.count - 1 {
                                 let nextShot = shots[index + 1]
@@ -1934,7 +1979,6 @@ struct WuMindShortDramaView: View {
 
     private func storyboardWallTile(index: Int, shot: WuMindDramaShot, total: Int) -> some View {
         let thumb = shot.activeTake.flatMap { dramaStore.takeThumbnails[$0.id] }
-            ?? WuMindCharacterVaultStore.decodeUIImage(from: shot.keyframeImageBase64)
         let starredCount = shot.takes.filter(\.isStarred).count
         return VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -1948,6 +1992,14 @@ struct WuMindShortDramaView: View {
                             .frame(height: 120)
                             .frame(maxWidth: .infinity)
                             .clipped()
+                    } else if shot.keyframeImageBase64 != nil {
+                        WuMindAsyncBase64ThumbnailView(base64: shot.keyframeImageBase64, maxPixelSize: 360) {
+                            WuMindStudioTheme.klingTileFill
+                                .overlay(ProgressView().controlSize(.mini).tint(WuMindStudioTheme.cinemaTextTertiary))
+                        }
+                        .frame(height: 120)
+                        .frame(maxWidth: .infinity)
+                        .clipped()
                     } else {
                         WuMindStudioTheme.klingTileFill
                             .frame(height: 120)
@@ -2164,11 +2216,10 @@ struct WuMindShortDramaView: View {
             Button {
                 dramaStore.exportRoughCutMP4()
             } label: {
-                HStack(spacing: 6) {
-                    if dramaStore.isExportingMP4 { ProgressView().controlSize(.small).tint(Color.black) }
-                    Label(dramaStore.isExportingMP4 ? dramaStore.exportStatus : exportKind.buttonTitle, systemImage: "film.stack")
-                }
-                .frame(maxWidth: .infinity, minHeight: 24)
+                WuMindExportProgressButtonLabel(
+                    isExportingMP4: dramaStore.isExportingMP4,
+                    idleTitle: exportKind.buttonTitle
+                )
             }
             .buttonStyle(YongPrimaryButtonStyle())
             .disabled(!canExportMP4)
@@ -2546,38 +2597,32 @@ private struct WuMindStoryboardShotCard: View {
     let shot: WuMindDramaShot
     let index: Int
     let total: Int
+    let isManagedChannel: Bool
+    let hasEnabledManagedModels: Bool
+    let modelBadge: String
+    let allowedDurations: [Int]
+    let isFixingPacing: Bool
     @ObservedObject var dramaStore: WuMindShortDramaStore
-    @ObservedObject var chatStore: WuMindStore
     let onOpenDetail: () -> Void
     let onOpenLipSync: () -> Void
+    let onPickModel: () -> Void
+    let onAIRepairDialogue: (_ targetSeconds: Int, _ mode: WuMindDialoguePacingRepairMode) -> Void
 
     var body: some View {
         let character = dramaStore.project.character(for: shot)
-        let shotProgress = dramaStore.activeShotProgressByID[shot.id]
-        let isRenderingThisShot = shotProgress != nil || dramaStore.activeShotGenerationID == shot.id
+        let isRenderingThisShot = dramaStore.activeShotGenerationID == shot.id
         let shotError = dramaStore.shotErrorByID[shot.id]
         let effectiveRes = shot.preferredResolution ?? dramaStore.project.resolution
         let isKeyframing = dramaStore.generatingKeyframeShotID == shot.id
-        let resolvedModel = dramaStore.resolvedManagedVideoModel(for: shot)
-        let allowedDurations = resolvedModel?.supportedParams?.seconds ?? shot.preferredEngine.supportedDurations
-        let effectiveModelSeconds = WuMindShortDramaEngine.recommendedGenerationDuration(
-            for: shot,
-            allowedDurations: allowedDurations,
-            autoExtendForDialogue: !shot.userDidCustomTrim
-        )
+        let fixOpts = WuMindShortDramaEngine.pacingFixOptions(for: shot, allowedDurations: allowedDurations)
+        let effectiveModelSeconds = fixOpts.effectiveSeconds
         let speechAudit = WuMindShortDramaEngine.dialogueSpeechAudit(dialogue: shot.dialogue, shotSeconds: Double(effectiveModelSeconds))
         let appearingCast = WuMindShortDramaEngine.appearingCharacters(in: shot, project: dramaStore.project)
         let sceneGroupLabel = WuMindShortDramaEngine.normalizedSceneGroup(for: shot)
-        let modelBadge: String = {
-            if chatStore.channel == .managed, let resolvedModel {
-                return resolvedModel.displayName
-            }
-            return shot.preferredEngine.shortBadge
-        }()
         let activeTake = shot.activeTake
         let thumbImage = activeTake.flatMap { dramaStore.takeThumbnails[$0.id] }
 
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 10) {
             // Main tappable area -> opens fullscreen Shot Detail & Player Studio immediately!
             Button(action: onOpenDetail) {
                 HStack(alignment: .top, spacing: 12) {
@@ -2595,12 +2640,16 @@ private struct WuMindStoryboardShotCard: View {
                                         .foregroundStyle(.white.opacity(0.92))
                                         .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
                                 }
-                        } else if let keyframeImage = WuMindCharacterVaultStore.decodeUIImage(from: shot.keyframeImageBase64) {
-                            Image(uiImage: keyframeImage)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 82, height: 146)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        } else if shot.keyframeImageBase64 != nil {
+                            WuMindAsyncBase64ThumbnailView(base64: shot.keyframeImageBase64, maxPixelSize: 280) {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(WuMindStudioTheme.cinemaElevated)
+                                    .overlay {
+                                        ProgressView().controlSize(.mini).tint(WuMindStudioTheme.cinemaTextTertiary)
+                                    }
+                            }
+                            .frame(width: 82, height: 146)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         } else {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(WuMindStudioTheme.cinemaElevated)
@@ -2657,48 +2706,44 @@ private struct WuMindStoryboardShotCard: View {
                                 .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
                         }
 
-                        // Status & lock pills (monochrome dot badges)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 5) {
-                                if let take = activeTake {
-                                    let audioText = take.hasDubbedAudio ? "云端补音" : (take.hasNativeAudio == true ? "原生有声" : (take.hasNativeAudio == false ? "无声" : "已成片"))
-                                    let audioColor: Color = take.hasDubbedAudio ? WuMindStudioTheme.officialCyan : (take.hasNativeAudio == true ? WuMindStudioTheme.economyGreen : (take.hasNativeAudio == false ? WuMindStudioTheme.flagshipAmber : WuMindStudioTheme.economyGreen))
-                                    pillTag(audioText, color: audioColor)
-                                    if take.usedKeyframeAnchor && take.usedSubjectReference {
-                                        pillTag("首帧+人脸双锁", color: WuMindStudioTheme.officialCyan)
-                                    } else if take.usedKeyframeAnchor {
-                                        pillTag("已锁首帧", color: WuMindStudioTheme.economyGreen)
-                                    } else if take.usedReferenceImage {
-                                        pillTag("已锁脸", color: WuMindStudioTheme.economyGreen)
-                                    }
-                                    if take.usedLastFrame {
-                                        pillTag("首尾帧", color: WuMindStudioTheme.officialCyan)
-                                    }
-                                } else {
-                                    pillTag(sceneGroupLabel, color: WuMindStudioTheme.officialCyan)
-                                    if !appearingCast.isEmpty {
-                                        let lockedCount = appearingCast.filter { ($0.referenceImageBase64?.isEmpty == false) }.count
-                                        let names = appearingCast.map(\.name).joined(separator: "+")
-                                        let allLocked = (lockedCount == appearingCast.count)
-                                        let label = appearingCast.count > 1
-                                            ? "\(names) · \(allLocked ? "全员已锁脸" : "锁脸\(lockedCount)/\(appearingCast.count)")"
-                                            : "\(names) · \(allLocked ? "已锁脸" : "未定妆")"
-                                        pillTag(label, color: allLocked ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
-                                    } else if let char = character {
-                                        pillTag(char.referenceImageBase64 != nil ? "\(char.name) · 已锁脸" : "\(char.name) · 未定妆", color: char.referenceImageBase64 != nil ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
-                                    }
-                                    if shot.endKeyframeImageBase64 != nil {
-                                        pillTag("已设尾帧", color: WuMindStudioTheme.officialCyan)
-                                    }
+                        // Single-line compact badges (no nested horizontal ScrollView -> smoother vertical scroll & no clipped right edge)
+                        HStack(spacing: 5) {
+                            if let take = activeTake {
+                                let audioText = take.hasDubbedAudio ? "云端补音" : (take.hasNativeAudio == true ? "原生有声" : (take.hasNativeAudio == false ? "无声" : "已成片"))
+                                let audioColor: Color = take.hasDubbedAudio ? WuMindStudioTheme.officialCyan : (take.hasNativeAudio == true ? WuMindStudioTheme.economyGreen : (take.hasNativeAudio == false ? WuMindStudioTheme.flagshipAmber : WuMindStudioTheme.economyGreen))
+                                pillTag(audioText, color: audioColor)
+                                if take.usedKeyframeAnchor && take.usedSubjectReference {
+                                    pillTag("双锁", color: WuMindStudioTheme.officialCyan)
+                                } else if take.usedKeyframeAnchor {
+                                    pillTag("已锁首帧", color: WuMindStudioTheme.economyGreen)
+                                } else if take.usedReferenceImage {
+                                    pillTag("已锁脸", color: WuMindStudioTheme.economyGreen)
                                 }
-                                if let customAudio = shot.preferredAudioMode {
-                                    pillTag(customAudio.displayName, color: WuMindStudioTheme.officialCyan)
+                                if take.usedLastFrame {
+                                    pillTag("首尾帧", color: WuMindStudioTheme.officialCyan)
                                 }
-                                if !shot.storyBeatTag.isEmpty {
-                                    pillTag(shot.storyBeatTag, color: Color.white.opacity(0.65))
+                            } else {
+                                pillTag(sceneGroupLabel, color: WuMindStudioTheme.officialCyan)
+                                if !appearingCast.isEmpty {
+                                    let lockedCount = appearingCast.filter { ($0.referenceImageBase64?.isEmpty == false) }.count
+                                    let allLocked = (lockedCount == appearingCast.count)
+                                    let label = appearingCast.count > 1
+                                        ? "\(appearingCast.count)人·\(allLocked ? "全员锁脸" : "锁脸\(lockedCount)/\(appearingCast.count)")"
+                                        : "\(appearingCast[0].name)·\(allLocked ? "已锁脸" : "未定妆")"
+                                    pillTag(label, color: allLocked ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
+                                } else if let char = character {
+                                    pillTag(char.referenceImageBase64 != nil ? "\(char.name)·已锁脸" : "\(char.name)·未定妆", color: char.referenceImageBase64 != nil ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
+                                }
+                                if shot.endKeyframeImageBase64 != nil {
+                                    pillTag("尾帧", color: WuMindStudioTheme.officialCyan)
                                 }
                             }
+                            if let customAudio = shot.preferredAudioMode {
+                                pillTag(customAudio.displayName, color: WuMindStudioTheme.officialCyan)
+                            }
+                            Spacer(minLength: 0)
                         }
+                        .lineLimit(1)
 
                         Text("\(effectiveRes.shortLabel) · \(effectiveModelSeconds)s · \(shot.cameraFraming.label) · \(modelBadge)")
                             .font(WuMindStudioTheme.Typo.meta)
@@ -2719,18 +2764,6 @@ private struct WuMindStoryboardShotCard: View {
                                 .multilineTextAlignment(.leading)
                         }
 
-                        if speechAudit.isOverBudget && !shot.isRendered {
-                            Text("台词 \(speechAudit.charCount) 字约 \(String(format: "%.1f", speechAudit.estimatedSpeechSeconds))s，拍摄时将自动升档防漏词")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(WuMindStudioTheme.flagshipAmber)
-                                .lineLimit(1)
-                        } else if speechAudit.isUnderBudget && !shot.isRendered {
-                            Text("台词偏短（\(speechAudit.charCount)字/\(effectiveModelSeconds)s），语速易拖慢，建议缩时长或加台词")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(WuMindStudioTheme.flagshipAmber)
-                                .lineLimit(1)
-                        }
-
                         if shot.userDidCustomTrim {
                             Text("已手动裁剪 \(String(format: "%.1f", shot.trimStartSeconds))s~\(String(format: "%.1f", shot.trimEndSeconds))s")
                                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
@@ -2743,24 +2776,72 @@ private struct WuMindStoryboardShotCard: View {
             .contentShape(Rectangle())
             .accessibilityIdentifier("ai.drama.shot.\(index + 1).card")
 
-            if let shotProgress {
-                let pct = shotProgress.percent ?? 0
-                HStack(spacing: 8) {
-                    ProgressView(value: Double(pct), total: 100)
-                        .tint(Color.white)
-                    Text("\(pct)%")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Color.white)
-                    Button("取消") {
-                        dramaStore.cancelShotGeneration(shotID: shot.id)
+            // Actionable yellow pacing warning & one-tap fix pills placed OUTSIDE outer Button so taps never clash with card open!
+            if !shot.isRendered && (speechAudit.isOverBudget || speechAudit.isUnderBudget) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(WuMindStudioTheme.flagshipAmber)
+                        if speechAudit.isOverBudget {
+                            Text("台词偏长（\(speechAudit.charCount)字约\(String(format: "%.1f", speechAudit.estimatedSpeechSeconds))s/\(effectiveModelSeconds)s），建议延长、拆镜或精简")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(WuMindStudioTheme.flagshipAmber)
+                                .lineLimit(1)
+                        } else {
+                            Text("台词偏短（\(speechAudit.charCount)字/\(effectiveModelSeconds)s），语速易拖慢，建议缩时长或补台词")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(WuMindStudioTheme.flagshipAmber)
+                                .lineLimit(1)
+                        }
                     }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(WuMindStudioTheme.dangerRed)
+                    if !shot.isLocked {
+                        HStack(spacing: 6) {
+                            if speechAudit.isUnderBudget {
+                                if let directSec = fixOpts.directDurationTarget {
+                                    pacingFixPill("缩至 \(directSec)s", icon: "timer", prominent: false, disabled: isFixingPacing) {
+                                        dramaStore.oneTapApplyShotDuration(shotID: shot.id, seconds: directSec)
+                                    }
+                                    pacingFixPill("AI 补台词", icon: "wand.and.stars", prominent: true, isLoading: isFixingPacing, disabled: isFixingPacing) {
+                                        onAIRepairDialogue(effectiveModelSeconds, .expandToFit)
+                                    }
+                                } else {
+                                    pacingFixPill("AI 补足台词", icon: "wand.and.stars", prominent: true, isLoading: isFixingPacing, disabled: isFixingPacing) {
+                                        onAIRepairDialogue(effectiveModelSeconds, .expandToFit)
+                                    }
+                                    if let tightenSec = fixOpts.tightenToDurationTarget {
+                                        pacingFixPill("精简至 \(tightenSec)s", icon: "scissors", prominent: false, disabled: isFixingPacing) {
+                                            onAIRepairDialogue(tightenSec, .tightenToFit)
+                                        }
+                                    }
+                                }
+                            } else if speechAudit.isOverBudget {
+                                if let directSec = fixOpts.directDurationTarget {
+                                    pacingFixPill("延至 \(directSec)s", icon: "timer", prominent: false, disabled: isFixingPacing) {
+                                        dramaStore.oneTapApplyShotDuration(shotID: shot.id, seconds: directSec)
+                                    }
+                                }
+                                if fixOpts.canSplitShot {
+                                    pacingFixPill("一键拆两镜", icon: "square.split.2x1", prominent: false, disabled: isFixingPacing) {
+                                        dramaStore.splitOverBudgetDialogueShot(shotID: shot.id)
+                                    }
+                                }
+                                pacingFixPill("AI 精简台词", icon: "wand.and.stars", prominent: true, isLoading: isFixingPacing, disabled: isFixingPacing) {
+                                    onAIRepairDialogue(effectiveModelSeconds, .tightenToFit)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
                 }
-                Text(shotProgress.stage)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                    .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .background(WuMindStudioTheme.flagshipAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.flagshipAmber.opacity(0.26), lineWidth: 0.5))
+            }
+
+            WuMindShotLiveProgressRow(shotID: shot.id) {
+                dramaStore.cancelShotGeneration(shotID: shot.id)
             }
 
             if let shotError, !isRenderingThisShot {
@@ -2783,7 +2864,7 @@ private struct WuMindStoryboardShotCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(spacing: 8) {
-                        if isRealPersonError && chatStore.channel == .managed {
+                        if isRealPersonError && isManagedChannel {
                             Button("改用锁脸模型重试") {
                                 dramaStore.switchShotToRecommendedModelAndRetry(shotID: shot.id)
                             }
@@ -2793,7 +2874,7 @@ private struct WuMindStoryboardShotCard: View {
                             }
                             .buttonStyle(YongSecondaryButtonStyle(compact: true))
                         } else {
-                            if isClosedError && chatStore.channel == .managed {
+                            if isClosedError && isManagedChannel {
                                 Button("换模型重试") {
                                     dramaStore.switchShotToRecommendedModelAndRetry(shotID: shot.id)
                                 }
@@ -2821,61 +2902,10 @@ private struct WuMindStoryboardShotCard: View {
 
             Divider().overlay(WuMindStudioTheme.cinemaHairline)
 
-            // Quick actions bar (available in BOTH Step 2 & Step 3!)
+            // Quick actions bar (lightweight Button opens shared model picker sheet instead of embedding 20+ Menu items per card!)
             HStack(spacing: 6) {
-                if chatStore.channel == .managed, !chatStore.enabledManagedVideoModels.isEmpty {
-                    let allModels = chatStore.enabledManagedVideoModels
-                    let economy = allModels.filter { $0.videoCostTier == "economy" }
-                    let balanced = allModels.filter { $0.videoCostTier == "balanced" }
-                    let flagship = allModels.filter { $0.videoCostTier == "flagship" }
-                    let activeRes = effectiveRes.rawValue
-                    Menu {
-                        if !economy.isEmpty {
-                            Section("极速省钱（推荐日常）") {
-                                ForEach(economy) { model in
-                                    Button {
-                                        dramaStore.updateShotDetails(shotID: shot.id, preferredManagedModelID: model.id)
-                                        Haptics.tap()
-                                    } label: {
-                                        HStack {
-                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
-                                            if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if !balanced.isEmpty {
-                            Section("均衡声画") {
-                                ForEach(balanced) { model in
-                                    Button {
-                                        dramaStore.updateShotDetails(shotID: shot.id, preferredManagedModelID: model.id)
-                                        Haptics.tap()
-                                    } label: {
-                                        HStack {
-                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
-                                            if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if !flagship.isEmpty {
-                            Section("电影旗舰（高价慎选）") {
-                                ForEach(flagship) { model in
-                                    Button {
-                                        dramaStore.updateShotDetails(shotID: shot.id, preferredManagedModelID: model.id)
-                                        Haptics.tap()
-                                    } label: {
-                                        HStack {
-                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
-                                            if resolvedModel?.id == model.id { Image(systemName: "checkmark") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
+                if isManagedChannel && hasEnabledManagedModels {
+                    Button(action: onPickModel) {
                         Label("换模型", systemImage: "film.stack")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Color(red: 0.90, green: 0.90, blue: 0.92))
@@ -2884,7 +2914,7 @@ private struct WuMindStoryboardShotCard: View {
                             .background(WuMindStudioTheme.cinemaElevated, in: Capsule())
                             .overlay(Capsule().stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
                     }
-                    .tint(Color.white)
+                    .buttonStyle(.plain)
                 }
 
                 if shot.isRendered {
@@ -2901,7 +2931,7 @@ private struct WuMindStoryboardShotCard: View {
                         .overlay(Capsule().stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
                     }
                     .buttonStyle(.plain)
-                } else if chatStore.channel == .managed {
+                } else if isManagedChannel {
                     Button {
                         dramaStore.regenerateShotKeyframe(shotID: shot.id)
                     } label: {
@@ -2968,6 +2998,44 @@ private struct WuMindStoryboardShotCard: View {
 
     private func pillTag(_ text: String, color: Color) -> some View {
         YongDotBadge(text: text, dotColor: color)
+    }
+
+    private func pacingFixPill(
+        _ title: String,
+        icon: String,
+        prominent: Bool,
+        isLoading: Bool = false,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                if isLoading {
+                    ProgressView().controlSize(.mini).tint(prominent ? Color.black : WuMindStudioTheme.flagshipAmber)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 9.5, weight: .bold))
+                }
+                Text(title)
+                    .font(.system(size: 10.5, weight: prominent ? .bold : .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(prominent ? Color.black : WuMindStudioTheme.flagshipAmber)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(
+                prominent ? WuMindStudioTheme.flagshipAmber : WuMindStudioTheme.cinemaElevated,
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(
+                    prominent ? Color.clear : WuMindStudioTheme.flagshipAmber.opacity(0.42),
+                    lineWidth: 0.6
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
     }
 }
 
@@ -3233,6 +3301,7 @@ struct WuMindShotDetailStudioSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var dramaStore = WuMindShortDramaStore.shared
+    @ObservedObject private var progressStore = WuMindDramaProgressStore.shared
     @ObservedObject private var chatStore = WuMindStore.shared
 
     @State private var currentShotID: UUID
@@ -3307,7 +3376,7 @@ struct WuMindShotDetailStudioSheet: View {
                     }()
                     let genPlan = buildPlan(for: liveShot, character: character, activeManaged: activeManaged)
                     let estCost = computeCost(for: genPlan, activeManaged: activeManaged)
-                    let isWorking = dramaStore.activeShotGenerationID == shot.id || dramaStore.activeShotProgressByID[shot.id] != nil
+                    let isWorking = dramaStore.activeShotGenerationID == shot.id || progressStore.activeShotProgressByID[shot.id] != nil
                     let isKeyframing = dramaStore.generatingKeyframeShotID == shot.id
 
                     Form {
@@ -3710,41 +3779,123 @@ struct WuMindShotDetailStudioSheet: View {
                             }
 
                             if !draftDialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                HStack(spacing: 8) {
-                                    let auditMsg: String = {
-                                        if liveAudit.isOverBudget {
-                                            return "⚠ \(liveAudit.charCount)字约\(String(format: "%.1f", liveAudit.estimatedSpeechSeconds))s（超长，将自动延长/加速防漏词）"
-                                        }
-                                        if liveAudit.isUnderBudget {
-                                            return "⚠ \(liveAudit.charCount)字/\(Int(shot.durationSeconds))s（偏短，语速易拖慢，建议缩时长或加台词）"
-                                        }
-                                        return "✓ \(liveAudit.charCount)字约\(String(format: "%.1f", liveAudit.estimatedSpeechSeconds))s（口型节奏刚好）"
-                                    }()
-                                    let auditColor: Color = (liveAudit.isOverBudget || liveAudit.isUnderBudget) ? .orange : .green
-                                    Text(auditMsg)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(auditColor)
-                                    Spacer()
-                                    if chatStore.channel == .managed {
-                                        Button {
-                                            dramaStore.auditionDialogue(
-                                                text: draftDialogue,
-                                                preset: character?.voicePreset ?? .narrator,
-                                                emotionTone: draftEmotionTone,
-                                                targetID: shot.id
-                                            )
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                if dramaStore.auditioningTargetID == shot.id {
-                                                    ProgressView().controlSize(.mini)
-                                                } else {
-                                                    Image(systemName: "speaker.wave.2.fill")
-                                                }
-                                                Text(dramaStore.auditioningTargetID == shot.id ? "播放中" : "试听台词")
+                                let detailAllowedDurations = dramaStore.allowedDurations(for: shot)
+                                let detailFixOpts = WuMindShortDramaEngine.pacingFixOptions(for: liveShot, allowedDurations: detailAllowedDurations)
+                                let isFixingDetail = dramaStore.fixingPacingShotIDs.contains(shot.id)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        let auditMsg: String = {
+                                            if liveAudit.isOverBudget {
+                                                return "⚠ \(liveAudit.charCount)字约\(String(format: "%.1f", liveAudit.estimatedSpeechSeconds))s（超长，将自动延长/加速防漏词）"
                                             }
-                                            .font(.caption2.weight(.bold))
+                                            if liveAudit.isUnderBudget {
+                                                return "⚠ \(liveAudit.charCount)字/\(Int(shot.durationSeconds))s（偏短，语速易拖慢，建议缩时长或加台词）"
+                                            }
+                                            return "✓ \(liveAudit.charCount)字约\(String(format: "%.1f", liveAudit.estimatedSpeechSeconds))s（口型节奏刚好）"
+                                        }()
+                                        let auditColor: Color = (liveAudit.isOverBudget || liveAudit.isUnderBudget) ? .orange : .green
+                                        Text(auditMsg)
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(auditColor)
+                                        Spacer()
+                                        if chatStore.channel == .managed {
+                                            Button {
+                                                dramaStore.auditionDialogue(
+                                                    text: draftDialogue,
+                                                    preset: character?.voicePreset ?? .narrator,
+                                                    emotionTone: draftEmotionTone,
+                                                    targetID: shot.id
+                                                )
+                                            } label: {
+                                                HStack(spacing: 4) {
+                                                    if dramaStore.auditioningTargetID == shot.id {
+                                                        ProgressView().controlSize(.mini)
+                                                    } else {
+                                                        Image(systemName: "speaker.wave.2.fill")
+                                                    }
+                                                    Text(dramaStore.auditioningTargetID == shot.id ? "播放中" : "试听台词")
+                                                }
+                                                .font(.caption2.weight(.bold))
+                                            }
+                                            .buttonStyle(YongSecondaryButtonStyle(compact: true))
                                         }
-                                        .buttonStyle(YongSecondaryButtonStyle(compact: true))
+                                    }
+
+                                    if (liveAudit.isUnderBudget || liveAudit.isOverBudget) && !shot.isLocked {
+                                        HStack(spacing: 6) {
+                                            if liveAudit.isUnderBudget {
+                                                if let directSec = detailFixOpts.directDurationTarget {
+                                                    Button("缩至 \(directSec)s") {
+                                                        dramaStore.oneTapApplyShotDuration(shotID: shot.id, seconds: directSec)
+                                                    }
+                                                    .buttonStyle(YongSecondaryButtonStyle(compact: true))
+                                                    .disabled(isFixingDetail)
+                                                }
+                                                Button {
+                                                    dramaStore.oneTapAIRepairShotDialogue(
+                                                        shotID: shot.id,
+                                                        targetSeconds: detailFixOpts.effectiveSeconds,
+                                                        mode: .expandToFit,
+                                                        using: chatStore
+                                                    )
+                                                } label: {
+                                                    HStack(spacing: 4) {
+                                                        if isFixingDetail { ProgressView().controlSize(.mini) }
+                                                        Text(detailFixOpts.directDurationTarget == nil ? "AI 补足台词" : "AI 补台词")
+                                                    }
+                                                }
+                                                .buttonStyle(YongPrimaryButtonStyle(compact: true))
+                                                .disabled(isFixingDetail)
+                                                if detailFixOpts.directDurationTarget == nil, let tightenSec = detailFixOpts.tightenToDurationTarget {
+                                                    Button("精简至 \(tightenSec)s") {
+                                                        dramaStore.oneTapAIRepairShotDialogue(
+                                                            shotID: shot.id,
+                                                            targetSeconds: tightenSec,
+                                                            mode: .tightenToFit,
+                                                            using: chatStore
+                                                        )
+                                                    }
+                                                    .buttonStyle(YongSecondaryButtonStyle(compact: true))
+                                                    .disabled(isFixingDetail)
+                                                }
+                                            } else if liveAudit.isOverBudget {
+                                                if let directSec = detailFixOpts.directDurationTarget {
+                                                    Button("延至 \(directSec)s") {
+                                                        dramaStore.oneTapApplyShotDuration(shotID: shot.id, seconds: directSec)
+                                                    }
+                                                    .buttonStyle(YongSecondaryButtonStyle(compact: true))
+                                                    .disabled(isFixingDetail)
+                                                }
+                                                if detailFixOpts.canSplitShot {
+                                                    Button("一键拆两镜") {
+                                                        dramaStore.splitOverBudgetDialogueShot(shotID: shot.id)
+                                                    }
+                                                    .buttonStyle(YongSecondaryButtonStyle(compact: true))
+                                                    .disabled(isFixingDetail)
+                                                }
+                                                Button {
+                                                    dramaStore.oneTapAIRepairShotDialogue(
+                                                        shotID: shot.id,
+                                                        targetSeconds: detailFixOpts.effectiveSeconds,
+                                                        mode: .tightenToFit,
+                                                        using: chatStore
+                                                    )
+                                                } label: {
+                                                    HStack(spacing: 4) {
+                                                        if isFixingDetail { ProgressView().controlSize(.mini) }
+                                                        Text("AI 精简台词")
+                                                    }
+                                                }
+                                                .buttonStyle(YongPrimaryButtonStyle(compact: true))
+                                                .disabled(isFixingDetail)
+                                            }
+                                            Spacer(minLength: 0)
+                                        }
+                                    }
+                                }
+                                .onChange(of: shot.dialogue) { updatedLine in
+                                    if draftDialogue != updatedLine {
+                                        draftDialogue = updatedLine
                                     }
                                 }
                             }
@@ -5192,4 +5343,323 @@ private struct WuMindImportScriptSheet: View {
     }
 }
 
+// MARK: - Lightweight Scroll-Performance & One-Tap Pacing Repair Views
 
+@MainActor
+private struct WuMindAsyncBase64ThumbnailView<Placeholder: View>: View {
+    let base64: String?
+    let maxPixelSize: Int
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var loadedImage: UIImage?
+    @State private var loadedKey: String?
+
+    var body: some View {
+        let key = WuMindCharacterVaultStore.fastCacheKey(for: base64)
+        let displayImage: UIImage? = {
+            if let key, let cached = WuMindCharacterVaultStore.cachedThumbnail(from: base64, maxPixelSize: maxPixelSize) {
+                return cached
+            }
+            if loadedKey == key {
+                return loadedImage
+            }
+            return nil
+        }()
+
+        Group {
+            if let displayImage {
+                Image(uiImage: displayImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: "\(key ?? "nil")@\(maxPixelSize)") {
+            guard let key, let raw = base64 else {
+                loadedKey = nil
+                loadedImage = nil
+                return
+            }
+            if let cached = WuMindCharacterVaultStore.cachedThumbnail(from: raw, maxPixelSize: maxPixelSize) {
+                loadedKey = key
+                loadedImage = cached
+                return
+            }
+            let decoded = await WuMindCharacterVaultStore.decodeThumbnailOffMain(from: raw, maxPixelSize: maxPixelSize)
+            if !Task.isCancelled {
+                loadedKey = key
+                loadedImage = decoded
+            }
+        }
+    }
+}
+
+@MainActor
+private struct WuMindDramaLiveProgressSection: View {
+    @ObservedObject var progressStore = WuMindDramaProgressStore.shared
+    let isGeneratingStoryboard: Bool
+    let isPolishingScript: Bool
+    let isBatchShooting: Bool
+    let isRunningFullPipeline: Bool
+    let maxParallelShots: Int
+    let resolutionLabel: String
+    let aspectRatioLabel: String
+    let shotIDs: [UUID]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if isGeneratingStoryboard || isPolishingScript {
+                progressCard(
+                    title: progressStore.storyboardStatus.isEmpty ? "正在撰写详细分镜剧本…" : progressStore.storyboardStatus,
+                    subtitle: "正在生成四幕结构、场景光影、动作节拍、情绪与音效"
+                )
+            }
+            if isBatchShooting || isRunningFullPipeline {
+                progressCard(
+                    title: progressStore.batchProgressText.isEmpty ? "正在并发拍摄未出片镜头…" : progressStore.batchProgressText,
+                    subtitle: "\(maxParallelShots) 路并发渲染 · \(resolutionLabel) · \(aspectRatioLabel)"
+                )
+            }
+            if !progressStore.activeShotProgressByID.isEmpty, !isBatchShooting {
+                if let idx = shotIDs.firstIndex(where: { progressStore.activeShotProgressByID[$0] != nil }),
+                   let prog = progressStore.activeShotProgressByID[shotIDs[idx]] {
+                    progressCard(
+                        title: String(format: "%02d · %@", idx + 1, prog.stage),
+                        subtitle: "已用 \(Int(prog.elapsedSeconds)) 秒",
+                        percent: prog.percent
+                    )
+                }
+            }
+        }
+    }
+
+    private func progressCard(title: String, subtitle: String, percent: Int? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small).tint(Color.white)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .lineLimit(2)
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let percent {
+                    Text("\(percent)%")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.white)
+                }
+            }
+            if let percent {
+                ProgressView(value: Double(percent), total: 100)
+                    .tint(Color.white)
+            }
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
+    }
+}
+
+@MainActor
+private struct WuMindKeyframeBatchProgressRow: View {
+    @ObservedObject var progressStore = WuMindDramaProgressStore.shared
+    let isGeneratingAllKeyframes: Bool
+
+    var body: some View {
+        if isGeneratingAllKeyframes && !progressStore.keyframeBatchProgressText.isEmpty {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini).tint(WuMindStudioTheme.klingLimeStart)
+                Text(progressStore.keyframeBatchProgressText)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+            }
+            .padding(.horizontal, 2)
+        }
+    }
+}
+
+@MainActor
+private struct WuMindExportProgressButtonLabel: View {
+    @ObservedObject var progressStore = WuMindDramaProgressStore.shared
+    let isExportingMP4: Bool
+    let idleTitle: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if isExportingMP4 { ProgressView().controlSize(.small).tint(Color.black) }
+            Label(isExportingMP4 ? progressStore.exportStatus : idleTitle, systemImage: "film.stack")
+        }
+        .frame(maxWidth: .infinity, minHeight: 24)
+    }
+}
+
+@MainActor
+private struct WuMindShotLiveProgressRow: View {
+    @ObservedObject var progressStore = WuMindDramaProgressStore.shared
+    let shotID: UUID
+    let onCancel: () -> Void
+
+    var body: some View {
+        if let shotProgress = progressStore.activeShotProgressByID[shotID] {
+            let pct = shotProgress.percent ?? 0
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    ProgressView(value: Double(pct), total: 100)
+                        .tint(Color.white)
+                    Text("\(pct)%")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.white)
+                    Button("取消", action: onCancel)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(WuMindStudioTheme.dangerRed)
+                }
+                Text(shotProgress.stage)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+@MainActor
+private struct WuMindBatchPacingFixBanner: View {
+    let underCount: Int
+    let overCount: Int
+    let isBusy: Bool
+    let onFixLocally: () -> Void
+    let onAIRepairAll: () -> Void
+
+    var body: some View {
+        let total = underCount + overCount
+        if total > 0 {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform.path.badge.exclamationmark")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(WuMindStudioTheme.flagshipAmber)
+                    let parts = [
+                        underCount > 0 ? "偏短 \(underCount)" : nil,
+                        overCount > 0 ? "偏长 \(overCount)" : nil
+                    ].compactMap { $0 }.joined(separator: " · ")
+                    Text("检测到 \(total) 镜台词节奏偏差（\(parts)）")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(WuMindStudioTheme.flagshipAmber)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 8) {
+                    Button(action: onFixLocally) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 10.5, weight: .bold))
+                            Text("一键调时长（免费）")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(WuMindStudioTheme.cinemaElevated, in: Capsule())
+                        .overlay(Capsule().stroke(WuMindStudioTheme.flagshipAmber.opacity(0.45), lineWidth: 0.7))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+
+                    Button(action: onAIRepairAll) {
+                        HStack(spacing: 4) {
+                            if isBusy {
+                                ProgressView().controlSize(.mini).tint(Color.black)
+                            } else {
+                                Image(systemName: "wand.and.stars")
+                                    .font(.system(size: 10.5, weight: .bold))
+                            }
+                            Text(isBusy ? "润色中…" : "AI 一键润色全部")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(WuMindStudioTheme.flagshipAmber, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(10)
+            .background(WuMindStudioTheme.flagshipAmber.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(WuMindStudioTheme.flagshipAmber.opacity(0.28), lineWidth: 0.6))
+        }
+    }
+}
+
+@MainActor
+private struct WuMindShotModelPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let shotTitle: String
+    let activeResolution: String
+    let selectedModelID: String?
+    let models: [WuMindCatalogModel]
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        let economy = models.filter { $0.videoCostTier == "economy" }
+        let balanced = models.filter { $0.videoCostTier == "balanced" }
+        let flagship = models.filter { $0.videoCostTier == "flagship" }
+
+        NavigationStack {
+            List {
+                if !economy.isEmpty {
+                    Section("极速省钱（推荐日常）") {
+                        ForEach(economy) { modelRow($0) }
+                    }
+                }
+                if !balanced.isEmpty {
+                    Section("均衡声画") {
+                        ForEach(balanced) { modelRow($0) }
+                    }
+                }
+                if !flagship.isEmpty {
+                    Section("电影旗舰（高价慎选）") {
+                        ForEach(flagship) { modelRow($0) }
+                    }
+                }
+            }
+            .navigationTitle("切换模型 · \(shotTitle)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.medium, .large])
+    }
+
+    private func modelRow(_ model: WuMindCatalogModel) -> some View {
+        Button {
+            onSelect(model.id)
+            Haptics.tap()
+            dismiss()
+        } label: {
+            HStack {
+                Text(dramaModelMenuLabel(model, activeRes: activeResolution))
+                    .font(.subheadline)
+                    .foregroundStyle(Color.white)
+                Spacer()
+                if selectedModelID == model.id {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                }
+            }
+        }
+    }
+}

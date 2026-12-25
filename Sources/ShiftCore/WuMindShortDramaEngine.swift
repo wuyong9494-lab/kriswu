@@ -1061,6 +1061,39 @@ public struct WuMindDialogueSpeechAudit: Equatable, Sendable {
     }
 }
 
+public enum WuMindDialoguePacingRepairMode: String, Sendable, Equatable {
+    case expandToFit
+    case tightenToFit
+}
+
+public struct WuMindShotPacingFixOptions: Equatable, Sendable {
+    public let effectiveSeconds: Int
+    public let isUnderBudget: Bool
+    public let isOverBudget: Bool
+    public let directDurationTarget: Int?
+    public let tightenToDurationTarget: Int?
+    public let idealCharRangeForCurrentDuration: ClosedRange<Int>
+    public let canSplitShot: Bool
+
+    public init(
+        effectiveSeconds: Int,
+        isUnderBudget: Bool,
+        isOverBudget: Bool,
+        directDurationTarget: Int?,
+        tightenToDurationTarget: Int?,
+        idealCharRangeForCurrentDuration: ClosedRange<Int>,
+        canSplitShot: Bool
+    ) {
+        self.effectiveSeconds = effectiveSeconds
+        self.isUnderBudget = isUnderBudget
+        self.isOverBudget = isOverBudget
+        self.directDurationTarget = directDurationTarget
+        self.tightenToDurationTarget = tightenToDurationTarget
+        self.idealCharRangeForCurrentDuration = idealCharRangeForCurrentDuration
+        self.canSplitShot = canSplitShot
+    }
+}
+
 public enum WuMindDramaCameraFraming: String, CaseIterable, Codable, Identifiable, Sendable, Hashable {
     case extremeWide
     case wide
@@ -2425,13 +2458,178 @@ public enum WuMindShortDramaEngine {
             if autoExtendForDialogue,
                Double(covering) - shot.durationSeconds > 1.5,
                let lower = sorted.last(where: { $0 < targetInt }),
-               Double(lower) >= audit.estimatedSpeechSeconds + 0.5,
                shot.durationSeconds - Double(lower) <= 1.5 {
-                return lower
+                let gap = Double(covering) - Double(lower)
+                let safetyMargin = gap >= 3.0 ? 0.15 : 0.5
+                if Double(lower) >= audit.estimatedSpeechSeconds + safetyMargin {
+                    return lower
+                }
             }
             return covering
         }
         return sorted.last ?? targetInt
+    }
+
+    public static func idealDialogueCharRange(forSeconds seconds: Int) -> ClosedRange<Int> {
+        let s = max(3, seconds)
+        switch s {
+        case ...4: return 7...10
+        case 5: return 10...13
+        case 6: return 13...16
+        case 7: return 16...20
+        case 8: return 19...24
+        case 9: return 22...28
+        case 10: return 25...32
+        case 11...12: return 29...37
+        case 13...15: return 38...48
+        default:
+            let low = max(10, Int((Double(s) - 2.2) * 3.5))
+            let high = max(low + 4, Int((Double(s) - 0.9) * 3.7))
+            return low...high
+        }
+    }
+
+    public static func pacingFixOptions(
+        for shot: WuMindDramaShot,
+        allowedDurations: [Int]
+    ) -> WuMindShotPacingFixOptions {
+        let sorted = Array(Set(allowedDurations.filter { $0 > 0 })).sorted()
+        let ladder = sorted.isEmpty ? [5, 10] : sorted
+        let effectiveSec = recommendedGenerationDuration(
+            for: shot,
+            allowedDurations: ladder,
+            autoExtendForDialogue: !shot.userDidCustomTrim
+        )
+        let audit = dialogueSpeechAudit(dialogue: shot.dialogue, shotSeconds: Double(effectiveSec))
+        let spokenLen = audit.charCount
+
+        var directTarget: Int?
+        var tightenTarget: Int?
+
+        if audit.isUnderBudget {
+            // Largest allowed step shorter than current effective duration that already fits existing dialogue.
+            let fittingShorter = ladder.filter { $0 < effectiveSec && Double($0) >= audit.estimatedSpeechSeconds + 0.15 }
+            if let best = fittingShorter.last {
+                directTarget = best
+            } else if let nextShorter = ladder.last(where: { $0 < effectiveSec }) {
+                tightenTarget = nextShorter
+            }
+        } else if audit.isOverBudget {
+            // Smallest allowed step longer than current effective duration that accommodates existing dialogue.
+            if let best = ladder.first(where: { $0 > effectiveSec && Double($0) >= audit.estimatedSpeechSeconds + 0.5 }) {
+                directTarget = best
+            }
+        }
+
+        let canSplit = audit.isOverBudget && !shot.isLocked && spokenLen >= 10
+        return WuMindShotPacingFixOptions(
+            effectiveSeconds: effectiveSec,
+            isUnderBudget: audit.isUnderBudget,
+            isOverBudget: audit.isOverBudget,
+            directDurationTarget: directTarget,
+            tightenToDurationTarget: tightenTarget,
+            idealCharRangeForCurrentDuration: idealDialogueCharRange(forSeconds: effectiveSec),
+            canSplitShot: canSplit
+        )
+    }
+
+    public static func singleShotDialoguePacingRepairPrompt(
+        shot: WuMindDramaShot,
+        characterName: String,
+        projectTitle: String,
+        targetSeconds: Int,
+        mode: WuMindDialoguePacingRepairMode
+    ) -> String {
+        let range = idealDialogueCharRange(forSeconds: targetSeconds)
+        let actionDesc = mode == .expandToFit
+            ? "在不改变原意、剧情走向、人物性格与语气的前提下，自然丰富台词细节与压迫感/情绪张力，把汉字数控制在 \(range.lowerBound)~\(range.upperBound) 字（适配 \(targetSeconds) 秒正常语速，不拖慢）。"
+            : "在不丢失核心信息、冲突点与人物口吻的前提下，精简赘余字词，把汉字数控制在 \(range.lowerBound)~\(range.upperBound) 字（适配 \(targetSeconds) 秒自然语速，不抢拍不漏词）。"
+        return """
+        你是顶级微短剧台词精修编剧。请只修改《\(sanitizedProjectTitle(projectTitle))》这一镜的一句对白，严格只返回 JSON 对象：{"dialogue":"新台词"}（禁止 markdown 代码块、禁止解释文字、禁止在台词里使用英文双引号）。
+
+        - 说话角色：\(characterName)
+        - 情绪语气：\(shot.emotionTone.isEmpty ? "自然贴合情境" : shot.emotionTone)
+        - 场景动作：\(shot.actionBeat.isEmpty ? shot.visualPrompt : shot.actionBeat)
+        - 目标镜头时长：\(targetSeconds) 秒
+        - 目标字数范围（不含标点）：\(range.lowerBound)~\(range.upperBound) 字
+        - 原台词：\(shot.dialogue)
+        - 修改要求：\(actionDesc)
+        """
+    }
+
+    public static func batchDialoguePacingRepairPrompt(
+        shots: [(index: Int, shot: WuMindDramaShot, characterName: String, targetSeconds: Int, mode: WuMindDialoguePacingRepairMode)],
+        projectTitle: String
+    ) -> String {
+        var lines: [String] = []
+        for entry in shots {
+            let range = idealDialogueCharRange(forSeconds: entry.targetSeconds)
+            let modeLabel = entry.mode == .expandToFit ? "适度丰富补足" : "精简凝练"
+            let actionSnippet = (entry.shot.actionBeat.isEmpty ? entry.shot.visualPrompt : entry.shot.actionBeat)
+                .replacingOccurrences(of: "\n", with: " ")
+                .prefix(80)
+            lines.append("""
+            - id: "\(entry.shot.id.uuidString)" | 第\(entry.index + 1)镜 | 角色：\(entry.characterName) | 情绪：\(entry.shot.emotionTone.isEmpty ? "自然" : entry.shot.emotionTone) | 目标时长：\(entry.targetSeconds)s | 要求：\(modeLabel)至 \(range.lowerBound)~\(range.upperBound) 个汉字（不含标点） | 画面：\(actionSnippet) | 原台词：\(entry.shot.dialogue)
+            """)
+        }
+        return """
+        你是顶级微短剧台词精修编剧。请一次性精修《\(sanitizedProjectTitle(projectTitle))》中节奏偏短或偏长的镜头对白，保留原剧情逻辑、人物关系与语气张力，严禁改动无关信息或引入新场景。
+
+        严格只输出合法 JSON（禁止 markdown 代码块与解释文字），格式：
+        {"repairs":[{"id":"镜头UUID","dialogue":"修改后的台词"}]}
+
+        待精修镜头：
+        \(lines.joined(separator: "\n"))
+        """
+    }
+
+    public static func parseDialoguePacingRepairMap(from rawText: String) -> [String: String] {
+        var result: [String: String] = [:]
+        let cleanedObj = extractJSONObject(from: rawText)
+        guard let data = cleanedObj.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return result
+        }
+
+        func sanitize(_ value: String) -> String {
+            var s = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (s.hasPrefix("“") && s.hasSuffix("”")) || (s.hasPrefix("\"") && s.hasSuffix("\"")) {
+                if s.count >= 2 {
+                    s.removeFirst()
+                    s.removeLast()
+                }
+            }
+            return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if let repairs = json["repairs"] as? [[String: Any]] {
+            for item in repairs {
+                guard let id = (item["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      let dialogueRaw = item["dialogue"] as? String,
+                      !id.isEmpty else { continue }
+                let clean = sanitize(dialogueRaw)
+                if !clean.isEmpty {
+                    result[id] = clean
+                }
+            }
+        }
+        if result.isEmpty, let single = json["dialogue"] as? String {
+            let clean = sanitize(single)
+            if !clean.isEmpty {
+                result["dialogue"] = clean
+            }
+        }
+        if result.isEmpty {
+            for (k, v) in json {
+                guard let str = v as? String else { continue }
+                let clean = sanitize(str)
+                let key = k.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !key.isEmpty && !clean.isEmpty {
+                    result[key] = clean
+                }
+            }
+        }
+        return result
     }
 
     // MARK: - Scene Continuity, Multi-Cast Locking & Smart Transitions

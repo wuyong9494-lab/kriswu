@@ -63,14 +63,19 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var episodes: [WuMindShortDramaProject] = []
     @Published var publishVariants: [WuMindPlatformPublishVariant]
     @Published var isGeneratingStoryboard = false
-    @Published var storyboardStatus = "" {
-        didSet { WuMindDramaProgressStore.shared.storyboardStatus = storyboardStatus }
+    var storyboardStatus: String {
+        get { WuMindDramaProgressStore.shared.storyboardStatus }
+        set { WuMindDramaProgressStore.shared.storyboardStatus = newValue }
     }
     @Published var activeShotGenerationID: UUID?
-    @Published var activeShotProgress: AIVideoTool.ProgressUpdate?
+    var activeShotProgress: AIVideoTool.ProgressUpdate? {
+        get { WuMindDramaProgressStore.shared.activeShotProgress }
+        set { WuMindDramaProgressStore.shared.activeShotProgress = newValue }
+    }
     @Published var isExportingMP4 = false
-    @Published var exportStatus = "" {
-        didSet { WuMindDramaProgressStore.shared.exportStatus = exportStatus }
+    var exportStatus: String {
+        get { WuMindDramaProgressStore.shared.exportStatus }
+        set { WuMindDramaProgressStore.shared.exportStatus = newValue }
     }
     @Published var exportedMP4URL: URL?
     @Published var isPolishingPlatformCopy = false
@@ -84,12 +89,16 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var isGeneratingAllPortraits = false
     @Published var generatingKeyframeShotID: UUID?
     @Published var isGeneratingAllKeyframes = false
-    @Published var keyframeBatchProgressText = ""
+    var keyframeBatchProgressText: String {
+        get { WuMindDramaProgressStore.shared.keyframeBatchProgressText }
+        set { WuMindDramaProgressStore.shared.keyframeBatchProgressText = newValue }
+    }
     private var keyframeBatchTask: Task<Void, Never>?
     @Published var takeThumbnails: [UUID: UIImage] = [:]
     @Published var lastExportSummary: WuMindShortDramaExportSummary?
-    @Published var activeShotProgressByID: [UUID: AIVideoTool.ProgressUpdate] = [:] {
-        didSet { WuMindDramaProgressStore.shared.activeShotProgressByID = activeShotProgressByID }
+    var activeShotProgressByID: [UUID: AIVideoTool.ProgressUpdate] {
+        get { WuMindDramaProgressStore.shared.activeShotProgressByID }
+        set { WuMindDramaProgressStore.shared.activeShotProgressByID = newValue }
     }
     @Published var shotErrorByID: [UUID: String] = [:]
     @Published var shotCameraControlByID: [UUID: WuMindCameraControl6Axis] = [:]
@@ -106,6 +115,8 @@ final class WuMindShortDramaStore: ObservableObject {
     }
     @Published var isRunningFullPipeline = false
     @Published var isPolishingScript = false
+    @Published var fixingPacingShotIDs: Set<UUID> = []
+    @Published var isBatchFixingPacing = false
     @Published var auditioningTargetID: UUID?
     @Published var isRunningQA = false
     @Published var qaProgressText = ""
@@ -143,9 +154,11 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     @Published var isBatchShooting = false
-    @Published var batchProgressText = "" {
-        didSet { WuMindDramaProgressStore.shared.batchProgressText = batchProgressText }
+    var batchProgressText: String {
+        get { WuMindDramaProgressStore.shared.batchProgressText }
+        set { WuMindDramaProgressStore.shared.batchProgressText = newValue }
     }
+    private var storyboardStatusLastUpdateAt: TimeInterval = 0
 
     private var storyboardTask: Task<Void, Never>?
     private var polishTask: Task<Void, Never>?
@@ -944,7 +957,7 @@ final class WuMindShortDramaStore: ObservableObject {
         }
         let remainingSec = max(16, targetDurationSeconds - Int(actualTotal.rounded()))
         let neededShots = max(3, min(14, Int((Double(remainingSec) / 7.5).rounded())))
-        self.storyboardStatus = "已生成 \(Int(actualTotal.rounded())) 秒（\(result.shots.count) 镜），正在自动续补剩余 \(remainingSec) 秒至 \(targetDurationSeconds) 秒…"
+        updateStoryboardStatusThrottled("已生成 \(Int(actualTotal.rounded())) 秒（\(result.shots.count) 镜），正在自动续补剩余 \(remainingSec) 秒至 \(targetDurationSeconds) 秒…", force: true)
         let contPrompt = WuMindShortDramaEngine.continuationShotsSystemPrompt(
             existingProject: result,
             remainingSeconds: remainingSec,
@@ -958,7 +971,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 overrideModelID: overrideModelID,
                 includeWarningsInAnswer: false,
                 onAnswerDelta: { [weak self] partial in
-                    self?.storyboardStatus = "正在自动续补至 \(targetDurationSeconds) 秒（已输出 \(partial.count) 字）…"
+                    self?.updateStoryboardStatusThrottled("正在自动续补至 \(targetDurationSeconds) 秒（已输出 \(partial.count) 字）…")
                 }
             )
             if let contParsed = WuMindShortDramaEngine.parseStoryboardStrict(
@@ -975,6 +988,15 @@ final class WuMindShortDramaStore: ObservableObject {
             // Non-fatal: keep the valid initial script rather than discarding user output
         }
         return result
+    }
+
+    private func updateStoryboardStatusThrottled(_ text: String, force: Bool = false) {
+        let now = CACurrentMediaTime()
+        if !force && now - storyboardStatusLastUpdateAt < 0.35 {
+            return
+        }
+        storyboardStatusLastUpdateAt = now
+        storyboardStatus = text
     }
 
     private func runStructuredScriptChat(
@@ -1000,7 +1022,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 overrideModelID: nil,
                 includeWarningsInAnswer: false,
                 onAnswerDelta: { [weak self] partial in
-                    self?.storyboardStatus = "正在生成分镜与台词（已输出 \(partial.count) 字）…"
+                    self?.updateStoryboardStatusThrottled("正在生成分镜与台词（已输出 \(partial.count) 字）…")
                 }
             )
             primaryReturnedText = res.answer
@@ -1039,7 +1061,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 let retrySystemPrompt = primaryReturnedText.count > 200
                     ? "\(systemPrompt)\n【重要】上一次输出未通过 JSON 校验：请严格只输出扁平合法 JSON，所有字段值均为纯字符串（durationSeconds 为数字），禁止嵌套对象或数组，字符串内禁止使用英文双引号。"
                     : systemPrompt
-                self.storyboardStatus = "切换至 \(retryModel) 重试生成完整分镜 JSON…"
+                updateStoryboardStatusThrottled("切换至 \(retryModel) 重试生成完整分镜 JSON…", force: true)
                 do {
                     let retryRes = try await chatStore.runStatelessChat(
                         messages: messages,
@@ -1048,7 +1070,7 @@ final class WuMindShortDramaStore: ObservableObject {
                         overrideModelID: retryModel,
                         includeWarningsInAnswer: false,
                         onAnswerDelta: { [weak self] partial in
-                            self?.storyboardStatus = "正在用 \(retryModel) 生成分镜（已输出 \(partial.count) 字）…"
+                            self?.updateStoryboardStatusThrottled("正在用 \(retryModel) 生成分镜（已输出 \(partial.count) 字）…")
                         }
                     )
                     if let parsed = WuMindShortDramaEngine.parseStoryboardStrict(
@@ -2003,6 +2025,265 @@ final class WuMindShortDramaStore: ObservableObject {
         } else {
             lastError = "当前镜头已锁定或台词过短，无需拆分。"
             Haptics.warning()
+        }
+    }
+
+    func allowedDurations(for shot: WuMindDramaShot) -> [Int] {
+        let modelSeconds = resolvedManagedVideoModel(for: shot)?.supportedParams?.seconds
+        let raw = (modelSeconds?.isEmpty == false ? modelSeconds! : shot.preferredEngine.supportedDurations)
+            .filter { $0 > 0 }
+        let sorted = Array(Set(raw)).sorted()
+        return sorted.isEmpty ? [5, 10] : sorted
+    }
+
+    /// Instant, zero-cost local fix that aligns a shot's target duration to a model-supported ladder step.
+    func oneTapApplyShotDuration(shotID: UUID, seconds: Int) {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        guard !project.shots[idx].isLocked else {
+            lastError = "该镜头已锁定，请先解锁后再调整时长。"
+            Haptics.warning()
+            return
+        }
+        let clamped = Double(max(2, min(30, seconds)))
+        project.shots[idx].durationSeconds = clamped
+        project.shots[idx].trimStartSeconds = 0
+        project.shots[idx].trimEndSeconds = clamped
+        project.shots[idx].userDidCustomTrim = false
+        project.updatedAt = Date()
+        persistProject()
+        lastError = nil
+        lastNotice = "已将第 \(idx + 1) 镜时长调整为 \(Int(clamped))s（未动首帧与台词）。"
+        Haptics.success()
+    }
+
+    /// One-tap AI rewrite for a single shot's dialogue to fit `targetSeconds` naturally (expand or tighten).
+    func oneTapAIRepairShotDialogue(
+        shotID: UUID,
+        targetSeconds: Int,
+        mode: WuMindDialoguePacingRepairMode,
+        using chatStore: WuMindStore
+    ) {
+        guard !fixingPacingShotIDs.contains(shotID),
+              let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+        let snapshotShot = project.shots[idx]
+        guard !snapshotShot.isLocked else {
+            lastError = "该镜头已锁定，请先解锁后再润色台词。"
+            Haptics.warning()
+            return
+        }
+        let snapshotProject = project
+        let charName = snapshotProject.character(for: snapshotShot)?.name ?? "角色"
+        let clampedTarget = max(3, min(30, targetSeconds))
+        let prompt = WuMindShortDramaEngine.singleShotDialoguePacingRepairPrompt(
+            shot: snapshotShot,
+            characterName: charName,
+            projectTitle: snapshotProject.title,
+            targetSeconds: clampedTarget,
+            mode: mode
+        )
+        fixingPacingShotIDs.insert(shotID)
+        lastError = nil
+        Task { @MainActor [weak self] in
+            defer { self?.fixingPacingShotIDs.remove(shotID) }
+            guard let self else { return }
+            do {
+                let res = try await chatStore.runStatelessChat(
+                    messages: [AIProviderMessage(role: .user, text: prompt)],
+                    systemPrompt: "你是微短剧台词精修编剧，严格只返回合法 JSON 对象 {\"dialogue\":\"...\"}，不要 markdown 或解释。",
+                    deepThinking: false,
+                    overrideModelID: nil,
+                    includeWarningsInAnswer: false
+                )
+                let map = WuMindShortDramaEngine.parseDialoguePacingRepairMap(from: res.answer)
+                guard let newDialogue = map["dialogue"] ?? map[shotID.uuidString] ?? map.values.first,
+                      !newDialogue.isEmpty else {
+                    self.lastError = "AI 润色返回格式异常，已保留原台词，请重试。"
+                    Haptics.warning()
+                    return
+                }
+                guard let curIdx = self.project.shots.firstIndex(where: { $0.id == shotID }) else { return }
+                self.project.shots[curIdx].dialogue = newDialogue
+                self.project.shots[curIdx].subtitleText = newDialogue
+                if Int(self.project.shots[curIdx].durationSeconds.rounded()) != clampedTarget {
+                    self.project.shots[curIdx].durationSeconds = Double(clampedTarget)
+                    self.project.shots[curIdx].trimStartSeconds = 0
+                    self.project.shots[curIdx].trimEndSeconds = Double(clampedTarget)
+                    self.project.shots[curIdx].userDidCustomTrim = false
+                }
+                self.project.updatedAt = Date()
+                self.persistProject()
+                let actionLabel = mode == .expandToFit ? "已补足台词" : "已精简台词并缩至 \(clampedTarget)s"
+                self.lastNotice = "第 \(curIdx + 1) 镜\(actionLabel)，已保留锁脸与首帧图。"
+                Haptics.success()
+            } catch is CancellationError {
+                // Clean cancellation
+            } catch {
+                self.lastError = "AI 台词润色失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                Haptics.warning()
+            }
+        }
+    }
+
+    /// One-tap zero-cost batch fix across all unlocked unrendered shots: aligns direct ladder steps and splits extreme over-budget lines.
+    func oneTapFixAllPacingLocally() {
+        var adjustedCount = 0
+        var splitCount = 0
+        var remainingNeedAI = 0
+        var updated = project
+        let shotIDs = updated.shots.map(\.id)
+
+        for sid in shotIDs {
+            guard let idx = updated.shots.firstIndex(where: { $0.id == sid }) else { continue }
+            let shot = updated.shots[idx]
+            guard !shot.isLocked, !shot.isRendered else { continue }
+            let ladder = allowedDurations(for: shot)
+            let opts = WuMindShortDramaEngine.pacingFixOptions(for: shot, allowedDurations: ladder)
+            guard opts.isUnderBudget || opts.isOverBudget else { continue }
+
+            if let direct = opts.directDurationTarget {
+                updated.shots[idx].durationSeconds = Double(direct)
+                updated.shots[idx].trimStartSeconds = 0
+                updated.shots[idx].trimEndSeconds = Double(direct)
+                updated.shots[idx].userDidCustomTrim = false
+                adjustedCount += 1
+            } else if opts.canSplitShot {
+                let before = updated.shots.count
+                updated = WuMindShortDramaEngine.splitOverBudgetDialogueShot(
+                    project: updated,
+                    shotID: sid,
+                    allowedDurations: ladder
+                )
+                if updated.shots.count > before {
+                    splitCount += 1
+                } else {
+                    remainingNeedAI += 1
+                }
+            } else {
+                remainingNeedAI += 1
+            }
+        }
+
+        if adjustedCount > 0 || splitCount > 0 {
+            updated.updatedAt = Date()
+            project = updated
+            if splitCount > 0 {
+                exportedMP4URL = nil
+                lastExportSummary = nil
+            }
+            persistProject()
+            lastError = nil
+            var parts: [String] = []
+            if adjustedCount > 0 { parts.append("调整时长 \(adjustedCount) 镜") }
+            if splitCount > 0 { parts.append("拆分超长台词 \(splitCount) 镜") }
+            let tail = remainingNeedAI > 0 ? "；另有 \(remainingNeedAI) 镜因模型档位跨度较大，建议点「AI 一键润色全部」。" : "。"
+            lastNotice = "已完成免费调优：\(parts.joined(separator: "、"))\(tail)"
+            Haptics.success()
+        } else if remainingNeedAI > 0 {
+            lastNotice = "有 \(remainingNeedAI) 镜无法仅靠改档位消除黄字（例如 [5,10]s 粗档位），请点「AI 一键润色全部」一次搞定。"
+            Haptics.tap()
+        } else {
+            lastNotice = "全部未出片镜头台词节奏已均衡。"
+            Haptics.success()
+        }
+    }
+
+    /// Runs free local duration alignment first, then batches ALL remaining flagged dialogues into a single LLM request.
+    func oneTapAIRepairAllFlaggedDialogues(using chatStore: WuMindStore) {
+        guard !isBatchFixingPacing else { return }
+        // Step 1: apply zero-cost local duration adjustments first (without splitting so shot IDs stay predictable).
+        var updated = project
+        var localAdjusted = 0
+        for i in updated.shots.indices {
+            let shot = updated.shots[i]
+            guard !shot.isLocked, !shot.isRendered else { continue }
+            let ladder = allowedDurations(for: shot)
+            let opts = WuMindShortDramaEngine.pacingFixOptions(for: shot, allowedDurations: ladder)
+            if let direct = opts.directDurationTarget {
+                updated.shots[i].durationSeconds = Double(direct)
+                updated.shots[i].trimStartSeconds = 0
+                updated.shots[i].trimEndSeconds = Double(direct)
+                updated.shots[i].userDidCustomTrim = false
+                localAdjusted += 1
+            }
+        }
+        if localAdjusted > 0 {
+            updated.updatedAt = Date()
+            project = updated
+            persistProject()
+        }
+
+        // Step 2: gather remaining flagged unlocked unrendered shots.
+        var batchEntries: [(index: Int, shot: WuMindDramaShot, characterName: String, targetSeconds: Int, mode: WuMindDialoguePacingRepairMode)] = []
+        for (idx, shot) in project.shots.enumerated() {
+            guard !shot.isLocked, !shot.isRendered else { continue }
+            let ladder = allowedDurations(for: shot)
+            let opts = WuMindShortDramaEngine.pacingFixOptions(for: shot, allowedDurations: ladder)
+            guard opts.isUnderBudget || opts.isOverBudget else { continue }
+            let mode: WuMindDialoguePacingRepairMode = opts.isUnderBudget ? .expandToFit : .tightenToFit
+            let charName = project.character(for: shot)?.name ?? "角色"
+            batchEntries.append((index: idx, shot: shot, characterName: charName, targetSeconds: opts.effectiveSeconds, mode: mode))
+        }
+
+        if batchEntries.isEmpty {
+            lastError = nil
+            lastNotice = localAdjusted > 0
+                ? "已通过本地调整时长修复全部 \(localAdjusted) 镜，未消耗 AI 额度。"
+                : "全部未出片镜头台词节奏已均衡，无需 AI 润色。"
+            Haptics.success()
+            return
+        }
+
+        let snapshotProjectID = project.id
+        let targetMap = Dictionary(uniqueKeysWithValues: batchEntries.map { ($0.shot.id, $0.targetSeconds) })
+        let prompt = WuMindShortDramaEngine.batchDialoguePacingRepairPrompt(shots: batchEntries, projectTitle: project.title)
+
+        isBatchFixingPacing = true
+        lastError = nil
+        lastNotice = "正在批量润色 \(batchEntries.count) 镜台词节奏（不改动首帧与角色资产）…"
+        Task { @MainActor [weak self] in
+            defer { self?.isBatchFixingPacing = false }
+            guard let self else { return }
+            do {
+                let res = try await chatStore.runStatelessChat(
+                    messages: [AIProviderMessage(role: .user, text: prompt)],
+                    systemPrompt: "你是微短剧台词精修编剧，严格只返回合法 JSON {\"repairs\":[{\"id\":\"...\",\"dialogue\":\"...\"}]}，禁止 markdown 或解释。",
+                    deepThinking: false,
+                    overrideModelID: nil,
+                    includeWarningsInAnswer: false
+                )
+                guard self.project.id == snapshotProjectID else { return }
+                let map = WuMindShortDramaEngine.parseDialoguePacingRepairMap(from: res.answer)
+                var aiFixed = 0
+                for (rawID, newLine) in map {
+                    guard let uid = UUID(uuidString: rawID),
+                          let curIdx = self.project.shots.firstIndex(where: { $0.id == uid }),
+                          !self.project.shots[curIdx].isLocked else { continue }
+                    self.project.shots[curIdx].dialogue = newLine
+                    self.project.shots[curIdx].subtitleText = newLine
+                    if let targetSec = targetMap[uid] {
+                        self.project.shots[curIdx].durationSeconds = Double(targetSec)
+                        self.project.shots[curIdx].trimStartSeconds = 0
+                        self.project.shots[curIdx].trimEndSeconds = Double(targetSec)
+                        self.project.shots[curIdx].userDidCustomTrim = false
+                    }
+                    aiFixed += 1
+                }
+                if aiFixed > 0 {
+                    self.project.updatedAt = Date()
+                    self.persistProject()
+                    let localPart = localAdjusted > 0 ? "本地调时 \(localAdjusted) 镜 + " : ""
+                    self.lastNotice = "已完成\(localPart)AI 润色 \(aiFixed) 镜，已完整保留首帧与角色定妆照。"
+                    Haptics.success()
+                } else {
+                    self.lastError = "批量润色返回格式异常，已保留原台词，可重试或单镜修复。"
+                    Haptics.warning()
+                }
+            } catch is CancellationError {
+                // Clean cancellation
+            } catch {
+                self.lastError = "AI 批量润色失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                Haptics.warning()
+            }
         }
     }
 

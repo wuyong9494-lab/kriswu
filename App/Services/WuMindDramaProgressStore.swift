@@ -7,9 +7,11 @@ final class WuMindDramaProgressStore: ObservableObject {
     static let shared = WuMindDramaProgressStore()
 
     @Published var activeShotProgressByID: [UUID: AIVideoTool.ProgressUpdate] = [:]
+    @Published var activeShotProgress: AIVideoTool.ProgressUpdate?
     @Published var batchProgressText: String = ""
     @Published var storyboardStatus: String = ""
     @Published var exportStatus: String = ""
+    @Published var keyframeBatchProgressText: String = ""
 
     private init() {}
 
@@ -23,6 +25,7 @@ final class WuMindDramaProgressStore: ObservableObject {
 
     func clearAllShots() {
         activeShotProgressByID.removeAll()
+        activeShotProgress = nil
         batchProgressText = ""
     }
 }

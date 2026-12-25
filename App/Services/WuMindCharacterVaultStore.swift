@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import UIKit
 
 /// Persistent cross-project Character Asset Vault (3-view turnaround face lock + fixed voice preset).
@@ -212,20 +213,143 @@ final class WuMindCharacterVaultStore: ObservableObject {
             c.countLimit = 80
             return c
         }()
+        let thumbnailCache: NSCache<NSString, UIImage> = {
+            let c = NSCache<NSString, UIImage>()
+            c.countLimit = 120
+            c.totalCostLimit = 32 * 1024 * 1024
+            return c
+        }()
     }
 
-    private static let imageCache = DecodedImageCache()
+    nonisolated private static let imageCache = DecodedImageCache()
+
+    /// O(1) cache key avoiding full-string trimming/splitting/counting on multi-hundred-KB base64 URIs.
+    nonisolated static func fastCacheKey(for base64OrURI: String?) -> String? {
+        guard let raw = base64OrURI, !raw.isEmpty else { return nil }
+        let utf8 = raw.utf8
+        let totalCount = utf8.count
+        let prefixScanLimit = min(totalCount, 64)
+        var startIdx = utf8.startIndex
+        let scanEnd = utf8.index(startIdx, offsetBy: prefixScanLimit)
+
+        // Skip leading ASCII whitespace in O(1)
+        while startIdx < scanEnd {
+            let b = utf8[startIdx]
+            if b == 0x20 || b == 0x0A || b == 0x0D || b == 0x09 {
+                startIdx = utf8.index(after: startIdx)
+            } else {
+                break
+            }
+        }
+        guard startIdx < utf8.endIndex else { return nil }
+
+        // If a data URI comma appears within the first 64 bytes, advance past it.
+        var commaIdx: String.UTF8View.Index?
+        var cur = startIdx
+        while cur < scanEnd {
+            if utf8[cur] == 0x2C { // ','
+                commaIdx = cur
+                break
+            }
+            cur = utf8.index(after: cur)
+        }
+        let payloadStart = commaIdx.map { utf8.index(after: $0) } ?? startIdx
+        guard payloadStart < utf8.endIndex else { return nil }
+
+        let payloadLen = utf8.distance(from: payloadStart, to: utf8.endIndex)
+        let headLen = min(32, payloadLen)
+        let headEnd = utf8.index(payloadStart, offsetBy: headLen)
+        let head = String(decoding: utf8[payloadStart..<headEnd], as: UTF8.self)
+
+        // Skip trailing ASCII whitespace in O(1) (at most 16 bytes)
+        var endIdx = utf8.endIndex
+        var trailingChecked = 0
+        while endIdx > payloadStart && trailingChecked < 16 {
+            let prev = utf8.index(before: endIdx)
+            let b = utf8[prev]
+            if b == 0x20 || b == 0x0A || b == 0x0D || b == 0x09 {
+                endIdx = prev
+                trailingChecked += 1
+            } else {
+                break
+            }
+        }
+        let trimmedLen = utf8.distance(from: payloadStart, to: endIdx)
+        guard trimmedLen > 0 else { return nil }
+        let tailLen = min(32, trimmedLen)
+        let tailStart = utf8.index(endIdx, offsetBy: -tailLen)
+        let tail = String(decoding: utf8[tailStart..<endIdx], as: UTF8.self)
+        return "\(trimmedLen)_\(head)_\(tail)"
+    }
+
+    nonisolated private static func payloadData(from base64OrURI: String) -> Data? {
+        let utf8 = base64OrURI.utf8
+        let scanLimit = min(utf8.count, 64)
+        var cur = utf8.startIndex
+        let scanEnd = utf8.index(cur, offsetBy: scanLimit)
+        var payloadStart = utf8.startIndex
+        while cur < scanEnd {
+            if utf8[cur] == 0x2C { // ','
+                payloadStart = utf8.index(after: cur)
+                break
+            }
+            cur = utf8.index(after: cur)
+        }
+        let slice = (payloadStart > utf8.startIndex) ? base64OrURI[payloadStart...] : base64OrURI[...]
+        return Data(base64Encoded: String(slice), options: .ignoreUnknownCharacters)
+    }
 
     static func decodeUIImage(from base64OrURI: String?) -> UIImage? {
-        guard let raw = base64OrURI?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        let clean = raw.components(separatedBy: ",").last ?? raw
-        let key = "\(clean.count)_\(clean.prefix(48))_\(clean.suffix(48))" as NSString
-        if let cached = imageCache.cache.object(forKey: key) {
+        guard let raw = base64OrURI, let key = fastCacheKey(for: raw) else { return nil }
+        let nsKey = key as NSString
+        if let cached = imageCache.cache.object(forKey: nsKey) {
             return cached
         }
-        guard let data = Data(base64Encoded: clean, options: .ignoreUnknownCharacters),
+        guard let data = payloadData(from: raw),
               let image = UIImage(data: data) else { return nil }
-        imageCache.cache.setObject(image, forKey: key)
+        imageCache.cache.setObject(image, forKey: nsKey)
         return image
+    }
+
+    /// Synchronous O(1) cache lookup for pre-downsampled thumbnails (zero flicker on SwiftUI reuse).
+    nonisolated static func cachedThumbnail(from base64OrURI: String?, maxPixelSize: Int) -> UIImage? {
+        guard let key = fastCacheKey(for: base64OrURI) else { return nil }
+        let thumbKey = "\(key)@\(maxPixelSize)" as NSString
+        return imageCache.thumbnailCache.object(forKey: thumbKey)
+    }
+
+    /// Decodes base64 and downsamples off the main thread using ImageIO, caching the resulting bitmap.
+    nonisolated static func decodeThumbnailOffMain(from base64OrURI: String?, maxPixelSize: Int) async -> UIImage? {
+        guard let raw = base64OrURI, let key = fastCacheKey(for: raw) else { return nil }
+        let thumbKey = "\(key)@\(maxPixelSize)"
+        if let cached = imageCache.thumbnailCache.object(forKey: thumbKey as NSString) {
+            return cached
+        }
+        if let fullCached = imageCache.cache.object(forKey: key as NSString) {
+            return fullCached
+        }
+        let targetMax = max(32, maxPixelSize)
+        return await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let data = payloadData(from: raw) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceShouldCache: false
+            ]
+            guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
+                return nil
+            }
+            let thumbOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: targetMax
+            ]
+            guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
+                return nil
+            }
+            let image = UIImage(cgImage: cgImage)
+            let cost = cgImage.bytesPerRow * cgImage.height
+            imageCache.thumbnailCache.setObject(image, forKey: thumbKey as NSString, cost: cost)
+            return image
+        }.value
     }
 }

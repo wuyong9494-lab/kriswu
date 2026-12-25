@@ -1761,6 +1761,68 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(decoded.budgetCapYuan, 45.0)
         XCTAssertFalse(decoded.allowSilentRefFallback)
     }
+
+    func testCoarseLadderPacingFixOptionsAndRepairJSONParsing() {
+        // 13 spoken chars + 3 punctuation -> est ~4.6s
+        let shot13Line = "裴相，这印右下角，怎么缺了一块？"
+        var shot13At6 = WuMindDramaShot(
+            title: "公主入殿",
+            sceneSetting: "金銮殿",
+            visualPrompt: "特写",
+            dialogue: shot13Line,
+            durationSeconds: 6.0
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.recommendedGenerationDuration(for: shot13At6, allowedDurations: [5, 10]),
+            5,
+            "13字台词在 6s 目标下不应被粗档位 [5,10] 强行拉至 10s"
+        )
+
+        shot13At6.durationSeconds = 10.0
+        let opts13At10 = WuMindShortDramaEngine.pacingFixOptions(for: shot13At6, allowedDurations: [5, 10])
+        XCTAssertTrue(opts13At10.isUnderBudget)
+        XCTAssertEqual(opts13At10.directDurationTarget, 5)
+        XCTAssertFalse(opts13At10.canSplitShot)
+
+        // 17 spoken chars + 3 punctuation -> est ~5.7s (under budget at 10s, cannot drop to 5s without tightening)
+        let shot17 = WuMindDramaShot(
+            title: "密令发难",
+            sceneSetting: "金銮殿",
+            visualPrompt: "中景",
+            dialogue: "密令盖着太子印玺，铁证如山。请陛下废储！",
+            durationSeconds: 10.0
+        )
+        let opts17 = WuMindShortDramaEngine.pacingFixOptions(for: shot17, allowedDurations: [5, 10])
+        XCTAssertTrue(opts17.isUnderBudget)
+        XCTAssertNil(opts17.directDurationTarget)
+        XCTAssertEqual(opts17.tightenToDurationTarget, 5)
+
+        // Over-budget dialogue (>10s) offers split option
+        let shotLong = WuMindDramaShot(
+            title: "当殿对质",
+            sceneSetting: "金銮殿",
+            visualPrompt: "近景",
+            dialogue: "陛下明鉴，这份所谓传位诏书不仅字迹模仿先帝，而且右下角玉玺印泥尚新，连先帝十年前摔缺的那一角都对不上，请陛下当殿查验！",
+            durationSeconds: 10.0
+        )
+        let optsLong = WuMindShortDramaEngine.pacingFixOptions(for: shotLong, allowedDurations: [5, 10])
+        XCTAssertTrue(optsLong.isOverBudget)
+        XCTAssertTrue(optsLong.canSplitShot)
+
+        // parseDialoguePacingRepairMap: single JSON, markdown-wrapped batch repairs, and Chinese quotes
+        let singleRaw = #"{"dialogue":"“裴相，你看这印玺缺角！”"}"#
+        let singleMap = WuMindShortDramaEngine.parseDialoguePacingRepairMap(from: singleRaw)
+        XCTAssertEqual(singleMap["dialogue"], "裴相，你看这印玺缺角！")
+
+        let testID = UUID().uuidString
+        let batchRaw = """
+        ```json
+        {"repairs":[{"id":"\(testID)","dialogue":"“密令印迹尚新，请陛下当殿彻查真伪！”"}]}
+        ```
+        """
+        let batchMap = WuMindShortDramaEngine.parseDialoguePacingRepairMap(from: batchRaw)
+        XCTAssertEqual(batchMap[testID], "密令印迹尚新，请陛下当殿彻查真伪！")
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {
