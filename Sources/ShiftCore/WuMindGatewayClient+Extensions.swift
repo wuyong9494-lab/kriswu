@@ -2181,6 +2181,8 @@ public struct WuMindOfficialProvidersAdminStatus: Codable, Equatable, Sendable {
     public struct KlingStatus: Codable, Equatable, Sendable {
         public let configured: Bool
         public let source: String
+        public let authMode: String?
+        public let apiKeyMasked: String?
         public let accessKeyMasked: String
         public let secretKeyMasked: String
         public let baseURL: String
@@ -2212,10 +2214,12 @@ public struct WuMindOfficialProvidersAdminStatus: Codable, Equatable, Sendable {
 
 public struct WuMindOfficialProvidersUpdatePayload: Codable, Equatable, Sendable {
     public struct KlingPatch: Codable, Equatable, Sendable {
+        public var apiKey: String?
         public var accessKey: String?
         public var secretKey: String?
         public var baseURL: String?
-        public init(accessKey: String? = nil, secretKey: String? = nil, baseURL: String? = nil) {
+        public init(apiKey: String? = nil, accessKey: String? = nil, secretKey: String? = nil, baseURL: String? = nil) {
+            self.apiKey = apiKey
             self.accessKey = accessKey
             self.secretKey = secretKey
             self.baseURL = baseURL

@@ -1208,13 +1208,15 @@ export function buildUpstreamSupplyEndpoints(upstreamProvider, env) {
       };
     }
     case "kling_official": {
+      const apiKey = (env.KLING_API_KEY || "").trim();
       const ak = (env.KLING_ACCESS_KEY || "").trim();
       const sk = (env.KLING_SECRET_KEY || "").trim();
-      if (!ak || !sk) return null;
-      const base = String(env.KLING_BASE_URL || "https://api.klingai.com").trim().replace(/\/+$/, "");
+      if (!apiKey && (!ak || !sk)) return null;
+      const base = String(env.KLING_BASE_URL || "https://api-beijing.klingai.com").trim().replace(/\/+$/, "");
       return {
         provider: "kling_official",
-        key: sk,
+        key: apiKey || sk,
+        apiKey,
         accessKey: ak,
         secretKey: sk,
         baseOrigin: base,

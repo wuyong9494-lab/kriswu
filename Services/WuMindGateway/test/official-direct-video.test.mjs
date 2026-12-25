@@ -7,6 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js";
 import {
   signKlingJWT,
+  buildKlingAuthToken,
+  getKlingOfficialConfig,
   buildOfficialChannelCapabilities,
   buildKlingOfficialVideoRequest,
   buildArkOfficialVideoRequest,
@@ -141,16 +143,16 @@ test("Official direct routing, /v1/public/capabilities, video-extend, lip-sync &
     const body = init.body ? JSON.parse(String(init.body)) : null;
     seenCalls.push({ url, method: init.method || "GET", auth: init.headers?.Authorization, body });
 
-    if (url.includes("api.klingai.com/v1/videos/image2video") && init.method === "POST") {
+    if (url.includes("klingai.com/v1/videos/image2video") && init.method === "POST") {
       return new Response(JSON.stringify({ code: 0, data: { task_id: "k_task_1", task_status: "submitted" } }), { status: 200 });
     }
-    if (url.includes("api.klingai.com/v1/videos/image2video/k_task_1")) {
+    if (url.includes("klingai.com/v1/videos/image2video/k_task_1")) {
       return new Response(JSON.stringify({ code: 0, data: { task_id: "k_task_1", task_status: "succeed", task_result: { videos: [{ id: "k_vid_1", url: "https://cdn.example.com/k.mp4" }] } } }), { status: 200 });
     }
-    if (url.includes("api.klingai.com/v1/videos/video-extend") && init.method === "POST") {
+    if (url.includes("klingai.com/v1/videos/video-extend") && init.method === "POST") {
       return new Response(JSON.stringify({ code: 0, data: { task_id: "k_ext_1", task_status: "submitted" } }), { status: 200 });
     }
-    if (url.includes("api.klingai.com/v1/videos/lip-sync") && init.method === "POST") {
+    if (url.includes("klingai.com/v1/videos/lip-sync") && init.method === "POST") {
       return new Response(JSON.stringify({ code: 0, data: { task_id: "k_ls_1", task_status: "submitted" } }), { status: 200 });
     }
     if (url.includes("ark.cn-beijing.volces.com/api/v3/contents/generations/tasks") && init.method === "POST") {
@@ -273,4 +275,28 @@ test("Official direct routing, /v1/public/capabilities, video-extend, lip-sync &
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test("getKlingOfficialConfig & buildKlingAuthToken prefer single API Key Bearer and default to api-beijing.klingai.com", async () => {
+  const singleCfg = getKlingOfficialConfig({ KLING_API_KEY: "kling_cn_single_key" });
+  assert.equal(singleCfg.authMode, "api_key");
+  assert.equal(singleCfg.baseOrigin, "https://api-beijing.klingai.com");
+  assert.equal(await buildKlingAuthToken(singleCfg), "kling_cn_single_key");
+
+  const dualCfg = getKlingOfficialConfig({
+    KLING_API_KEY: "kling_priority_key",
+    KLING_ACCESS_KEY: "ak_old",
+    KLING_SECRET_KEY: "sk_old",
+  });
+  assert.equal(dualCfg.authMode, "api_key");
+  assert.equal(await buildKlingAuthToken(dualCfg), "kling_priority_key");
+
+  const legacyCfg = getKlingOfficialConfig({
+    KLING_ACCESS_KEY: "ak_old",
+    KLING_SECRET_KEY: "sk_old",
+  });
+  assert.equal(legacyCfg.authMode, "jwt");
+  assert.equal(legacyCfg.baseOrigin, "https://api-beijing.klingai.com");
+  const jwt = await buildKlingAuthToken(legacyCfg, 1700000000);
+  assert.equal(jwt.split(".").length, 3);
 });

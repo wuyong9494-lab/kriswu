@@ -4996,6 +4996,7 @@ struct WuMindShortDramaAPISheet: View {
     @ObservedObject private var dramaStore = WuMindShortDramaStore.shared
 
     @State private var arkKeyInput = Keychain.volcengineArkAPIKey ?? ""
+    @State private var klingAPIKeyInput = Keychain.klingAPIKey ?? ""
     @State private var klingAKInput = Keychain.klingAccessKey ?? ""
     @State private var klingSKInput = Keychain.klingSecretKey ?? ""
     @State private var configuringProvider: AIProvider?
@@ -5056,13 +5057,19 @@ struct WuMindShortDramaAPISheet: View {
                 }
 
                 Section {
-                    SecureField("AccessKey (AK)", text: $klingAKInput)
+                    SecureField("可灵 API Key（新版单密钥，推荐）", text: $klingAPIKeyInput)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
-                    SecureField("SecretKey (SK)", text: $klingSKInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    DisclosureGroup("旧版 AK/SK 双密钥（兼容老密钥，可不填）") {
+                        SecureField("AccessKey (AK)", text: $klingAKInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+
+                        SecureField("SecretKey (SK)", text: $klingSKInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
 
                     Picker("可灵模型", selection: $dramaStore.klingModelName) {
                         Text("kling-v3（旗舰全能 · 音画同出）").tag("kling-v3")
@@ -5093,34 +5100,41 @@ struct WuMindShortDramaAPISheet: View {
                             klingRegionButton("国际新加坡", url: "https://api-singapore.klingai.com")
                             klingRegionButton("通用默认", url: "https://api.klingai.com")
                         }
-                        TextField("自定义 HTTPS 地址（留空默认 api.klingai.com）", text: $dramaStore.klingBaseURL)
+                        TextField("自定义 HTTPS 地址（留空默认 api-beijing.klingai.com）", text: $dramaStore.klingBaseURL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
-                        Text("国内人民币资源包请点「国内北京区」；AK/SK 在可灵开放平台控制台 → API 密钥管理新建获取。")
+                        Text("国内账号/资源包默认走「国内北京区」；新版单 API Key 直接 Bearer 鉴权，兼容旧版 AK/SK。")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
 
                     HStack {
-                        Button("保存可灵 AK/SK") {
+                        Button("保存可灵凭据") {
+                            _ = Keychain.setKlingAPIKey(klingAPIKeyInput)
                             _ = Keychain.setKlingAccessKey(klingAKInput)
                             _ = Keychain.setKlingSecretKey(klingSKInput)
-                            savedBanner = (klingAKInput.isEmpty || klingSKInput.isEmpty)
-                                ? "已清空可灵开放平台凭据。"
-                                : "已将可灵 AK/SK 加密存入本机 Keychain（发请求时本地实时签发 HS256 JWT）。"
+                            if Keychain.klingAPIKey != nil {
+                                savedBanner = "已将可灵 API Key 加密存入本机 Keychain（使用新版 Bearer 直连，默认国内北京区）。"
+                            } else if Keychain.klingAccessKey != nil && Keychain.klingSecretKey != nil {
+                                savedBanner = "已将可灵旧版 AK/SK 加密存入本机 Keychain（发请求时本地实时签发 HS256 JWT）。"
+                            } else {
+                                savedBanner = "已清空可灵开放平台凭据。"
+                            }
                             Haptics.success()
                         }
                         .font(.subheadline.weight(.bold))
                         Spacer()
-                        if Keychain.klingAccessKey != nil && Keychain.klingSecretKey != nil {
-                            Text("已配置").font(.caption.weight(.bold)).foregroundStyle(.green)
+                        if Keychain.hasKlingOfficialCredentials {
+                            Text(Keychain.klingAPIKey != nil ? "已配置 (API Key)" : "已配置 (AK/SK)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.green)
                         }
                     }
                 } header: {
-                    Text("可灵 AI 开放平台官方 API (HS256 JWT)")
+                    Text("可灵 AI 开放平台官方 API（国内默认北京区）")
                 } footer: {
-                    Text("AK/SK 在可灵开放平台控制台 → API 密钥管理新建获取（SK 仅创建时完整展示一次）。")
+                    Text("在可灵开发者平台 → API 密钥 → 新建 API 密钥，粘贴单个 API Key 即可使用（同时兼容旧版 AK/SK）。")
                 }
 
                 Section("已复用的国际视频引擎 Key") {
@@ -5148,7 +5162,7 @@ struct WuMindShortDramaAPISheet: View {
 
     private func klingRegionButton(_ title: String, url: String) -> some View {
         let selected = dramaStore.klingBaseURL.trimmingCharacters(in: .whitespacesAndNewlines) == url
-            || (url == "https://api.klingai.com" && dramaStore.klingBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            || (url == "https://api-beijing.klingai.com" && dramaStore.klingBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         return Button(title) {
             dramaStore.klingBaseURL = url
             Haptics.tap()

@@ -353,7 +353,7 @@ final class WuMindShortDramaStore: ObservableObject {
 
     private static func initialPreferredEngine() -> WuMindDramaVideoEngine {
         if Keychain.volcengineArkAPIKey != nil { return .seedance }
-        if Keychain.klingAccessKey != nil && Keychain.klingSecretKey != nil { return .kling }
+        if Keychain.hasKlingOfficialCredentials { return .kling }
         if Keychain.providerChatAPIKey(.grok) != nil { return .grok }
         if Keychain.providerChatAPIKey(.openAI) != nil { return .sora2 }
         if Keychain.providerChatAPIKey(.gemini) != nil { return .veo3 }
@@ -365,7 +365,7 @@ final class WuMindShortDramaStore: ObservableObject {
         case .seedance:
             return Keychain.volcengineArkAPIKey != nil
         case .kling:
-            return Keychain.klingAccessKey != nil && Keychain.klingSecretKey != nil
+            return Keychain.hasKlingOfficialCredentials
         case .grok:
             return Keychain.providerChatAPIKey(.grok) != nil
         case .sora2:
@@ -4767,6 +4767,7 @@ final class WuMindShortDramaStore: ObservableObject {
         let arkKey = !useManaged && engine == .seedance ? (Keychain.volcengineArkAPIKey ?? "") : ""
         let arkModel = arkModelID
         let arkURL = arkBaseURL.isEmpty ? nil : arkBaseURL
+        let klingAPIKey = !useManaged && engine == .kling ? (Keychain.klingAPIKey ?? "") : ""
         let klingAK = !useManaged && engine == .kling ? (Keychain.klingAccessKey ?? "") : ""
         let klingSK = !useManaged && engine == .kling ? (Keychain.klingSecretKey ?? "") : ""
         let klingModel = klingModelName
@@ -5115,6 +5116,7 @@ final class WuMindShortDramaStore: ObservableObject {
                         durationSeconds: durationInt,
                         referenceImageBase64: chosenRefBase64,
                         config: .init(
+                            apiKey: klingAPIKey,
                             accessKey: klingAK,
                             secretKey: klingSK,
                             modelName: klingModel,

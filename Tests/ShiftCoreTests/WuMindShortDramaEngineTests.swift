@@ -2659,6 +2659,27 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(decoded.characters.first(where: { $0.id == su.id })?.portraitRevision, 2)
         XCTAssertTrue(decoded.shots[2].needsVisualReview)
     }
+
+    func testKlingOfficialClientDualModeBearerAndLegacyJWTAuth() throws {
+        XCTAssertEqual(KlingOfficialVideoClient.defaultBaseURL, "https://api-beijing.klingai.com")
+
+        // Single API Key returns raw Bearer token without JWT signing
+        let apiKeyConfig = KlingOfficialVideoClient.Config(apiKey: "  kling_single_key_12345  ")
+        XCTAssertEqual(try KlingOfficialVideoClient.resolveBearerToken(config: apiKeyConfig), "kling_single_key_12345")
+
+        // When both single API Key and legacy AK/SK are set, single API Key takes priority
+        let dualConfig = KlingOfficialVideoClient.Config(
+            apiKey: "kling_priority_key",
+            accessKey: "ak_legacy",
+            secretKey: "sk_legacy"
+        )
+        XCTAssertEqual(try KlingOfficialVideoClient.resolveBearerToken(config: dualConfig), "kling_priority_key")
+
+        // Legacy AK/SK falls back to 3-part HS256 JWT
+        let legacyConfig = KlingOfficialVideoClient.Config(accessKey: "ak_legacy", secretKey: "sk_legacy")
+        let jwt = try KlingOfficialVideoClient.resolveBearerToken(config: legacyConfig)
+        XCTAssertEqual(jwt.split(separator: ".").count, 3)
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

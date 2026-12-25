@@ -60,6 +60,7 @@ import {
   getVolcengineArkConfig,
   getVolcengineVisualConfig,
   signKlingJWT,
+  buildKlingAuthToken,
   maskSecret,
   validateHttpsOrigin,
   encryptOfficialCredentials,
@@ -4400,10 +4401,11 @@ async function handlePublicModels(request, env) {
   });
 }
 
-const GATEWAY_VERSION = "2026.12.25-image-dual-route-nine-gates-quality-dedup-settlement";
+const GATEWAY_VERSION = "2026.12.25-image-dual-route-kling-apikey-dual-auth";
 
 const OFFICIAL_CRED_CONFIG_KEY = "official_video_credentials_enc";
 const OFFICIAL_CRED_KEYS = [
+  "KLING_API_KEY",
   "KLING_ACCESS_KEY",
   "KLING_SECRET_KEY",
   "KLING_BASE_URL",
@@ -4477,10 +4479,12 @@ function buildOfficialProvidersMaskedResponse(env, stored) {
     providers: {
       kling: {
         configured: Boolean(kling),
-        source: sourceFor(["KLING_ACCESS_KEY", "KLING_SECRET_KEY"]),
+        source: sourceFor(["KLING_API_KEY", "KLING_ACCESS_KEY", "KLING_SECRET_KEY"]),
+        authMode: kling?.authMode || "none",
+        apiKeyMasked: maskSecret(env?.KLING_API_KEY),
         accessKeyMasked: maskSecret(env?.KLING_ACCESS_KEY),
         secretKeyMasked: maskSecret(env?.KLING_SECRET_KEY),
-        baseURL: String(env?.KLING_BASE_URL || "https://api.klingai.com"),
+        baseURL: String(env?.KLING_BASE_URL || "https://api-beijing.klingai.com"),
       },
       ark: {
         configured: Boolean(ark),
@@ -4525,6 +4529,7 @@ async function handleAdminSaveOfficialProviders(request, env) {
   const stored = { ...(await loadStoredOfficialCredentials(env)) };
   const clearProvider = String(body.clearProvider || "").trim().toLowerCase();
   if (clearProvider === "kling") {
+    delete stored.KLING_API_KEY;
     delete stored.KLING_ACCESS_KEY;
     delete stored.KLING_SECRET_KEY;
     delete stored.KLING_BASE_URL;
@@ -4541,6 +4546,7 @@ async function handleAdminSaveOfficialProviders(request, env) {
 
   if (body.kling && typeof body.kling === "object") {
     const k = body.kling;
+    if (typeof k.apiKey === "string" && k.apiKey.trim()) stored.KLING_API_KEY = k.apiKey.trim();
     if (typeof k.accessKey === "string" && k.accessKey.trim()) stored.KLING_ACCESS_KEY = k.accessKey.trim();
     if (typeof k.secretKey === "string" && k.secretKey.trim()) stored.KLING_SECRET_KEY = k.secretKey.trim();
     if (typeof k.baseURL === "string") {
@@ -4601,22 +4607,23 @@ async function handleAdminTestOfficialProvider(request, env) {
   try {
     if (provider === "kling") {
       const cfg = getKlingOfficialConfig(effective);
-      if (!cfg) return json({ ok: false, reachable: false, authValid: false, latencyMs: 0, message: "尚未配置可灵 Access Key / Secret Key。" }, 400);
-      const jwt = await signKlingJWT(cfg.accessKey, cfg.secretKey);
+      if (!cfg) return json({ ok: false, reachable: false, authValid: false, latencyMs: 0, message: "尚未配置可灵 API Key（或旧版 Access Key / Secret Key）。" }, 400);
+      const token = await buildKlingAuthToken(cfg);
       const res = await upstreamFetch(`${cfg.baseOrigin}/v1/videos/text2video?pageNum=1&pageSize=1`, {
         method: "GET",
-        headers: { Authorization: `Bearer ${jwt}` },
+        headers: { Authorization: `Bearer ${token}` },
       }, 15_000);
       const latencyMs = Date.now() - start;
       const authValid = res.status !== 401 && res.status !== 403 && res.ok;
+      const modeLabel = cfg.authMode === "api_key" ? "API Key Bearer" : "旧版 AK/SK JWT";
       return json({
         ok: authValid,
         reachable: true,
         authValid,
         latencyMs,
         message: authValid
-          ? `可灵官方接口连通正常（HTTP ${res.status}，${latencyMs}ms）。`
-          : `可灵接口返回 HTTP ${res.status}，请核对 Access Key / Secret Key 或账户余额。`,
+          ? `可灵官方接口连通正常（${modeLabel} · ${cfg.baseOrigin} · HTTP ${res.status}，${latencyMs}ms）。`
+          : `可灵接口返回 HTTP ${res.status}（${modeLabel} · ${cfg.baseOrigin}），请核对密钥、国内/国际区域地址或账户余额。`,
       });
     }
     if (provider === "ark") {

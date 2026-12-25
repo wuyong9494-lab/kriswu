@@ -1441,9 +1441,10 @@ struct WuMindAdminOfficialProvidersSection: View {
     @State private var testResults: [String: WuMindOfficialProviderTestResult] = [:]
 
     // Kling drafts
+    @State private var klingAPIKey = ""
     @State private var klingAK = ""
     @State private var klingSK = ""
-    @State private var klingBaseURL = "https://api.klingai.com"
+    @State private var klingBaseURL = "https://api-beijing.klingai.com"
 
     // Volcengine Ark / Seedance drafts
     @State private var arkAPIKey = ""
@@ -1477,25 +1478,37 @@ struct WuMindAdminOfficialProvidersSection: View {
                 // 1. Kling Open Platform
                 providerCard(
                     title: "可灵 AI 官方直连（Kling）",
-                    subtitle: "解锁独立对口型、原生延长、6轴运镜与动态笔刷",
+                    subtitle: "解锁独立对口型、原生延长、6轴运镜与动态笔刷（默认国内北京区）",
                     configured: status?.providers.kling.configured == true,
                     source: status?.providers.kling.source ?? "none",
                     providerKey: "kling",
                     testResult: testResults["kling"]
                 ) {
-                    if let ak = status?.providers.kling.accessKeyMasked, !ak.isEmpty {
-                        Text("已保存 AK：\(ak) · SK：\(status?.providers.kling.secretKeyMasked ?? "••••")")
+                    if let key = status?.providers.kling.apiKeyMasked, !key.isEmpty {
+                        Text("已保存 API Key：\(key)（新版 Bearer 直连）")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    SecureField("Access Key（留空保持不变）", text: $klingAK)
+                    if let ak = status?.providers.kling.accessKeyMasked, !ak.isEmpty {
+                        Text("已保存旧版 AK：\(ak) · SK：\(status?.providers.kling.secretKeyMasked ?? "••••")")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    SecureField("可灵 API Key（新版单密钥，留空保持不变）", text: $klingAPIKey)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .textFieldStyle(.roundedBorder)
-                    SecureField("Secret Key（留空保持不变）", text: $klingSK)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .textFieldStyle(.roundedBorder)
+                    DisclosureGroup("旧版 AK/SK 双密钥（兼容老密钥，可不填）") {
+                        SecureField("Access Key（留空保持不变）", text: $klingAK)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .textFieldStyle(.roundedBorder)
+                        SecureField("Secret Key（留空保持不变）", text: $klingSK)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    .font(.caption)
                     HStack(spacing: 8) {
                         ForEach([
                             ("国内北京区", "https://api-beijing.klingai.com"),
@@ -1515,23 +1528,24 @@ struct WuMindAdminOfficialProvidersSection: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    TextField("Base URL（默认 https://api.klingai.com）", text: $klingBaseURL)
+                    TextField("Base URL（默认 https://api-beijing.klingai.com）", text: $klingBaseURL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                         .textFieldStyle(.roundedBorder)
-                    Text("国内人民币资源包请点「国内北京区」；AK/SK 在可灵开放平台控制台 → API 密钥管理新建获取。")
+                    Text("国内账号/资源包默认走「国内北京区」；在可灵开发者平台 → API 密钥 → 新建 API 密钥复制粘贴即可。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 } onSave: {
                     savePayload(
                         .init(kling: .init(
+                            apiKey: klingAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : klingAPIKey,
                             accessKey: klingAK.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : klingAK,
                             secretKey: klingSK.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : klingSK,
                             baseURL: klingBaseURL
                         )),
                         label: "可灵官方直连",
-                        clearDrafts: { klingAK = ""; klingSK = "" }
+                        clearDrafts: { klingAPIKey = ""; klingAK = ""; klingSK = "" }
                     )
                 } onTest: {
                     runTest(provider: "kling")

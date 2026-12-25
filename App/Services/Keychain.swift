@@ -14,6 +14,7 @@ enum Keychain {
         case wumindGatewayAdminSecret
         case externalAuthToken
         case volcengineArkAPIKey
+        case klingAPIKey
         case klingAccessKey
         case klingSecretKey
         case douyinOpenID
@@ -182,6 +183,15 @@ enum Keychain {
         setDeviceOnly(value.trimmingCharacters(in: .whitespacesAndNewlines), for: .volcengineArkAPIKey)
     }
 
+    static var klingAPIKey: String? {
+        let token = get(.klingAPIKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (token?.isEmpty == false) ? token : nil
+    }
+    @discardableResult
+    static func setKlingAPIKey(_ value: String) -> Bool {
+        setDeviceOnly(value.trimmingCharacters(in: .whitespacesAndNewlines), for: .klingAPIKey)
+    }
+
     static var klingAccessKey: String? {
         let token = get(.klingAccessKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (token?.isEmpty == false) ? token : nil
@@ -198,6 +208,10 @@ enum Keychain {
     @discardableResult
     static func setKlingSecretKey(_ value: String) -> Bool {
         setDeviceOnly(value.trimmingCharacters(in: .whitespacesAndNewlines), for: .klingSecretKey)
+    }
+
+    static var hasKlingOfficialCredentials: Bool {
+        klingAPIKey != nil || (klingAccessKey != nil && klingSecretKey != nil)
     }
 
     static var douyinOpenID: String? {
@@ -240,7 +254,7 @@ enum Keychain {
         switch key {
         case .deepSeekPlanAPIKey, .openAIChatAPIKey, .geminiChatAPIKey, .claudeChatAPIKey, .grokChatAPIKey,
              .githubPAT, .wumindGatewayUserToken, .wumindGatewayAdminSecret, .externalAuthToken,
-             .volcengineArkAPIKey, .klingAccessKey, .klingSecretKey,
+             .volcengineArkAPIKey, .klingAPIKey, .klingAccessKey, .klingSecretKey,
              .douyinOpenID, .douyinAccessToken, .tripoAPIKey, .wumindPendingIAPQueue, .aihubmixAPIKey,
              .workBuddyPlannerSession:
             return true

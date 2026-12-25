@@ -38,6 +38,7 @@ import {
 import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
 import {
   signKlingJWT,
+  buildKlingAuthToken,
   getKlingOfficialConfig,
   getVolcengineArkConfig,
   cameraControlFallbackPrompt,
@@ -1027,7 +1028,7 @@ export async function handleManagedVideoCreate(request, env, {
     let lastHeaders = null;
     let lastBodyObj = null;
     if (klingDirect) {
-      const jwtToken = await signKlingJWT(klingDirect.accessKey, klingDirect.secretKey);
+      const jwtToken = await buildKlingAuthToken(klingDirect);
       const rawNegPrompt = typeof body.negative_prompt === "string"
         ? body.negative_prompt.trim()
         : (typeof body.negativePrompt === "string" ? body.negativePrompt.trim() : "");
@@ -1798,7 +1799,7 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
       : `${pollBase}/${encodeURIComponent(job.upstream_job_id)}`;
   const headers = { Accept: "application/json", ...(supply.extraHeaders || {}) };
   if (isKlingOfficial) {
-    const jwt = await signKlingJWT(supply.accessKey, supply.secretKey);
+    const jwt = await buildKlingAuthToken(supply);
     headers.Authorization = `Bearer ${jwt}`;
   } else if (supply.style === "gemini") {
     headers["x-goog-api-key"] = supply.key;
@@ -2056,7 +2057,7 @@ export async function handleManagedVideoContent(request, env, jobID, { json, aut
   const parsedSupply = new URL(supply.baseOrigin);
   if (parsedContent.host.toLowerCase() === parsedSupply.host.toLowerCase()) {
     if (supply.style === "kling_official") {
-      const jwt = await signKlingJWT(supply.accessKey, supply.secretKey);
+      const jwt = await buildKlingAuthToken(supply);
       headers.Authorization = `Bearer ${jwt}`;
     } else if (supply.style === "gemini") {
       headers["x-goog-api-key"] = supply.key;
@@ -2159,7 +2160,7 @@ export async function handleManagedVideoExtend(request, env, {
       if (!capCheck.allowed) return json({ error: capCheck.error, code: capCheck.code }, capCheck.status);
     }
 
-    const jwt = await signKlingJWT(klingDirect.accessKey, klingDirect.secretKey);
+    const jwt = await buildKlingAuthToken(klingDirect);
     const extReq = buildKlingOfficialExtendRequest(klingDirect, {
       upstreamTaskID: sourceJob.upstream_job_id,
       prompt,
@@ -2261,9 +2262,9 @@ export async function handleManagedVideoLipSync(request, env, {
   const klingDirect = getKlingOfficialConfig(env);
   if (!klingDirect) {
     return json({
-      error: "独立对口型需要开通可灵官方直连：请直接前往 App「管理后台 → 官方直连 API 配置」填写可灵 Access Key 与 Secret Key（保存即生效，无需改代码或登录 Cloudflare）。当前可先使用支持原生音的模型或免费本地配音混流。",
+      error: "独立对口型需要开通可灵官方直连：请直接前往 App「管理后台 → 官方直连 API 配置」填写可灵 API Key（或旧版 Access Key 与 Secret Key，保存即生效）。当前可先使用支持原生音的模型或免费本地配音混流。",
       code: "official_kling_required",
-      requiredEnvKeys: ["KLING_ACCESS_KEY", "KLING_SECRET_KEY"],
+      requiredEnvKeys: ["KLING_API_KEY", "KLING_ACCESS_KEY", "KLING_SECRET_KEY"],
     }, 503);
   }
 
@@ -2314,7 +2315,7 @@ export async function handleManagedVideoLipSync(request, env, {
     if (!capCheck.allowed) return json({ error: capCheck.error, code: capCheck.code }, capCheck.status);
   }
 
-  const jwt = await signKlingJWT(klingDirect.accessKey, klingDirect.secretKey);
+  const jwt = await buildKlingAuthToken(klingDirect);
   const lsReq = buildKlingOfficialLipSyncRequest(klingDirect, {
     upstreamVideoID: !resolvedVideoURL && sourceJob?.upstream_route === "kling_official" ? sourceJob.upstream_job_id : null,
     videoURL: resolvedVideoURL || null,

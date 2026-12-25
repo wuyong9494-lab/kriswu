@@ -138,16 +138,30 @@ export async function decryptOfficialCredentials(cipherText, secret) {
   return parsed && typeof parsed === "object" ? parsed : {};
 }
 
+export async function buildKlingAuthToken(config, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const apiKey = String(config?.apiKey || "").trim();
+  if (apiKey) return apiKey;
+  const accessKey = String(config?.accessKey || "").trim();
+  const secretKey = String(config?.secretKey || "").trim();
+  if (accessKey && secretKey) {
+    return await signKlingJWT(accessKey, secretKey, nowSeconds);
+  }
+  throw new Error("Missing KLING_API_KEY or KLING_ACCESS_KEY + KLING_SECRET_KEY");
+}
+
 export function getKlingOfficialConfig(env) {
+  const apiKey = String(env?.KLING_API_KEY || "").trim();
   const accessKey = String(env?.KLING_ACCESS_KEY || "").trim();
   const secretKey = String(env?.KLING_SECRET_KEY || "").trim();
-  if (!accessKey || !secretKey) return null;
-  const rawBase = String(env?.KLING_BASE_URL || "https://api.klingai.com").trim().replace(/\/+$/, "");
+  if (!apiKey && (!accessKey || !secretKey)) return null;
+  const rawBase = String(env?.KLING_BASE_URL || "https://api-beijing.klingai.com").trim().replace(/\/+$/, "");
   return {
     provider: "kling_official",
+    authMode: apiKey ? "api_key" : "jwt",
+    apiKey,
     accessKey,
     secretKey,
-    baseOrigin: rawBase || "https://api.klingai.com",
+    baseOrigin: rawBase || "https://api-beijing.klingai.com",
   };
 }
 
@@ -199,7 +213,7 @@ export function buildOfficialChannelCapabilities(env) {
       arkLastFrameChain: Boolean(ark),
     },
     setupEnvKeys: {
-      kling: ["KLING_ACCESS_KEY", "KLING_SECRET_KEY"],
+      kling: ["KLING_API_KEY", "KLING_ACCESS_KEY", "KLING_SECRET_KEY"],
       volcengineArk: ["VOLCENGINE_ARK_API_KEY"],
       volcengineVisual: ["VOLCENGINE_ACCESS_KEY", "VOLCENGINE_SECRET_KEY"],
     },

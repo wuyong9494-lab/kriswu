@@ -329,10 +329,11 @@ public struct VolcengineArkSeedanceClient: Sendable {
 /// `POST /v1/videos/text2video` or `/v1/videos/image2video` with HS256 JWT authentication.
 /// Strictly uses official AK/SK (never consumer Kling memberships) and isolates JWT from CDN downloads.
 public struct KlingOfficialVideoClient: Sendable {
-    public static let defaultBaseURL = "https://api.klingai.com"
+    public static let defaultBaseURL = "https://api-beijing.klingai.com"
     public static let defaultModelName = "kling-v1-6"
 
     public struct Config: Equatable, Sendable {
+        public var apiKey: String
         public var accessKey: String
         public var secretKey: String
         public var modelName: String
@@ -340,18 +341,28 @@ public struct KlingOfficialVideoClient: Sendable {
         public var baseURL: String?
 
         public init(
-            accessKey: String,
-            secretKey: String,
+            apiKey: String = "",
+            accessKey: String = "",
+            secretKey: String = "",
             modelName: String = KlingOfficialVideoClient.defaultModelName,
             mode: String = "std",
             baseURL: String? = nil
         ) {
+            self.apiKey = apiKey
             self.accessKey = accessKey
             self.secretKey = secretKey
             self.modelName = modelName
             self.mode = mode
             self.baseURL = baseURL
         }
+    }
+
+    public static func resolveBearerToken(config: Config) throws -> String {
+        let trimmedAPIKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedAPIKey.isEmpty {
+            return trimmedAPIKey
+        }
+        return try WuMindJWTAuth.makeKlingHS256JWT(accessKey: config.accessKey, secretKey: config.secretKey)
     }
 
     private static let metadataByteLimit = 2 * 1024 * 1024
@@ -390,7 +401,7 @@ public struct KlingOfficialVideoClient: Sendable {
             throw AIVideoToolError.invalidPrompt
         }
 
-        let jwt = try WuMindJWTAuth.makeKlingHS256JWT(accessKey: config.accessKey, secretKey: config.secretKey)
+        let jwt = try Self.resolveBearerToken(config: config)
         let baseURL = try ShortDramaVideoHTTP.validatedBaseURL(config.baseURL, defaultURL: Self.defaultBaseURL)
         let effectiveModel = config.modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? Self.defaultModelName : config.modelName.trimmingCharacters(in: .whitespacesAndNewlines)

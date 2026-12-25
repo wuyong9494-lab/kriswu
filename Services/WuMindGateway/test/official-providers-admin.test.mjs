@@ -136,4 +136,16 @@ test("admin official-providers routes encrypt secrets at rest, return masked vie
   assert.equal(cleared.data.providers.kling.configured, false);
   assert.equal(cleared.data.providers.ark.configured, true);
   assert.equal(cleared.data.capabilities.officialChannels.klingDirect, false);
+
+  // 7. Verify new 2026 single KLING_API_KEY saves with authMode=api_key, Beijing default, and no plaintext in D1
+  const savedSingle = await call("PUT", "/v1/admin/official-providers", {
+    kling: { apiKey: "kling_live_single_key_987654" },
+  }, adminHeaders);
+  assert.equal(savedSingle.status, 200);
+  assert.equal(savedSingle.data.providers.kling.configured, true);
+  assert.equal(savedSingle.data.providers.kling.authMode, "api_key");
+  assert.equal(savedSingle.data.providers.kling.apiKeyMasked, "kli••••7654");
+  assert.equal(savedSingle.data.providers.kling.baseURL, "https://api-beijing.klingai.com");
+  const row2 = sqlite.prepare("SELECT value FROM config WHERE key = 'official_video_credentials_enc'").get();
+  assert.ok(!row2.value.includes("kling_live_single_key_987654"));
 });
