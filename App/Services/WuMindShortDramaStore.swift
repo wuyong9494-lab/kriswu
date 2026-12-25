@@ -1724,6 +1724,7 @@ final class WuMindShortDramaStore: ObservableObject {
             refLabels.append(label)
         }
         var hasSceneReference = false
+        var isSameFramingContinuation = false
         if currentIdx > 0, labeledRefs.count < 4 {
             for j in stride(from: currentIdx - 1, through: 0, by: -1) {
                 let candidate = snapshotProject.shots[j]
@@ -1731,7 +1732,10 @@ final class WuMindShortDramaStore: ObservableObject {
                    let kfB64 = candidate.keyframeImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !kfB64.isEmpty,
                    let kfData = Data(base64Encoded: kfB64) {
-                    let label = "同场次「\(sceneLabel)」固定场景与光影基准图（必须保持同一室内装修/陈设/色温）"
+                    isSameFramingContinuation = WuMindShortDramaEngine.shouldInheritTailFrameAsKeyframe(from: candidate, to: currentShot)
+                    let label = isSameFramingContinuation
+                        ? "同场次「\(sceneLabel)」固定场景与光影基准图（必须保持同一室内装修/陈设/色温）"
+                        : "同场次「\(sceneLabel)」空间与光影参考（仅保留同一房间装修与色温，必须按本镜新景别「\(currentShot.cameraFraming.label)」重新构图，严禁照搬原构图）"
                     labeledRefs.append(.init(
                         data: kfData,
                         mimeType: "image/jpeg",
@@ -1760,6 +1764,53 @@ final class WuMindShortDramaStore: ObservableObject {
             refLabels.append(label)
             hasSceneReference = true
         }
+        // Cross-scene & cross-episode vehicle visual anchor (locks exact car model/color/interior without leaking room walls).
+        if !hasSceneReference,
+           labeledRefs.count < 4,
+           WuMindShortDramaEngine.shotInvolvesVehicle(currentShot) {
+            var vehicleRefData: Data?
+            var vehicleRefTag = "prev_vehicle"
+            if currentIdx > 0 {
+                for j in stride(from: currentIdx - 1, through: 0, by: -1) {
+                    let candidate = snapshotProject.shots[j]
+                    if WuMindShortDramaEngine.shotInvolvesVehicle(candidate),
+                       let kfB64 = candidate.keyframeImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !kfB64.isEmpty,
+                       let kfData = Data(base64Encoded: kfB64) {
+                        vehicleRefData = kfData
+                        vehicleRefTag = "vehicle_\(candidate.id.uuidString.prefix(8))"
+                        break
+                    }
+                }
+            }
+            if vehicleRefData == nil {
+                let earlierEpisodes = self.currentSeriesEpisodes
+                    .filter { $0.id != snapshotProject.id && $0.episodeNumber < snapshotProject.episodeNumber }
+                    .reversed()
+                for ep in earlierEpisodes where vehicleRefData == nil {
+                    for candidate in ep.shots.reversed() {
+                        if WuMindShortDramaEngine.shotInvolvesVehicle(candidate),
+                           let kfB64 = candidate.keyframeImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !kfB64.isEmpty,
+                           let kfData = Data(base64Encoded: kfB64) {
+                            vehicleRefData = kfData
+                            vehicleRefTag = "ep\(ep.episodeNumber)_vehicle_\(candidate.id.uuidString.prefix(8))"
+                            break
+                        }
+                    }
+                }
+            }
+            if let vehicleRefData {
+                let label = "同款座驾与外观/内饰视觉锚点（必须严格保持完全相同的车型、车身颜色与内饰风格，严禁换车）"
+                labeledRefs.append(.init(
+                    data: vehicleRefData,
+                    mimeType: "image/jpeg",
+                    filename: "\(vehicleRefTag).jpg",
+                    label: label
+                ))
+                refLabels.append(label)
+            }
+        }
         guard !labeledRefs.isEmpty else {
             return existing.isEmpty ? nil : existing
         }
@@ -1771,7 +1822,8 @@ final class WuMindShortDramaStore: ObservableObject {
             reshootInstruction: reshootInstruction,
             appearingCharacters: refreshedCast,
             referenceLabels: refLabels,
-            hasSceneReference: hasSceneReference
+            hasSceneReference: hasSceneReference,
+            isSameFramingContinuation: isSameFramingContinuation
         )
         let gatewayBaseURL = store.gatewayBaseURL
 
@@ -2906,7 +2958,7 @@ final class WuMindShortDramaStore: ObservableObject {
                        sIdx > 0 {
                         let prevShot = self.project.shots[sIdx - 1]
                         let curShot = self.project.shots[sIdx]
-                        if WuMindShortDramaEngine.isSameScene(prevShot, curShot),
+                        if WuMindShortDramaEngine.shouldInheritTailFrameAsKeyframe(from: prevShot, to: curShot),
                            let prevTake = prevShot.activeTake,
                            let prevURL = self.mediaURL(for: prevTake),
                            let tailB64 = await Self.extractVideoFrameBase64(url: prevURL, atFraction: 0.96, maxSide: 768),
@@ -3820,7 +3872,17 @@ final class WuMindShortDramaStore: ObservableObject {
         if !prev.sceneLibrary.isEmpty {
             for asset in prev.sceneLibrary {
                 let key = asset.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if !next.sceneLibrary.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key }) {
+                if let existingIdx = next.sceneLibrary.firstIndex(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key }) {
+                    if next.sceneLibrary[existingIdx].anchorImageBase64?.isEmpty != false {
+                        next.sceneLibrary[existingIdx].anchorImageBase64 = asset.anchorImageBase64
+                    }
+                    if next.sceneLibrary[existingIdx].stageMap == nil {
+                        next.sceneLibrary[existingIdx].stageMap = asset.stageMap
+                    }
+                    if next.sceneLibrary[existingIdx].keyProps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        next.sceneLibrary[existingIdx].keyProps = asset.keyProps
+                    }
+                } else {
                     next.sceneLibrary.append(asset)
                 }
             }
@@ -3837,6 +3899,21 @@ final class WuMindShortDramaStore: ObservableObject {
             }
             if let locked = matchedPrev.referenceImageBase64, !locked.isEmpty {
                 next.characters[idx].referenceImageBase64 = locked
+            }
+            if let side = matchedPrev.sideProfileImageBase64, !side.isEmpty {
+                next.characters[idx].sideProfileImageBase64 = side
+            }
+            if let full = matchedPrev.fullBodyImageBase64, !full.isEmpty {
+                next.characters[idx].fullBodyImageBase64 = full
+            }
+            if !matchedPrev.actorKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                next.characters[idx].actorKey = matchedPrev.actorKey
+            }
+            if matchedPrev.wardrobeTag.count > next.characters[idx].wardrobeTag.count {
+                next.characters[idx].wardrobeTag = matchedPrev.wardrobeTag
+            }
+            if matchedPrev.expressionNotes.count > next.characters[idx].expressionNotes.count {
+                next.characters[idx].expressionNotes = matchedPrev.expressionNotes
             }
             next.characters[idx].voicePreset = matchedPrev.voicePreset
             if matchedPrev.appearanceTag.count > next.characters[idx].appearanceTag.count {

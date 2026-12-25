@@ -1130,6 +1130,7 @@ public enum WuMindContinuityIssueKind: String, Codable, Equatable, Sendable {
     case causalRewind
     case highOverlap
     case duplicateDialogue
+    case propOrLogicMismatch
 }
 
 public struct WuMindContinuityIssue: Identifiable, Codable, Equatable, Sendable {
@@ -2552,14 +2553,22 @@ public enum WuMindShortDramaEngine {
             : shot.durationSeconds
         let targetInt = max(1, Int(ceil(needed - 0.05)))
         if let covering = sorted.first(where: { $0 >= targetInt }) {
-            // Avoid wasting credits & slowing speech on coarse ladders (e.g. [5, 10] for a 6s shot with a brief line).
+            // Avoid wasting credits, slowing speech, or triggering off-script filler actions on coarse ladders
+            // (e.g. [5, 10] for a 6s shot, or [5, 10, 15, 20, 30] on Wan 3.0 where 10s comfortably covers ~10s dialogue).
             if autoExtendForDialogue,
-               Double(covering) - shot.durationSeconds > 1.5,
-               let lower = sorted.last(where: { $0 < targetInt }),
-               shot.durationSeconds - Double(lower) <= 1.5 {
+               let lower = sorted.last(where: { $0 < covering }) {
                 let gap = Double(covering) - Double(lower)
-                let safetyMargin = gap >= 3.0 ? 0.15 : 0.5
-                if Double(lower) >= audit.estimatedSpeechSeconds + safetyMargin {
+                let deadAirIfCovering = Double(covering) - audit.estimatedSpeechSeconds
+                if Double(covering) - shot.durationSeconds > 1.5,
+                   shot.durationSeconds - Double(lower) <= 1.5 {
+                    let safetyMargin = gap >= 3.0 ? 0.15 : 0.5
+                    if Double(lower) >= audit.estimatedSpeechSeconds + safetyMargin {
+                        return lower
+                    }
+                } else if gap >= 4.0,
+                          deadAirIfCovering >= 3.8,
+                          Double(lower) >= 8.0,
+                          audit.estimatedSpeechSeconds <= Double(lower) + 0.7 {
                     return lower
                 }
             }
@@ -2794,6 +2803,93 @@ public enum WuMindShortDramaEngine {
         return false
     }
 
+    /// Tail-frame inheritance is safe ONLY for true single-camera continuations (same room, same framing, same speaker,
+    /// neither shot is a flashback). Across framing cuts (`中景→近景`) or speaker cuts (`助理→吴少`), blindly copying
+    /// the previous shot's tail frame produces identical overlapping keyframes!
+    public static func shouldInheritTailFrameAsKeyframe(
+        from prev: WuMindDramaShot,
+        to cur: WuMindDramaShot
+    ) -> Bool {
+        guard isSameScene(prev, cur),
+              !isFlashbackShot(prev),
+              !isFlashbackShot(cur),
+              prev.cameraFraming == cur.cameraFraming,
+              prev.characterID == cur.characterID else {
+            return false
+        }
+        return true
+    }
+
+    private static let vehicleKeywords: [String] = [
+        "豪车", "轿车", "汽车", "车门", "车灯", "车库", "车内", "车厢",
+        "方向盘", "副驾驶", "主驾驶", "驾驶座", "开车", "座驾",
+        "SUV", "suv", "跑车", "越野车", "奔驰", "宝马", "迈巴赫", "保时捷", "劳斯莱斯"
+    ]
+
+    public static func shotInvolvesVehicle(_ shot: WuMindDramaShot) -> Bool {
+        let hay = "\(shot.title) \(shot.sceneGroup) \(shot.sceneSetting) \(shot.actionBeat) \(shot.visualPrompt) \(shot.dialogue)"
+        return vehicleKeywords.contains(where: { hay.contains($0) })
+    }
+
+    public static func projectHasDedicatedDriver(_ project: WuMindShortDramaProject) -> Bool {
+        let driverRoles = ["司机", "驾驶员", "专车", "代驾"]
+        if project.characters.contains(where: { c in
+            driverRoles.contains(where: { c.name.contains($0) || c.roleSummary.contains($0) })
+        }) {
+            return true
+        }
+        let explicitDriverCues = ["专车司机", "司机开车", "助理开车"]
+        return project.shots.contains(where: { s in
+            explicitDriverCues.contains(where: { s.dialogue.contains($0) })
+        })
+    }
+
+    public static func extractedVehicleColor(in text: String) -> String? {
+        let colors = ["黑色", "白色", "银色", "红色", "蓝色", "灰色", "绿色", "金色", "暗灰"]
+        let vehicleNouns = ["豪车", "轿车", "汽车", "SUV", "suv", "跑车", "越野车", "座驾", "车", "奔驰", "宝马", "迈巴赫", "保时捷", "劳斯莱斯"]
+        for color in colors {
+            for noun in vehicleNouns {
+                if text.contains("\(color)\(noun)") || text.contains("\(color)的\(noun)") {
+                    return color
+                }
+            }
+        }
+        return nil
+    }
+
+    public static func vehicleAndPropContinuityDirective(
+        for shot: WuMindDramaShot,
+        project: WuMindShortDramaProject
+    ) -> String? {
+        guard shotInvolvesVehicle(shot) else { return nil }
+        var anchorCandidate = ""
+        for scene in project.sceneLibrary {
+            let text = "\(scene.keyProps) \(scene.layoutDescription)"
+            if vehicleKeywords.contains(where: { text.contains($0) }) {
+                let clean = scene.keyProps.trimmingCharacters(in: .whitespacesAndNewlines)
+                anchorCandidate = clean.isEmpty ? scene.layoutDescription.trimmingCharacters(in: .whitespacesAndNewlines) : clean
+                break
+            }
+        }
+        if anchorCandidate.isEmpty {
+            for s in project.shots where shotInvolvesVehicle(s) {
+                let hay = "\(s.title) \(s.sceneSetting) \(s.visualPrompt)"
+                if let color = extractedVehicleColor(in: hay) {
+                    anchorCandidate = "\(color)同款座驾（保持完全一致的车型、车身颜色、车灯造型与内饰色调）"
+                    break
+                }
+            }
+        }
+        let vehicleAnchor = anchorCandidate.isEmpty
+            ? "与全剧同一辆固定座驾（完全一致的车型、车身颜色、车灯造型与内饰色调）"
+            : String(anchorCandidate.prefix(60))
+
+        if !projectHasDedicatedDriver(project) {
+            return "【自驾与载具物理逻辑铁律（中国左舵）】本剧无专职司机，由主角亲自驾驶！全剧锁定同一辆座驾（\(vehicleAnchor)），跨镜/跨场/跨集严禁换车、严禁更换车身颜色或内饰！上车镜必须走向并拉开左侧主驾驶车门（严禁开右侧副驾驶门），上车前主驾驶座与车内必须空无一人，绝对禁止凭空出现剧本未写明的司机或乘客！驾驶镜必须由主角本人坐左侧主驾驶位手握方向盘，副驾驶位保持无人（除非剧本明确写明同乘角色）。"
+        }
+        return "【载具一致性铁律】全剧锁定同一辆座驾（\(vehicleAnchor)），跨镜/跨场/跨集严禁换车、严禁更改车型/颜色/内饰，严禁凭空增减乘车人数或互换司机与乘客座位。"
+    }
+
     /// Resolves the exact cut transition between two adjacent shots:
     /// explicit per-shot override > explicit project default > smart scene-aware auto transition.
     public static func resolvedTransition(
@@ -2883,6 +2979,7 @@ public enum WuMindShortDramaEngine {
     - 第 N+1 镜的起点必须严格发生在第 N 镜结束后的下一秒，严禁时间倒流或回溯！
     - 严禁“先离场再补走前说话”的因果倒置：若剧情为“说完话再转身离开”，必须要么同镜完成「说话→转身离开」，要么第 N 镜「说完台词（人仍在场、不离场）」→第 N+1 镜「转身离开/听者反应」；绝对禁止第 N 镜无台词先走、第 N+1 镜又倒回离开前说台词！
     - 相邻两镜严禁重复描写同一动作或台词：第 N 镜已做完的动作（如转身、推门、放下杯子、离场）绝不可在第 N+1 镜的 `actionBeat` 或 `visualPrompt` 中重演，每镜只推进新的动作与对白。
+    - 载具/座位/道具物理逻辑全剧统一：若主角独自开车（无剧本指定司机），严禁上车镜开副驾驶门或车内凭空坐司机、下镜又变自驾或换车型；重要道具与座驾必须在 sceneLibrary[].keyProps 写死品牌/车型/颜色与内饰，跨镜跨集严格一致。
     """
 
     public static func continuationShotsSystemPrompt(
@@ -3762,6 +3859,41 @@ public enum WuMindShortDramaEngine {
                     secondShotID: b.id,
                     summary: "第 \(idx + 1) 镜与第 \(idx + 2) 镜画面/动作重叠度达 \(pct)%，容易拍出两段重复画面。"
                 ))
+            }
+
+            // 4. Vehicle/seat/driver logic mismatch across consecutive vehicle shots
+            if shotInvolvesVehicle(a) && shotInvolvesVehicle(b) {
+                let passengerOrDriverCues = ["副驾驶", "司机", "后排", "专车"]
+                let selfDriveCues = ["自己开车", "主驾驶", "握方向盘", "亲自驾驶", "独自开车"]
+                let aFull = "\(a.title) \(a.actionBeat) \(a.visualPrompt) \(a.dialogue)"
+                let bFull = "\(b.title) \(b.actionBeat) \(b.visualPrompt) \(b.dialogue)"
+                let aPassenger = passengerOrDriverCues.contains(where: { aFull.contains($0) })
+                let bPassenger = passengerOrDriverCues.contains(where: { bFull.contains($0) })
+                let aSelfDrive = selfDriveCues.contains(where: { aFull.contains($0) })
+                let bSelfDrive = selfDriveCues.contains(where: { bFull.contains($0) })
+                let hasDriverCast = projectHasDedicatedDriver(project)
+                if !hasDriverCast && ((aPassenger && bSelfDrive) || (aSelfDrive && bPassenger)) {
+                    results.append(WuMindContinuityIssue(
+                        kind: .propOrLogicMismatch,
+                        firstShotIndex: idx,
+                        secondShotIndex: idx + 1,
+                        firstShotID: a.id,
+                        secondShotID: b.id,
+                        summary: "第 \(idx + 1) 镜与第 \(idx + 2) 镜存在自驾/副驾司机逻辑冲突（本剧未设定专职司机），建议统一为左侧主驾驶位自驾。"
+                    ))
+                }
+                if let colorA = extractedVehicleColor(in: aFull),
+                   let colorB = extractedVehicleColor(in: bFull),
+                   colorA != colorB {
+                    results.append(WuMindContinuityIssue(
+                        kind: .propOrLogicMismatch,
+                        firstShotIndex: idx,
+                        secondShotIndex: idx + 1,
+                        firstShotID: a.id,
+                        secondShotID: b.id,
+                        summary: "第 \(idx + 1) 镜（\(colorA)车）与第 \(idx + 2) 镜（\(colorB)车）座驾颜色前后不一致，建议统一车型与配色。"
+                    ))
+                }
             }
         }
         return results
@@ -4681,7 +4813,8 @@ public enum WuMindShortDramaEngine {
         reshootInstruction: String = "",
         appearingCharacters: [WuMindDramaCharacter] = [],
         referenceLabels: [String] = [],
-        hasSceneReference: Bool = false
+        hasSceneReference: Bool = false,
+        isSameFramingContinuation: Bool = false
     ) -> String {
         let style = project.visualStyleAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedStyle = style.isEmpty ? defaultVisualStyleAnchor(for: project.genre) : style
@@ -4729,10 +4862,19 @@ public enum WuMindShortDramaEngine {
             parts.append("场景光影：\(shot.sceneSetting)。")
         }
         if hasSceneReference {
-            parts.append("【场景空间严格连续】必须与同场次基准图保持完全相同的室内装修布局、桌椅材质、背景陈设、窗外天气与整体色温光影，严禁更换成街头、校园或其他无关地点。")
+            if isSameFramingContinuation {
+                parts.append("【场景空间严格连续】必须与同场次基准图保持完全相同的室内装修布局、桌椅材质、背景陈设、窗外天气与整体色温光影，严禁更换成街头、校园或其他无关地点。")
+            } else {
+                parts.append("【仅继承空间与光影，必须按本镜新景别重新构图】参考图仅用于锁定同一房间装修、家具材质、窗外景致与整体色温；必须严格按本镜指定景别（\(shot.cameraFraming.label)）与新机位角度重新构图，严禁照搬上一镜的画面构图或人物静止姿势！")
+            }
         }
         if !shot.cameraBlockingNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             parts.append("【机位与视线调度】\(shot.cameraBlockingNote)。")
+        }
+        if effectiveCast.count == 1 {
+            parts.append("【单人镜头·严禁多余人物】本镜画面内只允许出现「\(effectiveCast[0].name)」1 位人物！严禁在车内驾驶座、副驾驶座或背景中凭空添加剧本未写明的司机、保镖、乘客或路人！")
+        } else if effectiveCast.count >= 2 {
+            parts.append("【精确人数锁定】本镜画面内仅允许出现剧本指定的 \(effectiveCast.count) 位角色（\(effectiveCast.map(\.name).joined(separator: "、"))），严禁凭空增加剧本未写明的司机或路人！")
         }
         if !effectiveCast.isEmpty {
             let castLockLines = effectiveCast.map { c in
@@ -4742,8 +4884,11 @@ public enum WuMindShortDramaEngine {
             }.joined(separator: "、")
             parts.append("【全员严格锁脸锁装】画面中所有出镜角色必须与各自参考定妆照保持同一张脸、五官比例、肤色、发型与服装款式材质完全一致，禁止换脸、禁止串脸、禁止换装：\(castLockLines)。")
         }
+        if let vehicleRule = vehicleAndPropContinuityDirective(for: shot, project: project) {
+            parts.append(vehicleRule)
+        }
         if !shot.actionBeat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            parts.append("起始姿态：\(shot.actionBeat)。")
+            parts.append("【首帧起始瞬间 t=0s（严禁提前画出动作结局）】仅定格本镜动作刚开始前的第 0 秒起始瞬间（参考本镜起点：\(shot.actionBeat)），严禁把动作结束后的状态提前画在首帧（例如“走近车门亮灯”的首帧人物应距车门数步正要走近、车门紧闭，绝不可提前画成已拉开车门或已离场，否则视频会产生穿模瞬移）！")
         }
         parts.append("画面细节：\(shot.visualPrompt)。")
         let cleanReshoot = reshootInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4816,6 +4961,11 @@ public enum WuMindShortDramaEngine {
         if !shot.cameraBlockingNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             segments.append("【机位与视线调度】\(shot.cameraBlockingNote)。")
         }
+        if effectiveCast.count == 1 {
+            segments.append("【单人镜头·严禁多余人物】本镜画面内只允许出现「\(effectiveCast[0].name)」1 位人物！严禁在车内驾驶座、副驾驶座或背景中凭空添加剧本未写明的司机、保镖、乘客或路人！")
+        } else if effectiveCast.count >= 2 {
+            segments.append("【精确人数锁定】本镜画面内仅允许出现剧本指定的 \(effectiveCast.count) 位角色（\(effectiveCast.map(\.name).joined(separator: "、"))），严禁凭空增加剧本未写明的司机或路人！")
+        }
         if !effectiveCast.isEmpty {
             let dna = effectiveCast.map { c in
                 let wardrobe = c.wardrobeTag.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4826,8 +4976,11 @@ public enum WuMindShortDramaEngine {
                 : "【全员角色严格锁定｜禁止换脸换装串脸】出镜角色固定外形："
             segments.append("\(header)\(dna)。")
         }
+        if let vehicleRule = vehicleAndPropContinuityDirective(for: shot, project: project) {
+            segments.append(vehicleRule)
+        }
         if hasReferenceImage {
-            segments.append("【首帧参考图锁定】严格延续首帧中人物的头部朝向、五官、发型、肤色、服装与场景光影自然演绎动作，严禁变脸、严禁服装突变、严禁头部扭曲或双面双头。")
+            segments.append("【首帧参考图锁定与防瞬移铁律】动作必须严格从首帧人物当前精确坐标与朝向平滑起动、单向推进，严禁人物走过目标后再瞬移回原位、严禁凭空消失闪现、严禁变脸、严禁服装/车型突变、严禁头部扭曲或双面双头。")
         }
         if hasLastFrame {
             segments.append("【首尾帧过渡锁定】从首帧自然平滑运动并精准衔接至尾帧构图与人物姿态，避免跳切与人脸变形。")

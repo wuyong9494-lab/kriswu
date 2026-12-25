@@ -2117,7 +2117,7 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             characterID: hero.id,
             durationSeconds: 10.0
         )
-        let splitProj = WuMindShortDramaEngine.splitShotIntoTwoBeats(
+        let splitProj = WuMindShortDramaEngine.splitOverBudgetDialogueShot(
             project: WuMindShortDramaProject(title: "合同", premise: "测试", characters: [hero], shots: [longShot]),
             shotID: longShot.id,
             allowedDurations: [5, 10]
@@ -2129,6 +2129,181 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             WuMindShortDramaEngine.textBigramOverlap(splitProj.shots[0].visualPrompt, splitProj.shots[1].visualPrompt),
             0.55
         )
+    }
+
+    func testCinematographyFramingCutVehicleLogicAndWan3DurationCap() {
+        let wuShao = WuMindDramaCharacter(
+            name: "吴少",
+            roleSummary: "男主",
+            appearanceTag: "短发白衬衫黑西裤",
+            wardrobeTag: "白衬衫黑西裤",
+            voicePreset: .steadyMale
+        )
+        let assistant = WuMindDramaCharacter(
+            name: "助理",
+            roleSummary: "女助理",
+            appearanceTag: "齐肩发黑色职业装",
+            wardrobeTag: "黑色职业西装",
+            voicePreset: .brightFemale
+        )
+
+        // 1. Tail-frame inheritance blocked across framing cuts and speaker cuts
+        let shotMedAssistant = WuMindDramaShot(
+            title: "办公桌汇报",
+            cameraFraming: .medium,
+            sceneSetting: "高层办公室",
+            sceneGroup: "办公室",
+            visualPrompt: "中景",
+            dialogue: "今晚酒会您还出席吗？",
+            characterID: assistant.id,
+            durationSeconds: 6.0
+        )
+        let shotCloseWu = WuMindDramaShot(
+            title: "吴少回应",
+            cameraFraming: .closeUp,
+            sceneSetting: "高层办公室",
+            sceneGroup: "办公室",
+            visualPrompt: "近景",
+            dialogue: "推了吧。",
+            characterID: wuShao.id,
+            durationSeconds: 5.0
+        )
+        let shotMedWu = WuMindDramaShot(
+            title: "吴少转身",
+            cameraFraming: .medium,
+            sceneSetting: "高层办公室",
+            sceneGroup: "办公室",
+            visualPrompt: "中景",
+            dialogue: "我要去乡下。",
+            characterID: wuShao.id,
+            durationSeconds: 5.0
+        )
+        let shotMedAssistant2 = WuMindDramaShot(
+            title: "继续汇报",
+            cameraFraming: .medium,
+            sceneSetting: "高层办公室",
+            sceneGroup: "办公室",
+            visualPrompt: "中景续接",
+            dialogue: "好的，我这就去办。",
+            characterID: assistant.id,
+            durationSeconds: 5.0
+        )
+        XCTAssertFalse(WuMindShortDramaEngine.shouldInheritTailFrameAsKeyframe(from: shotMedAssistant, to: shotCloseWu))
+        XCTAssertFalse(WuMindShortDramaEngine.shouldInheritTailFrameAsKeyframe(from: shotMedAssistant, to: shotMedWu))
+        XCTAssertTrue(WuMindShortDramaEngine.shouldInheritTailFrameAsKeyframe(from: shotMedAssistant, to: shotMedAssistant2))
+
+        // 2. Wan 3.0 coarse ladder [5, 10, 15, 20, 30] does NOT bloat ~31-char lines from 10s up to 15s
+        let wanLine = "吴总，您父亲投的城南新酒店，周一交给您管。今晚王总那边的酒会，还是您出席。"
+        let wanShot = WuMindDramaShot(
+            title: "办公室决定推掉酒会",
+            sceneSetting: "高层办公室",
+            sceneGroup: "办公室",
+            visualPrompt: "中景",
+            dialogue: wanLine,
+            characterID: assistant.id,
+            durationSeconds: 8.0
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.recommendedGenerationDuration(
+                for: wanShot,
+                allowedDurations: [5, 10, 15, 20, 30],
+                autoExtendForDialogue: true
+            ),
+            10,
+            "Wan 3.0 在 10s 已接近覆盖对白时不应虚标跳升至 15s 造成 5 秒自由发挥"
+        )
+        let veryLongShot = WuMindDramaShot(
+            title: "超长对白",
+            sceneSetting: "办公室",
+            sceneGroup: "办公室",
+            visualPrompt: "中景",
+            dialogue: "吴总，城南新酒店的消防验收和隔音工程已经全部排期完毕，只是王总刚才又打来三次电话催今晚酒会的出席名单，您看我怎么回复他？",
+            characterID: assistant.id,
+            durationSeconds: 10.0
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.recommendedGenerationDuration(
+                for: veryLongShot,
+                allowedDurations: [5, 10, 15, 20, 30],
+                autoExtendForDialogue: true
+            ),
+            15
+        )
+
+        // 3. Solo garage car keyframe & video prompts lock cast count = 1, t=0s, left-hand self-drive, anti-teleport
+        let garageShot = WuMindDramaShot(
+            title: "地下车库亮灯出发",
+            cameraFraming: .wide,
+            sceneSetting: "地下车库冷白顶棚灯",
+            sceneGroup: "地下车库",
+            actionBeat: "吴少走近黑色豪车车门，车灯骤然亮起。",
+            visualPrompt: "地下车库里，黑色豪车静静停着，吴少走近拉开车门。",
+            dialogue: "",
+            characterID: wuShao.id,
+            appearingCharacterIDs: [wuShao.id],
+            durationSeconds: 5.0
+        )
+        let carProject = WuMindShortDramaProject(
+            title: "周末透气",
+            premise: "吴少独自开车去乡下透气。",
+            characters: [wuShao, assistant],
+            shots: [garageShot]
+        )
+        let kfPrompt = WuMindShortDramaEngine.shotKeyframePrompt(
+            for: garageShot,
+            character: wuShao,
+            project: carProject,
+            appearingCharacters: [wuShao],
+            referenceLabels: ["吴少定妆照"],
+            hasSceneReference: false,
+            isSameFramingContinuation: false
+        )
+        XCTAssertTrue(kfPrompt.contains("单人镜头·严禁多余人物"))
+        XCTAssertTrue(kfPrompt.contains("首帧起始瞬间 t=0s"))
+        XCTAssertTrue(kfPrompt.contains("左侧主驾驶车门"))
+        XCTAssertTrue(kfPrompt.contains("严禁开右侧副驾驶门"))
+
+        let vidPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: garageShot,
+            character: wuShao,
+            project: carProject,
+            hasReferenceImage: true,
+            appearingCharacters: [wuShao]
+        )
+        XCTAssertTrue(vidPrompt.contains("单人镜头·严禁多余人物"))
+        XCTAssertTrue(vidPrompt.contains("左侧主驾驶车门"))
+        XCTAssertTrue(vidPrompt.contains("防瞬移铁律"))
+
+        // 4. propOrLogicMismatch detects driver/passenger conflict & car color mismatch
+        let passengerShot = WuMindDramaShot(
+            title: "上车副驾",
+            sceneSetting: "地下车库",
+            sceneGroup: "地下车库",
+            actionBeat: "吴少拉开副驾驶坐进去，司机启动黑色豪车。",
+            visualPrompt: "黑色豪车车内，吴少坐副驾驶。",
+            dialogue: "",
+            characterID: wuShao.id,
+            durationSeconds: 5.0
+        )
+        let selfDriveShot = WuMindDramaShot(
+            title: "自驾出发",
+            sceneSetting: "出库坡道",
+            sceneGroup: "公路",
+            actionBeat: "吴少坐在主驾驶自己开车握方向盘。",
+            visualPrompt: "白色轿车内，吴少握方向盘。",
+            dialogue: "",
+            characterID: wuShao.id,
+            durationSeconds: 5.0
+        )
+        let conflictProj = WuMindShortDramaProject(
+            title: "车戏冲突",
+            premise: "测试",
+            characters: [wuShao],
+            shots: [passengerShot, selfDriveShot]
+        )
+        let conflictIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: conflictProj)
+        XCTAssertTrue(conflictIssues.contains(where: { $0.kind == .propOrLogicMismatch && $0.summary.contains("副驾司机") }))
+        XCTAssertTrue(conflictIssues.contains(where: { $0.kind == .propOrLogicMismatch && $0.summary.contains("座驾颜色") }))
     }
 }
 
