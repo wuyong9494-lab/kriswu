@@ -5696,7 +5696,7 @@ public enum WuMindShortDramaEngine {
                 let effDur = targetDurationSeconds ?? shot.durationSeconds
                 let audit = dialogueSpeechAudit(dialogue: cleanDialogue, shotSeconds: effDur)
                 if effDur >= audit.estimatedSpeechSeconds + 3.0 {
-                    segments.append("\(voiceLockClause)【正常语速对白】角色「\(speaker)」必须一字不差逐字说出唯一指定中文台词，以正常自然语速（约3.8字/秒）在镜头前半段清晰说出：“\(cleanDialogue)”（\(emotionClause)）；说完后立刻闭口保持眼神与动作表演，仅留环境音，严禁改词、漏词、吞字、拖慢语速或自由发挥。")
+                    segments.append("\(voiceLockClause)【正常语速对白】角色「\(speaker)」必须一字不差逐字说出唯一指定中文台词，以正常自然语速（约3.8字/秒）在镜头前半段清晰说出：“\(cleanDialogue)”（\(emotionClause)）；说完后立刻闭口保持眼神与动作表演，仅留环境音，严禁拖慢语速、严禁改词漏词吞字或自由发挥。")
                 } else if hasReferenceImage {
                     segments.append("\(voiceLockClause)【精准口型对白】顺应首帧人物自然朝向，角色「\(speaker)」必须一字不差逐字说出唯一指定中文台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁改词、漏词、吞字或自由发挥，严禁为面对镜头强行扭头或长出第二张脸。")
                 } else {
