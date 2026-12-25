@@ -2647,6 +2647,7 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         let cleanIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: clean60s)
         XCTAssertFalse(cleanIssues.contains(where: { $0.kind == WuMindContinuityIssueKind.propOrLogicMismatch }))
         var swappedCar = clean60s
+        swappedCar.shots[1].title = "白色轿车停村口"
         swappedCar.shots[1].actionBeat = "林少停稳白色轿车，拉左侧主驾驶门下车。"
         swappedCar.shots[1].visualPrompt = "白色轿车停在村口土路上。"
         let swapIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: swappedCar)
