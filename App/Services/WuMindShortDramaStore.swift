@@ -3256,7 +3256,7 @@ final class WuMindShortDramaStore: ObservableObject {
 
             if useSequential {
                 // Phase 2: Sequentially anchor missing keyframes so same-scene shots chain off earlier scene anchor
-                let orderedTargetIDs = self.project.shots.map(\.id).filter { targetIDs.contains($0.id) }
+                let orderedTargetIDs = self.project.shots.map(\.id).filter { targetIDs.contains($0) }
                 if anyShotSupportsRef && WuMindStore.shared.channel == .managed && self.project.autoLockCharacterPortraits {
                     for (i, sid) in orderedTargetIDs.enumerated() {
                         if Task.isCancelled { return }

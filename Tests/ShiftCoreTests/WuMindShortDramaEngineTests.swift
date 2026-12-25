@@ -2543,9 +2543,9 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             title: "种地！有什么难的",
             premise: "都市少爷开黑色豪车回乡追爱，五人在村口与稻田交锋。",
             targetDurationSeconds: 60,
-            budgetCapYuan: 45.0,
             characters: [lin, su, erniu, uncle, aunt],
-            shots: [carArrive, arriveVillage, ensembleShot, fieldShot1, fieldShot2, fieldShot3]
+            shots: [carArrive, arriveVillage, ensembleShot, fieldShot1, fieldShot2, fieldShot3],
+            budgetCapYuan: 45.0
         )
         XCTAssertEqual(WuMindShortDramaEngine.appearingCharacters(in: ensembleShot, project: clean60s).count, 5)
         XCTAssertTrue(WuMindShortDramaEngine.buildEpisodeQASummary(for: clean60s).durationMeetsTarget, "正好 60.0s 应通过严格 59.5-60.5s 门禁")
