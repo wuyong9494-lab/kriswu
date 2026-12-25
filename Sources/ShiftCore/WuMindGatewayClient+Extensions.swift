@@ -1357,6 +1357,51 @@ extension WuMindGatewayClient {
         return try await performJSON(req, retryOnTransientNetworkError: true)
     }
 
+    public struct WuMindManagedVideoJobSummary: Codable, Identifiable, Equatable, Sendable {
+        public let id: String
+        public let model: String
+        public let status: String
+        public let progress: Int?
+        public let seconds: Int?
+        public let size: String?
+        public let upstreamRoute: String?
+        public let estimatedCostYuan: Double?
+        public let workID: String?
+        public let error: String?
+        public let createdAt: String?
+        public let updatedAt: String?
+
+        public var isCompleted: Bool { status == "completed" }
+        public var isFailed: Bool { status == "failed" }
+        public var isActive: Bool { !isCompleted && !isFailed }
+    }
+
+    private struct ManagedVideoJobsListResponse: Codable {
+        let jobs: [WuMindManagedVideoJobSummary]
+    }
+
+    public func listManagedVideoJobs(
+        gatewayURL: String,
+        userToken: String,
+        activeOnly: Bool = false,
+        limit: Int = 30
+    ) async throws -> [WuMindManagedVideoJobSummary] {
+        var components = URLComponents(url: try makeURL(base: gatewayURL, path: "/v1/videos"), resolvingAgainstBaseURL: false)
+        var items = [URLQueryItem(name: "limit", value: String(max(1, min(100, limit))))]
+        if activeOnly {
+            items.append(URLQueryItem(name: "status", value: "active"))
+        }
+        components?.queryItems = items
+        guard let url = components?.url else {
+            throw GatewayError.invalidGatewayURL
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        let res: ManagedVideoJobsListResponse = try await performJSON(req, retryOnTransientNetworkError: true)
+        return res.jobs
+    }
+
     public func submitManagedVideo(
         gatewayURL: String,
         userToken: String,
@@ -1374,7 +1419,8 @@ extension WuMindGatewayClient {
         aspectRatio: String? = nil,
         cameraControl: WuMindCameraControl6Axis? = nil,
         motionBrush: WuMindMotionBrushPayload? = nil,
-        returnLastFrame: Bool = true
+        returnLastFrame: Bool = true,
+        allowRealPersonTextFallback: Bool = false
     ) async throws -> WuMindManagedVideoJob {
         let url = try makeURL(base: gatewayURL, path: "/v1/videos")
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
@@ -1390,6 +1436,7 @@ extension WuMindGatewayClient {
             "seconds": String(seconds),
             "size": size,
             "returnLastFrame": returnLastFrame,
+            "allowRealPersonTextFallback": allowRealPersonTextFallback,
         ]
         if let res = resolution?.trimmingCharacters(in: .whitespacesAndNewlines), !res.isEmpty {
             body["resolution"] = res

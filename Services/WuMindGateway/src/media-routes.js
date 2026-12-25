@@ -1450,6 +1450,57 @@ function extractGeminiInteractionVideoPart(data) {
 }
 
 /**
+ * GET /v1/videos — Lists authenticated user's video jobs (supports ?status=active&limit=30)
+ * so clients can recover in-flight cloud renders after lock screen, disconnect, or app restart.
+ */
+export async function handleListVideoJobs(request, env, { json, authenticateUser }) {
+  const user = await authenticateUser(request, env);
+  if (!user) return json({ error: "未授权。" }, 401);
+
+  const url = new URL(request.url);
+  const statusFilter = String(url.searchParams.get("status") || "").trim().toLowerCase();
+  const limitRaw = Number(url.searchParams.get("limit") || 30);
+  const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(100, Math.floor(limitRaw))) : 30;
+
+  let stmt;
+  if (statusFilter === "active") {
+    stmt = env.DB.prepare(
+      `SELECT id, model_id, status, progress, seconds, size, upstream_route,
+              estimated_cost_micros, work_id, error_message, created_at, updated_at
+       FROM video_jobs
+       WHERE user_id = ? AND status IN ('queued', 'in_progress', 'pending', 'processing', 'submitted')
+       ORDER BY created_at DESC
+       LIMIT ?`
+    ).bind(user.id, limit);
+  } else {
+    stmt = env.DB.prepare(
+      `SELECT id, model_id, status, progress, seconds, size, upstream_route,
+              estimated_cost_micros, work_id, error_message, created_at, updated_at
+       FROM video_jobs
+       WHERE user_id = ?
+       ORDER BY created_at DESC
+       LIMIT ?`
+    ).bind(user.id, limit);
+  }
+  const { results } = await stmt.all();
+  const jobs = (results || []).map((row) => ({
+    id: row.id,
+    model: row.model_id,
+    status: row.status,
+    progress: Number(row.progress || 0),
+    seconds: Number(row.seconds || 0),
+    size: row.size || null,
+    upstreamRoute: row.upstream_route || null,
+    estimatedCostYuan: microsToYuan(Number(row.estimated_cost_micros || 0)),
+    workID: row.work_id || null,
+    error: row.error_message || null,
+    createdAt: row.created_at || null,
+    updatedAt: row.updated_at || null,
+  }));
+  return json({ jobs });
+}
+
+/**
  * GET /v1/videos/:id — Polls real upstream video job progress; settles credit ONCE on completion or releases on failure.
  */
 export async function handleManagedVideoStatus(request, env, jobID, { json, authenticateUser }) {

@@ -44,6 +44,7 @@ import {
 import {
   handleManagedImageRoute,
   handleManagedVideoCreate,
+  handleListVideoJobs,
   handleManagedVideoExtend,
   handleManagedVideoLipSync,
   handleManagedVideoStatus,
@@ -4800,6 +4801,9 @@ export default {
           randomCode,
           ctx,
         });
+      }
+      if (request.method === "GET" && path === "/v1/videos") {
+        return await handleListVideoJobs(request, env, { json, authenticateUser });
       }
       if (request.method === "POST" && path === "/v1/videos") {
         return await handleManagedVideoCreate(request, env, {

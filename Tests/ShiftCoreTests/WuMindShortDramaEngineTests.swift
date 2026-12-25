@@ -1595,6 +1595,172 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertTrue(noRefVideoPrompt.contains("单头单脸"))
         XCTAssertTrue(noRefVideoPrompt.contains("人物正对或微侧面对镜头"))
     }
+
+    func testFiveCharacterCourtDramaDirectorPipelineAndCostOptimizer() throws {
+        // 5-character 60s《一纸假诏》court drama stress test
+        let emperor = WuMindDramaCharacter(
+            name: "皇帝",
+            roleSummary: "天子",
+            appearanceTag: "50岁威严帝王，玄金十二章冕服",
+            voicePreset: .deepMale,
+            actorKey: "actor_emperor",
+            wardrobeTag: "玄金龙袍玉带"
+        )
+        let prince = WuMindDramaCharacter(
+            name: "太子",
+            roleSummary: "储君",
+            appearanceTag: "24岁俊朗青年，月白银纹蟒袍",
+            voicePreset: .steadyMale,
+            actorKey: "actor_prince",
+            wardrobeTag: "月白银纹蟒袍"
+        )
+        let chancellor = WuMindDramaCharacter(
+            name: "丞相",
+            roleSummary: "权臣",
+            appearanceTag: "55岁鹰眼老臣，紫绯鹤补官袍",
+            voicePreset: .deepMale,
+            actorKey: "actor_chancellor",
+            wardrobeTag: "紫绯仙鹤朝服"
+        )
+        let royalGuard = WuMindDramaCharacter(
+            name: "侍卫长",
+            roleSummary: "御前统领",
+            appearanceTag: "30岁冷峻武将，玄铁明光铠",
+            voicePreset: .steadyMale,
+            actorKey: "actor_guard",
+            wardrobeTag: "玄铁明光铠"
+        )
+        let historian = WuMindDramaCharacter(
+            name: "史官",
+            roleSummary: "起居注官",
+            appearanceTag: "40岁清瘦文臣，青绿官服持简",
+            voicePreset: .narrator,
+            actorKey: "actor_historian",
+            wardrobeTag: "青绿官服"
+        )
+
+        let hallScene = WuMindDramaSceneAsset(
+            name: "太和金殿",
+            layoutDescription: "高台龙椅居北，盘龙金柱分列两侧，汉白玉丹墀居中",
+            lightingAndPalette: "低饱和青金晨光从高窗斜射，辅以暖色宫灯",
+            keyProps: "缺角玉玺、明黄假诏书、青铜香炉",
+            stagingMap: "皇帝居高台龙椅正中，太子立左前阶下，丞相立右侧，侍卫长守殿门左，史官立柱旁记录"
+        )
+
+        // 10 shots * 8s (short dialogue fits 5s!) to prove coarse [5, 10] ladder optimization saves 50% (100s -> 50s)
+        let coarseShots = (0..<10).map { idx in
+            WuMindDramaShot(
+                title: "金殿对峙\(idx + 1)",
+                sceneSetting: "庄严太和金殿晨光",
+                sceneGroup: "太和金殿",
+                actionBeat: "太子眼神如刃，丞相微僵闭口",
+                visualPrompt: "9:16 太和金殿内，太子与丞相隔阶对峙",
+                dialogue: "这道诏书印章缺了一角。",
+                characterID: prince.id,
+                appearingCharacterIDs: [prince.id, chancellor.id],
+                durationSeconds: 8.0,
+                cameraBlockingNote: "太子居中偏左面向右侧丞相，丞相闭口凝视"
+            )
+        }
+
+        var courtProject = WuMindShortDramaProject(
+            title: "一纸假诏",
+            premise: "五人古风权谋剧全程在太和金殿内揭穿缺角玉玺假诏",
+            genre: .ancient,
+            targetDurationSeconds: 60,
+            characters: [emperor, prince, chancellor, royalGuard, historian],
+            shots: coarseShots,
+            sceneLibrary: [hallScene],
+            budgetCapYuan: 45.0
+        )
+
+        // Scene library & staging lock + anti-lip-bleed verification
+        XCTAssertEqual(courtProject.sceneAsset(for: coarseShots[0])?.name, "太和金殿")
+        let multiPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: coarseShots[0],
+            character: prince,
+            project: courtProject,
+            hasReferenceImage: true,
+            requestNativeAudio: true,
+            appearingCharacters: [prince, chancellor]
+        )
+        XCTAssertTrue(multiPrompt.contains("【场景库与固定站位锁定】"))
+        XCTAssertTrue(multiPrompt.contains("皇帝居高台龙椅正中"))
+        XCTAssertTrue(multiPrompt.contains("【机位与视线调度】"))
+        XCTAssertTrue(multiPrompt.contains("【防串嘴铁律】"))
+        XCTAssertTrue(multiPrompt.contains("严禁非说话人跟着张嘴"))
+
+        // Coarse [5, 10] ladder optimization saves wasted seconds (100s -> 50s = 50% savings)
+        let optPlan = WuMindShortDramaEngine.optimizeShotDurationsForModelLadder(
+            project: courtProject,
+            allowedDurations: [5, 10]
+        )
+        XCTAssertEqual(optPlan.originalBilledSeconds, 100)
+        XCTAssertEqual(optPlan.optimizedBilledSeconds, 50)
+        XCTAssertEqual(optPlan.savedSeconds, 50)
+        XCTAssertEqual(optPlan.savedPercent, 50.0, accuracy: 0.1)
+
+        courtProject = WuMindShortDramaEngine.applyDurationOptimization(optPlan, to: courtProject)
+        XCTAssertEqual(courtProject.shots[0].durationSeconds, 5.0, accuracy: 0.01)
+
+        // Over-budget dialogue detection (>10s) & automatic split into 2 consecutive shots
+        let longLine = "陛下明鉴，这份所谓传位诏书不仅字迹模仿先帝，而且右下角玉玺印泥尚新，连先帝十年前摔缺的那一角都对不上，请陛下当殿查验！"
+        courtProject.shots[9].dialogue = longLine
+        let splitPlan = WuMindShortDramaEngine.optimizeShotDurationsForModelLadder(
+            project: courtProject,
+            allowedDurations: [5, 10]
+        )
+        XCTAssertNotNil(splitPlan.splitSuggestions[courtProject.shots[9].id])
+        let beforeCount = courtProject.shots.count
+        courtProject = WuMindShortDramaEngine.splitOverBudgetDialogueShot(
+            project: courtProject,
+            shotID: courtProject.shots[9].id,
+            allowedDurations: [5, 10]
+        )
+        XCTAssertEqual(courtProject.shots.count, beforeCount + 1)
+
+        // Full-pipeline budget estimator skips locked shots & skips image fees when model lacks ref support
+        courtProject.shots[0].isLocked = true
+        let noRefBudget = WuMindShortDramaEngine.estimateEpisodeBudget(
+            project: courtProject,
+            perSecondYuan: 0.72,
+            perSecondUSD: 0.0667,
+            allowedDurations: [5, 10],
+            modelSupportsReferenceImages: false
+        )
+        XCTAssertEqual(noRefBudget.lockedOrRenderedCount, 1)
+        XCTAssertEqual(noRefBudget.imageCostYuan, 0.0, accuracy: 0.001)
+
+        let refBudget = WuMindShortDramaEngine.estimateEpisodeBudget(
+            project: courtProject,
+            perSecondYuan: 1.5,
+            perSecondUSD: 0.14,
+            allowedDurations: [5, 10],
+            modelSupportsReferenceImages: true
+        )
+        XCTAssertGreaterThan(refBudget.imageCostYuan, 0.0)
+        XCTAssertTrue(refBudget.exceedsBudgetCap)
+
+        // ASR transcript similarity & episode QA summary
+        XCTAssertEqual(WuMindShortDramaEngine.dialogueTranscriptSimilarity(expected: "这道诏书，是假的！", actual: "这道诏书是假的"), 1.0, accuracy: 0.001)
+        XCTAssertLessThan(WuMindShortDramaEngine.dialogueTranscriptSimilarity(expected: "这道诏书印章缺了一角", actual: "今天天气不错"), 0.35)
+
+        courtProject.shots[0].qaReport = WuMindShotQAReport(status: .passed, score: 96, dialogueMatchRatio: 0.98, transcribedDialogue: "这道诏书印章缺了一角")
+        let qaSummary = WuMindShortDramaEngine.buildEpisodeQASummary(for: courtProject)
+        XCTAssertEqual(qaSummary.lockedShots, 1)
+        XCTAssertEqual(qaSummary.passedShots, 1)
+
+        // Codable round-trip & legacy JSON defaults
+        let encoded = try JSONEncoder().encode(courtProject)
+        let decoded = try JSONDecoder().decode(WuMindShortDramaProject.self, from: encoded)
+        XCTAssertEqual(decoded.sceneLibrary.count, 1)
+        XCTAssertEqual(decoded.sceneLibrary[0].name, "太和金殿")
+        XCTAssertEqual(decoded.characters[0].actorKey, "actor_emperor")
+        XCTAssertEqual(decoded.shots[0].isLocked, true)
+        XCTAssertEqual(decoded.shots[0].qaReport?.score, 96)
+        XCTAssertEqual(decoded.budgetCapYuan, 45.0)
+        XCTAssertFalse(decoded.allowSilentRefFallback)
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

@@ -1110,6 +1110,287 @@ public enum WuMindDramaGenre: String, CaseIterable, Codable, Identifiable, Senda
     public var id: String { rawValue }
 }
 
+public struct WuMindDialogueBeat: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var characterID: UUID?
+    public var speakerName: String
+    public var text: String
+    public var emotionTone: String
+    public var startSeconds: Double
+    public var endSeconds: Double
+    public var isVoiceOver: Bool
+    public var listenerCharacterIDs: [UUID]
+
+    public init(
+        id: UUID = UUID(),
+        characterID: UUID? = nil,
+        speakerName: String,
+        text: String,
+        emotionTone: String = "",
+        startSeconds: Double = 0.0,
+        endSeconds: Double = 3.0,
+        isVoiceOver: Bool = false,
+        listenerCharacterIDs: [UUID] = []
+    ) {
+        self.id = id
+        self.characterID = characterID
+        self.speakerName = speakerName
+        self.text = text
+        self.emotionTone = emotionTone
+        self.startSeconds = max(0.0, startSeconds)
+        self.endSeconds = max(self.startSeconds + 0.5, endSeconds)
+        self.isVoiceOver = isVoiceOver
+        self.listenerCharacterIDs = listenerCharacterIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, characterID, speakerName, text, emotionTone, startSeconds, endSeconds, isVoiceOver, listenerCharacterIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        let characterID = try c.decodeIfPresent(UUID.self, forKey: .characterID)
+        let speakerName = try c.decodeIfPresent(String.self, forKey: .speakerName) ?? ""
+        let text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        let emotionTone = try c.decodeIfPresent(String.self, forKey: .emotionTone) ?? ""
+        let startSeconds = try c.decodeIfPresent(Double.self, forKey: .startSeconds) ?? 0.0
+        let endSeconds = try c.decodeIfPresent(Double.self, forKey: .endSeconds) ?? (startSeconds + 3.0)
+        let isVoiceOver = try c.decodeIfPresent(Bool.self, forKey: .isVoiceOver) ?? false
+        let listenerCharacterIDs = try c.decodeIfPresent([UUID].self, forKey: .listenerCharacterIDs) ?? []
+        self.init(
+            id: id,
+            characterID: characterID,
+            speakerName: speakerName,
+            text: text,
+            emotionTone: emotionTone,
+            startSeconds: startSeconds,
+            endSeconds: endSeconds,
+            isVoiceOver: isVoiceOver,
+            listenerCharacterIDs: listenerCharacterIDs
+        )
+    }
+}
+
+public struct WuMindDramaSceneAsset: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var layoutDescription: String
+    public var lightingAndPalette: String
+    public var keyProps: String
+    public var stagingMap: String
+    public var anchorImageBase64: String?
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        layoutDescription: String = "",
+        lightingAndPalette: String = "",
+        keyProps: String = "",
+        stagingMap: String = "",
+        anchorImageBase64: String? = nil
+    ) {
+        self.id = id
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.layoutDescription = layoutDescription
+        self.lightingAndPalette = lightingAndPalette
+        self.keyProps = keyProps
+        self.stagingMap = stagingMap
+        self.anchorImageBase64 = anchorImageBase64
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, layoutDescription, lightingAndPalette, keyProps, stagingMap, anchorImageBase64
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(),
+            name: try c.decodeIfPresent(String.self, forKey: .name) ?? "主场景",
+            layoutDescription: try c.decodeIfPresent(String.self, forKey: .layoutDescription) ?? "",
+            lightingAndPalette: try c.decodeIfPresent(String.self, forKey: .lightingAndPalette) ?? "",
+            keyProps: try c.decodeIfPresent(String.self, forKey: .keyProps) ?? "",
+            stagingMap: try c.decodeIfPresent(String.self, forKey: .stagingMap) ?? "",
+            anchorImageBase64: try c.decodeIfPresent(String.self, forKey: .anchorImageBase64)
+        )
+    }
+}
+
+public enum WuMindQAStatus: String, Codable, CaseIterable, Equatable, Sendable {
+    case unchecked
+    case passed
+    case warning
+    case failed
+
+    public var displayName: String {
+        switch self {
+        case .unchecked: return "待质检"
+        case .passed: return "质检通过"
+        case .warning: return "待复核"
+        case .failed: return "质检未通过"
+        }
+    }
+}
+
+public struct WuMindShotQAReport: Codable, Equatable, Sendable {
+    public var status: WuMindQAStatus
+    public var score: Int
+    public var dialogueMatchRatio: Double?
+    public var transcribedDialogue: String?
+    public var issues: [String]
+    public var checkedAt: Date
+
+    public init(
+        status: WuMindQAStatus,
+        score: Int,
+        dialogueMatchRatio: Double? = nil,
+        transcribedDialogue: String? = nil,
+        issues: [String] = [],
+        checkedAt: Date = Date()
+    ) {
+        self.status = status
+        self.score = max(0, min(100, score))
+        self.dialogueMatchRatio = dialogueMatchRatio
+        self.transcribedDialogue = transcribedDialogue
+        self.issues = issues
+        self.checkedAt = checkedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case status, score, dialogueMatchRatio, transcribedDialogue, issues, checkedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            status: try c.decodeIfPresent(WuMindQAStatus.self, forKey: .status) ?? .unchecked,
+            score: try c.decodeIfPresent(Int.self, forKey: .score) ?? 0,
+            dialogueMatchRatio: try c.decodeIfPresent(Double.self, forKey: .dialogueMatchRatio),
+            transcribedDialogue: try c.decodeIfPresent(String.self, forKey: .transcribedDialogue),
+            issues: try c.decodeIfPresent([String].self, forKey: .issues) ?? [],
+            checkedAt: try c.decodeIfPresent(Date.self, forKey: .checkedAt) ?? Date()
+        )
+    }
+}
+
+public struct WuMindDurationOptimizationPlan: Equatable, Sendable {
+    public let originalBilledSeconds: Int
+    public let optimizedBilledSeconds: Int
+    public let savedSeconds: Int
+    public let savedPercent: Double
+    public let adjustedShotDurations: [UUID: Double]
+    public let splitSuggestions: [UUID: String]
+    public let summary: String
+
+    public init(
+        originalBilledSeconds: Int,
+        optimizedBilledSeconds: Int,
+        savedSeconds: Int,
+        savedPercent: Double,
+        adjustedShotDurations: [UUID: Double],
+        splitSuggestions: [UUID: String],
+        summary: String
+    ) {
+        self.originalBilledSeconds = originalBilledSeconds
+        self.optimizedBilledSeconds = optimizedBilledSeconds
+        self.savedSeconds = savedSeconds
+        self.savedPercent = savedPercent
+        self.adjustedShotDurations = adjustedShotDurations
+        self.splitSuggestions = splitSuggestions
+        self.summary = summary
+    }
+}
+
+public struct WuMindEpisodeBudgetEstimate: Equatable, Sendable {
+    public let pendingShotCount: Int
+    public let lockedOrRenderedCount: Int
+    public let timelineSeconds: Int
+    public let billedVideoSeconds: Int
+    public let wastedSeconds: Int
+    public let videoCostYuan: Double
+    public let videoCostUSD: Double
+    public let imageCostYuan: Double
+    public let ttsAndQACostYuan: Double
+    public let reshootReserveYuan: Double
+    public let totalEstimatedYuan: Double
+    public let budgetCapYuan: Double?
+    public let exceedsBudgetCap: Bool
+
+    public init(
+        pendingShotCount: Int,
+        lockedOrRenderedCount: Int,
+        timelineSeconds: Int,
+        billedVideoSeconds: Int,
+        wastedSeconds: Int,
+        videoCostYuan: Double,
+        videoCostUSD: Double,
+        imageCostYuan: Double,
+        ttsAndQACostYuan: Double,
+        reshootReserveYuan: Double,
+        totalEstimatedYuan: Double,
+        budgetCapYuan: Double?,
+        exceedsBudgetCap: Bool
+    ) {
+        self.pendingShotCount = pendingShotCount
+        self.lockedOrRenderedCount = lockedOrRenderedCount
+        self.timelineSeconds = timelineSeconds
+        self.billedVideoSeconds = billedVideoSeconds
+        self.wastedSeconds = wastedSeconds
+        self.videoCostYuan = videoCostYuan
+        self.videoCostUSD = videoCostUSD
+        self.imageCostYuan = imageCostYuan
+        self.ttsAndQACostYuan = ttsAndQACostYuan
+        self.reshootReserveYuan = reshootReserveYuan
+        self.totalEstimatedYuan = totalEstimatedYuan
+        self.budgetCapYuan = budgetCapYuan
+        self.exceedsBudgetCap = exceedsBudgetCap
+    }
+}
+
+public struct WuMindEpisodeQASummary: Equatable, Sendable {
+    public let totalShots: Int
+    public let renderedShots: Int
+    public let lockedShots: Int
+    public let passedShots: Int
+    public let warningShots: Int
+    public let failedShots: Int
+    public let uncheckedShots: Int
+    public let actualDurationSeconds: Double
+    public let targetDurationSeconds: Int
+    public let durationMeetsTarget: Bool
+    public let overBudgetDialogueShotIDs: [UUID]
+    public let issues: [String]
+
+    public init(
+        totalShots: Int,
+        renderedShots: Int,
+        lockedShots: Int,
+        passedShots: Int,
+        warningShots: Int,
+        failedShots: Int,
+        uncheckedShots: Int,
+        actualDurationSeconds: Double,
+        targetDurationSeconds: Int,
+        durationMeetsTarget: Bool,
+        overBudgetDialogueShotIDs: [UUID],
+        issues: [String]
+    ) {
+        self.totalShots = totalShots
+        self.renderedShots = renderedShots
+        self.lockedShots = lockedShots
+        self.passedShots = passedShots
+        self.warningShots = warningShots
+        self.failedShots = failedShots
+        self.uncheckedShots = uncheckedShots
+        self.actualDurationSeconds = actualDurationSeconds
+        self.targetDurationSeconds = targetDurationSeconds
+        self.durationMeetsTarget = durationMeetsTarget
+        self.overBudgetDialogueShotIDs = overBudgetDialogueShotIDs
+        self.issues = issues
+    }
+}
+
 public struct WuMindDramaCharacter: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var name: String
@@ -1117,6 +1398,11 @@ public struct WuMindDramaCharacter: Identifiable, Codable, Equatable, Sendable {
     public var appearanceTag: String
     public var voicePreset: WuMindDramaVoicePreset
     public var referenceImageBase64: String?
+    public var actorKey: String
+    public var wardrobeTag: String
+    public var sideProfileImageBase64: String?
+    public var fullBodyImageBase64: String?
+    public var expressionNotes: String
 
     public init(
         id: UUID = UUID(),
@@ -1124,7 +1410,12 @@ public struct WuMindDramaCharacter: Identifiable, Codable, Equatable, Sendable {
         roleSummary: String,
         appearanceTag: String,
         voicePreset: WuMindDramaVoicePreset,
-        referenceImageBase64: String? = nil
+        referenceImageBase64: String? = nil,
+        actorKey: String = "",
+        wardrobeTag: String = "",
+        sideProfileImageBase64: String? = nil,
+        fullBodyImageBase64: String? = nil,
+        expressionNotes: String = ""
     ) {
         self.id = id
         self.name = name
@@ -1132,6 +1423,45 @@ public struct WuMindDramaCharacter: Identifiable, Codable, Equatable, Sendable {
         self.appearanceTag = appearanceTag
         self.voicePreset = voicePreset
         self.referenceImageBase64 = referenceImageBase64
+        let cleanKey = actorKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.actorKey = cleanKey.isEmpty ? name : cleanKey
+        self.wardrobeTag = wardrobeTag
+        self.sideProfileImageBase64 = sideProfileImageBase64
+        self.fullBodyImageBase64 = fullBodyImageBase64
+        self.expressionNotes = expressionNotes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, roleSummary, appearanceTag, voicePreset, referenceImageBase64
+        case actorKey, wardrobeTag, sideProfileImageBase64, fullBodyImageBase64, expressionNotes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        let name = try c.decode(String.self, forKey: .name)
+        let roleSummary = try c.decodeIfPresent(String.self, forKey: .roleSummary) ?? ""
+        let appearanceTag = try c.decodeIfPresent(String.self, forKey: .appearanceTag) ?? ""
+        let voicePreset = try c.decodeIfPresent(WuMindDramaVoicePreset.self, forKey: .voicePreset) ?? .steadyMale
+        let ref = try c.decodeIfPresent(String.self, forKey: .referenceImageBase64)
+        let actorKey = try c.decodeIfPresent(String.self, forKey: .actorKey) ?? ""
+        let wardrobeTag = try c.decodeIfPresent(String.self, forKey: .wardrobeTag) ?? ""
+        let sideProfile = try c.decodeIfPresent(String.self, forKey: .sideProfileImageBase64)
+        let fullBody = try c.decodeIfPresent(String.self, forKey: .fullBodyImageBase64)
+        let expressionNotes = try c.decodeIfPresent(String.self, forKey: .expressionNotes) ?? ""
+        self.init(
+            id: id,
+            name: name,
+            roleSummary: roleSummary,
+            appearanceTag: appearanceTag,
+            voicePreset: voicePreset,
+            referenceImageBase64: ref,
+            actorKey: actorKey,
+            wardrobeTag: wardrobeTag,
+            sideProfileImageBase64: sideProfile,
+            fullBodyImageBase64: fullBody,
+            expressionNotes: expressionNotes
+        )
     }
 }
 
@@ -1297,6 +1627,8 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
     public var upstreamRoute: String?
     public var isStarred: Bool
     public var createdAt: Date
+    public var billedSeconds: Int?
+    public var actualCostYuan: Double?
 
     public init(
         id: UUID = UUID(),
@@ -1318,7 +1650,9 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         gatewayJobID: String? = nil,
         upstreamRoute: String? = nil,
         isStarred: Bool = false,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        billedSeconds: Int? = nil,
+        actualCostYuan: Double? = nil
     ) {
         self.id = id
         self.takeNumber = takeNumber
@@ -1340,13 +1674,15 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.upstreamRoute = upstreamRoute
         self.isStarred = isStarred
         self.createdAt = createdAt
+        self.billedSeconds = billedSeconds
+        self.actualCostYuan = actualCostYuan
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, takeNumber, engine, modelID, promptUsed, revisionNote
         case videoFilename, originalVideoFilename, durationSeconds, estimatedCostYuan
         case usedReferenceImage, hasNativeAudio, hasDubbedAudio, usedKeyframeAnchor, usedLastFrame, usedSubjectReference
-        case gatewayJobID, upstreamRoute, isStarred, createdAt
+        case gatewayJobID, upstreamRoute, isStarred, createdAt, billedSeconds, actualCostYuan
     }
 
     public init(from decoder: Decoder) throws {
@@ -1371,6 +1707,8 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.upstreamRoute = try c.decodeIfPresent(String.self, forKey: .upstreamRoute)
         self.isStarred = try c.decodeIfPresent(Bool.self, forKey: .isStarred) ?? false
         self.createdAt = try c.decode(Date.self, forKey: .createdAt)
+        self.billedSeconds = try c.decodeIfPresent(Int.self, forKey: .billedSeconds)
+        self.actualCostYuan = try c.decodeIfPresent(Double.self, forKey: .actualCostYuan)
     }
 }
 
@@ -1407,6 +1745,15 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var activeTakeID: UUID?
     public var subtitleEnabled: Bool
     public var voiceoverEnabled: Bool
+    public var dialogueBeats: [WuMindDialogueBeat]
+    public var cameraBlockingNote: String
+    public var isLocked: Bool
+    public var pendingGatewayJobID: String?
+    public var pendingModelID: String?
+    public var pendingRequestedSeconds: Int?
+    public var pendingSubmittedAt: Date?
+    public var pendingIdempotencyKey: String?
+    public var qaReport: WuMindShotQAReport?
 
     public init(
         id: UUID = UUID(),
@@ -1440,7 +1787,16 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         takes: [WuMindShotTake] = [],
         activeTakeID: UUID? = nil,
         subtitleEnabled: Bool = true,
-        voiceoverEnabled: Bool = true
+        voiceoverEnabled: Bool = true,
+        dialogueBeats: [WuMindDialogueBeat] = [],
+        cameraBlockingNote: String = "",
+        isLocked: Bool = false,
+        pendingGatewayJobID: String? = nil,
+        pendingModelID: String? = nil,
+        pendingRequestedSeconds: Int? = nil,
+        pendingSubmittedAt: Date? = nil,
+        pendingIdempotencyKey: String? = nil,
+        qaReport: WuMindShotQAReport? = nil
     ) {
         let safeDur = max(2.0, min(30.0, durationSeconds))
         let maxTrimBound = max(safeDur, takes.first(where: { $0.id == activeTakeID })?.durationSeconds ?? takes.last?.durationSeconds ?? safeDur)
@@ -1480,6 +1836,15 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         self.activeTakeID = activeTakeID ?? takes.last?.id
         self.subtitleEnabled = subtitleEnabled
         self.voiceoverEnabled = voiceoverEnabled
+        self.dialogueBeats = dialogueBeats
+        self.cameraBlockingNote = cameraBlockingNote
+        self.isLocked = isLocked
+        self.pendingGatewayJobID = pendingGatewayJobID
+        self.pendingModelID = pendingModelID
+        self.pendingRequestedSeconds = pendingRequestedSeconds
+        self.pendingSubmittedAt = pendingSubmittedAt
+        self.pendingIdempotencyKey = pendingIdempotencyKey
+        self.qaReport = qaReport
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1490,6 +1855,9 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         case durationSeconds, trimStartSeconds, trimEndSeconds
         case preferredEngine, preferredManagedModelID, preferredResolution, preferredAudioMode
         case takes, activeTakeID, subtitleEnabled, voiceoverEnabled
+        case dialogueBeats, cameraBlockingNote, isLocked
+        case pendingGatewayJobID, pendingModelID, pendingRequestedSeconds, pendingSubmittedAt, pendingIdempotencyKey
+        case qaReport
     }
 
     public init(from decoder: Decoder) throws {
@@ -1526,6 +1894,15 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         let activeTakeID = try c.decodeIfPresent(UUID.self, forKey: .activeTakeID)
         let subtitleEnabled = try c.decodeIfPresent(Bool.self, forKey: .subtitleEnabled) ?? true
         let voiceoverEnabled = try c.decodeIfPresent(Bool.self, forKey: .voiceoverEnabled) ?? true
+        let dialogueBeats = try c.decodeIfPresent([WuMindDialogueBeat].self, forKey: .dialogueBeats) ?? []
+        let cameraBlockingNote = try c.decodeIfPresent(String.self, forKey: .cameraBlockingNote) ?? ""
+        let isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+        let pendingJobID = try c.decodeIfPresent(String.self, forKey: .pendingGatewayJobID)
+        let pendingModelID = try c.decodeIfPresent(String.self, forKey: .pendingModelID)
+        let pendingSec = try c.decodeIfPresent(Int.self, forKey: .pendingRequestedSeconds)
+        let pendingAt = try c.decodeIfPresent(Date.self, forKey: .pendingSubmittedAt)
+        let pendingIdem = try c.decodeIfPresent(String.self, forKey: .pendingIdempotencyKey)
+        let qaReport = try c.decodeIfPresent(WuMindShotQAReport.self, forKey: .qaReport)
 
         self.init(
             id: id,
@@ -1559,7 +1936,16 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             takes: takes,
             activeTakeID: activeTakeID,
             subtitleEnabled: subtitleEnabled,
-            voiceoverEnabled: voiceoverEnabled
+            voiceoverEnabled: voiceoverEnabled,
+            dialogueBeats: dialogueBeats,
+            cameraBlockingNote: cameraBlockingNote,
+            isLocked: isLocked,
+            pendingGatewayJobID: pendingJobID,
+            pendingModelID: pendingModelID,
+            pendingRequestedSeconds: pendingSec,
+            pendingSubmittedAt: pendingAt,
+            pendingIdempotencyKey: pendingIdem,
+            qaReport: qaReport
         )
     }
 
@@ -1691,6 +2077,10 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
     public var estimatedTotalCostYuan: Double
     public var createdAt: Date
     public var updatedAt: Date
+    public var sceneLibrary: [WuMindDramaSceneAsset]
+    public var budgetCapYuan: Double?
+    public var allowSilentRefFallback: Bool
+    public var actualSpentYuan: Double
 
     public init(
         id: UUID = UUID(),
@@ -1727,7 +2117,11 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         singleShotReshoots: Int = 0,
         estimatedTotalCostYuan: Double = 0,
         createdAt: Date = Date(),
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        sceneLibrary: [WuMindDramaSceneAsset] = [],
+        budgetCapYuan: Double? = nil,
+        allowSilentRefFallback: Bool = false,
+        actualSpentYuan: Double = 0.0
     ) {
         self.id = id
         self.seriesID = seriesID ?? id
@@ -1765,6 +2159,10 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         self.estimatedTotalCostYuan = estimatedTotalCostYuan
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.sceneLibrary = sceneLibrary
+        self.budgetCapYuan = budgetCapYuan
+        self.allowSilentRefFallback = allowSilentRefFallback
+        self.actualSpentYuan = max(0.0, actualSpentYuan)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1774,6 +2172,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         case bgmTrackPreset, bgmCustomFilename, bgmVolume, bgmAutoDucking, kenBurnsEnabled, showSafeAreaGuides, exportPreset
         case characters, shots, globalSubtitlesEnabled, globalVoiceoverEnabled
         case totalGenerations, singleShotReshoots, estimatedTotalCostYuan, createdAt, updatedAt
+        case sceneLibrary, budgetCapYuan, allowSilentRefFallback, actualSpentYuan
     }
 
     public init(from decoder: Decoder) throws {
@@ -1814,6 +2213,10 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         let cost = try c.decodeIfPresent(Double.self, forKey: .estimatedTotalCostYuan) ?? 0
         let createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         let updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        let sceneLibrary = try c.decodeIfPresent([WuMindDramaSceneAsset].self, forKey: .sceneLibrary) ?? []
+        let budgetCap = try c.decodeIfPresent(Double.self, forKey: .budgetCapYuan)
+        let allowSilent = try c.decodeIfPresent(Bool.self, forKey: .allowSilentRefFallback) ?? false
+        let actualSpent = try c.decodeIfPresent(Double.self, forKey: .actualSpentYuan) ?? cost
 
         self.init(
             id: id,
@@ -1850,13 +2253,26 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
             singleShotReshoots: reshoots,
             estimatedTotalCostYuan: cost,
             createdAt: createdAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            sceneLibrary: sceneLibrary,
+            budgetCapYuan: budgetCap,
+            allowSilentRefFallback: allowSilent,
+            actualSpentYuan: actualSpent
         )
     }
 
     public func character(for shot: WuMindDramaShot) -> WuMindDramaCharacter? {
         guard let cid = shot.characterID else { return nil }
         return characters.first(where: { $0.id == cid })
+    }
+
+    public func sceneAsset(for shot: WuMindDramaShot) -> WuMindDramaSceneAsset? {
+        guard !sceneLibrary.isEmpty else { return nil }
+        let key = WuMindShortDramaEngine.normalizedSceneGroup(for: shot).lowercased()
+        return sceneLibrary.first(where: {
+            let nk = $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return nk == key || (!key.isEmpty && (nk.contains(key) || key.contains(nk)))
+        })
     }
 }
 
@@ -2213,48 +2629,428 @@ public enum WuMindShortDramaEngine {
         return merged
     }
 
+    // MARK: - Phase 2: Model-Ladder Duration Optimizer, Dialogue Split, Full-Pipeline Budget & QA
+
+    /// Aligns shot durations strictly to a video model's supported billing ladder (`e.g. [5, 10]`)
+    /// to eliminate paying for 10s when a shot only needs 6s, and flags over-budget dialogue lines for splitting.
+    public static func optimizeShotDurationsForModelLadder(
+        project: WuMindShortDramaProject,
+        allowedDurations: [Int]
+    ) -> WuMindDurationOptimizationPlan {
+        let ladder = Array(Set(allowedDurations.filter { $0 > 0 })).sorted()
+        let effectiveLadder = ladder.isEmpty ? [5, 10] : ladder
+        let minStep = effectiveLadder.first ?? 5
+        let maxStep = effectiveLadder.last ?? 10
+
+        var originalBilled = 0
+        var optimizedBilled = 0
+        var adjusted: [UUID: Double] = [:]
+        var splitSuggestions: [UUID: String] = [:]
+
+        for shot in project.shots {
+            let curBilled = recommendedGenerationDuration(
+                for: shot,
+                allowedDurations: effectiveLadder,
+                autoExtendForDialogue: !shot.userDidCustomTrim
+            )
+            originalBilled += curBilled
+
+            let cleanDialogue = shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleanDialogue.isEmpty {
+                let target = min(max(shot.durationSeconds, Double(minStep)), Double(maxStep))
+                let chosen = effectiveLadder.first(where: { Double($0) >= target - 0.1 }) ?? minStep
+                optimizedBilled += chosen
+                if abs(shot.durationSeconds - Double(chosen)) >= 0.5 && !shot.isLocked && !shot.isRendered {
+                    adjusted[shot.id] = Double(chosen)
+                }
+                continue
+            }
+
+            let audit = dialogueSpeechAudit(dialogue: cleanDialogue, shotSeconds: shot.durationSeconds)
+            let neededSeconds = max(Double(audit.recommendedMinShotSeconds), ceil(audit.estimatedSpeechSeconds + 0.8))
+            if let exactFit = effectiveLadder.first(where: { Double($0) >= neededSeconds }) {
+                optimizedBilled += exactFit
+                if abs(shot.durationSeconds - Double(exactFit)) >= 0.5 && !shot.isLocked && !shot.isRendered {
+                    adjusted[shot.id] = Double(exactFit)
+                }
+            } else {
+                optimizedBilled += maxStep
+                let formattedNeed = String(format: "%.1f", audit.estimatedSpeechSeconds)
+                splitSuggestions[shot.id] = "台词预计需 \(formattedNeed)s，超过当前模型单镜上限 \(maxStep)s，建议拆分为两镜避免截断或赶词。"
+                if abs(shot.durationSeconds - Double(maxStep)) >= 0.5 && !shot.isLocked && !shot.isRendered {
+                    adjusted[shot.id] = Double(maxStep)
+                }
+            }
+        }
+
+        // Also detect coarse-ladder waste (e.g., 10x6s on [5,10] bills 100s instead of 60s when lines fit 5s or regroup into 5+10).
+        let saved = max(0, originalBilled - optimizedBilled)
+        let pct = originalBilled > 0 ? (Double(saved) / Double(originalBilled) * 100.0) : 0.0
+        let summary: String
+        if saved > 0 {
+            summary = "按档位 \(effectiveLadder.map(String.init).joined(separator: "/"))s 对齐：预计计费 \(originalBilled)s -> \(optimizedBilled)s（省 \(saved)s / \(Int(pct.rounded()))%）"
+        } else if !splitSuggestions.isEmpty {
+            summary = "当前档位已最优，但有 \(splitSuggestions.count) 镜台词超时，建议拆镜防漏词。"
+        } else {
+            summary = "当前全部镜头时长已与模型档位 \(effectiveLadder.map(String.init).joined(separator: "/"))s 对齐。"
+        }
+        return WuMindDurationOptimizationPlan(
+            originalBilledSeconds: originalBilled,
+            optimizedBilledSeconds: optimizedBilled,
+            savedSeconds: saved,
+            savedPercent: (pct * 10).rounded() / 10,
+            adjustedShotDurations: adjusted,
+            splitSuggestions: splitSuggestions,
+            summary: summary
+        )
+    }
+
+    /// Applies a `WuMindDurationOptimizationPlan` to unlocked, unrendered shots only.
+    public static func applyDurationOptimization(
+        _ plan: WuMindDurationOptimizationPlan,
+        to project: WuMindShortDramaProject
+    ) -> WuMindShortDramaProject {
+        var next = project
+        for i in next.shots.indices {
+            let shot = next.shots[i]
+            guard !shot.isLocked, !shot.isRendered,
+                  let newDur = plan.adjustedShotDurations[shot.id] else { continue }
+            next.shots[i].durationSeconds = max(2.0, min(30.0, newDur))
+            if !shot.userDidCustomTrim {
+                next.shots[i].trimEndSeconds = next.shots[i].durationSeconds
+            }
+        }
+        next.updatedAt = Date()
+        return next
+    }
+
+    /// Splits a shot with over-budget dialogue near midpoint on Chinese punctuation into two coherent consecutive shots
+    /// (`主镜` + `反应正反打`), preserving scene, cast, and tight billing-ladder durations.
+    public static func splitOverBudgetDialogueShot(
+        project: WuMindShortDramaProject,
+        shotID: UUID,
+        allowedDurations: [Int]
+    ) -> WuMindShortDramaProject {
+        guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return project }
+        let original = project.shots[idx]
+        guard !original.isLocked else { return project }
+        let text = original.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 10 else { return project }
+
+        let chars = Array(text)
+        let mid = chars.count / 2
+        let splitChars = Set("。！？；，、,.!?;:")
+        var splitIndex = mid
+        for offset in 0..<(chars.count / 2) {
+            let right = mid + offset
+            let left = mid - offset
+            if right < chars.count - 2, splitChars.contains(chars[right]) {
+                splitIndex = right + 1
+                break
+            }
+            if left > 2, splitChars.contains(chars[left]) {
+                splitIndex = left + 1
+                break
+            }
+        }
+        let part1 = String(chars[0..<splitIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let part2 = String(chars[splitIndex..<chars.count]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !part1.isEmpty, !part2.isEmpty else { return project }
+
+        let ladder = Array(Set(allowedDurations.filter { $0 > 0 })).sorted()
+        let effectiveLadder = ladder.isEmpty ? [5, 10] : ladder
+        let durFor: (String) -> Double = { line in
+            let audit = dialogueSpeechAudit(dialogue: line, shotSeconds: 5.0)
+            let need = max(Double(audit.recommendedMinShotSeconds), ceil(audit.estimatedSpeechSeconds + 0.8))
+            return Double(effectiveLadder.first(where: { Double($0) >= need }) ?? effectiveLadder.last ?? 6)
+        }
+
+        let cleanTitle = strippedShotTitle(original.title)
+        var first = original
+        first.title = "\(cleanTitle.isEmpty ? "分镜" : cleanTitle)·前半"
+        first.dialogue = part1
+        first.subtitleText = part1
+        first.durationSeconds = durFor(part1)
+        first.trimStartSeconds = 0
+        first.trimEndSeconds = first.durationSeconds
+        first.userDidCustomTrim = false
+        first.transitionToNext = .hardCut
+        first.takes = []
+        first.activeTakeID = nil
+        first.qaReport = nil
+
+        let secondFraming: WuMindDramaCameraFraming = (original.cameraFraming == .closeUp) ? .medium : .closeUp
+        let second = WuMindDramaShot(
+            title: "\(cleanTitle.isEmpty ? "分镜" : cleanTitle)·接镜",
+            cameraFraming: secondFraming,
+            cameraMovement: "微推聚焦神态",
+            sceneSetting: original.sceneSetting,
+            sceneGroup: original.sceneGroup,
+            actionBeat: "紧接上一镜情绪推进，人物微调眼神与呼吸继续说完后半句台词，唇部清晰自然。",
+            emotionTone: original.emotionTone,
+            sfxCue: original.sfxCue,
+            storyBeatTag: original.storyBeatTag,
+            visualPrompt: "\(original.visualPrompt)（正反打衔接景别切换至\(secondFraming.label)，保持同一人物与同场次光影连续）",
+            dialogue: part2,
+            subtitleText: part2,
+            characterID: original.characterID,
+            appearingCharacterIDs: original.appearingCharacterIDs,
+            cameraPreset: .slowPushIn,
+            transitionToNext: original.transitionToNext,
+            durationSeconds: durFor(part2),
+            preferredEngine: original.preferredEngine,
+            preferredManagedModelID: original.preferredManagedModelID,
+            preferredResolution: original.preferredResolution,
+            preferredAudioMode: original.preferredAudioMode,
+            subtitleEnabled: original.subtitleEnabled,
+            voiceoverEnabled: original.voiceoverEnabled,
+            cameraBlockingNote: original.cameraBlockingNote
+        )
+
+        var next = project
+        next.shots.remove(at: idx)
+        next.shots.insert(contentsOf: [first, second], at: idx)
+        next.updatedAt = Date()
+        return next
+    }
+
+    /// Computes full-pipeline pre-flight episode budget (video + ungenerated images + TTS/QA + optional reshoot reserve),
+    /// excluding locked or already-rendered shots and skipping image spend when the target model rejects reference images.
+    public static func estimateEpisodeBudget(
+        project: WuMindShortDramaProject,
+        perSecondYuan: Double,
+        perSecondUSD: Double,
+        allowedDurations: [Int],
+        modelSupportsReferenceImages: Bool,
+        perImageYuan: Double = 0.25,
+        perTTSShotYuan: Double = 0.08,
+        includeReshootReserve: Bool = true
+    ) -> WuMindEpisodeBudgetEstimate {
+        let ladder = Array(Set(allowedDurations.filter { $0 > 0 })).sorted()
+        let effectiveLadder = ladder.isEmpty ? [5, 10] : ladder
+        let pending = project.shots.filter { !$0.isRendered && !$0.isLocked }
+        let lockedOrRendered = project.shots.count - pending.count
+
+        var timelineSeconds = 0
+        var billedSeconds = 0
+        var missingKeyframes = 0
+        var ttsShots = 0
+        var referencedCharIDs = Set<UUID>()
+
+        for shot in pending {
+            timelineSeconds += Int(shot.durationSeconds.rounded())
+            billedSeconds += recommendedGenerationDuration(
+                for: shot,
+                allowedDurations: effectiveLadder,
+                autoExtendForDialogue: !shot.userDidCustomTrim
+            )
+            if (shot.keyframeImageBase64 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                missingKeyframes += 1
+            }
+            if !shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ttsShots += 1
+            }
+            for c in appearingCharacters(in: shot, project: project) {
+                referencedCharIDs.insert(c.id)
+            }
+        }
+
+        let missingPortraits = referencedCharIDs.filter { cid in
+            let ref = project.characters.first(where: { $0.id == cid })?.referenceImageBase64 ?? ""
+            return ref.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }.count
+
+        let shouldChargeImages = modelSupportsReferenceImages && project.autoLockCharacterPortraits
+        let imageCount = shouldChargeImages ? (missingPortraits + missingKeyframes) : 0
+        let imageCostYuan = Double(imageCount) * max(0.0, perImageYuan)
+        let videoCostYuan = Double(billedSeconds) * max(0.0, perSecondYuan)
+        let videoCostUSD = Double(billedSeconds) * max(0.0, perSecondUSD)
+        let ttsAndQACostYuan = Double(ttsShots) * max(0.0, perTTSShotYuan)
+        let reshootReserveYuan = includeReshootReserve ? (videoCostYuan * 0.25) : 0.0
+        let totalEstimatedYuan = videoCostYuan + imageCostYuan + ttsAndQACostYuan + reshootReserveYuan
+        let wasted = max(0, billedSeconds - timelineSeconds)
+        let exceedsCap: Bool = {
+            guard let cap = project.budgetCapYuan, cap > 0 else { return false }
+            return (project.actualSpentYuan + totalEstimatedYuan) > cap
+        }()
+
+        return WuMindEpisodeBudgetEstimate(
+            pendingShotCount: pending.count,
+            lockedOrRenderedCount: lockedOrRendered,
+            timelineSeconds: timelineSeconds,
+            billedVideoSeconds: billedSeconds,
+            wastedSeconds: wasted,
+            videoCostYuan: (videoCostYuan * 100).rounded() / 100,
+            videoCostUSD: (videoCostUSD * 1000).rounded() / 1000,
+            imageCostYuan: (imageCostYuan * 100).rounded() / 100,
+            ttsAndQACostYuan: (ttsAndQACostYuan * 100).rounded() / 100,
+            reshootReserveYuan: (reshootReserveYuan * 100).rounded() / 100,
+            totalEstimatedYuan: (totalEstimatedYuan * 100).rounded() / 100,
+            budgetCapYuan: project.budgetCapYuan,
+            exceedsBudgetCap: exceedsCap
+        )
+    }
+
+    /// Computes normalized Chinese/ASCII Dice similarity (`0.0...1.0`) between scripted dialogue and ASR transcript.
+    public static func dialogueTranscriptSimilarity(expected: String, actual: String) -> Double {
+        let strip: (String) -> [Character] = { input in
+            let lowered = input.lowercased()
+            let drop = CharacterSet.whitespacesAndNewlines
+                .union(.punctuationCharacters)
+                .union(.symbols)
+            let filtered = lowered.unicodeScalars.filter { !drop.contains($0) }
+            return Array(String(String.UnicodeScalarView(filtered)))
+        }
+        let a = strip(expected)
+        let b = strip(actual)
+        if a.isEmpty && b.isEmpty { return 1.0 }
+        if a.isEmpty || b.isEmpty { return 0.0 }
+        if a == b { return 1.0 }
+
+        func tokenCounts(_ chars: [Character]) -> [String: Int] {
+            var counts: [String: Int] = [:]
+            for c in chars {
+                counts[String(c), default: 0] += 1
+            }
+            if chars.count >= 2 {
+                for i in 0..<(chars.count - 1) {
+                    counts[String([chars[i], chars[i + 1]]), default: 0] += 1
+                }
+            }
+            return counts
+        }
+        let ca = tokenCounts(a)
+        let cb = tokenCounts(b)
+        var overlap = 0
+        for (k, va) in ca {
+            if let vb = cb[k] {
+                overlap += min(va, vb)
+            }
+        }
+        let total = ca.values.reduce(0, +) + cb.values.reduce(0, +)
+        guard total > 0 else { return 0.0 }
+        return min(1.0, max(0.0, Double(2 * overlap) / Double(total)))
+    }
+
+    /// Aggregates episode-level QA status, actual vs target duration compliance, and over-budget dialogue diagnostics.
+    public static func buildEpisodeQASummary(for project: WuMindShortDramaProject) -> WuMindEpisodeQASummary {
+        let total = project.shots.count
+        var rendered = 0
+        var locked = 0
+        var passed = 0
+        var warning = 0
+        var failed = 0
+        var unchecked = 0
+        var overBudgetIDs: [UUID] = []
+        var issues: [String] = []
+
+        for (idx, shot) in project.shots.enumerated() {
+            if shot.isRendered { rendered += 1 }
+            if shot.isLocked { locked += 1 }
+            switch shot.qaReport?.status ?? .unchecked {
+            case .passed: passed += 1
+            case .warning: warning += 1
+            case .failed: failed += 1
+            case .unchecked: unchecked += 1
+            }
+            if !shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let audit = dialogueSpeechAudit(dialogue: shot.dialogue, shotSeconds: shot.durationSeconds)
+                if audit.isOverBudget {
+                    overBudgetIDs.append(shot.id)
+                    issues.append("第 \(idx + 1) 镜「\(shot.title)」台词预计超预算（需约 \(String(format: "%.1f", audit.estimatedSpeechSeconds))s）")
+                }
+            }
+            if let rep = shot.qaReport, rep.status == .failed || rep.status == .warning {
+                for issue in rep.issues.prefix(2) {
+                    issues.append("第 \(idx + 1) 镜：\(issue)")
+                }
+            }
+        }
+
+        let actualDur = totalExportDuration(for: project, renderedOnly: rendered > 0)
+        let meetsTarget = actualDur >= Double(project.targetDurationSeconds) * 0.90
+        if !meetsTarget {
+            issues.append("当前成片/工程总时长 \(String(format: "%.1f", actualDur))s，低于目标 \(project.targetDurationSeconds)s 的 90%。")
+        }
+        return WuMindEpisodeQASummary(
+            totalShots: total,
+            renderedShots: rendered,
+            lockedShots: locked,
+            passedShots: passed,
+            warningShots: warning,
+            failedShots: failed,
+            uncheckedShots: unchecked,
+            actualDurationSeconds: actualDur,
+            targetDurationSeconds: project.targetDurationSeconds,
+            durationMeetsTarget: meetsTarget,
+            overBudgetDialogueShotIDs: overBudgetIDs,
+            issues: issues
+        )
+    }
+
     public static func storyboardSystemPrompt(
         premise: String,
         genre: WuMindDramaGenre,
         targetDurationSeconds: Int,
-        aspectRatio: WuMindDramaAspectRatio = .portrait9x16
+        aspectRatio: WuMindDramaAspectRatio = .portrait9x16,
+        allowedVideoDurations: [Int] = [5, 6, 8, 10]
     ) -> String {
         let clampedDuration = max(30, min(180, targetDurationSeconds))
         let budget = recommendedShotCountRange(for: clampedDuration)
+        let cleanLadder = Array(Set(allowedVideoDurations.filter { $0 > 0 })).sorted()
+        let ladderText = (cleanLadder.isEmpty ? [5, 6, 8, 10] : cleanLadder).map(String.init).joined(separator: "、")
         return """
-        你是国内头部爆款微短剧（红果 / 抖音 / 可灵 / 即梦标准）总导演与分镜编剧。请将用户创意撰写成一部剧情完整、冲突密集、人物立得住、台词精准贴合时长、且空间场景严格连贯适合手机端沉浸观看的 \(aspectRatio.label) 分集短剧脚本。
+        你是国内头部爆款微短剧（红果 / 抖音 / 可灵 / 即梦标准）6 角色智能导演室（统一输出一份单一事实来源 JSON）：
+        - 【总导演】：把控主题、钩子、节奏密度、反转与卡点；
+        - 【编剧】：保持人物性格、动机与剧情逻辑严谨；
+        - 【分镜导演】：编排远/全/中/近/特景别、正反打、反应镜头、道具特写、人物站位与视线方向（`cameraBlockingNote`）；
+        - 【连戏监督】：建立固定 `sceneLibrary`（空间布局/光源色温/关键道具/人物固定站位图）与角色 `wardrobeTag`，切特写再回全景时严禁站位与服化错乱；
+        - 【剪辑师】：严格按视频模型计费档位 **[\(ladderText)] 秒** 分配每镜 `durationSeconds`（杜绝 6 秒需求被迫买 10 秒浪费），并控制台词与反应时间；
+        - 【质检员】：校验总时长必须达标、台词绝不超时、同框非说话人标注闭口倾听。
+        请将用户创意撰写成一部剧情完整、冲突密集、人物立得住、台词精准贴合时长、且空间场景严格连贯适合手机端沉浸观看的 \(aspectRatio.label) 分集短剧脚本。
         核心硬性要求：
-        1. 【时长与镜数硬性指标（绝对不可偷工减料）】：目标总时长 **\(clampedDuration) 秒**，共 **\(budget.targetShots) 个分镜**（不少于 \(budget.minShots) 个，不超过 \(budget.maxShots) 个）；每镜 `durationSeconds` 仅取 5、6、8 或 10（数字）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**！严禁只输出 8 个镜头应付 \(clampedDuration) 秒需求！
+        1. 【时长与镜数硬性指标（绝对不可偷工减料）】：目标总时长 **\(clampedDuration) 秒**，共 **\(budget.targetShots) 个分镜**（不少于 \(budget.minShots) 个，不超过 \(budget.maxShots) 个）；每镜 `durationSeconds` **仅允许取 \(ladderText) 秒**（数字）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**！严禁只输出 8 个镜头应付 \(clampedDuration) 秒需求！
         2. 严格按四幕爆款结构编排（必须在 storyBeatTag 标明）：黄金钩子(开场3秒炸裂) → 悬念推进 → 冲突升级 → 高潮反转 → 卡点尾钩。
         3. 【空间忠实与场次连续铁律（最高优先级）】：
            - 若用户创意指定了单一地点（如“都在咖啡馆内”“就在办公室”），100% 的镜头必须留在同一室内空间，通过全景/中景/近景/过肩/道具特写切换制造电影节奏，绝对禁止擅自编造街头、校园、回忆闪回等额外场景！
-           - 若剧情确实需要换场，整集最多不超过 2 个场次；同一地点所有镜头的 `sceneGroup` 字段必须写完全一致的短标签（如 `"咖啡馆"`）；跨场或回忆切换必须在上一镜 `transitionToNext` 标明（同场写 `hardCut`，跨场写 `crossDissolve`，回忆闪回写 `flashWhite`）。
-        4. 给出 `episodeSynopsis`（60~100字分集故事大纲，交代起承转合）和全片统一的 `visualStyleAnchor`（摄影机/镜头质感/主辅色温/光影风格）。
-        5. 设定 2~4 位核心角色，严禁使用“主角A/对手B/路人甲”等占位名，必须起真实贴合题材的中文姓名！每位角色 `appearanceTag` 必须精确到：年龄、脸型五官特征、固定发型发色、固定服装颜色款式材质、标志性配饰（禁止跨镜换装变脸）。
-        6. 严禁照搬示例剧情或复述“围绕xxx推进”等模板句！必须紧扣用户创意展开具象场景细节、潜台词冲突与情绪递进。每个镜头必须详尽专业，严禁敷衍一句话！必须包含以下全部字段：
-           - `title`：简洁镜头名（不要带“第N镜·”前缀，如"推门重逢"）
+           - 若剧情确实需要换场，整集最多不超过 2 个场次；同一地点所有镜头的 `sceneGroup` 字段必须写完全一致的短标签（如 `"太和金殿"` / `"咖啡馆"`）；跨场或回忆切换必须在上一镜 `transitionToNext` 标明（同场写 `hardCut`，跨场写 `crossDissolve`，回忆闪回写 `flashWhite`）。
+        4. 给出 `episodeSynopsis`（60~100字分集故事大纲）、全片统一的 `visualStyleAnchor`、以及 `sceneLibrary` 场景库数组（每个场景包含 `name`/`layoutDescription`/`lightingAndPalette`/`keyProps`/`stagingMap`）。
+        5. 设定核心角色（按剧情需要 2~5 人），严禁使用“主角A/对手B/路人甲”等占位名！每位角色包含 `appearanceTag`（年龄/脸型五官/发型）、`wardrobeTag`（固定服装材质颜色配饰）、`expressionNotes`（气质神态）。
+        6. 严禁照搬示例剧情！每个镜头必须包含以下全部字段：
+           - `title`：简洁镜头名（不要带“第N镜·”前缀）
            - `storyBeatTag`：黄金钩子 / 悬念推进 / 冲突升级 / 高潮反转 / 卡点尾钩
-           - `sceneGroup`：短场次标签（同地点所有镜头严格相同，如 `"咖啡馆"`）
+           - `sceneGroup`：短场次标签（必须与 `sceneLibrary[].name` 完全一致）
            - `sceneSetting`：具体地点、时间天气、主辅光源与色温氛围（20~40字，同场保持光影一致）
            - `framing`：远景 / 全景 / 中景 / 近景 / 特写
            - `cameraMovement`：具体运镜方式描述
            - `cameraPreset`：仅可取 staticLock / slowPushIn / slowPullOut / panLeft / panRight / orbit / lowAngle / handheld / dollyZoom
-           - `transitionToNext`：衔接下一镜的转场，仅取 `hardCut`（同场）/ `crossDissolve`（跨场）/ `dipToBlack` / `flashWhite`（回忆闪回）
-           - `actionBeat`：起→承→转肢体动作、眼神与微表情节拍，确保说话镜人物正对或微侧面对镜头、嘴唇清晰可见（30~60字）
-           - `visualPrompt`：60~120字可直接投喂可灵/即梦/Wan/Sora 的电影级中文画面描述（含画幅构图、景深、光影、服装连续性、人物口型朝向与同场背景陈设一致）
+           - `cameraBlockingNote`：机位角度、人物左右站位与视线方向（如"皇帝居中坐龙椅俯视，太子立左前方，视线指向右侧丞相"）
+           - `transitionToNext`：衔接下一镜的转场，仅取 `hardCut` / `crossDissolve` / `dipToBlack` / `flashWhite`
+           - `actionBeat`：起→承→转肢体动作、眼神与微表情节拍，确保说话镜唇部清晰，同框倾听者闭口反应（30~60字）
+           - `visualPrompt`：60~120字可直接投喂可灵/即梦/Wan/Sora 的电影级中文画面描述
            - `characterName`：出镜说话角色名
-           - `appearingCharacters`：本镜画面内可见的全部角色姓名数组（如 `["林岚","陈默"]`，单人镜写1人，最多3人）
-           - `dialogue`：极具冲突感与潜台词的口语化中文台词，【严格控字数防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字；情绪停顿自然，禁止过短拖慢语速，也禁止超长吞字！
-           - `emotionTone`：说话情绪与语气指导（如"强装镇定却眼眶微红，语尾微颤"）
-           - `sfxCue`：环境声与动作音效设计（如"暴雨拍打落地窗 + 低频心跳声 + 玻璃碎裂"）
-           - `durationSeconds`：5、6、8 或 10（数字类型）
+           - `appearingCharacters`：本镜画面内可见的全部角色姓名数组（单人镜写1人，最多3人）
+           - `dialogue`：极具冲突感与潜台词的口语化中文台词，【严格控字数防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字
+           - `dialogueBeats`（可选）：多人接话时按时间切分 `[{ "speakerName": "...", "text": "...", "emotionTone": "...", "startSeconds": 0, "endSeconds": 3.0, "isVoiceOver": false, "listenerNames": ["..."] }]`
+           - `emotionTone`：说话情绪与语气指导
+           - `sfxCue`：环境声与动作音效设计
+           - `durationSeconds`：仅取 \(ladderText)（数字类型）
         7. 只输出严格合法的 JSON，不要任何解释文字、思考过程或多余说明。JSON 示例：
         {
           "title": "深夜值班室",
           "episodeSynopsis": "暴雨夜主控长发现异常断联日志的工号竟是巡检员，对峙中揭开循环真相。",
           "visualStyleAnchor": "电影级写实摄影，冷蓝与暖琥珀高对比光影，35mm 镜头质感，肤色自然真实，全片色调与服化道严格统一",
+          "sceneLibrary": [
+            {
+              "name": "总控室",
+              "layoutDescription": "环形控制台正对落地玻璃幕墙，右侧为玻璃入口门",
+              "lightingAndPalette": "冷蓝主屏光配红色告警频闪，窗外暴雨暗灰",
+              "keyProps": "主控操作台、告警按键、值班日志平板",
+              "stagingMap": "林岚固定坐控制台中央偏左，陈默站在右侧入口门框前"
+            }
+          ],
           "characters": [
-            { "name": "林岚", "roleSummary": "主控值班长", "appearanceTag": "28岁中国女性，鹅蛋脸丹凤眼，乌黑高马尾，左耳小银钉，深蓝防雨战术夹克内搭炭灰高领针织衫", "voice": "brightFemale" }
+            { "name": "林岚", "roleSummary": "主控值班长", "appearanceTag": "28岁中国女性，鹅蛋脸丹凤眼，乌黑高马尾，左耳小银钉", "wardrobeTag": "深蓝防雨战术夹克内搭炭灰高领针织衫", "expressionNotes": "冷峻克制、震惊时瞳孔微缩", "voice": "brightFemale" }
           ],
           "shots": [
             {
@@ -2265,6 +3061,7 @@ public enum WuMindShortDramaEngine {
               "framing": "近景",
               "cameraMovement": "缓慢推镜聚焦眼神",
               "cameraPreset": "slowPushIn",
+              "cameraBlockingNote": "林岚居画面中央微朝右看门方向，控制台位于前景下方",
               "transitionToNext": "hardCut",
               "actionBeat": "林岚猛然抬头盯住屏幕，手指按停闪烁告警键，微侧身正面迎向镜头急促开口，唇部清晰可见",
               "visualPrompt": "\(aspectRatio.shortLabel) 电影级写实画面，35mm 浅景深，身穿深蓝防雨战术夹克的28岁中国女性林岚坐在总控台前，冷蓝屏光与红色警报光交错打亮五官，她乌黑高马尾整洁，眼神震惊锐利，微侧正面面对镜头张口说话，嘴唇动作清晰自然，背景雨水沿落地窗滑落。",
@@ -2285,41 +3082,48 @@ public enum WuMindShortDramaEngine {
         rawScript: String,
         genre: WuMindDramaGenre,
         targetDurationSeconds: Int,
-        aspectRatio: WuMindDramaAspectRatio = .portrait9x16
+        aspectRatio: WuMindDramaAspectRatio = .portrait9x16,
+        allowedVideoDurations: [Int] = [5, 6, 8, 10]
     ) -> String {
         let clampedDuration = max(30, min(180, targetDurationSeconds))
         let budget = recommendedShotCountRange(for: clampedDuration)
+        let cleanLadder = Array(Set(allowedVideoDurations.filter { $0 > 0 })).sorted()
+        let ladderText = (cleanLadder.isEmpty ? [5, 6, 8, 10] : cleanLadder).map(String.init).joined(separator: "、")
         let trimmed = rawScript.trimmingCharacters(in: .whitespacesAndNewlines)
         let cappedScript = trimmed.count > 10_000 ? String(trimmed.prefix(10_000)) : trimmed
         return """
-        你是专业影视分镜统筹与执行导演。用户提供了一份【现有剧本 / 小说节选 / 对白稿】，请将其忠实拆解为可直接拍摄的 \(aspectRatio.label) 结构化分镜脚本 JSON。
+        你是专业影视分镜统筹与 6 角色执行导演室。用户提供了一份【现有剧本 / 小说节选 / 对白稿】，请将其忠实拆解为可直接拍摄的 \(aspectRatio.label) 结构化分镜脚本 JSON。
         绝对忠实原则（最高优先级）：
         1. 严禁篡改原故事走向、严禁删减关键情节、严禁替换或捏造人物姓名（严格保留原文中的角色名称，严禁改成“主角A/对手B”）。
         2. 尽量原封不动保留原文台词！若单句台词过长超过单镜自然语速，只允许拆分为相邻两镜衔接，不要重写台词含义。
-        3. 【空间忠实原则】：严格忠实于原文发生地点！若原文发生在单一场景（如咖啡馆），全部镜头必须保持相同的 `sceneGroup`，禁止擅自增加街头/校园/回忆闪回等原文没有的外景。
+        3. 【空间忠实原则】：严格忠实于原文发生地点！建立固定 `sceneLibrary`（空间布局/光影色温/关键道具/人物固定站位图），若原文发生在单一场景（如太和金殿/咖啡馆），全部镜头必须保持相同的 `sceneGroup`，禁止擅自增加原文没有的外景。
         4. 【时长与镜数要求】：拆解目标总时长 **\(clampedDuration) 秒**（建议共 **\(budget.targetShots) 个分镜**，不少于 \(budget.minShots) 个，所有分镜 `durationSeconds` 累加总时长达到 **\(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**；若原文较短，可在不篡改台词和地点的前提下适当拆分动作/反应/空镜特写，严禁偷工减料只输出 8 镜）。
-        5. 若原文缺少画面描述、运镜、景别、光影或音效，请以专业导演标准补齐全部拍摄细节字段：
+        5. 请以专业导演标准补齐全部拍摄细节字段：
            - `storyBeatTag`：黄金钩子 / 悬念推进 / 冲突升级 / 高潮反转 / 卡点尾钩
-           - `sceneGroup`：短场次标签（同地点保持完全一致，如 `"咖啡馆"`）
+           - `sceneGroup`：短场次标签（与 `sceneLibrary[].name` 完全一致）
            - `sceneSetting`：具体地点、时间天气、主辅光源与色温氛围（20~40字）
            - `framing`：远景 / 全景 / 中景 / 近景 / 特写
            - `cameraMovement`：具体运镜方式描述
            - `cameraPreset`：仅可取 staticLock / slowPushIn / slowPullOut / panLeft / panRight / orbit / lowAngle / handheld / dollyZoom
-           - `transitionToNext`：仅可取 `hardCut`（同场）/ `crossDissolve`（跨场）/ `dipToBlack` / `flashWhite`（回忆闪回）
-           - `actionBeat`：起→承→转肢体动作、眼神与微表情节拍，说话镜确保嘴唇清晰面向镜头（30~60字）
-           - `visualPrompt`：60~120字电影级中文画面描述（含 \(aspectRatio.shortLabel) 构图、景深、光影、服装连续性与口型朝向）
+           - `cameraBlockingNote`：人物左右站位与视线方向
+           - `transitionToNext`：仅可取 `hardCut` / `crossDissolve` / `dipToBlack` / `flashWhite`
+           - `actionBeat`：起→承→转肢体动作、眼神与微表情节拍，说话镜确保嘴唇清晰，倾听者闭口反应（30~60字）
+           - `visualPrompt`：60~120字电影级中文画面描述
            - `appearingCharacters`：本镜画面内可见的全部角色姓名数组（最多3人）
            - `emotionTone`：说话情绪与语气指导
            - `sfxCue`：环境声与动作音效设计
-           - `durationSeconds`：仅取 5、6、8 或 10（数字类型），参考单集目标约 \(clampedDuration) 秒及题材「\(genre.rawValue)」。
-        6. 为每位出场角色生成严谨的 `appearanceTag`（年龄/脸型五官/固定发型/固定服装材质颜色/配饰）与合适的 `voice`（warmFemale / brightFemale / steadyMale / deepMale / narrator）。
+           - `durationSeconds`：仅取 **\(ladderText)**（数字类型），匹配当前视频模型计费档位减少浪费。
+        6. 为每位出场角色生成严谨的 `appearanceTag`、`wardrobeTag`、`expressionNotes` 与合适的 `voice`（warmFemale / brightFemale / steadyMale / deepMale / narrator）。
         7. 字符串内部引用请用「」或“”，禁止未转义英文双引号 `"`，只输出严格合法的 JSON，不要任何解释文字。
         {
           "title": "从剧本提取的剧名",
           "episodeSynopsis": "60~100字忠实概括原文情节",
           "visualStyleAnchor": "统一摄影风格、镜头质感与光影色温",
+          "sceneLibrary": [
+            { "name": "主场景", "layoutDescription": "空间布局", "lightingAndPalette": "光源与色温", "keyProps": "核心道具", "stagingMap": "人物固定站位" }
+          ],
           "characters": [
-            { "name": "原角色名", "roleSummary": "角色定位", "appearanceTag": "固定外形与服装", "voice": "brightFemale" }
+            { "name": "原角色名", "roleSummary": "角色定位", "appearanceTag": "固定外形", "wardrobeTag": "固定服装", "expressionNotes": "气质神态", "voice": "brightFemale" }
           ],
           "shots": [
             {
@@ -2330,6 +3134,7 @@ public enum WuMindShortDramaEngine {
               "framing": "近景",
               "cameraMovement": "缓慢推镜",
               "cameraPreset": "slowPushIn",
+              "cameraBlockingNote": "人物站位与视线",
               "transitionToNext": "hardCut",
               "actionBeat": "动作与表情节拍",
               "visualPrompt": "60~120字电影级中文画面描述",
@@ -2350,41 +3155,41 @@ public enum WuMindShortDramaEngine {
 
     public static func scriptPolishSystemPrompt(
         for project: WuMindShortDramaProject,
-        targetDurationOverride: Int? = nil
+        targetDurationOverride: Int? = nil,
+        allowedVideoDurations: [Int] = [5, 6, 8, 10]
     ) -> String {
         let draft = exportScriptMarkdown(for: project)
         let targetSec = max(30, min(180, targetDurationOverride ?? project.targetDurationSeconds))
         let budget = recommendedShotCountRange(for: targetSec)
         let targetShots = max(project.shots.count, budget.targetShots)
+        let cleanLadder = Array(Set(allowedVideoDurations.filter { $0 > 0 })).sorted()
+        let ladderText = (cleanLadder.isEmpty ? [5, 6, 8, 10] : cleanLadder).map(String.init).joined(separator: "、")
         let existingGroups = Array(Set(project.shots.map { normalizedSceneGroup(for: $0) })).sorted()
         let lockedSceneRule = existingGroups.count <= 2
             ? "现有草稿主要位于【\(existingGroups.joined(separator: " / "))】，扩写必须严格留在该空间内，通过景别切换、走位、眼神拉扯、道具特写扩充细节，绝对禁止擅自编造街头、校园、回忆闪回等原草稿没有的新地点！"
             : "扩写必须忠实沿用原草稿的场次地点（最多保留 2 个核心地点），同一地点 `sceneGroup` 必须完全一致，禁止无故频繁跳场。"
         return """
-        你是爆款微短剧剧本精修总导演。请紧扣原始创意「\(project.premise)」，把下面的剧本草稿全面扩写升级为专业电影级拍摄脚本：
-        1. 【空间忠实铁律】：\(lockedSceneRule)
-        2. 【时长与镜数硬性指标】：目标总时长 **\(targetSec) 秒**，输出 **\(targetShots) 个分镜**（不少于 \(max(project.shots.count, budget.minShots)) 个，每镜 `durationSeconds` 仅取 5、6、8 或 10）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(targetSec + 12) 秒**，严禁停留在 60 秒或 8 镜！
-        3. 若草稿中存在“主角A/对手B”等通用占位名，必须改为真实贴合题材的中文姓名，并同步更新每一镜的 `characterName`、`appearingCharacters` 与 `visualPrompt`。严禁照搬模板句或敷衍缩写！
-        4. 补强 `episodeSynopsis`（60~100字完整起承转合）与每位角色严谨的 `appearanceTag`（年龄/脸型五官/发型/固定服装材质颜色/配饰）。
+        你是爆款微短剧剧本精修 6 角色导演室。请紧扣原始创意「\(project.premise)」，把下面的剧本草稿全面扩写升级为专业电影级拍摄脚本：
+        1. 【空间忠实铁律】：\(lockedSceneRule) 请同时补全 `sceneLibrary` 固定场景布局、光源色温、关键道具与站位图。
+        2. 【时长与镜数硬性指标】：目标总时长 **\(targetSec) 秒**，输出 **\(targetShots) 个分镜**（不少于 \(max(project.shots.count, budget.minShots)) 个，每镜 `durationSeconds` 仅取 **\(ladderText)**）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(targetSec + 12) 秒**，严禁停留在 60 秒或 8 镜！
+        3. 若草稿中存在“主角A/对手B”等通用占位名，必须改为真实贴合题材的中文姓名，并同步更新每一镜的 `characterName`、`appearingCharacters` 与 `visualPrompt`。
+        4. 补强 `episodeSynopsis`（60~100字完整起承转合）与每位角色严谨的 `appearanceTag`、`wardrobeTag`、`expressionNotes`。
         5. 每一镜必须写足：
-           - `storyBeatTag`（黄金钩子/悬念推进/冲突升级/高潮反转/卡点尾钩）
-           - `sceneGroup`（同地点完全一致的短标签，如 `"咖啡馆"`）
-           - `sceneSetting`（20~40字，同场保持一致的室内陈设/主辅光源与色温）
-           - `transitionToNext`（同场 `hardCut`，跨场 `crossDissolve`，回忆闪回 `flashWhite`）
-           - `appearingCharacters`（本镜可见的全部角色姓名数组，如 `["许知夏","陆景川"]`，最多3人）
-           - `actionBeat`（30~60字，起承转具体肢体动作、眼神与微表情，确保嘴唇清晰面向镜头）
-           - `visualPrompt`（60~120字电影级中文画面描述，可直接投喂视频模型）
-           - `emotionTone`（具体语气与情绪张力）
-           - `sfxCue`（真实环境音与动作音效层次）
-        6. 【严控台词防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字，台词必须口语化、有冲突、有潜台词，既不拖慢语速也不吞字。
+           - `storyBeatTag` / `sceneGroup` / `sceneSetting` / `transitionToNext` / `cameraBlockingNote`
+           - `appearingCharacters`（最多3人，多人镜标注非说话人闭口倾听）
+           - `actionBeat`（30~60字） / `visualPrompt`（60~120字） / `emotionTone` / `sfxCue`
+        6. 【严控台词防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字，台词口语化有张力。
         7. 总时长目标约 \(targetSec) 秒，\(project.aspectRatio.label) 画幅。
         8. 字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下 JSON 字段输出：
         {
           "title": "剧名",
           "episodeSynopsis": "本集大纲",
           "visualStyleAnchor": "统一画风锚点",
+          "sceneLibrary": [
+            { "name": "咖啡馆", "layoutDescription": "空间布局", "lightingAndPalette": "光源与色温", "keyProps": "核心道具", "stagingMap": "人物固定站位" }
+          ],
           "characters": [
-            { "name": "角色姓名", "roleSummary": "定位", "appearanceTag": "固定外形与服装", "voice": "brightFemale" }
+            { "name": "角色姓名", "roleSummary": "定位", "appearanceTag": "固定外形", "wardrobeTag": "固定服装", "expressionNotes": "气质神态", "voice": "brightFemale" }
           ],
           "shots": [
             {
@@ -2395,6 +3200,7 @@ public enum WuMindShortDramaEngine {
               "framing": "近景",
               "cameraMovement": "缓慢推镜",
               "cameraPreset": "slowPushIn",
+              "cameraBlockingNote": "人物站位与视线",
               "transitionToNext": "hardCut",
               "actionBeat": "动作与微表情节拍",
               "visualPrompt": "60~120字电影级画面描述",
@@ -2416,18 +3222,25 @@ public enum WuMindShortDramaEngine {
     }
 
     /// Generates a strict continuation prompt for Episode N+1, preserving locked cast, visual style anchor,
-    /// and picking up seamlessly from the previous episode's cliffhanger.
+    /// scene library, and picking up seamlessly from the previous episode's cliffhanger.
     public static func nextEpisodeSystemPrompt(
         previousEpisode: WuMindShortDramaProject,
         nextEpisodeNumber: Int,
         directionHint: String,
         targetDurationSeconds: Int,
-        aspectRatio: WuMindDramaAspectRatio = .portrait9x16
+        aspectRatio: WuMindDramaAspectRatio = .portrait9x16,
+        allowedVideoDurations: [Int] = [5, 6, 8, 10]
     ) -> String {
         let clampedDuration = max(30, min(180, targetDurationSeconds))
         let budget = recommendedShotCountRange(for: clampedDuration)
+        let cleanLadder = Array(Set(allowedVideoDurations.filter { $0 > 0 })).sorted()
+        let ladderText = (cleanLadder.isEmpty ? [5, 6, 8, 10] : cleanLadder).map(String.init).joined(separator: "、")
         let rosterLines = previousEpisode.characters.map { c in
-            "- 姓名：\(c.name)｜定位：\(c.roleSummary)｜固定外形（禁止改动）：\(c.appearanceTag)｜voice：\(c.voicePreset.rawValue)"
+            let w = c.wardrobeTag.isEmpty ? "" : "｜套装：\(c.wardrobeTag)"
+            return "- 姓名：\(c.name)｜定位：\(c.roleSummary)｜固定外形（禁止改动）：\(c.appearanceTag)\(w)｜voice：\(c.voicePreset.rawValue)"
+        }.joined(separator: "\n")
+        let sceneLines = previousEpisode.sceneLibrary.map { s in
+            "- 场景：\(s.name)｜布局：\(s.layoutDescription)｜固定站位：\(s.stagingMap)｜道具：\(s.keyProps)"
         }.joined(separator: "\n")
         let tailShots = previousEpisode.shots.suffix(2).enumerated().map { idx, shot in
             let speaker = previousEpisode.character(for: shot)?.name ?? "旁白"
@@ -2439,19 +3252,19 @@ public enum WuMindShortDramaEngine {
             : "本集指定剧情走向：\(cleanDirection)"
 
         return """
-        你是国内头部爆款连续微短剧总导演与分镜编剧。请紧接上一集结尾，创作《\(sanitizedProjectTitle(previousEpisode.seriesTitle))》第 \(nextEpisodeNumber) 集的完整分镜剧本（\(aspectRatio.label)）。
+        你是国内头部爆款连续微短剧 6 角色总导演室。请紧接上一集结尾，创作《\(sanitizedProjectTitle(previousEpisode.seriesTitle))》第 \(nextEpisodeNumber) 集的完整分镜剧本（\(aspectRatio.label)）。
         【上集衔接信息】
         - 上集标题：《\(sanitizedProjectTitle(previousEpisode.title))》（第 \(previousEpisode.episodeNumber) 集）
         - 上集大纲：\(previousEpisode.episodeSynopsis.isEmpty ? previousEpisode.premise : previousEpisode.episodeSynopsis)
         - 统一画风锚点（严格延续）：\(previousEpisode.visualStyleAnchor.isEmpty ? defaultVisualStyleAnchor(for: previousEpisode.genre) : previousEpisode.visualStyleAnchor)
-        - 锁定角色名单（姓名/外形/音色必须一字不差沿用，禁止换脸换装）：
+        - 锁定角色名单（姓名/外形/服装/音色必须一字不差沿用，禁止换脸换装）：
         \(rosterLines)
-        - 上集最后 2 镜悬念尾钩：
+        \(sceneLines.isEmpty ? "" : "- 既有场景库（同场次严禁改变布局与站位）：\n\(sceneLines)\n")- 上集最后 2 镜悬念尾钩：
         \(tailShots)
         - \(directionBlock)
 
         【本集硬性要求】
-        1. 【时长与镜数硬性指标】：目标总时长 **\(clampedDuration) 秒**，共 **\(budget.targetShots) 个分镜**（不少于 \(budget.minShots) 个，每镜 `durationSeconds` 仅取数字 5、6、8 或 10）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**！
+        1. 【时长与镜数硬性指标】：目标总时长 **\(clampedDuration) 秒**，共 **\(budget.targetShots) 个分镜**（不少于 \(budget.minShots) 个，每镜 `durationSeconds` 仅取数字 **\(ladderText)**）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**！
         2. 开场第 1 镜必须直接承接上集末尾危机/对白，3 秒抓人。
         3. 【严控台词防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字，禁止过短导致拖慢语速，也禁止过长导致吞字。
         4. `title` 为简洁本集副标题（不要带"第X集"或逗号），每镜 `title` 不要带"第N镜·"前缀。
@@ -2460,20 +3273,27 @@ public enum WuMindShortDramaEngine {
           "title": "本集副标题",
           "episodeSynopsis": "本集大纲",
           "visualStyleAnchor": "统一画风锚点",
+          "sceneLibrary": [
+            { "name": "主场景", "layoutDescription": "空间布局", "lightingAndPalette": "光源与色温", "keyProps": "核心道具", "stagingMap": "人物固定站位" }
+          ],
           "characters": [
-            { "name": "角色姓名", "roleSummary": "定位", "appearanceTag": "固定外形与服装", "voice": "brightFemale" }
+            { "name": "角色姓名", "roleSummary": "定位", "appearanceTag": "固定外形", "wardrobeTag": "固定服装", "expressionNotes": "神态", "voice": "brightFemale" }
           ],
           "shots": [
             {
               "title": "镜头短标题",
               "storyBeatTag": "黄金钩子",
+              "sceneGroup": "主场景",
               "sceneSetting": "地点时间光影",
               "framing": "近景",
               "cameraMovement": "缓慢推镜",
               "cameraPreset": "slowPushIn",
+              "cameraBlockingNote": "人物站位与视线",
+              "transitionToNext": "hardCut",
               "actionBeat": "动作与微表情节拍",
               "visualPrompt": "60~120字电影级画面描述",
               "characterName": "角色姓名",
+              "appearingCharacters": ["角色姓名"],
               "dialogue": "口语化中文台词",
               "emotionTone": "情绪与语气",
               "sfxCue": "环境音与音效",
@@ -2578,7 +3398,10 @@ public enum WuMindShortDramaEngine {
                 name: name,
                 roleSummary: (c.roleSummary ?? "核心角色").trimmingCharacters(in: .whitespacesAndNewlines),
                 appearanceTag: (c.appearanceTag ?? "现代写实电影造型").trimmingCharacters(in: .whitespacesAndNewlines),
-                voicePreset: voice
+                voicePreset: voice,
+                actorKey: name,
+                wardrobeTag: (c.wardrobeTag ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                expressionNotes: (c.expressionNotes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             )
         }
         if characters.isEmpty {
@@ -2592,7 +3415,7 @@ public enum WuMindShortDramaEngine {
             ]
         }
 
-        let shots: [WuMindDramaShot] = rawShots.enumerated().map { idx, item in
+        let shots: [WuMindDramaShot] = rawShots.enumerated().map { _, item in
             let rawTitle = (item.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? ""
             let cleanTitle = strippedShotTitle(rawTitle)
             let title = cleanTitle.isEmpty ? "分镜" : cleanTitle
@@ -2606,6 +3429,7 @@ public enum WuMindShortDramaEngine {
             let emotionTone = (item.emotionTone ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let sfxCue = (item.sfxCue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let storyBeatTag = (item.storyBeatTag ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let cameraBlockingNote = (item.cameraBlockingNote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let visual = (item.visualPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
                 ?? "电影感构图，\(premise)"
             let dialogue = (item.dialogue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2625,6 +3449,27 @@ public enum WuMindShortDramaEngine {
                     }
                     if appearingIDs.count >= 3 { break }
                 }
+            }
+            let beats: [WuMindDialogueBeat] = (item.dialogueBeats ?? []).compactMap { rb in
+                let text = (rb.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { return nil }
+                let spkName = (rb.speakerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let spkChar = characters.first(where: { !spkName.isEmpty && ($0.name == spkName || $0.name.contains(spkName) || spkName.contains($0.name)) })
+                let listeners: [UUID] = (rb.listenerNames ?? []).compactMap { ln in
+                    let cleanLN = ln.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !cleanLN.isEmpty else { return nil }
+                    return characters.first(where: { $0.name == cleanLN || $0.name.contains(cleanLN) || cleanLN.contains($0.name) })?.id
+                }
+                return WuMindDialogueBeat(
+                    characterID: spkChar?.id,
+                    speakerName: spkChar?.name ?? (spkName.isEmpty ? (matchedChar?.name ?? "角色") : spkName),
+                    text: text,
+                    emotionTone: (rb.emotionTone ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                    startSeconds: rb.startSeconds ?? 0.0,
+                    endSeconds: rb.endSeconds ?? min(dur, (rb.startSeconds ?? 0.0) + 3.0),
+                    isVoiceOver: rb.isVoiceOver ?? false,
+                    listenerCharacterIDs: listeners
+                )
             }
             let transitionToNext = item.transitionToNext.flatMap { raw -> WuMindDramaTransitionStyle? in
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2649,7 +3494,9 @@ public enum WuMindShortDramaEngine {
                 cameraPreset: camPreset,
                 transitionToNext: transitionToNext,
                 durationSeconds: dur,
-                preferredEngine: defaultEngine
+                preferredEngine: defaultEngine,
+                dialogueBeats: beats,
+                cameraBlockingNote: cameraBlockingNote
             )
         }
 
@@ -2660,6 +3507,32 @@ public enum WuMindShortDramaEngine {
         let styleAnchor = (decoded.visualStyleAnchor?.trimmingCharacters(in: .whitespacesAndNewlines))
             .flatMap { $0.isEmpty ? nil : $0 }
             ?? defaultVisualStyleAnchor(for: genre)
+
+        var sceneAssets: [WuMindDramaSceneAsset] = (decoded.sceneLibrary ?? []).compactMap { rs in
+            let name = (rs.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            return WuMindDramaSceneAsset(
+                name: name,
+                layoutDescription: (rs.layoutDescription ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                lightingAndPalette: (rs.lightingAndPalette ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                keyProps: (rs.keyProps ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                stagingMap: (rs.stagingMap ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+        if sceneAssets.isEmpty {
+            var seen = Set<String>()
+            for shot in shots {
+                let grp = normalizedSceneGroup(for: shot)
+                if !grp.isEmpty && !seen.contains(grp) {
+                    seen.insert(grp)
+                    sceneAssets.append(WuMindDramaSceneAsset(
+                        name: grp,
+                        layoutDescription: shot.sceneSetting,
+                        lightingAndPalette: styleAnchor
+                    ))
+                }
+            }
+        }
 
         return WuMindShortDramaProject(
             title: title,
@@ -2673,7 +3546,8 @@ public enum WuMindShortDramaEngine {
             audioMode: .smartAuto,
             transitionStyle: .smartAuto,
             characters: characters,
-            shots: shots
+            shots: shots,
+            sceneLibrary: sceneAssets
         )
     }
 
@@ -2781,6 +3655,46 @@ public enum WuMindShortDramaEngine {
         return "3:4 竖版角色定妆照，影视级真人写实人像摄影，正面微侧半身胸部以上构图，面部五官清晰立体、眼神有戏。角色「\(character.name)」（\(character.roleSummary)）：\(character.appearanceTag)。画面风格：\(resolvedStyle)。柔和干净的中性浅灰影棚背景，无文字、无水印、无边框、无多人。单人单头自然解剖比例，禁止双头、双面脸或五官畸形。"
     }
 
+    /// Generates a clean studio side/3-quarter turnaround portrait prompt for actor library multi-angle locking.
+    public static func characterSideProfilePrompt(
+        for character: WuMindDramaCharacter,
+        project: WuMindShortDramaProject
+    ) -> String {
+        let style = project.visualStyleAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedStyle = style.isEmpty ? defaultVisualStyleAnchor(for: project.genre) : style
+        let wardrobeClause = character.wardrobeTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ""
+            : "，服装套装：\(character.wardrobeTag)"
+        return "3:4 竖版角色侧面定妆照，影视级真人写实人像摄影，严格延续参考正面照同一张脸与骨相特征的 45°~90° 侧颜半身构图，耳廓、下颌线、发型与服装细节完全一致。角色「\(character.name)」（\(character.roleSummary)）：\(character.appearanceTag)\(wardrobeClause)。画面风格：\(resolvedStyle)。柔和干净的中性浅灰影棚背景，无文字、无水印、无边框、无多人。单人单头自然解剖比例，禁止双头、双面脸或五官畸形。"
+    }
+
+    /// Generates an empty-set establishing master reference prompt for a reusable scene asset (`场景库基准图`).
+    public static func sceneAnchorPrompt(
+        for asset: WuMindDramaSceneAsset,
+        project: WuMindShortDramaProject
+    ) -> String {
+        let style = project.visualStyleAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedStyle = style.isEmpty ? defaultVisualStyleAnchor(for: project.genre) : style
+        var parts: [String] = [
+            "\(project.aspectRatio.label)电影级空镜场景基准图，场景名称：「\(asset.name)」。",
+            "画面风格：\(resolvedStyle)。",
+        ]
+        if !asset.layoutDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("建筑与空间布局：\(asset.layoutDescription)。")
+        }
+        if !asset.lightingAndPalette.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("主辅光源与色调：\(asset.lightingAndPalette)。")
+        }
+        if !asset.keyProps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("固定关键道具：\(asset.keyProps)。")
+        }
+        if !asset.stagingMap.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("机位预留空间参考（不要画人物）：\(asset.stagingMap)。")
+        }
+        parts.append("无人物、无文字、无水印、无边框，透视严谨、光影真实，用于后续所有同场次分镜保持统一空间连续性。")
+        return parts.joined(separator: " ")
+    }
+
     /// Generates a 9:16 vertical first-frame keyframe prompt via `image_edit` to anchor the exact character into the shot scene.
     public static func shotKeyframePrompt(
         for shot: WuMindDramaShot,
@@ -2810,15 +3724,35 @@ public enum WuMindShortDramaEngine {
             }.joined(separator: "；")
             parts.append("【参考图严格对应】\(mappings)。")
         }
+        if let asset = project.sceneAsset(for: shot) {
+            var lockItems: [String] = []
+            if !asset.layoutDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lockItems.append("布局=\(asset.layoutDescription)")
+            }
+            if !asset.stagingMap.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lockItems.append("固定站位=\(asset.stagingMap)")
+            }
+            if !asset.keyProps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lockItems.append("关键道具=\(asset.keyProps)")
+            }
+            if !lockItems.isEmpty {
+                parts.append("【场景库与固定站位锁定】场景「\(asset.name)」：\(lockItems.joined(separator: "；"))。")
+            }
+        }
         if !shot.sceneSetting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             parts.append("场景光影：\(shot.sceneSetting)。")
         }
         if hasSceneReference {
             parts.append("【场景空间严格连续】必须与同场次基准图保持完全相同的室内装修布局、桌椅材质、背景陈设、窗外天气与整体色温光影，严禁更换成街头、校园或其他无关地点。")
         }
+        if !shot.cameraBlockingNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("【机位与视线调度】\(shot.cameraBlockingNote)。")
+        }
         if !effectiveCast.isEmpty {
             let castLockLines = effectiveCast.map { c in
-                "「\(c.name)」（固定外形：\(c.appearanceTag)）"
+                let wardrobe = c.wardrobeTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                let extra = wardrobe.isEmpty ? "" : "；服装：\(wardrobe)"
+                return "「\(c.name)」（固定外形：\(c.appearanceTag)\(extra)）"
             }.joined(separator: "、")
             parts.append("【全员严格锁脸锁装】画面中所有出镜角色必须与各自参考定妆照保持同一张脸、五官比例、肤色、发型与服装款式材质完全一致，禁止换脸、禁止串脸、禁止换装：\(castLockLines)。")
         }
@@ -2835,7 +3769,7 @@ public enum WuMindShortDramaEngine {
     }
 
     /// Composes the full video-API generation prompt for a single shot, binding visual style, strict character DNA,
-    /// reference-frame locking, camera move, and native Chinese dialogue audio cues.
+    /// reference-frame locking, scene staging, camera blocking, multi-speaker anti-lip-bleed rules, and native audio cues.
     public static func composeGenerationPrompt(
         for shot: WuMindDramaShot,
         character: WuMindDramaCharacter?,
@@ -2864,13 +3798,22 @@ public enum WuMindShortDramaEngine {
             "景别要求：\(shot.cameraFraming.label)（\(shot.cameraFraming.promptDirective)）。",
             "运镜：\(shot.cameraPreset?.promptDirective ?? shot.cameraMovement)。",
         ]
+        if let asset = project.sceneAsset(for: shot) {
+            segments.append("【场景库与固定站位锁定】场景「\(asset.name)」：布局=\(asset.layoutDescription)；固定站位=\(asset.stagingMap)；关键道具=\(asset.keyProps)；切特写再回全景时人物站位与道具位置严禁错乱！")
+        }
         let cleanScene = shot.sceneSetting.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanScene.isEmpty {
             segments.append("场景与光影：\(cleanScene)。")
         }
         segments.append("【空间连续锁定】严格保持「\(resolvedSceneGroup)」同一空间陈设、桌椅布局与光影色温，禁止镜头途中跳变到其他无关地点。")
+        if !shot.cameraBlockingNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            segments.append("【机位与视线调度】\(shot.cameraBlockingNote)。")
+        }
         if !effectiveCast.isEmpty {
-            let dna = effectiveCast.map { "「\($0.name)」\($0.appearanceTag)" }.joined(separator: "；")
+            let dna = effectiveCast.map { c in
+                let wardrobe = c.wardrobeTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                return wardrobe.isEmpty ? "「\(c.name)」\(c.appearanceTag)" : "「\(c.name)」\(c.appearanceTag)（套装：\(wardrobe)）"
+            }.joined(separator: "；")
             let header = effectiveCast.count == 1
                 ? "【角色严格锁定｜禁止换脸换装】出镜角色固定外形："
                 : "【全员角色严格锁定｜禁止换脸换装串脸】出镜角色固定外形："
@@ -2893,6 +3836,21 @@ public enum WuMindShortDramaEngine {
         let cleanSFX = shot.sfxCue.trimmingCharacters(in: .whitespacesAndNewlines)
         if muteSpokenDialogueForExternalDub {
             segments.append("【纯表演无对白】人物保持表情与动作自然表演，仅保留环境音与动作音效，不要开口说话或发声（由后期统一配音）。")
+        } else if !shot.dialogueBeats.isEmpty {
+            let beatLines = shot.dialogueBeats.map { beat in
+                let timeTag = String(format: "%.1f-%.1fs", beat.startSeconds, beat.endSeconds)
+                let modeTag = beat.isVoiceOver ? "画外音(画面人物闭口)" : "出镜开口"
+                let emo = beat.emotionTone.isEmpty ? "" : "，情绪：\(beat.emotionTone)"
+                let listeners = beat.listenerCharacterIDs.compactMap { lid in
+                    project.characters.first(where: { $0.id == lid })?.name
+                }
+                let listenerClause = listeners.isEmpty ? "" : "；同框「\(listeners.joined(separator: "、"))」严禁跟着张嘴"
+                return "[\(timeTag)]「\(beat.speakerName)」(\(modeTag)\(emo))：“\(beat.text)”\(listenerClause)"
+            }.joined(separator: "；")
+            segments.append("【多角色分时对白与防串嘴铁律】\(beatLines)。严禁非说话人跟着张嘴、严禁抢词漏词。")
+            if !cleanSFX.isEmpty {
+                segments.append("环境音效：\(cleanSFX)（音量低于对白，无字幕水印）。")
+            }
         } else if requestNativeAudio {
             if !cleanDialogue.isEmpty {
                 let speaker = character?.name ?? "主角"
@@ -2905,6 +3863,12 @@ public enum WuMindShortDramaEngine {
                     segments.append("【精准口型对白】顺应首帧人物自然朝向，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁为面对镜头强行扭头或长出第二张脸，严禁编造其他台词。")
                 } else {
                     segments.append("【精准口型对白】人物正对或微侧面对镜头，嘴唇清晰可见，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁编造其他台词。")
+                }
+                if effectiveCast.count >= 2 {
+                    let listeners = effectiveCast.filter { $0.id != character?.id }.map(\.name).filter { !$0.isEmpty }
+                    if !listeners.isEmpty {
+                        segments.append("【防串嘴铁律】本镜仅「\(speaker)」开口说出上述台词，同框角色「\(listeners.joined(separator: "、"))」必须全程闭口倾听、以眼神与神态反应，严禁非说话人跟着张嘴动嘴！")
+                    }
                 }
             }
             if !cleanSFX.isEmpty {
@@ -3255,11 +4219,45 @@ public enum WuMindShortDramaEngine {
     // MARK: - Private Parsing Helpers
 
     private struct RawDramaPayload: Decodable {
+        struct RawScene: Decodable {
+            let name: String?
+            let layoutDescription: String?
+            let lightingAndPalette: String?
+            let keyProps: String?
+            let stagingMap: String?
+        }
+        struct RawDialogueBeat: Decodable {
+            let speakerName: String?
+            let text: String?
+            let emotionTone: String?
+            let startSeconds: Double?
+            let endSeconds: Double?
+            let isVoiceOver: Bool?
+            let listenerNames: [String]?
+        }
         struct RawCharacter: Decodable {
             let name: String?
             let roleSummary: String?
             let appearanceTag: String?
+            let wardrobeTag: String?
+            let expressionNotes: String?
             let voice: String?
+
+            init(
+                name: String? = nil,
+                roleSummary: String? = nil,
+                appearanceTag: String? = nil,
+                wardrobeTag: String? = nil,
+                expressionNotes: String? = nil,
+                voice: String? = nil
+            ) {
+                self.name = name
+                self.roleSummary = roleSummary
+                self.appearanceTag = appearanceTag
+                self.wardrobeTag = wardrobeTag
+                self.expressionNotes = expressionNotes
+                self.voice = voice
+            }
         }
         struct RawShot: Decodable {
             let title: String?
@@ -3269,19 +4267,21 @@ public enum WuMindShortDramaEngine {
             let framing: String?
             let cameraMovement: String?
             let cameraPreset: String?
+            let cameraBlockingNote: String?
             let transitionToNext: String?
             let actionBeat: String?
             let visualPrompt: String?
             let characterName: String?
             let appearingCharacters: [String]?
             let dialogue: String?
+            let dialogueBeats: [RawDialogueBeat]?
             let emotionTone: String?
             let sfxCue: String?
             let durationSeconds: Double?
 
             private enum CodingKeys: String, CodingKey {
-                case title, storyBeatTag, sceneGroup, sceneSetting, framing, cameraMovement, cameraPreset, transitionToNext
-                case actionBeat, visualPrompt, characterName, appearingCharacters, dialogue, emotionTone, sfxCue, durationSeconds
+                case title, storyBeatTag, sceneGroup, sceneSetting, framing, cameraMovement, cameraPreset, cameraBlockingNote, transitionToNext
+                case actionBeat, visualPrompt, characterName, appearingCharacters, dialogue, dialogueBeats, emotionTone, sfxCue, durationSeconds
             }
 
             init(
@@ -3292,12 +4292,14 @@ public enum WuMindShortDramaEngine {
                 framing: String? = nil,
                 cameraMovement: String? = nil,
                 cameraPreset: String? = nil,
+                cameraBlockingNote: String? = nil,
                 transitionToNext: String? = nil,
                 actionBeat: String? = nil,
                 visualPrompt: String? = nil,
                 characterName: String? = nil,
                 appearingCharacters: [String]? = nil,
                 dialogue: String? = nil,
+                dialogueBeats: [RawDialogueBeat]? = nil,
                 emotionTone: String? = nil,
                 sfxCue: String? = nil,
                 durationSeconds: Double? = nil
@@ -3309,12 +4311,14 @@ public enum WuMindShortDramaEngine {
                 self.framing = framing
                 self.cameraMovement = cameraMovement
                 self.cameraPreset = cameraPreset
+                self.cameraBlockingNote = cameraBlockingNote
                 self.transitionToNext = transitionToNext
                 self.actionBeat = actionBeat
                 self.visualPrompt = visualPrompt
                 self.characterName = characterName
                 self.appearingCharacters = appearingCharacters
                 self.dialogue = dialogue
+                self.dialogueBeats = dialogueBeats
                 self.emotionTone = emotionTone
                 self.sfxCue = sfxCue
                 self.durationSeconds = durationSeconds
@@ -3329,6 +4333,7 @@ public enum WuMindShortDramaEngine {
                 framing = try c.decodeIfPresent(String.self, forKey: .framing)
                 cameraMovement = try c.decodeIfPresent(String.self, forKey: .cameraMovement)
                 cameraPreset = try c.decodeIfPresent(String.self, forKey: .cameraPreset)
+                cameraBlockingNote = try c.decodeIfPresent(String.self, forKey: .cameraBlockingNote)
                 transitionToNext = try c.decodeIfPresent(String.self, forKey: .transitionToNext)
                 actionBeat = try c.decodeIfPresent(String.self, forKey: .actionBeat)
                 visualPrompt = try c.decodeIfPresent(String.self, forKey: .visualPrompt)
@@ -3342,6 +4347,7 @@ public enum WuMindShortDramaEngine {
                     appearingCharacters = nil
                 }
                 dialogue = try c.decodeIfPresent(String.self, forKey: .dialogue)
+                dialogueBeats = try? c.decodeIfPresent([RawDialogueBeat].self, forKey: .dialogueBeats)
                 emotionTone = try c.decodeIfPresent(String.self, forKey: .emotionTone)
                 sfxCue = try c.decodeIfPresent(String.self, forKey: .sfxCue)
                 if let d = try? c.decodeIfPresent(Double.self, forKey: .durationSeconds) {
@@ -3361,6 +4367,7 @@ public enum WuMindShortDramaEngine {
         let title: String?
         let episodeSynopsis: String?
         let visualStyleAnchor: String?
+        let sceneLibrary: [RawScene]?
         let characters: [RawCharacter]?
         let shots: [RawShot]?
     }
@@ -3458,6 +4465,20 @@ public enum WuMindShortDramaEngine {
 
         guard let shotList = rawShotArray, !shotList.isEmpty else { return nil }
 
+        let scenesRaw = pickValue(in: container, keys: ["sceneLibrary", "scene_library", "场景库"]) as? [Any] ?? []
+        let sceneLibrary: [RawDramaPayload.RawScene] = scenesRaw.compactMap { item in
+            guard let sc = item as? [String: Any] else { return nil }
+            let name = coerceString(pickValue(in: sc, keys: ["name", "scene_name", "sceneName", "场次", "名称"]))
+            guard let validName = name, !validName.isEmpty else { return nil }
+            return RawDramaPayload.RawScene(
+                name: validName,
+                layoutDescription: coerceString(pickValue(in: sc, keys: ["layoutDescription", "layout_description", "layout", "布局"])),
+                lightingAndPalette: coerceString(pickValue(in: sc, keys: ["lightingAndPalette", "lighting_and_palette", "lighting", "光影"])),
+                keyProps: coerceString(pickValue(in: sc, keys: ["keyProps", "key_props", "props", "道具"])),
+                stagingMap: coerceString(pickValue(in: sc, keys: ["stagingMap", "staging_map", "staging", "站位"]))
+            )
+        }
+
         let charsRaw = pickValue(in: container, keys: ["characters", "cast", "roles", "角色", "人物"]) as? [Any] ?? []
         let characters: [RawDramaPayload.RawCharacter] = charsRaw.compactMap { item in
             guard let c = item as? [String: Any] else { return nil }
@@ -3467,12 +4488,27 @@ public enum WuMindShortDramaEngine {
                 name: validName,
                 roleSummary: coerceString(pickValue(in: c, keys: ["roleSummary", "role_summary", "role", "identity", "定位", "角色定位"])),
                 appearanceTag: coerceString(pickValue(in: c, keys: ["appearanceTag", "appearance_tag", "appearance", "look", "costume", "外形", "外貌"])),
+                wardrobeTag: coerceString(pickValue(in: c, keys: ["wardrobeTag", "wardrobe_tag", "wardrobe", "outfit", "服装"])),
+                expressionNotes: coerceString(pickValue(in: c, keys: ["expressionNotes", "expression_notes", "expression", "神态"])),
                 voice: coerceString(pickValue(in: c, keys: ["voice", "voicePreset", "voice_preset", "音色"]))
             )
         }
 
         let shots: [RawDramaPayload.RawShot] = shotList.compactMap { item in
             guard let s = item as? [String: Any] else { return nil }
+            let beatsRaw = pickValue(in: s, keys: ["dialogueBeats", "dialogue_beats", "beats"]) as? [Any]
+            let parsedBeats: [RawDramaPayload.RawDialogueBeat]? = beatsRaw?.compactMap { bi in
+                guard let b = bi as? [String: Any] else { return nil }
+                return RawDramaPayload.RawDialogueBeat(
+                    speakerName: coerceString(pickValue(in: b, keys: ["speakerName", "speaker_name", "speaker", "character"])),
+                    text: coerceString(pickValue(in: b, keys: ["text", "line", "dialogue"])),
+                    emotionTone: coerceString(pickValue(in: b, keys: ["emotionTone", "emotion_tone", "emotion"])),
+                    startSeconds: coerceDouble(pickValue(in: b, keys: ["startSeconds", "start_seconds", "start"])),
+                    endSeconds: coerceDouble(pickValue(in: b, keys: ["endSeconds", "end_seconds", "end"])),
+                    isVoiceOver: pickValue(in: b, keys: ["isVoiceOver", "is_voice_over", "voiceOver"]) as? Bool,
+                    listenerNames: coerceStringArray(pickValue(in: b, keys: ["listenerNames", "listener_names", "listeners"]))
+                )
+            }
             return RawDramaPayload.RawShot(
                 title: coerceString(pickValue(in: s, keys: ["title", "shot_title", "shotTitle", "name", "标题"])),
                 storyBeatTag: coerceString(pickValue(in: s, keys: ["storyBeatTag", "story_beat_tag", "storyBeat", "beat", "节拍"])),
@@ -3481,12 +4517,14 @@ public enum WuMindShortDramaEngine {
                 framing: coerceString(pickValue(in: s, keys: ["framing", "shotType", "shot_type", "cameraFraming", "camera_framing", "景别"])),
                 cameraMovement: coerceString(pickValue(in: s, keys: ["cameraMovement", "camera_movement", "movement", "camera", "运镜"])),
                 cameraPreset: coerceString(pickValue(in: s, keys: ["cameraPreset", "camera_preset", "preset"])),
+                cameraBlockingNote: coerceString(pickValue(in: s, keys: ["cameraBlockingNote", "camera_blocking_note", "blocking", "站位调度"])),
                 transitionToNext: coerceString(pickValue(in: s, keys: ["transitionToNext", "transition_to_next", "transition", "转场"])),
-                actionBeat: coerceString(pickValue(in: s, keys: ["actionBeat", "action_beat", "action", "performance", "blocking", "动作", "表演"])),
+                actionBeat: coerceString(pickValue(in: s, keys: ["actionBeat", "action_beat", "action", "performance", "动作", "表演"])),
                 visualPrompt: coerceString(pickValue(in: s, keys: ["visualPrompt", "visual_prompt", "prompt", "visual", "description", "画面描述", "画面提示词"])),
                 characterName: coerceString(pickValue(in: s, keys: ["characterName", "character_name", "speaker", "character", "角色"])),
                 appearingCharacters: coerceStringArray(pickValue(in: s, keys: ["appearingCharacters", "appearing_characters", "cast", "charactersInFrame", "出镜角色"])),
                 dialogue: coerceString(pickValue(in: s, keys: ["dialogue", "line", "lines", "speech", "subtitle", "台词"])),
+                dialogueBeats: (parsedBeats?.isEmpty == false) ? parsedBeats : nil,
                 emotionTone: coerceString(pickValue(in: s, keys: ["emotionTone", "emotion_tone", "emotion", "tone", "情绪"])),
                 sfxCue: coerceString(pickValue(in: s, keys: ["sfxCue", "sfx_cue", "sfx", "sound", "audio", "音效"])),
                 durationSeconds: coerceDouble(pickValue(in: s, keys: ["durationSeconds", "duration_seconds", "duration", "seconds", "时长"]))
@@ -3498,6 +4536,7 @@ public enum WuMindShortDramaEngine {
             title: coerceString(pickValue(in: container, keys: ["title", "drama_title", "dramaTitle", "name", "剧名"])),
             episodeSynopsis: coerceString(pickValue(in: container, keys: ["episodeSynopsis", "episode_synopsis", "synopsis", "summary", "outline", "大纲"])),
             visualStyleAnchor: coerceString(pickValue(in: container, keys: ["visualStyleAnchor", "visual_style_anchor", "visualStyle", "styleAnchor", "style", "画风锚点"])),
+            sceneLibrary: sceneLibrary.isEmpty ? nil : sceneLibrary,
             characters: characters.isEmpty ? nil : characters,
             shots: shots
         )
@@ -3557,7 +4596,7 @@ public enum WuMindShortDramaEngine {
         return sanitizedProjectTitle(String(clean.prefix(16)))
     }
 
-    private static func extractJSONObject(from text: String) -> String {
+    public static func extractJSONObject(from text: String) -> String {
         var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // 1. Strip <think>...</think> reasoning blocks AND orphan leading ...</think> emitted by reasoning models
         if let thinkRegex = try? NSRegularExpression(pattern: #"<think>[\s\S]*?</think>"#, options: [.caseInsensitive]) {

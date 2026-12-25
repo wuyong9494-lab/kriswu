@@ -280,6 +280,16 @@ export const VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD = {
     unitUSD: 0.103,
     resUSD: { "480p": 0.103, "720p": 0.231, "1080p": 0.569 },
   },
+  "doubao-seedance-2-6-flash": {
+    mode: "per_second",
+    unitUSD: 0.0667,
+    resUSD: { "480p": 0.032, "720p": 0.0667, "1080p": 0.1338 },
+  },
+  "doubao-seedance-2-6-pro": {
+    mode: "per_second",
+    unitUSD: 0.15,
+    resUSD: { "480p": 0.075, "720p": 0.15, "1080p": 0.36 },
+  },
   "wan2.5-i2v-preview": {
     mode: "per_second",
     unitUSD: 0.0411,
@@ -650,6 +660,8 @@ export const FRIENDLY_VIDEO_DISPLAY_NAMES = {
   "doubao-seedance-2-0-fast-260128": "即梦 Seedance 2.0 Fast",
   "doubao-seedance-2-0-260128": "即梦 Seedance 2.0 Pro",
   "doubao-seedance-2-0-mini-260615": "即梦 Seedance 2.0 Mini",
+  "doubao-seedance-2-6-flash": "即梦 Seedance 2.6 Flash（官方省钱）",
+  "doubao-seedance-2-6-pro": "即梦 Seedance 2.6 Pro",
   "doubao-seedance-2-5-260628": "即梦 Seedance 2.5",
   "gemini-omni-1.2-flash": "Gemini Omni 1.2",
   "gemini-omni-1.1-flash": "Gemini Omni 1.1",

@@ -279,6 +279,42 @@ struct WuMindDramaTimelineView: View {
                     }
                 }
             }
+
+            let qaSummary = WuMindShortDramaEngine.buildEpisodeQASummary(for: dramaStore.project)
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Image(systemName: qaSummary.durationMeetsTarget && qaSummary.failedShots == 0 ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(qaSummary.durationMeetsTarget && qaSummary.failedShots == 0 ? WuMindStudioTheme.economyGreen : Color.orange)
+                        Text(String(format: "时长 %.1fs / 目标 %ds · 出片 %d/%d · 锁定 %d", qaSummary.actualDurationSeconds, qaSummary.targetDurationSeconds, qaSummary.renderedShots, qaSummary.totalShots, qaSummary.lockedShots))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                    }
+                    Text(dramaStore.isRunningQA ? dramaStore.qaProgressText : "质检：通过 \(qaSummary.passedShots) · 复核 \(qaSummary.warningShots) · 未过 \(qaSummary.failedShots) · 待检 \(qaSummary.uncheckedShots)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    dramaStore.runEpisodeAutoQA(includeVisionAudit: false, using: chatStore)
+                } label: {
+                    HStack(spacing: 4) {
+                        if dramaStore.isRunningQA { ProgressView().controlSize(.mini) }
+                        else { Image(systemName: "waveform.and.magnifyingglass") }
+                        Text(dramaStore.isRunningQA ? "质检中" : "一键全片质检")
+                    }
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(dramaStore.isRunningQA || qaSummary.renderedShots == 0)
+            }
+            .yongObsidianCard(cornerRadius: 14, padding: 10)
         }
         .fileImporter(
             isPresented: $showingBGMImporter,
@@ -450,6 +486,27 @@ struct WuMindDramaTimelineView: View {
                     }
                 }
                 .padding(5)
+
+                VStack {
+                    HStack(spacing: 3) {
+                        Spacer()
+                        if shot.isLocked {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.black)
+                                .padding(3)
+                                .background(WuMindStudioTheme.klingLimeStart, in: Circle())
+                        }
+                        if let qa = shot.qaReport {
+                            Circle()
+                                .fill(qa.status == .passed ? WuMindStudioTheme.economyGreen : (qa.status == .failed ? Color.red : Color.orange))
+                                .frame(width: 7, height: 7)
+                                .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 1))
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(4)
             }
             .frame(width: width, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
