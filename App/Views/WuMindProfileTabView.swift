@@ -16,7 +16,7 @@ struct WuMindProfileTabView: View {
     let onOpenConnectors: () -> Void
 
     private var accountTitle: String {
-        let name = store.managedAccountStatus?.user.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = store.managedAccountStatus?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty ? "Yong 账户" : name
     }
 
