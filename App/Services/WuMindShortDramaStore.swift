@@ -555,6 +555,14 @@ final class WuMindShortDramaStore: ObservableObject {
         persistProject()
     }
 
+    func setTargetDurationSeconds(_ seconds: Int) {
+        let clamped = max(30, min(180, seconds))
+        guard project.targetDurationSeconds != clamped else { return }
+        project.targetDurationSeconds = clamped
+        project.updatedAt = Date()
+        persistProject()
+    }
+
     func setSubtitleStyle(_ style: WuMindDramaSubtitleStyle) {
         project.subtitleStyle = style
         exportedMP4URL = nil
@@ -906,6 +914,57 @@ final class WuMindShortDramaStore: ObservableObject {
         }
     }
 
+    private func completeDurationIfUnderTarget(
+        _ parsed: WuMindShortDramaProject,
+        targetDurationSeconds: Int,
+        premise: String,
+        genre: WuMindDramaGenre,
+        defaultEngine: WuMindDramaVideoEngine,
+        overrideModelID: String?,
+        using chatStore: WuMindStore
+    ) async -> WuMindShortDramaProject {
+        var result = parsed
+        result.targetDurationSeconds = max(30, min(180, targetDurationSeconds))
+        let actualTotal = result.shots.reduce(0.0) { $0 + $1.durationSeconds }
+        guard targetDurationSeconds >= 75,
+              actualTotal < Double(targetDurationSeconds) * 0.82 else {
+            return result
+        }
+        let remainingSec = max(16, targetDurationSeconds - Int(actualTotal.rounded()))
+        let neededShots = max(3, min(14, Int((Double(remainingSec) / 7.5).rounded())))
+        self.storyboardStatus = "已生成 \(Int(actualTotal.rounded())) 秒（\(result.shots.count) 镜），正在自动续补剩余 \(remainingSec) 秒至 \(targetDurationSeconds) 秒…"
+        let contPrompt = WuMindShortDramaEngine.continuationShotsSystemPrompt(
+            existingProject: result,
+            remainingSeconds: remainingSec,
+            neededShots: neededShots
+        )
+        do {
+            let contRes = try await chatStore.runStatelessChat(
+                messages: [AIProviderMessage(role: .user, text: contPrompt)],
+                systemPrompt: "你是资深微短剧续写执行导演，严格只输出追加分镜的合法 JSON，禁止重复已有镜头。",
+                deepThinking: false,
+                overrideModelID: overrideModelID,
+                includeWarningsInAnswer: false,
+                onAnswerDelta: { [weak self] partial in
+                    self?.storyboardStatus = "正在自动续补至 \(targetDurationSeconds) 秒（已输出 \(partial.count) 字）…"
+                }
+            )
+            if let contParsed = WuMindShortDramaEngine.parseStoryboardStrict(
+                from: contRes.answer,
+                premise: premise,
+                genre: genre,
+                targetDurationSeconds: remainingSec,
+                defaultEngine: defaultEngine
+            ), !contParsed.shots.isEmpty {
+                result = WuMindShortDramaEngine.mergeContinuationShots(into: result, continuation: contParsed)
+                result.targetDurationSeconds = max(30, min(180, targetDurationSeconds))
+            }
+        } catch {
+            // Non-fatal: keep the valid initial script rather than discarding user output
+        }
+        return result
+    }
+
     private func runStructuredScriptChat(
         messages: [AIProviderMessage],
         systemPrompt: String,
@@ -940,7 +999,15 @@ final class WuMindShortDramaStore: ObservableObject {
                 targetDurationSeconds: targetDurationSeconds,
                 defaultEngine: defaultEngine
             ) {
-                return parsed
+                return await completeDurationIfUnderTarget(
+                    parsed,
+                    targetDurationSeconds: targetDurationSeconds,
+                    premise: premise,
+                    genre: genre,
+                    defaultEngine: defaultEngine,
+                    overrideModelID: nil,
+                    using: chatStore
+                )
             }
         } catch is CancellationError {
             throw CancellationError()
@@ -979,7 +1046,15 @@ final class WuMindShortDramaStore: ObservableObject {
                         targetDurationSeconds: targetDurationSeconds,
                         defaultEngine: defaultEngine
                     ) {
-                        return parsed
+                        return await completeDurationIfUnderTarget(
+                            parsed,
+                            targetDurationSeconds: targetDurationSeconds,
+                            premise: premise,
+                            genre: genre,
+                            defaultEngine: defaultEngine,
+                            overrideModelID: retryModel,
+                            using: chatStore
+                        )
                     }
                     lastErr = NSError(
                         domain: "WuMindShortDrama",
@@ -1004,13 +1079,16 @@ final class WuMindShortDramaStore: ObservableObject {
         )
     }
 
-    func polishCurrentScript(using chatStore: WuMindStore) {
+    func polishCurrentScript(targetDurationSeconds: Int? = nil, using chatStore: WuMindStore) {
         guard !isPolishingScript, !project.shots.isEmpty else { return }
         polishTask?.cancel()
+        let desiredDuration = max(30, min(180, targetDurationSeconds ?? project.targetDurationSeconds))
+        project.targetDurationSeconds = desiredDuration
+        persistProject()
         isPolishingScript = true
         lastError = nil
         lastNotice = nil
-        storyboardStatus = "正在深度扩写全剧分镜、动作节拍、情绪与音效…"
+        storyboardStatus = "正在按目标 \(desiredDuration) 秒深度扩写全剧分镜、动作节拍、情绪与音效…"
         let snapshot = project
         let defaultEng = preferredConfiguredEngine()
         beginBackgroundProtection(name: "WuMindShortDramaPolish")
@@ -1021,13 +1099,16 @@ final class WuMindShortDramaStore: ObservableObject {
                 self?.endBackgroundProtection()
             }
             do {
-                let prompt = WuMindShortDramaEngine.scriptPolishSystemPrompt(for: snapshot)
+                let prompt = WuMindShortDramaEngine.scriptPolishSystemPrompt(
+                    for: snapshot,
+                    targetDurationOverride: desiredDuration
+                )
                 let polished = try await self?.runStructuredScriptChat(
                     messages: [AIProviderMessage(role: .user, text: prompt)],
                     systemPrompt: "你是资深微短剧总导演，严格只输出合法 JSON，严禁输出思考过程或占位角色名。",
                     premise: snapshot.premise,
                     genre: snapshot.genre,
-                    targetDurationSeconds: snapshot.targetDurationSeconds,
+                    targetDurationSeconds: desiredDuration,
                     defaultEngine: defaultEng,
                     using: chatStore
                 )
@@ -1044,7 +1125,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 upgraded.seriesTitle = snapshot.seriesTitle
                 upgraded.episodeNumber = snapshot.episodeNumber
                 upgraded.previousEpisodeSummary = snapshot.previousEpisodeSummary
-                upgraded.targetDurationSeconds = snapshot.targetDurationSeconds
+                upgraded.targetDurationSeconds = desiredDuration
                 upgraded.resolution = snapshot.resolution
                 upgraded.aspectRatio = snapshot.aspectRatio
                 upgraded.defaultManagedModelID = snapshot.defaultManagedModelID

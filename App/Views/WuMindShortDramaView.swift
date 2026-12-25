@@ -345,10 +345,14 @@ struct WuMindShortDramaView: View {
         }
         .onAppear {
             WuMindShortDramaAudioSession.activatePlayback()
+            targetDuration = dramaStore.project.targetDurationSeconds
             preloadVisibleThumbnails()
             if roughCutPlayer == nil, let url = dramaStore.exportedMP4URL {
                 roughCutPlayer = AVPlayer(url: url)
             }
+        }
+        .onChange(of: dramaStore.project.id) { _ in
+            targetDuration = dramaStore.project.targetDurationSeconds
         }
         .onChange(of: dramaStore.project.shots.count) { _ in
             preloadVisibleThumbnails()
@@ -778,7 +782,7 @@ struct WuMindShortDramaView: View {
 
                     HStack(spacing: 8) {
                         Button {
-                            dramaStore.polishCurrentScript(using: chatStore)
+                            dramaStore.polishCurrentScript(targetDurationSeconds: targetDuration, using: chatStore)
                         } label: {
                             HStack(spacing: 4) {
                                 if dramaStore.isPolishingScript { ProgressView().controlSize(.mini) }
@@ -1244,12 +1248,12 @@ struct WuMindShortDramaView: View {
                     .tint(.primary)
 
                     Menu {
-                        Button("60 秒（标准完整集 · 推荐）") { targetDuration = 60 }
-                        Button("75 秒（强剧情中集）") { targetDuration = 75 }
-                        Button("90 秒（高密度反转集）") { targetDuration = 90 }
-                        Button("120 秒（完整双分钟集）") { targetDuration = 120 }
+                        Button("60 秒（标准完整集 · 推荐）") { targetDuration = 60; dramaStore.setTargetDurationSeconds(60) }
+                        Button("75 秒（强剧情中集）") { targetDuration = 75; dramaStore.setTargetDurationSeconds(75) }
+                        Button("90 秒（高密度反转集）") { targetDuration = 90; dramaStore.setTargetDurationSeconds(90) }
+                        Button("120 秒（完整双分钟集）") { targetDuration = 120; dramaStore.setTargetDurationSeconds(120) }
                         Divider()
-                        Button("36 秒（短测草稿）") { targetDuration = 36 }
+                        Button("36 秒（短测草稿）") { targetDuration = 36; dramaStore.setTargetDurationSeconds(36) }
                     } label: {
                         compactBadge(icon: "timer", text: targetDuration >= 60 ? "\(targetDuration)秒整集" : "\(targetDuration)秒")
                     }

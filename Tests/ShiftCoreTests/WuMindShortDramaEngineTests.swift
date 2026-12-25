@@ -1408,6 +1408,138 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(decoded.transitionStyle, .smartAuto)
         XCTAssertEqual(decoded.shots[4].transitionToNext, .dipToBlack)
     }
+
+    func testDurationBudgetAndContinuationShotMergeFor120Seconds() {
+        let budget120 = WuMindShortDramaEngine.recommendedShotCountRange(for: 120)
+        XCTAssertEqual(budget120.targetShots, 16)
+        XCTAssertEqual(budget120.minShots, 14)
+        XCTAssertEqual(budget120.maxShots, 18)
+        XCTAssertEqual(budget120.minTotalSeconds, 106)
+
+        let budget180 = WuMindShortDramaEngine.recommendedShotCountRange(for: 180)
+        XCTAssertEqual(budget180.targetShots, 24)
+        XCTAssertEqual(budget180.minShots, 22)
+        XCTAssertEqual(budget180.maxShots, 26)
+        XCTAssertEqual(budget180.minTotalSeconds, 158)
+
+        let lead = WuMindDramaCharacter(
+            name: "许知夏",
+            roleSummary: "女主",
+            appearanceTag: "25岁女性，栗色卷发米色针织衫",
+            portraitImageBase64: "data:image/jpeg;base64,LOCKED_XU",
+            voicePreset: .warmFemale
+        )
+        let coStar = WuMindDramaCharacter(
+            name: "陆景川",
+            roleSummary: "男主",
+            appearanceTag: "27岁男性，黑风衣短发",
+            portraitImageBase64: "data:image/jpeg;base64,LOCKED_LU",
+            voicePreset: .deepMale
+        )
+        let baseShots = (0..<8).map { idx in
+            WuMindDramaShot(
+                title: "第\(idx + 1)拍",
+                sceneGroup: "咖啡馆",
+                sceneSetting: "暖色木质咖啡馆",
+                actionBeat: "对视开口",
+                visualPrompt: "9:16 咖啡馆内，许知夏与陆景川对坐交流",
+                dialogue: "我们把当年的误会说清楚吧。",
+                characterID: idx % 2 == 0 ? lead.id : coStar.id,
+                durationSeconds: idx % 2 == 0 ? 8.0 : 7.0
+            )
+        }
+        let baseProject = WuMindShortDramaProject(
+            title: "咖啡馆重逢",
+            premise: "全程在咖啡馆内重逢解开误会",
+            genre: .romance,
+            targetDurationSeconds: 120,
+            defaultManagedModelID: "kling-v3-omni",
+            characters: [lead, coStar],
+            shots: baseShots
+        )
+
+        let genPrompt = WuMindShortDramaEngine.storyboardSystemPrompt(
+            premise: "全程在咖啡馆内重逢",
+            genre: .romance,
+            targetDurationSeconds: 120,
+            aspectRatio: .portrait9x16
+        )
+        XCTAssertTrue(genPrompt.contains("16 个分镜"))
+        XCTAssertTrue(genPrompt.contains("106~"))
+
+        let importPrompt = WuMindShortDramaEngine.scriptImportSystemPrompt(
+            rawScript: "许知夏：你怎么在这里？",
+            genre: .romance,
+            targetDurationSeconds: 120,
+            aspectRatio: .portrait9x16
+        )
+        XCTAssertTrue(importPrompt.contains("16 个分镜"))
+        XCTAssertTrue(importPrompt.contains("106~"))
+
+        var staleProject = baseProject
+        staleProject.targetDurationSeconds = 60
+        let polishPrompt = WuMindShortDramaEngine.scriptPolishSystemPrompt(
+            for: staleProject,
+            targetDurationOverride: 120
+        )
+        XCTAssertTrue(polishPrompt.contains("16 个分镜"))
+        XCTAssertTrue(polishPrompt.contains("106~"))
+        XCTAssertTrue(polishPrompt.contains("咖啡馆"))
+
+        let nextEpPrompt = WuMindShortDramaEngine.nextEpisodeSystemPrompt(
+            previousEpisode: baseProject,
+            nextEpisodeNumber: 2,
+            directionHint: "咖啡馆内摊牌",
+            targetDurationSeconds: 120
+        )
+        XCTAssertTrue(nextEpPrompt.contains("16 个分镜"))
+        XCTAssertTrue(nextEpPrompt.contains("106~"))
+
+        let contPrompt = WuMindShortDramaEngine.continuationShotsSystemPrompt(
+            existingProject: baseProject,
+            remainingSeconds: 60,
+            neededShots: 8
+        )
+        XCTAssertTrue(contPrompt.contains("8 个新分镜"))
+        XCTAssertTrue(contPrompt.contains("咖啡馆"))
+        XCTAssertTrue(contPrompt.contains("许知夏"))
+
+        // Continuation project has NEW UUIDs for the same character names
+        let contLead = WuMindDramaCharacter(name: "许知夏", roleSummary: "女主", appearanceTag: "栗色卷发", voicePreset: .warmFemale)
+        let contCo = WuMindDramaCharacter(name: "陆景川", roleSummary: "男主", appearanceTag: "黑风衣", voicePreset: .deepMale)
+        let contShots = (0..<8).map { idx in
+            WuMindDramaShot(
+                title: "续镜\(idx + 1)",
+                sceneGroup: "咖啡馆",
+                sceneSetting: "暖色木质咖啡馆",
+                actionBeat: "情绪升级",
+                visualPrompt: "9:16 咖啡馆内，许知夏起身挽留陆景川",
+                dialogue: "这一次别再转身走了。",
+                characterID: idx % 2 == 0 ? contLead.id : contCo.id,
+                appearingCharacterIDs: [contLead.id, contCo.id],
+                durationSeconds: idx % 2 == 0 ? 8.0 : 7.0
+            )
+        }
+        let contProject = WuMindShortDramaProject(
+            title: "咖啡馆重逢",
+            premise: "续写",
+            genre: .romance,
+            targetDurationSeconds: 120,
+            characters: [contLead, contCo],
+            shots: contShots
+        )
+
+        let merged = WuMindShortDramaEngine.mergeContinuationShots(into: baseProject, continuation: contProject)
+        XCTAssertEqual(merged.characters.count, 2, "Must not duplicate existing locked cast members")
+        XCTAssertEqual(merged.shots.count, 16)
+        let totalSec = merged.shots.reduce(0.0) { $0 + $1.durationSeconds }
+        XCTAssertEqual(totalSec, 120.0, accuracy: 0.01)
+        XCTAssertEqual(merged.shots[8].characterID, lead.id, "Continuation shot must remap speaker ID to locked base cast")
+        XCTAssertEqual(merged.shots[9].characterID, coStar.id)
+        XCTAssertEqual(merged.shots[8].appearingCharacterIDs, [lead.id, coStar.id])
+        XCTAssertEqual(merged.shots[8].preferredManagedModelID, "kling-v3-omni")
+        XCTAssertEqual(merged.character(for: merged.shots[8])?.portraitImageBase64, "data:image/jpeg;base64,LOCKED_XU")
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

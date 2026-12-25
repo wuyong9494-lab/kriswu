@@ -2096,6 +2096,123 @@ public enum WuMindShortDramaEngine {
         return overlap >= 0.38
     }
 
+    /// Computes realistic shot count and minimum cumulative duration budget for a target episode length.
+    /// Removes the legacy 14-shot cap so 120s episodes get ~16 shots and 180s episodes get ~24 shots.
+    public static func recommendedShotCountRange(
+        for targetDurationSeconds: Int
+    ) -> (minShots: Int, targetShots: Int, maxShots: Int, minTotalSeconds: Int) {
+        let clamped = max(30, min(180, targetDurationSeconds))
+        let avgShot = clamped >= 60 ? 7.5 : 6.0
+        let targetShots = max(5, min(24, Int((Double(clamped) / avgShot).rounded())))
+        let minShots = max(4, targetShots - 2)
+        let maxShots = min(26, targetShots + 2)
+        let minTotalSeconds = max(28, Int((Double(clamped) * 0.88).rounded()))
+        return (minShots, targetShots, maxShots, minTotalSeconds)
+    }
+
+    public static func continuationShotsSystemPrompt(
+        existingProject: WuMindShortDramaProject,
+        remainingSeconds: Int,
+        neededShots: Int
+    ) -> String {
+        let safeRemaining = max(12, min(140, remainingSeconds))
+        let safeNeeded = max(2, min(16, neededShots))
+        let castLines = existingProject.characters.map { c in
+            "- 姓名：\(c.name)｜定位：\(c.roleSummary)｜固定外形：\(c.appearanceTag)｜voice：\(c.voicePreset.rawValue)"
+        }.joined(separator: "\n")
+        let sceneGroups = Array(Set(existingProject.shots.map { normalizedSceneGroup(for: $0) })).sorted()
+        let lockedSceneRule = sceneGroups.count <= 2
+            ? "必须继续严格留在【\(sceneGroups.joined(separator: " / "))】同一空间内，禁止擅自新增街头、校园、回忆闪回等新地点！"
+            : "严格沿用既有场次标签，禁止无故跳场。"
+        let tailShots = existingProject.shots.suffix(2).enumerated().map { idx, shot in
+            let speaker = existingProject.character(for: shot)?.name ?? "旁白"
+            return "  衔接镜\(idx + 1)（\(shot.title)｜场次：\(normalizedSceneGroup(for: shot))）：画面=\(shot.visualPrompt)｜动作=\(shot.actionBeat)｜\(speaker)台词=“\(shot.dialogue)”"
+        }.joined(separator: "\n")
+        return """
+        你是爆款微短剧续写执行导演。当前剧集《\(sanitizedProjectTitle(existingProject.title))》已生成 \(existingProject.shots.count) 镜（约 \(Int(existingProject.shots.reduce(0.0) { $0 + $1.durationSeconds }.rounded())) 秒），尚未达到用户要求的目标时长。
+        请**仅输出需要追加在末尾的后续新分镜 JSON**（不要重复已有镜头！）：
+        1. 【时长与镜数硬性要求】：必须追加 **\(safeNeeded) 个新分镜**，每镜 `durationSeconds` 仅取 5、6、8 或 10（数字），追加镜头的 `durationSeconds` **累加总时长必须达到 \(safeRemaining - 6)~\(safeRemaining + 10) 秒**！
+        2. 【空间忠实铁律】：\(lockedSceneRule)
+        3. 【角色一致性】：必须原样沿用以下角色姓名与外形，禁止改名或换装：
+        \(castLines)
+        4. 【剧情无缝衔接】：紧接以下最后 2 镜继续升级冲突、制造反转，并在最后一镜给出强卡点尾钩：
+        \(tailShots)
+        5. 每镜写足 `title` / `storyBeatTag` / `sceneGroup` / `sceneSetting` / `framing` / `cameraMovement` / `cameraPreset` / `transitionToNext` / `actionBeat` / `visualPrompt`（60~120字）/ `characterName` / `appearingCharacters` / `dialogue`（5~6s 12~18字，8s 18~24字，10s 24~32字）/ `emotionTone` / `sfxCue` / `durationSeconds`。
+        6. 只输出严格合法 JSON，不要任何解释文字：
+        {
+          "title": "\(sanitizedProjectTitle(existingProject.title))",
+          "episodeSynopsis": "\(existingProject.episodeSynopsis)",
+          "visualStyleAnchor": "\(existingProject.visualStyleAnchor)",
+          "characters": [
+            { "name": "原角色名", "roleSummary": "定位", "appearanceTag": "原固定外形", "voice": "brightFemale" }
+          ],
+          "shots": [
+            {
+              "title": "续镜标题",
+              "storyBeatTag": "冲突升级",
+              "sceneGroup": "\(sceneGroups.first ?? "主场景")",
+              "sceneSetting": "延续上一镜光影与陈设",
+              "framing": "近景",
+              "cameraMovement": "缓慢推镜",
+              "cameraPreset": "slowPushIn",
+              "transitionToNext": "hardCut",
+              "actionBeat": "动作与表情节拍",
+              "visualPrompt": "60~120字电影级中文画面描述",
+              "characterName": "原角色名",
+              "appearingCharacters": ["原角色名"],
+              "dialogue": "口语化中文台词",
+              "emotionTone": "情绪与语气",
+              "sfxCue": "环境音与音效",
+              "durationSeconds": 8
+            }
+          ]
+        }
+        """
+    }
+
+    /// Appends continuation shots onto `base`, remapping character references by name onto `base.characters`
+    /// so locked portraits and voice presets are preserved seamlessly.
+    public static func mergeContinuationShots(
+        into base: WuMindShortDramaProject,
+        continuation: WuMindShortDramaProject
+    ) -> WuMindShortDramaProject {
+        var merged = base
+        let normalize: (String) -> String = { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        var charIDMap: [UUID: UUID] = [:]
+        for contChar in continuation.characters {
+            let key = normalize(contChar.name)
+            if let existing = merged.characters.first(where: {
+                let ek = normalize($0.name)
+                return ek == key || (!key.isEmpty && (ek.contains(key) || key.contains(ek)))
+            }) {
+                charIDMap[contChar.id] = existing.id
+            } else {
+                merged.characters.append(contChar)
+                charIDMap[contChar.id] = contChar.id
+            }
+        }
+        var appendedShots: [WuMindDramaShot] = []
+        for rawShot in continuation.shots {
+            var s = rawShot
+            if let cid = s.characterID {
+                s.characterID = charIDMap[cid] ?? merged.characters.first?.id
+            }
+            s.appearingCharacterIDs = s.appearingCharacterIDs.compactMap { charIDMap[$0] }.reduce(into: [UUID]()) { acc, uid in
+                if merged.characters.contains(where: { $0.id == uid }) && !acc.contains(uid) && acc.count < 3 {
+                    acc.append(uid)
+                }
+            }
+            s.preferredEngine = merged.shots.first?.preferredEngine ?? s.preferredEngine
+            if s.preferredManagedModelID == nil {
+                s.preferredManagedModelID = merged.defaultManagedModelID
+            }
+            appendedShots.append(s)
+        }
+        merged.shots.append(contentsOf: appendedShots)
+        merged.updatedAt = Date()
+        return merged
+    }
+
     public static func storyboardSystemPrompt(
         premise: String,
         genre: WuMindDramaGenre,
@@ -2103,12 +2220,11 @@ public enum WuMindShortDramaEngine {
         aspectRatio: WuMindDramaAspectRatio = .portrait9x16
     ) -> String {
         let clampedDuration = max(30, min(180, targetDurationSeconds))
-        let avgShotSec = clampedDuration >= 90 ? 9.5 : (clampedDuration >= 60 ? 8.0 : 6.0)
-        let shotCount = max(5, min(14, Int((Double(clampedDuration) / avgShotSec).rounded())))
+        let budget = recommendedShotCountRange(for: clampedDuration)
         return """
         你是国内头部爆款微短剧（红果 / 抖音 / 可灵 / 即梦标准）总导演与分镜编剧。请将用户创意撰写成一部剧情完整、冲突密集、人物立得住、台词精准贴合时长、且空间场景严格连贯适合手机端沉浸观看的 \(aspectRatio.label) 分集短剧脚本。
         核心硬性要求：
-        1. 总时长约 \(clampedDuration) 秒（单集推荐 ≥60 秒），共 \(shotCount) 个分镜，每镜 durationSeconds 仅取 5、6、8 或 10 秒。
+        1. 【时长与镜数硬性指标（绝对不可偷工减料）】：目标总时长 **\(clampedDuration) 秒**，共 **\(budget.targetShots) 个分镜**（不少于 \(budget.minShots) 个，不超过 \(budget.maxShots) 个）；每镜 `durationSeconds` 仅取 5、6、8 或 10（数字）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**！严禁只输出 8 个镜头应付 \(clampedDuration) 秒需求！
         2. 严格按四幕爆款结构编排（必须在 storyBeatTag 标明）：黄金钩子(开场3秒炸裂) → 悬念推进 → 冲突升级 → 高潮反转 → 卡点尾钩。
         3. 【空间忠实与场次连续铁律（最高优先级）】：
            - 若用户创意指定了单一地点（如“都在咖啡馆内”“就在办公室”），100% 的镜头必须留在同一室内空间，通过全景/中景/近景/过肩/道具特写切换制造电影节奏，绝对禁止擅自编造街头、校园、回忆闪回等额外场景！
@@ -2172,6 +2288,7 @@ public enum WuMindShortDramaEngine {
         aspectRatio: WuMindDramaAspectRatio = .portrait9x16
     ) -> String {
         let clampedDuration = max(30, min(180, targetDurationSeconds))
+        let budget = recommendedShotCountRange(for: clampedDuration)
         let trimmed = rawScript.trimmingCharacters(in: .whitespacesAndNewlines)
         let cappedScript = trimmed.count > 10_000 ? String(trimmed.prefix(10_000)) : trimmed
         return """
@@ -2180,7 +2297,8 @@ public enum WuMindShortDramaEngine {
         1. 严禁篡改原故事走向、严禁删减关键情节、严禁替换或捏造人物姓名（严格保留原文中的角色名称，严禁改成“主角A/对手B”）。
         2. 尽量原封不动保留原文台词！若单句台词过长超过单镜自然语速，只允许拆分为相邻两镜衔接，不要重写台词含义。
         3. 【空间忠实原则】：严格忠实于原文发生地点！若原文发生在单一场景（如咖啡馆），全部镜头必须保持相同的 `sceneGroup`，禁止擅自增加街头/校园/回忆闪回等原文没有的外景。
-        4. 若原文缺少画面描述、运镜、景别、光影或音效，请以专业导演标准补齐全部拍摄细节字段：
+        4. 【时长与镜数要求】：拆解目标总时长 **\(clampedDuration) 秒**（建议共 **\(budget.targetShots) 个分镜**，不少于 \(budget.minShots) 个，所有分镜 `durationSeconds` 累加总时长达到 **\(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**；若原文较短，可在不篡改台词和地点的前提下适当拆分动作/反应/空镜特写，严禁偷工减料只输出 8 镜）。
+        5. 若原文缺少画面描述、运镜、景别、光影或音效，请以专业导演标准补齐全部拍摄细节字段：
            - `storyBeatTag`：黄金钩子 / 悬念推进 / 冲突升级 / 高潮反转 / 卡点尾钩
            - `sceneGroup`：短场次标签（同地点保持完全一致，如 `"咖啡馆"`）
            - `sceneSetting`：具体地点、时间天气、主辅光源与色温氛围（20~40字）
@@ -2194,8 +2312,8 @@ public enum WuMindShortDramaEngine {
            - `emotionTone`：说话情绪与语气指导
            - `sfxCue`：环境声与动作音效设计
            - `durationSeconds`：仅取 5、6、8 或 10（数字类型），参考单集目标约 \(clampedDuration) 秒及题材「\(genre.rawValue)」。
-        5. 为每位出场角色生成严谨的 `appearanceTag`（年龄/脸型五官/固定发型/固定服装材质颜色/配饰）与合适的 `voice`（warmFemale / brightFemale / steadyMale / deepMale / narrator）。
-        6. 字符串内部引用请用「」或“”，禁止未转义英文双引号 `"`，只输出严格合法的 JSON，不要任何解释文字。
+        6. 为每位出场角色生成严谨的 `appearanceTag`（年龄/脸型五官/固定发型/固定服装材质颜色/配饰）与合适的 `voice`（warmFemale / brightFemale / steadyMale / deepMale / narrator）。
+        7. 字符串内部引用请用「」或“”，禁止未转义英文双引号 `"`，只输出严格合法的 JSON，不要任何解释文字。
         {
           "title": "从剧本提取的剧名",
           "episodeSynopsis": "60~100字忠实概括原文情节",
@@ -2230,12 +2348,14 @@ public enum WuMindShortDramaEngine {
         """
     }
 
-    public static func scriptPolishSystemPrompt(for project: WuMindShortDramaProject) -> String {
+    public static func scriptPolishSystemPrompt(
+        for project: WuMindShortDramaProject,
+        targetDurationOverride: Int? = nil
+    ) -> String {
         let draft = exportScriptMarkdown(for: project)
-        let targetSec = max(60, min(180, project.targetDurationSeconds))
-        let avgShotSec = targetSec >= 90 ? 9.5 : 8.0
-        let targetShots = max(project.shots.count, min(14, Int((Double(targetSec) / avgShotSec).rounded())))
-        let clampedShotCount = min(14, targetShots)
+        let targetSec = max(30, min(180, targetDurationOverride ?? project.targetDurationSeconds))
+        let budget = recommendedShotCountRange(for: targetSec)
+        let targetShots = max(project.shots.count, budget.targetShots)
         let existingGroups = Array(Set(project.shots.map { normalizedSceneGroup(for: $0) })).sorted()
         let lockedSceneRule = existingGroups.count <= 2
             ? "现有草稿主要位于【\(existingGroups.joined(separator: " / "))】，扩写必须严格留在该空间内，通过景别切换、走位、眼神拉扯、道具特写扩充细节，绝对禁止擅自编造街头、校园、回忆闪回等原草稿没有的新地点！"
@@ -2243,9 +2363,10 @@ public enum WuMindShortDramaEngine {
         return """
         你是爆款微短剧剧本精修总导演。请紧扣原始创意「\(project.premise)」，把下面的剧本草稿全面扩写升级为专业电影级拍摄脚本：
         1. 【空间忠实铁律】：\(lockedSceneRule)
-        2. 若草稿中存在“主角A/对手B”等通用占位名，必须改为真实贴合题材的中文姓名，并同步更新每一镜的 `characterName`、`appearingCharacters` 与 `visualPrompt`。严禁照搬模板句或敷衍缩写！
-        3. 补强 `episodeSynopsis`（60~100字完整起承转合）与每位角色严谨的 `appearanceTag`（年龄/脸型五官/发型/固定服装材质颜色/配饰）。
-        4. 输出约 \(clampedShotCount) 个镜头（每镜 durationSeconds 为数字 5、6、8 或 10），每一镜必须写足：
+        2. 【时长与镜数硬性指标】：目标总时长 **\(targetSec) 秒**，输出 **\(targetShots) 个分镜**（不少于 \(max(project.shots.count, budget.minShots)) 个，每镜 `durationSeconds` 仅取 5、6、8 或 10）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(targetSec + 12) 秒**，严禁停留在 60 秒或 8 镜！
+        3. 若草稿中存在“主角A/对手B”等通用占位名，必须改为真实贴合题材的中文姓名，并同步更新每一镜的 `characterName`、`appearingCharacters` 与 `visualPrompt`。严禁照搬模板句或敷衍缩写！
+        4. 补强 `episodeSynopsis`（60~100字完整起承转合）与每位角色严谨的 `appearanceTag`（年龄/脸型五官/发型/固定服装材质颜色/配饰）。
+        5. 每一镜必须写足：
            - `storyBeatTag`（黄金钩子/悬念推进/冲突升级/高潮反转/卡点尾钩）
            - `sceneGroup`（同地点完全一致的短标签，如 `"咖啡馆"`）
            - `sceneSetting`（20~40字，同场保持一致的室内陈设/主辅光源与色温）
@@ -2255,9 +2376,9 @@ public enum WuMindShortDramaEngine {
            - `visualPrompt`（60~120字电影级中文画面描述，可直接投喂视频模型）
            - `emotionTone`（具体语气与情绪张力）
            - `sfxCue`（真实环境音与动作音效层次）
-        5. 【严控台词防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字，台词必须口语化、有冲突、有潜台词，既不拖慢语速也不吞字。
-        6. 总时长目标约 \(targetSec) 秒，\(project.aspectRatio.label) 画幅。
-        7. 字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下 JSON 字段输出：
+        6. 【严控台词防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字，台词必须口语化、有冲突、有潜台词，既不拖慢语速也不吞字。
+        7. 总时长目标约 \(targetSec) 秒，\(project.aspectRatio.label) 画幅。
+        8. 字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下 JSON 字段输出：
         {
           "title": "剧名",
           "episodeSynopsis": "本集大纲",
@@ -2304,8 +2425,7 @@ public enum WuMindShortDramaEngine {
         aspectRatio: WuMindDramaAspectRatio = .portrait9x16
     ) -> String {
         let clampedDuration = max(30, min(180, targetDurationSeconds))
-        let avgShotSec = clampedDuration >= 90 ? 9.5 : (clampedDuration >= 60 ? 8.0 : 6.0)
-        let shotCount = max(5, min(14, Int((Double(clampedDuration) / avgShotSec).rounded())))
+        let budget = recommendedShotCountRange(for: clampedDuration)
         let rosterLines = previousEpisode.characters.map { c in
             "- 姓名：\(c.name)｜定位：\(c.roleSummary)｜固定外形（禁止改动）：\(c.appearanceTag)｜voice：\(c.voicePreset.rawValue)"
         }.joined(separator: "\n")
@@ -2331,11 +2451,11 @@ public enum WuMindShortDramaEngine {
         - \(directionBlock)
 
         【本集硬性要求】
-        1. 总时长约 \(clampedDuration) 秒，共 \(shotCount) 个分镜，每镜 durationSeconds 仅取数字 6、8 或 10。
+        1. 【时长与镜数硬性指标】：目标总时长 **\(clampedDuration) 秒**，共 **\(budget.targetShots) 个分镜**（不少于 \(budget.minShots) 个，每镜 `durationSeconds` 仅取数字 5、6、8 或 10）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(clampedDuration + 12) 秒**！
         2. 开场第 1 镜必须直接承接上集末尾危机/对白，3 秒抓人。
-        3. 【严控台词防漏词与拖慢】：6秒镜 12~18 字、8秒镜 18~25 字、10秒镜 24~32 字，禁止过短导致拖慢语速，也禁止过长导致吞字。
+        3. 【严控台词防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字，禁止过短导致拖慢语速，也禁止过长导致吞字。
         4. `title` 为简洁本集副标题（不要带"第X集"或逗号），每镜 `title` 不要带"第N镜·"前缀。
-        5. 所有字段值必须是单层纯字符串（除 `durationSeconds` 为数字外），严禁嵌套对象或数组；字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下扁平 JSON 字段输出：
+        5. 字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下 JSON 字段输出：
         {
           "title": "本集副标题",
           "episodeSynopsis": "本集大纲",
