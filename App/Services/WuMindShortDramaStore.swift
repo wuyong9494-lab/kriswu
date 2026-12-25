@@ -1682,9 +1682,11 @@ final class WuMindShortDramaStore: ObservableObject {
 
     func generateAllMissingCharacterPortraits() {
         guard !isGeneratingAllPortraits else { return }
-        let missingIDs = project.characters.filter { ($0.referenceImageBase64 ?? "").isEmpty }.map(\.id)
+        let missingIDs = project.characters.filter {
+            !WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter($0) && ($0.referenceImageBase64 ?? "").isEmpty
+        }.map(\.id)
         guard !missingIDs.isEmpty else {
-            lastNotice = "所有角色均已锁定定妆照。"
+            lastNotice = "所有出镜角色均已锁定正面定妆照。"
             return
         }
         isGeneratingAllPortraits = true
@@ -1848,9 +1850,14 @@ final class WuMindShortDramaStore: ObservableObject {
                 return nil
             }
             updateCharacterReferenceImage(characterID: characterID, jpegBase64: compressedB64)
-            // Clear stale shot keyframes for this character if portrait was regenerated manually
+            // Clear stale side profile & shot keyframes for this character if front portrait was regenerated manually
             if forceRegenerate {
                 var dirty = false
+                if let liveIdx = project.characters.firstIndex(where: { $0.id == characterID }),
+                   project.characters[liveIdx].sideProfileImageBase64 != nil {
+                    project.characters[liveIdx].sideProfileImageBase64 = nil
+                    dirty = true
+                }
                 for i in project.shots.indices where project.shots[i].characterID == characterID {
                     if project.shots[i].keyframeImageBase64 != nil {
                         project.shots[i].keyframeImageBase64 = nil
@@ -2003,6 +2010,22 @@ final class WuMindShortDramaStore: ObservableObject {
                     data: vehicleRefData,
                     mimeType: "image/jpeg",
                     filename: "\(vehicleRefTag).jpg",
+                    label: label
+                ))
+                refLabels.append(label)
+            }
+        }
+        // Attach locked side-profile turnaround references when slots remain (up to 4 total labeled refs)
+        if labeledRefs.count < 4 {
+            for c in refreshedCast where labeledRefs.count < 4 {
+                guard let sideB64 = c.sideProfileImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !sideB64.isEmpty,
+                      let sideData = Data(base64Encoded: sideB64) else { continue }
+                let label = "角色「\(c.name)」侧面定妆照（45°~90°侧颜骨相与发型一致参考）"
+                labeledRefs.append(.init(
+                    data: sideData,
+                    mimeType: "image/jpeg",
+                    filename: "char_side_\(c.id.uuidString.prefix(8)).jpg",
                     label: label
                 ))
                 refLabels.append(label)
@@ -2646,24 +2669,42 @@ final class WuMindShortDramaStore: ObservableObject {
 
     func generateCharacterSideProfile(characterID: UUID) {
         guard !generatingSideProfileCharIDs.contains(characterID) else { return }
+        lastError = nil
+        lastNotice = nil
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard let idx = self.project.characters.firstIndex(where: { $0.id == characterID }) else { return }
-            let store = WuMindStore.shared
-            guard store.channel == .managed, store.hasGatewayURL,
-                  let imageModel = self.preferredManagedImageModel(requireEdit: self.project.characters[idx].referenceImageBase64 != nil) else {
-                self.lastError = "请先在内置通道启用支持生图/图生图的模型。"
+            let initialChar = self.project.characters[idx]
+            if WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter(initialChar) {
+                self.lastNotice = "「\(initialChar.name)」为仅声音不出镜角色，无需生成定妆照。"
                 return
             }
-            let charSnap = self.project.characters[idx]
+            if initialChar.referenceImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                _ = await self.ensureCharacterPortraitLocked(characterID: characterID, forceRegenerate: false)
+            }
+            guard let refreshedIdx = self.project.characters.firstIndex(where: { $0.id == characterID }) else { return }
+            let charSnap = self.project.characters[refreshedIdx]
+            guard let frontB64 = charSnap.referenceImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !frontB64.isEmpty,
+                  let frontData = Data(base64Encoded: frontB64) else {
+                self.lastError = "请先为「\(charSnap.name)」生成正面定妆照，再锁定侧面定妆。"
+                Haptics.warning()
+                return
+            }
+            let store = WuMindStore.shared
+            guard store.channel == .managed, store.hasGatewayURL,
+                  let imageModel = self.preferredManagedImageModel(requireEdit: true) else {
+                self.lastError = "请先在内置通道启用支持图生图（image_edit）的模型。"
+                return
+            }
             let projectSnap = self.project
             let prompt = WuMindShortDramaEngine.characterSideProfilePrompt(for: charSnap, project: projectSnap)
-            let frontRef: WuMindGatewayClient.WuMindLabeledReferenceImage? = {
-                guard let b64 = charSnap.referenceImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !b64.isEmpty,
-                      let data = Data(base64Encoded: b64) else { return nil }
-                return .init(data: data, mimeType: "image/jpeg", filename: "front_\(charSnap.id.uuidString.prefix(8)).jpg", label: "角色「\(charSnap.name)」正面定妆照")
-            }()
+            let frontRef = WuMindGatewayClient.WuMindLabeledReferenceImage(
+                data: frontData,
+                mimeType: "image/jpeg",
+                filename: "front_\(charSnap.id.uuidString.prefix(8)).jpg",
+                label: "角色「\(charSnap.name)」正面定妆照"
+            )
 
             self.generatingSideProfileCharIDs.insert(characterID)
             defer { self.generatingSideProfileCharIDs.remove(characterID) }
@@ -2679,7 +2720,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     quality: "medium",
                     n: 1,
                     outputFormat: "jpeg",
-                    referenceImages: frontRef.map { [$0] } ?? [],
+                    referenceImages: [frontRef],
                     idempotencyKey: "drama-side-\(projectSnap.id.uuidString.prefix(8))-\(characterID.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
                 )
                 guard let first = res.data.first,

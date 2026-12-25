@@ -1096,6 +1096,8 @@ struct WuMindShortDramaView: View {
     private var actorAndSceneLibraryCard: some View {
         let chars = dramaStore.project.characters
         let scenes = dramaStore.project.sceneLibrary
+        let onScreenChars = chars.filter { !WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter($0) }
+        let missingFrontCount = onScreenChars.filter { ($0.referenceImageBase64 ?? "").isEmpty }.count
         if !chars.isEmpty || !scenes.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
@@ -1105,27 +1107,72 @@ struct WuMindShortDramaView: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.white)
                     Spacer()
+                    if chatStore.channel == .managed, missingFrontCount > 0 {
+                        Button {
+                            dramaStore.generateAllMissingCharacterPortraits()
+                        } label: {
+                            HStack(spacing: 4) {
+                                if dramaStore.isGeneratingAllPortraits {
+                                    ProgressView().controlSize(.mini).tint(.black)
+                                }
+                                Text("一键锁全员正面(\(missingFrontCount))")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(WuMindStudioTheme.klingLimeStart, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(dramaStore.isGeneratingAllPortraits)
+                        .accessibilityIdentifier("ai.drama.step1LockAllFront")
+                    }
                 }
                 if !chars.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(chars) { c in
-                                VStack(alignment: .leading, spacing: 4) {
+                                let isOffScreen = WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter(c)
+                                let hasFront = c.referenceImageBase64?.isEmpty == false
+                                let hasSide = c.sideProfileImageBase64?.isEmpty == false
+                                let isGenFront = dramaStore.generatingCharacterIDs.contains(c.id)
+                                let isGenSide = dramaStore.generatingSideProfileCharIDs.contains(c.id)
+                                VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 6) {
-                                        if c.referenceImageBase64?.isEmpty == false {
-                                            WuMindAsyncBase64ThumbnailView(base64: c.referenceImageBase64, maxPixelSize: 160) {
-                                                RoundedRectangle(cornerRadius: 8)
-                                                    .fill(WuMindStudioTheme.cinemaElevated)
+                                        if hasFront {
+                                            Button {
+                                                lightboxCharacter = c
+                                            } label: {
+                                                WuMindAsyncBase64ThumbnailView(base64: c.referenceImageBase64, maxPixelSize: 160) {
+                                                    RoundedRectangle(cornerRadius: 8)
+                                                        .fill(WuMindStudioTheme.cinemaElevated)
+                                                }
+                                                .frame(width: 34, height: 34)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8))
                                             }
-                                            .frame(width: 34, height: 34)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            .buttonStyle(.plain)
+                                        } else if isOffScreen {
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .fill(WuMindStudioTheme.cinemaElevated)
+                                                .frame(width: 34, height: 34)
+                                                .overlay(
+                                                    Image(systemName: "waveform.circle.fill")
+                                                        .font(.system(size: 17))
+                                                        .foregroundStyle(WuMindStudioTheme.officialCyan)
+                                                )
                                         } else {
                                             RoundedRectangle(cornerRadius: 8)
                                                 .fill(WuMindStudioTheme.cinemaElevated)
                                                 .frame(width: 34, height: 34)
-                                                .overlay(Image(systemName: "person.fill").font(.caption2).foregroundStyle(.secondary))
+                                                .overlay {
+                                                    if isGenFront {
+                                                        ProgressView().controlSize(.mini).tint(.white)
+                                                    } else {
+                                                        Image(systemName: "person.fill").font(.caption2).foregroundStyle(.secondary)
+                                                    }
+                                                }
                                         }
-                                        if c.sideProfileImageBase64?.isEmpty == false {
+                                        if hasSide {
                                             WuMindAsyncBase64ThumbnailView(base64: c.sideProfileImageBase64, maxPixelSize: 160) {
                                                 RoundedRectangle(cornerRadius: 8)
                                                     .fill(WuMindStudioTheme.cinemaElevated)
@@ -1149,23 +1196,69 @@ struct WuMindShortDramaView: View {
                                             .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                                             .lineLimit(1)
                                     }
-                                    Button {
-                                        dramaStore.generateCharacterSideProfile(characterID: c.id)
-                                    } label: {
-                                        HStack(spacing: 3) {
-                                            if dramaStore.generatingSideProfileCharIDs.contains(c.id) {
-                                                ProgressView().controlSize(.mini)
+                                    if isOffScreen {
+                                        Text("仅声音不出镜 · 无需定妆")
+                                            .font(.system(size: 9, weight: .medium))
+                                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                    } else if !hasFront {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Button {
+                                                dramaStore.generateCharacterPortrait(characterID: c.id)
+                                            } label: {
+                                                HStack(spacing: 4) {
+                                                    if isGenFront {
+                                                        ProgressView().controlSize(.mini).tint(.black)
+                                                    }
+                                                    Text("先生成正面定妆")
+                                                        .font(.system(size: 9.5, weight: .bold))
+                                                }
+                                                .foregroundStyle(.black)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(WuMindStudioTheme.klingLimeStart, in: Capsule())
                                             }
-                                            Text(c.sideProfileImageBase64 == nil ? "生成侧面定妆" : "重绘侧面")
-                                                .font(.system(size: 9.5, weight: .semibold))
+                                            .buttonStyle(.plain)
+                                            .disabled(isGenFront || isGenSide)
+                                            Text("锁正面后可生成侧面")
+                                                .font(.system(size: 8.5))
+                                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                                         }
-                                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                                    } else {
+                                        HStack(spacing: 8) {
+                                            Button {
+                                                dramaStore.generateCharacterPortrait(characterID: c.id)
+                                            } label: {
+                                                HStack(spacing: 3) {
+                                                    if isGenFront {
+                                                        ProgressView().controlSize(.mini)
+                                                    }
+                                                    Text("重绘正面")
+                                                        .font(.system(size: 9.5, weight: .semibold))
+                                                }
+                                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(isGenFront || isGenSide)
+
+                                            Button {
+                                                dramaStore.generateCharacterSideProfile(characterID: c.id)
+                                            } label: {
+                                                HStack(spacing: 3) {
+                                                    if isGenSide {
+                                                        ProgressView().controlSize(.mini)
+                                                    }
+                                                    Text(hasSide ? "重绘侧面" : "锁定侧面定妆")
+                                                        .font(.system(size: 9.5, weight: .semibold))
+                                                }
+                                                .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(isGenFront || isGenSide)
+                                        }
                                     }
-                                    .buttonStyle(.plain)
-                                    .disabled(dramaStore.generatingSideProfileCharIDs.contains(c.id))
                                 }
                                 .padding(8)
-                                .frame(width: 158, alignment: .leading)
+                                .frame(width: 176, alignment: .leading)
                                 .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 12))
                                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.6))
                             }
@@ -1326,10 +1419,13 @@ struct WuMindShortDramaView: View {
 
     private var compactCastStrip: some View {
         let chars = dramaStore.project.characters
-        let missingCount = chars.filter { ($0.referenceImageBase64 ?? "").isEmpty }.count
+        let missingCount = chars.filter {
+            !WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter($0) && ($0.referenceImageBase64 ?? "").isEmpty
+        }.count
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(chars) { char in
+                    let isOffScreen = WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter(char)
                     let isLocked = !(char.referenceImageBase64 ?? "").isEmpty
                     let isGenerating = dramaStore.generatingCharacterIDs.contains(char.id)
                     Button {
@@ -1351,6 +1447,10 @@ struct WuMindShortDramaView: View {
                                         .overlay {
                                             if isGenerating {
                                                 ProgressView().controlSize(.mini).tint(Color.white)
+                                            } else if isOffScreen {
+                                                Image(systemName: "waveform")
+                                                    .font(.system(size: 16, weight: .semibold))
+                                                    .foregroundStyle(WuMindStudioTheme.officialCyan)
                                             } else {
                                                 Image(systemName: "person.crop.rectangle")
                                                     .font(.system(size: 16))
@@ -1359,7 +1459,7 @@ struct WuMindShortDramaView: View {
                                         }
                                 }
                                 Circle()
-                                    .fill(isLocked ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
+                                    .fill(isLocked ? WuMindStudioTheme.economyGreen : (isOffScreen ? WuMindStudioTheme.officialCyan : WuMindStudioTheme.flagshipAmber))
                                     .frame(width: 7, height: 7)
                                     .overlay(Circle().stroke(Color.black, lineWidth: 1))
                                     .offset(x: 2, y: -2)
@@ -2038,8 +2138,9 @@ struct WuMindShortDramaView: View {
                 )
 
                 // 3-step guided continuity workflow strip
-                let lockedPortraits = dramaStore.project.characters.filter { ($0.referenceImageBase64?.isEmpty == false) }.count
-                let totalCast = dramaStore.project.characters.count
+                let onScreenCast = dramaStore.project.characters.filter { !WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter($0) }
+                let lockedPortraits = onScreenCast.filter { ($0.referenceImageBase64?.isEmpty == false) }.count
+                let totalCast = onScreenCast.count
                 let lockedKeyframes = shots.filter { ($0.keyframeImageBase64?.isEmpty == false) }.count
                 let isSeq = dramaStore.project.sequentialContinuityMode
                 VStack(alignment: .leading, spacing: 6) {
