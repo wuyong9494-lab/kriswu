@@ -83,6 +83,8 @@ struct WuMindShortDramaView: View {
     @State private var pendingBatchCostUSD: Double = 0
     @State private var pendingBatchShotCount: Int = 0
     @State private var showingDeleteEpisodeConfirm = false
+    @State private var showingDeleteSeriesConfirm = false
+    @State private var showingSeriesManager = false
     @State private var showingVirtualStudioSheet = false
     @State private var showingSmartDirectorSheet = false
     @State private var showingWaveBToolkitSheet = false
@@ -350,6 +352,20 @@ struct WuMindShortDramaView: View {
         } message: {
             Text("删除后本集分镜与已生成的视频文件将从本机移除，无法恢复。")
         }
+        .alert(
+            "确认删除整部剧《\(WuMindShortDramaEngine.sanitizedProjectTitle(dramaStore.project.seriesTitle))》？",
+            isPresented: $showingDeleteSeriesConfirm
+        ) {
+            Button("取消", role: .cancel) {}
+            Button("删除整部剧", role: .destructive) {
+                dramaStore.deleteSeries(seriesID: dramaStore.project.seriesID)
+            }
+        } message: {
+            Text("删除后该剧全部 \(dramaStore.currentSeriesEpisodes.count) 集分镜与本机视频文件都将从本机移除，无法恢复。")
+        }
+        .sheet(isPresented: $showingSeriesManager) {
+            WuMindDramaSeriesManagerSheet(dramaStore: dramaStore)
+        }
         .confirmationDialog(
             "升档至 1080P 精修？",
             isPresented: $showing1080pUpgradeConfirm,
@@ -460,12 +476,22 @@ struct WuMindShortDramaView: View {
                     } label: {
                         Label("新建一部剧", systemImage: "folder.badge.plus")
                     }
-                    if epList.count > 1 || dramaStore.episodes.count > 1 {
-                        Button(role: .destructive) {
-                            showingDeleteEpisodeConfirm = true
-                        } label: {
-                            Label("删除当前第 \(dramaStore.project.episodeNumber) 集", systemImage: "trash")
-                        }
+                    Button {
+                        showingSeriesManager = true
+                    } label: {
+                        Label("管理全部剧集（共 \(dramaStore.allSeriesSummaries.count) 部）", systemImage: "list.bullet.rectangle")
+                    }
+                }
+                Section {
+                    Button(role: .destructive) {
+                        showingDeleteEpisodeConfirm = true
+                    } label: {
+                        Label("删除当前第 \(dramaStore.project.episodeNumber) 集", systemImage: "trash")
+                    }
+                    Button(role: .destructive) {
+                        showingDeleteSeriesConfirm = true
+                    } label: {
+                        Label("删除整部剧《\(seriesName)》", systemImage: "trash.slash")
                     }
                 }
             } label: {
@@ -4608,7 +4634,7 @@ struct WuMindShortDramaAPISheet: View {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "shield.lefthalf.filled")
                             .foregroundStyle(.orange)
-                        Text("使用火山方舟或可灵开放平台的 API 凭据。接口调用按所选平台计费。")
+                        Text("两个配置处说明：\n1）默认「Yong 内置通道」请去「我的 → 管理员计费与后台 → 官方直连通道」填写（加密存云端，全员可用且自动解锁对口型/延长/6轴运镜/动态笔刷）。\n2）本页仅存在你本机 Keychain，用于自带 Key 直连模式。只买可灵 API 时，上面的方舟框留空即可。")
                             .font(.caption)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -4623,7 +4649,7 @@ struct WuMindShortDramaAPISheet: View {
                     }
                 }
 
-                Section("火山方舟 · 即梦 Seedance 官方 API") {
+                Section("火山方舟 · 即梦 Seedance 官方 API（没买可留空）") {
                     SecureField("Ark API Key（火山方舟控制台获取）", text: $arkKeyInput)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -4655,7 +4681,7 @@ struct WuMindShortDramaAPISheet: View {
                     }
                 }
 
-                Section("可灵 AI 开放平台官方 API (HS256 JWT)") {
+                Section {
                     SecureField("AccessKey (AK)", text: $klingAKInput)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -4665,21 +4691,41 @@ struct WuMindShortDramaAPISheet: View {
                         .autocorrectionDisabled()
 
                     Picker("可灵模型", selection: $dramaStore.klingModelName) {
-                        Text("kling-v1-6（均衡图生/文生）").tag("kling-v1-6")
-                        Text("kling-v2-master（大师电影感）").tag("kling-v2-master")
-                        Text("kling-v2-1（高清运动）").tag("kling-v2-1")
+                        Text("kling-v3（旗舰全能 · 音画同出）").tag("kling-v3")
+                        Text("kling-v3-omni（3.0 全能多参 · 音画）").tag("kling-v3-omni")
+                        Text("kling-3.0-turbo（3.0 极速 · 音画）").tag("kling-3.0-turbo")
+                        Text("kling-video-o1（O1 全能编辑 · 音画）").tag("kling-video-o1")
+                        Text("kling-v2-6（2.6 音画同出）").tag("kling-v2-6")
+                        Text("kling-v2-5-turbo（2.5 高性价比）").tag("kling-v2-5-turbo")
+                        Text("kling-v2-1-master（2.1 大师电影感）").tag("kling-v2-1-master")
+                        Text("kling-v2-1（2.1 高清运动）").tag("kling-v2-1")
+                        Text("kling-v2-master（2.0 大师电影感）").tag("kling-v2-master")
+                        Text("kling-v1-6（1.6 省钱稳脸）").tag("kling-v1-6")
                     }
+
+                    TextField("自定义模型名（支持任意新模型 ID）", text: $dramaStore.klingModelName)
+                        .font(.footnote.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
 
                     Picker("画质档位", selection: $dramaStore.klingMode) {
                         Text("标准 std（成本更低）").tag("std")
                         Text("高品质 pro").tag("pro")
                     }
 
-                    DisclosureGroup("高级设置") {
+                    DisclosureGroup("高级设置（国内 / 国际区域地址）") {
+                        HStack(spacing: 8) {
+                            klingRegionButton("国内北京区", url: "https://api-beijing.klingai.com")
+                            klingRegionButton("国际新加坡", url: "https://api-singapore.klingai.com")
+                            klingRegionButton("通用默认", url: "https://api.klingai.com")
+                        }
                         TextField("自定义 HTTPS 地址（留空默认 api.klingai.com）", text: $dramaStore.klingBaseURL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
+                        Text("国内人民币资源包请点「国内北京区」；AK/SK 在可灵开放平台控制台 → API 密钥管理新建获取。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
 
                     HStack {
@@ -4697,6 +4743,10 @@ struct WuMindShortDramaAPISheet: View {
                             Text("已配置").font(.caption.weight(.bold)).foregroundStyle(.green)
                         }
                     }
+                } header: {
+                    Text("可灵 AI 开放平台官方 API (HS256 JWT)")
+                } footer: {
+                    Text("AK/SK 在可灵开放平台控制台 → API 密钥管理新建获取（SK 仅创建时完整展示一次）。")
                 }
 
                 Section("已复用的国际视频引擎 Key") {
@@ -4720,6 +4770,21 @@ struct WuMindShortDramaAPISheet: View {
                 ProviderKeyView(provider: provider) { _ in }
             }
         }
+    }
+
+    private func klingRegionButton(_ title: String, url: String) -> some View {
+        let selected = dramaStore.klingBaseURL.trimmingCharacters(in: .whitespacesAndNewlines) == url
+            || (url == "https://api.klingai.com" && dramaStore.klingBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        return Button(title) {
+            dramaStore.klingBaseURL = url
+            Haptics.tap()
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(selected ? Color.black : Color.white)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(selected ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.10), in: Capsule())
+        .buttonStyle(.plain)
     }
 
     private func providerRow(title: String, provider: AIProvider) -> some View {
@@ -5663,3 +5728,140 @@ private struct WuMindShotModelPickerSheet: View {
         }
     }
 }
+
+@MainActor
+private struct WuMindDramaSeriesManagerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var dramaStore: WuMindShortDramaStore
+    @State private var pendingDeleteEpisode: WuMindShortDramaProject?
+    @State private var pendingDeleteSeries: (id: UUID, title: String, count: Int)?
+
+    var body: some View {
+        let summaries = dramaStore.allSeriesSummaries
+        NavigationStack {
+            List {
+                if summaries.isEmpty {
+                    Text("暂无历史剧集")
+                        .font(.subheadline)
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                } else {
+                    ForEach(summaries, id: \.seriesID) { item in
+                        Section {
+                            ForEach(item.episodes) { ep in
+                                let isCurrent = ep.id == dramaStore.project.id
+                                let rendered = WuMindShortDramaEngine.renderedShotCount(for: ep)
+                                HStack(spacing: 10) {
+                                    Button {
+                                        dramaStore.switchEpisode(to: ep.id)
+                                        dismiss()
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text("第 \(ep.episodeNumber) 集")
+                                                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                                                    .foregroundStyle(Color.white)
+                                                if isCurrent {
+                                                    Text("当前")
+                                                        .font(.system(size: 10, weight: .bold))
+                                                        .foregroundStyle(Color.black)
+                                                        .padding(.horizontal, 6)
+                                                        .padding(.vertical, 2)
+                                                        .background(WuMindStudioTheme.klingLimeStart, in: Capsule())
+                                                }
+                                            }
+                                            Text("\(rendered)/\(ep.shots.count) 镜 · \(ep.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+                                                .font(.caption)
+                                                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Button(role: .destructive) {
+                                        pendingDeleteEpisode = ep
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.subheadline)
+                                            .foregroundStyle(WuMindStudioTheme.dangerRed)
+                                            .frame(width: 36, height: 36)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("删除第 \(ep.episodeNumber) 集")
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        pendingDeleteEpisode = ep
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        } header: {
+                            HStack {
+                                Text("《\(item.title)》· 共 \(item.episodes.count) 集")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                Spacer()
+                                Button(role: .destructive) {
+                                    pendingDeleteSeries = (id: item.seriesID, title: item.title, count: item.episodes.count)
+                                } label: {
+                                    Label("删除整部剧", systemImage: "trash")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(WuMindStudioTheme.dangerRed)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .textCase(nil)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("管理全部剧集")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .alert(
+                "确认删除第 \(pendingDeleteEpisode?.episodeNumber ?? 0) 集？",
+                isPresented: Binding(
+                    get: { pendingDeleteEpisode != nil },
+                    set: { if !$0 { pendingDeleteEpisode = nil } }
+                )
+            ) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) {
+                    if let ep = pendingDeleteEpisode {
+                        dramaStore.deleteEpisode(episodeID: ep.id)
+                    }
+                    pendingDeleteEpisode = nil
+                }
+            } message: {
+                Text("删除后本集分镜与已生成的视频文件将从本机移除，无法恢复。")
+            }
+            .alert(
+                "确认删除整部剧《\(pendingDeleteSeries?.title ?? "")》？",
+                isPresented: Binding(
+                    get: { pendingDeleteSeries != nil },
+                    set: { if !$0 { pendingDeleteSeries = nil } }
+                )
+            ) {
+                Button("取消", role: .cancel) {}
+                Button("删除整部剧（\(pendingDeleteSeries?.count ?? 0) 集）", role: .destructive) {
+                    if let target = pendingDeleteSeries {
+                        dramaStore.deleteSeries(seriesID: target.id)
+                    }
+                    pendingDeleteSeries = nil
+                }
+            } message: {
+                Text("删除后该剧全部 \(pendingDeleteSeries?.count ?? 0) 集分镜与本机视频文件都会被永久移除，无法恢复。")
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.medium, .large])
+    }
+}
+

@@ -325,15 +325,55 @@ export const VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD = {
     unitUSD: 0.0904,
     resUSD: { "720p": 0.0904, "1080p": 0.151 },
   },
+  "kling-v3": {
+    mode: "per_second",
+    unitUSD: 0.0845,
+    resUSD: { "720p": 0.0845, "1080p": 0.1127 },
+  },
   "kling-v3-omni": {
     mode: "per_second",
     unitUSD: 0.0845,
     resUSD: { "480p": 0.0845, "720p": 0.0845, "1080p": 0.1127 },
   },
+  "kling-3.0-turbo": {
+    mode: "per_second",
+    unitUSD: 0.07,
+    resUSD: { "720p": 0.07, "1080p": 0.10 },
+  },
   "kling-video-o1": {
     mode: "per_second",
     unitUSD: 0.0845,
     resUSD: { "480p": 0.0845, "720p": 0.0845, "1080p": 0.1127 },
+  },
+  "kling-v2-6": {
+    mode: "per_second",
+    unitUSD: 0.07,
+    resUSD: { "720p": 0.07, "1080p": 0.11 },
+  },
+  "kling-v2-5-turbo": {
+    mode: "per_second",
+    unitUSD: 0.056,
+    resUSD: { "720p": 0.056, "1080p": 0.09 },
+  },
+  "kling-v2-1-master": {
+    mode: "per_second",
+    unitUSD: 0.14,
+    resUSD: { "720p": 0.14, "1080p": 0.22 },
+  },
+  "kling-v2-1": {
+    mode: "per_second",
+    unitUSD: 0.056,
+    resUSD: { "720p": 0.056, "1080p": 0.09 },
+  },
+  "kling-v2-master": {
+    mode: "per_second",
+    unitUSD: 0.14,
+    resUSD: { "720p": 0.14, "1080p": 0.22 },
+  },
+  "kling-v1-6": {
+    mode: "per_second",
+    unitUSD: 0.042,
+    resUSD: { "720p": 0.042, "1080p": 0.075 },
   },
   "minimax-h3": {
     mode: "per_second",
@@ -655,8 +695,16 @@ export const FRIENDLY_VIDEO_DISPLAY_NAMES = {
   "doubao-seedance-1-5-pro-251215": "即梦 Seedance 1.5 Pro（声画省钱）",
   "doubao-seedance-1-0-pro-250528": "即梦 Seedance 1.0 Pro",
   "wan2.5-i2v-preview": "通义万相 Wan 2.5 图生（省钱）",
+  "kling-v3": "可灵 3.0",
   "kling-v3-omni": "可灵 3.0 Omni",
+  "kling-3.0-turbo": "可灵 3.0 Turbo",
   "kling-video-o1": "可灵 Video O1",
+  "kling-v2-6": "可灵 2.6（音画同出）",
+  "kling-v2-5-turbo": "可灵 2.5 Turbo（高性价比）",
+  "kling-v2-1-master": "可灵 2.1 Master（电影大师）",
+  "kling-v2-1": "可灵 2.1",
+  "kling-v2-master": "可灵 2.0 Master（电影大师）",
+  "kling-v1-6": "可灵 1.6（省钱稳脸）",
   "doubao-seedance-2-0-fast-260128": "即梦 Seedance 2.0 Fast",
   "doubao-seedance-2-0-260128": "即梦 Seedance 2.0 Pro",
   "doubao-seedance-2-0-mini-260615": "即梦 Seedance 2.0 Mini",
@@ -2915,6 +2963,81 @@ export async function refreshOfficialPricesFromAIHubMix(env) {
   return { ok: true, updated: stmts.length };
 }
 
+const KLING_OFFICIAL_DIRECT_MODELS = [
+  { id: "kling-v3", displayName: "可灵 3.0", supportsNativeAudio: true },
+  { id: "kling-v3-omni", displayName: "可灵 3.0 Omni", supportsNativeAudio: true },
+  { id: "kling-3.0-turbo", displayName: "可灵 3.0 Turbo", supportsNativeAudio: true },
+  { id: "kling-video-o1", displayName: "可灵 Video O1", supportsNativeAudio: true },
+  { id: "kling-v2-6", displayName: "可灵 2.6（音画同出）", supportsNativeAudio: true },
+  { id: "kling-v2-5-turbo", displayName: "可灵 2.5 Turbo（高性价比）", supportsNativeAudio: false },
+  { id: "kling-v2-1-master", displayName: "可灵 2.1 Master（电影大师）", supportsNativeAudio: false },
+  { id: "kling-v2-1", displayName: "可灵 2.1", supportsNativeAudio: false },
+  { id: "kling-v2-master", displayName: "可灵 2.0 Master（电影大师）", supportsNativeAudio: false },
+  { id: "kling-v1-6", displayName: "可灵 1.6（省钱稳脸）", supportsNativeAudio: false },
+];
+
+function buildKlingOfficialCatalogEntry(modelID, env) {
+  const cleanID = String(modelID || "").trim();
+  const preset = KLING_OFFICIAL_DIRECT_MODELS.find((m) => m.id === cleanID);
+  const pricingKey = VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD[cleanID] ? cleanID : "kling-v3";
+  const official = VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD[pricingKey];
+  const fx = Number(env?.WUMIND_FX_USD_TO_CNY || DEFAULT_FX_USD_TO_CNY) || DEFAULT_FX_USD_TO_CNY;
+  const markup = Number(env?.WUMIND_MARKUP_MULTIPLIER || UNIFORM_MARKUP_MULTIPLIER) || UNIFORM_MARKUP_MULTIPLIER;
+  const baseUnitUSD = Number(official?.unitUSD || 0.0845);
+  const resUSD = official?.resUSD || { "720p": baseUnitUSD, "1080p": Math.round(baseUnitUSD * 13300) / 10000 };
+  const unitPriceYuan = Math.round(baseUnitUSD * fx * markup * 10000) / 10000;
+  const resYuan = {};
+  for (const [k, v] of Object.entries(resUSD)) {
+    resYuan[k] = Math.round(Number(v) * fx * markup * 10000) / 10000;
+  }
+  return {
+    id: cleanID,
+    upstreamProvider: "kling_official",
+    provider: "kling_official",
+    vendor: "Kling",
+    displayName: preset?.displayName || FRIENDLY_VIDEO_DISPLAY_NAMES[cleanID] || cleanID,
+    capabilities: ["video"],
+    declaredCapabilities: ["video"],
+    verifiedCapabilities: ["video"],
+    pricingMode: "per_second",
+    inputPricePerMillion: 0,
+    outputPricePerMillion: 0,
+    cachePricePerMillion: 0,
+    unitPriceYuan,
+    videoCostTier: classifyVideoCostTier(baseUnitUSD),
+    fxUsdToCny: fx,
+    markupMultiplier: markup,
+    resolutionPriceYuanPerSecond: resYuan,
+    resolutionOfficialUSDPerSecond: resUSD,
+    pricingStatus: "priced",
+    officialReferenceNote: "可灵开放平台官方直连",
+    supportsThinking: false,
+    supportsReferenceImage: true,
+    supportedParams: {
+      seconds: [5, 10],
+      supportedResolutions: ["720p", "1080p"],
+      supportsInputReference: true,
+      supportsLastFrame: true,
+      supportsNativeAudio: preset ? preset.supportsNativeAudio : /3[._-]?0-turbo|v3|v2[._-]?6|o1|omni/i.test(cleanID),
+    },
+    enabled: true,
+    probeStatus: "verified",
+    deprecated: false,
+  };
+}
+
+function mergeKlingOfficialDirectModels(list, env) {
+  if (!buildUpstreamSupplyEndpoints("kling_official", env)) return list;
+  const existingIDs = new Set(list.map((m) => String(m?.id || "").trim()));
+  const merged = [...list];
+  for (const entry of KLING_OFFICIAL_DIRECT_MODELS) {
+    if (existingIDs.has(entry.id)) continue;
+    merged.push(buildKlingOfficialCatalogEntry(entry.id, env));
+    existingIDs.add(entry.id);
+  }
+  return merged;
+}
+
 export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixAllowlist) {
   const openAll = isOpenAllModelsEnabled(env);
   const catalogRows = await env.DB.prepare("SELECT * FROM model_catalog ORDER BY vendor ASC, model_id ASC").all();
@@ -2939,9 +3062,9 @@ export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixA
           pricingStatus: "priced",
         });
       }
-      return result;
+      return mergeKlingOfficialDirectModels(result, env);
     }
-    return allCatalog
+    const filtered = allCatalog
       .filter((row) =>
         Boolean(row.enabled) &&
         !isRetiredOfficialVideo(row.upstream_provider, row.model_id) &&
@@ -2952,6 +3075,7 @@ export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixA
         Boolean(buildUpstreamSupplyEndpoints(row.upstream_provider, env))
       )
       .map(serializeCatalogRow);
+    return mergeKlingOfficialDirectModels(filtered, env);
   }
 
   // Legacy compatibility when Admin has not yet run dynamic discovery:
@@ -3035,7 +3159,7 @@ export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixA
     }
   }
 
-  return callable;
+  return mergeKlingOfficialDirectModels(callable, env);
 }
 
 /**
@@ -3120,6 +3244,14 @@ export async function resolveCatalogModelForExecution(env, config, requestedMode
       model.pricingStatus = "priced";
     }
     return { model, supply };
+  }
+
+  // Direct official Kling execution when Admin has configured KLING_ACCESS_KEY + KLING_SECRET_KEY
+  if (requiredCapability === "video" && modelID.toLowerCase().startsWith("kling-")) {
+    const klingSupply = buildUpstreamSupplyEndpoints("kling_official", env);
+    if (klingSupply) {
+      return { model: buildKlingOfficialCatalogEntry(modelID, env), supply: klingSupply };
+    }
   }
 
   // Fallback to legacy commercial_config.pricing ONLY for chat when model_catalog has no entry for this modelID

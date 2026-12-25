@@ -264,13 +264,19 @@ export function motionBrushFallbackPrompt(motionBrush) {
 }
 
 function normalizeKlingModelName(modelID) {
-  const lower = String(modelID || "").toLowerCase();
-  if (lower.includes("v3-omni") || lower.includes("v3_omni")) return "kling-v3-omni";
+  const raw = String(modelID || "").trim();
+  const lower = raw.toLowerCase();
+  if (lower.includes("v3-omni") || lower.includes("v3_omni") || lower.includes("3.0-omni")) return "kling-v3-omni";
+  if (lower.includes("3.0-turbo") || lower.includes("v3-turbo") || lower.includes("v3_turbo")) return "kling-3.0-turbo";
+  if (lower === "kling-v3" || lower === "kling-3.0" || lower.includes("v3.0")) return "kling-v3";
   if (lower.includes("o1")) return "kling-video-o1";
+  if (lower.includes("v2-6") || lower.includes("v2.6") || lower.includes("v2_6")) return "kling-v2-6";
+  if (lower.includes("v2-5-turbo") || lower.includes("v2.5-turbo") || lower.includes("v2_5_turbo")) return "kling-v2-5-turbo";
+  if (lower.includes("v2-1-master") || lower.includes("v2.1-master") || lower.includes("v2_1_master")) return "kling-v2-1-master";
   if (lower.includes("v2-master") || lower.includes("v2_master")) return "kling-v2-master";
-  if (lower.includes("v2-6") || lower.includes("v2.6")) return "kling-v2-6";
-  if (lower.includes("v1-6") || lower.includes("v1.6")) return "kling-v1-6";
-  return modelID || "kling-v1-6";
+  if (lower.includes("v2-1") || lower.includes("v2.1") || lower.includes("v2_1")) return "kling-v2-1";
+  if (lower.includes("v1-6") || lower.includes("v1.6") || lower.includes("v1_6")) return "kling-v1-6";
+  return raw || "kling-v1-6";
 }
 
 function normalizeKlingDynamicMasks(motionBrush) {
@@ -323,7 +329,7 @@ export function buildKlingOfficialVideoRequest(config, modelID, {
     body.image = stripDataURIPrefix(firstFrame);
     if (lastFrame) body.image_tail = stripDataURIPrefix(lastFrame);
   }
-  if (/v2[._-]?6|v3|o1|omni/i.test(String(modelID || ""))) {
+  if (/3[._-]?0-turbo|v3|v2[._-]?6|o1|omni/i.test(String(modelID || ""))) {
     body.sound = wantAudio ? "on" : "off";
   }
   const camCfg = normalizeCameraControl6Axis(cameraControl);

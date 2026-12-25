@@ -153,3 +153,50 @@ test("POST /v1/videos rejects unsupported V2V and region_edit with HTTP 422 and 
   const bal = sqlite.prepare("SELECT balance_micros FROM users WHERE id = ?").get(reg.userID);
   assert.equal(Number(bal.balance_micros), 30_000_000, "Zero balance must be deducted on 422 capability rejection");
 });
+
+test("Official Kling AK/SK exposes all 10 models in public catalog and resolves direct execution", async () => {
+  const { getPublicCallableModels, resolveCatalogModelForExecution } = await import("../src/model-catalog.js");
+  const { buildKlingOfficialVideoRequest } = await import("../src/official-video-providers.js");
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(schemaSql);
+  const env = {
+    DB: makeDB(sqlite),
+    ADMIN_SECRET: "adm_secret_2026",
+    KLING_ACCESS_KEY: "ak_test_123456",
+    KLING_SECRET_KEY: "sk_test_654321",
+    KLING_BASE_URL: "https://api-beijing.klingai.com",
+    OPEN_ALL_MODELS: "true",
+  };
+
+  const models = await getPublicCallableModels(env, [], () => new Set());
+  const klingIDs = new Set(models.filter((m) => m.upstreamProvider === "kling_official").map((m) => m.id));
+  for (const required of [
+    "kling-v3",
+    "kling-v3-omni",
+    "kling-3.0-turbo",
+    "kling-video-o1",
+    "kling-v2-6",
+    "kling-v2-5-turbo",
+    "kling-v2-1-master",
+    "kling-v2-1",
+    "kling-v2-master",
+    "kling-v1-6",
+  ]) {
+    assert.ok(klingIDs.has(required), `Expected ${required} in public callable Kling models`);
+  }
+
+  for (const id of ["kling-v3", "kling-v2-6", "kling-v2-5-turbo"]) {
+    const resolved = await resolveCatalogModelForExecution(env, { pricing: [] }, id, "video", () => new Set());
+    assert.equal(resolved.model.id, id);
+    assert.equal(resolved.supply.style, "kling_official");
+  }
+
+  const req = buildKlingOfficialVideoRequest(
+    { baseOrigin: "https://api-beijing.klingai.com" },
+    "kling-3.0-turbo",
+    { prompt: "测试", seconds: 5, resolution: "720p", wantAudio: true }
+  );
+  assert.equal(req.body.model_name, "kling-3.0-turbo");
+  assert.equal(req.body.sound, "on");
+  assert.equal(req.url, "https://api-beijing.klingai.com/v1/videos/text2video");
+});

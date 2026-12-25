@@ -3537,11 +3537,12 @@ final class WuMindShortDramaStore: ObservableObject {
             }
             return bucket
         }()
-        guard (allList.count > 1 || seriesList.count > 1),
-              let target = allList.first(where: { $0.id == episodeID }) else {
+        guard let target = allList.first(where: { $0.id == episodeID }) else {
             return
         }
-        cancelActiveTask()
+        if project.id == episodeID {
+            cancelActiveTask()
+        }
         episodes.removeAll { $0.id == episodeID }
         let mediaDir = Self.projectMediaDir(projectID: target.id, create: false)
         try? FileManager.default.removeItem(at: mediaDir)
@@ -3550,16 +3551,74 @@ final class WuMindShortDramaStore: ObservableObject {
             let remainingAll = allList.filter { $0.id != episodeID }
             if let fallback = remainingInSeries.last(where: { $0.episodeNumber < target.episodeNumber })
                 ?? remainingInSeries.first
-                ?? remainingAll.first {
+                ?? remainingAll.max(by: { $0.updatedAt < $1.updatedAt }) {
                 project = fallback
-                exportedMP4URL = nil
-                lastExportSummary = nil
-                takeThumbnails.removeAll()
-                shotErrorByID.removeAll()
+            } else {
+                let blank = WuMindShortDramaProject(
+                    title: "未命名新剧",
+                    premise: "",
+                    genre: .suspense,
+                    targetDurationSeconds: 60,
+                    resolution: project.resolution,
+                    aspectRatio: project.aspectRatio,
+                    defaultManagedModelID: project.defaultManagedModelID,
+                    characters: [],
+                    shots: []
+                )
+                project = blank
+                episodes = [blank]
             }
+            exportedMP4URL = nil
+            lastExportSummary = nil
+            takeThumbnails.removeAll()
+            shotErrorByID.removeAll()
         }
         persistProject()
         lastNotice = "已删除《\(WuMindShortDramaEngine.sanitizedProjectTitle(target.title))》（第 \(target.episodeNumber) 集）。"
+        Haptics.tap()
+    }
+
+    func deleteSeries(seriesID: UUID) {
+        var allList = episodes
+        if !allList.contains(where: { $0.id == project.id }) {
+            allList.append(project)
+        }
+        let targets = allList.filter { $0.seriesID == seriesID }
+        guard !targets.isEmpty else { return }
+        let seriesName = WuMindShortDramaEngine.sanitizedProjectTitle(targets.first?.seriesTitle ?? targets.first?.title ?? "未命名短剧")
+        if project.seriesID == seriesID {
+            cancelActiveTask()
+        }
+        for ep in targets {
+            let mediaDir = Self.projectMediaDir(projectID: ep.id, create: false)
+            try? FileManager.default.removeItem(at: mediaDir)
+        }
+        episodes.removeAll { $0.seriesID == seriesID }
+        if project.seriesID == seriesID {
+            if let fallback = episodes.max(by: { $0.updatedAt < $1.updatedAt }) {
+                project = fallback
+            } else {
+                let blank = WuMindShortDramaProject(
+                    title: "未命名新剧",
+                    premise: "",
+                    genre: .suspense,
+                    targetDurationSeconds: 60,
+                    resolution: project.resolution,
+                    aspectRatio: project.aspectRatio,
+                    defaultManagedModelID: project.defaultManagedModelID,
+                    characters: [],
+                    shots: []
+                )
+                project = blank
+                episodes = [blank]
+            }
+            exportedMP4URL = nil
+            lastExportSummary = nil
+            takeThumbnails.removeAll()
+            shotErrorByID.removeAll()
+        }
+        persistProject()
+        lastNotice = "已删除整部剧《\(seriesName)》（共 \(targets.count) 集）。"
         Haptics.tap()
     }
 

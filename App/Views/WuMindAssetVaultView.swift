@@ -16,6 +16,7 @@ struct WuMindAssetVaultView: View {
     @ObservedObject private var dramaStore = WuMindShortDramaStore.shared
     @State private var selectedTab: VaultTab = .works
     @State private var showingCreateCharacter = false
+    @State private var pendingDeleteCharacter: WuMindCharacterAsset?
     @State private var toastText: String?
 
     var body: some View {
@@ -74,6 +75,24 @@ struct WuMindAssetVaultView: View {
         .sheet(isPresented: $showingCreateCharacter) {
             WuMindNewCharacterAssetSheet()
                 .preferredColorScheme(.dark)
+        }
+        .confirmationDialog(
+            "删除角色「\(pendingDeleteCharacter?.name ?? "")」？",
+            isPresented: Binding(
+                get: { pendingDeleteCharacter != nil },
+                set: { if !$0 { pendingDeleteCharacter = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除角色", role: .destructive) {
+                if let asset = pendingDeleteCharacter {
+                    vault.deleteAsset(id: asset.id)
+                }
+                pendingDeleteCharacter = nil
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后该角色资产将从跨剧角色库移除，不影响已导入短剧的快照。")
         }
     }
 
@@ -144,15 +163,27 @@ struct WuMindAssetVaultView: View {
                 viewThumb(asset.fullBodyPortraitBase64, label: "身")
             }
 
-            HStack {
+            HStack(spacing: 6) {
                 Text(asset.name)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                     .lineLimit(1)
-                Spacer()
+                Spacer(minLength: 2)
                 Text("\(asset.turnaroundCount)/3")
                     .font(.system(size: 10, weight: .bold).monospacedDigit())
                     .foregroundStyle(asset.turnaroundCount == 3 ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
+                Button {
+                    pendingDeleteCharacter = asset
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(WuMindStudioTheme.dangerRed.opacity(0.9))
+                        .frame(width: 24, height: 24)
+                        .background(WuMindStudioTheme.dangerRed.opacity(0.12), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除角色 \(asset.name)")
             }
 
             Text(asset.roleSummary.isEmpty ? asset.appearancePrompt : asset.roleSummary)
@@ -199,7 +230,7 @@ struct WuMindAssetVaultView: View {
         )
         .contextMenu {
             Button(role: .destructive) {
-                vault.deleteAsset(id: asset.id)
+                pendingDeleteCharacter = asset
             } label: {
                 Label("删除角色", systemImage: "trash")
             }

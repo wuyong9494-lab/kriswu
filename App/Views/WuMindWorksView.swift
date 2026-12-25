@@ -29,6 +29,7 @@ struct WuMindWorksView: View {
     @State private var isSelecting = false
     @State private var selectedWorkIDs: Set<String> = []
     @State private var confirmingBatchDelete = false
+    @State private var pendingSingleDeleteWork: WuMindLocalWork? = nil
 
     init(
         initialFilter: WuMindWorkType? = nil,
@@ -77,7 +78,8 @@ struct WuMindWorksView: View {
                     confirmingBatchDelete: $confirmingBatchDelete,
                     galleryNamespace: galleryNamespace,
                     onRefresh: { Task { await refreshWorks() } },
-                    onContinueInChat: continueWorkInChat
+                    onContinueInChat: continueWorkInChat,
+                    onRequestDelete: { pendingSingleDeleteWork = $0 }
                 )
             } else {
                 WuMindWorksNavigationContentView(
@@ -97,7 +99,8 @@ struct WuMindWorksView: View {
                     galleryNamespace: galleryNamespace,
                     onDismiss: { dismiss() },
                     onRefresh: { Task { await refreshWorks() } },
-                    onContinueInChat: continueWorkInChat
+                    onContinueInChat: continueWorkInChat,
+                    onRequestDelete: { pendingSingleDeleteWork = $0 }
                 )
             }
         }
@@ -126,6 +129,24 @@ struct WuMindWorksView: View {
                 }
                 selectedWorkIDs.removeAll()
                 isSelecting = false
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后本地文件将立即移除，并同步向云端提交删除请求。")
+        }
+        .confirmationDialog(
+            "删除「\((pendingSingleDeleteWork?.title.isEmpty == false ? pendingSingleDeleteWork?.title : pendingSingleDeleteWork?.workType.title) ?? "此作品")」？",
+            isPresented: Binding(
+                get: { pendingSingleDeleteWork != nil },
+                set: { if !$0 { pendingSingleDeleteWork = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除作品", role: .destructive) {
+                if let target = pendingSingleDeleteWork {
+                    worksStore.deleteWork(id: target.id)
+                }
+                pendingSingleDeleteWork = nil
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -234,6 +255,7 @@ private struct WuMindWorksEmbeddedContentView: View {
     let galleryNamespace: Namespace.ID
     let onRefresh: () -> Void
     let onContinueInChat: (WuMindLocalWork) -> Void
+    let onRequestDelete: (WuMindLocalWork) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -291,7 +313,8 @@ private struct WuMindWorksEmbeddedContentView: View {
                 selectedWorkIDs: $selectedWorkIDs,
                 confirmingBatchDelete: $confirmingBatchDelete,
                 galleryNamespace: galleryNamespace,
-                onContinueInChat: onContinueInChat
+                onContinueInChat: onContinueInChat,
+                onRequestDelete: onRequestDelete
             )
         }
         .padding(.horizontal, DS.Space.m)
@@ -319,6 +342,7 @@ private struct WuMindWorksNavigationContentView: View {
     let onDismiss: () -> Void
     let onRefresh: () -> Void
     let onContinueInChat: (WuMindLocalWork) -> Void
+    let onRequestDelete: (WuMindLocalWork) -> Void
 
     var body: some View {
         NavigationStack {
@@ -337,7 +361,8 @@ private struct WuMindWorksNavigationContentView: View {
                 selectedWorkIDs: $selectedWorkIDs,
                 confirmingBatchDelete: $confirmingBatchDelete,
                 galleryNamespace: galleryNamespace,
-                onContinueInChat: onContinueInChat
+                onContinueInChat: onContinueInChat,
+                onRequestDelete: onRequestDelete
             )
             .navigationTitle(initialFilter == nil ? "我的作品" : "\(initialFilter!.title)历史")
             .navigationBarTitleDisplayMode(.inline)
@@ -508,6 +533,7 @@ private struct WuMindWorksMainListContentView: View {
     @Binding var confirmingBatchDelete: Bool
     let galleryNamespace: Namespace.ID
     let onContinueInChat: (WuMindLocalWork) -> Void
+    let onRequestDelete: (WuMindLocalWork) -> Void
 
     private func toggleSelection(for id: String) {
         Haptics.tap()
@@ -607,7 +633,8 @@ private struct WuMindWorksMainListContentView: View {
                                             }
                                         },
                                         onOpenDetail: { activeWork = work },
-                                        onContinueInChat: { onContinueInChat(work) }
+                                        onContinueInChat: { onContinueInChat(work) },
+                                        onRequestDelete: { onRequestDelete(work) }
                                     )
                                 }
                             }
@@ -630,7 +657,8 @@ private struct WuMindWorksMainListContentView: View {
                                             } else {
                                                 activeWork = work
                                             }
-                                        }
+                                        },
+                                        onRequestDelete: { onRequestDelete(work) }
                                     )
                                 }
                             }
@@ -726,86 +754,121 @@ private struct WuMindWorkGridCardView: View {
     let onTap: () -> Void
     let onOpenDetail: () -> Void
     let onContinueInChat: () -> Void
+    let onRequestDelete: () -> Void
 
     var body: some View {
-        let card = Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(WuMindWorkVisualStyle.color(for: work.workType).opacity(0.12))
-                        .aspectRatio(4.0 / 3.0, contentMode: .fit)
-                        .overlay {
-                            if let img = worksStore.loadThumbnailImage(for: work) {
-                                Image(uiImage: img)
-                                    .resizable()
-                                    .scaledToFill()
-                            } else {
-                                VStack(spacing: 6) {
-                                    Image(systemName: work.workType.iconName)
-                                        .font(.system(size: 28, weight: .semibold))
-                                        .foregroundStyle(WuMindWorkVisualStyle.color(for: work.workType))
-                                    if work.isInProgress {
-                                        ProgressView(value: Double(max(5, work.progress)), total: 100)
-                                            .tint(WuMindWorkVisualStyle.color(for: work.workType))
-                                            .frame(width: 72)
+        let card = ZStack(alignment: .topTrailing) {
+            Button(action: onTap) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ZStack(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(WuMindWorkVisualStyle.color(for: work.workType).opacity(0.12))
+                            .aspectRatio(4.0 / 3.0, contentMode: .fit)
+                            .overlay {
+                                if let img = worksStore.loadThumbnailImage(for: work) {
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                } else {
+                                    VStack(spacing: 6) {
+                                        Image(systemName: work.workType.iconName)
+                                            .font(.system(size: 28, weight: .semibold))
+                                            .foregroundStyle(WuMindWorkVisualStyle.color(for: work.workType))
+                                        if work.isInProgress {
+                                            ProgressView(value: Double(max(5, work.progress)), total: 100)
+                                                .tint(WuMindWorkVisualStyle.color(for: work.workType))
+                                                .frame(width: 72)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                    HStack(spacing: 4) {
-                        Text(work.workType.title)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(.ultraThinMaterial, in: Capsule())
-                        if work.versionNumber > 1 {
-                            Text("v\(work.versionNumber)")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 6)
+                        HStack(spacing: 4) {
+                            Text(work.workType.title)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
-                                .background(Color.indigo.opacity(0.85), in: Capsule())
-                                .foregroundStyle(.white)
+                                .background(.ultraThinMaterial, in: Capsule())
+                            if work.versionNumber > 1 {
+                                Text("v\(work.versionNumber)")
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Color.indigo.opacity(0.85), in: Capsule())
+                                    .foregroundStyle(.white)
+                            }
+                            Spacer(minLength: 4)
+                            if isSelecting {
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(selected ? DS.Palette.accent : Color.white.opacity(0.85))
+                                    .shadow(radius: 2)
+                            }
                         }
-                        Spacer(minLength: 4)
-                        if isSelecting {
-                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(selected ? DS.Palette.accent : Color.white.opacity(0.85))
-                                .shadow(radius: 2)
-                        }
+                        .padding(8)
                     }
-                    .padding(8)
-                }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(work.title.isEmpty ? "未命名作品" : work.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    HStack(spacing: 6) {
-                        WuMindWorkStatusBadgeView(work: work)
-                        Spacer(minLength: 2)
-                        Text(work.updatedAt.formatted(date: .abbreviated, time: .omitted))
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(work.title.isEmpty ? "未命名作品" : work.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
+                        HStack(spacing: 6) {
+                            WuMindWorkStatusBadgeView(work: work)
+                            Spacer(minLength: 2)
+                            Text(work.updatedAt.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
                     }
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 6)
                 }
-                .padding(.horizontal, 4)
-                .padding(.bottom, 6)
+                .padding(6)
+                .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(selected ? DS.Palette.accent : Color.primary.opacity(0.08), lineWidth: selected ? 2 : 0.8)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            .padding(6)
-            .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(selected ? DS.Palette.accent : Color.primary.opacity(0.08), lineWidth: selected ? 2 : 0.8)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .buttonStyle(PressableStyle())
+            .accessibilityIdentifier("wumind.works.open.\(work.id)")
+
+            if !isSelecting {
+                Menu {
+                    Button(action: onOpenDetail) {
+                        Label("查看详情", systemImage: "eye")
+                    }
+                    Button(action: onContinueInChat) {
+                        Label("带入对话继续改", systemImage: "sparkles")
+                    }
+                    if work.isCompleted, worksStore.localAssetURL(for: work) != nil {
+                        Button {
+                            Task { await worksStore.retryAssetUpload(id: work.id) }
+                        } label: {
+                            Label("重新同步原文件到云端", systemImage: "icloud.and.arrow.up")
+                        }
+                    }
+                    Button(role: .destructive, action: onRequestDelete) {
+                        Label("删除作品", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(Color.black.opacity(0.62), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(12)
+                .accessibilityLabel("更多操作")
+            }
         }
-        .buttonStyle(PressableStyle())
-        .accessibilityIdentifier("wumind.works.open.\(work.id)")
         .contextMenu {
             Button(action: onOpenDetail) {
                 Label("查看详情", systemImage: "eye")
@@ -820,9 +883,7 @@ private struct WuMindWorkGridCardView: View {
                     Label("重新同步原文件到云端", systemImage: "icloud.and.arrow.up")
                 }
             }
-            Button(role: .destructive) {
-                worksStore.deleteWork(id: work.id)
-            } label: {
+            Button(role: .destructive, action: onRequestDelete) {
                 Label("删除作品", systemImage: "trash")
             }
         }
@@ -844,111 +905,141 @@ private struct WuMindWorkListCardView: View {
     @Binding var refreshingWorkID: String?
     @Binding var retryingUploadID: String?
     let onTap: () -> Void
+    let onRequestDelete: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(alignment: .top, spacing: 12) {
-                if isSelecting {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(selected ? DS.Palette.accent : .secondary)
-                        .padding(.top, 22)
-                }
-                thumbnailBox
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(work.title.isEmpty ? "未命名作品" : work.title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: DS.Space.xs) {
-                        Text(work.workType.title)
-                        if work.versionNumber > 1 { Text("v\(work.versionNumber)") }
-                        if let sizeLabel = work.formattedAssetSize { Text(sizeLabel) }
-                        WuMindWorkStatusBadgeView(work: work)
+        HStack(alignment: .center, spacing: 6) {
+            Button(action: onTap) {
+                HStack(alignment: .top, spacing: 12) {
+                    if isSelecting {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(selected ? DS.Palette.accent : .secondary)
+                            .padding(.top, 22)
                     }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    thumbnailBox
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(work.title.isEmpty ? "未命名作品" : work.title)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: DS.Space.xs) {
+                            Text(work.workType.title)
+                            if work.versionNumber > 1 { Text("v\(work.versionNumber)") }
+                            if let sizeLabel = work.formattedAssetSize { Text(sizeLabel) }
+                            WuMindWorkStatusBadgeView(work: work)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
 
-                    if !work.modelID.isEmpty {
-                        Text("模型：\(work.modelID)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                        if !work.modelID.isEmpty {
+                            Text("模型：\(work.modelID)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
 
-                    if let timing = work.timing, let summary = WuMindWorkVisualStyle.formatTimingSummary(timing) {
-                        Text(summary)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.teal)
-                            .lineLimit(1)
-                    }
+                        if let timing = work.timing, let summary = WuMindWorkVisualStyle.formatTimingSummary(timing) {
+                            Text(summary)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.teal)
+                                .lineLimit(1)
+                        }
 
-                    if work.isFailed, let err = work.errorMessage, !err.isEmpty {
-                        Text(err)
-                            .font(.caption2)
-                            .foregroundStyle(.red)
-                            .lineLimit(2)
-                    }
+                        if work.isFailed, let err = work.errorMessage, !err.isEmpty {
+                            Text(err)
+                                .font(.caption2)
+                                .foregroundStyle(.red)
+                                .lineLimit(2)
+                        }
 
-                    HStack(spacing: 8) {
-                        Text(work.updatedAt.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                        assetSyncBadge
-                        Spacer()
-                        if work.isCompleted,
-                           (work.resolvedAssetSyncState == .failed || work.resolvedAssetSyncState == .localOnly || work.resolvedAssetSyncState == .pendingUpload),
-                           worksStore.localAssetURL(for: work) != nil,
-                           wmStore.hasGatewayURL {
-                            Button {
-                                retryingUploadID = work.id
-                                Task {
-                                    await worksStore.retryAssetUpload(id: work.id)
-                                    retryingUploadID = nil
+                        HStack(spacing: 8) {
+                            Text(work.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            assetSyncBadge
+                            Spacer()
+                            if work.isCompleted,
+                               (work.resolvedAssetSyncState == .failed || work.resolvedAssetSyncState == .localOnly || work.resolvedAssetSyncState == .pendingUpload),
+                               worksStore.localAssetURL(for: work) != nil,
+                               wmStore.hasGatewayURL {
+                                Button {
+                                    retryingUploadID = work.id
+                                    Task {
+                                        await worksStore.retryAssetUpload(id: work.id)
+                                        retryingUploadID = nil
+                                    }
+                                } label: {
+                                    if retryingUploadID == work.id {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Text(work.resolvedAssetSyncState == .pendingUpload ? "继续同步" : "重试同步")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.orange.opacity(0.16), in: Capsule())
+                                            .foregroundStyle(.orange)
+                                    }
                                 }
-                            } label: {
-                                if retryingUploadID == work.id {
-                                    ProgressView().controlSize(.mini)
-                                } else {
-                                    Text(work.resolvedAssetSyncState == .pendingUpload ? "继续同步" : "重试同步")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Color.orange.opacity(0.16), in: Capsule())
-                                        .foregroundStyle(.orange)
+                                .buttonStyle(.plain)
+                            } else if work.isInProgress && work.workType == .video && work.upstreamJobID != nil {
+                                Button {
+                                    refreshingWorkID = work.id
+                                    Task {
+                                        _ = await worksStore.refreshInProgressVideoWork(work)
+                                        refreshingWorkID = nil
+                                    }
+                                } label: {
+                                    if refreshingWorkID == work.id {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Text(work.isStatusUnknown ? "恢复查询" : "查询进度")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.blue.opacity(0.14), in: Capsule())
+                                    }
                                 }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
-                        } else if work.isInProgress && work.workType == .video && work.upstreamJobID != nil {
-                            Button {
-                                refreshingWorkID = work.id
-                                Task {
-                                    _ = await worksStore.refreshInProgressVideoWork(work)
-                                    refreshingWorkID = nil
-                                }
-                            } label: {
-                                if refreshingWorkID == work.id {
-                                    ProgressView().controlSize(.mini)
-                                } else {
-                                    Text(work.isStatusUnknown ? "恢复查询" : "查询进度")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Color.blue.opacity(0.14), in: Capsule())
-                                }
-                            }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
+                .padding(.vertical, DS.Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, DS.Space.m)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .overlay(alignment: .bottom) { Divider() }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("wumind.works.open.\(work.id)")
+
+            if !isSelecting {
+                Menu {
+                    Button(action: onTap) {
+                        Label("查看详情", systemImage: "eye")
+                    }
+                    if work.isCompleted, worksStore.localAssetURL(for: work) != nil {
+                        Button {
+                            Task { await worksStore.retryAssetUpload(id: work.id) }
+                        } label: {
+                            Label("重新同步原文件到云端", systemImage: "icloud.and.arrow.up")
+                        }
+                    }
+                    Button(role: .destructive, action: onRequestDelete) {
+                        Label("删除作品", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 34)
+                        .background(WuMindStudioTheme.cinemaElevated, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("更多操作")
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("wumind.works.open.\(work.id)")
+        .overlay(alignment: .bottom) { Divider() }
         .contextMenu {
             if work.isCompleted, worksStore.localAssetURL(for: work) != nil {
                 Button {
@@ -957,9 +1048,7 @@ private struct WuMindWorkListCardView: View {
                     Label("重新同步原文件到云端", systemImage: "icloud.and.arrow.up")
                 }
             }
-            Button(role: .destructive) {
-                worksStore.deleteWork(id: work.id)
-            } label: {
+            Button(role: .destructive, action: onRequestDelete) {
                 Label("删除作品", systemImage: "trash")
             }
         }
@@ -1075,6 +1164,7 @@ struct WuMindWorkDetailSheet: View {
     @State private var loadError: String?
     @State private var showsAllVersions = false
     @State private var showingVersionCompare = false
+    @State private var confirmingDeleteWork = false
     @ScaledMetric(relativeTo: .body) private var versionWidth: CGFloat = 92
 
     private struct VersionRequest {
@@ -1144,6 +1234,23 @@ struct WuMindWorkDetailSheet: View {
                             }
                         }
                     }
+
+                    Button(role: .destructive) {
+                        confirmingDeleteWork = true
+                    } label: {
+                        Label("删除此作品", systemImage: "trash")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(WuMindStudioTheme.dangerRed)
+                            .background(WuMindStudioTheme.dangerSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(WuMindStudioTheme.dangerBorder, lineWidth: 0.6)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("wumind.works.detail.delete")
                 }
                 .frame(maxWidth: DS.readableWidth)
                 .padding(DS.Space.m)
@@ -1154,9 +1261,39 @@ struct WuMindWorkDetailSheet: View {
             .navigationTitle("作品详情 v\(currentWork.versionNumber)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(role: .destructive) {
+                        confirmingDeleteWork = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .foregroundStyle(WuMindStudioTheme.dangerRed)
+                    }
+                    .accessibilityLabel("删除此作品")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
                 }
+            }
+            .confirmationDialog(
+                "删除此作品？",
+                isPresented: $confirmingDeleteWork,
+                titleVisibility: .visible
+            ) {
+                Button("删除当前版本 v\(currentWork.versionNumber)", role: .destructive) {
+                    worksStore.deleteWork(id: currentWork.id)
+                    dismiss()
+                }
+                if lineage.count > 1 {
+                    Button("删除全部 \(lineage.count) 个版本", role: .destructive) {
+                        for item in lineage {
+                            worksStore.deleteWork(id: item.id)
+                        }
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("删除后本地文件将立即移除，并同步向云端提交删除请求。")
             }
             .sheet(isPresented: $showingVersionCompare) {
                 WuMindWorkVersionCompareSheet(versions: lineage, initialRightID: currentWork.id)

@@ -1496,11 +1496,33 @@ struct WuMindAdminOfficialProvidersSection: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .textFieldStyle(.roundedBorder)
+                    HStack(spacing: 8) {
+                        ForEach([
+                            ("国内北京区", "https://api-beijing.klingai.com"),
+                            ("国际新加坡", "https://api-singapore.klingai.com"),
+                            ("通用默认", "https://api.klingai.com"),
+                        ], id: \.1) { label, url in
+                            let selected = klingBaseURL.trimmingCharacters(in: .whitespacesAndNewlines) == url
+                            Button(label) {
+                                klingBaseURL = url
+                                Haptics.tap()
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(selected ? Color.black : Color.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(selected ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.10), in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                    }
                     TextField("Base URL（默认 https://api.klingai.com）", text: $klingBaseURL)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                         .textFieldStyle(.roundedBorder)
+                    Text("国内人民币资源包请点「国内北京区」；AK/SK 在可灵开放平台控制台 → API 密钥管理新建获取。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 } onSave: {
                     savePayload(
                         .init(kling: .init(
