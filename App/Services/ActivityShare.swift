@@ -1,6 +1,7 @@
 import LinkPresentation
 import os
 import UIKit
+import UniformTypeIdentifiers
 
 /// 系统分享面板（发到微信等）：
 /// - 单一活跃会话强引用托管，彻底消除 `[weak self]` 提前释放导致的回调丢失与按钮永久卡死；
@@ -797,6 +798,7 @@ final class SharePayload: NSObject, UIActivityItemSource, @unchecked Sendable {
     let item: Any
     let title: String
     let preview: UIImage?
+    private let isJPEGBacked: Bool
     private let callbackLock = NSLock()
     private var _onActivitySelected: (@Sendable (UIActivity.ActivityType) -> Void)?
 
@@ -814,7 +816,14 @@ final class SharePayload: NSObject, UIActivityItemSource, @unchecked Sendable {
     }
 
     init(_ item: Any, title: String, preview: UIImage? = nil) {
-        self.item = item
+        if let image = item as? UIImage {
+            let normalized = Self.normalizedImageForShare(image)
+            self.item = normalized.image
+            self.isJPEGBacked = normalized.isJPEG
+        } else {
+            self.item = item
+            self.isJPEGBacked = false
+        }
         self.title = title
         self.preview = preview
     }
@@ -830,6 +839,16 @@ final class SharePayload: NSObject, UIActivityItemSource, @unchecked Sendable {
         return item
     }
 
+    func activityViewController(_ controller: UIActivityViewController, dataTypeIdentifierForActivityType activityType: UIActivity.ActivityType?) -> String {
+        if item is UIImage {
+            return isJPEGBacked ? UTType.jpeg.identifier : UTType.png.identifier
+        }
+        if item is String {
+            return UTType.plainText.identifier
+        }
+        return UTType.data.identifier
+    }
+
     func activityViewControllerLinkMetadata(_ controller: UIActivityViewController) -> LPLinkMetadata? {
         let metadata = LPLinkMetadata()
         metadata.title = title
@@ -837,6 +856,20 @@ final class SharePayload: NSObject, UIActivityItemSource, @unchecked Sendable {
             metadata.iconProvider = NSItemProvider(object: thumb)
         }
         return metadata
+    }
+
+    /// 将离屏渲染的内存态 UIImage 转为标准 PNG/JPEG 编码后再重建位图，避免 iOS 26 微信分享扩展跨进程序列化失败。
+    private static func normalizedImageForShare(_ image: UIImage) -> (image: UIImage, isJPEG: Bool) {
+        if let pngData = image.pngData(),
+           pngData.count <= 4_500_000,
+           let decoded = UIImage(data: pngData) {
+            return (decoded, false)
+        }
+        if let jpegData = image.jpegData(compressionQuality: 0.88),
+           let decoded = UIImage(data: jpegData) {
+            return (decoded, true)
+        }
+        return (image, false)
     }
 
     /// 仅给分享面板顶部标题栏提供 256px 缩略图，避免将高分辨率表格位图在 LPLinkMetadata 中重复序列化导致微信扩展内存超限中断。
