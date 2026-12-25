@@ -1480,7 +1480,8 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         staleProject.targetDurationSeconds = 60
         let polishPrompt = WuMindShortDramaEngine.scriptPolishSystemPrompt(
             for: staleProject,
-            targetDurationOverride: 120
+            targetDurationOverride: 120,
+            mode: .expandDurationSameScene
         )
         XCTAssertTrue(polishPrompt.contains("16 个分镜"))
         XCTAssertTrue(polishPrompt.contains("106~"))
