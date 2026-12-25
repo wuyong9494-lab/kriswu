@@ -938,6 +938,15 @@ public enum WuMindDramaVoicePreset: String, CaseIterable, Codable, Identifiable,
         case .narrator: return "冷峻有张力的悬疑旁白声"
         }
     }
+
+    /// Explicit gender label for preventing voice-gender or portrait-gender mismatches.
+    public var genderLabel: String? {
+        switch self {
+        case .warmFemale, .brightFemale: return "女性"
+        case .steadyMale, .deepMale: return "男性"
+        case .narrator: return nil
+        }
+    }
 }
 
 public enum WuMindDramaAspectRatio: String, CaseIterable, Codable, Identifiable, Sendable, Hashable {
@@ -2909,8 +2918,275 @@ public enum WuMindShortDramaEngine {
         return isSameScene(current, next) ? .hardCut : .crossDissolve
     }
 
-    /// Returns up to 3 deduplicated characters visible in frame (speaker first, then explicit co-stars,
+    // MARK: - Voice Gender Guard, Off-Screen Detection, Speaker Attribution & Smart Auto-Trim
+
+    /// Detects phone-only, voiceover-only, or off-screen characters that should NOT receive generated portraits
+    /// or be counted as visible on-screen actors.
+    public static func isOffScreenVoiceOnlyCharacter(_ character: WuMindDramaCharacter) -> Bool {
+        let combined = "\(character.roleSummary) \(character.appearanceTag) \(character.wardrobeTag)"
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !combined.isEmpty else { return false }
+        let markers = [
+            "不出镜", "不露脸", "仅电话", "只通过电话", "只通过车载电话", "电话音",
+            "画外音", "仅声音", "纯声音", "仅配音", "纯旁白", "仅语音",
+            "off-screen", "offscreen", "voice-only", "voice only", "phone-only"
+        ]
+        return markers.contains { combined.contains($0) }
+    }
+
+    private static let strongFemaleKeywords: [String] = [
+        "女助理", "女秘书", "女性", "女孩", "女生", "少女", "姑娘", "小姐", "女士",
+        "夫人", "太太", "母亲", "妈妈", "老妈", "女儿", "姐姐", "妹妹", "女友",
+        "女朋友", "妻子", "老婆", "女主", "闺蜜", "阿姨", "婆婆", "嫂子", "表妹",
+        "学妹", "学姐", "太后", "皇后", "公主", "王妃", "娘娘", "丫鬟", "女总",
+        "女老板", "女总裁", "女医生", "女警", "御姐", "萝莉", "女声",
+        "female", "woman", "girl", "lady"
+    ]
+
+    private static let strongMaleKeywords: [String] = [
+        "男助理", "男性", "男孩", "男生", "少年", "小伙", "先生", "父亲", "爸爸",
+        "老爸", "儿子", "哥哥", "弟弟", "男友", "男朋友", "丈夫", "老公", "男主",
+        "兄弟", "哥们", "死党", "二牛", "大叔", "老爷", "少爷", "吴少", "皇上",
+        "皇帝", "太子", "王爷", "丞相", "将军", "侍卫", "男总", "男老板", "男总裁",
+        "男医生", "男警", "霸总", "司机", "保安", "男声",
+        "male", "man", "boy"
+    ]
+
+    /// Resolves a character's voice preset with fuzzy localized string matching and explicit gender-contradiction guard.
+    /// Prevents missing/localized LLM voice strings (or contradictory male defaults) from assigning male voices to female roles.
+    public static func resolveVoicePreset(
+        raw: String?,
+        name: String,
+        roleSummary: String,
+        appearanceTag: String
+    ) -> WuMindDramaVoicePreset {
+        let cleanRaw = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerRaw = cleanRaw.lowercased()
+        let bio = "\(name) \(roleSummary) \(appearanceTag)".lowercased()
+
+        let hasNarrator = bio.contains("旁白") || bio.contains("narrator")
+        let hasStrongFemale = strongFemaleKeywords.contains { bio.contains($0) }
+        let hasStrongMale = strongMaleKeywords.contains { bio.contains($0) }
+        let hasBareFemaleOnly = !hasStrongMale && (bio.contains("女") || bio.contains("她")) && !bio.contains("男") && !bio.contains("男女")
+        let hasBareMaleOnly = !hasStrongFemale && (bio.contains("男") || bio.contains("他")) && !bio.contains("女") && !bio.contains("男女")
+        let inferredFemale = (hasStrongFemale && !hasStrongMale) || hasBareFemaleOnly
+        let inferredMale = (hasStrongMale && !hasStrongFemale) || hasBareMaleOnly
+
+        let prefersBrightFemale = bio.contains("助理") || bio.contains("秘书") || bio.contains("干练")
+            || bio.contains("锐利") || bio.contains("总裁") || bio.contains("经理") || bio.contains("清亮")
+            || bio.contains("御姐") || bio.contains("女警") || bio.contains("冷艳")
+        let prefersDeepMale = bio.contains("低沉") || bio.contains("老总") || bio.contains("父亲")
+            || bio.contains("皇上") || bio.contains("皇帝") || bio.contains("丞相") || bio.contains("大叔")
+            || bio.contains("威严") || bio.contains("霸道") || bio.contains("成熟")
+
+        // Step 1: exact enum or localized fuzzy match on raw
+        var parsed: WuMindDramaVoicePreset? = WuMindDramaVoicePreset(rawValue: cleanRaw)
+        if parsed == nil && !lowerRaw.isEmpty {
+            if lowerRaw.contains("brightfemale") || lowerRaw.contains("干练女") || lowerRaw.contains("清亮女") || lowerRaw.contains("御姐") {
+                parsed = .brightFemale
+            } else if lowerRaw.contains("warmfemale") || lowerRaw.contains("温润女") || lowerRaw.contains("温柔女") || lowerRaw.contains("少女") || lowerRaw.contains("女声") || lowerRaw.contains("女") || lowerRaw.contains("female") {
+                parsed = prefersBrightFemale ? .brightFemale : .warmFemale
+            } else if lowerRaw.contains("deepmale") || lowerRaw.contains("低沉男") || lowerRaw.contains("磁性低") || lowerRaw.contains("大叔") || lowerRaw.contains("成熟男") {
+                parsed = .deepMale
+            } else if lowerRaw.contains("steadymale") || lowerRaw.contains("沉稳男") || lowerRaw.contains("男声") || lowerRaw.contains("男") || lowerRaw.contains("male") {
+                parsed = prefersDeepMale ? .deepMale : .steadyMale
+            } else if lowerRaw.contains("narrator") || lowerRaw.contains("旁白") || lowerRaw.contains("解说") {
+                parsed = .narrator
+            }
+        }
+
+        // Step 2: narrator priority when explicitly a narrator role
+        if hasNarrator && (parsed == nil || parsed == .narrator) {
+            return .narrator
+        }
+
+        // Step 3: gender-contradiction guard (e.g., female assistant wrongly defaulted to steadyMale)
+        if inferredFemale {
+            if let p = parsed, (p == .warmFemale || p == .brightFemale) {
+                return p
+            }
+            return prefersBrightFemale ? .brightFemale : .warmFemale
+        }
+        if inferredMale {
+            if let p = parsed, (p == .steadyMale || p == .deepMale) {
+                return p
+            }
+            return prefersDeepMale ? .deepMale : .steadyMale
+        }
+
+        return parsed ?? .steadyMale
+    }
+
+    /// Matches the true speaker for a dialogue line, guarding against attributing addressed lines
+    /// like "吴总，您父亲投的城南新酒店…" to the addressee ("吴少") instead of the speaker ("助理").
+    public static func matchSpeakerCharacter(
+        rawName: String?,
+        dialogue: String,
+        actionBeat: String,
+        visualPrompt: String,
+        characters: [WuMindDramaCharacter]
+    ) -> WuMindDramaCharacter? {
+        guard !characters.isEmpty else { return nil }
+        let cleanRaw = (rawName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDialogue = dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Detect addressee in patterns like "吴总，您…" / "少爷，您…" / "陈队，您…"
+        let addressedCharacter: WuMindDramaCharacter? = {
+            guard !cleanDialogue.isEmpty else { return nil }
+            let head = String(cleanDialogue.prefix(16))
+            let honorificPattern = #"^([\p{Han}]{1,2})(总|少|爷|哥|姐|小姐|先生|医生|老师|警官|经理|老板|董|教授|主任|队长|陛下|殿下|大人)[，,：:\s]"#
+            guard let regex = try? NSRegularExpression(pattern: honorificPattern),
+                  let match = regex.firstMatch(in: head, range: NSRange(head.startIndex..., in: head)),
+                  let stemRange = Range(match.range(at: 1), in: head) else {
+                return nil
+            }
+            let stem = String(head[stemRange])
+            let fullMatchRange = Range(match.range(at: 0), in: head)
+            let rest = fullMatchRange.map { String(head[$0.upperBound...]) } ?? ""
+            let clearlyAddressingOther = rest.contains("您") || rest.contains("你") || cleanDialogue.contains("您父亲") || cleanDialogue.contains("您母亲") || cleanDialogue.contains("您的")
+            guard clearlyAddressingOther, !stem.isEmpty else { return nil }
+            return characters.first(where: { c in
+                let cn = c.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return cn == stem || (stem.count == 1 && cn.hasPrefix(stem)) || (stem.count >= 2 && cn.contains(stem))
+            })
+        }()
+
+        func matchByNameOrRole(_ target: String) -> WuMindDramaCharacter? {
+            guard !target.isEmpty else { return nil }
+            if let exact = characters.first(where: { $0.name == target }) {
+                return exact
+            }
+            if let sub = characters.first(where: { $0.name.contains(target) || target.contains($0.name) }) {
+                return sub
+            }
+            return characters.first(where: { c in
+                let role = c.roleSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !role.isEmpty && role != "核心角色" else { return false }
+                return role.contains(target) || target.contains(role)
+            })
+        }
+
+        let rawMatched = matchByNameOrRole(cleanRaw)
+        if let rawMatched {
+            // If raw speaker equals the person being politely addressed ("吴总，您…"), switch to another speaker.
+            if let addressed = addressedCharacter, rawMatched.id == addressed.id, characters.count >= 2 {
+                let hay = "\(actionBeat) \(visualPrompt)"
+                let speechVerbs = ["说", "开口", "汇报", "提醒", "轻声", "低声", "道", "问", "答", "回应"]
+                if let explicitOther = characters.first(where: { c in
+                    c.id != addressed.id && !isOffScreenVoiceOnlyCharacter(c) &&
+                    speechVerbs.contains(where: { hay.contains("\(c.name)\($0)") })
+                }) {
+                    return explicitOther
+                }
+                if let roleOther = characters.first(where: { c in
+                    c.id != addressed.id && !isOffScreenVoiceOnlyCharacter(c) &&
+                    (c.roleSummary.contains("助理") || c.roleSummary.contains("秘书") || c.name.contains("助理") || c.name.contains("秘书"))
+                }) {
+                    return roleOther
+                }
+                if let anyOther = characters.first(where: { $0.id != addressed.id && !isOffScreenVoiceOnlyCharacter($0) }) {
+                    return anyOther
+                }
+            }
+            return rawMatched
+        }
+
+        // No rawName match: inspect actionBeat/visualPrompt for speech verbs, avoiding the addressee.
+        let hay = "\(actionBeat) \(visualPrompt)"
+        let speechVerbs = ["说", "开口", "汇报", "提醒", "道", "问", "答", "笑", "叹", "冷笑"]
+        if let verbal = characters.first(where: { c in
+            (addressedCharacter == nil || c.id != addressedCharacter?.id) &&
+            speechVerbs.contains(where: { hay.contains("\(c.name)\($0)") })
+        }) {
+            return verbal
+        }
+        if let addressed = addressedCharacter,
+           let other = characters.first(where: { $0.id != addressed.id && !isOffScreenVoiceOnlyCharacter($0) }) {
+            return other
+        }
+        return characters.first
+    }
+
+    /// Computes a smart trim window from normalized `[0, 1]` audio RMS envelope bins to remove
+    /// silent lead-in and bloated dead-air tails (e.g., a 15s Wan 3.0 clip whose dialogue ends at 6.5s).
+    /// Returns `nil` when no meaningful trimming is needed (`< 0.8s` saved).
+    public static func computeSmartTrimWindow(
+        envelopeBins: [Float],
+        binDurationSeconds: Double,
+        clipDurationSeconds: Double,
+        hasDialogue: Bool,
+        estimatedSpeechSeconds: Double,
+        targetShotSeconds: Double
+    ) -> (startSeconds: Double, endSeconds: Double)? {
+        guard clipDurationSeconds >= 2.0, binDurationSeconds > 0 else { return nil }
+
+        if !envelopeBins.isEmpty {
+            let sorted = envelopeBins.sorted()
+            let floorIdx = min(sorted.count - 1, max(0, Int(Double(sorted.count) * 0.25)))
+            let noiseFloor = sorted[floorIdx]
+            let threshold = max(0.08, min(0.28, noiseFloor * 2.2 + 0.04))
+
+            var activeIndices: [Int] = []
+            for (idx, amp) in envelopeBins.enumerated() where amp >= threshold {
+                activeIndices.append(idx)
+            }
+            // Prefer sustained >= 2 consecutive active bins to avoid single-frame click spikes.
+            var firstIdx: Int?
+            var lastIdx: Int?
+            if activeIndices.count >= 2 {
+                for i in 0..<(activeIndices.count - 1) where activeIndices[i + 1] == activeIndices[i] + 1 {
+                    if firstIdx == nil { firstIdx = activeIndices[i] }
+                    lastIdx = activeIndices[i + 1]
+                }
+            }
+            if firstIdx == nil {
+                firstIdx = activeIndices.first
+                lastIdx = activeIndices.last
+            }
+
+            if hasDialogue, let f = firstIdx, let l = lastIdx {
+                let leadPad = 0.25
+                let tailPad = 0.65
+                var start = max(0.0, Double(f) * binDurationSeconds - leadPad)
+                var end = min(clipDurationSeconds, Double(l + 1) * binDurationSeconds + tailPad)
+                let minSafeDur = min(clipDurationSeconds, max(1.8, estimatedSpeechSeconds * 0.72))
+                if end - start < minSafeDur {
+                    end = min(clipDurationSeconds, start + minSafeDur)
+                    if end - start < minSafeDur {
+                        start = max(0.0, end - minSafeDur)
+                    }
+                }
+                let savings = clipDurationSeconds - (end - start)
+                return savings >= 0.8 ? (start, end) : nil
+            }
+
+            if !hasDialogue {
+                let desired = max(2.5, min(targetShotSeconds > 0 ? targetShotSeconds + 0.8 : 4.5, 5.5))
+                guard clipDurationSeconds > desired + 0.8 else { return nil }
+                if let f = firstIdx {
+                    let actionStart = max(0.0, Double(f) * binDurationSeconds - 0.3)
+                    let clampedStart = min(actionStart, max(0.0, clipDurationSeconds - desired))
+                    return (clampedStart, min(clipDurationSeconds, clampedStart + desired))
+                }
+                return (0.0, desired)
+            }
+        }
+
+        // Fallback when audio track is silent or unavailable
+        if hasDialogue && estimatedSpeechSeconds > 0 {
+            let idealEnd = min(clipDurationSeconds, max(2.5, estimatedSpeechSeconds + 1.0))
+            return (clipDurationSeconds - idealEnd >= 1.8) ? (0.0, idealEnd) : nil
+        } else if !hasDialogue {
+            let idealEnd = min(clipDurationSeconds, max(2.5, min(targetShotSeconds > 0 ? targetShotSeconds : 4.5, 5.5)))
+            return (clipDurationSeconds - idealEnd >= 1.2) ? (0.0, idealEnd) : nil
+        }
+        return nil
+    }
+
+    /// Returns up to 3 deduplicated on-screen characters visible in frame (speaker first, then explicit co-stars,
     /// then any project cast member mentioned by name in title/visualPrompt/actionBeat).
+    /// Off-screen phone/voiceover-only characters are excluded.
     public static func appearingCharacters(
         in shot: WuMindDramaShot,
         project: WuMindShortDramaProject
@@ -2919,7 +3195,8 @@ public enum WuMindShortDramaEngine {
         var seenIDs = Set<UUID>()
         func appendIfPresent(_ id: UUID?) {
             guard let id, !seenIDs.contains(id), result.count < 3,
-                  let found = project.characters.first(where: { $0.id == id }) else { return }
+                  let found = project.characters.first(where: { $0.id == id }),
+                  !isOffScreenVoiceOnlyCharacter(found) else { return }
             seenIDs.insert(id)
             result.append(found)
         }
@@ -4503,11 +4780,18 @@ public enum WuMindShortDramaEngine {
         var characters: [WuMindDramaCharacter] = (decoded.characters ?? []).compactMap { c in
             let name = (c.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return nil }
-            let voice = WuMindDramaVoicePreset(rawValue: c.voice ?? "") ?? .steadyMale
+            let roleSummary = (c.roleSummary ?? "核心角色").trimmingCharacters(in: .whitespacesAndNewlines)
+            let appearanceTag = (c.appearanceTag ?? "现代写实电影造型").trimmingCharacters(in: .whitespacesAndNewlines)
+            let voice = resolveVoicePreset(
+                raw: c.voice,
+                name: name,
+                roleSummary: roleSummary,
+                appearanceTag: appearanceTag
+            )
             return WuMindDramaCharacter(
                 name: name,
-                roleSummary: (c.roleSummary ?? "核心角色").trimmingCharacters(in: .whitespacesAndNewlines),
-                appearanceTag: (c.appearanceTag ?? "现代写实电影造型").trimmingCharacters(in: .whitespacesAndNewlines),
+                roleSummary: roleSummary,
+                appearanceTag: appearanceTag,
                 voicePreset: voice,
                 actorKey: name,
                 wardrobeTag: (c.wardrobeTag ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
@@ -4544,16 +4828,20 @@ public enum WuMindShortDramaEngine {
                 ?? "电影感构图，\(premise)"
             let dialogue = (item.dialogue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let dur = max(4.0, min(15.0, item.durationSeconds ?? 6.0))
-            let matchedChar = characters.first(where: {
-                guard let name = item.characterName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return false }
-                return $0.name == name || $0.name.contains(name) || name.contains($0.name)
-            }) ?? characters.first
+            let matchedChar = matchSpeakerCharacter(
+                rawName: item.characterName,
+                dialogue: dialogue,
+                actionBeat: actionBeat,
+                visualPrompt: visual,
+                characters: characters
+            )
             var appearingIDs: [UUID] = []
             if let names = item.appearingCharacters {
                 for rawName in names {
                     let cleanName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !cleanName.isEmpty else { continue }
                     if let found = characters.first(where: { $0.name == cleanName || $0.name.contains(cleanName) || cleanName.contains($0.name) }),
+                       !isOffScreenVoiceOnlyCharacter(found),
                        !appearingIDs.contains(found.id) {
                         appearingIDs.append(found.id)
                     }
@@ -4564,7 +4852,13 @@ public enum WuMindShortDramaEngine {
                 let text = (rb.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { return nil }
                 let spkName = (rb.speakerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let spkChar = characters.first(where: { !spkName.isEmpty && ($0.name == spkName || $0.name.contains(spkName) || spkName.contains($0.name)) })
+                let spkChar = matchSpeakerCharacter(
+                    rawName: spkName,
+                    dialogue: text,
+                    actionBeat: actionBeat,
+                    visualPrompt: visual,
+                    characters: characters
+                )
                 let listeners: [UUID] = (rb.listenerNames ?? []).compactMap { ln in
                     let cleanLN = ln.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !cleanLN.isEmpty else { return nil }
@@ -4762,7 +5056,14 @@ public enum WuMindShortDramaEngine {
     ) -> String {
         let style = project.visualStyleAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedStyle = style.isEmpty ? defaultVisualStyleAnchor(for: project.genre) : style
-        return "3:4 竖版角色定妆照，影视级真人写实人像摄影，正面微侧半身胸部以上构图，面部五官清晰立体、眼神有戏。角色「\(character.name)」（\(character.roleSummary)）：\(character.appearanceTag)。画面风格：\(resolvedStyle)。柔和干净的中性浅灰影棚背景，无文字、无水印、无边框、无多人。单人单头自然解剖比例，禁止双头、双面脸或五官畸形。"
+        let resolvedVoice = resolveVoicePreset(
+            raw: character.voicePreset.rawValue,
+            name: character.name,
+            roleSummary: character.roleSummary,
+            appearanceTag: character.appearanceTag
+        )
+        let genderClause = resolvedVoice.genderLabel.map { "性别锁定：\($0)（必须生成\($0)肖像，严禁画错性别）。" } ?? ""
+        return "3:4 竖版角色定妆照，影视级真人写实人像摄影，正面微侧半身胸部以上构图，面部五官清晰立体、眼神有戏。\(genderClause)角色「\(character.name)」（\(character.roleSummary)）：\(character.appearanceTag)。画面风格：\(resolvedStyle)。柔和干净的中性浅灰影棚背景，无文字、无水印、无边框、无多人。单人单头自然解剖比例，禁止双头、双面脸或五官畸形。"
     }
 
     /// Generates a clean studio side/3-quarter turnaround portrait prompt for actor library multi-angle locking.
@@ -4772,10 +5073,17 @@ public enum WuMindShortDramaEngine {
     ) -> String {
         let style = project.visualStyleAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedStyle = style.isEmpty ? defaultVisualStyleAnchor(for: project.genre) : style
+        let resolvedVoice = resolveVoicePreset(
+            raw: character.voicePreset.rawValue,
+            name: character.name,
+            roleSummary: character.roleSummary,
+            appearanceTag: character.appearanceTag
+        )
+        let genderClause = resolvedVoice.genderLabel.map { "性别锁定：\($0)（必须生成\($0)肖像，严禁画错性别）。" } ?? ""
         let wardrobeClause = character.wardrobeTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? ""
             : "，服装套装：\(character.wardrobeTag)"
-        return "3:4 竖版角色侧面定妆照，影视级真人写实人像摄影，严格延续参考正面照同一张脸与骨相特征的 45°~90° 侧颜半身构图，耳廓、下颌线、发型与服装细节完全一致。角色「\(character.name)」（\(character.roleSummary)）：\(character.appearanceTag)\(wardrobeClause)。画面风格：\(resolvedStyle)。柔和干净的中性浅灰影棚背景，无文字、无水印、无边框、无多人。单人单头自然解剖比例，禁止双头、双面脸或五官畸形。"
+        return "3:4 竖版角色侧面定妆照，影视级真人写实人像摄影，严格延续参考正面照同一张脸与骨相特征的 45°~90° 侧颜半身构图，耳廓、下颌线、发型与服装细节完全一致。\(genderClause)角色「\(character.name)」（\(character.roleSummary)）：\(character.appearanceTag)\(wardrobeClause)。画面风格：\(resolvedStyle)。柔和干净的中性浅灰影棚背景，无文字、无水印、无边框、无多人。单人单头自然解剖比例，禁止双头、双面脸或五官畸形。"
     }
 
     /// Generates an empty-set establishing master reference prompt for a reusable scene asset (`场景库基准图`).
@@ -5001,13 +5309,20 @@ public enum WuMindShortDramaEngine {
                 let timeTag = String(format: "%.1f-%.1fs", beat.startSeconds, beat.endSeconds)
                 let modeTag = beat.isVoiceOver ? "画外音(画面人物闭口)" : "出镜开口"
                 let emo = beat.emotionTone.isEmpty ? "" : "，情绪：\(beat.emotionTone)"
+                let beatChar = project.characters.first(where: { $0.id == beat.characterID })
+                    ?? project.characters.first(where: { $0.name == beat.speakerName })
+                let voiceClause: String = {
+                    guard let bc = beatChar else { return "" }
+                    let genderPrefix = bc.voicePreset.genderLabel.map { "必须\($0)嗓音，" } ?? ""
+                    return "，音色：\(genderPrefix)\(bc.voicePreset.nativePromptTimbre)"
+                }()
                 let listeners = beat.listenerCharacterIDs.compactMap { lid in
                     project.characters.first(where: { $0.id == lid })?.name
                 }
                 let listenerClause = listeners.isEmpty ? "" : "；同框「\(listeners.joined(separator: "、"))」严禁跟着张嘴"
-                return "[\(timeTag)]「\(beat.speakerName)」(\(modeTag)\(emo))：“\(beat.text)”\(listenerClause)"
+                return "[\(timeTag)]「\(beat.speakerName)」(\(modeTag)\(emo)\(voiceClause))：“\(beat.text)”\(listenerClause)"
             }.joined(separator: "；")
-            segments.append("【多角色分时对白与防串嘴铁律】\(beatLines)。严禁非说话人跟着张嘴、严禁抢词漏词。")
+            segments.append("【多角色分时对白、音色与防串嘴铁律】\(beatLines)。严禁男女声错配、严禁非说话人跟着张嘴、严禁抢词漏词。")
             if !cleanSFX.isEmpty {
                 segments.append("环境音效：\(cleanSFX)（音量低于对白，无字幕水印）。")
             }
@@ -5015,14 +5330,25 @@ public enum WuMindShortDramaEngine {
             if !cleanDialogue.isEmpty {
                 let speaker = character?.name ?? "主角"
                 let emotionClause = cleanEmotion.isEmpty ? "情绪自然贴合剧情" : "情绪：\(cleanEmotion)"
+                let voiceLockClause: String = {
+                    guard let c = character else { return "" }
+                    let resolvedVoice = resolveVoicePreset(
+                        raw: c.voicePreset.rawValue,
+                        name: c.name,
+                        roleSummary: c.roleSummary,
+                        appearanceTag: c.appearanceTag
+                    )
+                    let genderPrefix = resolvedVoice.genderLabel.map { "必须使用\($0)嗓音，" } ?? ""
+                    return "【音色与性别强制锁定：\(genderPrefix)\(resolvedVoice.nativePromptTimbre)，严禁男女声错配】"
+                }()
                 let effDur = targetDurationSeconds ?? shot.durationSeconds
                 let audit = dialogueSpeechAudit(dialogue: cleanDialogue, shotSeconds: effDur)
                 if effDur >= audit.estimatedSpeechSeconds + 3.0 {
-                    segments.append("【正常语速对白】角色「\(speaker)」以正常自然中文语速（约3.8字/秒）在镜头前半段清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)）；说完后立刻闭口保持眼神与动作表演，仅留环境音，严禁拖慢语速、严禁编造额外台词。")
+                    segments.append("\(voiceLockClause)【正常语速对白】角色「\(speaker)」以正常自然中文语速（约3.8字/秒）在镜头前半段清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)）；说完后立刻闭口保持眼神与动作表演，仅留环境音，严禁拖慢语速、严禁编造额外台词。")
                 } else if hasReferenceImage {
-                    segments.append("【精准口型对白】顺应首帧人物自然朝向，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁为面对镜头强行扭头或长出第二张脸，严禁编造其他台词。")
+                    segments.append("\(voiceLockClause)【精准口型对白】顺应首帧人物自然朝向，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁为面对镜头强行扭头或长出第二张脸，严禁编造其他台词。")
                 } else {
-                    segments.append("【精准口型对白】人物正对或微侧面对镜头，嘴唇清晰可见，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁编造其他台词。")
+                    segments.append("\(voiceLockClause)【精准口型对白】人物正对或微侧面对镜头，嘴唇清晰可见，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁编造其他台词。")
                 }
                 if effectiveCast.count >= 2 {
                     let listeners = effectiveCast.filter { $0.id != character?.id }.map(\.name).filter { !$0.isEmpty }
@@ -5037,10 +5363,21 @@ public enum WuMindShortDramaEngine {
                 segments.append("环境音效：真实贴合画面的电影级环境音与动作音效（无文字水印）。")
             }
         } else if !cleanDialogue.isEmpty {
+            let voiceLockClause: String = {
+                guard let c = character else { return "" }
+                let resolvedVoice = resolveVoicePreset(
+                    raw: c.voicePreset.rawValue,
+                    name: c.name,
+                    roleSummary: c.roleSummary,
+                    appearanceTag: c.appearanceTag
+                )
+                let genderPrefix = resolvedVoice.genderLabel.map { "必须使用\($0)嗓音，" } ?? ""
+                return "【音色与性别强制锁定：\(genderPrefix)\(resolvedVoice.nativePromptTimbre)，严禁男女声错配】"
+            }()
             if hasReferenceImage {
-                segments.append("顺应首帧人物自然朝向，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
+                segments.append("\(voiceLockClause)顺应首帧人物自然朝向，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
             } else {
-                segments.append("人物正对或微侧面对镜头，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
+                segments.append("\(voiceLockClause)人物正对或微侧面对镜头，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
             }
         }
         return segments.joined(separator: " ")

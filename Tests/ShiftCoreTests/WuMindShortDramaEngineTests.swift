@@ -2136,15 +2136,15 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             name: "吴少",
             roleSummary: "男主",
             appearanceTag: "短发白衬衫黑西裤",
-            wardrobeTag: "白衬衫黑西裤",
-            voicePreset: .steadyMale
+            voicePreset: .steadyMale,
+            wardrobeTag: "白衬衫黑西裤"
         )
         let assistant = WuMindDramaCharacter(
             name: "助理",
             roleSummary: "女助理",
             appearanceTag: "齐肩发黑色职业装",
-            wardrobeTag: "黑色职业西装",
-            voicePreset: .brightFemale
+            voicePreset: .brightFemale,
+            wardrobeTag: "黑色职业西装"
         )
 
         // 1. Tail-frame inheritance blocked across framing cuts and speaker cuts
@@ -2302,8 +2302,153 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             shots: [passengerShot, selfDriveShot]
         )
         let conflictIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: conflictProj)
-        XCTAssertTrue(conflictIssues.contains(where: { $0.kind == .propOrLogicMismatch && $0.summary.contains("副驾司机") }))
-        XCTAssertTrue(conflictIssues.contains(where: { $0.kind == .propOrLogicMismatch && $0.summary.contains("座驾颜色") }))
+        XCTAssertTrue(conflictIssues.contains(where: { $0.kind == WuMindContinuityIssueKind.propOrLogicMismatch && $0.summary.contains("副驾司机") }))
+        XCTAssertTrue(conflictIssues.contains(where: { $0.kind == WuMindContinuityIssueKind.propOrLogicMismatch && $0.summary.contains("座驾颜色") }))
+    }
+
+    func testVoiceGenderInferenceOffScreenSkipSpeakerMatchAndSmartTrim() {
+        // 1. Voice gender resolution prevents silent male defaults & contradicts wrong raw values
+        XCTAssertEqual(
+            WuMindShortDramaEngine.resolveVoicePreset(raw: nil, name: "助理", roleSummary: "干练女助理", appearanceTag: "齐肩黑发西装"),
+            .brightFemale
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.resolveVoicePreset(raw: "steadyMale", name: "林晚", roleSummary: "女主", appearanceTag: "25岁女性，米白风衣"),
+            .warmFemale
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.resolveVoicePreset(raw: "温柔女声", name: "苏瑶", roleSummary: "核心角色", appearanceTag: "现代装"),
+            .warmFemale
+        )
+        XCTAssertEqual(
+            WuMindShortDramaEngine.resolveVoicePreset(raw: "steadyMale", name: "朋友", roleSummary: "只通过车载电话出现的调侃声音", appearanceTag: "不出镜，仅电话音"),
+            .steadyMale
+        )
+
+        // 2. Off-screen voice-only detection & exclusion from appearingCharacters
+        let wuShao = WuMindDramaCharacter(
+            name: "吴少",
+            roleSummary: "男主",
+            appearanceTag: "短发白衬衫黑西裤",
+            voicePreset: .steadyMale
+        )
+        let assistant = WuMindDramaCharacter(
+            name: "助理",
+            roleSummary: "女助理",
+            appearanceTag: "齐肩发黑色职业装",
+            voicePreset: .brightFemale
+        )
+        let phoneFriend = WuMindDramaCharacter(
+            name: "朋友",
+            roleSummary: "只通过车载电话出现的调侃声音",
+            appearanceTag: "不出镜，仅电话音",
+            voicePreset: .steadyMale
+        )
+        XCTAssertTrue(WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter(phoneFriend))
+        XCTAssertFalse(WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter(assistant))
+
+        let phoneShot = WuMindDramaShot(
+            title: "车内接听朋友电话",
+            sceneSetting: "车内",
+            sceneGroup: "车内",
+            visualPrompt: "吴少坐在驾驶位听着朋友调侃。",
+            dialogue: "你真回乡下找那个叫二牛的？",
+            characterID: phoneFriend.id,
+            appearingCharacterIDs: [wuShao.id, phoneFriend.id],
+            durationSeconds: 6.0
+        )
+        let proj = WuMindShortDramaProject(
+            title: "她等的人叫二牛",
+            premise: "都市轻喜剧",
+            characters: [wuShao, assistant, phoneFriend],
+            shots: [phoneShot]
+        )
+        let onScreen = WuMindShortDramaEngine.appearingCharacters(in: phoneShot, project: proj)
+        XCTAssertEqual(onScreen.map(\.name), ["吴少"])
+
+        // 3. Self-addressing speaker match prevents "吴总，您..." attributing to "吴少"
+        let speaker = WuMindShortDramaEngine.matchSpeakerCharacter(
+            rawName: "吴少",
+            dialogue: "吴总，您父亲投的城南新酒店，周一交给您管。",
+            actionBeat: "助理递上文件夹汇报。",
+            visualPrompt: "办公室中景",
+            characters: [wuShao, assistant, phoneFriend]
+        )
+        XCTAssertEqual(speaker?.name, "助理")
+
+        // 4. Portrait prompts lock gender explicitly
+        let frontPrompt = WuMindShortDramaEngine.characterPortraitPrompt(for: assistant, project: proj)
+        let sidePrompt = WuMindShortDramaEngine.characterSideProfilePrompt(for: assistant, project: proj)
+        XCTAssertTrue(frontPrompt.contains("性别锁定：女性"))
+        XCTAssertTrue(sidePrompt.contains("性别锁定：女性"))
+
+        // 5. Video generation prompt injects nativePromptTimbre & gender lock
+        let reportShot = WuMindDramaShot(
+            title: "办公室汇报",
+            sceneSetting: "高层办公室",
+            sceneGroup: "办公室",
+            visualPrompt: "助理看向吴少汇报。",
+            dialogue: "今晚王总那边的酒会，还是您出席。",
+            characterID: assistant.id,
+            durationSeconds: 6.0
+        )
+        let vidPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: reportShot,
+            character: assistant,
+            project: proj,
+            requestNativeAudio: true
+        )
+        XCTAssertTrue(vidPrompt.contains("清亮干练的年轻女声"))
+        XCTAssertTrue(vidPrompt.contains("必须使用女性嗓音"))
+        XCTAssertTrue(vidPrompt.contains("严禁男女声错配"))
+
+        // Multi-beat video prompt also injects per-speaker timbre
+        let beatShot = WuMindDramaShot(
+            title: "对白交锋",
+            sceneSetting: "高层办公室",
+            sceneGroup: "办公室",
+            visualPrompt: "两人交谈",
+            dialogue: "",
+            characterID: assistant.id,
+            durationSeconds: 8.0,
+            dialogueBeats: [
+                WuMindDialogueBeat(characterID: assistant.id, speakerName: "助理", text: "您还去吗？", startSeconds: 0.2, endSeconds: 2.0),
+                WuMindDialogueBeat(characterID: wuShao.id, speakerName: "吴少", text: "推了吧。", startSeconds: 2.5, endSeconds: 4.0)
+            ]
+        )
+        let beatPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: beatShot,
+            character: assistant,
+            project: proj,
+            requestNativeAudio: true
+        )
+        XCTAssertTrue(beatPrompt.contains("清亮干练的年轻女声"))
+        XCTAssertTrue(beatPrompt.contains("沉稳磁性的男声"))
+
+        // 6. Smart trim cuts ~8s dead-air tail from a 15s Wan 3.0 clip with speech 0.5s–6.5s
+        // 300 bins * 0.05s = 15.0s; bins 10..<130 = 0.5s..6.5s
+        var envelope = Array(repeating: Float(0.02), count: 300)
+        for i in 10..<130 {
+            envelope[i] = 0.72
+        }
+        let window = WuMindShortDramaEngine.computeSmartTrimWindow(
+            envelopeBins: envelope,
+            binDurationSeconds: 0.05,
+            clipDurationSeconds: 15.0,
+            hasDialogue: true,
+            estimatedSpeechSeconds: 6.0,
+            targetShotSeconds: 6.5
+        )
+        XCTAssertNotNil(window)
+        if let w = window {
+            XCTAssertEqual(w.startSeconds, 0.25, accuracy: 0.06)
+            XCTAssertEqual(w.endSeconds, 7.15, accuracy: 0.06)
+        }
+
+        // 7. AI generated disclosure defaults to Yong branding
+        let disclosure = WuMindAIGeneratedDisclosure()
+        XCTAssertEqual(disclosure.visibleWatermarkText, "AI生成 · Yong")
+        XCTAssertTrue(disclosure.implicitMetadataTag.contains("服务提供方: Yong"))
     }
 }
 

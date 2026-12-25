@@ -87,6 +87,7 @@ struct WuMindShortDramaView: View {
     @State private var showingSeriesManager = false
     @State private var showingVirtualStudioSheet = false
     @State private var showingSmartDirectorSheet = false
+    @State private var showingNLDirectorConsoleSheet = false
     @State private var showingWaveBToolkitSheet = false
     @State private var modelPickerShotID: UUID?
     @State private var polishMode: WuMindScriptPolishMode = .faithfulDetail
@@ -208,6 +209,9 @@ struct WuMindShortDramaView: View {
         }
         .sheet(isPresented: $showingSmartDirectorSheet) {
             WuMindSmartDirectorSheet(dramaStore: dramaStore, chatStore: chatStore)
+        }
+        .sheet(isPresented: $showingNLDirectorConsoleSheet) {
+            WuMindNLDirectorConsoleSheet(dramaStore: dramaStore, chatStore: chatStore)
         }
         .sheet(isPresented: $showingWaveBToolkitSheet) {
             WuMindWaveBToolkitSheet(dramaStore: dramaStore, chatStore: chatStore)
@@ -1631,6 +1635,8 @@ struct WuMindShortDramaView: View {
     private var masterStepView: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !dramaStore.project.shots.isEmpty {
+                smartEditingWorkbenchCard
+
                 WuMindDramaTimelineView(
                     dramaStore: dramaStore,
                     onInspectShot: { sid in inspectingShotID = sid },
@@ -1687,6 +1693,114 @@ struct WuMindShortDramaView: View {
                             .frame(maxWidth: .infinity, minHeight: 24)
                     }
                     .buttonStyle(YongPrimaryButtonStyle())
+                }
+            }
+        }
+    }
+
+    private var smartEditingWorkbenchCard: some View {
+        AppSectionCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                    Text("智能剪辑台")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                    Spacer()
+                    Button {
+                        showingNLDirectorConsoleSheet = true
+                        Haptics.tap()
+                    } label: {
+                        WuMindCinemaPill("一句话导演台", icon: "text.bubble", tint: WuMindStudioTheme.officialCyan)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ai.drama.openNLDirector")
+                }
+
+                Text("基于人声波形自动裁除首尾空白废尾、对齐同/跨场景转场并开启配乐避让；一键切换剪辑风格与后期调色。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+
+                Button {
+                    dramaStore.runSmartAutoCut()
+                } label: {
+                    HStack(spacing: 8) {
+                        if dramaStore.isRunningSmartAutoCut {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.black)
+                            Text("正在分析音轨波形并智能精剪…")
+                        } else {
+                            Image(systemName: "scissors.badge.ellipsis")
+                            Text("一键智能精剪（自动裁除空白废尾 · 对齐节奏）")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 26)
+                }
+                .buttonStyle(YongPrimaryButtonStyle())
+                .disabled(dramaStore.isRunningSmartAutoCut)
+                .accessibilityIdentifier("ai.drama.smartAutoCut")
+
+                if dramaStore.lastPreSmartCutSnapshotID != nil {
+                    Button {
+                        dramaStore.undoLastSmartAutoCut()
+                    } label: {
+                        Label("撤销本次精剪（恢复原片时长）", systemImage: "arrow.uturn.backward.circle")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.orange)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.orange.opacity(0.35), lineWidth: 0.6))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ai.drama.undoSmartAutoCut")
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("剪辑风格（无损切换 · ¥0 重拍费）")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(WuMindDirectorCutStyle.allCases) { style in
+                                Button {
+                                    dramaStore.applyDirectorCut(style)
+                                } label: {
+                                    WuMindCinemaPill(
+                                        style.rawValue,
+                                        icon: dramaStore.project.activeDirectorCutStyle == style ? "checkmark.circle.fill" : "scissors",
+                                        isActive: dramaStore.project.activeDirectorCutStyle == style
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("后期调色与响度统一")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(WuMindPostGradePreset.allCases) { preset in
+                                Button {
+                                    dramaStore.setPostGradePreset(preset)
+                                } label: {
+                                    WuMindCinemaPill(
+                                        preset.rawValue,
+                                        icon: dramaStore.project.postGradePreset == preset ? "checkmark.circle.fill" : "camera.filters",
+                                        tint: dramaStore.project.postGradePreset == preset ? WuMindStudioTheme.officialCyan : WuMindStudioTheme.cinemaTextPrimary,
+                                        isActive: dramaStore.project.postGradePreset == preset
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
             }
         }

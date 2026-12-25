@@ -146,8 +146,8 @@ public struct WuMindAIGeneratedDisclosure: Codable, Equatable, Sendable {
 
     public init(
         enabled: Bool = true,
-        visibleWatermarkText: String = "AI生成 · WUMIND",
-        implicitMetadataTag: String = "AI生成合成内容 | 服务提供方: WUMIND | 规范: 生成合成内容标识办法"
+        visibleWatermarkText: String = "AI生成 · Yong",
+        implicitMetadataTag: String = "AI生成合成内容 | 服务提供方: Yong | 规范: 生成合成内容标识办法"
     ) {
         self.enabled = enabled
         self.visibleWatermarkText = visibleWatermarkText

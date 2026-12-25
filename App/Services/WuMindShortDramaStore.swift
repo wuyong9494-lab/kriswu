@@ -154,6 +154,8 @@ final class WuMindShortDramaStore: ObservableObject {
         didSet { persistSetting(scriptLLMModelID, prefix: DefaultsKey.scriptLLMModelID) }
     }
     @Published var lastPrePolishSnapshotID: UUID?
+    @Published var lastPreSmartCutSnapshotID: UUID? = nil
+    @Published var isRunningSmartAutoCut = false
     @Published var lastScriptLLMModelUsed: String = ""
 
     var isDouyinAuthorized: Bool {
@@ -287,6 +289,7 @@ final class WuMindShortDramaStore: ObservableObject {
         scriptLLMModelID = Self.readSetting(prefix: DefaultsKey.scriptLLMModelID, ownerID: normalized)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         lastPrePolishSnapshotID = nil
+        lastPreSmartCutSnapshotID = nil
         lastScriptLLMModelUsed = ""
 
         let nextResult = Self.resolveInitialProject(ownerID: normalized)
@@ -1308,6 +1311,196 @@ final class WuMindShortDramaStore: ObservableObject {
         lastNotice = "已一键恢复至 AI 扩写前的原剧本。"
     }
 
+    // MARK: - Smart Auto-Cut (Waveform Dead-Air Trimming & Scene-Aware Pacing)
+
+    @MainActor
+    func runSmartAutoCut() {
+        guard !isRunningSmartAutoCut else { return }
+        let renderedTargets = project.shots.filter { !$0.isLocked && $0.activeTake != nil }
+        guard !renderedTargets.isEmpty else {
+            lastError = "当前没有可精剪的已出片未锁定分镜，请先完成出片。"
+            Haptics.warning()
+            return
+        }
+
+        saveProjectSnapshot(label: "智能精剪前备份")
+        let backupID = project.snapshots.first?.id
+        let snapshotProject = project
+        let mediaDir = Self.projectMediaDir(projectID: snapshotProject.id, create: false)
+        isRunningSmartAutoCut = true
+        lastError = nil
+        lastNotice = nil
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isRunningSmartAutoCut = false }
+
+            var trimmedCount = 0
+            var totalSavedSeconds = 0.0
+            var updatedShots = snapshotProject.shots
+
+            for idx in updatedShots.indices {
+                try? Task.checkCancellation()
+                if Task.isCancelled { return }
+                let shot = updatedShots[idx]
+                guard !shot.isLocked, let take = shot.activeTake else { continue }
+                let clipURL = mediaDir.appendingPathComponent(take.videoFilename)
+                guard FileManager.default.fileExists(atPath: clipURL.path) else { continue }
+
+                let asset = AVURLAsset(url: clipURL)
+                let loadedDur = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? take.durationSeconds
+                let clipDur = max(0.5, loadedDur.isFinite ? loadedDur : take.durationSeconds)
+                let binSec = 0.05
+                let envelope = await Self.extractAudioRMSEnvelope(url: clipURL, binDurationSeconds: binSec)
+
+                let combinedDialogue: String = {
+                    if !shot.dialogueBeats.isEmpty {
+                        return shot.dialogueBeats.map(\.text).joined(separator: " ")
+                    }
+                    return shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+                }()
+                let hasDialogue = !combinedDialogue.isEmpty
+                let speechAudit = WuMindShortDramaEngine.dialogueSpeechAudit(
+                    dialogue: combinedDialogue,
+                    shotSeconds: clipDur
+                )
+
+                if let window = WuMindShortDramaEngine.computeSmartTrimWindow(
+                    envelopeBins: envelope,
+                    binDurationSeconds: binSec,
+                    clipDurationSeconds: clipDur,
+                    hasDialogue: hasDialogue,
+                    estimatedSpeechSeconds: speechAudit.estimatedSpeechSeconds,
+                    targetShotSeconds: shot.durationSeconds
+                ) {
+                    let prevDur = shot.userDidCustomTrim
+                        ? max(0.5, min(clipDur, shot.trimEndSeconds) - max(0.0, shot.trimStartSeconds))
+                        : clipDur
+                    let newDur = max(0.5, window.endSeconds - window.startSeconds)
+                    if newDur < prevDur - 0.3 {
+                        updatedShots[idx].trimStartSeconds = window.startSeconds
+                        updatedShots[idx].trimEndSeconds = window.endSeconds
+                        updatedShots[idx].userDidCustomTrim = true
+                        trimmedCount += 1
+                        totalSavedSeconds += max(0.0, clipDur - newDur)
+                    }
+                }
+            }
+
+            guard self.project.id == snapshotProject.id else { return }
+
+            // Align scene-aware transitions and enable BGM ducking automatically
+            for idx in updatedShots.indices {
+                if idx + 1 < updatedShots.count {
+                    let smartTrans = WuMindShortDramaEngine.resolvedTransition(
+                        from: updatedShots[idx],
+                        to: updatedShots[idx + 1],
+                        projectDefault: .smartAuto
+                    )
+                    updatedShots[idx].transitionToNext = smartTrans
+                }
+            }
+
+            self.project.shots = updatedShots
+            self.project.transitionStyle = .smartAuto
+            self.project.bgmAutoDucking = true
+            self.project.updatedAt = Date()
+            self.lastPreSmartCutSnapshotID = backupID
+            self.persistProject()
+
+            if trimmedCount > 0 {
+                let savedStr = String(format: "%.1f", totalSavedSeconds)
+                self.lastNotice = "已完成智能精剪：裁除 \(trimmedCount) 镜首尾废白共省下 \(savedStr) 秒，已对齐场景转场并开启配乐自动避让。不满意可点「撤销本次精剪」。"
+            } else {
+                self.lastNotice = "已完成智能检查：当前镜头首尾已足够紧凑，已自动对齐场景转场并开启配乐避让。"
+            }
+            Haptics.success()
+        }
+    }
+
+    func undoLastSmartAutoCut() {
+        guard let id = lastPreSmartCutSnapshotID else { return }
+        restoreProjectSnapshot(id: id)
+        lastPreSmartCutSnapshotID = nil
+        lastNotice = "已一键撤销本次智能精剪，恢复原片时长与转场。"
+    }
+
+    nonisolated static func extractAudioRMSEnvelope(
+        url: URL,
+        binDurationSeconds: Double = 0.05
+    ) async -> [Float] {
+        guard binDurationSeconds > 0 else { return [] }
+        return await Task.detached(priority: .userInitiated) { () -> [Float] in
+            let asset = AVURLAsset(url: url)
+            guard let audioTrack = try? await asset.loadTracks(withMediaType: .audio).first else {
+                return []
+            }
+            guard let reader = try? AVAssetReader(asset: asset) else {
+                return []
+            }
+            let sampleRate: Double = 16_000
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: 1
+            ]
+            let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: settings)
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { return [] }
+            reader.add(output)
+            guard reader.startReading() else { return [] }
+            defer {
+                if reader.status == .reading {
+                    reader.cancelReading()
+                }
+            }
+
+            let samplesPerBin = max(1, Int((sampleRate * binDurationSeconds).rounded()))
+            var bins: [Float] = []
+            var sumSq: Double = 0
+            var countInBin = 0
+
+            while let sampleBuffer = output.copyNextSampleBuffer() {
+                guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+                let byteCount = CMBlockBufferGetDataLength(blockBuffer)
+                guard byteCount >= 2 else { continue }
+                var data = Data(count: byteCount)
+                let status = data.withUnsafeMutableBytes { rawBuf -> OSStatus in
+                    guard let base = rawBuf.baseAddress else { return -1 }
+                    return CMBlockBufferCopyDataBytes(blockBuffer, atOffset: 0, dataLength: byteCount, destination: base)
+                }
+                guard status == kCMBlockBufferNoErr else { continue }
+
+                let sampleCount = byteCount / 2
+                data.withUnsafeBytes { rawBuf in
+                    let samples = rawBuf.bindMemory(to: Int16.self)
+                    for i in 0..<sampleCount {
+                        let norm = Double(samples[i]) / 32768.0
+                        sumSq += norm * norm
+                        countInBin += 1
+                        if countInBin >= samplesPerBin {
+                            bins.append(Float((sumSq / Double(countInBin)).squareRoot()))
+                            sumSq = 0
+                            countInBin = 0
+                        }
+                    }
+                }
+            }
+            if countInBin > 0 {
+                bins.append(Float((sumSq / Double(countInBin)).squareRoot()))
+            }
+
+            guard let maxVal = bins.max(), maxVal > 1e-4 else {
+                return []
+            }
+            return bins.map { min(1.0, max(0.0, $0 / maxVal)) }
+        }.value
+    }
+
     func applyDefaultManagedModelToAllShots(_ modelID: String, includeRendered: Bool = false) {
         let cleanID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanID.isEmpty else { return }
@@ -1612,7 +1805,11 @@ final class WuMindShortDramaStore: ObservableObject {
 
     func ensureCharacterPortraitLocked(characterID: UUID, forceRegenerate: Bool = false) async -> String? {
         guard let idx = project.characters.firstIndex(where: { $0.id == characterID }) else { return nil }
-        let existing = project.characters[idx].referenceImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetCharacter = project.characters[idx]
+        if !forceRegenerate && WuMindShortDramaEngine.isOffScreenVoiceOnlyCharacter(targetCharacter) {
+            return nil
+        }
+        let existing = targetCharacter.referenceImageBase64?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !forceRegenerate && !existing.isEmpty {
             return existing
         }
@@ -1972,6 +2169,7 @@ final class WuMindShortDramaStore: ObservableObject {
         cancelActiveTask()
         exportedMP4URL = nil
         lastPrePolishSnapshotID = nil
+        lastPreSmartCutSnapshotID = nil
         lastError = nil
         project = WuMindShortDramaProject(
             title: title,
@@ -3292,6 +3490,7 @@ final class WuMindShortDramaStore: ObservableObject {
         lastError = nil
         lastNotice = nil
         lastPrePolishSnapshotID = nil
+        lastPreSmartCutSnapshotID = nil
         exportedMP4URL = nil
         isGeneratingStoryboard = true
         let modelLabel = effectiveScriptModelDisplayName(using: chatStore)
@@ -3587,6 +3786,7 @@ final class WuMindShortDramaStore: ObservableObject {
         exportedMP4URL = nil
         lastExportSummary = nil
         lastPrePolishSnapshotID = nil
+        lastPreSmartCutSnapshotID = nil
         takeThumbnails.removeAll()
         shotErrorByID.removeAll()
         lastError = nil
@@ -3783,6 +3983,7 @@ final class WuMindShortDramaStore: ObservableObject {
             exportedMP4URL = nil
             lastExportSummary = nil
             lastPrePolishSnapshotID = nil
+            lastPreSmartCutSnapshotID = nil
             takeThumbnails.removeAll()
             shotErrorByID.removeAll()
         }
@@ -3828,6 +4029,7 @@ final class WuMindShortDramaStore: ObservableObject {
             exportedMP4URL = nil
             lastExportSummary = nil
             lastPrePolishSnapshotID = nil
+            lastPreSmartCutSnapshotID = nil
             takeThumbnails.removeAll()
             shotErrorByID.removeAll()
         }
