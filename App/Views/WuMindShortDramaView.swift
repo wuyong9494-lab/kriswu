@@ -374,7 +374,7 @@ struct WuMindShortDramaView: View {
             isPresented: $showingHighCostBatchConfirm,
             titleVisibility: .visible
         ) {
-            Button("一键切极速省钱试拍（480p）") {
+            Button("一键切省钱稳脸试拍（720P）") {
                 dramaStore.applyFastModePreset()
             }
             Button(String(format: "确认继续拍摄（约 ¥%.2f）", pendingBatchCostYuan), role: .destructive) {
@@ -382,7 +382,7 @@ struct WuMindShortDramaView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(String(format: "本次待拍 %d 镜，按当前模型与分辨率预计 ¥%.2f（上游约 $%.2f）。建议先切到「极速省钱试拍（480p）」确认分镜与人脸后再升级高清重拍。", pendingBatchShotCount, pendingBatchCostYuan, pendingBatchCostUSD))
+            Text(String(format: "本次待拍 %d 镜，按当前模型与分辨率预计 ¥%.2f（上游约 $%.2f）。建议先切到「省钱稳脸试拍（720P）」确认分镜与人脸（比 1080P 省很多且避免 480P 糊脸畸变），满意后再升级高清重拍。", pendingBatchShotCount, pendingBatchCostYuan, pendingBatchCostUSD))
         }
     }
 
@@ -2190,7 +2190,7 @@ private struct WuMindGlobalModelBar: View {
                         Button {
                             dramaStore.applyFastModePreset()
                         } label: {
-                            YongDotBadge(text: "省钱试拍 480P", dotColor: WuMindStudioTheme.economyGreen)
+                            YongDotBadge(text: "省钱试拍 720P", dotColor: WuMindStudioTheme.economyGreen)
                         }
                         .buttonStyle(.plain)
                     }
@@ -4408,7 +4408,7 @@ private struct WuMindDramaSettingsSheet: View {
                         dramaStore.applyFastModePreset()
                         Haptics.success()
                     } label: {
-                        Label("省钱试拍 480P（经济模型 + 3 路并发）", systemImage: "bolt.shield")
+                        Label("省钱试拍 720P（稳脸高性价比 + 3 路并发）", systemImage: "bolt.shield")
                     }
                 }
 

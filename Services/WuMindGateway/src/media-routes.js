@@ -1000,9 +1000,12 @@ export async function handleManagedVideoCreate(request, env, {
     let lastBodyObj = null;
     if (klingDirect) {
       const jwtToken = await signKlingJWT(klingDirect.accessKey, klingDirect.secretKey);
+      const rawNegPrompt = typeof body.negative_prompt === "string"
+        ? body.negative_prompt.trim()
+        : (typeof body.negativePrompt === "string" ? body.negativePrompt.trim() : "");
       const klingReq = buildKlingOfficialVideoRequest(klingDirect, model.id, {
         prompt,
-        negativePrompt: typeof body.negative_prompt === "string" ? body.negative_prompt : (typeof body.negativePrompt === "string" ? body.negativePrompt : ""),
+        negativePrompt: rawNegPrompt || "two heads, double face, janus face, extra head, deformed face, disfigured, extra limbs, mutated hands, text, watermark, subtitle, split screen",
         seconds: paramCheck.seconds,
         resolution,
         aspectRatio,

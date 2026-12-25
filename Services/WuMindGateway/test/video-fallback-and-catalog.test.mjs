@@ -508,3 +508,57 @@ test("480p/720p/1080p multi-aspect video payload mapping & expressive TTS speed/
     globalThis.fetch = originalFetch;
   }
 });
+
+test("anti-Janus guard drops conflicting input_references on Wan 3.0/HappyWan when first_frame is present and deduplicates Kling refs", () => {
+  const first = "data:image/jpeg;base64,/9j/FIRST_LOCKED==";
+  const portrait = "data:image/jpeg;base64,/9j/PORTRAIT_STUDIO==";
+
+  const wan3WithFrame = buildAIHubMixNativeVideoPayload("wan3.0-video", {
+    prompt: "single head shot",
+    seconds: 5,
+    size: "720x1280",
+    aspectRatio: "9:16",
+    resolution: "720p",
+    firstFrame: first,
+    referenceImages: [portrait, first],
+  });
+  assert.equal(wan3WithFrame.frame_images.length, 1);
+  assert.equal(wan3WithFrame.frame_images[0].image_url.url, first);
+  assert.equal("input_references" in wan3WithFrame, false);
+
+  const happyWanWithFrame = buildAIHubMixNativeVideoPayload("happywan", {
+    prompt: "single head shot",
+    seconds: 5,
+    size: "720x1280",
+    aspectRatio: "9:16",
+    resolution: "720p",
+    firstFrame: first,
+    referenceImages: [portrait],
+  });
+  assert.equal(happyWanWithFrame.frame_images.length, 1);
+  assert.equal("input_references" in happyWanWithFrame, false);
+
+  const wan3NoFrame = buildAIHubMixNativeVideoPayload("wan3.0-video", {
+    prompt: "r2v shot without first frame",
+    seconds: 5,
+    size: "720x1280",
+    aspectRatio: "9:16",
+    resolution: "720p",
+    referenceImages: [portrait],
+  });
+  assert.equal("frame_images" in wan3NoFrame, false);
+  assert.deepEqual(wan3NoFrame.input_references, [{ type: "image_url", url: portrait }]);
+
+  const klingDupRef = buildAIHubMixNativeVideoPayload("kling-v3-omni", {
+    prompt: "kling dedup",
+    seconds: 5,
+    size: "720x1280",
+    aspectRatio: "9:16",
+    resolution: "720p",
+    firstFrame: first,
+    referenceImages: [first, portrait],
+  });
+  assert.equal(klingDupRef.frame_images.length, 1);
+  assert.deepEqual(klingDupRef.input_references, [{ type: "image_url", url: portrait }]);
+});
+

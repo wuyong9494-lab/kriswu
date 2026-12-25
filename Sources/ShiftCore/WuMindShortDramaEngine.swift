@@ -1703,7 +1703,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         genre: WuMindDramaGenre = .suspense,
         targetDurationSeconds: Int = 60,
         episodeSynopsis: String = "",
-        resolution: WuMindDramaResolution = .sd480,
+        resolution: WuMindDramaResolution = .hd720,
         aspectRatio: WuMindDramaAspectRatio = .portrait9x16,
         visualStyleAnchor: String = "",
         autoLockCharacterPortraits: Bool = true,
@@ -1788,7 +1788,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         let genre = try c.decodeIfPresent(WuMindDramaGenre.self, forKey: .genre) ?? .suspense
         let targetDuration = try c.decodeIfPresent(Int.self, forKey: .targetDurationSeconds) ?? 60
         let episodeSynopsis = try c.decodeIfPresent(String.self, forKey: .episodeSynopsis) ?? ""
-        let resolution = try c.decodeIfPresent(WuMindDramaResolution.self, forKey: .resolution) ?? .sd480
+        let resolution = try c.decodeIfPresent(WuMindDramaResolution.self, forKey: .resolution) ?? .hd720
         let aspectRatio = try c.decodeIfPresent(WuMindDramaAspectRatio.self, forKey: .aspectRatio) ?? .portrait9x16
         let styleAnchor = try c.decodeIfPresent(String.self, forKey: .visualStyleAnchor) ?? ""
         let autoLock = try c.decodeIfPresent(Bool.self, forKey: .autoLockCharacterPortraits) ?? true
@@ -2778,7 +2778,7 @@ public enum WuMindShortDramaEngine {
     ) -> String {
         let style = project.visualStyleAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedStyle = style.isEmpty ? defaultVisualStyleAnchor(for: project.genre) : style
-        return "3:4 竖版角色定妆照，影视级真人写实人像摄影，正面微侧半身胸部以上构图，面部五官清晰立体、眼神有戏。角色「\(character.name)」（\(character.roleSummary)）：\(character.appearanceTag)。画面风格：\(resolvedStyle)。柔和干净的中性浅灰影棚背景，无文字、无水印、无边框、无多人。"
+        return "3:4 竖版角色定妆照，影视级真人写实人像摄影，正面微侧半身胸部以上构图，面部五官清晰立体、眼神有戏。角色「\(character.name)」（\(character.roleSummary)）：\(character.appearanceTag)。画面风格：\(resolvedStyle)。柔和干净的中性浅灰影棚背景，无文字、无水印、无边框、无多人。单人单头自然解剖比例，禁止双头、双面脸或五官畸形。"
     }
 
     /// Generates a 9:16 vertical first-frame keyframe prompt via `image_edit` to anchor the exact character into the shot scene.
@@ -2830,7 +2830,7 @@ public enum WuMindShortDramaEngine {
         if !cleanReshoot.isEmpty {
             parts.append("本次构图调整：\(cleanReshoot)。")
         }
-        parts.append("统一画风：\(resolvedStyle)。【严禁拼图分屏】必须输出单一完整的 \(project.aspectRatio.shortLabel) 电影镜头画面，绝对禁止上下分屏、左右拼图、多格漫画、画中画、参考照贴片、字幕、文字或水印。")
+        parts.append("统一画风：\(resolvedStyle)。【人体解剖自然】画面中每位人物严格保持单头单脸、头颈朝向自然唯一，严禁双头、前后双面脸、多脸融合或畸形肢体。【严禁拼图分屏】必须输出单一完整的 \(project.aspectRatio.shortLabel) 电影镜头画面，绝对禁止上下分屏、左右拼图、多格漫画、画中画、参考照贴片、字幕、文字或水印。")
         return parts.joined(separator: " ")
     }
 
@@ -2877,11 +2877,12 @@ public enum WuMindShortDramaEngine {
             segments.append("\(header)\(dna)。")
         }
         if hasReferenceImage {
-            segments.append("【首帧参考图锁定】严格延续参考图中人物的五官、发型、肤色、服装与场景光影自然演绎动作，禁止变脸或服装突变。")
+            segments.append("【首帧参考图锁定】严格延续首帧中人物的头部朝向、五官、发型、肤色、服装与场景光影自然演绎动作，严禁变脸、严禁服装突变、严禁头部扭曲或双面双头。")
         }
         if hasLastFrame {
             segments.append("【首尾帧过渡锁定】从首帧自然平滑运动并精准衔接至尾帧构图与人物姿态，避免跳切与人脸变形。")
         }
+        segments.append("【人体解剖自然】每位人物严格保持单头单脸、头颈结构与五官朝向自然唯一，严禁双头、前后双面脸、多脸重影或畸形肢体。")
         let cleanAction = shot.actionBeat.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanAction.isEmpty {
             segments.append("动作与表演节拍：\(cleanAction)。")
@@ -2900,6 +2901,8 @@ public enum WuMindShortDramaEngine {
                 let audit = dialogueSpeechAudit(dialogue: cleanDialogue, shotSeconds: effDur)
                 if effDur >= audit.estimatedSpeechSeconds + 3.0 {
                     segments.append("【正常语速对白】角色「\(speaker)」以正常自然中文语速（约3.8字/秒）在镜头前半段清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)）；说完后立刻闭口保持眼神与动作表演，仅留环境音，严禁拖慢语速、严禁编造额外台词。")
+                } else if hasReferenceImage {
+                    segments.append("【精准口型对白】顺应首帧人物自然朝向，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁为面对镜头强行扭头或长出第二张脸，严禁编造其他台词。")
                 } else {
                     segments.append("【精准口型对白】人物正对或微侧面对镜头，嘴唇清晰可见，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁编造其他台词。")
                 }
@@ -2910,7 +2913,11 @@ public enum WuMindShortDramaEngine {
                 segments.append("环境音效：真实贴合画面的电影级环境音与动作音效（无文字水印）。")
             }
         } else if !cleanDialogue.isEmpty {
-            segments.append("人物正对或微侧面对镜头，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
+            if hasReferenceImage {
+                segments.append("顺应首帧人物自然朝向，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
+            } else {
+                segments.append("人物正对或微侧面对镜头，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
+            }
         }
         return segments.joined(separator: " ")
     }

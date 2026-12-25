@@ -811,12 +811,12 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(WuMindDramaResolution.sd480.aiVideoResolution, .sd480)
 
         let project = WuMindShortDramaProject(
-            title: "默认省钱测试",
-            premise: "检验默认 480p 省钱试拍",
+            title: "默认防崩脸测试",
+            premise: "检验默认 720p 高清稳脸",
             characters: [],
             shots: []
         )
-        XCTAssertEqual(project.resolution, .sd480)
+        XCTAssertEqual(project.resolution, .hd720)
     }
 
     func testTitleSanitizationShotHeaderDeduplicationAndFallbackUniqueness() {
@@ -1426,21 +1426,21 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             name: "许知夏",
             roleSummary: "女主",
             appearanceTag: "25岁女性，栗色卷发米色针织衫",
-            portraitImageBase64: "data:image/jpeg;base64,LOCKED_XU",
-            voicePreset: .warmFemale
+            voicePreset: .warmFemale,
+            referenceImageBase64: "data:image/jpeg;base64,LOCKED_XU"
         )
         let coStar = WuMindDramaCharacter(
             name: "陆景川",
             roleSummary: "男主",
             appearanceTag: "27岁男性，黑风衣短发",
-            portraitImageBase64: "data:image/jpeg;base64,LOCKED_LU",
-            voicePreset: .deepMale
+            voicePreset: .deepMale,
+            referenceImageBase64: "data:image/jpeg;base64,LOCKED_LU"
         )
         let baseShots = (0..<8).map { idx in
             WuMindDramaShot(
                 title: "第\(idx + 1)拍",
-                sceneGroup: "咖啡馆",
                 sceneSetting: "暖色木质咖啡馆",
+                sceneGroup: "咖啡馆",
                 actionBeat: "对视开口",
                 visualPrompt: "9:16 咖啡馆内，许知夏与陆景川对坐交流",
                 dialogue: "我们把当年的误会说清楚吧。",
@@ -1510,8 +1510,8 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         let contShots = (0..<8).map { idx in
             WuMindDramaShot(
                 title: "续镜\(idx + 1)",
-                sceneGroup: "咖啡馆",
                 sceneSetting: "暖色木质咖啡馆",
+                sceneGroup: "咖啡馆",
                 actionBeat: "情绪升级",
                 visualPrompt: "9:16 咖啡馆内，许知夏起身挽留陆景川",
                 dialogue: "这一次别再转身走了。",
@@ -1538,7 +1538,62 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(merged.shots[9].characterID, coStar.id)
         XCTAssertEqual(merged.shots[8].appearingCharacterIDs, [lead.id, coStar.id])
         XCTAssertEqual(merged.shots[8].preferredManagedModelID, "kling-v3-omni")
-        XCTAssertEqual(merged.character(for: merged.shots[8])?.portraitImageBase64, "data:image/jpeg;base64,LOCKED_XU")
+        XCTAssertEqual(merged.character(for: merged.shots[8])?.referenceImageBase64, "data:image/jpeg;base64,LOCKED_XU")
+    }
+
+    func testAnatomyIntegrityGuardAndNoHeadPoseConflictWithReferenceFrame() {
+        let hero = WuMindDramaCharacter(
+            name: "沈衡",
+            roleSummary: "男主",
+            appearanceTag: "28岁东亚男性，黑色金纹朝服",
+            voicePreset: .deepMale
+        )
+        let shot = WuMindDramaShot(
+            title: "金殿问罪",
+            sceneSetting: "庄严金殿，暖光斜射",
+            sceneGroup: "金殿",
+            actionBeat: "侧身伫立，神情冷峻开口",
+            visualPrompt: "9:16 电影级画面，沈衡侧身站在大殿中央",
+            dialogue: "今日殿上之事，究竟是谁在背后谋划？",
+            characterID: hero.id,
+            durationSeconds: 5.0
+        )
+        let project = WuMindShortDramaProject(
+            title: "金殿问罪",
+            premise: "朝堂悬案",
+            genre: .suspense,
+            characters: [hero],
+            shots: [shot]
+        )
+
+        let portraitPrompt = WuMindShortDramaEngine.characterPortraitPrompt(for: hero, project: project)
+        XCTAssertTrue(portraitPrompt.contains("单头"))
+        XCTAssertTrue(portraitPrompt.contains("禁止双头"))
+
+        let keyframePrompt = WuMindShortDramaEngine.shotKeyframePrompt(for: shot, character: hero, project: project)
+        XCTAssertTrue(keyframePrompt.contains("单头"))
+        XCTAssertTrue(keyframePrompt.contains("严禁双头"))
+
+        let refVideoPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: shot,
+            character: hero,
+            project: project,
+            hasReferenceImage: true,
+            requestNativeAudio: true
+        )
+        XCTAssertTrue(refVideoPrompt.contains("单头单脸"))
+        XCTAssertTrue(refVideoPrompt.contains("顺应首帧人物自然朝向"))
+        XCTAssertFalse(refVideoPrompt.contains("人物正对或微侧面对镜头"))
+
+        let noRefVideoPrompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: shot,
+            character: hero,
+            project: project,
+            hasReferenceImage: false,
+            requestNativeAudio: true
+        )
+        XCTAssertTrue(noRefVideoPrompt.contains("单头单脸"))
+        XCTAssertTrue(noRefVideoPrompt.contains("人物正对或微侧面对镜头"))
     }
 }
 

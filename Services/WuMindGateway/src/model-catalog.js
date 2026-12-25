@@ -1659,7 +1659,7 @@ export function buildAIHubMixNativeVideoPayload(modelID, {
   const lower = model.toLowerCase();
   const dur = Math.max(1, Number(seconds) || 5);
   const cleanRefs = Array.isArray(referenceImages)
-    ? referenceImages.map((u) => String(u || "").trim()).filter(Boolean)
+    ? referenceImages.map((u) => String(u || "").trim()).filter((u) => u && u !== firstFrame && u !== lastFrame)
     : [];
   const normRes = String(resolution || "720p").trim().toLowerCase();
   const resTier = (normRes === "1080p" || normRes === "2k" || normRes === "4k")
@@ -1751,15 +1751,17 @@ export function buildAIHubMixNativeVideoPayload(modelID, {
   }
 
   // Alibaba HappyWan / Wan 3.0 / Wan 2.7 R2V
+  // Avoid fusing conflicting studio portrait input_references onto an already face-locked first_frame for Wan 3.0 / HappyWan.
   if (lower === "happywan" || lower.startsWith("happywan") || lower.startsWith("wan3.") || lower.includes("wan2.7-r2v")) {
+    const isR2V = lower.includes("wan2.7-r2v");
     return attachMedia({
       model,
       prompt,
       duration: dur,
       aspect_ratio: aspectRatio,
-      resolution: lower.includes("wan2.7-r2v") ? hdMinTier : resTier,
+      resolution: isR2V ? hdMinTier : resTier,
       generate_audio: Boolean(wantAudio),
-    }, { allowFrames: true, allowRefs: true, maxRefs: 4 });
+    }, { allowFrames: true, allowRefs: isR2V || frameImages.length === 0, maxRefs: 4 });
   }
 
   // Wan 2.7 I2V (frame_images + resolution + generate_audio; NO aspect_ratio or input_references)

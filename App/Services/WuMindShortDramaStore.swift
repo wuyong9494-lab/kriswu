@@ -600,20 +600,19 @@ final class WuMindShortDramaStore: ObservableObject {
         let pool = healthy.isEmpty ? models : healthy
         let pickOrder: [String] = project.autoLockCharacterPortraits
             ? [
-                "wan3.0-video",
-                "happywan",
-                "wan2.5-i2v-preview",
                 "kling-v3-omni",
+                "wan3.0-video",
                 "minimax-h3",
+                "happywan",
                 "seedance-1-5-pro",
                 "seedance-2-0-mini",
             ]
             : [
                 "seedance-1-5-pro",
-                "seedance-2-0-mini",
-                "wan3.0-video",
-                "happywan",
                 "kling-v3-omni",
+                "wan3.0-video",
+                "minimax-h3",
+                "happywan",
             ]
         let matched = pickOrder.compactMap { needle in
             pool.first(where: { $0.id.lowercased().contains(needle) })
@@ -627,15 +626,15 @@ final class WuMindShortDramaStore: ObservableObject {
         for i in project.shots.indices where !project.shots[i].isRendered {
             project.shots[i].preferredResolution = nil
         }
-        project.resolution = .sd480
+        project.resolution = .hd720
         maxParallelShots = 3
         project.updatedAt = Date()
         persistProject()
         lastError = nil
         if let cheapHit = chosen {
-            lastNotice = "已开启「省钱试拍 480P」：未拍镜头切至「\(cheapHit.displayName)」+ 480P + 3 路并发，满意后可升档 1080P。"
+            lastNotice = "已开启「省钱试拍 720P」：未拍镜头切至「\(cheapHit.displayName)」+ 720P 高清防崩脸 + 3 路并发，满意后可升档 1080P。"
         } else {
-            lastNotice = "已将未拍镜头分辨率切至 480P 并开启 3 路并发（当前未匹配到内置经济模型，可手动选择模型）。"
+            lastNotice = "已将未拍镜头分辨率切至 720P 并开启 3 路并发（避免 480P 糊脸/畸变，可手动选择模型）。"
         }
         Haptics.success()
     }
@@ -770,16 +769,17 @@ final class WuMindShortDramaStore: ObservableObject {
         }
         let priority = avoidSeedance
             ? [
-                "wan3.0-video",
-                "happywan",
                 "kling-v3-omni",
+                "wan3.0-video",
                 "minimax-h3",
+                "happywan",
                 "wan2.5-i2v-preview",
             ]
             : [
-                "wan3.0-video",
-                "happywan",
                 "kling-v3-omni",
+                "wan3.0-video",
+                "minimax-h3",
+                "happywan",
                 "seedance-1-5-pro",
                 "seedance-2-0-mini",
             ]
@@ -3245,16 +3245,26 @@ final class WuMindShortDramaStore: ObservableObject {
                     return []
                 }
                 var out: [String] = []
-                for castMember in latestAppearing {
-                    if let uri = formatDataURI(castMember.referenceImageBase64), !out.contains(uri) {
-                        out.append(uri)
+                let appendIfUnique: (String?) -> Void = { candidate in
+                    guard out.count < 4,
+                          let uri = formatDataURI(candidate),
+                          uri != passFirstFrame,
+                          uri != passLastFrame,
+                          !out.contains(uri) else {
+                        return
                     }
-                    if out.count >= 4 { return out }
+                    out.append(uri)
+                }
+                // When usedKeyframeAnchor == true, passFirstFrame is ALREADY a face-locked keyframe generated from the cast portraits.
+                // Sending raw studio portraits simultaneously causes Janus double-face/two-head fusion on video models.
+                if !usedKeyframeAnchor {
+                    for castMember in latestAppearing {
+                        appendIfUnique(castMember.referenceImageBase64)
+                        if out.count >= 4 { return out }
+                    }
                 }
                 for raw in latestShot.extraReferenceImagesBase64 {
-                    if let uri = formatDataURI(raw), !out.contains(uri) {
-                        out.append(uri)
-                    }
+                    appendIfUnique(raw)
                     if out.count >= 4 { break }
                 }
                 return out
