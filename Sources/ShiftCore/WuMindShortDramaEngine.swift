@@ -1180,6 +1180,7 @@ public struct WuMindDramaSceneAsset: Identifiable, Codable, Equatable, Sendable 
     public var keyProps: String
     public var stagingMap: String
     public var anchorImageBase64: String?
+    public var stageMap: WuMindSceneStageMap?
 
     public init(
         id: UUID = UUID(),
@@ -1188,7 +1189,8 @@ public struct WuMindDramaSceneAsset: Identifiable, Codable, Equatable, Sendable 
         lightingAndPalette: String = "",
         keyProps: String = "",
         stagingMap: String = "",
-        anchorImageBase64: String? = nil
+        anchorImageBase64: String? = nil,
+        stageMap: WuMindSceneStageMap? = nil
     ) {
         self.id = id
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1197,10 +1199,11 @@ public struct WuMindDramaSceneAsset: Identifiable, Codable, Equatable, Sendable 
         self.keyProps = keyProps
         self.stagingMap = stagingMap
         self.anchorImageBase64 = anchorImageBase64
+        self.stageMap = stageMap
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, layoutDescription, lightingAndPalette, keyProps, stagingMap, anchorImageBase64
+        case id, name, layoutDescription, lightingAndPalette, keyProps, stagingMap, anchorImageBase64, stageMap
     }
 
     public init(from decoder: Decoder) throws {
@@ -1212,7 +1215,8 @@ public struct WuMindDramaSceneAsset: Identifiable, Codable, Equatable, Sendable 
             lightingAndPalette: try c.decodeIfPresent(String.self, forKey: .lightingAndPalette) ?? "",
             keyProps: try c.decodeIfPresent(String.self, forKey: .keyProps) ?? "",
             stagingMap: try c.decodeIfPresent(String.self, forKey: .stagingMap) ?? "",
-            anchorImageBase64: try c.decodeIfPresent(String.self, forKey: .anchorImageBase64)
+            anchorImageBase64: try c.decodeIfPresent(String.self, forKey: .anchorImageBase64),
+            stageMap: try c.decodeIfPresent(WuMindSceneStageMap.self, forKey: .stageMap)
         )
     }
 }
@@ -1754,6 +1758,12 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var pendingSubmittedAt: Date?
     public var pendingIdempotencyKey: String?
     public var qaReport: WuMindShotQAReport?
+    public var performanceCues: [WuMindPerformanceCue]
+    public var cameraRig: WuMindStageCameraRig?
+    public var liveActionFusion: WuMindLiveActionFusionSpec?
+    public var regionEditSpec: WuMindVideoRegionEditSpec?
+    public var localizedTracks: [String: WuMindLocalizedShotTrack]
+    public var mergedSceneGroupID: String?
 
     public init(
         id: UUID = UUID(),
@@ -1796,7 +1806,13 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         pendingRequestedSeconds: Int? = nil,
         pendingSubmittedAt: Date? = nil,
         pendingIdempotencyKey: String? = nil,
-        qaReport: WuMindShotQAReport? = nil
+        qaReport: WuMindShotQAReport? = nil,
+        performanceCues: [WuMindPerformanceCue] = [],
+        cameraRig: WuMindStageCameraRig? = nil,
+        liveActionFusion: WuMindLiveActionFusionSpec? = nil,
+        regionEditSpec: WuMindVideoRegionEditSpec? = nil,
+        localizedTracks: [String: WuMindLocalizedShotTrack] = [:],
+        mergedSceneGroupID: String? = nil
     ) {
         let safeDur = max(2.0, min(30.0, durationSeconds))
         let maxTrimBound = max(safeDur, takes.first(where: { $0.id == activeTakeID })?.durationSeconds ?? takes.last?.durationSeconds ?? safeDur)
@@ -1845,6 +1861,12 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         self.pendingSubmittedAt = pendingSubmittedAt
         self.pendingIdempotencyKey = pendingIdempotencyKey
         self.qaReport = qaReport
+        self.performanceCues = performanceCues
+        self.cameraRig = cameraRig
+        self.liveActionFusion = liveActionFusion
+        self.regionEditSpec = regionEditSpec
+        self.localizedTracks = localizedTracks
+        self.mergedSceneGroupID = mergedSceneGroupID
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1858,6 +1880,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         case dialogueBeats, cameraBlockingNote, isLocked
         case pendingGatewayJobID, pendingModelID, pendingRequestedSeconds, pendingSubmittedAt, pendingIdempotencyKey
         case qaReport
+        case performanceCues, cameraRig, liveActionFusion, regionEditSpec, localizedTracks, mergedSceneGroupID
     }
 
     public init(from decoder: Decoder) throws {
@@ -1903,6 +1926,12 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         let pendingAt = try c.decodeIfPresent(Date.self, forKey: .pendingSubmittedAt)
         let pendingIdem = try c.decodeIfPresent(String.self, forKey: .pendingIdempotencyKey)
         let qaReport = try c.decodeIfPresent(WuMindShotQAReport.self, forKey: .qaReport)
+        let performanceCues = try c.decodeIfPresent([WuMindPerformanceCue].self, forKey: .performanceCues) ?? []
+        let cameraRig = try c.decodeIfPresent(WuMindStageCameraRig.self, forKey: .cameraRig)
+        let liveActionFusion = try c.decodeIfPresent(WuMindLiveActionFusionSpec.self, forKey: .liveActionFusion)
+        let regionEditSpec = try c.decodeIfPresent(WuMindVideoRegionEditSpec.self, forKey: .regionEditSpec)
+        let localizedTracks = try c.decodeIfPresent([String: WuMindLocalizedShotTrack].self, forKey: .localizedTracks) ?? [:]
+        let mergedSceneGroupID = try c.decodeIfPresent(String.self, forKey: .mergedSceneGroupID)
 
         self.init(
             id: id,
@@ -1945,7 +1974,13 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             pendingRequestedSeconds: pendingSec,
             pendingSubmittedAt: pendingAt,
             pendingIdempotencyKey: pendingIdem,
-            qaReport: qaReport
+            qaReport: qaReport,
+            performanceCues: performanceCues,
+            cameraRig: cameraRig,
+            liveActionFusion: liveActionFusion,
+            regionEditSpec: regionEditSpec,
+            localizedTracks: localizedTracks,
+            mergedSceneGroupID: mergedSceneGroupID
         )
     }
 
@@ -2081,6 +2116,10 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
     public var budgetCapYuan: Double?
     public var allowSilentRefFallback: Bool
     public var actualSpentYuan: Double
+    public var storyBible: WuMindStoryBible
+    public var postGradePreset: WuMindPostGradePreset
+    public var activeDirectorCutStyle: WuMindDirectorCutStyle
+    public var snapshots: [WuMindProjectSnapshot]
 
     public init(
         id: UUID = UUID(),
@@ -2121,7 +2160,11 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         sceneLibrary: [WuMindDramaSceneAsset] = [],
         budgetCapYuan: Double? = nil,
         allowSilentRefFallback: Bool = false,
-        actualSpentYuan: Double = 0.0
+        actualSpentYuan: Double = 0.0,
+        storyBible: WuMindStoryBible = WuMindStoryBible(),
+        postGradePreset: WuMindPostGradePreset = .cinemaNeutral,
+        activeDirectorCutStyle: WuMindDirectorCutStyle = .original,
+        snapshots: [WuMindProjectSnapshot] = []
     ) {
         self.id = id
         self.seriesID = seriesID ?? id
@@ -2163,6 +2206,10 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         self.budgetCapYuan = budgetCapYuan
         self.allowSilentRefFallback = allowSilentRefFallback
         self.actualSpentYuan = max(0.0, actualSpentYuan)
+        self.storyBible = storyBible
+        self.postGradePreset = postGradePreset
+        self.activeDirectorCutStyle = activeDirectorCutStyle
+        self.snapshots = snapshots
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2173,6 +2220,7 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         case characters, shots, globalSubtitlesEnabled, globalVoiceoverEnabled
         case totalGenerations, singleShotReshoots, estimatedTotalCostYuan, createdAt, updatedAt
         case sceneLibrary, budgetCapYuan, allowSilentRefFallback, actualSpentYuan
+        case storyBible, postGradePreset, activeDirectorCutStyle, snapshots
     }
 
     public init(from decoder: Decoder) throws {
@@ -2217,6 +2265,10 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
         let budgetCap = try c.decodeIfPresent(Double.self, forKey: .budgetCapYuan)
         let allowSilent = try c.decodeIfPresent(Bool.self, forKey: .allowSilentRefFallback) ?? false
         let actualSpent = try c.decodeIfPresent(Double.self, forKey: .actualSpentYuan) ?? cost
+        let storyBible = try c.decodeIfPresent(WuMindStoryBible.self, forKey: .storyBible) ?? WuMindStoryBible()
+        let postGradePreset = try c.decodeIfPresent(WuMindPostGradePreset.self, forKey: .postGradePreset) ?? .cinemaNeutral
+        let activeCutStyle = try c.decodeIfPresent(WuMindDirectorCutStyle.self, forKey: .activeDirectorCutStyle) ?? .original
+        let snapshots = try c.decodeIfPresent([WuMindProjectSnapshot].self, forKey: .snapshots) ?? []
 
         self.init(
             id: id,
@@ -2257,7 +2309,11 @@ public struct WuMindShortDramaProject: Identifiable, Codable, Equatable, Sendabl
             sceneLibrary: sceneLibrary,
             budgetCapYuan: budgetCap,
             allowSilentRefFallback: allowSilent,
-            actualSpentYuan: actualSpent
+            actualSpentYuan: actualSpent,
+            storyBible: storyBible,
+            postGradePreset: postGradePreset,
+            activeDirectorCutStyle: activeCutStyle,
+            snapshots: snapshots
         )
     }
 
@@ -3216,6 +3272,7 @@ public enum WuMindShortDramaEngine {
         voice 仅可取：warmFemale / brightFemale / steadyMale / deepMale / narrator；cameraPreset 仅可取：staticLock / slowPushIn / slowPullOut / panLeft / panRight / orbit / lowAngle / handheld / dollyZoom。
 
         原始创意：\(project.premise)
+        \(WuMindProductionIntelligence.storyBiblePromptContext(for: project))
         现有草稿：
         \(draft)
         """
@@ -3259,7 +3316,7 @@ public enum WuMindShortDramaEngine {
         - 统一画风锚点（严格延续）：\(previousEpisode.visualStyleAnchor.isEmpty ? defaultVisualStyleAnchor(for: previousEpisode.genre) : previousEpisode.visualStyleAnchor)
         - 锁定角色名单（姓名/外形/服装/音色必须一字不差沿用，禁止换脸换装）：
         \(rosterLines)
-        \(sceneLines.isEmpty ? "" : "- 既有场景库（同场次严禁改变布局与站位）：\n\(sceneLines)\n")- 上集最后 2 镜悬念尾钩：
+        \(sceneLines.isEmpty ? "" : "- 既有场景库（同场次严禁改变布局与站位）：\n\(sceneLines)\n")\(WuMindProductionIntelligence.storyBiblePromptContext(for: previousEpisode).isEmpty ? "" : "\(WuMindProductionIntelligence.storyBiblePromptContext(for: previousEpisode))\n")- 上集最后 2 镜悬念尾钩：
         \(tailShots)
         - \(directionBlock)
 
@@ -3738,6 +3795,14 @@ public enum WuMindShortDramaEngine {
             if !lockItems.isEmpty {
                 parts.append("【场景库与固定站位锁定】场景「\(asset.name)」：\(lockItems.joined(separator: "；"))。")
             }
+            if let stageMap = asset.stageMap {
+                let stageText = WuMindProductionIntelligence.compileStageBlockingPrompt(
+                    stageMap: stageMap,
+                    cameraRig: shot.cameraRig,
+                    appearingActorNames: effectiveCast.map(\.name)
+                )
+                if !stageText.isEmpty { parts.append(stageText) }
+            }
         }
         if !shot.sceneSetting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             parts.append("场景光影：\(shot.sceneSetting)。")
@@ -3800,6 +3865,27 @@ public enum WuMindShortDramaEngine {
         ]
         if let asset = project.sceneAsset(for: shot) {
             segments.append("【场景库与固定站位锁定】场景「\(asset.name)」：布局=\(asset.layoutDescription)；固定站位=\(asset.stagingMap)；关键道具=\(asset.keyProps)；切特写再回全景时人物站位与道具位置严禁错乱！")
+            if let stageMap = asset.stageMap {
+                let stageText = WuMindProductionIntelligence.compileStageBlockingPrompt(
+                    stageMap: stageMap,
+                    cameraRig: shot.cameraRig,
+                    appearingActorNames: effectiveCast.map(\.name)
+                )
+                if !stageText.isEmpty { segments.append(stageText) }
+            }
+        }
+        let compiledCues = shot.performanceCues.isEmpty
+            ? (effectiveCast.count >= 2 ? WuMindProductionIntelligence.ensureReactionCuesForSilentActors(shot: shot, characters: project.characters) : [])
+            : shot.performanceCues
+        let cuePrompt = WuMindProductionIntelligence.compilePerformanceDirectionPrompt(cues: compiledCues)
+        if !cuePrompt.isEmpty {
+            segments.append(cuePrompt)
+        }
+        if let fusion = shot.liveActionFusion {
+            segments.append(WuMindWaveBProduction.buildLiveActionFusionPrompt(spec: fusion, shot: shot, project: project))
+        }
+        if let region = shot.regionEditSpec, !region.editInstruction.isEmpty {
+            segments.append("【局部框选编辑·\(region.targetLabel)】(\(String(format: "%.1f-%.1fs", region.startSeconds, region.endSeconds))) 仅修改指定区域：\(region.editInstruction)\(region.preserveBackground ? "，严格保留其余人物与背景不变。" : "。")")
         }
         let cleanScene = shot.sceneSetting.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanScene.isEmpty {

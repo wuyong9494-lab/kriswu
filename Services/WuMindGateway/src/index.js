@@ -45,6 +45,8 @@ import {
   handleManagedImageRoute,
   handleManagedVideoCreate,
   handleListVideoJobs,
+  handleReportDramaModelQuality,
+  handleGetDramaModelLeaderboard,
   handleManagedVideoExtend,
   handleManagedVideoLipSync,
   handleManagedVideoStatus,
@@ -4804,6 +4806,12 @@ export default {
       }
       if (request.method === "GET" && path === "/v1/videos") {
         return await handleListVideoJobs(request, env, { json, authenticateUser });
+      }
+      if (request.method === "POST" && path === "/v1/drama/model-quality") {
+        return await handleReportDramaModelQuality(request, env, { json, authenticateUser });
+      }
+      if (request.method === "GET" && path === "/v1/drama/model-leaderboard") {
+        return await handleGetDramaModelLeaderboard(request, env, { json, authenticateUser });
       }
       if (request.method === "POST" && path === "/v1/videos") {
         return await handleManagedVideoCreate(request, env, {

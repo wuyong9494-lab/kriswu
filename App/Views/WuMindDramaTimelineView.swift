@@ -21,6 +21,9 @@ struct WuMindDramaTimelineView: View {
     @State private var selectedShotID: UUID?
     @State private var previewPlayer: AVPlayer?
     @State private var showingBGMImporter = false
+    @State private var showingNLDirectorSheet = false
+    @State private var showingAssetSearchSheet = false
+    @State private var showingExportNLEShare = false
 
     private var shots: [WuMindDramaShot] {
         dramaStore.project.shots
@@ -315,6 +318,19 @@ struct WuMindDramaTimelineView: View {
                 .disabled(dramaStore.isRunningQA || qaSummary.renderedShots == 0)
             }
             .yongObsidianCard(cornerRadius: 14, padding: 10)
+
+            directorPostStrip
+        }
+        .sheet(isPresented: $showingNLDirectorSheet) {
+            WuMindNLDirectorConsoleSheet(dramaStore: dramaStore, chatStore: chatStore)
+        }
+        .sheet(isPresented: $showingAssetSearchSheet) {
+            WuMindAssetSearchSheet(dramaStore: dramaStore)
+        }
+        .sheet(isPresented: $showingExportNLEShare) {
+            if let url = dramaStore.exportedNLEPackageURL {
+                WuMindDramaShareSheet(items: [url])
+            }
         }
         .fileImporter(
             isPresented: $showingBGMImporter,
@@ -343,6 +359,56 @@ struct WuMindDramaTimelineView: View {
         }
         .onDisappear {
             previewPlayer?.pause()
+        }
+    }
+
+    private var directorPostStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach(WuMindDirectorCutStyle.allCases) { style in
+                        Button {
+                            dramaStore.applyDirectorCut(style)
+                        } label: {
+                            Label(style.rawValue, systemImage: dramaStore.project.activeDirectorCutStyle == style ? "checkmark" : "scissors")
+                        }
+                    }
+                } label: {
+                    WuMindCinemaPill("风格:\(dramaStore.project.activeDirectorCutStyle.rawValue)", icon: "scissors", isActive: dramaStore.project.activeDirectorCutStyle != .original)
+                }
+
+                Menu {
+                    ForEach(WuMindPostGradePreset.allCases) { preset in
+                        Button {
+                            dramaStore.setPostGradePreset(preset)
+                        } label: {
+                            Label(preset.rawValue, systemImage: dramaStore.project.postGradePreset == preset ? "checkmark" : "camera.filters")
+                        }
+                    }
+                } label: {
+                    WuMindCinemaPill("调色:\(dramaStore.project.postGradePreset.rawValue)", icon: "camera.filters", tint: WuMindStudioTheme.officialCyan)
+                }
+
+                Button { showingNLDirectorSheet = true } label: {
+                    WuMindCinemaPill("一句话改片", icon: "text.bubble", tint: WuMindStudioTheme.klingLimeStart)
+                }
+                .buttonStyle(.plain)
+
+                Button { showingAssetSearchSheet = true } label: {
+                    WuMindCinemaPill("素材检索", icon: "magnifyingglass")
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    dramaStore.exportProNLEPackage()
+                    if dramaStore.exportedNLEPackageURL != nil {
+                        showingExportNLEShare = true
+                    }
+                } label: {
+                    WuMindCinemaPill("导出工程", icon: "square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 

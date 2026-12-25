@@ -83,6 +83,9 @@ struct WuMindShortDramaView: View {
     @State private var pendingBatchCostUSD: Double = 0
     @State private var pendingBatchShotCount: Int = 0
     @State private var showingDeleteEpisodeConfirm = false
+    @State private var showingVirtualStudioSheet = false
+    @State private var showingSmartDirectorSheet = false
+    @State private var showingWaveBToolkitSheet = false
     @FocusState private var premiseFocused: Bool
 
     private var cardBg: Color { WuMindStudioTheme.cinemaSurface }
@@ -188,6 +191,15 @@ struct WuMindShortDramaView: View {
         .sheet(item: $editingCharacter) { char in
             WuMindCharacterEditorSheet(character: char)
                 .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showingVirtualStudioSheet) {
+            WuMindVirtualStudioSheet(dramaStore: dramaStore, chatStore: chatStore)
+        }
+        .sheet(isPresented: $showingSmartDirectorSheet) {
+            WuMindSmartDirectorSheet(dramaStore: dramaStore, chatStore: chatStore)
+        }
+        .sheet(isPresented: $showingWaveBToolkitSheet) {
+            WuMindWaveBToolkitSheet(dramaStore: dramaStore, chatStore: chatStore)
         }
         .sheet(item: $lightboxCharacter) { char in
             WuMindCharacterLightboxSheet(
@@ -819,6 +831,34 @@ struct WuMindShortDramaView: View {
 
                 directorDiagnosticsCard
                 actorAndSceneLibraryCard
+                intelligenceQuickBar
+            }
+        }
+    }
+
+    private var intelligenceQuickBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                Button {
+                    showingVirtualStudioSheet = true
+                } label: {
+                    WuMindCinemaPill("虚拟棚·表演·账本", icon: "cube.transparent", isActive: true)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showingSmartDirectorSheet = true
+                } label: {
+                    WuMindCinemaPill("智能选模排行榜", icon: "gauge.with.dots.needle.67percent", tint: WuMindStudioTheme.officialCyan)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showingWaveBToolkitSheet = true
+                } label: {
+                    WuMindCinemaPill("长镜·V2V·出海·宣发", icon: "sparkles.tv", tint: WuMindStudioTheme.klingLimeStart)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -1023,6 +1063,8 @@ struct WuMindShortDramaView: View {
             if !dramaStore.project.characters.isEmpty || !vaultStore.assets.isEmpty {
                 compactCastStrip
             }
+
+            intelligenceQuickBar
 
             if dramaStore.pendingCloudJobCount > 0 {
                 HStack(spacing: 8) {
@@ -3203,6 +3245,7 @@ struct WuMindShotDetailStudioSheet: View {
     @State private var draftSceneGroup = ""
     @State private var draftBlockingNote = ""
     @State private var isRunningSingleShotQA = false
+    @State private var showingRegionEditSheet = false
     @State private var draftSceneSetting = ""
     @State private var draftActionBeat = ""
     @State private var draftEmotionTone = ""
@@ -3565,6 +3608,22 @@ struct WuMindShotDetailStudioSheet: View {
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(isRunningSingleShotQA)
+                                }
+
+                                Button {
+                                    showingRegionEditSheet = true
+                                } label: {
+                                    Label("框选局部改", systemImage: "viewfinder.rectangular")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(WuMindStudioTheme.klingTileFill, in: Capsule())
+                                        .overlay(Capsule().stroke(WuMindStudioTheme.klingLimeStart.opacity(0.4), lineWidth: 0.7))
+                                }
+                                .buttonStyle(.plain)
+                                .sheet(isPresented: $showingRegionEditSheet) {
+                                    WuMindRegionEditSheet(dramaStore: dramaStore, chatStore: chatStore, shot: shot)
                                 }
                                 Spacer()
                             }

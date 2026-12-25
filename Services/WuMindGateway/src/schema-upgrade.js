@@ -349,6 +349,21 @@ async function runAdditiveUpgrades(env) {
     )`
   ).run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON gateway_rate_limits(window_start_epoch)").run();
+
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS model_quality_stats (
+      model_id TEXT NOT NULL,
+      scene_category TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      passed_count INTEGER NOT NULL DEFAULT 0,
+      total_qa_score REAL NOT NULL DEFAULT 0,
+      total_billed_seconds REAL NOT NULL DEFAULT 0,
+      total_cost_micros INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (model_id, scene_category)
+    )`
+  ).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_model_quality_category ON model_quality_stats(scene_category, passed_count DESC)").run();
 }
 
 /** Auto-derived from the upgrade routine source (see `ensureSchemaUpgraded`). */

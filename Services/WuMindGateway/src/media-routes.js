@@ -804,6 +804,34 @@ export async function handleManagedVideoCreate(request, env, {
     ? rawRes
     : (paramCheck.size.includes("480") ? "480p" : (paramCheck.size.includes("1920") || paramCheck.size.includes("1792") ? "1080p" : "720p"));
 
+  // Strict capability guard for Wave B V2V live-action fusion & in-video region mask editing (0 charge on rejection!)
+  const referenceVideoURL = typeof body.reference_video_url === "string"
+    ? body.reference_video_url.trim()
+    : (typeof body.referenceVideoURL === "string" ? body.referenceVideoURL.trim() : "");
+  const regionEdit = (body.region_edit && typeof body.region_edit === "object")
+    ? body.region_edit
+    : ((body.regionEdit && typeof body.regionEdit === "object") ? body.regionEdit : null);
+  const preCheckModelLower = String(model.id || "").toLowerCase();
+  const preCheckKlingDirect = (body.preferOfficialDirect !== false && preCheckModelLower.startsWith("kling-"))
+    ? getKlingOfficialConfig(env)
+    : null;
+  if (referenceVideoURL && !preCheckModelLower.includes("kling")) {
+    return json({
+      error: `当前模型「${model.id}」不支持实拍 V2V 视频驱动，本次未扣费。请切换可灵系列模型。`,
+      code: "capability_not_supported",
+      requiredCapability: "v2v",
+      modelID: model.id,
+    }, 422);
+  }
+  if (regionEdit && !(preCheckKlingDirect && preCheckModelLower.includes("kling"))) {
+    return json({
+      error: "当前通道未实测支持视频内框选局部编辑（需启用可灵官方直连），本次未扣费。",
+      code: "capability_not_supported",
+      requiredCapability: "region_mask_edit",
+      modelID: model.id,
+    }, 422);
+  }
+
   const rateInfo = resolveVideoPerSecondPricing(model, resolution);
   const perSecondMicros = Math.max(10_000, yuanToMicros(rateInfo.perSecondYuan));
   const reserveMicros = perSecondMicros * paramCheck.seconds;
@@ -1017,6 +1045,26 @@ export async function handleManagedVideoCreate(request, env, {
       });
       submitURL = storedVideoBase = klingReq.url;
       lastHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${jwtToken}` };
+      if (referenceVideoURL) {
+        klingReq.body.video_url = referenceVideoURL;
+      }
+      if (regionEdit && typeof regionEdit === "object") {
+        const rx = Number(regionEdit.normX ?? regionEdit.x ?? 0.25);
+        const ry = Number(regionEdit.normY ?? regionEdit.y ?? 0.15);
+        const rw = Number(regionEdit.normWidth ?? regionEdit.width ?? 0.5);
+        const rh = Number(regionEdit.normHeight ?? regionEdit.height ?? 0.35);
+        klingReq.body.dynamic_masks = Array.isArray(klingReq.body.dynamic_masks) ? klingReq.body.dynamic_masks : [];
+        klingReq.body.dynamic_masks.push({
+          mask_box: {
+            x: Math.max(0, Math.min(1, rx)),
+            y: Math.max(0, Math.min(1, ry)),
+            width: Math.max(0.05, Math.min(1, rw)),
+            height: Math.max(0.05, Math.min(1, rh)),
+          },
+          instruction: String(regionEdit.editInstruction || regionEdit.instruction || "").slice(0, 300),
+          preserve_background: regionEdit.preserveBackground !== false,
+        });
+      }
       lastBodyObj = klingReq.body;
       upstreamRes = await upstreamFetch(submitURL, {
         method: "POST",
@@ -1134,6 +1182,9 @@ export async function handleManagedVideoCreate(request, env, {
           referenceImages: safeRefImages,
           wantAudio,
         });
+        if (referenceVideoURL && lowerModelID.includes("kling")) {
+          wireBody.reference_video_url = referenceVideoURL;
+        }
         // Only fall back to legacy /v1/videos on 404/405/async_not_enabled, with strictly valid legacy fields!
         fallbackRequest = {
           url: primaryVideosURL,
@@ -1498,6 +1549,87 @@ export async function handleListVideoJobs(request, env, { json, authenticateUser
     updatedAt: row.updated_at || null,
   }));
   return json({ jobs });
+}
+
+/**
+ * POST /v1/drama/model-quality — Records a shot QA outcome into model_quality_stats.
+ */
+export async function handleReportDramaModelQuality(request, env, { json, authenticateUser }) {
+  const user = await authenticateUser(request, env);
+  if (!user) return json({ error: "未授权。" }, 401);
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式不正确。" }, 400); }
+
+  const modelID = String(body.modelID || body.model_id || "").trim().slice(0, 120);
+  const sceneCategory = String(body.sceneCategory || body.scene_category || "多人对白").trim().slice(0, 60);
+  if (!modelID) return json({ error: "缺少 modelID。" }, 400);
+
+  const passed = body.passed === true || body.status === "passed";
+  const qaScoreRaw = Number(body.qaScore ?? (passed ? 0.9 : 0.35));
+  const qaScore = Number.isFinite(qaScoreRaw) ? Math.max(0, Math.min(1, qaScoreRaw)) : (passed ? 0.9 : 0.35);
+  const billedSecondsRaw = Number(body.billedSeconds ?? body.seconds ?? 5);
+  const billedSeconds = Number.isFinite(billedSecondsRaw) ? Math.max(1, Math.min(60, billedSecondsRaw)) : 5;
+  const costYuanRaw = Number(body.costYuan ?? 0);
+  const costMicros = Number.isFinite(costYuanRaw) && costYuanRaw >= 0 ? yuanToMicros(costYuanRaw) : 0;
+
+  await env.DB.prepare(
+    `INSERT INTO model_quality_stats (model_id, scene_category, attempts, passed_count, total_qa_score, total_billed_seconds, total_cost_micros, updated_at)
+     VALUES (?, ?, 1, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(model_id, scene_category) DO UPDATE SET
+       attempts = attempts + 1,
+       passed_count = passed_count + excluded.passed_count,
+       total_qa_score = total_qa_score + excluded.total_qa_score,
+       total_billed_seconds = total_billed_seconds + excluded.total_billed_seconds,
+       total_cost_micros = total_cost_micros + excluded.total_cost_micros,
+       updated_at = datetime('now')`
+  ).bind(modelID, sceneCategory, passed ? 1 : 0, qaScore, billedSeconds, costMicros).run();
+
+  return json({ ok: true, modelID, sceneCategory, passed });
+}
+
+/**
+ * GET /v1/drama/model-leaderboard — Returns per-category qualified cost per second ranking.
+ */
+export async function handleGetDramaModelLeaderboard(request, env, { json, authenticateUser }) {
+  const user = await authenticateUser(request, env);
+  if (!user) return json({ error: "未授权。" }, 401);
+
+  const url = new URL(request.url);
+  const categoryFilter = String(url.searchParams.get("category") || "").trim();
+  const stmt = categoryFilter
+    ? env.DB.prepare(
+        `SELECT model_id, scene_category, attempts, passed_count, total_qa_score, total_billed_seconds, total_cost_micros, updated_at
+         FROM model_quality_stats WHERE scene_category = ?`
+      ).bind(categoryFilter)
+    : env.DB.prepare(
+        `SELECT model_id, scene_category, attempts, passed_count, total_qa_score, total_billed_seconds, total_cost_micros, updated_at
+         FROM model_quality_stats`
+      );
+  const { results } = await stmt.all();
+
+  const items = (results || []).map((row) => {
+    const attempts = Math.max(0, Number(row.attempts || 0));
+    const passedCount = Math.max(0, Number(row.passed_count || 0));
+    const billedSec = Math.max(1, Number(row.total_billed_seconds || 1));
+    const costMicros = Math.max(0, Number(row.total_cost_micros || 0));
+    const rawYuanPerSec = costMicros > 0 ? microsToYuan(costMicros) / billedSec : 0.85;
+    const effectivePassRate = Math.max(0.25, Math.min(1.0, (passedCount + 1.5) / (attempts + 2.0)));
+    const qualifiedYuanPerSec = rawYuanPerSec / effectivePassRate;
+    return {
+      modelID: row.model_id,
+      sceneCategory: row.scene_category,
+      attempts,
+      passedCount,
+      averageQAScore: attempts > 0 ? Number((Number(row.total_qa_score || 0) / attempts).toFixed(3)) : 0.8,
+      rawYuanPerSecond: Number(rawYuanPerSec.toFixed(4)),
+      effectivePassRate: Number(effectivePassRate.toFixed(4)),
+      effectiveQualifiedYuanPerSecond: Number(qualifiedYuanPerSec.toFixed(4)),
+      updatedAt: row.updated_at || null,
+    };
+  }).sort((a, b) => a.effectiveQualifiedYuanPerSecond - b.effectiveQualifiedYuanPerSecond);
+
+  return json({ items });
 }
 
 /**

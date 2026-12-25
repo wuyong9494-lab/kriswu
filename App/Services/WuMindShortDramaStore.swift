@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import CoreImage
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -111,6 +112,12 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var isResumingPendingJobs = false
     @Published var generatingSceneAssetID: UUID?
     @Published var generatingSideProfileCharIDs: Set<UUID> = []
+    @Published var modelLeaderboard: [WuMindModelQualityRecord] = []
+    @Published var isRunningIntelligenceTask = false
+    @Published var intelligenceStatusText = ""
+    @Published var exportedNLEPackageURL: URL?
+    @Published var lastPromoExportURL: URL?
+    @Published var lastPromoPosterImage: UIImage?
 
     @Published var arkModelID: String {
         didSet { persistSetting(arkModelID, prefix: DefaultsKey.arkModelID) }
@@ -1314,7 +1321,7 @@ final class WuMindShortDramaStore: ObservableObject {
         }.value
     }
 
-    nonisolated private static func extractVideoFrameBase64(url: URL, atFraction: Double, maxSide: CGFloat) async -> String? {
+    nonisolated static func extractVideoFrameBase64(url: URL, atFraction: Double, maxSide: CGFloat) async -> String? {
         await Task.detached(priority: .userInitiated) { () -> String? in
             let asset = AVURLAsset(url: url)
             let rawDur = (try? await asset.load(.duration)) ?? CMTime(seconds: 1.0, preferredTimescale: 600)
@@ -2014,7 +2021,7 @@ final class WuMindShortDramaStore: ObservableObject {
             supportsRef = !isSeedanceManaged && ((model.supportedParams?.supportsInputReference == true) || (model.supportsReferenceImage == true))
         } else {
             let eng = sampleShot?.preferredEngine ?? preferredConfiguredEngine()
-            perSecYuan = eng.estimatedCostPer5SecondsYuan / 5.0
+            perSecYuan = eng.estimatedCostPer5SecYuan / 5.0
             perSecUSD = perSecYuan / (7.25 * 1.5)
             supportsRef = eng.supportsReferenceImage
         }
@@ -2329,6 +2336,27 @@ final class WuMindShortDramaStore: ObservableObject {
             project.shots[liveIdx].qaReport = report
             project.updatedAt = Date()
             persistProject()
+            let shotSnapshot = project.shots[liveIdx]
+            let modelUsed = shotSnapshot.activeTake?.modelID ?? shotSnapshot.preferredManagedModelID ?? "unknown"
+            let cat = WuMindProductionIntelligence.classifySceneCategory(for: shotSnapshot, project: project)
+            let billedSec = Double(shotSnapshot.activeTake?.billedSeconds ?? Int(shotSnapshot.durationSeconds.rounded()))
+            let costYuan = shotSnapshot.activeTake?.actualCostYuan ?? shotSnapshot.activeTake?.estimatedCostYuan ?? 0
+            recordLocalLeaderboardSample(modelID: modelUsed, category: cat, passed: status == .passed, qaScore: Double(clampedScore) / 100.0, rawYuanPerSecond: billedSec > 0 ? costYuan / billedSec : 0.85)
+            if chatStore.channel == .managed, chatStore.hasGatewayURL, let token = Keychain.wumindGatewayUserToken, !token.isEmpty {
+                let gwURL = chatStore.gatewayBaseURL
+                Task.detached(priority: .utility) {
+                    try? await WuMindGatewayClient().reportDramaModelQuality(
+                        gatewayURL: gwURL,
+                        userToken: token,
+                        modelID: modelUsed,
+                        sceneCategory: cat,
+                        passed: status == .passed,
+                        qaScore: Double(clampedScore) / 100.0,
+                        billedSeconds: billedSec,
+                        costYuan: costYuan
+                    )
+                }
+            }
         }
         return report
     }
@@ -3278,6 +3306,20 @@ final class WuMindShortDramaStore: ObservableObject {
         next.subtitleStyle = prev.subtitleStyle
         next.globalSubtitlesEnabled = prev.globalSubtitlesEnabled
         next.globalVoiceoverEnabled = prev.globalVoiceoverEnabled
+        next.postGradePreset = prev.postGradePreset
+        next.storyBible = prev.storyBible
+        let trimmedPrevSum = previousSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedPrevSum.isEmpty && !next.storyBible.episodeSummaries.contains(trimmedPrevSum) {
+            next.storyBible.episodeSummaries.append("第\(prev.episodeNumber)集：\(trimmedPrevSum)")
+        }
+        if !prev.sceneLibrary.isEmpty {
+            for asset in prev.sceneLibrary {
+                let key = asset.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !next.sceneLibrary.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key }) {
+                    next.sceneLibrary.append(asset)
+                }
+            }
+        }
 
         let normalize: (String) -> String = { raw in
             raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -3916,7 +3958,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 let existingPendingJobID = (!isReshoot
                     ? self.project.shots.first(where: { $0.id == shotID })?.pendingGatewayJobID?.trimmingCharacters(in: .whitespacesAndNewlines)
                     : nil)
-                let submitted: WuMindGatewayClient.WuMindManagedVideoJob
+                let submitted: WuMindManagedVideoJob
                 if let resumeID = existingPendingJobID, !resumeID.isEmpty {
                     setShotProgress(.init(
                         stage: "正在恢复原云端任务 \(resumeID.prefix(8))（0 重复扣费）…",
@@ -3947,7 +3989,8 @@ final class WuMindShortDramaStore: ObservableObject {
                         cameraControl: shotCameraControl,
                         motionBrush: shotMotionBrush,
                         returnLastFrame: true,
-                        allowRealPersonTextFallback: self.project.allowSilentRefFallback
+                        allowRealPersonTextFallback: self.project.allowSilentRefFallback,
+                        regionEdit: shot.regionEditSpec
                     )
                     if let liveIdx = self.project.shots.firstIndex(where: { $0.id == shotID }) {
                         self.project.shots[liveIdx].pendingGatewayJobID = submitted.id
@@ -4479,7 +4522,7 @@ final class WuMindShortDramaStore: ObservableObject {
     /// Off-main, latest-wins writer: storyboard edits no longer encode + fsync the whole project on MainActor.
     private static let diskWriter = WuMindCoalescingFileWriter(label: "com.kriswu.wumind.shortdrama.io")
 
-    private func persistProject() {
+    func persistProject() {
         // URL is resolved now (on MainActor) so a later account switch can never redirect this write.
         guard let url = Self.projectJSONURL(ownerID: activeOwnerID, create: true) else { return }
         Self.upsertEpisode(project, into: &episodes)
@@ -5037,7 +5080,7 @@ final class WuMindShortDramaStore: ObservableObject {
         Haptics.select()
     }
 
-    private static func projectMediaDir(projectID: UUID, create: Bool) -> URL {
+    static func projectMediaDir(projectID: UUID, create: Bool) -> URL {
         let dir = rootDir(create: create)
             .appendingPathComponent("Media", isDirectory: true)
             .appendingPathComponent(projectID.uuidString, isDirectory: true)
@@ -6055,9 +6098,18 @@ enum WuMindShortDramaComposer {
             throw ComposerError.exportFailed(exporter.error?.localizedDescription ?? "MP4 编码器异常退出（status=\(exporter.status.rawValue)）。")
         }
 
+        var finalOutputURL = outputURL
+        if project.postGradePreset != .cinemaNeutral {
+            await onProgress("3/3 正在统一影视后期调色（\(project.postGradePreset.rawValue)）…")
+            if let gradedURL = await Self.applyPostGradeFilterPass(inputURL: outputURL, preset: project.postGradePreset) {
+                try? FileManager.default.removeItem(at: outputURL)
+                finalOutputURL = gradedURL
+            }
+        }
+
         let expectedSec = max(0.5, CMTimeGetSeconds(cursor))
         let verifiedSec: Double = await Task.detached(priority: .userInitiated) {
-            let outAsset = AVURLAsset(url: outputURL)
+            let outAsset = AVURLAsset(url: finalOutputURL)
             if let dur = try? await outAsset.load(.duration) {
                 let s = CMTimeGetSeconds(dur)
                 if s.isFinite && s > 0.1 { return (s * 10).rounded() / 10 }
@@ -6066,12 +6118,72 @@ enum WuMindShortDramaComposer {
         }.value
 
         return WuMindShortDramaExportSummary(
-            url: outputURL,
+            url: finalOutputURL,
             includedShotCount: renderedShots.count,
             totalShotCount: project.shots.count,
             verifiedDurationSeconds: verifiedSec,
             resolutionLabel: "\(Int(renderSize.width))×\(Int(renderSize.height))"
         )
+    }
+
+    @MainActor
+    private static func applyPostGradeFilterPass(
+        inputURL: URL,
+        preset: WuMindPostGradePreset
+    ) async -> URL? {
+        let asset = AVURLAsset(url: inputURL)
+        let gradedURL = inputURL.deletingLastPathComponent()
+            .appendingPathComponent("graded_\(inputURL.lastPathComponent)")
+        try? FileManager.default.removeItem(at: gradedURL)
+
+        let contrast = preset.contrast
+        let saturation = preset.saturation
+        let brightness = preset.brightness
+        let tempK = preset.temperatureKelvin
+        let sharpness = preset.sharpness
+
+        let composition = AVMutableVideoComposition(asset: asset) { request in
+            var image = request.sourceImage.clampedToExtent()
+            if let colorFilter = CIFilter(name: "CIColorControls") {
+                colorFilter.setValue(image, forKey: kCIInputImageKey)
+                colorFilter.setValue(contrast, forKey: kCIInputContrastKey)
+                colorFilter.setValue(saturation, forKey: kCIInputSaturationKey)
+                colorFilter.setValue(brightness, forKey: kCIInputBrightnessKey)
+                if let out = colorFilter.outputImage { image = out }
+            }
+            if abs(tempK - 6500) > 50, let tempFilter = CIFilter(name: "CITemperatureAndTint") {
+                tempFilter.setValue(image, forKey: kCIInputImageKey)
+                tempFilter.setValue(CIVector(x: 6500, y: 0), forKey: "inputNeutral")
+                tempFilter.setValue(CIVector(x: CGFloat(tempK), y: 0), forKey: "inputTargetNeutral")
+                if let out = tempFilter.outputImage { image = out }
+            }
+            if sharpness > 0.05, let sharpFilter = CIFilter(name: "CISharpenLuminance") {
+                sharpFilter.setValue(image, forKey: kCIInputImageKey)
+                sharpFilter.setValue(sharpness, forKey: kCIInputSharpnessKey)
+                if let out = sharpFilter.outputImage { image = out }
+            }
+            request.finish(with: image.cropped(to: request.sourceImage.extent), context: nil)
+        }
+
+        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
+            return nil
+        }
+        exporter.outputURL = gradedURL
+        exporter.outputFileType = .mp4
+        exporter.shouldOptimizeForNetworkUse = true
+        exporter.videoComposition = composition
+
+        let cancelBox = ExportCancelBox(exporter)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                exporter.exportAsynchronously {
+                    cont.resume()
+                }
+            }
+        } onCancel: {
+            cancelBox.cancel()
+        }
+        return exporter.status == .completed ? gradedURL : nil
     }
 
     /// Renders a platform-proportioned cover PNG (3:4 Xiaohongshu / 16:9 Bilibili / 9:16 Douyin, Kuaishou, WeChat)

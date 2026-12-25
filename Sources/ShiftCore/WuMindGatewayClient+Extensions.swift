@@ -1420,7 +1420,9 @@ extension WuMindGatewayClient {
         cameraControl: WuMindCameraControl6Axis? = nil,
         motionBrush: WuMindMotionBrushPayload? = nil,
         returnLastFrame: Bool = true,
-        allowRealPersonTextFallback: Bool = false
+        allowRealPersonTextFallback: Bool = false,
+        referenceVideoURL: String? = nil,
+        regionEdit: WuMindVideoRegionEditSpec? = nil
     ) async throws -> WuMindManagedVideoJob {
         let url = try makeURL(base: gatewayURL, path: "/v1/videos")
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
@@ -1470,6 +1472,22 @@ extension WuMindGatewayClient {
         }
         if let motionBrush, !motionBrush.isEmpty {
             body["motionBrush"] = motionBrush.toGatewayDict()
+        }
+        if let refVid = referenceVideoURL?.trimmingCharacters(in: .whitespacesAndNewlines), !refVid.isEmpty {
+            body["reference_video_url"] = refVid
+        }
+        if let regionEdit, !regionEdit.editInstruction.isEmpty {
+            body["region_edit"] = [
+                "targetLabel": regionEdit.targetLabel,
+                "normX": regionEdit.normX,
+                "normY": regionEdit.normY,
+                "normWidth": regionEdit.normWidth,
+                "normHeight": regionEdit.normHeight,
+                "startSeconds": regionEdit.startSeconds,
+                "endSeconds": regionEdit.endSeconds,
+                "editInstruction": regionEdit.editInstruction,
+                "preserveBackground": regionEdit.preserveBackground,
+            ]
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try await performJSON(req)
@@ -2249,6 +2267,84 @@ public struct WuMindOfficialProviderTestResult: Codable, Equatable, Sendable {
     public let authValid: Bool
     public let latencyMs: Int
     public let message: String
+}
+
+public struct WuMindModelLeaderboardItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "\(modelID)|\(sceneCategory)" }
+    public let modelID: String
+    public let sceneCategory: String
+    public let attempts: Int
+    public let passedCount: Int
+    public let averageQAScore: Double
+    public let rawYuanPerSecond: Double
+    public let effectivePassRate: Double
+    public let effectiveQualifiedYuanPerSecond: Double
+    public let updatedAt: String?
+
+    public func toQualityRecord() -> WuMindModelQualityRecord {
+        let cat = WuMindSceneCategory(rawValue: sceneCategory) ?? .multiDialogue
+        return WuMindModelQualityRecord(
+            modelID: modelID,
+            sceneCategory: cat,
+            attempts: attempts,
+            passedCount: passedCount,
+            averageQAScore: averageQAScore,
+            rawYuanPerSecond: rawYuanPerSecond
+        )
+    }
+}
+
+public struct WuMindModelLeaderboardResponse: Codable, Equatable, Sendable {
+    public let items: [WuMindModelLeaderboardItem]
+}
+
+extension WuMindGatewayClient {
+    public func reportDramaModelQuality(
+        gatewayURL: String,
+        userToken: String,
+        modelID: String,
+        sceneCategory: WuMindSceneCategory,
+        passed: Bool,
+        qaScore: Double,
+        billedSeconds: Double,
+        costYuan: Double
+    ) async throws {
+        let url = try makeURL(base: gatewayURL, path: "/v1/drama/model-quality")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        let body: [String: Any] = [
+            "modelID": modelID,
+            "sceneCategory": sceneCategory.rawValue,
+            "passed": passed,
+            "qaScore": qaScore,
+            "billedSeconds": billedSeconds,
+            "costYuan": costYuan,
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw GatewayError.serverMessage("HTTP \(http.statusCode)")
+        }
+    }
+
+    public func fetchDramaModelLeaderboard(
+        gatewayURL: String,
+        userToken: String,
+        category: WuMindSceneCategory? = nil
+    ) async throws -> [WuMindModelLeaderboardItem] {
+        var path = "/v1/drama/model-leaderboard"
+        if let category, let encoded = category.rawValue.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            path += "?category=\(encoded)"
+        }
+        let url = try makeURL(base: gatewayURL, path: path)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        let resp: WuMindModelLeaderboardResponse = try await performJSON(req)
+        return resp.items
+    }
 }
 
 

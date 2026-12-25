@@ -307,3 +307,16 @@ CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_epoc
 CREATE INDEX IF NOT EXISTS idx_device_tokens_user ON device_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_payment_orders_user ON payment_orders(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_app_users_session ON app_users(session_token_hash);
+
+CREATE TABLE IF NOT EXISTS model_quality_stats (
+  model_id TEXT NOT NULL,
+  scene_category TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  passed_count INTEGER NOT NULL DEFAULT 0,
+  total_qa_score REAL NOT NULL DEFAULT 0,
+  total_billed_seconds REAL NOT NULL DEFAULT 0,
+  total_cost_micros INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (model_id, scene_category)
+);
+CREATE INDEX IF NOT EXISTS idx_model_quality_category ON model_quality_stats(scene_category, passed_count DESC);

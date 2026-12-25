@@ -1,0 +1,685 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+// MARK: - 1. 智能导演 & 每秒合格成片成本排行榜
+
+struct WuMindSmartDirectorSheet: View {
+    @ObservedObject var dramaStore: WuMindShortDramaStore
+    @ObservedObject var chatStore: WuMindStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var routingDecisions: [WuMindShotRoutingDecision] = []
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                WuMindStudioTheme.klingCanvas.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        headerActionCard
+                        leaderboardSection
+                        if !routingDecisions.isEmpty {
+                            decisionsSection
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("智能导演 · 合格成本路由")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                }
+            }
+            .task {
+                await dramaStore.syncModelLeaderboard(using: chatStore)
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var headerActionCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("按「每秒合格成片成本 = 账面单价 ÷ 实测合格率」自动选模")
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+            Text("系统综合每镜人数、动作难度、对白长度与同场连贯性，拒绝只看便宜单价导致反复重拍。")
+                .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+            Button {
+                routingDecisions = dramaStore.autoOptimizeAllShotsWithSmartDirector(using: chatStore)
+            } label: {
+                Label("一键全集最优排程（含回滚快照）", systemImage: "wand.and.stars")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(WuMindStudioTheme.klingLimeGradient, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.8))
+    }
+
+    private var leaderboardSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("实测模型质量排行榜").font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.officialCyan)
+            if dramaStore.modelLeaderboard.isEmpty {
+                Text("暂无实测样本；在时间轴运行「全片质检」后会自动累积真实合格率排行。")
+                    .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+            } else {
+                ForEach(dramaStore.modelLeaderboard.sorted { $0.effectiveQualifiedYuanPerSecond < $1.effectiveQualifiedYuanPerSecond }) { rec in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(rec.modelID).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                            Text("\(rec.sceneCategory.rawValue) · \(rec.passedCount)/\(rec.attempts) 合格 · 有效合格率 \(Int((rec.effectivePassRate * 100).rounded()))%")
+                                .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(String(format: "¥%.2f/秒", rec.effectiveQualifiedYuanPerSecond))
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                            Text(String(format: "账面 ¥%.2f", rec.rawYuanPerSecond))
+                                .font(.system(size: 9).monospacedDigit())
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
+                        }
+                    }
+                    .padding(10)
+                    .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var decisionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("最新排程结果（\(routingDecisions.count) 镜）")
+                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.klingLimeStart)
+            ForEach(routingDecisions) { d in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(d.recommendedModelID).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        Text(d.rationale).font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    }
+                    Spacer()
+                    Text("\(d.recommendedResolution.shortLabel) · \(d.recommendedDurationSeconds)s")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(WuMindStudioTheme.officialCyan)
+                }
+                .padding(8)
+                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+// MARK: - 2. 自然语言导演台 & 非破坏性快照
+
+struct WuMindNLDirectorConsoleSheet: View {
+    @ObservedObject var dramaStore: WuMindShortDramaStore
+    @ObservedObject var chatStore: WuMindStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var commandText = ""
+    @State private var pendingPlan: WuMindNLDirectorCommandPlan?
+    @State private var isParsing = false
+
+    private let quickCommands = [
+        "第1镜多留1.5秒",
+        "切悬疑慢燃版剪辑",
+        "切换冷峻暗黑调色",
+        "把第1镜和第2镜调换顺序"
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                WuMindStudioTheme.klingCanvas.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        inputCard
+                        quickChips
+                        if let plan = pendingPlan {
+                            diffPreviewCard(plan)
+                        }
+                        snapshotsCard
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("自然语言导演台")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var inputCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("一句话精确改片（无需翻找复杂菜单）")
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+            TextField("例：第3镜太子的特写再保留2秒，或把第2镜台词改为「查！」", text: $commandText, axis: .vertical)
+                .font(.caption)
+                .lineLimit(2...4)
+                .padding(10)
+                .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
+            Button {
+                Task {
+                    isParsing = true
+                    pendingPlan = await dramaStore.previewNLDirectorEdit(commandText, using: chatStore)
+                    isParsing = false
+                }
+            } label: {
+                Text(isParsing ? "解析中…" : "预览修改方案与费用")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(WuMindStudioTheme.klingLimeGradient, in: RoundedRectangle(cornerRadius: 10))
+            }
+            .disabled(commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isParsing)
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var quickChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(quickCommands, id: \.self) { cmd in
+                    Button(cmd) {
+                        commandText = cmd
+                        Task { pendingPlan = await dramaStore.previewNLDirectorEdit(cmd, using: chatStore) }
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(WuMindStudioTheme.officialCyan)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(WuMindStudioTheme.klingTileFill, in: Capsule())
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func diffPreviewCard(_ plan: WuMindNLDirectorCommandPlan) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("修复级别：\(plan.repairLevel.rawValue)")
+                    .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                Spacer()
+                Text(String(format: "预计费用 ¥%.2f", plan.estimatedCostYuan))
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(plan.estimatedCostYuan == 0 ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
+            }
+            Text(plan.summary).font(.caption).foregroundStyle(.white)
+            if !plan.actions.isEmpty {
+                Button {
+                    dramaStore.commitNLDirectorPlan(plan)
+                    pendingPlan = nil
+                    commandText = ""
+                } label: {
+                    Text("确认应用（自动保存可回滚快照）")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(WuMindStudioTheme.klingLimeGradient, in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(WuMindStudioTheme.klingLimeStart.opacity(0.45), lineWidth: 1))
+    }
+
+    private var snapshotsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("非破坏性版本快照（\(dramaStore.project.snapshots.count)）")
+                    .font(.caption.weight(.bold)).foregroundStyle(.white)
+                Spacer()
+                Button("立即存档") {
+                    dramaStore.saveProjectSnapshot(label: "手动备份")
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(WuMindStudioTheme.officialCyan)
+            }
+            if dramaStore.project.snapshots.isEmpty {
+                Text("每次智能优化或导演口令修改前都会自动生成可回滚快照。")
+                    .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+            } else {
+                ForEach(dramaStore.project.snapshots) { snap in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(snap.label).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                            Text(snap.createdAt.formatted(date: .omitted, time: .shortened))
+                                .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
+                        }
+                        Spacer()
+                        Button("回滚") {
+                            dramaStore.restoreProjectSnapshot(id: snap.id)
+                        }
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(WuMindStudioTheme.klingTileFill, in: Capsule())
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+// MARK: - 3. 跨集素材语义检索
+
+struct WuMindAssetSearchSheet: View {
+    @ObservedObject var dramaStore: WuMindShortDramaStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var query = ""
+    @State private var hits: [WuMindAssetSearchHit] = []
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                WuMindStudioTheme.klingCanvas.ignoresSafeArea()
+                VStack(spacing: 12) {
+                    HStack {
+                        TextField("搜索历史镜头（如：太子冷笑、金殿对峙）", text: $query)
+                            .font(.caption)
+                            .padding(10)
+                            .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
+                            .onSubmit { hits = dramaStore.searchAllEpisodesAssets(query: query) }
+                        Button("检索") {
+                            hits = dramaStore.searchAllEpisodesAssets(query: query)
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 12).padding(.vertical, 10)
+                        .background(WuMindStudioTheme.klingLimeGradient, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .padding(.horizontal, 14)
+
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            if hits.isEmpty {
+                                Text("输入角色、情绪、台词或场景关键词，跨所有剧集秒级定位可复用镜头。")
+                                    .font(.caption)
+                                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                    .padding(24)
+                            } else {
+                                ForEach(hits) { hit in
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text("第\(hit.episodeNumber)集 · #\(hit.shotIndex + 1) \(hit.shotTitle)")
+                                                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                                            if !hit.dialogue.isEmpty {
+                                                Text("“\(hit.dialogue)”").font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary).lineLimit(2)
+                                            }
+                                            Text("\(hit.matchedReasons.joined(separator: "·")) · \(String(format: "%.1fs", hit.durationSeconds))")
+                                                .font(.system(size: 10)).foregroundStyle(WuMindStudioTheme.officialCyan)
+                                        }
+                                        Spacer()
+                                        Button("剪入本集") {
+                                            dramaStore.appendSearchedAssetToCurrentTimeline(hit)
+                                        }
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 9).padding(.vertical, 6)
+                                        .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
+                                    }
+                                    .padding(10)
+                                    .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 12))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                    }
+                }
+                .padding(.top, 8)
+            }
+            .navigationTitle("跨集素材语义检索")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - 4. Wave B 制片工具箱
+
+struct WuMindWaveBToolkitSheet: View {
+    @ObservedObject var dramaStore: WuMindShortDramaStore
+    @ObservedObject var chatStore: WuMindStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showVideoPicker = false
+    @State private var pickerMode: PickerMode = .referenceBreakdown
+    @State private var v2vTargetShotID: UUID?
+    @State private var selectedLanguage: WuMindDistributionLanguage = .enUS
+    @State private var referenceBreakdown: WuMindReferenceBreakdown?
+    @State private var showSharePromo = false
+
+    enum PickerMode {
+        case referenceBreakdown
+        case liveActionV2V
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                WuMindStudioTheme.klingCanvas.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        sceneMergeCard
+                        liveActionCard
+                        referenceBreakdownCard
+                        multilingualCard
+                        promoKitCard
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("进阶制片工具箱 (Wave B)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                }
+            }
+            .fileImporter(isPresented: $showVideoPicker, allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie]) { result in
+                guard case .success(let url) = result else { return }
+                if pickerMode == .liveActionV2V, let sid = v2vTargetShotID ?? dramaStore.project.shots.first?.id {
+                    dramaStore.attachLiveActionVideo(shotID: sid, sourceURL: url, mode: .costumeAndSetSwap)
+                } else {
+                    Task {
+                        referenceBreakdown = await dramaStore.deconstructReferenceVideo(url: url, originalPremise: dramaStore.project.premise, using: chatStore)
+                    }
+                }
+            }
+            .sheet(isPresented: $showSharePromo) {
+                if let url = dramaStore.lastPromoExportURL {
+                    WuMindDramaShareSheet(items: [url])
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var sceneMergeCard: some View {
+        let candidates = dramaStore.sceneMergeCandidates()
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("场次级长镜头合并（10–30s 省漂移）", systemImage: "rectangle.compress.vertical")
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+            if candidates.isEmpty {
+                Text("暂无同场连续 ≥10s 可合并段落。").font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+            } else {
+                ForEach(candidates) { c in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("「\(c.sceneGroup)」连续 \(c.shotIDs.count) 镜 · \(Int(c.totalDurationSeconds.rounded()))s")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                            Spacer()
+                            Button("标记合并组") {
+                                dramaStore.applyLongTakePlaceholderNote(for: c)
+                            }
+                            .font(.caption2.weight(.bold)).foregroundStyle(.black)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
+                        }
+                        Text(c.advisoryReason)
+                            .font(.caption2)
+                            .foregroundStyle(c.isRecommended ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
+                    }
+                    .padding(8)
+                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var liveActionCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("实拍与生成融合（V2V 表演驱动）", systemImage: "person.and.background.dotted")
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+            Text("上传手机实拍表演视频，保留真实表情动作与对白，由可灵模型替换古装/场景/特效。")
+                .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+            Button("为当前首镜导入实拍视频") {
+                v2vTargetShotID = dramaStore.project.shots.first?.id
+                pickerMode = .liveActionV2V
+                showVideoPicker = true
+            }
+            .font(.caption.weight(.bold)).foregroundStyle(.black)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var referenceBreakdownCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("参考视频智能拆片", systemImage: "film.stack")
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+            Button(dramaStore.isRunningIntelligenceTask ? "拆片分析中…" : "导入参考视频提取原创节奏") {
+                pickerMode = .referenceBreakdown
+                showVideoPicker = true
+            }
+            .font(.caption.weight(.bold)).foregroundStyle(.white)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(WuMindStudioTheme.klingTileFill, in: Capsule())
+            if let bd = referenceBreakdown {
+                Text("已识别 \(bd.beats.count) 拍 · \(bd.pacingStyle) · 均镜 \(String(format: "%.1f", bd.avgShotLength))s")
+                    .font(.caption2).foregroundStyle(WuMindStudioTheme.klingLimeStart)
+            }
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var multilingualCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("多语言短剧出海发行", systemImage: "globe")
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+            HStack {
+                Picker("目标语言", selection: $selectedLanguage) {
+                    ForEach(WuMindDistributionLanguage.allCases) { lang in
+                        Text(lang.displayName).tag(lang)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(WuMindStudioTheme.officialCyan)
+                Spacer()
+                Button("一键译制配音") {
+                    Task { _ = await dramaStore.generateMultilingualDubbing(language: selectedLanguage, using: chatStore) }
+                }
+                .font(.caption.weight(.bold)).foregroundStyle(.black)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
+                .disabled(dramaStore.isRunningIntelligenceTask)
+            }
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var promoKitCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("自动宣发制作包（预告 + 竖版海报）", systemImage: "megaphone.fill")
+                .font(.caption.weight(.bold)).foregroundStyle(.white)
+            HStack(spacing: 8) {
+                ForEach([WuMindPromoCutKind.trailer15s, .highlight30s], id: \.self) { kind in
+                    Button(kind.rawValue) {
+                        Task { _ = await dramaStore.exportPromoKit(cutKind: kind) }
+                    }
+                    .font(.caption2.weight(.bold)).foregroundStyle(.black)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
+                    .disabled(dramaStore.isRunningIntelligenceTask)
+                }
+                if dramaStore.lastPromoExportURL != nil {
+                    Button("分享成片") { showSharePromo = true }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(WuMindStudioTheme.officialCyan)
+                }
+            }
+            if let poster = dramaStore.lastPromoPosterImage {
+                Image(uiImage: poster)
+                    .resizable().scaledToFit()
+                    .frame(maxHeight: 160)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+        }
+        .padding(12)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+// MARK: - 5. 视频内精确局部框选编辑
+
+struct WuMindRegionEditSheet: View {
+    @ObservedObject var dramaStore: WuMindShortDramaStore
+    @ObservedObject var chatStore: WuMindStore
+    let shot: WuMindDramaShot
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var targetLabel = "人物面部/表情"
+    @State private var editInstruction = ""
+    @State private var boxX = 0.25
+    @State private var boxY = 0.15
+    @State private var boxW = 0.50
+    @State private var boxH = 0.35
+    @State private var statusMessage: String?
+
+    private var capabilityCheck: WuMindCapabilityValidationResult {
+        let modelID = shot.preferredManagedModelID ?? dramaStore.project.defaultManagedModelID ?? "doubao-seedance-2-6-flash"
+        let klingDirect = chatStore.officialCapabilities?.officialChannels.klingDirect == true
+        return WuMindWaveBProduction.validateRegionEditSupport(modelID: modelID, klingOfficialDirect: klingDirect)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                WuMindStudioTheme.klingCanvas.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        capabilityBanner
+                        regionCanvas
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("目标对象（如：皇帝表情 / 衣服颜色）", text: $targetLabel)
+                                .font(.caption).padding(10)
+                                .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
+                            TextField("局部修改说明（如：由平静改为震惊皱眉，保持背景与其余人物不变）", text: $editInstruction, axis: .vertical)
+                                .font(.caption).lineLimit(2...4).padding(10)
+                                .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        if let statusMessage {
+                            Text(statusMessage).font(.caption2).foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        }
+                        Button("保存局部框选配置") {
+                            let spec = WuMindVideoRegionEditSpec(
+                                targetLabel: targetLabel,
+                                normX: boxX, normY: boxY, normWidth: boxW, normHeight: boxH,
+                                startSeconds: 0, endSeconds: shot.durationSeconds,
+                                editInstruction: editInstruction,
+                                preserveBackground: true
+                            )
+                            let res = dramaStore.saveRegionEditSpec(shotID: shot.id, spec: spec, using: chatStore)
+                            statusMessage = res.supported ? "已保存局部框选掩码配置。" : (res.reason ?? "已保存，但当前模型暂不支持原生掩码提交。")
+                        }
+                        .font(.caption.weight(.bold)).foregroundStyle(.black)
+                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .background(WuMindStudioTheme.klingLimeGradient, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .padding(14)
+                }
+            }
+            .navigationTitle("视频内精确局部编辑")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                }
+            }
+            .onAppear {
+                if let spec = shot.regionEditSpec {
+                    targetLabel = spec.targetLabel
+                    editInstruction = spec.editInstruction
+                    boxX = spec.normX; boxY = spec.normY; boxW = spec.normWidth; boxH = spec.normHeight
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var capabilityBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: capabilityCheck.supported ? "checkmark.seal.fill" : "info.circle.fill")
+                .foregroundStyle(capabilityCheck.supported ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
+            Text(capabilityCheck.supported ? "当前通道支持原生掩码局部控制" : (capabilityCheck.reason ?? "未开通原生掩码"))
+                .font(.caption2).foregroundStyle(.white)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var regionCanvas: some View {
+        GeometryReader { geo in
+            ZStack {
+                if let kf = WuMindCharacterVaultStore.decodeUIImage(from: shot.keyframeImageBase64) {
+                    Image(uiImage: kf).resizable().scaledToFill()
+                } else {
+                    WuMindStudioTheme.klingTileFill
+                }
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(WuMindStudioTheme.klingLimeStart, lineWidth: 2)
+                    .background(WuMindStudioTheme.klingLimeStart.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                    .frame(width: geo.size.width * boxW, height: geo.size.height * boxH)
+                    .position(x: geo.size.width * (boxX + boxW / 2), y: geo.size.height * (boxY + boxH / 2))
+                    .gesture(
+                        DragGesture().onChanged { val in
+                            boxX = max(0, min(1 - boxW, Double(val.location.x / max(1, geo.size.width)) - boxW / 2))
+                            boxY = max(0, min(1 - boxH, Double(val.location.y / max(1, geo.size.height)) - boxH / 2))
+                        }
+                    )
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .frame(height: 220)
+    }
+}
+
+struct WuMindDramaShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
