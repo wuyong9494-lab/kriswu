@@ -80,6 +80,24 @@ public struct WuMindReferenceBeat: Identifiable, Codable, Equatable, Sendable {
         self.pacingNote = pacingNote
         self.conflictBeat = conflictBeat
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, index, startSeconds, endSeconds, framing, cameraMotion, pacingNote, conflictBeat
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(),
+            index: try c.decodeIfPresent(Int.self, forKey: .index) ?? 1,
+            startSeconds: try c.decodeIfPresent(Double.self, forKey: .startSeconds) ?? 0,
+            endSeconds: try c.decodeIfPresent(Double.self, forKey: .endSeconds) ?? 4,
+            framing: try c.decodeIfPresent(String.self, forKey: .framing) ?? "近景",
+            cameraMotion: try c.decodeIfPresent(String.self, forKey: .cameraMotion) ?? "缓慢推镜",
+            pacingNote: try c.decodeIfPresent(String.self, forKey: .pacingNote) ?? "",
+            conflictBeat: try c.decodeIfPresent(String.self, forKey: .conflictBeat) ?? ""
+        )
+    }
 }
 
 public struct WuMindReferenceBreakdown: Codable, Equatable, Sendable {

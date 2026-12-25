@@ -853,11 +853,15 @@ private struct RootWuMindWorkspaceView: View {
             }
             .onPreferenceChange(TabBarTopKey.self) { tabBarTop = $0 }
             .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: "ext.\(externalTab.rawValue)") ? .infinity : tabBarTop)
+            .fontDesign(.default)
+            .preferredColorScheme(.dark)
         } else {
             WuMindWorkspaceView(
                 onClose: nil,
                 onReturnHome: onReturnHome
             )
+            .fontDesign(.default)
+            .preferredColorScheme(.dark)
         }
     }
 

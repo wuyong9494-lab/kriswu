@@ -219,7 +219,11 @@ struct WuMindWorkspaceNavigationRoot: View {
             }
             .navigationDestination(for: WuMindWorkspaceView.ToolboxDestination.self) { dest in
                 dest.page
+                    .background(WuMindStudioTheme.cinemaBG)
+                    .preferredColorScheme(.dark)
+                    .fontDesign(.default)
                     .toolbar(.visible, for: .navigationBar)
+                    .toolbarBackground(WuMindStudioTheme.cinemaBG, for: .navigationBar)
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
@@ -1483,162 +1487,102 @@ private struct WuMindTopBarView: View {
     let onClose: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 0) {
-            if let onReturnHome {
-                Button(action: onReturnHome) {
-                    HStack(spacing: 3) {
+        HStack(spacing: 4) {
+            HStack(spacing: 0) {
+                if let onReturnHome {
+                    Button(action: onReturnHome) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .bold))
-                        Text("首页").font(DS.Font.callout)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .foregroundStyle(.primary)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回总工作区")
+                    .accessibilityIdentifier("wumind.backToHome")
+                }
+
+                Button(action: onToggleDrawer) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("返回首页")
-                .accessibilityIdentifier("wumind.backToHome")
+                .accessibilityLabel("历史对话")
+                .accessibilityIdentifier("wumind.sidebar.open")
             }
 
-            Button(action: onToggleDrawer) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("历史对话侧边栏")
-            .accessibilityIdentifier("wumind.sidebar.open")
+            Spacer(minLength: 8)
 
-            Spacer(minLength: 2)
-
-                Button(action: onOpenModelHub) {
-                ViewThatFits(in: .horizontal) {
-                    WuMindHeaderModelPickerLabel(
-                        store: store,
-                        compactModelName: compactHeaderModelName,
-                        showBrandPrefix: true,
-                        showModel: true
-                    )
-                    WuMindHeaderModelPickerLabel(
-                        store: store,
-                        compactModelName: compactHeaderModelName,
-                        showBrandPrefix: false,
-                        showModel: true
-                    )
-                    WuMindHeaderModelPickerLabel(
-                        store: store,
-                        compactModelName: compactHeaderModelName,
-                        showBrandPrefix: true,
-                        showModel: false
-                    )
-                    Text(compactHeaderModelName.isEmpty ? "YONG" : compactHeaderModelName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .tracking(compactHeaderModelName.isEmpty ? 0.8 : 0)
-                        .foregroundStyle(Color.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .padding(.horizontal, 6)
-                }
-                .frame(minHeight: 36)
+            Button(action: onOpenModelHub) {
+                WuMindHeaderModelPickerLabel(
+                    store: store,
+                    compactModelName: compactHeaderModelName,
+                    showBrandPrefix: false,
+                    showModel: true
+                )
+                .frame(minHeight: 40)
                 .contentShape(Capsule())
-                .background(Color(red: 0.071, green: 0.071, blue: 0.082), in: Capsule()) // #121215
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                .background(WuMindStudioTheme.cinemaSurface, in: Capsule())
+                .overlay(Capsule().strokeBorder(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
             }
             .buttonStyle(.plain)
             .disabled(generating)
             .accessibilityLabel("切换模型，当前 \(headerModelTitle)")
             .accessibilityIdentifier("wumind.model.picker")
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 8)
 
-            HStack(spacing: 0) {
-                Button(action: onToggleTemporaryChat) {
-                    Image(systemName: isTemporaryChat ? "eye.slash.fill" : "eye.slash")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(isTemporaryChat ? WuMindStudioTheme.flagshipAmber : WuMindStudioTheme.cinemaTextPrimary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(generating)
-                .accessibilityLabel(isTemporaryChat ? "退出临时聊天" : "开启临时聊天")
-                .accessibilityIdentifier("wumind.tempChat.toggle")
-
+            Menu {
                 Button(action: onNewChat) {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 14.5, weight: .medium))
-                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                    Label("新建对话", systemImage: "square.and.pencil")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("新建对话")
-                .accessibilityIdentifier("wumind.chat.new")
-
-                if hasTurns && selectedMainTab == .chat {
-                    Button(action: onBackToWuMindHome) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("返回 Yong 主页")
-                    .accessibilityIdentifier("wumind.chat.backHome")
-                } else if let onClose {
+                Button(action: onToggleTemporaryChat) {
+                    Label(isTemporaryChat ? "退出临时聊天" : "开启临时聊天", systemImage: isTemporaryChat ? "eye" : "eye.slash")
+                }
+                if let onClose {
+                    Divider()
                     Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                        Label("返回上一页", systemImage: "xmark")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("返回值班首页")
-                    .accessibilityIdentifier("wumind.close")
                 }
+            } label: {
+                Image(systemName: isTemporaryChat ? "eye.slash.fill" : "square.and.pencil")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(isTemporaryChat ? WuMindStudioTheme.flagshipAmber : WuMindStudioTheme.cinemaTextPrimary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            } primaryAction: {
+                onNewChat()
             }
+            .accessibilityLabel("新建对话")
+            .accessibilityIdentifier("wumind.chat.new")
         }
-        .padding(.horizontal, DS.Space.xs)
-        .padding(.vertical, DS.Space.xxs)
-        .background(Color.black)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(WuMindStudioTheme.cinemaBG)
     }
 }
 
 private struct WuMindHeaderModelPickerLabel: View {
     @ObservedObject var store: WuMindStore
     let compactModelName: String
-    var showBrandPrefix: Bool = true
+    var showBrandPrefix: Bool = false
     let showModel: Bool
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(store.channel == .managed ? WuMindStudioTheme.economyGreen : store.activeProviderForDisplay.brandColor)
-                .frame(width: 6, height: 6)
-            if showBrandPrefix {
-                Text("YONG")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(Color.white)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            if showModel {
-                Text(showBrandPrefix ? "· \(compactModelName)" : compactModelName)
-                    .font(.system(size: showBrandPrefix ? 12.5 : 13, weight: showBrandPrefix ? .regular : .medium))
-                    .foregroundStyle(showBrandPrefix ? WuMindStudioTheme.cinemaTextSecondary : Color.white)
-                    .lineLimit(1)
-            }
+        HStack(spacing: 6) {
+            Text(compactModelName.isEmpty ? "Yong" : compactModelName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                .lineLimit(1)
             Image(systemName: "chevron.down")
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
         }
-        .padding(.horizontal, showModel ? 12 : 10)
-        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 14)
     }
 }
 
@@ -1654,18 +1598,18 @@ private struct WuMindMainTabSwitcherBarView: View {
                 Button {
                     onDismissKeyboard()
                     Haptics.select()
-                    withAnimation(.easeInOut(duration: 0.16)) {
+                    withAnimation(.easeInOut(duration: 0.18)) {
                         selectedMainTab = tab
                     }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.iconName)
-                            .font(.system(size: 17, weight: active ? .semibold : .regular))
+                            .font(.system(size: 18, weight: active ? .semibold : .regular))
                         Text(tab.rawValue)
-                            .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                            .font(.caption2.weight(active ? .semibold : .regular))
                     }
-                    .foregroundStyle(active ? WuMindStudioTheme.klingLimeStart : Color(red: 0.44, green: 0.45, blue: 0.49))
-                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(active ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.cinemaTextSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 54)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1673,12 +1617,13 @@ private struct WuMindMainTabSwitcherBarView: View {
                 .accessibilityIdentifier(tab.accessibilityID)
             }
         }
-        .frame(maxWidth: 470)
+        .frame(maxWidth: 480)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
-        .background(WuMindStudioTheme.klingComposerFill.opacity(0.96))
+        .background(.ultraThinMaterial)
+        .background(WuMindStudioTheme.cinemaSurface.opacity(0.82))
         .background(alignment: .top) {
-            Rectangle().fill(WuMindStudioTheme.klingRimBorder).frame(height: 0.65)
+            Rectangle().fill(WuMindStudioTheme.cinemaBorder).frame(height: 0.5)
         }
     }
 }
@@ -2416,144 +2361,65 @@ private struct WuMindWelcomeCanvasView: View {
 
     @State private var recentWork: WuMindLocalWork? = nil
 
+    private var greetingLine: String {
+        if isTemporaryChat { return "临时对话，离开后不会保存记录" }
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+        case 5..<12: return "早上好，有什么我可以帮你？"
+        case 12..<18: return "下午好，有什么我可以帮你？"
+        case 18..<23: return "晚上好，有什么我可以帮你？"
+        default: return "夜深了，有什么我可以帮你？"
+        }
+    }
+
     var body: some View {
-        let isInternal = !AppAccountManager.shared.isExternalRestricted && !isStandaloneFullScreen
-        VStack(alignment: .leading, spacing: DS.Space.m) {
-            Spacer(minLength: DS.Space.m)
-            Text(isTemporaryChat ? "临时聊天" : "今天想聊点什么？")
-                .font(DS.Font.display)
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 14) {
+            Spacer(minLength: 48)
+
+            Text("Yong")
+                .font(.system(size: 34, weight: .semibold, design: .default))
+                .tracking(-0.4)
+                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+
+            Text(greetingLine)
+                .font(.body)
+                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("wumind.chat.greeting")
 
-            if !isTemporaryChat {
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: DS.Space.s),
-                        GridItem(.flexible(), spacing: DS.Space.s),
-                    ],
-                    spacing: DS.Space.s
-                ) {
-                    if isInternal {
-                        WuMindWelcomeScenarioCard(
-                            title: "查今天的值班",
-                            subtitle: "谁值班 · 休假 · 调班",
-                            icon: "calendar",
-                            tint: .indigo,
-                            id: "wumind.starter.dutyToday",
-                            elevatedSurface: elevatedSurface,
-                            subtleBorder: subtleBorder
-                        ) {
-                            draftState.setText("今天谁值班、哪组休息、谁请假或出差？")
-                            composerFocused.wrappedValue = true
-                        }
-                    } else {
-                        WuMindWelcomeScenarioCard(
-                            title: "联网查资料",
-                            subtitle: "多源检索 · 标注出处",
-                            icon: "globe",
-                            tint: .blue,
-                            id: "wumind.starter.webResearch",
-                            elevatedSurface: elevatedSurface,
-                            subtleBorder: subtleBorder
-                        ) {
-                            store.webSearchEnabled = true
-                            store.resetWebSearchAfterNextTurn = true
-                            draftState.setText("请帮我联网查证并整理最新进展，标注原文来源：")
-                            composerFocused.wrappedValue = true
-                        }
+            if !isTemporaryChat, let recentWork {
+                Button {
+                    Haptics.tap()
+                    onOpenRecentWork(recentWork.id)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: recentWork.workType.iconName)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        Text("继续：\(recentWork.title.isEmpty ? recentWork.workType.title : recentWork.title)")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
                     }
-
-                    WuMindWelcomeScenarioCard(
-                        title: "商业 PPT",
-                        subtitle: "大纲到可编辑幻灯片",
-                        icon: "rectangle.on.rectangle.angled",
-                        tint: .orange,
-                        id: "wumind.starter.ppt",
-                        elevatedSurface: elevatedSurface,
-                        subtleBorder: subtleBorder
-                    ) {
-                        onSelectChatBuild(.ppt)
-                        draftState.setText("帮我生成一份 10 页汇报 PPT，主题是：")
-                    }
-
-                    WuMindWelcomeScenarioCard(
-                        title: "创意生图",
-                        subtitle: "海报 · 写实 · 概念图",
-                        icon: "photo.on.rectangle.angled",
-                        tint: .pink,
-                        id: "wumind.starter.image",
-                        elevatedSurface: elevatedSurface,
-                        subtleBorder: subtleBorder
-                    ) {
-                        onSelectChatBuild(.image)
-                        draftState.setText("生成一张高质感视觉图：")
-                    }
-
-                    if isInternal {
-                        WuMindWelcomeScenarioCard(
-                            title: "深度调研",
-                            subtitle: "联网核验 · 结构研报",
-                            icon: "magnifyingglass.circle",
-                            tint: .teal,
-                            id: "wumind.starter.research",
-                            elevatedSurface: elevatedSurface,
-                            subtleBorder: subtleBorder
-                        ) {
-                            store.webSearchEnabled = true
-                            store.resetWebSearchAfterNextTurn = true
-                            store.agentModeEnabled = true
-                            draftState.setText("请联网深度调研以下主题并附原始链接：")
-                            composerFocused.wrappedValue = true
-                        }
-                    } else {
-                        WuMindWelcomeScenarioCard(
-                            title: "交互小应用",
-                            subtitle: "单文件 HTML 可视化",
-                            icon: "chevron.left.forwardslash.chevron.right",
-                            tint: .purple,
-                            id: "wumind.starter.code",
-                            elevatedSurface: elevatedSurface,
-                            subtleBorder: subtleBorder
-                        ) {
-                            onSelectChatBuild(.code)
-                            draftState.setText("帮我做一个简洁可交互的网页小工具：")
-                        }
-                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 44)
+                    .background(WuMindStudioTheme.cinemaSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
                 }
-
-                if let recentWork {
-                    Button {
-                        Haptics.tap()
-                        onOpenRecentWork(recentWork.id)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: recentWork.workType.iconName)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.indigo)
-                            Text("继续最近作品：\(recentWork.title.isEmpty ? recentWork.workType.title : recentWork.title)")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(elevatedSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.8))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("wumind.starter.recentWork")
-                }
+                .buttonStyle(.plain)
+                .padding(.top, 12)
+                .accessibilityIdentifier("wumind.starter.recentWork")
             }
-            Spacer(minLength: DS.Space.m)
+
+            Spacer(minLength: 48)
         }
-        .padding(.horizontal, DS.Space.xs)
-        .frame(maxWidth: DS.readableWidth, alignment: .leading)
+        .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
+        .frame(maxWidth: DS.readableWidth, alignment: .center)
         .frame(maxWidth: .infinity)
         .task(id: store.currentStorageOwnerID) {
             guard !AppStore.isDemo else {

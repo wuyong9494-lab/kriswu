@@ -48,32 +48,31 @@ struct WuMindStudioHubView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Lean single-row pure-black Studio switcher
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(StudioSection.allCases) { sec in
                     let active = selectedSection == sec
                     Button {
                         Haptics.select()
-                        withAnimation(.easeInOut(duration: 0.16)) {
+                        withAnimation(.easeInOut(duration: 0.18)) {
                             selectedSection = sec
                         }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: sec.icon)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                             Text(sec.rawValue)
-                                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                                .font(.subheadline.weight(active ? .semibold : .medium))
                         }
                         .foregroundStyle(active ? Color.black : WuMindStudioTheme.cinemaTextSecondary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 38)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(active ? AnyShapeStyle(WuMindStudioTheme.klingLimeGradient) : AnyShapeStyle(WuMindStudioTheme.klingTileFill))
+                                .fill(active ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.cinemaSurface)
                         )
                         .overlay(
                             Capsule(style: .continuous)
-                                .stroke(active ? Color.clear : WuMindStudioTheme.klingRimBorder, lineWidth: 0.65)
+                                .stroke(active ? Color.clear : WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
                         )
                     }
                     .buttonStyle(.plain)
@@ -81,26 +80,9 @@ struct WuMindStudioHubView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
             .padding(.top, 8)
-            .padding(.bottom, 8)
-            .background(Color.clear)
-
-            if selectedSection != .tools {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(WuMindStudioTheme.klingLimeStart)
-                        .frame(width: 5.5, height: 5.5)
-                    Text("YONG · \(WuMindStudioTheme.brandTagline)")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                        .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
-                .background(Color.clear)
-            }
+            .padding(.bottom, 10)
 
             switch selectedSection {
             case .video:
@@ -108,11 +90,10 @@ struct WuMindStudioHubView: View {
             case .drama:
                 ScrollView {
                     WuMindShortDramaView(showingAPIConfig: $showingDramaAPIConfig)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
+                        .padding(.vertical, 12)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .background(Color.clear)
             case .image:
                 AIImageToolView()
             case .tools:
@@ -130,12 +111,18 @@ struct WuMindStudioHubView: View {
                     onOpenSettings: onOpenSettings,
                     onSwitchToWorks: onSwitchToWorks,
                     onStartDeepResearch: onStartDeepResearch,
-                    onOpenConversation: onOpenConversation
+                    onOpenConversation: onOpenConversation,
+                    onSelectDrama: {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            selectedSection = .drama
+                        }
+                    }
                 )
             }
         }
-        .background(YongAmbientCanvas())
+        .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .fontDesign(.default)
         .sheet(isPresented: $showingDramaAPIConfig) {
             WuMindShortDramaAPISheet()
                 .preferredColorScheme(.dark)

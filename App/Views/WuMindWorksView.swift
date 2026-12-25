@@ -101,6 +101,9 @@ struct WuMindWorksView: View {
                 )
             }
         }
+        .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .fontDesign(.default)
         .sheet(item: $activeWork) { work in
             WuMindWorkDetailSheetHostView(
                 work: work,

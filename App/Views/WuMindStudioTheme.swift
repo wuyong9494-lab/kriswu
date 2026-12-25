@@ -1,62 +1,76 @@
 import SwiftUI
 import UIKit
 
-/// Unified Kling-Grade Obsidian-Emerald Darkroom & Yong Brand Design System (iOS 16.2+ compatible).
-/// Matches the `IMG_4636.png` signature aesthetic strictly across Yong (NEVER alters the Duty app theme):
-/// - Deep obsidian-charcoal base (`#060708`) with subtle emerald darkroom radial mist
-/// - Floating rounded glass composer cards (`#131518`) with crisp `0.8pt` luminous hairline rim
-/// - Square `+ 首帧` / `+ 尾帧` drop-tiles (`#1D2024`, rounded `12pt`) with `⇄` swap control
-/// - Restrained signature Electric-Lime primary CTAs (`#9EF524` → `#5CE62E`) with bold `#000000` labels
+/// Unified **Yong Obsidian** Flagship Design System (iOS 16.2+ compatible).
+/// Restrained obsidian darkroom aesthetic strictly scoped to Yong (NEVER alters On Duty or Games):
+/// - Canvas: Obsidian Black `#08090B`
+/// - Level-1 Surface: Graphite `#15171A` (20pt radius)
+/// - Level-2 Overlay: Elevated Graphite `#202328` (12pt radius)
+/// - Primary Ink: Platinum White `#F2F3F5`
+/// - Secondary Ink: High-contrast neutral gray `#A1A6B0`
+/// - Brand Accent: Yong Electric-Lime `#9EF524` (strictly for active states & key CTAs)
+/// - Typography: Native iOS SF Pro (`.default`, non-rounded) with Dynamic Type support
 enum WuMindStudioTheme {
     static let brandName = "Yong"
-    static let brandTagline = "20+ 全球引擎单钱包混拍 · 按秒现结永不过期"
+    static let brandTagline = "你的全能 AI 创作伙伴"
 
-    // Kling-Grade Obsidian-Emerald Palette
-    static let klingCanvas = Color(red: 0.024, green: 0.027, blue: 0.031)           // #060708
-    static let klingMistEmerald = Color(red: 0.075, green: 0.235, blue: 0.145)      // subtle darkroom glow
-    static let klingComposerFill = Color(red: 0.075, green: 0.082, blue: 0.094)     // #131518
-    static let klingTileFill = Color(red: 0.114, green: 0.125, blue: 0.141)         // #1D2024
-    static let klingRimBorder = Color.white.opacity(0.13)
+    // Yong Obsidian Palette
+    static let klingCanvas = Color(red: 0.031, green: 0.035, blue: 0.043)           // #08090B
+    static let klingMistEmerald = Color(red: 0.04, green: 0.06, blue: 0.05)         // ultra-subtle neutral darkroom tint
+    static let klingComposerFill = Color(red: 0.082, green: 0.090, blue: 0.102)     // #15171A
+    static let klingTileFill = Color(red: 0.125, green: 0.137, blue: 0.157)         // #202328
+    static let klingRimBorder = Color.white.opacity(0.08)
     static let klingLimeStart = Color(red: 0.62, green: 0.96, blue: 0.14)           // #9EF524
-    static let klingLimeEnd = Color(red: 0.36, green: 0.90, blue: 0.18)             // #5CE62E
+    static let klingLimeEnd = Color(red: 0.48, green: 0.90, blue: 0.16)             // restrained lime end
     static let klingLimeGradient = LinearGradient(
         colors: [klingLimeStart, klingLimeEnd],
         startPoint: .leading,
         endPoint: .trailing
     )
 
-    // Unified Surface Tokens (referenced throughout Yong tabs)
-    static let cinemaBG = klingCanvas
-    static let cinemaSurface = klingComposerFill                                    // #131518
-    static let cinemaElevated = klingTileFill                                       // #1D2024
-    static let cinemaElevatedHigh = Color(red: 0.15, green: 0.165, blue: 0.185)     // #262A2F
-    static let cinemaTrack = Color(red: 0.059, green: 0.067, blue: 0.075)           // #0F1113
+    // Unified Surface Tokens (referenced throughout Yong tabs & studios)
+    static let cinemaBG = klingCanvas                                               // #08090B
+    static let cinemaSurface = klingComposerFill                                    // #15171A
+    static let cinemaElevated = klingTileFill                                       // #202328
+    static let cinemaElevatedHigh = Color(red: 0.157, green: 0.173, blue: 0.196)    // #282C32
+    static let cinemaTrack = Color(red: 0.063, green: 0.067, blue: 0.078)           // #101114
     static let cinemaBorder = klingRimBorder
-    static let cinemaHairline = Color.white.opacity(0.065)
+    static let cinemaHairline = Color.white.opacity(0.06)
 
-    // Editorial SF Pro Typography Colors
-    static let cinemaTextPrimary = Color.white
-    static let cinemaTextSecondary = Color(red: 0.56, green: 0.57, blue: 0.61)      // #8F919B
-    static let cinemaTextTertiary = Color(red: 0.37, green: 0.39, blue: 0.43)       // #5E636E
+    // Platinum & High-Contrast Neutral Typography Colors
+    static let cinemaTextPrimary = Color(red: 0.949, green: 0.953, blue: 0.961)     // #F2F3F5
+    static let cinemaTextSecondary = Color(red: 0.631, green: 0.651, blue: 0.690)   // #A1A6B0
+    static let cinemaTextTertiary = Color(red: 0.431, green: 0.455, blue: 0.502)    // #6E7480
 
     // Restrained Semantic Accents
     static let accent = klingLimeStart
     static let economyGreen = Color(red: 0.45, green: 0.92, blue: 0.24)
     static let flagshipAmber = Color(red: 0.96, green: 0.67, blue: 0.25)
     static let dangerRed = Color(red: 1.0, green: 0.27, blue: 0.23)                 // #FF453A
-    static let dangerSurface = Color(red: 0.105, green: 0.043, blue: 0.051)
-    static let dangerBorder = Color(red: 1.0, green: 0.27, blue: 0.23).opacity(0.35)
+    static let dangerSurface = Color(red: 0.115, green: 0.048, blue: 0.056)
+    static let dangerBorder = Color(red: 1.0, green: 0.27, blue: 0.23).opacity(0.32)
     static let officialCyan = Color(red: 0.35, green: 0.80, blue: 0.98)
 
-    /// Crisp non-rounded SF Pro editorial typography scale for Yong.
+    /// Unified 8pt spacing, 20pt page horizontal margin, and crisp corner radii.
+    enum Layout {
+        static let pageHorizontal: CGFloat = 20
+        static let space1: CGFloat = 8
+        static let space2: CGFloat = 16
+        static let space3: CGFloat = 24
+        static let smallRadius: CGFloat = 12
+        static let cardRadius: CGFloat = 20
+        static let minTouchTarget: CGFloat = 44
+    }
+
+    /// Native iOS SF Pro Dynamic Type editorial typography scale (non-rounded).
     enum Typo {
-        static let display = Font.system(size: 22, weight: .semibold, design: .default)
-        static let section = Font.system(size: 16, weight: .semibold, design: .default)
-        static let cardTitle = Font.system(size: 14.5, weight: .semibold, design: .default)
-        static let body = Font.system(size: 13.5, weight: .regular, design: .default)
-        static let subbody = Font.system(size: 12.5, weight: .regular, design: .default)
-        static let meta = Font.system(size: 11.5, weight: .medium, design: .default).monospacedDigit()
-        static let micro = Font.system(size: 10.5, weight: .semibold, design: .default).monospacedDigit()
+        static let display = Font.title2.weight(.semibold)
+        static let section = Font.headline.weight(.semibold)
+        static let cardTitle = Font.body.weight(.semibold)
+        static let body = Font.body
+        static let subbody = Font.subheadline
+        static let meta = Font.footnote.monospacedDigit()
+        static let micro = Font.caption.weight(.medium).monospacedDigit()
     }
 
     static func tierColor(for tier: String) -> Color {
@@ -68,36 +82,19 @@ enum WuMindStudioTheme {
     }
 }
 
-/// Deep obsidian-charcoal ambient canvas with soft emerald darkroom mist (`IMG_4636.png` backdrop).
+/// Quiet, distraction-free Obsidian Black (`#08090B`) canvas.
 struct YongAmbientCanvas: View {
-    var intensity: Double = 0.28
+    var intensity: Double = 0.0
 
     var body: some View {
-        ZStack {
-            WuMindStudioTheme.klingCanvas
-            RadialGradient(
-                colors: [
-                    WuMindStudioTheme.klingMistEmerald.opacity(intensity),
-                    WuMindStudioTheme.klingMistEmerald.opacity(intensity * 0.35),
-                    Color.clear
-                ],
-                center: UnitPoint(x: 0.52, y: 0.36),
-                startRadius: 20,
-                endRadius: 420
-            )
-            LinearGradient(
-                colors: [Color.black.opacity(0.35), Color.clear, Color.black.opacity(0.45)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-        .ignoresSafeArea()
+        WuMindStudioTheme.cinemaBG
+            .ignoresSafeArea()
     }
 }
 
-/// Floating glass composer surface (`22pt` rounded `#131518` with `0.8pt` luminous hairline rim).
+/// Floating glass composer / toolbar surface (`20pt` rounded graphite with subtle material translucency).
 struct YongFloatingComposerSurface<Content: View>: View {
-    var cornerRadius: CGFloat = 22
+    var cornerRadius: CGFloat = WuMindStudioTheme.Layout.cardRadius
     var padding: CGFloat = 12
     @ViewBuilder let content: () -> Content
 
@@ -106,22 +103,15 @@ struct YongFloatingComposerSurface<Content: View>: View {
             content()
         }
         .padding(padding)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .background(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(WuMindStudioTheme.klingComposerFill.opacity(0.96))
+                .fill(WuMindStudioTheme.cinemaSurface.opacity(0.88))
         )
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.18), Color.white.opacity(0.08)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
+                .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.6)
         )
-        .shadow(color: Color.black.opacity(0.68), radius: 24, x: 0, y: 10)
     }
 }
 
@@ -246,65 +236,66 @@ struct YongKeyframePairBar<Trailing: View>: View {
     }
 }
 
-/// Signature Electric-Lime primary button (`#9EF524` → `#5CE62E` fill + crisp `#000000` bold text).
+/// Restrained Yong Electric-Lime primary CTA (`#9EF524` fill + high-contrast `#000000` label).
 struct YongPrimaryButtonStyle: ButtonStyle {
     var compact: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: compact ? 12 : 13.5, weight: .bold))
+            .font(compact ? .subheadline.weight(.semibold) : .body.weight(.semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.85)
             .foregroundStyle(Color.black)
-            .padding(.horizontal, compact ? 12 : 16)
-            .padding(.vertical, compact ? 6.5 : 10)
+            .padding(.horizontal, compact ? 14 : 18)
+            .padding(.vertical, compact ? 8 : 11)
+            .frame(minHeight: compact ? 36 : 44)
             .background(
-                WuMindStudioTheme.klingLimeGradient.opacity(configuration.isPressed ? 0.80 : 1.0),
-                in: RoundedRectangle(cornerRadius: compact ? 999 : 12, style: .continuous)
+                WuMindStudioTheme.klingLimeStart.opacity(configuration.isPressed ? 0.82 : 1.0),
+                in: RoundedRectangle(cornerRadius: compact ? 999 : WuMindStudioTheme.Layout.smallRadius, style: .continuous)
             )
-            .shadow(color: WuMindStudioTheme.klingLimeStart.opacity(configuration.isPressed ? 0.12 : 0.24), radius: 10, x: 0, y: 3)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
-/// Sleek graphite hairline secondary button (`#1D2024` fill + `0.75pt` luminous rim + `#F2F2F7` text).
+/// Quiet graphite secondary button (`#202328` fill + platinum white text).
 struct YongSecondaryButtonStyle: ButtonStyle {
     var compact: Bool = false
     var destructive: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
         let fill = destructive
-            ? Color(red: 0.125, green: 0.063, blue: 0.071)
-            : WuMindStudioTheme.klingTileFill
+            ? WuMindStudioTheme.dangerSurface
+            : WuMindStudioTheme.cinemaElevated
         let stroke = destructive
-            ? WuMindStudioTheme.dangerRed.opacity(0.38)
-            : WuMindStudioTheme.klingRimBorder
+            ? WuMindStudioTheme.dangerBorder
+            : WuMindStudioTheme.cinemaBorder
         let fg = destructive
             ? Color(red: 1.0, green: 0.41, blue: 0.38)
-            : Color(red: 0.95, green: 0.95, blue: 0.97)
+            : WuMindStudioTheme.cinemaTextPrimary
 
         return configuration.label
-            .font(.system(size: compact ? 11.5 : 13, weight: .medium))
+            .font(compact ? .subheadline.weight(.medium) : .body.weight(.medium))
             .lineLimit(1)
             .minimumScaleFactor(0.85)
             .foregroundStyle(fg)
-            .padding(.horizontal, compact ? 10 : 12)
-            .padding(.vertical, compact ? 6 : 9)
+            .padding(.horizontal, compact ? 12 : 16)
+            .padding(.vertical, compact ? 7 : 10)
+            .frame(minHeight: compact ? 34 : 44)
             .background(
                 fill.opacity(configuration.isPressed ? 0.72 : 1.0),
-                in: RoundedRectangle(cornerRadius: compact ? 9 : 12, style: .continuous)
+                in: RoundedRectangle(cornerRadius: WuMindStudioTheme.Layout.smallRadius, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: compact ? 9 : 12, style: .continuous)
-                    .stroke(stroke, lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: WuMindStudioTheme.Layout.smallRadius, style: .continuous)
+                    .stroke(stroke, lineWidth: 0.5)
             )
             .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
-/// Disciplined monochrome status pill with a single 5.5pt colored indicator dot.
+/// Disciplined monochrome status pill with a single indicator dot.
 struct YongDotBadge: View {
     let text: String
     var dotColor: Color = WuMindStudioTheme.economyGreen
@@ -313,38 +304,34 @@ struct YongDotBadge: View {
         HStack(spacing: 5) {
             Circle()
                 .fill(dotColor)
-                .frame(width: 5.5, height: 5.5)
+                .frame(width: 6, height: 6)
             Text(text)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(Color(red: 0.90, green: 0.90, blue: 0.92))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 7.5)
-        .padding(.vertical, 3.5)
-        .background(WuMindStudioTheme.klingTileFill.opacity(0.9), in: Capsule(style: .continuous))
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.6)
-        )
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(WuMindStudioTheme.cinemaElevated, in: Capsule(style: .continuous))
     }
 }
 
-/// Neutral `#131518` obsidian-glass card container with `0.75pt` luminous hairline rim.
+/// Quiet `#15171A` Graphite card container (`20pt` radius, crisp `0.5pt` hairline border, zero glow).
 struct YongObsidianCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = 18
-    var padding: CGFloat = 14
-    var borderColor: Color = WuMindStudioTheme.klingRimBorder
+    var cornerRadius: CGFloat = WuMindStudioTheme.Layout.cardRadius
+    var padding: CGFloat = 16
+    var borderColor: Color = WuMindStudioTheme.cinemaBorder
 
     func body(content: Content) -> some View {
         content
             .padding(padding)
             .background(
-                WuMindStudioTheme.klingComposerFill.opacity(0.94),
+                WuMindStudioTheme.cinemaSurface,
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(borderColor, lineWidth: 0.75)
+                    .stroke(borderColor, lineWidth: 0.5)
             )
     }
 }

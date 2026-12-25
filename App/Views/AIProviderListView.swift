@@ -54,7 +54,10 @@ struct AIProviderListView: View {
             }
             .accessibilityIdentifier("ai.tools." + studio.id)
         }
-        .appList()
+        .scrollContentBackground(.hidden)
+        .background(WuMindStudioTheme.cinemaBG)
+        .preferredColorScheme(.dark)
+        .fontDesign(.default)
         .navigationTitle("工具")
         .navigationBarTitleDisplayMode(.inline)
     }

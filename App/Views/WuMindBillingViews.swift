@@ -74,11 +74,14 @@ struct WuMindWalletSheet: View {
                     }
                 }
                 pricingTableSection
-                gatewayEndpointSection
+                if let gwSecret = Keychain.wuMindGatewayAdminSecret(for: store.gatewayBaseURL), !gwSecret.isEmpty {
+                    gatewayEndpointSection
+                }
             }
-            .appList()
+            .scrollContentBackground(.hidden)
+            .background(WuMindStudioTheme.cinemaBG)
             .scrollDismissesKeyboard(.immediately)
-            .navigationTitle("Yong 钱包与计费")
+            .navigationTitle("Yong 钱包")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if store.hasGatewayURL {
@@ -86,6 +89,7 @@ struct WuMindWalletSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
+                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -129,6 +133,8 @@ struct WuMindWalletSheet: View {
                 }
             }
         }
+        .preferredColorScheme(.dark)
+        .fontDesign(.default)
     }
 
     private var rechargeGuideButton: some View {
