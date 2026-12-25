@@ -2631,13 +2631,30 @@ struct WuMindShortDramaView: View {
     private func exportedMP4Card(url: URL) -> some View {
         AppSectionCard(title: "已导出 \(dramaStore.project.aspectRatio.rawValue) MP4（已归档至作品库）") {
             if let summary = dramaStore.lastExportSummary {
+                let allIncluded = summary.includedShotCount == summary.totalShotCount
+                let durationOK = WuMindShortDramaEngine.isStrictMasterDurationCompliant(
+                    actualSeconds: summary.verifiedDurationSeconds,
+                    targetSeconds: dramaStore.project.targetDurationSeconds
+                )
+                let qaSummary = WuMindShortDramaEngine.buildEpisodeQASummary(for: dramaStore.project)
+                let isStrictMaster = allIncluded && durationOK && qaSummary.failedShots == 0
+                let badgeText: String = {
+                    if isStrictMaster {
+                        return "完整成片 · \(summary.includedShotCount)/\(summary.totalShotCount) 镜"
+                    }
+                    if allIncluded && !durationOK {
+                        return String(format: "全镜·时长偏差(%.1f/%ds)", summary.verifiedDurationSeconds, dramaStore.project.targetDurationSeconds)
+                    }
+                    if allIncluded && qaSummary.failedShots > 0 {
+                        return "全镜·\(qaSummary.failedShots)镜质检未过"
+                    }
+                    return "粗剪 · \(summary.includedShotCount)/\(summary.totalShotCount) 镜"
+                }()
                 HStack(spacing: 8) {
                     capabilityPill(
-                        icon: summary.includedShotCount == summary.totalShotCount ? "checkmark.seal.fill" : "exclamationmark.triangle.fill",
-                        text: summary.includedShotCount == summary.totalShotCount
-                            ? "完整成片 · \(summary.includedShotCount)/\(summary.totalShotCount) 镜"
-                            : "粗剪 · \(summary.includedShotCount)/\(summary.totalShotCount) 镜",
-                        color: summary.includedShotCount == summary.totalShotCount ? .green : .orange
+                        icon: isStrictMaster ? "checkmark.seal.fill" : "exclamationmark.triangle.fill",
+                        text: badgeText,
+                        color: isStrictMaster ? .green : .orange
                     )
                     capabilityPill(
                         icon: "clock.fill",

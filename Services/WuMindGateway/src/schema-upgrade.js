@@ -364,6 +364,23 @@ async function runAdditiveUpgrades(env) {
     )`
   ).run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_model_quality_category ON model_quality_stats(scene_category, passed_count DESC)").run();
+
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS model_quality_samples (
+      job_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      upstream_route TEXT,
+      scene_category TEXT NOT NULL,
+      passed INTEGER NOT NULL,
+      qa_score REAL NOT NULL,
+      billed_seconds REAL NOT NULL,
+      cost_micros INTEGER NOT NULL,
+      failure_reason TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`
+  ).run();
 }
 
 /** Auto-derived from the upgrade routine source (see `ensureSchemaUpgraded`). */

@@ -2307,14 +2307,17 @@ extension WuMindGatewayClient {
         passed: Bool,
         qaScore: Double,
         billedSeconds: Double,
-        costYuan: Double
+        costYuan: Double,
+        jobID: String? = nil,
+        upstreamRoute: String? = nil,
+        failureReason: String? = nil
     ) async throws {
         let url = try makeURL(base: gatewayURL, path: "/v1/drama/model-quality")
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "modelID": modelID,
             "sceneCategory": sceneCategory.rawValue,
             "passed": passed,
@@ -2322,6 +2325,15 @@ extension WuMindGatewayClient {
             "billedSeconds": billedSeconds,
             "costYuan": costYuan,
         ]
+        if let jobID = jobID?.trimmingCharacters(in: .whitespacesAndNewlines), !jobID.isEmpty {
+            body["jobID"] = jobID
+        }
+        if let upstreamRoute = upstreamRoute?.trimmingCharacters(in: .whitespacesAndNewlines), !upstreamRoute.isEmpty {
+            body["upstreamRoute"] = upstreamRoute
+        }
+        if let failureReason = failureReason?.trimmingCharacters(in: .whitespacesAndNewlines), !failureReason.isEmpty {
+            body["failureReason"] = String(failureReason.prefix(240))
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         struct Ack: Decodable { let ok: Bool? }
         let _: Ack = try await performJSON(req)

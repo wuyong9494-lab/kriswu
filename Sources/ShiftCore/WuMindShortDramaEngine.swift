@@ -1380,6 +1380,8 @@ public struct WuMindShotQAReport: Codable, Equatable, Sendable {
     public var transcribedDialogue: String?
     public var issues: [String]
     public var checkedAt: Date
+    public var takeID: UUID?
+    public var videoFilename: String?
 
     public init(
         status: WuMindQAStatus,
@@ -1387,7 +1389,9 @@ public struct WuMindShotQAReport: Codable, Equatable, Sendable {
         dialogueMatchRatio: Double? = nil,
         transcribedDialogue: String? = nil,
         issues: [String] = [],
-        checkedAt: Date = Date()
+        checkedAt: Date = Date(),
+        takeID: UUID? = nil,
+        videoFilename: String? = nil
     ) {
         self.status = status
         self.score = max(0, min(100, score))
@@ -1395,10 +1399,13 @@ public struct WuMindShotQAReport: Codable, Equatable, Sendable {
         self.transcribedDialogue = transcribedDialogue
         self.issues = issues
         self.checkedAt = checkedAt
+        self.takeID = takeID
+        self.videoFilename = videoFilename
     }
 
     private enum CodingKeys: String, CodingKey {
         case status, score, dialogueMatchRatio, transcribedDialogue, issues, checkedAt
+        case takeID, videoFilename
     }
 
     public init(from decoder: Decoder) throws {
@@ -1409,7 +1416,9 @@ public struct WuMindShotQAReport: Codable, Equatable, Sendable {
             dialogueMatchRatio: try c.decodeIfPresent(Double.self, forKey: .dialogueMatchRatio),
             transcribedDialogue: try c.decodeIfPresent(String.self, forKey: .transcribedDialogue),
             issues: try c.decodeIfPresent([String].self, forKey: .issues) ?? [],
-            checkedAt: try c.decodeIfPresent(Date.self, forKey: .checkedAt) ?? Date()
+            checkedAt: try c.decodeIfPresent(Date.self, forKey: .checkedAt) ?? Date(),
+            takeID: try c.decodeIfPresent(UUID.self, forKey: .takeID),
+            videoFilename: try c.decodeIfPresent(String.self, forKey: .videoFilename)
         )
     }
 }
@@ -1543,6 +1552,7 @@ public struct WuMindDramaCharacter: Identifiable, Codable, Equatable, Sendable {
     public var sideProfileImageBase64: String?
     public var fullBodyImageBase64: String?
     public var expressionNotes: String
+    public var portraitRevision: Int
 
     public init(
         id: UUID = UUID(),
@@ -1555,7 +1565,8 @@ public struct WuMindDramaCharacter: Identifiable, Codable, Equatable, Sendable {
         wardrobeTag: String = "",
         sideProfileImageBase64: String? = nil,
         fullBodyImageBase64: String? = nil,
-        expressionNotes: String = ""
+        expressionNotes: String = "",
+        portraitRevision: Int = 1
     ) {
         self.id = id
         self.name = name
@@ -1569,11 +1580,13 @@ public struct WuMindDramaCharacter: Identifiable, Codable, Equatable, Sendable {
         self.sideProfileImageBase64 = sideProfileImageBase64
         self.fullBodyImageBase64 = fullBodyImageBase64
         self.expressionNotes = expressionNotes
+        self.portraitRevision = max(1, portraitRevision)
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, roleSummary, appearanceTag, voicePreset, referenceImageBase64
         case actorKey, wardrobeTag, sideProfileImageBase64, fullBodyImageBase64, expressionNotes
+        case portraitRevision
     }
 
     public init(from decoder: Decoder) throws {
@@ -1589,6 +1602,7 @@ public struct WuMindDramaCharacter: Identifiable, Codable, Equatable, Sendable {
         let sideProfile = try c.decodeIfPresent(String.self, forKey: .sideProfileImageBase64)
         let fullBody = try c.decodeIfPresent(String.self, forKey: .fullBodyImageBase64)
         let expressionNotes = try c.decodeIfPresent(String.self, forKey: .expressionNotes) ?? ""
+        let portraitRevision = try c.decodeIfPresent(Int.self, forKey: .portraitRevision) ?? 1
         self.init(
             id: id,
             name: name,
@@ -1600,7 +1614,8 @@ public struct WuMindDramaCharacter: Identifiable, Codable, Equatable, Sendable {
             wardrobeTag: wardrobeTag,
             sideProfileImageBase64: sideProfile,
             fullBodyImageBase64: fullBody,
-            expressionNotes: expressionNotes
+            expressionNotes: expressionNotes,
+            portraitRevision: portraitRevision
         )
     }
 }
@@ -1900,6 +1915,8 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var regionEditSpec: WuMindVideoRegionEditSpec?
     public var localizedTracks: [String: WuMindLocalizedShotTrack]
     public var mergedSceneGroupID: String?
+    public var needsVisualReview: Bool
+    public var keyframePortraitRevisions: [UUID: Int]
 
     public init(
         id: UUID = UUID(),
@@ -1948,7 +1965,9 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         liveActionFusion: WuMindLiveActionFusionSpec? = nil,
         regionEditSpec: WuMindVideoRegionEditSpec? = nil,
         localizedTracks: [String: WuMindLocalizedShotTrack] = [:],
-        mergedSceneGroupID: String? = nil
+        mergedSceneGroupID: String? = nil,
+        needsVisualReview: Bool = false,
+        keyframePortraitRevisions: [UUID: Int] = [:]
     ) {
         let safeDur = max(2.0, min(30.0, durationSeconds))
         let maxTrimBound = max(safeDur, takes.first(where: { $0.id == activeTakeID })?.durationSeconds ?? takes.last?.durationSeconds ?? safeDur)
@@ -1970,7 +1989,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         self.dialogue = dialogue
         self.subtitleText = subtitleText ?? dialogue
         self.characterID = characterID
-        self.appearingCharacterIDs = Array(appearingCharacterIDs.prefix(3))
+        self.appearingCharacterIDs = Array(appearingCharacterIDs.prefix(6))
         self.keyframeImageBase64 = keyframeImageBase64
         self.endKeyframeImageBase64 = endKeyframeImageBase64
         self.extraReferenceImagesBase64 = Array(extraReferenceImagesBase64.prefix(4))
@@ -2003,6 +2022,8 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         self.regionEditSpec = regionEditSpec
         self.localizedTracks = localizedTracks
         self.mergedSceneGroupID = mergedSceneGroupID
+        self.needsVisualReview = needsVisualReview
+        self.keyframePortraitRevisions = keyframePortraitRevisions
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2017,6 +2038,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         case pendingGatewayJobID, pendingModelID, pendingRequestedSeconds, pendingSubmittedAt, pendingIdempotencyKey
         case qaReport
         case performanceCues, cameraRig, liveActionFusion, regionEditSpec, localizedTracks, mergedSceneGroupID
+        case needsVisualReview, keyframePortraitRevisions
     }
 
     public init(from decoder: Decoder) throws {
@@ -2068,6 +2090,8 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         let regionEditSpec = try c.decodeIfPresent(WuMindVideoRegionEditSpec.self, forKey: .regionEditSpec)
         let localizedTracks = try c.decodeIfPresent([String: WuMindLocalizedShotTrack].self, forKey: .localizedTracks) ?? [:]
         let mergedSceneGroupID = try c.decodeIfPresent(String.self, forKey: .mergedSceneGroupID)
+        let needsVisualReview = try c.decodeIfPresent(Bool.self, forKey: .needsVisualReview) ?? false
+        let keyframePortraitRevisions = try c.decodeIfPresent([UUID: Int].self, forKey: .keyframePortraitRevisions) ?? [:]
 
         self.init(
             id: id,
@@ -2116,7 +2140,9 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             liveActionFusion: liveActionFusion,
             regionEditSpec: regionEditSpec,
             localizedTracks: localizedTracks,
-            mergedSceneGroupID: mergedSceneGroupID
+            mergedSceneGroupID: mergedSceneGroupID,
+            needsVisualReview: needsVisualReview,
+            keyframePortraitRevisions: keyframePortraitRevisions
         )
     }
 
@@ -2125,6 +2151,20 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             return match
         }
         return takes.last
+    }
+
+    /// Returns `qaReport` ONLY if it strictly matches the currently active take version and video file.
+    /// Prevents stale QA pass results from an earlier take from falsely approving a newly reshot or switched take.
+    public var activeTakeQAReport: WuMindShotQAReport? {
+        guard let report = qaReport else { return nil }
+        if let active = activeTake {
+            guard report.takeID == active.id else { return nil }
+            if let repFile = report.videoFilename, !repFile.isEmpty, repFile != active.videoFilename {
+                return nil
+            }
+            return report
+        }
+        return report.takeID == nil ? report : nil
     }
 
     public var isRendered: Bool { activeTake != nil }
@@ -3184,7 +3224,7 @@ public enum WuMindShortDramaEngine {
         return nil
     }
 
-    /// Returns up to 3 deduplicated on-screen characters visible in frame (speaker first, then explicit co-stars,
+    /// Returns up to 6 deduplicated on-screen characters visible in frame (speaker first, then explicit co-stars,
     /// then any project cast member mentioned by name in title/visualPrompt/actionBeat).
     /// Off-screen phone/voiceover-only characters are excluded.
     public static func appearingCharacters(
@@ -3194,7 +3234,7 @@ public enum WuMindShortDramaEngine {
         var result: [WuMindDramaCharacter] = []
         var seenIDs = Set<UUID>()
         func appendIfPresent(_ id: UUID?) {
-            guard let id, !seenIDs.contains(id), result.count < 3,
+            guard let id, !seenIDs.contains(id), result.count < 6,
                   let found = project.characters.first(where: { $0.id == id }),
                   !isOffScreenVoiceOnlyCharacter(found) else { return }
             seenIDs.insert(id)
@@ -3205,7 +3245,7 @@ public enum WuMindShortDramaEngine {
             appendIfPresent(cid)
         }
         let hay = "\(shot.title) \(shot.visualPrompt) \(shot.actionBeat)"
-        for c in project.characters where result.count < 3 {
+        for c in project.characters where result.count < 6 {
             let cleanName = c.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if cleanName.count >= 2 && hay.contains(cleanName) {
                 appendIfPresent(c.id)
@@ -3634,48 +3674,311 @@ public enum WuMindShortDramaEngine {
         )
     }
 
-    /// Computes normalized Chinese/ASCII Dice similarity (`0.0...1.0`) between scripted dialogue and ASR transcript.
-    public static func dialogueTranscriptSimilarity(expected: String, actual: String) -> Double {
-        let strip: (String) -> [Character] = { input in
-            let lowered = input.lowercased()
-            let drop = CharacterSet.whitespacesAndNewlines
-                .union(.punctuationCharacters)
-                .union(.symbols)
-            let filtered = lowered.unicodeScalars.filter { !drop.contains($0) }
-            return Array(String(String.UnicodeScalarView(filtered)))
-        }
-        let a = strip(expected)
-        let b = strip(actual)
-        if a.isEmpty && b.isEmpty { return 1.0 }
-        if a.isEmpty || b.isEmpty { return 0.0 }
-        if a == b { return 1.0 }
+    /// Detailed order- and negation-aware transcript audit result for automated dialogue QA.
+    public struct WuMindDialogueTranscriptAudit: Equatable, Sendable {
+        public let similarity: Double
+        public let orderPreservingScore: Double
+        public let polarityReversed: Bool
+        public let outOfOrderSpeakers: [String]
+        public let missingClauseCount: Int
+        public let issues: [String]
 
-        func tokenCounts(_ chars: [Character]) -> [String: Int] {
-            var counts: [String: Int] = [:]
-            for c in chars {
-                counts[String(c), default: 0] += 1
-            }
-            if chars.count >= 2 {
-                for i in 0..<(chars.count - 1) {
-                    counts[String([chars[i], chars[i + 1]]), default: 0] += 1
-                }
-            }
-            return counts
+        public init(
+            similarity: Double,
+            orderPreservingScore: Double,
+            polarityReversed: Bool,
+            outOfOrderSpeakers: [String] = [],
+            missingClauseCount: Int = 0,
+            issues: [String] = []
+        ) {
+            self.similarity = max(0.0, min(1.0, similarity))
+            self.orderPreservingScore = max(0.0, min(1.0, orderPreservingScore))
+            self.polarityReversed = polarityReversed
+            self.outOfOrderSpeakers = outOfOrderSpeakers
+            self.missingClauseCount = missingClauseCount
+            self.issues = issues
         }
-        let ca = tokenCounts(a)
-        let cb = tokenCounts(b)
-        var overlap = 0
-        for (k, va) in ca {
-            if let vb = cb[k] {
-                overlap += min(va, vb)
-            }
-        }
-        let total = ca.values.reduce(0, +) + cb.values.reduce(0, +)
-        guard total > 0 else { return 0.0 }
-        return min(1.0, max(0.0, Double(2 * overlap) / Double(total)))
     }
 
-    /// Aggregates episode-level QA status, actual vs target duration compliance, and over-budget dialogue diagnostics.
+    private static let chineseNegationTokens: [String] = [
+        "并非", "绝不", "不会", "不能", "不想", "不是", "没有",
+        "不", "没", "别", "非", "未", "无", "莫"
+    ]
+
+    private static func stripDialogueNoise(_ input: String) -> [Character] {
+        let lowered = input.lowercased()
+        let drop = CharacterSet.whitespacesAndNewlines
+            .union(.punctuationCharacters)
+            .union(.symbols)
+        let filtered = lowered.unicodeScalars.filter { !drop.contains($0) }
+        return Array(String(String.UnicodeScalarView(filtered)))
+    }
+
+    private static func splitDialogueClauses(_ input: String) -> [String] {
+        let seps = CharacterSet(charactersIn: "，。！？；：、,.!?;:\n\r")
+        return input
+            .components(separatedBy: seps)
+            .map { String(stripDialogueNoise($0)) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func lcsLength(_ a: [Character], _ b: [Character]) -> Int {
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        var prev = Array(repeating: 0, count: b.count + 1)
+        var curr = Array(repeating: 0, count: b.count + 1)
+        for i in 1...a.count {
+            curr[0] = 0
+            for j in 1...b.count {
+                if a[i - 1] == b[j - 1] {
+                    curr[j] = prev[j - 1] + 1
+                } else {
+                    curr[j] = max(prev[j], curr[j - 1])
+                }
+            }
+            swap(&prev, &curr)
+        }
+        return prev[b.count]
+    }
+
+    private static func levenshteinDistance(_ a: [Character], _ b: [Character]) -> Int {
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+        var prev = Array(0...b.count)
+        var curr = Array(repeating: 0, count: b.count + 1)
+        for i in 1...a.count {
+            curr[0] = i
+            for j in 1...b.count {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                curr[j] = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            }
+            swap(&prev, &curr)
+        }
+        return prev[b.count]
+    }
+
+    private static func extractNegationScopes(from chars: [Character]) -> [String] {
+        var scopes: [String] = []
+        var i = 0
+        while i < chars.count {
+            var matchedTokenLen = 0
+            for tok in chineseNegationTokens {
+                let tc = Array(tok)
+                if i + tc.count <= chars.count && Array(chars[i..<(i + tc.count)]) == tc {
+                    matchedTokenLen = tc.count
+                    break
+                }
+            }
+            if matchedTokenLen > 0 {
+                let start = i + matchedTokenLen
+                let end = min(chars.count, start + 3)
+                let predicate = start < end ? String(chars[start..<end]) : ""
+                scopes.append(predicate)
+                i = start
+            } else {
+                i += 1
+            }
+        }
+        return scopes
+    }
+
+    private static func clausePolarityMap(from rawText: String) -> [String: Bool] {
+        var map: [String: Bool] = [:]
+        for clause in splitDialogueClauses(rawText) {
+            var negated = false
+            var stripped = clause
+            for tok in chineseNegationTokens {
+                if let range = stripped.range(of: tok) {
+                    negated = true
+                    stripped.removeSubrange(range)
+                    break
+                }
+            }
+            if !stripped.isEmpty {
+                map[stripped] = !negated
+            }
+        }
+        return map
+    }
+
+    /// Evaluates spoken ASR transcript against scripted dialogue using order-preserving LCS,
+    /// Levenshtein similarity, Chinese negation-scope polarity checking, and multi-speaker beat ordering.
+    public static func evaluateDialogueTranscript(
+        expected: String,
+        actual: String,
+        dialogueBeats: [WuMindDialogueBeat] = []
+    ) -> WuMindDialogueTranscriptAudit {
+        let a = stripDialogueNoise(expected)
+        let b = stripDialogueNoise(actual)
+        if a.isEmpty && b.isEmpty {
+            return WuMindDialogueTranscriptAudit(similarity: 1.0, orderPreservingScore: 1.0, polarityReversed: false)
+        }
+        if a.isEmpty || b.isEmpty {
+            return WuMindDialogueTranscriptAudit(
+                similarity: 0.0,
+                orderPreservingScore: 0.0,
+                polarityReversed: false,
+                missingClauseCount: splitDialogueClauses(expected).count,
+                issues: [b.isEmpty ? "未识别到有效台词语音。" : "出现剧本外的多余台词。"]
+            )
+        }
+        if a == b {
+            return WuMindDialogueTranscriptAudit(similarity: 1.0, orderPreservingScore: 1.0, polarityReversed: false)
+        }
+
+        let lcs = lcsLength(a, b)
+        let lcsRatio = Double(2 * lcs) / Double(a.count + b.count)
+        let dist = levenshteinDistance(a, b)
+        let editSim = 1.0 - (Double(dist) / Double(max(a.count, b.count)))
+        var score = max(0.0, min(1.0, 0.5 * lcsRatio + 0.5 * editSim))
+        var issues: [String] = []
+
+        // 1. Negation-scope & clause polarity reversal guard
+        let expScopes = extractNegationScopes(from: a)
+        let actScopes = extractNegationScopes(from: b)
+        var polarityReversed = false
+
+        let expClauses = clausePolarityMap(from: expected)
+        let actClauses = clausePolarityMap(from: actual)
+        for (stem, expPositive) in expClauses {
+            if let actPositive = actClauses[stem], actPositive != expPositive {
+                polarityReversed = true
+                break
+            }
+        }
+        if !polarityReversed {
+            if expScopes.count != actScopes.count {
+                polarityReversed = true
+            } else if !expScopes.isEmpty {
+                let pairsMatch = zip(expScopes, actScopes).allSatisfy { e, ac in
+                    if e == ac { return true }
+                    // Allow minor trailing variation only when prefix of at least 2 chars aligns
+                    let ep = e.prefix(2)
+                    let ap = ac.prefix(2)
+                    return !ep.isEmpty && ep == ap && (e.count >= 2 && ac.count >= 2 && e.prefix(3) == ac.prefix(3))
+                }
+                if !pairsMatch && Set(expScopes) != Set(actScopes) {
+                    polarityReversed = true
+                }
+            }
+        }
+        if polarityReversed {
+            score = min(score, 0.35)
+            issues.append("检测到台词否定词/语义反转（原句与实说意思相反）。")
+        }
+
+        // 2. Clause completeness check
+        let expClauseList = splitDialogueClauses(expected)
+        let actNorm = String(b)
+        var missingClauses = 0
+        for cl in expClauseList where cl.count >= 2 {
+            let clChars = Array(cl)
+            if !actNorm.contains(cl) && lcsLength(clChars, b) < max(2, Int(ceil(Double(clChars.count) * 0.6))) {
+                missingClauses += 1
+            }
+        }
+        if missingClauses > 0 {
+            issues.append("检测到 \(missingClauses) 句台词缺失或严重失真。")
+        }
+
+        // 3. Multi-speaker beat order check
+        var outOfOrderSpeakers: [String] = []
+        let activeBeats = dialogueBeats
+            .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { $0.startSeconds < $1.startSeconds }
+        if activeBeats.count >= 2 {
+            var lastEndOffset = -1
+            for beat in activeBeats {
+                let bc = stripDialogueNoise(beat.text)
+                guard !bc.isEmpty else { continue }
+                let probe = String(bc.prefix(min(4, bc.count)))
+                if let range = actNorm.range(of: probe) {
+                    let offset = actNorm.distance(from: actNorm.startIndex, to: range.lowerBound)
+                    if offset < lastEndOffset {
+                        outOfOrderSpeakers.append(beat.speakerName.isEmpty ? "角色" : beat.speakerName)
+                    } else {
+                        lastEndOffset = offset
+                    }
+                } else {
+                    outOfOrderSpeakers.append("\(beat.speakerName.isEmpty ? "角色" : beat.speakerName)(漏句)")
+                }
+            }
+            if !outOfOrderSpeakers.isEmpty {
+                score = min(score, 0.50)
+                issues.append("多人对白语序错位或漏句：\(outOfOrderSpeakers.joined(separator: "、"))。")
+            }
+        }
+
+        return WuMindDialogueTranscriptAudit(
+            similarity: score,
+            orderPreservingScore: lcsRatio,
+            polarityReversed: polarityReversed,
+            outOfOrderSpeakers: outOfOrderSpeakers,
+            missingClauseCount: missingClauses,
+            issues: issues
+        )
+    }
+
+    /// Computes order- and negation-aware transcript similarity (`0.0...1.0`) between scripted dialogue and ASR transcript.
+    public static func dialogueTranscriptSimilarity(expected: String, actual: String) -> Double {
+        evaluateDialogueTranscript(expected: expected, actual: actual).similarity
+    }
+
+    /// Strict two-sided master duration acceptance (`target ± 0.5s`, e.g. `59.5s...60.5s` for a 60s episode).
+    public static func isStrictMasterDurationCompliant(actualSeconds: Double, targetSeconds: Int) -> Bool {
+        guard targetSeconds > 0, actualSeconds.isFinite else { return false }
+        return abs(actualSeconds - Double(targetSeconds)) <= 0.5
+    }
+
+    /// Hard pre-flight budget check accounting for ALREADY spent money + upcoming prep (portraits/keyframes) + upcoming video cost.
+    public static func canAffordNextAction(
+        actualSpentYuan: Double,
+        prepCostYuan: Double,
+        videoCostYuan: Double,
+        budgetCapYuan: Double?
+    ) -> Bool {
+        guard let cap = budgetCapYuan, cap > 0 else { return true }
+        let projected = actualSpentYuan + max(0.0, prepCostYuan) + max(0.0, videoCostYuan)
+        return projected <= cap + 0.0001
+    }
+
+    /// Increments a character's portrait revision, clears stale side profile, clears keyframes on EVERY shot
+    /// where this character appears (primary OR co-star, unless locked), and marks already-rendered shots for visual review.
+    public static func invalidateAffectedShotsForCharacterPortraitChange(
+        project: WuMindShortDramaProject,
+        characterID: UUID
+    ) -> (project: WuMindShortDramaProject, invalidatedKeyframeShotIDs: [UUID], reviewNeededShotIDs: [UUID]) {
+        var next = project
+        guard let cIdx = next.characters.firstIndex(where: { $0.id == characterID }) else {
+            return (next, [], [])
+        }
+        next.characters[cIdx].portraitRevision += 1
+        next.characters[cIdx].sideProfileImageBase64 = nil
+
+        var invalidatedKF: [UUID] = []
+        var reviewNeeded: [UUID] = []
+        for sIdx in next.shots.indices {
+            let shot = next.shots[sIdx]
+            let isAffected = shot.characterID == characterID
+                || shot.appearingCharacterIDs.contains(characterID)
+                || appearingCharacters(in: shot, project: next).contains(where: { $0.id == characterID })
+            guard isAffected else { continue }
+            if !shot.isLocked {
+                if shot.keyframeImageBase64 != nil || !shot.keyframePortraitRevisions.isEmpty {
+                    next.shots[sIdx].keyframeImageBase64 = nil
+                    next.shots[sIdx].keyframePortraitRevisions = [:]
+                    invalidatedKF.append(shot.id)
+                }
+            }
+            if shot.isRendered {
+                next.shots[sIdx].needsVisualReview = true
+                reviewNeeded.append(shot.id)
+            }
+        }
+        next.updatedAt = Date()
+        return (next, invalidatedKF, reviewNeeded)
+    }
+
+    /// Aggregates episode-level QA status, strict target ± 0.5s duration compliance, and over-budget dialogue diagnostics.
     public static func buildEpisodeQASummary(for project: WuMindShortDramaProject) -> WuMindEpisodeQASummary {
         let total = project.shots.count
         var rendered = 0
@@ -3690,20 +3993,27 @@ public enum WuMindShortDramaEngine {
         for (idx, shot) in project.shots.enumerated() {
             if shot.isRendered { rendered += 1 }
             if shot.isLocked { locked += 1 }
-            switch shot.qaReport?.status ?? .unchecked {
+            let effectiveQA = shot.activeTakeQAReport
+            switch effectiveQA?.status ?? .unchecked {
             case .passed: passed += 1
             case .warning: warning += 1
             case .failed: failed += 1
             case .unchecked: unchecked += 1
             }
-            if !shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let audit = dialogueSpeechAudit(dialogue: shot.dialogue, shotSeconds: shot.durationSeconds)
+            if shot.needsVisualReview {
+                issues.append("第 \(idx + 1) 镜「\(shot.title)」：关联角色定妆照已更新，需重新核对或重绘。")
+            }
+            let spokenText = shot.dialogueBeats.isEmpty
+                ? shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+                : shot.dialogueBeats.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !spokenText.isEmpty {
+                let audit = dialogueSpeechAudit(dialogue: spokenText, shotSeconds: shot.durationSeconds)
                 if audit.isOverBudget {
                     overBudgetIDs.append(shot.id)
                     issues.append("第 \(idx + 1) 镜「\(shot.title)」台词预计超预算（需约 \(String(format: "%.1f", audit.estimatedSpeechSeconds))s）")
                 }
             }
-            if let rep = shot.qaReport, rep.status == .failed || rep.status == .warning {
+            if let rep = effectiveQA, rep.status == .failed || rep.status == .warning {
                 for issue in rep.issues.prefix(2) {
                     issues.append("第 \(idx + 1) 镜：\(issue)")
                 }
@@ -3716,9 +4026,16 @@ public enum WuMindShortDramaEngine {
         }
 
         let actualDur = totalExportDuration(for: project, renderedOnly: rendered > 0)
-        let meetsTarget = actualDur >= Double(project.targetDurationSeconds) * 0.90
+        let targetSec = Double(project.targetDurationSeconds)
+        let meetsTarget = isStrictMasterDurationCompliant(actualSeconds: actualDur, targetSeconds: project.targetDurationSeconds)
         if !meetsTarget {
-            issues.append("当前成片/工程总时长 \(String(format: "%.1f", actualDur))s，低于目标 \(project.targetDurationSeconds)s 的 90%。")
+            let lowStr = String(format: "%.1f", max(0.0, targetSec - 0.5))
+            let highStr = String(format: "%.1f", targetSec + 0.5)
+            if actualDur < targetSec - 0.5 {
+                issues.append("当前成片/工程总时长 \(String(format: "%.1f", actualDur))s，短于严格目标区间 \(lowStr)–\(highStr)s。")
+            } else {
+                issues.append("当前成片/工程总时长 \(String(format: "%.1f", actualDur))s，超出严格目标区间 \(lowStr)–\(highStr)s。")
+            }
         }
         return WuMindEpisodeQASummary(
             totalShots: total,
@@ -4845,7 +5162,7 @@ public enum WuMindShortDramaEngine {
                        !appearingIDs.contains(found.id) {
                         appearingIDs.append(found.id)
                     }
-                    if appearingIDs.count >= 3 { break }
+                    if appearingIDs.count >= 6 { break }
                 }
             }
             let beats: [WuMindDialogueBeat] = (item.dialogueBeats ?? []).compactMap { rb in
@@ -5494,6 +5811,8 @@ public enum WuMindShortDramaEngine {
         target.preferredEngine = take.engine
         target.takes.append(take)
         target.activeTakeID = take.id
+        target.qaReport = nil
+        target.needsVisualReview = false
         next.shots[idx] = target
 
         next.totalGenerations += 1
@@ -5517,6 +5836,9 @@ public enum WuMindShortDramaEngine {
             return next
         }
         next.shots[idx].activeTakeID = takeID
+        if next.shots[idx].qaReport?.takeID != takeID {
+            next.shots[idx].qaReport = nil
+        }
         if next.shots[idx].userDidCustomTrim {
             let maxDur = max(1.0, targetTake.durationSeconds)
             let clampedStart = max(0.0, min(maxDur - 1.0, next.shots[idx].trimStartSeconds))

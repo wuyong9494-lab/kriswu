@@ -1553,6 +1553,8 @@ export async function handleListVideoJobs(request, env, { json, authenticateUser
 
 /**
  * POST /v1/drama/model-quality — Records a shot QA outcome into model_quality_stats.
+ * When `jobID` is provided, deduplicates strictly by `job_id` (re-running QA updates the existing sample
+ * without inflating `attempts`) and prefers real settled `billing_reservations.actual_micros` over client estimates.
  */
 export async function handleReportDramaModelQuality(request, env, { json, authenticateUser }) {
   const user = await authenticateUser(request, env);
@@ -1561,17 +1563,125 @@ export async function handleReportDramaModelQuality(request, env, { json, authen
   let body;
   try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式不正确。" }, 400); }
 
-  const modelID = String(body.modelID || body.model_id || "").trim().slice(0, 120);
+  let modelID = String(body.modelID || body.model_id || "").trim().slice(0, 120);
   const sceneCategory = String(body.sceneCategory || body.scene_category || "多人对白").trim().slice(0, 60);
-  if (!modelID) return json({ error: "缺少 modelID。" }, 400);
+  const jobID = String(body.jobID || body.job_id || "").trim().slice(0, 120);
+  let upstreamRoute = body.upstreamRoute || body.upstream_route ? String(body.upstreamRoute || body.upstream_route).trim().slice(0, 80) : null;
+  const failureReason = body.failureReason || body.failure_reason ? String(body.failureReason || body.failure_reason).trim().slice(0, 240) : null;
+  if (!modelID && !jobID) return json({ error: "缺少 modelID。" }, 400);
 
   const passed = body.passed === true || body.status === "passed";
+  const passedInt = passed ? 1 : 0;
   const qaScoreRaw = Number(body.qaScore ?? (passed ? 0.9 : 0.35));
   const qaScore = Number.isFinite(qaScoreRaw) ? Math.max(0, Math.min(1, qaScoreRaw)) : (passed ? 0.9 : 0.35);
   const billedSecondsRaw = Number(body.billedSeconds ?? body.seconds ?? 5);
-  const billedSeconds = Number.isFinite(billedSecondsRaw) ? Math.max(1, Math.min(60, billedSecondsRaw)) : 5;
+  let billedSeconds = Number.isFinite(billedSecondsRaw) ? Math.max(1, Math.min(60, billedSecondsRaw)) : 5;
   const costYuanRaw = Number(body.costYuan ?? 0);
-  const costMicros = Number.isFinite(costYuanRaw) && costYuanRaw >= 0 ? yuanToMicros(costYuanRaw) : 0;
+  let costMicros = Number.isFinite(costYuanRaw) && costYuanRaw >= 0 ? yuanToMicros(costYuanRaw) : 0;
+
+  let settlementVerified = false;
+  if (jobID) {
+    // Prefer authoritative server-side video_jobs & credit_reservations records when available
+    const jobRow = await env.DB.prepare(
+      `SELECT vj.model_id, vj.upstream_route, vj.seconds, vj.estimated_cost_micros,
+              cr.actual_micros AS settled_micros, cr.status AS reservation_status
+       FROM video_jobs vj
+       LEFT JOIN credit_reservations cr ON cr.id = vj.reservation_id
+       WHERE vj.id = ? AND vj.user_id = ?`
+    ).bind(jobID, user.id).first();
+    if (jobRow) {
+      if (jobRow.model_id) modelID = String(jobRow.model_id).trim().slice(0, 120);
+      if (jobRow.upstream_route) upstreamRoute = String(jobRow.upstream_route).trim().slice(0, 80);
+      const jobSec = Number(jobRow.seconds || 0);
+      if (Number.isFinite(jobSec) && jobSec > 0) billedSeconds = Math.max(1, Math.min(60, jobSec));
+      if (jobRow.reservation_status === "settled" && Number.isFinite(Number(jobRow.settled_micros))) {
+        costMicros = Math.max(0, Number(jobRow.settled_micros));
+        settlementVerified = true;
+      } else if (Number.isFinite(Number(jobRow.estimated_cost_micros)) && Number(jobRow.estimated_cost_micros) > 0) {
+        costMicros = Math.max(0, Number(jobRow.estimated_cost_micros));
+      }
+    }
+    if (!modelID) return json({ error: "缺少 modelID。" }, 400);
+
+    const existing = await env.DB.prepare(
+      `SELECT model_id, scene_category, passed, qa_score, billed_seconds, cost_micros
+       FROM model_quality_samples WHERE job_id = ?`
+    ).bind(jobID).first();
+
+    if (existing) {
+      const oldPassed = Number(existing.passed || 0);
+      const oldScore = Number(existing.qa_score || 0);
+      const oldSec = Number(existing.billed_seconds || 0);
+      const oldCost = Number(existing.cost_micros || 0);
+      const oldModelID = String(existing.model_id);
+      const oldCategory = String(existing.scene_category);
+
+      await env.DB.prepare(
+        `UPDATE model_quality_samples
+         SET model_id = ?, upstream_route = ?, scene_category = ?, passed = ?, qa_score = ?,
+             billed_seconds = ?, cost_micros = ?, failure_reason = ?, updated_at = datetime('now')
+         WHERE job_id = ?`
+      ).bind(modelID, upstreamRoute, sceneCategory, passedInt, qaScore, billedSeconds, costMicros, failureReason, jobID).run();
+
+      if (oldModelID === modelID && oldCategory === sceneCategory) {
+        await env.DB.prepare(
+          `UPDATE model_quality_stats
+           SET passed_count = MAX(0, passed_count + ?),
+               total_qa_score = MAX(0, total_qa_score + ?),
+               total_billed_seconds = MAX(0, total_billed_seconds + ?),
+               total_cost_micros = MAX(0, total_cost_micros + ?),
+               updated_at = datetime('now')
+           WHERE model_id = ? AND scene_category = ?`
+        ).bind(
+          passedInt - oldPassed,
+          qaScore - oldScore,
+          billedSeconds - oldSec,
+          costMicros - oldCost,
+          modelID,
+          sceneCategory
+        ).run();
+      } else {
+        await env.DB.prepare(
+          `UPDATE model_quality_stats
+           SET attempts = MAX(0, attempts - 1),
+               passed_count = MAX(0, passed_count - ?),
+               total_qa_score = MAX(0, total_qa_score - ?),
+               total_billed_seconds = MAX(0, total_billed_seconds - ?),
+               total_cost_micros = MAX(0, total_cost_micros - ?),
+               updated_at = datetime('now')
+           WHERE model_id = ? AND scene_category = ?`
+        ).bind(oldPassed, oldScore, oldSec, oldCost, oldModelID, oldCategory).run();
+        await env.DB.prepare(
+          `INSERT INTO model_quality_stats (model_id, scene_category, attempts, passed_count, total_qa_score, total_billed_seconds, total_cost_micros, updated_at)
+           VALUES (?, ?, 1, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(model_id, scene_category) DO UPDATE SET
+             attempts = attempts + 1,
+             passed_count = passed_count + excluded.passed_count,
+             total_qa_score = total_qa_score + excluded.total_qa_score,
+             total_billed_seconds = total_billed_seconds + excluded.total_billed_seconds,
+             total_cost_micros = total_cost_micros + excluded.total_cost_micros,
+             updated_at = datetime('now')`
+        ).bind(modelID, sceneCategory, passedInt, qaScore, billedSeconds, costMicros).run();
+      }
+
+      return json({
+        ok: true,
+        deduplicated: true,
+        settlementVerified,
+        jobID,
+        modelID,
+        upstreamRoute,
+        sceneCategory,
+        passed,
+        costYuan: microsToYuan(costMicros),
+      });
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO model_quality_samples (job_id, user_id, model_id, upstream_route, scene_category, passed, qa_score, billed_seconds, cost_micros, failure_reason, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`
+    ).bind(jobID, user.id, modelID, upstreamRoute, sceneCategory, passedInt, qaScore, billedSeconds, costMicros, failureReason).run();
+  }
 
   await env.DB.prepare(
     `INSERT INTO model_quality_stats (model_id, scene_category, attempts, passed_count, total_qa_score, total_billed_seconds, total_cost_micros, updated_at)
@@ -1583,9 +1693,19 @@ export async function handleReportDramaModelQuality(request, env, { json, authen
        total_billed_seconds = total_billed_seconds + excluded.total_billed_seconds,
        total_cost_micros = total_cost_micros + excluded.total_cost_micros,
        updated_at = datetime('now')`
-  ).bind(modelID, sceneCategory, passed ? 1 : 0, qaScore, billedSeconds, costMicros).run();
+  ).bind(modelID, sceneCategory, passedInt, qaScore, billedSeconds, costMicros).run();
 
-  return json({ ok: true, modelID, sceneCategory, passed });
+  return json({
+    ok: true,
+    deduplicated: false,
+    settlementVerified,
+    jobID: jobID || null,
+    modelID,
+    upstreamRoute,
+    sceneCategory,
+    passed,
+    costYuan: microsToYuan(costMicros),
+  });
 }
 
 /**

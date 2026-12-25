@@ -200,3 +200,70 @@ test("Official Kling AK/SK exposes all 10 models in public catalog and resolves 
   assert.equal(req.body.sound, "on");
   assert.equal(req.url, "https://api-beijing.klingai.com/v1/videos/text2video");
 });
+
+test("POST /v1/drama/model-quality deduplicates by jobID and uses authoritative settled cost", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(schemaSql);
+  const env = {
+    DB: makeDB(sqlite),
+    ADMIN_SECRET: "adm_secret_2026",
+    AIHUBMIX_API_KEY: "sk-test",
+    OPEN_ALL_MODELS: "true",
+    WELCOME_BONUS_YUAN: "0",
+    AUTO_CREDIT_PAUSED: "true",
+  };
+
+  const reg = await (await worker.fetch(new Request("https://gw.test/v1/account/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ displayName: "去重测试员" }),
+  }), env)).json();
+
+  sqlite.prepare(
+    `INSERT INTO credit_reservations (id, user_id, idempotency_key, kind, model_id, reserved_micros, actual_micros, status, expires_epoch)
+     VALUES ('res-job-1', ?, 'idem-job-1', 'video', 'kling-v3', 5000000, 3250000, 'settled', 1999999999)`
+  ).run(reg.userID);
+  sqlite.prepare(
+    `INSERT INTO video_jobs (id, user_id, upstream_job_id, upstream_route, model_id, reservation_id, seconds, size, status, progress, is_admin_exempt, estimated_cost_micros)
+     VALUES ('job-dedup-1', ?, 'up-1', 'kling_official', 'kling-v3', 'res-job-1', '5', '720x1280', 'completed', 100, 0, 5000000)`
+  ).run(reg.userID);
+
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${reg.userToken}` };
+  for (let i = 0; i < 3; i++) {
+    const r = await worker.fetch(new Request("https://gw.test/v1/drama/model-quality", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jobID: "job-dedup-1",
+        modelID: "client-wrong-model",
+        sceneCategory: "多人对白",
+        passed: i === 2,
+        qaScore: i === 2 ? 0.92 : 0.4,
+        billedSeconds: 99,
+        costYuan: 99.0,
+        failureReason: i === 2 ? null : "台词反转",
+      }),
+    }), env);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.deduplicated, i > 0);
+    assert.equal(body.settlementVerified, true);
+    assert.equal(body.modelID, "kling-v3");
+    assert.equal(body.costYuan, 3.25);
+  }
+
+  const statRow = sqlite.prepare(
+    "SELECT attempts, passed_count, total_billed_seconds, total_cost_micros FROM model_quality_stats WHERE model_id = 'kling-v3' AND scene_category = '多人对白'"
+  ).get();
+  assert.equal(statRow.attempts, 1, "Repeated QA on the same jobID must NOT inflate attempts");
+  assert.equal(statRow.passed_count, 1);
+  assert.equal(statRow.total_billed_seconds, 5);
+  assert.equal(statRow.total_cost_micros, 3250000);
+
+  const sampleRow = sqlite.prepare(
+    "SELECT upstream_route, failure_reason FROM model_quality_samples WHERE job_id = 'job-dedup-1'"
+  ).get();
+  assert.equal(sampleRow.upstream_route, "kling_official");
+  assert.equal(sampleRow.failure_reason, null);
+});
+

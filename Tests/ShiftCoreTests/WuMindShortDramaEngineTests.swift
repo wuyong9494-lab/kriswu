@@ -2450,6 +2450,210 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertEqual(disclosure.visibleWatermarkText, "AI生成 · Yong")
         XCTAssertTrue(disclosure.implicitMetadataTag.contains("服务提供方: Yong"))
     }
+
+    func testNineAcceptanceGatesWithSixtySecondFarmingDramaBenchmark() throws {
+        // Gate 1: Negation/polarity reversal NEVER scores 100%
+        let reversedEval = WuMindShortDramaEngine.evaluateDialogueTranscript(
+            expected: "我不爱你，我爱二牛。",
+            actual: "我爱你，我不爱二牛。"
+        )
+        XCTAssertTrue(reversedEval.polarityReversed, "否定词互换必须检出语义反转")
+        XCTAssertLessThanOrEqual(reversedEval.similarity, 0.35)
+        XCTAssertLessThanOrEqual(
+            WuMindShortDramaEngine.dialogueTranscriptSimilarity(expected: "我不爱你，我爱二牛。", actual: "我爱你，我不爱二牛。"),
+            0.35
+        )
+        // Dropped negation must also trigger polarity reversal
+        let droppedNegEval = WuMindShortDramaEngine.evaluateDialogueTranscript(
+            expected: "这车不是借来的。",
+            actual: "这车是借来的。"
+        )
+        XCTAssertTrue(droppedNegEval.polarityReversed)
+        XCTAssertLessThanOrEqual(droppedNegEval.similarity, 0.35)
+        // Exact match with different punctuation stays 1.0
+        XCTAssertEqual(
+            WuMindShortDramaEngine.dialogueTranscriptSimilarity(expected: "种地，有什么难的！", actual: "种地有什么难的"),
+            1.0,
+            accuracy: 0.001
+        )
+
+        // 5-character ensemble cast for 《种地！有什么难的》
+        let lin = WuMindDramaCharacter(name: "林少", roleSummary: "都市少爷", appearanceTag: "白衬衫黑西裤", voicePreset: .steadyMale, referenceImageBase64: "front_lin", sideProfileImageBase64: "side_lin")
+        let su = WuMindDramaCharacter(name: "苏晚", roleSummary: "女主", appearanceTag: "浅杏连衣裙", voicePreset: .warmFemale, referenceImageBase64: "front_su")
+        let erniu = WuMindDramaCharacter(name: "二牛", roleSummary: "返乡青年", appearanceTag: "藏蓝工装", voicePreset: .deepMale, referenceImageBase64: "front_erniu")
+        let uncle = WuMindDramaCharacter(name: "村长", roleSummary: "老村长", appearanceTag: "中山装", voicePreset: .deepMale, referenceImageBase64: "front_uncle")
+        let aunt = WuMindDramaCharacter(name: "王婶", roleSummary: "热心村民", appearanceTag: "花衬衫", voicePreset: .brightFemale, referenceImageBase64: "front_aunt")
+
+        // Gate 2: Multi-speaker dialogueBeats order & missing-line check
+        let multiBeats = [
+            WuMindDialogueBeat(characterID: su.id, speakerName: "苏晚", text: "我不爱你了，我喜欢二牛。", startSeconds: 0.2, endSeconds: 2.8),
+            WuMindDialogueBeat(characterID: lin.id, speakerName: "林少", text: "种地有什么难的？", startSeconds: 3.0, endSeconds: 5.2),
+        ]
+        let outOfOrderEval = WuMindShortDramaEngine.evaluateDialogueTranscript(
+            expected: "我不爱你了，我喜欢二牛。 种地有什么难的？",
+            actual: "种地有什么难的 我不爱你了 我喜欢二牛",
+            dialogueBeats: multiBeats
+        )
+        XCTAssertFalse(outOfOrderEval.outOfOrderSpeakers.isEmpty, "多人对白说反顺序必须被检出")
+
+        // Gate 5: 5-character ensemble shot preserves ALL 5 on-screen actors (previously capped at 3)
+        let ensembleShot = WuMindDramaShot(
+            title: "村口五人对峙",
+            sceneSetting: "乡下泥土村口",
+            sceneGroup: "村口",
+            actionBeat: "林少下黑色豪车，苏晚、二牛、村长、王婶齐聚村口。",
+            visualPrompt: "黑色豪车停在村口，五人相对站立。",
+            dialogue: "种地有什么难的？",
+            characterID: lin.id,
+            appearingCharacterIDs: [lin.id, su.id, erniu.id, uncle.id, aunt.id],
+            keyframeImageBase64: "kf_ensemble",
+            durationSeconds: 10.0,
+            dialogueBeats: multiBeats
+        )
+
+        // Build clean 60s project (6 shots x 10s = 60.0s)
+        let carArrive = WuMindDramaShot(
+            title: "豪车驶出地下车库",
+            sceneSetting: "地下车库",
+            sceneGroup: "车库",
+            actionBeat: "林少坐左侧主驾驶自己开车驶出车库。",
+            visualPrompt: "黑色豪车驶出车库坡道。",
+            dialogue: "",
+            characterID: lin.id,
+            appearingCharacterIDs: [lin.id],
+            keyframeImageBase64: "kf_car",
+            durationSeconds: 10.0
+        )
+        let arriveVillage = WuMindDramaShot(
+            title: "黑色豪车停村口",
+            sceneSetting: "乡下村口",
+            sceneGroup: "村口",
+            actionBeat: "林少停稳黑色豪车，拉左侧主驾驶门下车。",
+            visualPrompt: "同一辆黑色豪车停在村口土路上。",
+            dialogue: "",
+            characterID: lin.id,
+            appearingCharacterIDs: [lin.id],
+            durationSeconds: 10.0
+        )
+        let fieldShot1 = WuMindDramaShot(title: "田埂立约", sceneSetting: "金黄稻田", sceneGroup: "稻田", actionBeat: "林少卷起袖子走到田埂。", visualPrompt: "稻田全景", dialogue: "三天内我包地。", characterID: lin.id, durationSeconds: 10.0)
+        let fieldShot2 = WuMindDramaShot(title: "村长点头", sceneSetting: "金黄稻田", sceneGroup: "稻田", actionBeat: "村长递过锄头。", visualPrompt: "村长近景", dialogue: "说话算话。", characterID: uncle.id, durationSeconds: 10.0)
+        let fieldShot3 = WuMindDramaShot(title: "二牛示范", sceneSetting: "金黄稻田", sceneGroup: "稻田", actionBeat: "二牛示范插秧。", visualPrompt: "二牛中景", dialogue: "先踩实泥。", characterID: erniu.id, durationSeconds: 10.0)
+
+        let clean60s = WuMindShortDramaProject(
+            title: "种地！有什么难的",
+            premise: "都市少爷开黑色豪车回乡追爱，五人在村口与稻田交锋。",
+            targetDurationSeconds: 60,
+            budgetCapYuan: 45.0,
+            characters: [lin, su, erniu, uncle, aunt],
+            shots: [carArrive, arriveVillage, ensembleShot, fieldShot1, fieldShot2, fieldShot3]
+        )
+        XCTAssertEqual(WuMindShortDramaEngine.appearingCharacters(in: ensembleShot, project: clean60s).count, 5)
+        XCTAssertTrue(WuMindShortDramaEngine.buildEpisodeQASummary(for: clean60s).durationMeetsTarget, "正好 60.0s 应通过严格 59.5-60.5s 门禁")
+
+        // Gate 3: 54s AND 80s BOTH fail strict 60s target (±0.5s)
+        var short54 = clean60s
+        short54.shots[5].durationSeconds = 4.0 // 54.0s
+        XCTAssertFalse(WuMindShortDramaEngine.buildEpisodeQASummary(for: short54).durationMeetsTarget, "54s 不得通过严格 60s 门禁")
+        var long80 = clean60s
+        long80.shots[4].durationSeconds = 20.0
+        long80.shots[5].durationSeconds = 20.0 // 80.0s
+        XCTAssertFalse(WuMindShortDramaEngine.buildEpisodeQASummary(for: long80).durationMeetsTarget, "80s 不得通过严格 60s 门禁")
+        XCTAssertTrue(WuMindShortDramaEngine.isStrictMasterDurationCompliant(actualSeconds: 59.5, targetSeconds: 60))
+        XCTAssertTrue(WuMindShortDramaEngine.isStrictMasterDurationCompliant(actualSeconds: 60.5, targetSeconds: 60))
+        XCTAssertFalse(WuMindShortDramaEngine.isStrictMasterDurationCompliant(actualSeconds: 59.4, targetSeconds: 60))
+        XCTAssertFalse(WuMindShortDramaEngine.isStrictMasterDurationCompliant(actualSeconds: 60.6, targetSeconds: 60))
+
+        // Gate 4: Hard budget check includes prep (2.0) + video (0.5) against cap 45.0 when already spent 44.0
+        XCTAssertFalse(
+            WuMindShortDramaEngine.canAffordNextAction(actualSpentYuan: 44.0, prepCostYuan: 2.0, videoCostYuan: 0.5, budgetCapYuan: 45.0),
+            "44.0 + 2.0素材 + 0.5视频 = 46.5 > 45.0 必须拦截"
+        )
+        XCTAssertTrue(
+            WuMindShortDramaEngine.canAffordNextAction(actualSpentYuan: 42.0, prepCostYuan: 2.0, videoCostYuan: 0.5, budgetCapYuan: 45.0)
+        )
+
+        // Gate 6 & Gate 9: Co-star portrait invalidation + take-bound QA invalidation
+        let take1 = WuMindShotTake(
+            takeNumber: 1,
+            engine: .kling,
+            modelID: "kling-v3",
+            promptUsed: "p1",
+            revisionNote: "首版",
+            videoFilename: "shot_e_t1.mp4",
+            durationSeconds: 10.0,
+            estimatedCostYuan: 4.0,
+            usedReferenceImage: true,
+            gatewayJobID: "job-1"
+        )
+        var projectWithTake = clean60s
+        projectWithTake.shots[2].takes = [take1]
+        projectWithTake.shots[2].activeTakeID = take1.id
+        projectWithTake.shots[2].qaReport = WuMindShotQAReport(
+            status: .passed,
+            score: 95,
+            takeID: take1.id,
+            videoFilename: take1.videoFilename
+        )
+        XCTAssertNotNil(projectWithTake.shots[2].activeTakeQAReport)
+
+        // Redrawing Su (co-star in ensembleShot where primary characterID is Lin!) MUST invalidate ensembleShot
+        let inv = WuMindShortDramaEngine.invalidateAffectedShotsForCharacterPortraitChange(project: projectWithTake, characterID: su.id)
+        XCTAssertEqual(inv.project.characters.first(where: { $0.id == su.id })?.portraitRevision, 2)
+        XCTAssertTrue(inv.invalidatedKeyframeShotIDs.contains(ensembleShot.id))
+        XCTAssertTrue(inv.reviewNeededShotIDs.contains(ensembleShot.id))
+        XCTAssertNil(inv.project.shots[2].keyframeImageBase64)
+        XCTAssertTrue(inv.project.shots[2].needsVisualReview)
+
+        // Adding Take 2 clears stale QA report and resets needsVisualReview
+        let take2 = WuMindShotTake(
+            takeNumber: 2,
+            engine: .kling,
+            modelID: "kling-v3",
+            promptUsed: "p2",
+            revisionNote: "重拍",
+            videoFilename: "shot_e_t2.mp4",
+            durationSeconds: 10.0,
+            estimatedCostYuan: 4.0,
+            usedReferenceImage: true,
+            gatewayJobID: "job-2"
+        )
+        let afterTake2 = WuMindShortDramaEngine.applySingleShotTake(
+            project: inv.project,
+            shotID: ensembleShot.id,
+            take: take2,
+            updatedFraming: nil,
+            updatedVisualPrompt: nil,
+            updatedDialogue: nil,
+            keepDialogueAndVoice: true
+        )
+        XCTAssertNil(afterTake2.shots[2].qaReport)
+        XCTAssertNil(afterTake2.shots[2].activeTakeQAReport)
+        XCTAssertFalse(afterTake2.shots[2].needsVisualReview)
+
+        // Mismatched QA report bound to take1 must NOT validate take2
+        var staleCheck = afterTake2
+        staleCheck.shots[2].qaReport = WuMindShotQAReport(status: .passed, score: 99, takeID: take1.id, videoFilename: take1.videoFilename)
+        XCTAssertNil(staleCheck.shots[2].activeTakeQAReport)
+        XCTAssertEqual(WuMindShortDramaEngine.buildEpisodeQASummary(for: staleCheck).passedShots, 0)
+
+        // Switching back to take1 also clears non-matching QA cleanly
+        let switched = WuMindShortDramaEngine.switchActiveTake(project: staleCheck, shotID: ensembleShot.id, takeID: take1.id)
+        XCTAssertNil(switched.shots[2].qaReport)
+
+        // Continuity check: clean 《种地！有什么难的》 has no vehicle logic error; mutated car color triggers alert
+        let cleanIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: clean60s)
+        XCTAssertFalse(cleanIssues.contains(where: { $0.kind == WuMindContinuityIssueKind.propOrLogicMismatch }))
+        var swappedCar = clean60s
+        swappedCar.shots[1].visualPrompt = "白色轿车停在村口土路上。"
+        let swapIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: swappedCar)
+        XCTAssertTrue(swapIssues.contains(where: { $0.kind == WuMindContinuityIssueKind.propOrLogicMismatch && $0.summary.contains("座驾颜色") }))
+
+        // Codable backward-compatibility round-trip for new fields
+        let encoded = try JSONEncoder().encode(inv.project)
+        let decoded = try JSONDecoder().decode(WuMindShortDramaProject.self, from: encoded)
+        XCTAssertEqual(decoded.characters.first(where: { $0.id == su.id })?.portraitRevision, 2)
+        XCTAssertTrue(decoded.shots[2].needsVisualReview)
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

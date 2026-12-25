@@ -320,3 +320,18 @@ CREATE TABLE IF NOT EXISTS model_quality_stats (
   PRIMARY KEY (model_id, scene_category)
 );
 CREATE INDEX IF NOT EXISTS idx_model_quality_category ON model_quality_stats(scene_category, passed_count DESC);
+
+CREATE TABLE IF NOT EXISTS model_quality_samples (
+  job_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  upstream_route TEXT,
+  scene_category TEXT NOT NULL,
+  passed INTEGER NOT NULL,
+  qa_score REAL NOT NULL,
+  billed_seconds REAL NOT NULL,
+  cost_micros INTEGER NOT NULL,
+  failure_reason TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
