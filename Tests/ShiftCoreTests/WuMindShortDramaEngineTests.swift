@@ -1823,6 +1823,161 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         let batchMap = WuMindShortDramaEngine.parseDialoguePacingRepairMap(from: batchRaw)
         XCTAssertEqual(batchMap[testID], "密令印迹尚新，请陛下当殿彻查真伪！")
     }
+
+    func testFaithfulScriptPolishPromptAndMergeGuard() {
+        let charShen = WuMindDramaCharacter(
+            name: "沈砚",
+            roleSummary: "男主",
+            appearanceTag: "黑风衣短发",
+            voicePreset: .steadyMale,
+            referenceImageBase64: "portrait_b64"
+        )
+        let charLin = WuMindDramaCharacter(
+            name: "林清",
+            roleSummary: "女主",
+            appearanceTag: "米色大衣长发",
+            voicePreset: .brightFemale,
+            referenceImageBase64: "lin_b64"
+        )
+        let shot1 = WuMindDramaShot(
+            title: "雨夜质问",
+            sceneSetting: "老咖啡馆靠窗",
+            sceneGroup: "咖啡馆",
+            visualPrompt: "窗外下雨，两人对坐",
+            dialogue: "你把密档藏在哪了？",
+            characterID: charShen.id,
+            appearingCharacterIDs: [charShen.id, charLin.id],
+            durationSeconds: 6.0,
+            isLocked: false
+        )
+        let shot2 = WuMindDramaShot(
+            title: "冷静反击",
+            sceneSetting: "老咖啡馆吧台",
+            sceneGroup: "咖啡馆",
+            visualPrompt: "林清端起黑咖啡冷笑",
+            dialogue: "你确定真想知道答案？",
+            characterID: charLin.id,
+            appearingCharacterIDs: [charLin.id],
+            durationSeconds: 6.0,
+            isLocked: true
+        )
+        let sceneAsset = WuMindDramaSceneAsset(
+            name: "咖啡馆",
+            layoutDescription: "靠窗木桌与暖黄吊灯",
+            anchorImageBase64: "scene_b64"
+        )
+        let original = WuMindShortDramaProject(
+            title: "雨夜咖啡馆",
+            premise: "暴雨夜两人在老咖啡馆围绕失踪密档正面交锋。",
+            genre: .suspense,
+            targetDurationSeconds: 60,
+            characters: [charShen, charLin],
+            shots: [shot1, shot2],
+            sceneLibrary: [sceneAsset]
+        )
+
+        // 1. Faithful polish prompt locks title, real cast names, and exact shot count
+        let faithfulPrompt = WuMindShortDramaEngine.scriptPolishSystemPrompt(
+            for: original,
+            targetDurationOverride: 90,
+            allowedVideoDurations: [5, 10],
+            mode: .faithfulDetail
+        )
+        XCTAssertTrue(faithfulPrompt.contains("保真精修模式"))
+        XCTAssertTrue(faithfulPrompt.contains("雨夜咖啡馆"))
+        XCTAssertTrue(faithfulPrompt.contains("沈砚"))
+        XCTAssertTrue(faithfulPrompt.contains("林清"))
+        XCTAssertTrue(faithfulPrompt.contains("恰好 2 个分镜"))
+        XCTAssertTrue(faithfulPrompt.contains("你把密档藏在哪了？"))
+
+        // 2. Duration expansion prompt keeps original lines and constrains additions to same scene
+        let expandPrompt = WuMindShortDramaEngine.scriptPolishSystemPrompt(
+            for: original,
+            targetDurationOverride: 90,
+            allowedVideoDurations: [5, 10],
+            mode: .expandDurationSameScene
+        )
+        XCTAssertTrue(expandPrompt.contains("同场扩时长模式"))
+        XCTAssertTrue(expandPrompt.contains("保留原草稿全部"))
+        XCTAssertTrue(expandPrompt.contains("同一 `sceneGroup`"))
+
+        // 3. Deterministic merge rejects rogue LLM rewrites
+        let rogueChar = WuMindDramaCharacter(
+            name: "顾北辰",
+            roleSummary: "霸总",
+            appearanceTag: "西装革履",
+            voicePreset: .deepMale
+        )
+        let rogueShot1 = WuMindDramaShot(
+            title: "海边告白",
+            sceneSetting: "暖黄霓虹映在雨窗上，浅景深",
+            sceneGroup: "海边",
+            actionBeat: "沈砚微微前倾，指尖轻敲桌面，眼神压低",
+            emotionTone: "压抑克制",
+            sfxCue: "雨滴拍窗声与低沉咖啡机蒸汽",
+            visualPrompt: "暖黄吊灯与窗外冷蓝雨夜形成强冷暖对比，35mm 镜头缓慢推近桌面对峙",
+            dialogue: "今晚月色真美，我们去海边吧！",
+            characterID: rogueChar.id,
+            durationSeconds: 10.0
+        )
+        let rogueShot2 = WuMindDramaShot(
+            title: "被篡改的锁镜",
+            sceneSetting: "街头",
+            sceneGroup: "街头",
+            visualPrompt: "完全不同的画面",
+            dialogue: "我从来没见过什么密档！",
+            characterID: rogueChar.id,
+            durationSeconds: 10.0
+        )
+        let hallucinatedShot3 = WuMindDramaShot(
+            title: "凭空新增",
+            sceneSetting: "天台",
+            sceneGroup: "天台",
+            visualPrompt: "多余的第 3 镜",
+            dialogue: "我们走吧！",
+            characterID: rogueChar.id,
+            durationSeconds: 8.0
+        )
+        let roguePolished = WuMindShortDramaProject(
+            title: "霸总复仇记",
+            premise: "完全改写的霸总剧情",
+            genre: .romance,
+            targetDurationSeconds: 90,
+            characters: [rogueChar],
+            shots: [rogueShot1, rogueShot2, hallucinatedShot3],
+            sceneLibrary: [WuMindDramaSceneAsset(name: "咖啡馆", layoutDescription: "补全布局细节")]
+        )
+
+        let merged = WuMindShortDramaEngine.mergePolishedProjectPreservingOriginal(
+            original: original,
+            polished: roguePolished,
+            mode: .faithfulDetail
+        )
+        XCTAssertEqual(merged.project.title, "雨夜咖啡馆")
+        XCTAssertEqual(merged.project.premise, original.premise)
+        XCTAssertEqual(merged.project.shots.count, 2, "保真精修模式严禁新增分镜")
+        XCTAssertEqual(merged.dialogueFidelityRestoredCount, 1)
+        XCTAssertEqual(merged.preservedLockedShots, 1)
+
+        // Shot 1 keeps original dialogue, speaker, sceneGroup, and duration while adopting enriched visual/audio details
+        XCTAssertEqual(merged.project.shots[0].dialogue, "你把密档藏在哪了？")
+        XCTAssertEqual(merged.project.shots[0].characterID, charShen.id)
+        XCTAssertEqual(merged.project.shots[0].sceneGroup, "咖啡馆")
+        XCTAssertEqual(merged.project.shots[0].durationSeconds, 6.0)
+        XCTAssertTrue(merged.project.shots[0].visualPrompt.contains("冷暖对比"))
+        XCTAssertTrue(merged.project.shots[0].sfxCue.contains("雨滴拍窗声"))
+
+        // Locked shot 2 stays 100% unchanged
+        XCTAssertEqual(merged.project.shots[1].dialogue, "你确定真想知道答案？")
+        XCTAssertEqual(merged.project.shots[1].visualPrompt, shot2.visualPrompt)
+        XCTAssertEqual(merged.project.shots[1].sceneGroup, "咖啡馆")
+
+        // Real cast & portraits & scene anchor preserved
+        XCTAssertEqual(merged.project.characters[0].id, charShen.id)
+        XCTAssertEqual(merged.project.characters[0].name, "沈砚")
+        XCTAssertEqual(merged.project.characters[0].referenceImageBase64, "portrait_b64")
+        XCTAssertEqual(merged.project.sceneLibrary.first?.anchorImageBase64, "scene_b64")
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

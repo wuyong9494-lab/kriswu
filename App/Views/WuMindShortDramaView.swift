@@ -89,6 +89,8 @@ struct WuMindShortDramaView: View {
     @State private var showingSmartDirectorSheet = false
     @State private var showingWaveBToolkitSheet = false
     @State private var modelPickerShotID: UUID?
+    @State private var polishMode: WuMindScriptPolishMode = .faithfulDetail
+    @State private var showingScriptModelPicker = false
     @FocusState private var premiseFocused: Bool
 
     private var cardBg: Color { WuMindStudioTheme.cinemaSurface }
@@ -365,6 +367,9 @@ struct WuMindShortDramaView: View {
         }
         .sheet(isPresented: $showingSeriesManager) {
             WuMindDramaSeriesManagerSheet(dramaStore: dramaStore)
+        }
+        .sheet(isPresented: $showingScriptModelPicker) {
+            WuMindScriptModelPickerSheet(dramaStore: dramaStore, chatStore: chatStore)
         }
         .confirmationDialog(
             "升档至 1080P 精修？",
@@ -832,11 +837,79 @@ struct WuMindShortDramaView: View {
 
                     HStack(spacing: 8) {
                         Button {
-                            dramaStore.polishCurrentScript(targetDurationSeconds: targetDuration, using: chatStore)
+                            showingScriptModelPicker = true
+                            Haptics.tap()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "cpu")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("扩写模型：\(dramaStore.effectiveScriptModelDisplayName(using: chatStore))")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .foregroundStyle(Color.white.opacity(0.92))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("ai.drama.scriptModelPicker")
+
+                        Menu {
+                            ForEach(WuMindScriptPolishMode.allCases) { mode in
+                                Button {
+                                    polishMode = mode
+                                    Haptics.select()
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        HStack {
+                                            Text(mode.displayName)
+                                            if polishMode == mode { Image(systemName: "checkmark") }
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(polishMode.shortLabel)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .foregroundStyle(polishMode == .faithfulDetail ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.officialCyan)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
+                        }
+                        .tint(Color.white)
+                    }
+
+                    Text(polishMode.detail)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            dramaStore.polishCurrentScript(
+                                targetDurationSeconds: targetDuration,
+                                mode: polishMode,
+                                using: chatStore
+                            )
                         } label: {
                             HStack(spacing: 4) {
                                 if dramaStore.isPolishingScript { ProgressView().controlSize(.mini) }
-                                Label("AI 深度扩写", systemImage: "wand.and.stars")
+                                Label(
+                                    polishMode == .faithfulDetail ? "AI 保真精修" : "AI 同场扩写",
+                                    systemImage: "wand.and.stars"
+                                )
                             }
                             .frame(maxWidth: .infinity, minHeight: 24)
                         }
@@ -855,6 +928,21 @@ struct WuMindShortDramaView: View {
                         }
                         .buttonStyle(YongSecondaryButtonStyle(compact: true))
                         .accessibilityIdentifier("ai.drama.copyScript")
+                    }
+
+                    if dramaStore.lastPrePolishSnapshotID != nil {
+                        Button {
+                            dramaStore.undoLastScriptPolish()
+                        } label: {
+                            Label("撤销本次扩写（一键恢复原剧本）", systemImage: "arrow.uturn.backward.circle")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.orange)
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.orange.opacity(0.35), lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("ai.drama.undoPolish")
                     }
 
                     Button {
@@ -1591,6 +1679,16 @@ struct WuMindShortDramaView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    Button {
+                        showingScriptModelPicker = true
+                        Haptics.tap()
+                    } label: {
+                        compactBadge(icon: "cpu", text: "编剧：\(dramaStore.effectiveScriptModelDisplayName(using: chatStore))")
+                    }
+                    .buttonStyle(.plain)
+                    .tint(.primary)
+                    .accessibilityIdentifier("ai.drama.premiseScriptModelPicker")
+
                     Menu {
                         ForEach(WuMindDramaGenre.allCases) { genre in
                             Button(genre.rawValue) { selectedGenre = genre }
@@ -1652,7 +1750,7 @@ struct WuMindShortDramaView: View {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     let seed = premiseInput.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !seed.isEmpty else {
-                        dramaStore.lastError = "请先在上方输入新的故事创意（若要优化当前剧本，请点下方「AI 深度扩写」）。"
+                        dramaStore.lastError = "请先在上方输入新的故事创意（若要优化当前剧本，请点下方「AI 保真精修」）。"
                         Haptics.warning()
                         return
                     }
@@ -5009,10 +5107,34 @@ private struct WuMindDramaSettingsSheet: View {
     @ObservedObject var chatStore: WuMindStore
     @Binding var showingAPIConfig: Bool
     @Environment(\.dismiss) private var dismiss
+    @State private var showingScriptPicker = false
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("编剧与扩写模型") {
+                    Button {
+                        showingScriptPicker = true
+                    } label: {
+                        HStack {
+                            Text("当前编剧 / 扩写模型")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(dramaStore.effectiveScriptModelDisplayName(using: chatStore))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    Text(dramaStore.scriptLLMModelID.isEmpty
+                         ? "当前跟随对话页模型；若想固定使用特定模型扩写或避免自动回退，可点此单独指定。"
+                         : "已单独指定编剧模型，生成/导入/精修/扩写与台词润色都将严格优先使用该模型。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("画质与画幅") {
                     Picker("默认分辨率", selection: Binding(
                         get: { dramaStore.project.resolution },
@@ -5135,6 +5257,9 @@ private struct WuMindDramaSettingsSheet: View {
                     Button("完成") { dismiss() }
                         .fontWeight(.semibold)
                 }
+            }
+            .sheet(isPresented: $showingScriptPicker) {
+                WuMindScriptModelPickerSheet(dramaStore: dramaStore, chatStore: chatStore)
             }
         }
     }
@@ -5725,6 +5850,147 @@ private struct WuMindShotModelPickerSheet: View {
                         .foregroundStyle(WuMindStudioTheme.klingLimeStart)
                 }
             }
+        }
+    }
+}
+
+@MainActor
+private struct WuMindScriptModelPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var dramaStore: WuMindShortDramaStore
+    @ObservedObject var chatStore: WuMindStore
+    @State private var query = ""
+    @State private var customInput = ""
+
+    private var filteredModels: [WuMindPricingItem] {
+        let all = chatStore.enabledManagedModels
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !clean.isEmpty else { return all }
+        return all.filter {
+            $0.displayName.lowercased().contains(clean)
+                || $0.id.lowercased().contains(clean)
+                || $0.provider.lowercased().contains(clean)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("默认策略") {
+                    Button {
+                        dramaStore.scriptLLMModelID = ""
+                        Haptics.tap()
+                        dismiss()
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("跟随对话当前模型（\(chatStore.activeModelDisplayName)）")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(Color.white)
+                                Text("自动同步对话页所选模型；未返回有效 JSON 时会按可靠模型重试")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if dramaStore.scriptLLMModelID.isEmpty {
+                                Image(systemName: "checkmark")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                            }
+                        }
+                    }
+                }
+
+                if chatStore.channel == .managed {
+                    Section("指定专属编剧模型（共 \(filteredModels.count) 个）") {
+                        if filteredModels.isEmpty {
+                            Text(query.isEmpty ? "正在加载可用模型，或请先检查网关连接…" : "未找到匹配的模型")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(filteredModels) { item in
+                                Button {
+                                    dramaStore.scriptLLMModelID = item.id
+                                    Haptics.tap()
+                                    dismiss()
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.displayName)
+                                                .font(.subheadline)
+                                                .foregroundStyle(Color.white)
+                                            Text("\(item.id) · \(item.provider)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                        if dramaStore.scriptLLMModelID == item.id {
+                                            Image(systemName: "checkmark")
+                                                .font(.subheadline.weight(.bold))
+                                                .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Section("自定义编剧模型 ID（当前渠道：\(chatStore.selectedProvider.displayName)）") {
+                        TextField("输入模型 ID，例如 deepseek-chat / gpt-4o", text: $customInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.subheadline)
+                        Button {
+                            let trimmed = customInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            dramaStore.scriptLLMModelID = trimmed
+                            Haptics.tap()
+                            dismiss()
+                        } label: {
+                            Label("应用指定模型", systemImage: "checkmark.circle.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(customInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if !dramaStore.scriptLLMModelID.isEmpty {
+                            Text("当前已指定：\(dramaStore.scriptLLMModelID)")
+                                .font(.caption2)
+                                .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        }
+                    }
+                }
+            }
+            .modifier(WuMindScriptModelSearchableModifier(isManaged: chatStore.channel == .managed, query: $query))
+            .navigationTitle("选择编剧 / 扩写模型")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .onAppear {
+                customInput = dramaStore.scriptLLMModelID
+            }
+            .task {
+                if chatStore.channel == .managed && chatStore.enabledManagedModels.isEmpty {
+                    try? await chatStore.syncManagedGatewayConfig()
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.medium, .large])
+    }
+}
+
+private struct WuMindScriptModelSearchableModifier: ViewModifier {
+    let isManaged: Bool
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        if isManaged {
+            content.searchable(text: $query, prompt: "搜索全部编剧 / 扩写模型（GPT / Claude / Gemini / DeepSeek…）")
+        } else {
+            content
         }
     }
 }

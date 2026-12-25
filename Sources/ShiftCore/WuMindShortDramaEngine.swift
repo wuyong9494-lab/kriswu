@@ -1066,6 +1066,36 @@ public enum WuMindDialoguePacingRepairMode: String, Sendable, Equatable {
     case tightenToFit
 }
 
+public enum WuMindScriptPolishMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case faithfulDetail
+    case expandDurationSameScene
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .faithfulDetail: return "保真精修（不改剧情/台词）"
+        case .expandDurationSameScene: return "同场扩时长（保留原戏）"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .faithfulDetail: return "保真精修"
+        case .expandDurationSameScene: return "同场扩时长"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .faithfulDetail:
+            return "保持原镜数、剧情、角色与原台词不变，仅增强画面光影、动作微表情、运镜与音效"
+        case .expandDurationSameScene:
+            return "完整保留原剧情、角色与原台词，仅在同场景内穿插反应/空镜以补足目标时长"
+        }
+    }
+}
+
 public struct WuMindShotPacingFixOptions: Equatable, Sendable {
     public let effectiveSeconds: Int
     public let isUnderBudget: Bool
@@ -3407,10 +3437,50 @@ public enum WuMindShortDramaEngine {
         """
     }
 
+    public static func isGenericPlaceholderCharacterName(_ name: String) -> Bool {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return true }
+        let exactPlaceholders: Set<String> = [
+            "主角", "主角A", "主角B", "主角C", "女主", "男主", "反派",
+            "对手", "对手A", "对手B", "配角", "配角A", "配角B",
+            "路人", "路人甲", "路人乙", "群众", "甲", "乙", "丙", "未命名角色"
+        ]
+        if exactPlaceholders.contains(clean) { return true }
+        let pattern = #"^(?:主角|对手|角色|人物|配角|路人)[A-Za-z0-9一二三四五六甲乙丙丁]*$"#
+        return clean.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    public static func textBigramOverlap(_ a: String, _ b: String) -> Double {
+        let strip: (String) -> [Character] = { raw in
+            Array(raw.lowercased().filter { !$0.isWhitespace && !"，。！？；：、,.!?;:「」“”\"'()（）·—-~…".contains($0) })
+        }
+        let ca = strip(a)
+        let cb = strip(b)
+        guard !ca.isEmpty, !cb.isEmpty else { return 0.0 }
+        if ca == cb { return 1.0 }
+        if ca.count <= 2 || cb.count <= 2 {
+            let sa = Set(ca)
+            let sb = Set(cb)
+            return Double(sa.intersection(sb).count) / Double(max(1, min(sa.count, sb.count)))
+        }
+        let toBigrams: ([Character]) -> Set<String> = { chars in
+            var set = Set<String>()
+            for i in 0..<(chars.count - 1) {
+                set.insert(String([chars[i], chars[i + 1]]))
+            }
+            return set
+        }
+        let ba = toBigrams(ca)
+        let bb = toBigrams(cb)
+        guard !ba.isEmpty, !bb.isEmpty else { return 0.0 }
+        return Double(ba.intersection(bb).count) / Double(min(ba.count, bb.count))
+    }
+
     public static func scriptPolishSystemPrompt(
         for project: WuMindShortDramaProject,
         targetDurationOverride: Int? = nil,
-        allowedVideoDurations: [Int] = [5, 6, 8, 10]
+        allowedVideoDurations: [Int] = [5, 6, 8, 10],
+        mode: WuMindScriptPolishMode = .faithfulDetail
     ) -> String {
         let draft = exportScriptMarkdown(for: project)
         let targetSec = max(30, min(180, targetDurationOverride ?? project.targetDurationSeconds))
@@ -3419,37 +3489,74 @@ public enum WuMindShortDramaEngine {
         let cleanLadder = Array(Set(allowedVideoDurations.filter { $0 > 0 })).sorted()
         let ladderText = (cleanLadder.isEmpty ? [5, 6, 8, 10] : cleanLadder).map(String.init).joined(separator: "、")
         let existingGroups = Array(Set(project.shots.map { normalizedSceneGroup(for: $0) })).sorted()
+        let cleanTitle = sanitizedProjectTitle(project.title)
+        let lockedTitleRule = (!cleanTitle.isEmpty && cleanTitle != "未命名短剧" && cleanTitle != "未命名新剧")
+            ? "固定剧名必须保留为「\(cleanTitle)」，禁止改名。"
+            : "若原剧名为空可拟定贴合原内容的简洁剧名。"
+
+        let realCast = project.characters.filter { !isGenericPlaceholderCharacterName($0.name) }
+        let placeholderCast = project.characters.filter { isGenericPlaceholderCharacterName($0.name) }
+        let castLockLine: String = {
+            if !realCast.isEmpty && placeholderCast.isEmpty {
+                return "锁定原角色名单【\(realCast.map(\.name).joined(separator: "、"))】，严禁改名、删减、替换关系或凭空新增主角！"
+            } else if !realCast.isEmpty {
+                return "锁定已有真实角色【\(realCast.map(\.name).joined(separator: "、"))】一字不改；仅可为占位名【\(placeholderCast.map(\.name).joined(separator: "、"))】起贴合题材的中文姓名并同步更新各镜引用。"
+            }
+            return "若草稿中仅存在“主角A/对手B”等通用占位名，可改为贴合题材的中文姓名，并同步更新每一镜的 `characterName`、`appearingCharacters` 与 `visualPrompt`。"
+        }()
+
         let lockedSceneRule = existingGroups.count <= 2
-            ? "现有草稿主要位于【\(existingGroups.joined(separator: " / "))】，扩写必须严格留在该空间内，通过景别切换、走位、眼神拉扯、道具特写扩充细节，绝对禁止擅自编造街头、校园、回忆闪回等原草稿没有的新地点！"
-            : "扩写必须忠实沿用原草稿的场次地点（最多保留 2 个核心地点），同一地点 `sceneGroup` 必须完全一致，禁止无故频繁跳场。"
+            ? "现有草稿主要位于【\(existingGroups.joined(separator: " / "))】，必须严格留在该空间内，严禁擅自编造街头、校园、回忆闪回等原草稿没有的新地点！"
+            : "必须忠实沿用原草稿的场次地点（\(existingGroups.joined(separator: " / "))），同一地点 `sceneGroup` 必须完全一致，严禁无故跳场。"
+
+        let canonShotLines = project.shots.enumerated().map { idx, shot in
+            let speaker = project.character(for: shot)?.name ?? "旁白"
+            let group = normalizedSceneGroup(for: shot)
+            let lockFlag = shot.isLocked ? "｜[已锁定原镜，必须原样保留]" : ""
+            let lineText = shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let dialPart = lineText.isEmpty ? "（无台词）" : "“\(lineText)”"
+            return "第\(idx + 1)镜｜场次：\(group)｜说话人：\(speaker)｜原台词：\(dialPart)｜时长：\(Int(shot.durationSeconds))s\(lockFlag)"
+        }.joined(separator: "\n")
+
+        let headerAndRules: String
+        switch mode {
+        case .faithfulDetail:
+            headerAndRules = """
+            你是影视级短剧摄影指导与分镜精修师（**保真精修模式**）。你的唯一任务是在**绝对不改动原剧本剧情、角色、场次、镜数与台词**的前提下，补强画面电影感、运镜调度、动作微表情与音效：
+            1. 【原剧本绝对保真铁律】：严禁改写故事剧情、冲突、反转或结局！严禁更换人物姓名/关系/性格！\(lockedTitleRule)\(castLockLine)
+            2. 【严格 1:1 镜数与原台词锁定】：必须严格按原草稿顺序输出 **恰好 \(project.shots.count) 个分镜**（严禁增删镜数或打乱顺序）；每一镜的 `characterName`、`sceneGroup` 与 `durationSeconds` 保持原镜设定；**已有台词必须忠实保留原话与原意（严禁重写成别的台词）**，仅当原台词为空且画面需要时才可补一句极简呼吸/旁白。
+            3. 【空间忠实铁律】：\(lockedSceneRule) 请同时补全 `sceneLibrary` 固定场景布局、光源色温、关键道具与站位图。
+            4. 【精修维度（只做加法不做篡改）】：仅丰富每镜的 `sceneSetting`（光影/色温/景深）、`actionBeat`（30~60字微表情与肢体细节）、`visualPrompt`（60~120字电影级构图提示词）、`cameraMovement`/`cameraPreset`/`cameraBlockingNote`、`emotionTone`、`sfxCue`、`transitionToNext`，以及角色空白的 `appearanceTag`、`wardrobeTag`、`expressionNotes`。
+            """
+        case .expandDurationSameScene:
+            headerAndRules = """
+            你是爆款微短剧剧本精修 6 角色导演室（**同场扩时长模式**）。请在不篡改原故事主线与原台词的前提下，仅通过同场反应镜/细节镜/过渡镜将草稿扩充至目标时长：
+            1. 【原剧情与原台词绝对保真】：完整保留原草稿全部 **\(project.shots.count) 个原有情节点与全部原台词**（按原顺序出现，严禁改写核心台词、人物关系、冲突与结局）。\(lockedTitleRule)\(castLockLine)
+            2. 【空间忠实铁律】：\(lockedSceneRule) 请同时补全 `sceneLibrary` 固定场景布局、光源色温、关键道具与站位图。
+            3. 【同场穿插扩时长】：目标总时长 **\(targetSec) 秒**，输出 **\(targetShots) 个分镜**（不少于 \(max(project.shots.count, budget.minShots)) 个，每镜 `durationSeconds` 仅取 **\(ladderText)**）；**所有分镜 `durationSeconds` 累加总时长达到 \(budget.minTotalSeconds)~\(targetSec + 12) 秒**。新增镜头只能是同一 `sceneGroup` 内的环境空镜、道具特写、对手眼神/反应镜头或自然衔接动作，禁止编造与原剧本无关的新支线或新地点。
+            4. 每一镜补足 `storyBeatTag` / `sceneGroup` / `sceneSetting` / `transitionToNext` / `cameraBlockingNote`、`appearingCharacters`（最多3人，多人镜标注非说话人闭口倾听）、`actionBeat`（30~60字）、`visualPrompt`（60~120字）、`emotionTone`、`sfxCue`；新增镜台词克制（5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字）。
+            """
+        }
+
         return """
-        你是爆款微短剧剧本精修 6 角色导演室。请紧扣原始创意「\(project.premise)」，把下面的剧本草稿全面扩写升级为专业电影级拍摄脚本：
-        1. 【空间忠实铁律】：\(lockedSceneRule) 请同时补全 `sceneLibrary` 固定场景布局、光源色温、关键道具与站位图。
-        2. 【时长与镜数硬性指标】：目标总时长 **\(targetSec) 秒**，输出 **\(targetShots) 个分镜**（不少于 \(max(project.shots.count, budget.minShots)) 个，每镜 `durationSeconds` 仅取 **\(ladderText)**）；**所有分镜 `durationSeconds` 累加总时长必须达到 \(budget.minTotalSeconds)~\(targetSec + 12) 秒**，严禁停留在 60 秒或 8 镜！
-        3. 若草稿中存在“主角A/对手B”等通用占位名，必须改为真实贴合题材的中文姓名，并同步更新每一镜的 `characterName`、`appearingCharacters` 与 `visualPrompt`。
-        4. 补强 `episodeSynopsis`（60~100字完整起承转合）与每位角色严谨的 `appearanceTag`、`wardrobeTag`、`expressionNotes`。
-        5. 每一镜必须写足：
-           - `storyBeatTag` / `sceneGroup` / `sceneSetting` / `transitionToNext` / `cameraBlockingNote`
-           - `appearingCharacters`（最多3人，多人镜标注非说话人闭口倾听）
-           - `actionBeat`（30~60字） / `visualPrompt`（60~120字） / `emotionTone` / `sfxCue`
-        6. 【严控台词防漏词与拖慢】：5~6秒镜 12~18 字、8秒镜 18~24 字、10秒镜 24~32 字，台词口语化有张力。
-        7. 总时长目标约 \(targetSec) 秒，\(project.aspectRatio.label) 画幅。
-        8. 字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下 JSON 字段输出：
+        \(headerAndRules)
+        - 画幅：\(project.aspectRatio.label)。
+        - 字符串内部引用请用「」或“”，禁止出现未转义英文双引号 `"`，不要任何解释文字。严格按以下 JSON 字段输出：
         {
-          "title": "剧名",
-          "episodeSynopsis": "本集大纲",
+          "title": "\(cleanTitle)",
+          "episodeSynopsis": "忠实概括本集原剧情（不新增未出现的情节）",
           "visualStyleAnchor": "统一画风锚点",
           "sceneLibrary": [
-            { "name": "咖啡馆", "layoutDescription": "空间布局", "lightingAndPalette": "光源与色温", "keyProps": "核心道具", "stagingMap": "人物固定站位" }
+            { "name": "原场景名", "layoutDescription": "空间布局", "lightingAndPalette": "光源与色温", "keyProps": "核心道具", "stagingMap": "人物固定站位" }
           ],
           "characters": [
-            { "name": "角色姓名", "roleSummary": "定位", "appearanceTag": "固定外形", "wardrobeTag": "固定服装", "expressionNotes": "气质神态", "voice": "brightFemale" }
+            { "name": "原角色姓名", "roleSummary": "定位", "appearanceTag": "固定外形", "wardrobeTag": "固定服装", "expressionNotes": "气质神态", "voice": "brightFemale" }
           ],
           "shots": [
             {
               "title": "镜头短标题",
               "storyBeatTag": "黄金钩子",
-              "sceneGroup": "咖啡馆",
+              "sceneGroup": "原场景名",
               "sceneSetting": "地点时间光影",
               "framing": "近景",
               "cameraMovement": "缓慢推镜",
@@ -3458,9 +3565,9 @@ public enum WuMindShortDramaEngine {
               "transitionToNext": "hardCut",
               "actionBeat": "动作与微表情节拍",
               "visualPrompt": "60~120字电影级画面描述",
-              "characterName": "角色姓名",
-              "appearingCharacters": ["角色姓名"],
-              "dialogue": "口语化中文台词",
+              "characterName": "原角色姓名",
+              "appearingCharacters": ["原角色姓名"],
+              "dialogue": "保留原剧本台词",
               "emotionTone": "情绪与语气",
               "sfxCue": "环境音与音效",
               "durationSeconds": 6
@@ -3469,11 +3576,354 @@ public enum WuMindShortDramaEngine {
         }
         voice 仅可取：warmFemale / brightFemale / steadyMale / deepMale / narrator；cameraPreset 仅可取：staticLock / slowPushIn / slowPullOut / panLeft / panRight / orbit / lowAngle / handheld / dollyZoom。
 
+        【必须锁定的原剧本清单（不可篡改）】：
+        \(canonShotLines)
+
         原始创意：\(project.premise)
         \(WuMindProductionIntelligence.storyBiblePromptContext(for: project))
         现有草稿：
         \(draft)
         """
+    }
+
+    /// Deterministically merges an LLM-polished script back onto the original project while safeguarding
+    /// title, premise, real cast names/portraits, scene assets, locked shots, and original dialogue lines.
+    public static func mergePolishedProjectPreservingOriginal(
+        original: WuMindShortDramaProject,
+        polished: WuMindShortDramaProject,
+        mode: WuMindScriptPolishMode
+    ) -> (project: WuMindShortDramaProject, preservedLockedShots: Int, dialogueFidelityRestoredCount: Int) {
+        var upgraded = polished
+
+        // Preserve project identity, multi-episode linkage, studio settings, billing, and snapshots.
+        upgraded.id = original.id
+        upgraded.seriesID = original.seriesID
+        upgraded.seriesTitle = original.seriesTitle
+        upgraded.episodeNumber = original.episodeNumber
+        upgraded.previousEpisodeSummary = original.previousEpisodeSummary
+        upgraded.resolution = original.resolution
+        upgraded.aspectRatio = original.aspectRatio
+        upgraded.defaultManagedModelID = original.defaultManagedModelID
+        upgraded.audioMode = original.audioMode
+        upgraded.transitionStyle = original.transitionStyle
+        upgraded.subtitleStyle = original.subtitleStyle
+        upgraded.autoLockCharacterPortraits = original.autoLockCharacterPortraits
+        upgraded.globalSubtitlesEnabled = original.globalSubtitlesEnabled
+        upgraded.globalVoiceoverEnabled = original.globalVoiceoverEnabled
+        upgraded.totalGenerations = original.totalGenerations
+        upgraded.singleShotReshoots = original.singleShotReshoots
+        upgraded.estimatedTotalCostYuan = original.estimatedTotalCostYuan
+        upgraded.actualSpentYuan = original.actualSpentYuan
+        upgraded.createdAt = original.createdAt
+        upgraded.storyBible = original.storyBible
+        upgraded.postGradePreset = original.postGradePreset
+        upgraded.activeDirectorCutStyle = original.activeDirectorCutStyle
+        upgraded.snapshots = original.snapshots
+        upgraded.updatedAt = Date()
+
+        let origTitle = sanitizedProjectTitle(original.title)
+        if !origTitle.isEmpty && origTitle != "未命名短剧" && origTitle != "未命名新剧" {
+            upgraded.title = original.title
+        }
+        if !original.premise.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            upgraded.premise = original.premise
+        }
+        if mode == .faithfulDetail {
+            upgraded.targetDurationSeconds = original.targetDurationSeconds
+        }
+
+        // Preserve sceneLibrary assets (anchors + stage maps) and retain dropped original scenes.
+        var mergedScenes: [WuMindDramaSceneAsset] = []
+        let normSceneKey: (String) -> String = { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let oldSceneByKey = Dictionary(
+            original.sceneLibrary.map { (normSceneKey($0.name), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var seenSceneKeys = Set<String>()
+        for var newScene in polished.sceneLibrary {
+            let key = normSceneKey(newScene.name)
+            guard !key.isEmpty, !seenSceneKeys.contains(key) else { continue }
+            seenSceneKeys.insert(key)
+            if let oldScene = oldSceneByKey[key] {
+                newScene.id = oldScene.id
+                if newScene.anchorImageBase64?.isEmpty != false {
+                    newScene.anchorImageBase64 = oldScene.anchorImageBase64
+                }
+                if newScene.stageMap == nil {
+                    newScene.stageMap = oldScene.stageMap
+                }
+                if newScene.layoutDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    newScene.layoutDescription = oldScene.layoutDescription
+                }
+                if newScene.lightingAndPalette.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    newScene.lightingAndPalette = oldScene.lightingAndPalette
+                }
+                if newScene.keyProps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    newScene.keyProps = oldScene.keyProps
+                }
+                if newScene.stagingMap.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    newScene.stagingMap = oldScene.stagingMap
+                }
+            }
+            mergedScenes.append(newScene)
+        }
+        for oldScene in original.sceneLibrary {
+            let key = normSceneKey(oldScene.name)
+            if !seenSceneKeys.contains(key) {
+                mergedScenes.append(oldScene)
+                seenSceneKeys.insert(key)
+            }
+        }
+        upgraded.sceneLibrary = mergedScenes
+
+        // Preserve original cast identity, real names, voice presets, actor keys, and portraits.
+        let polishedCharsByName = Dictionary(
+            polished.characters.map { ($0.name.trimmingCharacters(in: .whitespacesAndNewlines), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var mergedChars: [WuMindDramaCharacter] = []
+        var polishedCharIDToCanonical: [UUID: UUID] = [:]
+        var usedPolishedCharIDs = Set<UUID>()
+
+        for (idx, oldChar) in original.characters.enumerated() {
+            let oldNameClean = oldChar.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matchedPolished: WuMindDramaCharacter? = {
+                if let exact = polishedCharsByName[oldNameClean] { return exact }
+                if idx < polished.characters.count, !usedPolishedCharIDs.contains(polished.characters[idx].id) {
+                    return polished.characters[idx]
+                }
+                return nil
+            }()
+            var kept = oldChar
+            if let p = matchedPolished {
+                usedPolishedCharIDs.insert(p.id)
+                polishedCharIDToCanonical[p.id] = oldChar.id
+                // Only replace name if original was a generic placeholder like "主角A".
+                if isGenericPlaceholderCharacterName(oldNameClean) {
+                    let pName = p.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !pName.isEmpty && !isGenericPlaceholderCharacterName(pName) {
+                        kept.name = pName
+                    }
+                }
+                if kept.roleSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    kept.roleSummary = p.roleSummary
+                }
+                if kept.appearanceTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || (p.appearanceTag.count > kept.appearanceTag.count && kept.appearanceTag.count < 16) {
+                    kept.appearanceTag = p.appearanceTag
+                }
+                if kept.wardrobeTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || (p.wardrobeTag.count > kept.wardrobeTag.count && kept.wardrobeTag.count < 10) {
+                    kept.wardrobeTag = p.wardrobeTag
+                }
+                if kept.expressionNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    kept.expressionNotes = p.expressionNotes
+                }
+                if kept.referenceImageBase64?.isEmpty != false {
+                    kept.referenceImageBase64 = p.referenceImageBase64
+                }
+                if kept.sideProfileImageBase64?.isEmpty != false {
+                    kept.sideProfileImageBase64 = p.sideProfileImageBase64
+                }
+                if kept.fullBodyImageBase64?.isEmpty != false {
+                    kept.fullBodyImageBase64 = p.fullBodyImageBase64
+                }
+            }
+            mergedChars.append(kept)
+        }
+        // Only allow brand-new characters in duration-expansion mode (never sneak new cast into faithful polish).
+        if mode == .expandDurationSameScene {
+            for p in polished.characters where !usedPolishedCharIDs.contains(p.id) {
+                if !mergedChars.contains(where: { $0.name == p.name }) {
+                    mergedChars.append(p)
+                    polishedCharIDToCanonical[p.id] = p.id
+                }
+            }
+        } else if mergedChars.isEmpty {
+            mergedChars = polished.characters
+        }
+        upgraded.characters = mergedChars
+        let validCharIDs = Set(mergedChars.map(\.id))
+
+        let remapCharID: (UUID?) -> UUID? = { rawID in
+            guard let rawID else { return nil }
+            if let mapped = polishedCharIDToCanonical[rawID] { return mapped }
+            return validCharIDs.contains(rawID) ? rawID : nil
+        }
+
+        let mergeShotDetails: (WuMindDramaShot, WuMindDramaShot, Bool) -> (WuMindDramaShot, Bool) = { oldShot, pShot, keepDuration in
+            var s = oldShot
+            var restoredDialogue = false
+
+            let oldDialogueClean = oldShot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let newDialogueClean = pShot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !oldDialogueClean.isEmpty {
+                if newDialogueClean.isEmpty || textBigramOverlap(oldDialogueClean, newDialogueClean) < 0.55 {
+                    s.dialogue = oldShot.dialogue
+                    s.subtitleText = oldShot.subtitleText
+                    restoredDialogue = true
+                } else {
+                    s.dialogue = pShot.dialogue
+                    s.subtitleText = pShot.subtitleText
+                }
+            } else if !newDialogueClean.isEmpty {
+                s.dialogue = pShot.dialogue
+                s.subtitleText = pShot.subtitleText
+            }
+
+            if !pShot.visualPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.visualPrompt = pShot.visualPrompt
+            }
+            if !pShot.actionBeat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.actionBeat = pShot.actionBeat
+            }
+            if !pShot.sceneSetting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.sceneSetting = pShot.sceneSetting
+            }
+            if !pShot.cameraMovement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.cameraMovement = pShot.cameraMovement
+            }
+            if let preset = pShot.cameraPreset {
+                s.cameraPreset = preset
+            }
+            if !pShot.cameraBlockingNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.cameraBlockingNote = pShot.cameraBlockingNote
+            }
+            if !pShot.emotionTone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.emotionTone = pShot.emotionTone
+            }
+            if !pShot.sfxCue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.sfxCue = pShot.sfxCue
+            }
+            if !pShot.storyBeatTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.storyBeatTag = pShot.storyBeatTag
+            }
+            if let transition = pShot.transitionToNext {
+                s.transitionToNext = transition
+            }
+            // Keep original title/speaker/sceneGroup so the shot never drifts into a different scene or character.
+            if oldShot.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !pShot.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.title = pShot.title
+            }
+            if oldShot.sceneGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !pShot.sceneGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.sceneGroup = pShot.sceneGroup
+            }
+            if oldShot.characterID == nil {
+                s.characterID = remapCharID(pShot.characterID)
+            }
+            if oldShot.appearingCharacterIDs.isEmpty {
+                s.appearingCharacterIDs = pShot.appearingCharacterIDs.compactMap(remapCharID)
+            }
+            if !keepDuration && !oldShot.userDidCustomTrim {
+                s.durationSeconds = pShot.durationSeconds
+                s.trimStartSeconds = 0
+                s.trimEndSeconds = pShot.durationSeconds
+            }
+            // Always retain user preferences and locked/rendered media compatibly.
+            s.preferredManagedModelID = oldShot.preferredManagedModelID
+            s.preferredEngine = oldShot.preferredEngine
+            s.preferredResolution = oldShot.preferredResolution
+            s.preferredAudioMode = oldShot.preferredAudioMode
+            s.userDidCustomTrim = oldShot.userDidCustomTrim
+            if oldShot.userDidCustomTrim {
+                s.trimStartSeconds = oldShot.trimStartSeconds
+                s.trimEndSeconds = oldShot.trimEndSeconds
+            }
+            s.subtitleEnabled = oldShot.subtitleEnabled
+            s.voiceoverEnabled = oldShot.voiceoverEnabled
+            // Always preserve already-rendered paid takes and existing keyframes across faithful script polish.
+            s.takes = oldShot.takes
+            s.activeTakeID = oldShot.activeTakeID
+            if s.keyframeImageBase64 == nil {
+                s.keyframeImageBase64 = oldShot.keyframeImageBase64
+            }
+            if s.endKeyframeImageBase64 == nil {
+                s.endKeyframeImageBase64 = oldShot.endKeyframeImageBase64
+            }
+            return (s, restoredDialogue)
+        }
+
+        var preservedLockedShots = 0
+        var dialogueFidelityRestoredCount = 0
+
+        switch mode {
+        case .faithfulDetail:
+            var finalShots: [WuMindDramaShot] = []
+            finalShots.reserveCapacity(original.shots.count)
+            for (idx, oldShot) in original.shots.enumerated() {
+                if oldShot.isLocked {
+                    preservedLockedShots += 1
+                    finalShots.append(oldShot)
+                    continue
+                }
+                guard idx < polished.shots.count else {
+                    finalShots.append(oldShot)
+                    continue
+                }
+                let merged = mergeShotDetails(oldShot, polished.shots[idx], true)
+                if merged.1 {
+                    dialogueFidelityRestoredCount += 1
+                }
+                finalShots.append(merged.0)
+            }
+            upgraded.shots = finalShots
+
+        case .expandDurationSameScene:
+            var matchedOldIndices = Set<Int>()
+            var finalShots: [WuMindDramaShot] = []
+            finalShots.reserveCapacity(max(original.shots.count, polished.shots.count))
+            for (idx, pShot) in polished.shots.enumerated() {
+                let matchedOldIdx: Int? = {
+                    let pDial = pShot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !pDial.isEmpty {
+                        var best: (idx: Int, score: Double)?
+                        for (oi, oldS) in original.shots.enumerated() where !matchedOldIndices.contains(oi) {
+                            let oDial = oldS.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !oDial.isEmpty else { continue }
+                            let score = textBigramOverlap(oDial, pDial)
+                            if score >= 0.55 && (best == nil || score > best!.score) {
+                                best = (oi, score)
+                            }
+                        }
+                        if let best { return best.idx }
+                    }
+                    if idx < original.shots.count && !matchedOldIndices.contains(idx) {
+                        return idx
+                    }
+                    return nil
+                }()
+
+                if let oi = matchedOldIdx {
+                    matchedOldIndices.insert(oi)
+                    let oldShot = original.shots[oi]
+                    if oldShot.isLocked {
+                        preservedLockedShots += 1
+                        finalShots.append(oldShot)
+                    } else {
+                        let merged = mergeShotDetails(oldShot, pShot, false)
+                        if merged.1 {
+                            dialogueFidelityRestoredCount += 1
+                        }
+                        finalShots.append(merged.0)
+                    }
+                } else {
+                    var extra = pShot
+                    extra.characterID = remapCharID(pShot.characterID)
+                    extra.appearingCharacterIDs = pShot.appearingCharacterIDs.compactMap(remapCharID)
+                    finalShots.append(extra)
+                }
+            }
+            // Ensure no locked original shot was silently dropped during expansion.
+            for (oi, oldShot) in original.shots.enumerated() where !matchedOldIndices.contains(oi) && oldShot.isLocked {
+                preservedLockedShots += 1
+                finalShots.insert(oldShot, at: min(oi, finalShots.count))
+            }
+            upgraded.shots = finalShots
+        }
+
+        return (upgraded, preservedLockedShots, dialogueFidelityRestoredCount)
     }
 
     /// Generates a strict continuation prompt for Episode N+1, preserving locked cast, visual style anchor,
