@@ -415,6 +415,7 @@ public struct KlingOfficialVideoClient: Sendable {
         var body: [String: Any] = [
             "model_name": effectiveModel,
             "prompt": text,
+            "negative_prompt": "subtitles, captions, Chinese text, burned-in text, on-screen text, watermark, logo, two heads, double face, janus face, extra head, deformed face, split screen",
             "duration": klingDuration,
             "aspect_ratio": aspectRatio.rawValue,
             "mode": effectiveMode,
@@ -3930,6 +3931,28 @@ public enum WuMindShortDramaEngine {
         )
     }
 
+    /// Decides whether Stage 4 should replace or supply the clip's dialogue audio using exact Cloud Neural TTS.
+    public static func shouldAutoDubNativeAudio(
+        audioMode: WuMindDramaAudioMode,
+        hasNativeAudio: Bool,
+        hasExpectedDialogue: Bool,
+        transcriptAudit: WuMindDialogueTranscriptAudit?
+    ) -> Bool {
+        switch audioMode {
+        case .nativeOnly:
+            return false
+        case .unifiedNeuralDubbing:
+            return hasExpectedDialogue
+        case .smartAuto:
+            guard hasExpectedDialogue else { return false }
+            if !hasNativeAudio { return true }
+            if let audit = transcriptAudit {
+                return audit.polarityReversed || !audit.outOfOrderSpeakers.isEmpty || audit.similarity < 0.62
+            }
+            return false
+        }
+    }
+
     /// Computes order- and negation-aware transcript similarity (`0.0...1.0`) between scripted dialogue and ASR transcript.
     public static func dialogueTranscriptSimilarity(expected: String, actual: String) -> Double {
         evaluateDialogueTranscript(expected: expected, actual: actual).similarity
@@ -5651,7 +5674,7 @@ public enum WuMindShortDramaEngine {
                 let listenerClause = listeners.isEmpty ? "" : "；同框「\(listeners.joined(separator: "、"))」严禁跟着张嘴"
                 return "[\(timeTag)]「\(beat.speakerName)」(\(modeTag)\(emo)\(voiceClause))：“\(beat.text)”\(listenerClause)"
             }.joined(separator: "；")
-            segments.append("【多角色分时对白、音色与防串嘴铁律】\(beatLines)。严禁男女声错配、严禁非说话人跟着张嘴、严禁抢词漏词。")
+            segments.append("【多角色分时对白、音色与防串嘴铁律】\(beatLines)。必须一字不差逐字说出指定中文台词，严禁改词、漏词、吞字或自由发挥，严禁男女声错配、严禁非说话人跟着张嘴。")
             if !cleanSFX.isEmpty {
                 segments.append("环境音效：\(cleanSFX)（音量低于对白，无字幕水印）。")
             }
@@ -5673,11 +5696,11 @@ public enum WuMindShortDramaEngine {
                 let effDur = targetDurationSeconds ?? shot.durationSeconds
                 let audit = dialogueSpeechAudit(dialogue: cleanDialogue, shotSeconds: effDur)
                 if effDur >= audit.estimatedSpeechSeconds + 3.0 {
-                    segments.append("\(voiceLockClause)【正常语速对白】角色「\(speaker)」以正常自然中文语速（约3.8字/秒）在镜头前半段清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)）；说完后立刻闭口保持眼神与动作表演，仅留环境音，严禁拖慢语速、严禁编造额外台词。")
+                    segments.append("\(voiceLockClause)【正常语速对白】角色「\(speaker)」必须一字不差逐字说出唯一指定中文台词，以正常自然语速（约3.8字/秒）在镜头前半段清晰说出：“\(cleanDialogue)”（\(emotionClause)）；说完后立刻闭口保持眼神与动作表演，仅留环境音，严禁改词、漏词、吞字、拖慢语速或自由发挥。")
                 } else if hasReferenceImage {
-                    segments.append("\(voiceLockClause)【精准口型对白】顺应首帧人物自然朝向，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁为面对镜头强行扭头或长出第二张脸，严禁编造其他台词。")
+                    segments.append("\(voiceLockClause)【精准口型对白】顺应首帧人物自然朝向，角色「\(speaker)」必须一字不差逐字说出唯一指定中文台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁改词、漏词、吞字或自由发挥，严禁为面对镜头强行扭头或长出第二张脸。")
                 } else {
-                    segments.append("\(voiceLockClause)【精准口型对白】人物正对或微侧面对镜头，嘴唇清晰可见，角色「\(speaker)」以正常自然中文语速清晰说出唯一台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁编造其他台词。")
+                    segments.append("\(voiceLockClause)【精准口型对白】人物正对或微侧面对镜头，嘴唇清晰可见，角色「\(speaker)」必须一字不差逐字说出唯一指定中文台词：“\(cleanDialogue)”（\(emotionClause)），口型与字音精准同步，严禁改词、漏词、吞字或自由发挥。")
                 }
                 if effectiveCast.count >= 2 {
                     let listeners = effectiveCast.filter { $0.id != character?.id }.map(\.name).filter { !$0.isEmpty }
@@ -5704,11 +5727,12 @@ public enum WuMindShortDramaEngine {
                 return "【音色与性别强制锁定：\(genderPrefix)\(resolvedVoice.nativePromptTimbre)，严禁男女声错配】"
             }()
             if hasReferenceImage {
-                segments.append("\(voiceLockClause)顺应首帧人物自然朝向，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
+                segments.append("\(voiceLockClause)顺应首帧人物自然朝向，口型自然贴合中文台词：“\(cleanDialogue)”（必须一字不差，画面无字幕水印）。")
             } else {
-                segments.append("\(voiceLockClause)人物正对或微侧面对镜头，口型自然贴合中文台词：“\(cleanDialogue)”（画面无字幕水印）。")
+                segments.append("\(voiceLockClause)人物正对或微侧面对镜头，口型自然贴合中文台词：“\(cleanDialogue)”（必须一字不差，画面无字幕水印）。")
             }
         }
+        segments.append("【严禁画面出现字幕与文字】画面必须为纯净原始电影画面，底部及全屏绝对禁止生成任何字幕、台词条、中英文字、花字或水印（字幕仅在后期叠加）。Clean raw cinema footage only, strictly NO subtitles, NO captions, NO burned-in text, NO on-screen Chinese characters, NO watermark.")
         return segments.joined(separator: " ")
     }
 

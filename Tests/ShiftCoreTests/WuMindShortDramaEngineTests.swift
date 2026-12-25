@@ -2680,6 +2680,90 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         let jwt = try KlingOfficialVideoClient.resolveBearerToken(config: legacyConfig)
         XCTAssertEqual(jwt.split(separator: ".").count, 3)
     }
+
+    func testNoSubtitleDirectiveAndSmartAutoDubDecision() {
+        let character = WuMindDramaCharacter(
+            name: "林少",
+            roleSummary: "男主",
+            appearanceTag: "白衬衫黑西裤",
+            voicePreset: .steadyMale
+        )
+        let shot = WuMindDramaShot(
+            title: "所有人都在等吴少",
+            sceneSetting: "电梯厅",
+            sfxCue: "",
+            visualPrompt: "男主走向电梯厅，女秘书低头查看平板。",
+            dialogue: "所有人都在等吴少。",
+            characterID: character.id
+        )
+        let project = WuMindShortDramaProject(
+            title: "都市短剧",
+            premise: "电梯厅对峙",
+            characters: [character],
+            shots: [shot]
+        )
+        let prompt = WuMindShortDramaEngine.composeGenerationPrompt(
+            for: shot,
+            character: character,
+            project: project,
+            hasReferenceImage: true,
+            requestNativeAudio: true
+        )
+        XCTAssertTrue(prompt.contains("严禁画面出现字幕与文字"))
+        XCTAssertTrue(prompt.contains("strictly NO subtitles"))
+        XCTAssertTrue(prompt.contains("一字不差"))
+
+        // smartAuto auto-dubs when native speech mismatches or reverses polarity
+        let mismatched = WuMindShortDramaEngine.WuMindDialogueTranscriptAudit(
+            similarity: 0.25,
+            orderPreservingScore: 0.20,
+            polarityReversed: false
+        )
+        XCTAssertTrue(WuMindShortDramaEngine.shouldAutoDubNativeAudio(
+            audioMode: .smartAuto,
+            hasNativeAudio: true,
+            hasExpectedDialogue: true,
+            transcriptAudit: mismatched
+        ))
+
+        let reversed = WuMindShortDramaEngine.WuMindDialogueTranscriptAudit(
+            similarity: 0.90,
+            orderPreservingScore: 0.90,
+            polarityReversed: true
+        )
+        XCTAssertTrue(WuMindShortDramaEngine.shouldAutoDubNativeAudio(
+            audioMode: .smartAuto,
+            hasNativeAudio: true,
+            hasExpectedDialogue: true,
+            transcriptAudit: reversed
+        ))
+
+        let matched = WuMindShortDramaEngine.WuMindDialogueTranscriptAudit(
+            similarity: 0.92,
+            orderPreservingScore: 0.92,
+            polarityReversed: false
+        )
+        XCTAssertFalse(WuMindShortDramaEngine.shouldAutoDubNativeAudio(
+            audioMode: .smartAuto,
+            hasNativeAudio: true,
+            hasExpectedDialogue: true,
+            transcriptAudit: matched
+        ))
+
+        XCTAssertFalse(WuMindShortDramaEngine.shouldAutoDubNativeAudio(
+            audioMode: .nativeOnly,
+            hasNativeAudio: true,
+            hasExpectedDialogue: true,
+            transcriptAudit: mismatched
+        ))
+
+        XCTAssertTrue(WuMindShortDramaEngine.shouldAutoDubNativeAudio(
+            audioMode: .unifiedNeuralDubbing,
+            hasNativeAudio: true,
+            hasExpectedDialogue: true,
+            transcriptAudit: matched
+        ))
+    }
 }
 
 private final class LockedArray<Element: Sendable>: @unchecked Sendable {

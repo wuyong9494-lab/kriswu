@@ -5199,24 +5199,77 @@ final class WuMindShortDramaStore: ObservableObject {
             let effectiveDialogue = (keepDialogueAndVoice ? latestShot.dialogue : (updatedDialogue ?? latestShot.dialogue))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let hasMultiBeats = latestShot.dialogueBeats.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            let shouldAutoDub: Bool = {
-                switch audioMode {
-                case .smartAuto:
-                    return !hasNativeAudio && (!effectiveDialogue.isEmpty || hasMultiBeats)
-                case .unifiedNeuralDubbing:
-                    return !effectiveDialogue.isEmpty || hasMultiBeats
-                case .nativeOnly:
-                    return false
+            let expectedSpokenLine: String = {
+                if hasMultiBeats {
+                    let joined = latestShot.dialogueBeats
+                        .sorted { $0.startSeconds < $1.startSeconds }
+                        .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " ")
+                    if !joined.isEmpty { return joined }
                 }
+                return effectiveDialogue
             }()
+            var nativeTranscriptAudit: WuMindShortDramaEngine.WuMindDialogueTranscriptAudit? = nil
+            if audioMode == .smartAuto,
+               hasNativeAudio,
+               !expectedSpokenLine.isEmpty,
+               useManaged,
+               !gatewayBaseURL.isEmpty {
+                setShotProgress(.init(
+                    stage: "正在核验原声台词是否与字幕一致…",
+                    percent: 95,
+                    elapsedSeconds: 0
+                ))
+                if let audioData = await WuMindShortDramaStore.extractAudioM4AData(from: fileURL) {
+                    var asrToken = gatewayUserTokenForTTS
+                    if asrToken == nil {
+                        asrToken = try? await WuMindStore.shared.ensureManagedAccount()
+                    }
+                    if let token = asrToken {
+                        do {
+                            let asr = try await WuMindGatewayClient().transcribeManagedAudio(
+                                gatewayURL: gatewayBaseURL,
+                                userToken: token,
+                                audioData: audioData,
+                                filename: "stage4_\(shotID.uuidString.prefix(8)).m4a",
+                                mimeType: "audio/mp4",
+                                model: "whisper-1",
+                                language: "zh",
+                                idempotencyKey: "stage4-asr-\(shotID.uuidString.prefix(8))-\(nextTakeNumber)"
+                            )
+                            nativeTranscriptAudit = WuMindShortDramaEngine.evaluateDialogueTranscript(
+                                expected: expectedSpokenLine,
+                                actual: asr.text,
+                                dialogueBeats: latestShot.dialogueBeats
+                            )
+                        } catch {
+                            nativeTranscriptAudit = nil
+                        }
+                    }
+                }
+            }
+            let shouldAutoDub = WuMindShortDramaEngine.shouldAutoDubNativeAudio(
+                audioMode: audioMode,
+                hasNativeAudio: hasNativeAudio,
+                hasExpectedDialogue: !effectiveDialogue.isEmpty || hasMultiBeats,
+                transcriptAudit: nativeTranscriptAudit
+            )
+            let autoDubbedForMismatch = hasNativeAudio && shouldAutoDub && audioMode == .smartAuto
             var hasDubbedAudio = false
             var preservedRawFilename: String? = nil
             let measuredPreDub = await Self.measureActualVideoDurationSeconds(url: fileURL) ?? Double(durationInt)
             if shouldAutoDub {
-                setShotProgress(.init(
-                    stage: !hasNativeAudio
+                let dubStage: String = {
+                    if autoDubbedForMismatch {
+                        return "原声与台词不符，正在自动替换为精准云端角色配音…"
+                    }
+                    return !hasNativeAudio
                         ? "检测到无有效声音，正在用云端情感配音完整补全…"
-                        : "正在合成角色专属云端情感配音…",
+                        : "正在合成角色专属云端情感配音…"
+                }()
+                setShotProgress(.init(
+                    stage: dubStage,
                     percent: 97,
                     elapsedSeconds: 0
                 ))
@@ -5347,7 +5400,9 @@ final class WuMindShortDramaStore: ObservableObject {
                 let renderedNow = WuMindShortDramaEngine.renderedShotCount(for: self.project)
                 let totalNow = self.project.shots.count
                 let lockBadge = usedKeyframeAnchor && hasRefLocked ? "已锁首帧" : (hasRefLocked ? "已锁脸" : "文字描述")
-                let audioBadge = hasDubbedAudio ? "情感补音完成" : (hasNativeAudio ? "原生有声" : "无音轨")
+                let audioBadge = (autoDubbedForMismatch && hasDubbedAudio)
+                    ? "原声纠偏已精准补音"
+                    : (hasDubbedAudio ? "情感补音完成" : (hasNativeAudio ? "原生有声" : "无音轨"))
                 self.lastNotice = "已完成 Take \(nextTakeNumber)（\(resolvedModelID) · \(effectiveResolution.shortLabel) · \(String(format: "%.1f", measuredDuration))s · \(lockBadge) · \(audioBadge)），进度 \(renderedNow)/\(totalNow)。"
                 Haptics.success()
             }
@@ -7479,65 +7534,173 @@ enum WuMindShortDramaComposer {
     // MARK: - CoreAnimation Vertical Subtitle Layer
 
     @MainActor
+    private static func renderCrispSubtitleBitmap(
+        text: String,
+        maxWidth: CGFloat,
+        style: WuMindDramaSubtitleStyle,
+        scaleFactor s: CGFloat
+    ) -> (image: CGImage, size: CGSize)? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let fontSize: CGFloat
+        let fontWeight: UIFont.Weight
+        let textColor: UIColor
+        let strokeColor: UIColor
+        let strokeWidth: CGFloat
+        let pillBg: UIColor?
+        let pillBorder: UIColor?
+        let cornerRadius: CGFloat
+        let borderWidth: CGFloat
+
+        switch style {
+        case .dramaPill:
+            fontSize = 31 * s
+            fontWeight = .bold
+            textColor = .white
+            strokeColor = UIColor.black.withAlphaComponent(0.9)
+            strokeWidth = 3.0 * s
+            pillBg = UIColor.black.withAlphaComponent(0.72)
+            pillBorder = UIColor.white.withAlphaComponent(0.24)
+            cornerRadius = 18 * s
+            borderWidth = 1.5 * s
+        case .cinemaOutline:
+            fontSize = 33 * s
+            fontWeight = .heavy
+            textColor = .white
+            strokeColor = .black
+            strokeWidth = 5.0 * s
+            pillBg = nil
+            pillBorder = nil
+            cornerRadius = 0
+            borderWidth = 0
+        case .viralGold:
+            fontSize = 34 * s
+            fontWeight = .black
+            textColor = UIColor(red: 1.0, green: 0.85, blue: 0.22, alpha: 1.0)
+            strokeColor = .black
+            strokeWidth = 4.5 * s
+            pillBg = UIColor.black.withAlphaComponent(0.50)
+            pillBorder = nil
+            cornerRadius = 14 * s
+            borderWidth = 0
+        }
+
+        let font = UIFont.systemFont(ofSize: fontSize, weight: fontWeight)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byCharWrapping
+        paragraph.lineSpacing = 4 * s
+
+        let padX: CGFloat = 24 * s
+        let padY: CGFloat = 14 * s
+        let safeMaxWidth = max(180 * s, maxWidth)
+        let maxTextWidth = max(120 * s, safeMaxWidth - padX * 2)
+
+        let measureAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .paragraphStyle: paragraph,
+        ]
+        let measured = (trimmed as NSString).boundingRect(
+            with: CGSize(width: maxTextWidth, height: 400 * s),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: measureAttrs,
+            context: nil
+        )
+        let textW = min(maxTextWidth, ceil(measured.width) + 6 * s)
+        let textH = ceil(measured.height) + 4 * s
+        let canvasW = ceil(textW + padX * 2)
+        let canvasH = ceil(textH + padY * 2)
+        let logicalSize = CGSize(width: canvasW, height: canvasH)
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3.0
+        format.opaque = false
+        format.preferredRange = .standard
+
+        let img = UIGraphicsImageRenderer(size: logicalSize, format: format).image { ctx in
+            let cg = ctx.cgContext
+            let rect = CGRect(origin: .zero, size: logicalSize).insetBy(dx: borderWidth * 0.5, dy: borderWidth * 0.5)
+            if let bg = pillBg {
+                let path = UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius)
+                bg.setFill()
+                path.fill()
+                if let border = pillBorder, borderWidth > 0 {
+                    border.setStroke()
+                    path.lineWidth = borderWidth
+                    path.stroke()
+                }
+            }
+
+            let textRect = CGRect(x: padX, y: padY, width: textW, height: textH)
+            // Draw crisp outer stroke first, then solid fill on top so characters stay razor-sharp.
+            let strokeAttrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .paragraphStyle: paragraph,
+                .strokeColor: strokeColor,
+                .strokeWidth: strokeWidth,
+                .foregroundColor: UIColor.clear,
+            ]
+            cg.saveGState()
+            cg.setLineJoin(.round)
+            cg.setLineCap(.round)
+            (trimmed as NSString).draw(
+                with: textRect,
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: strokeAttrs,
+                context: nil
+            )
+            cg.restoreGState()
+
+            let fillAttrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .paragraphStyle: paragraph,
+                .foregroundColor: textColor,
+            ]
+            (trimmed as NSString).draw(
+                with: textRect,
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: fillAttrs,
+                context: nil
+            )
+        }
+        guard let cgImage = img.cgImage else { return nil }
+        return (cgImage, logicalSize)
+    }
+
+    @MainActor
     private static func makeSubtitleOverlayLayer(cues: [WuMindSubtitleCue], canvasSize: CGSize, style: WuMindDramaSubtitleStyle = .dramaPill) -> CALayer {
         let container = CALayer()
         container.frame = CGRect(origin: .zero, size: canvasSize)
         container.isGeometryFlipped = false
 
+        let s = max(0.62, min(1.6, min(canvasSize.width, canvasSize.height) / 720.0))
+        let isLandscape = canvasSize.width > canvasSize.height
+        let hMargin: CGFloat = isLandscape ? 96 * s : 32 * s
+        let maxBoxWidth = max(240, canvasSize.width - hMargin * 2)
+        let bottomY: CGFloat = (isLandscape ? 42 : 112) * s
+
         for cue in cues {
             let start = max(0.01, cue.startSeconds)
             let duration = max(0.2, cue.endSeconds - cue.startSeconds)
-
-            let s = max(0.62, min(1.6, min(canvasSize.width, canvasSize.height) / 720.0))
-            let isLandscape = canvasSize.width > canvasSize.height
-            let pill = CALayer()
-            let hMargin: CGFloat = isLandscape ? 96 * s : 36 * s
-            let boxWidth = max(240, canvasSize.width - hMargin * 2)
-            let boxHeight: CGFloat = (isLandscape ? 98 : 128) * s
-            let bottomY: CGFloat = (isLandscape ? 42 : 118) * s
-            // CoreAnimation bottom-left origin in AVVideoCompositionCoreAnimationTool
-            pill.frame = CGRect(x: hMargin, y: bottomY, width: boxWidth, height: boxHeight)
             let displayLine = cue.speakerName.map { "\($0)：\(cue.text)" } ?? cue.text
-            let textLayer = CATextLayer()
-            switch style {
-            case .dramaPill:
-                pill.backgroundColor = UIColor.black.withAlphaComponent(0.68).cgColor
-                pill.cornerRadius = 20 * s
-                pill.borderWidth = 1.5 * s
-                pill.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 30 * s, weight: .bold),
-                    .foregroundColor: UIColor.white,
-                ]
-                textLayer.string = NSAttributedString(string: displayLine, attributes: attrs)
-            case .cinemaOutline:
-                pill.backgroundColor = UIColor.clear.cgColor
-                pill.borderWidth = 0
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 32 * s, weight: .heavy),
-                    .foregroundColor: UIColor.white,
-                    .strokeColor: UIColor.black,
-                    .strokeWidth: -3.5,
-                ]
-                textLayer.string = NSAttributedString(string: displayLine, attributes: attrs)
-            case .viralGold:
-                pill.backgroundColor = UIColor.black.withAlphaComponent(0.45).cgColor
-                pill.cornerRadius = 14 * s
-                pill.borderWidth = 0
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 33 * s, weight: .black),
-                    .foregroundColor: UIColor(red: 1.0, green: 0.85, blue: 0.22, alpha: 1.0),
-                    .strokeColor: UIColor.black,
-                    .strokeWidth: -3.0,
-                ]
-                textLayer.string = NSAttributedString(string: displayLine, attributes: attrs)
-            }
+            guard let rendered = renderCrispSubtitleBitmap(
+                text: displayLine,
+                maxWidth: maxBoxWidth,
+                style: style,
+                scaleFactor: s
+            ) else { continue }
+
+            let pill = CALayer()
+            let originX = ((canvasSize.width - rendered.size.width) * 0.5).rounded()
+            // CoreAnimation bottom-left origin in AVVideoCompositionCoreAnimationTool
+            pill.frame = CGRect(x: originX, y: bottomY, width: rendered.size.width, height: rendered.size.height)
+            pill.contents = rendered.image
+            pill.contentsScale = 3.0
+            pill.contentsGravity = .resizeAspect
+            pill.magnificationFilter = .trilinear
+            pill.minificationFilter = .trilinear
             pill.opacity = 0
-            textLayer.alignmentMode = .center
-            textLayer.isWrapped = true
-            textLayer.contentsScale = 2.0
-            textLayer.frame = CGRect(x: 20 * s, y: 16 * s, width: boxWidth - 40 * s, height: boxHeight - 32 * s)
-            pill.addSublayer(textLayer)
 
             let show = CABasicAnimation(keyPath: "opacity")
             show.fromValue = 0.0
