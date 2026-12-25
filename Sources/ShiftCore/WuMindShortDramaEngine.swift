@@ -2614,10 +2614,11 @@ public enum WuMindShortDramaEngine {
                     if Double(lower) >= audit.estimatedSpeechSeconds + safetyMargin {
                         return lower
                     }
-                } else if gap >= 4.0,
-                          deadAirIfCovering >= 3.8,
-                          Double(lower) >= 8.0,
-                          audit.estimatedSpeechSeconds <= Double(lower) + 0.7 {
+                }
+                if gap >= 4.0,
+                   deadAirIfCovering >= 3.8,
+                   Double(lower) >= 8.0,
+                   audit.estimatedSpeechSeconds <= Double(lower) + 0.7 {
                     return lower
                 }
             }

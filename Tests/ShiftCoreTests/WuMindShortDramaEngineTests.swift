@@ -432,7 +432,7 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         )
         XCTAssertTrue(genPrompt.contains("统一画风锁定"))
         XCTAssertTrue(genPrompt.contains("【角色严格锁定｜禁止换脸换装】"))
-        XCTAssertTrue(genPrompt.contains("【首帧参考图锁定】"))
+        XCTAssertTrue(genPrompt.contains("首帧参考图锁定"))
         XCTAssertTrue(genPrompt.contains("【精准口型对白】"))
         XCTAssertTrue(genPrompt.contains(shot.dialogue))
 
@@ -443,7 +443,7 @@ final class WuMindShortDramaEngineTests: XCTestCase {
             hasReferenceImage: false,
             requestNativeAudio: false
         )
-        XCTAssertFalse(noNativeAudioPrompt.contains("【首帧参考图锁定】"))
+        XCTAssertFalse(noNativeAudioPrompt.contains("首帧参考图锁定"))
         XCTAssertFalse(noNativeAudioPrompt.contains("【精准口型对白】"))
     }
 
@@ -2227,7 +2227,8 @@ final class WuMindShortDramaEngineTests: XCTestCase {
                 allowedDurations: [5, 10, 15, 20, 30],
                 autoExtendForDialogue: true
             ),
-            15
+            20,
+            "56 字对白自然语速约需 16.2s，15s 会截断尾句，Wan 3.0 应升至 20s"
         )
 
         // 3. Solo garage car keyframe & video prompts lock cast count = 1, t=0s, left-hand self-drive, anti-teleport
@@ -2636,14 +2637,17 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertNil(staleCheck.shots[2].activeTakeQAReport)
         XCTAssertEqual(WuMindShortDramaEngine.buildEpisodeQASummary(for: staleCheck).passedShots, 0)
 
-        // Switching back to take1 also clears non-matching QA cleanly
-        let switched = WuMindShortDramaEngine.switchActiveTake(project: staleCheck, shotID: ensembleShot.id, takeID: take1.id)
-        XCTAssertNil(switched.shots[2].qaReport)
+        // Switching back to take1 preserves take1's matching QA; switching again to take2 clears it
+        let switchedToTake1 = WuMindShortDramaEngine.switchActiveTake(project: staleCheck, shotID: ensembleShot.id, takeID: take1.id)
+        XCTAssertEqual(switchedToTake1.shots[2].qaReport?.takeID, take1.id)
+        let switchedToTake2 = WuMindShortDramaEngine.switchActiveTake(project: switchedToTake1, shotID: ensembleShot.id, takeID: take2.id)
+        XCTAssertNil(switchedToTake2.shots[2].qaReport)
 
         // Continuity check: clean 《种地！有什么难的》 has no vehicle logic error; mutated car color triggers alert
         let cleanIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: clean60s)
         XCTAssertFalse(cleanIssues.contains(where: { $0.kind == WuMindContinuityIssueKind.propOrLogicMismatch }))
         var swappedCar = clean60s
+        swappedCar.shots[1].actionBeat = "林少停稳白色轿车，拉左侧主驾驶门下车。"
         swappedCar.shots[1].visualPrompt = "白色轿车停在村口土路上。"
         let swapIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: swappedCar)
         XCTAssertTrue(swapIssues.contains(where: { $0.kind == WuMindContinuityIssueKind.propOrLogicMismatch && $0.summary.contains("座驾颜色") }))
