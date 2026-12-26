@@ -169,71 +169,11 @@ struct WuMindWorkbenchView: View {
         let running = worksStore.works.filter(\.isInProgress)
         return VStack(alignment: .leading, spacing: DS.Space.m) {
             if let latest = worksStore.works.first {
-                HStack(spacing: 10) {
-                    Button {
-                        Haptics.tap()
-                        selectedDetailWork = latest
-                    } label: {
-                        HStack(spacing: 12) {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(WuMindStudioTheme.cinemaElevated)
-                                .frame(width: 44, height: 44)
-                                .overlay(
-                                    Image(systemName: latest.workType.iconName)
-                                        .font(.system(size: 18, weight: .medium))
-                                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                                )
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("最近作品")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                                Text(latest.title.isEmpty ? latest.workType.title : latest.title)
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 4)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("wumind.workbench.latest")
-
-                    Menu {
-                        Button {
-                            selectedDetailWork = latest
-                        } label: {
-                            Label("查看详情", systemImage: "eye")
-                        }
-                        Button(role: .destructive) {
-                            pendingDeleteWork = latest
-                        } label: {
-                            Label("删除此创作", systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                            .frame(width: 44, height: 44)
-                            .background(WuMindStudioTheme.cinemaElevated, in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("更多操作")
-                }
-                .yongObsidianCard(cornerRadius: WuMindStudioTheme.Layout.cardRadius, padding: 14)
-                .contextMenu {
-                    Button {
-                        selectedDetailWork = latest
-                    } label: {
-                        Label("查看详情", systemImage: "eye")
-                    }
-                    Button(role: .destructive) {
-                        pendingDeleteWork = latest
-                    } label: {
-                        Label("删除此创作", systemImage: "trash")
-                    }
-                }
+                WuMindWorkbenchLatestWorkRow(
+                    latest: latest,
+                    selectedDetailWork: $selectedDetailWork,
+                    pendingDeleteWork: $pendingDeleteWork
+                )
             } else {
                 Button(action: onSwitchToWorks) {
                     Label("查看作品与历史版本", systemImage: "tray")
@@ -338,6 +278,80 @@ struct WuMindWorkbenchView: View {
         ]
     }
 
+}
+
+private struct WuMindWorkbenchLatestWorkRow: View {
+    let latest: WuMindLocalWork
+    @Binding var selectedDetailWork: WuMindLocalWork?
+    @Binding var pendingDeleteWork: WuMindLocalWork?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                Haptics.tap()
+                selectedDetailWork = latest
+            } label: {
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(WuMindStudioTheme.cinemaElevated)
+                        .frame(width: 44, height: 44)
+                        .overlay(
+                            Image(systemName: latest.workType.iconName)
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("最近作品")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                        Text(latest.title.isEmpty ? latest.workType.title : latest.title)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("wumind.workbench.latest")
+
+            Menu {
+                Button {
+                    selectedDetailWork = latest
+                } label: {
+                    Label("查看详情", systemImage: "eye")
+                }
+                Button(role: .destructive) {
+                    pendingDeleteWork = latest
+                } label: {
+                    Label("删除此创作", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    .frame(width: 44, height: 44)
+                    .background(WuMindStudioTheme.cinemaElevated, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("更多操作")
+        }
+        .yongObsidianCard(cornerRadius: WuMindStudioTheme.Layout.cardRadius, padding: 14)
+        .contextMenu {
+            Button {
+                selectedDetailWork = latest
+            } label: {
+                Label("查看详情", systemImage: "eye")
+            }
+            Button(role: .destructive) {
+                pendingDeleteWork = latest
+            } label: {
+                Label("删除此创作", systemImage: "trash")
+            }
+        }
+    }
 }
 
 private struct WuMindWorkbenchHeaderRowView: View {

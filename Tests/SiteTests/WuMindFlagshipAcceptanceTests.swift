@@ -30,6 +30,7 @@ final class WuMindFlagshipAcceptanceTests: XCTestCase {
         store.channel = .managed
 
         let original = "https://zfcg.henan.gov.cn/cmsweb81e27e/nas/webfile2024/henan/rootfiles/2025/11/12/d92b6e46ca7c4b5ba1fd6bd58086c5f8.pdf"
+        let summaryOnly = "https://zfcg.henan.gov.cn/"
         let config = try JSONEncoder().encode(WuMindCommercialConfig(pricing: [], searchConfigured: true))
         let catalog = #"{"models":[{"id":"chat-fixture","displayName":"测试模型","capabilities":["chat"],"pricingMode":"token","inputPricePerMillion":1,"outputPricePerMillion":2,"unitPriceYuan":0,"enabled":true,"probeStatus":"verified"}]}"#
         let client = WuMindGatewayClient(dataTransport: { request in
@@ -49,7 +50,14 @@ final class WuMindFlagshipAcceptanceTests: XCTestCase {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer offline-session")
             try status(200)
             try await line("event: done")
-            try await line(#"data: {"ok":true,"status":"ok","query":"河南省图书馆采购","provider":"tavily","results":[{"title":"采购文件","url":"\#(original)","snippet":"已读取采购原文","readStatus":"full_text"}],"costYuan":0}"#)
+            // A provider status alone must never make a search snippet a verified source.
+            let response = #"""
+            {"ok":true,"status":"ok","query":"河南省图书馆采购","provider":"tavily","results":[
+              {"title":"采购文件","url":"\#(original)","snippet":"采购公告","readStatus":"full_text","extractedText":"河南省图书馆采购文件（离线测试正文）"},
+              {"title":"采购首页","url":"\#(summaryOnly)","snippet":"只有摘要","readStatus":"full_text"}
+            ],"costYuan":0}
+            """#
+            try await line("data: " + response.replacingOccurrences(of: "\n", with: ""))
             try await line("")
         })
 
@@ -64,6 +72,8 @@ final class WuMindFlagshipAcceptanceTests: XCTestCase {
         XCTAssertTrue(result.succeeded)
         XCTAssertEqual(result.searchResults.first?.url, original)
         XCTAssertTrue(store.streamBuffer.liveWebCitations.contains { $0.url == original && $0.verifiedRead == true })
+        XCTAssertEqual(result.searchResults.map(\.isFullTextRead), [true, false])
+        XCTAssertTrue(store.streamBuffer.liveWebCitations.contains { $0.url == summaryOnly && $0.verifiedRead == false })
     }
 
     func testLibraryTenderChecksAgainstTheOriginalPDF() async throws {
