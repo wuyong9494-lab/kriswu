@@ -8,6 +8,10 @@ on:
       - '.github/releases/unity-uaal-ios.json'
   workflow_dispatch:
     inputs:
+      check_gateway_only:
+        description: 只检查独立测试网关配置，不签名、不上传、不更改测试组
+        type: boolean
+        default: false
       upload_testflight:
         description: 上传 Testing 归档并分发给已有内外测组。关闭时只做模拟器构建或查询
         type: boolean
@@ -34,9 +38,24 @@ env:
   WUMIND_PRODUCTION_GATEWAY_URL: ${{ vars.WUMIND_PRODUCTION_GATEWAY_URL }}
 
 jobs:
+  test-gateway:
+    name: 核对独立测试网关
+    if: github.event_name == 'workflow_dispatch' && inputs.check_gateway_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Verify public Testing configuration without Apple credentials
+        run: |
+          set -euo pipefail
+          python3 -B scripts/wumind_testflight.py verify-test-worker
+
   publish-existing-build:
     name: 核对原构建或恢复分发
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_only_build != ''
+    if: github.event_name == 'workflow_dispatch' && !inputs.check_gateway_only && inputs.publish_only_build != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -70,7 +89,7 @@ jobs:
 
   archive-and-deliver-shiftreminder:
     name: 构建 ShiftReminder 测试版
-    if: github.event_name == 'push' || inputs.publish_only_build == ''
+    if: github.event_name == 'push' || (!inputs.check_gateway_only && inputs.publish_only_build == '')
     runs-on: macos-26
     timeout-minutes: 75
     env:

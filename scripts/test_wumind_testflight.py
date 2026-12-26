@@ -18,6 +18,19 @@ class TestArchivePreflight(unittest.TestCase):
               "projectBudgetVersion": 1}
     config = {"searchConfigured": True, "appleIAPProductionEnabled": False}
 
+    def test_worker_check_never_guesses_a_domain_or_prints_the_url(self):
+        for url in ("", self.base, f"https://{flight.RELEASE_HOST}"):
+            fetch = Mock()
+            with self.subTest(url=url), self.assertRaises(flight.FlightError) as error:
+                flight.verify_test_worker(dict(self.env, WUMIND_TEST_GATEWAY_URL=url), fetch)
+            if url:
+                self.assertNotIn(url, str(error.exception))
+            fetch.assert_not_called()
+        fixture = "https://wumind-bulling-gateway-test.fixture.edu"
+        fetch = Mock(side_effect=[self.health, self.config])
+        flight.verify_test_worker(dict(self.env, WUMIND_TEST_GATEWAY_URL=fixture), fetch)
+        self.assertEqual(fetch.call_count, 2)
+
     def test_only_an_independent_test_api_can_be_probed(self):
         self.assertEqual(flight.testing_url(self.env), self.base)
         for url in ("", "http://staging.fixture.edu", "https://dash.cloudflare.com/workers/edit",

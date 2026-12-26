@@ -6,6 +6,7 @@ import plistlib
 import re
 import sys
 import urllib.request
+from urllib.parse import urlsplit
 
 from validate_wumind_gateway_build import address
 
@@ -63,6 +64,14 @@ def check_gateway(env, fetch=read_json):
     config = fetch(base + "/v1/public/config")
     if config.get("searchConfigured") is not True or config.get("appleIAPProductionEnabled") is not False:
         raise FlightError("Verify built-in search and test payment configuration on the test worker.")
+
+
+def verify_test_worker(env, fetch=read_json):
+    # Only contact the Worker previously identified as a test deployment. Do not guess a domain.
+    base = testing_url(env)
+    if urlsplit(base).hostname.split(".")[0] != "wumind-bulling-gateway-test":
+        raise FlightError("The configured Worker needs independent confirmation before a network check.")
+    check_gateway(env, fetch)
 
 
 def check_archive(env, path):
@@ -147,7 +156,9 @@ def delivery_status(asc, build_id, internal, external, attrs, details):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["preflight"]:
+        if sys.argv[1:] == ["verify-test-worker"]:
+            verify_test_worker(os.environ)
+        elif sys.argv[1:] == ["preflight"]:
             check_gateway(os.environ)
         elif len(sys.argv) == 3 and sys.argv[1] == "archive":
             check_archive(os.environ, sys.argv[2])
