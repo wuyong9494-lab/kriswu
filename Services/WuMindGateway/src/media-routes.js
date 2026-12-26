@@ -33,6 +33,7 @@ import {
 
 import {
   encodeUint8ArrayBase64,
+  decodeBase64BytesStrict,
   extractAndValidateGeneratedImages,
 } from "./image-payload.js";
 import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
@@ -745,6 +746,141 @@ export function validateVideoParamsForModel(model, rawSeconds, rawSize) {
   return { valid: true, seconds: Number(secondsStr), secondsStr, size: sizeStr };
 }
 
+// A synced work can precede submission. Only a real video_jobs row owned by the
+// same account is a receipt. Paid jobs can also be found before the work syncs.
+async function findManagedVideo(env, userID, key) {
+  if (!key) return {};
+  const [work, reservation] = await Promise.all([
+    env.DB.prepare("SELECT id, work_type, upstream_job_id FROM user_works WHERE user_id = ? AND idempotency_key = ?")
+      .bind(userID, key).first(),
+    env.DB.prepare("SELECT id, kind FROM credit_reservations WHERE user_id = ? AND idempotency_key = ?")
+      .bind(userID, key).first(),
+  ]);
+  if ((work && work.work_type !== "video") || (reservation && reservation.kind !== "video")) {
+    return { conflict: true };
+  }
+  if (!work && !reservation) return {};
+  const { results } = await env.DB.prepare(
+    `SELECT id, work_id, reservation_id, model_id, status, progress, seconds, size,
+            upstream_route, is_admin_exempt, estimated_cost_micros, error_message
+     FROM video_jobs WHERE user_id = ? AND (id = ? OR reservation_id = ? OR work_id = ?) LIMIT 2`
+  ).bind(userID, work?.upstream_job_id || null, reservation?.id || null, work?.id || null).all();
+  if (results.length > 1) return { conflict: true };
+  const row = results[0];
+  if (!row) return { workID: work?.id };
+  if (reservation && row.reservation_id !== reservation.id) return { conflict: true };
+  return { job: {
+    id: row.id,
+    workID: work?.id || row.work_id || null,
+    model: row.model_id,
+    status: row.status,
+    progress: row.progress,
+    seconds: String(row.seconds),
+    size: row.size,
+    upstreamRoute: row.upstream_route,
+    adminExempt: Boolean(row.is_admin_exempt),
+    reservedYuan: row.is_admin_exempt ? 0 : microsToYuan(row.estimated_cost_micros),
+    error: row.error_message || null,
+    contentPath: row.status === "completed" ? `/v1/videos/${encodeURIComponent(row.id)}/content` : null,
+    idempotentReplay: true,
+  } };
+}
+
+export async function handleManagedVideoRecovery(request, env, { json, authenticateUser }) {
+  const user = await authenticateUser(request, env);
+  if (!user) return json({ error: "未授权。" }, 401);
+  const key = request.headers.get("Idempotency-Key")?.trim();
+  if (!key || key !== extractIdempotencyKey(request)) {
+    return json({ error: "缺少或无效的视频请求编号。", code: "invalid_idempotency_key" }, 400);
+  }
+  const { job, conflict } = await findManagedVideo(env, user.id, key);
+  if (conflict) return json({ error: "请求编号冲突，无法确认原视频任务。", code: "idempotency_conflict" }, 409);
+  return json({ idempotencyKey: key, job: job || null });
+}
+
+async function beginVideo(env, user, { idempotencyKey, modelID, reserveMicros, description, randomCode, json }) {
+  const existing = await findManagedVideo(env, user.id, idempotencyKey);
+  if (existing.conflict) {
+    return { response: json({ error: "请求编号已用于其他任务。", code: "idempotency_conflict" }, 409) };
+  }
+  if (existing.job) return { response: json(existing.job) };
+
+  const isExempt = isUserBillingExempt(env, user);
+  if (isExempt) {
+    const cap = await checkAdminExemptQuota(env, user, reserveMicros);
+    if (!cap.allowed) {
+      const { allowed, status, ...details } = cap;
+      return { response: json(details, status) };
+    }
+  }
+  let reservationID;
+  if (!isExempt || idempotencyKey) {
+    const reserve = await reserveCreditAtomic(env, {
+      userID: user.id, idempotencyKey, kind: "video", modelID,
+      reserveMicros: isExempt ? 0 : reserveMicros, ttlSeconds: 1800, randomCode,
+    });
+    if (reserve.duplicateSettled) {
+      return { response: json({ error: "该请求已结算，未重新提交。", code: "duplicate_settled" }, 409) };
+    }
+    if (reserve.duplicateInFlight) {
+      return { response: json({ error: "相同视频任务正在处理中，请勿重复提交。", code: "duplicate_in_flight" }, 409) };
+    }
+    if (reserve.insufficient) {
+      return { response: json({
+        error: `可用余额不足（可用 ¥${microsToYuan(reserve.availableMicros)}，本次 ${description} 需预留 ¥${microsToYuan(reserve.requiredMicros)}），请先充值。`,
+        code: "insufficient_balance",
+        availableYuan: microsToYuan(reserve.availableMicros),
+        requiredReserveYuan: microsToYuan(reserve.requiredMicros),
+      }, 402) };
+    }
+    reservationID = reserve.reservationID;
+  } else {
+    reservationID = `EXEMPT-${randomCode(10)}`;
+  }
+  return {
+    userID: user.id, idempotencyKey, modelID, reserveMicros, isExempt, reservationID,
+    workID: existing.workID || `WRK-${randomCode(12)}`,
+  };
+}
+
+async function saveVideoJob(env, submission, {
+  localJobID, upstreamJobID, route, base, prompt, seconds, size,
+  params = {}, status = "queued", progress = 5, downloadURL = null,
+}) {
+  const { userID, idempotencyKey, modelID, reserveMicros, isExempt, reservationID, workID } = submission;
+  const insert = env.DB.prepare(
+    `INSERT INTO video_jobs
+     (id, user_id, upstream_job_id, upstream_route, upstream_base_url, model_id, reservation_id, seconds, size, status, progress, download_url, is_admin_exempt, estimated_cost_micros, work_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(localJobID, userID, upstreamJobID, route, base, modelID, reservationID,
+    seconds, size, status, progress, downloadURL, isExempt ? 1 : 0, reserveMicros, workID);
+  if (isExempt && idempotencyKey) {
+    // Only the zero-cost submission lock closes here. Upstream usage is still
+    // tracked at completion, and paid reservations stay active until then.
+    await env.DB.batch([
+      insert,
+      env.DB.prepare(
+        `UPDATE credit_reservations SET status = 'settled', settled_at = datetime('now')
+         WHERE id = ? AND user_id = ? AND status = 'reserved' AND reserved_micros = 0`
+      ).bind(reservationID, userID),
+    ]);
+  } else {
+    await insert.run();
+  }
+  const syncedWorkID = await upsertWorkFromGatewayTask(env, {
+    id: workID, userID, workType: "video", title: prompt.slice(0, 48), prompt, modelID,
+    params: { seconds, size, upstreamRoute: route, ...params },
+    status: status === "completed" ? "completed" : "in_progress",
+    progress: Math.max(5, progress), upstreamJobID: localJobID, idempotencyKey, assetMime: "video/mp4",
+  });
+  // A client work can arrive while the provider is accepting the job.
+  if (syncedWorkID !== workID) {
+    await env.DB.prepare("UPDATE video_jobs SET work_id = ? WHERE id = ? AND user_id = ?")
+      .bind(syncedWorkID, localJobID, userID).run();
+  }
+  return syncedWorkID;
+}
+
 /**
  * POST /v1/videos — Creates an async video generation job with exact pre-reservation & idempotency.
  */
@@ -837,94 +973,12 @@ export async function handleManagedVideoCreate(request, env, {
   const perSecondMicros = Math.max(10_000, yuanToMicros(rateInfo.perSecondYuan));
   const reserveMicros = perSecondMicros * paramCheck.seconds;
   const idempotencyKey = extractIdempotencyKey(request, body);
-  const isExempt = isUserBillingExempt(env, user);
-
-  // Check if same idempotencyKey already created a video job (works for both normal and exempt admins!)
-  if (idempotencyKey) {
-    const existingWork = await env.DB.prepare(
-      "SELECT * FROM user_works WHERE user_id = ? AND idempotency_key = ? AND work_type = 'video'"
-    ).bind(user.id, idempotencyKey).first();
-    if (existingWork && existingWork.upstream_job_id) {
-      const existingJob = await env.DB.prepare(
-        "SELECT * FROM video_jobs WHERE id = ? AND user_id = ?"
-      ).bind(existingWork.upstream_job_id, user.id).first();
-      if (existingJob) {
-        return json({
-          id: existingJob.id,
-          workID: existingWork.id,
-          model: existingJob.model_id,
-          status: existingJob.status,
-          progress: existingJob.progress,
-          seconds: String(existingJob.seconds),
-          size: existingJob.size,
-          idempotentReplay: true,
-        });
-      }
-    }
-    const existingRes = await env.DB.prepare(
-      "SELECT * FROM credit_reservations WHERE user_id = ? AND idempotency_key = ?"
-    ).bind(user.id, idempotencyKey).first();
-    if (existingRes) {
-      const existingJob = await env.DB.prepare(
-        "SELECT * FROM video_jobs WHERE reservation_id = ? AND user_id = ?"
-      ).bind(existingRes.id, user.id).first();
-      if (existingJob) {
-        return json({
-          id: existingJob.id,
-          workID: existingJob.work_id || null,
-          model: existingJob.model_id,
-          status: existingJob.status,
-          progress: existingJob.progress,
-          seconds: String(existingJob.seconds),
-          size: existingJob.size,
-          idempotentReplay: true,
-        });
-      }
-    }
-  }
-
-  let reservationID = `EXEMPT-${randomCode(10)}`;
-  if (isExempt) {
-    const capCheck = await checkAdminExemptQuota(env, user, reserveMicros);
-    if (!capCheck.allowed) {
-      return json({
-        error: capCheck.error,
-        code: capCheck.code,
-        spentTodayYuan: capCheck.spentTodayYuan,
-        inflightYuan: capCheck.inflightYuan,
-        inflightCount: capCheck.inflightCount,
-        dailyCapYuan: capCheck.dailyCapYuan,
-      }, capCheck.status);
-    }
-  } else {
-    const reserve = await reserveCreditAtomic(env, {
-      userID: user.id,
-      idempotencyKey,
-      kind: "video",
-      modelID: model.id,
-      reserveMicros,
-      ttlSeconds: 1800, // Videos can render up to 30 min
-      randomCode,
-    });
-
-    if (reserve.duplicateSettled && reserve.cachedResponse) {
-      return json({ ...reserve.cachedResponse, idempotentReplay: true });
-    }
-    if (reserve.duplicateInFlight) {
-      return json({ error: "相同视频生成任务正在处理中，请勿重复提交。", code: "duplicate_in_flight" }, 409);
-    }
-    if (reserve.insufficient) {
-      return json({
-        error: `可用余额不足（可用 ¥${microsToYuan(reserve.availableMicros)}，本次 ${paramCheck.seconds}s ${rateInfo.resolvedResolution} 视频需预留 ¥${microsToYuan(reserve.requiredMicros)}），请先充值。`,
-        code: "insufficient_balance",
-        availableYuan: microsToYuan(reserve.availableMicros),
-        requiredReserveYuan: microsToYuan(reserve.requiredMicros),
-      }, 402);
-    }
-    reservationID = reserve.reservationID;
-  }
-
-  const workID = `WRK-${randomCode(12)}`;
+  const submission = await beginVideo(env, user, {
+    idempotencyKey, modelID: model.id, reserveMicros, randomCode, json,
+    description: `${paramCheck.seconds}s ${rateInfo.resolvedResolution} 视频`,
+  });
+  if (submission.response) return submission.response;
+  const { isExempt, reservationID, workID } = submission;
   const workParams = { seconds: paramCheck.seconds, size: paramCheck.size, resolution: rateInfo.resolvedResolution };
   const protocol = model.supportedParams?.protocol || "aihubmix_videos";
   const sanitizeImageURI = (raw) => {
@@ -1359,7 +1413,7 @@ export async function handleManagedVideoCreate(request, env, {
 
     if (!upstreamRes.ok) {
       const { clean, code } = sanitizeErrorMessage(upstreamRes.status, rawText, supply);
-      if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `video_submit_http_${upstreamRes.status}` });
+      if (!isExempt || idempotencyKey) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `video_submit_http_${upstreamRes.status}` });
       const upstreamOutOfFunds = isUpstreamBalanceError(upstreamRes.status, rawText);
       const asyncDisabled = supply.provider === "aihubmix" && upstreamRes.status === 403
         && /async_not_enabled|does not support asynchronous calls/i.test(rawText);
@@ -1398,7 +1452,7 @@ export async function handleManagedVideoCreate(request, env, {
 
     let created;
     try { created = JSON.parse(rawText); } catch {
-      if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "video_invalid_json" });
+      if (!isExempt || idempotencyKey) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "video_invalid_json" });
       return json({ error: "上游视频接口返回无法解析的响应，本次未扣费。", code: "invalid_upstream_response" }, 502);
     }
 
@@ -1406,7 +1460,7 @@ export async function handleManagedVideoCreate(request, env, {
       created.id || created.data?.task_id || created.task_id || created.request_id || created.name || ""
     ).trim();
     if (!upstreamJobID) {
-      if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "video_missing_job_id" });
+      if (!isExempt || idempotencyKey) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "video_missing_job_id" });
       return json({ error: "上游视频接口未返回任务编号，本次未扣费。", code: "invalid_job_response" }, 502);
     }
 
@@ -1416,46 +1470,16 @@ export async function handleManagedVideoCreate(request, env, {
     const initialProgress = Number(created.progress || 0);
     const createdOutputURL = created.output?.[0]?.content_url || created.output?.find?.((o) => o?.content_url || o?.url)?.content_url || created.url || created.output?.find?.((o) => o?.url)?.url || created.data?.task_result?.videos?.[0]?.url || created.content?.video_url || null;
 
-    await env.DB.prepare(
-      `INSERT INTO video_jobs
-       (id, user_id, upstream_job_id, upstream_route, upstream_base_url, model_id, reservation_id, seconds, size, status, progress, download_url, is_admin_exempt, estimated_cost_micros, work_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      localJobID,
-      user.id,
-      upstreamJobID,
-      effectiveRoute,
-      storedVideoBase,
-      model.id,
-      reservationID,
-      paramCheck.seconds,
-      paramCheck.size,
-      initialStatus,
-      initialProgress,
-      createdOutputURL,
-      isExempt ? 1 : 0,
-      reserveMicros,
-      workID
-    ).run();
-
-    await upsertWorkFromGatewayTask(env, {
-      id: workID,
-      userID: user.id,
-      workType: "video",
-      title: prompt.slice(0, 48),
-      prompt,
-      modelID: model.id,
-      params: { ...workParams, upstreamRoute: effectiveRoute, ...(realPersonRefStripped ? { realPersonRefStripped: true } : {}) },
-      status: initialStatus === "completed" ? "completed" : "in_progress",
-      progress: Math.max(5, initialProgress),
-      upstreamJobID: localJobID,
-      idempotencyKey,
-      assetMime: "video/mp4",
+    const syncedWorkID = await saveVideoJob(env, submission, {
+      localJobID, upstreamJobID, route: effectiveRoute, base: storedVideoBase, prompt,
+      seconds: paramCheck.seconds, size: paramCheck.size, status: initialStatus, progress: initialProgress,
+      downloadURL: createdOutputURL,
+      params: { resolution: rateInfo.resolvedResolution, ...(realPersonRefStripped ? { realPersonRefStripped: true } : {}) },
     });
 
     return json({
       id: localJobID,
-      workID,
+      workID: syncedWorkID,
       upstreamJobID,
       upstreamRoute: effectiveRoute,
       model: model.id,
@@ -1472,7 +1496,7 @@ export async function handleManagedVideoCreate(request, env, {
       ...(realPersonRefStripped ? { realPersonRefStripped: true } : {}),
     });
   } catch (err) {
-    if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "video_submit_exception" });
+    if (!isExempt || idempotencyKey) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "video_submit_exception" });
     return json({
       error: `提交视频任务失败（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 160)}），本次未扣费。`,
       code: "upstream_network_error",
@@ -2136,29 +2160,12 @@ export async function handleManagedVideoExtend(request, env, {
       : { perSecondYuan: 0.9189, officialPerSecondUSD: 0.0845, resolvedResolution: resolution };
     const perSecondMicros = Math.max(10_000, yuanToMicros(rateInfo.perSecondYuan));
     const reserveMicros = perSecondMicros * seconds;
-    const isExempt = isUserBillingExempt(env, user);
     const idempotencyKey = extractIdempotencyKey(request, body);
-    let reservationID = `EXEMPT-${randomCode(10)}`;
-    if (!isExempt) {
-      const reserve = await reserveCreditAtomic(env, {
-        userID: user.id,
-        idempotencyKey,
-        kind: "video",
-        modelID: sourceJob.model_id,
-        reserveMicros,
-        ttlSeconds: 1800,
-        randomCode,
-      });
-      if (reserve.duplicateSettled && reserve.cachedResponse) return json({ ...reserve.cachedResponse, idempotentReplay: true });
-      if (reserve.duplicateInFlight) return json({ error: "相同视频续写任务正在处理中。", code: "duplicate_in_flight" }, 409);
-      if (reserve.insufficient) {
-        return json({ error: `可用余额不足（需预留 ¥${microsToYuan(reserve.requiredMicros)}）`, code: "insufficient_balance" }, 402);
-      }
-      reservationID = reserve.reservationID;
-    } else {
-      const capCheck = await checkAdminExemptQuota(env, user, reserveMicros);
-      if (!capCheck.allowed) return json({ error: capCheck.error, code: capCheck.code }, capCheck.status);
-    }
+    const submission = await beginVideo(env, user, {
+      idempotencyKey, modelID: sourceJob.model_id, reserveMicros, description: "视频续写", randomCode, json,
+    });
+    if (submission.response) return submission.response;
+    const { isExempt, reservationID } = submission;
 
     const jwt = await buildKlingAuthToken(klingDirect);
     const extReq = buildKlingOfficialExtendRequest(klingDirect, {
@@ -2174,26 +2181,21 @@ export async function handleManagedVideoExtend(request, env, {
     }, UPSTREAM_TIMEOUTS.media);
     const rawText = await upstreamRes.text();
     if (!upstreamRes.ok) {
-      if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `kling_extend_http_${upstreamRes.status}` });
+      if (!isExempt || idempotencyKey) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `kling_extend_http_${upstreamRes.status}` });
       const { clean } = sanitizeErrorMessage(upstreamRes.status, rawText, { key: klingDirect.secretKey, extraHeaders: {} });
       return json({ error: `可灵官方视频延长失败（${clean}），本次未扣费。`, code: "kling_extend_failed" }, 502);
     }
     const created = JSON.parse(rawText);
     const upstreamJobID = String(created.data?.task_id || created.id || "").trim();
     if (!upstreamJobID) {
-      if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "kling_extend_missing_id" });
+      if (!isExempt || idempotencyKey) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "kling_extend_missing_id" });
       return json({ error: "可灵未返回续写任务编号，本次未扣费。" }, 502);
     }
     const localJobID = `VID-${randomCode(12)}`;
-    const workID = `WRK-${randomCode(12)}`;
-    await env.DB.prepare(
-      `INSERT INTO video_jobs
-       (id, user_id, upstream_job_id, upstream_route, upstream_base_url, model_id, reservation_id, seconds, size, status, progress, is_admin_exempt, estimated_cost_micros, work_id)
-       VALUES (?, ?, ?, 'kling_official', ?, ?, ?, ?, ?, 'queued', 5, ?, ?, ?)`
-    ).bind(
-      localJobID, user.id, upstreamJobID, extReq.url, sourceJob.model_id, reservationID,
-      seconds, sourceJob.size || "720x1280", isExempt ? 1 : 0, reserveMicros, workID
-    ).run();
+    const workID = await saveVideoJob(env, submission, {
+      localJobID, upstreamJobID, route: "kling_official", base: extReq.url, prompt,
+      seconds, size: sourceJob.size || "720x1280", params: { resolution, sourceJobID },
+    });
     return json({
       id: localJobID,
       workID,
@@ -2229,6 +2231,7 @@ export async function handleManagedVideoExtend(request, env, {
     headers: request.headers,
     body: JSON.stringify({
       model: fallbackModelID,
+      idempotencyKey: extractIdempotencyKey(request, body),
       prompt,
       seconds: String(seconds),
       size: sizeForAspect,
@@ -2291,29 +2294,12 @@ export async function handleManagedVideoLipSync(request, env, {
 
   const seconds = Math.max(5, Number(sourceJob?.seconds || body.seconds || 5));
   const reserveMicros = Math.max(500_000, yuanToMicros(0.65 * seconds)); // ¥0.65/s lip-sync reservation
-  const isExempt = isUserBillingExempt(env, user);
   const idempotencyKey = extractIdempotencyKey(request, body);
-  let reservationID = `EXEMPT-${randomCode(10)}`;
-  if (!isExempt) {
-    const reserve = await reserveCreditAtomic(env, {
-      userID: user.id,
-      idempotencyKey,
-      kind: "video",
-      modelID: "kling-lip-sync",
-      reserveMicros,
-      ttlSeconds: 1800,
-      randomCode,
-    });
-    if (reserve.duplicateSettled && reserve.cachedResponse) return json({ ...reserve.cachedResponse, idempotentReplay: true });
-    if (reserve.duplicateInFlight) return json({ error: "相同对口型任务正在处理中。", code: "duplicate_in_flight" }, 409);
-    if (reserve.insufficient) {
-      return json({ error: `可用余额不足（需预留 ¥${microsToYuan(reserve.requiredMicros)}）`, code: "insufficient_balance" }, 402);
-    }
-    reservationID = reserve.reservationID;
-  } else {
-    const capCheck = await checkAdminExemptQuota(env, user, reserveMicros);
-    if (!capCheck.allowed) return json({ error: capCheck.error, code: capCheck.code }, capCheck.status);
-  }
+  const submission = await beginVideo(env, user, {
+    idempotencyKey, modelID: "kling-lip-sync", reserveMicros, description: "视频对口型", randomCode, json,
+  });
+  if (submission.response) return submission.response;
+  const { isExempt, reservationID } = submission;
 
   const jwt = await buildKlingAuthToken(klingDirect);
   const lsReq = buildKlingOfficialLipSyncRequest(klingDirect, {
@@ -2331,26 +2317,21 @@ export async function handleManagedVideoLipSync(request, env, {
   }, UPSTREAM_TIMEOUTS.media);
   const rawText = await upstreamRes.text();
   if (!upstreamRes.ok) {
-    if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `kling_lipsync_http_${upstreamRes.status}` });
+    if (!isExempt || idempotencyKey) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: `kling_lipsync_http_${upstreamRes.status}` });
     const { clean } = sanitizeErrorMessage(upstreamRes.status, rawText, { key: klingDirect.secretKey, extraHeaders: {} });
     return json({ error: `可灵对口型提交失败（${clean}），本次未扣费。`, code: "kling_lipsync_failed" }, 502);
   }
   const created = JSON.parse(rawText);
   const upstreamJobID = String(created.data?.task_id || created.id || "").trim();
   if (!upstreamJobID) {
-    if (!isExempt) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "kling_lipsync_missing_id" });
+    if (!isExempt || idempotencyKey) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "kling_lipsync_missing_id" });
     return json({ error: "可灵对口型未返回任务编号，本次未扣费。" }, 502);
   }
   const localJobID = `VID-${randomCode(12)}`;
-  const workID = `WRK-${randomCode(12)}`;
-  await env.DB.prepare(
-    `INSERT INTO video_jobs
-     (id, user_id, upstream_job_id, upstream_route, upstream_base_url, model_id, reservation_id, seconds, size, status, progress, is_admin_exempt, estimated_cost_micros, work_id)
-     VALUES (?, ?, ?, 'kling_official', ?, 'kling-lip-sync', ?, ?, ?, 'queued', 5, ?, ?, ?)`
-  ).bind(
-    localJobID, user.id, upstreamJobID, lsReq.url, reservationID,
-    seconds, sourceJob?.size || "720x1280", isExempt ? 1 : 0, reserveMicros, workID
-  ).run();
+  const workID = await saveVideoJob(env, submission, {
+    localJobID, upstreamJobID, route: "kling_official", base: lsReq.url, prompt: "视频对口型",
+    seconds, size: sourceJob?.size || "720x1280", params: { sourceJobID },
+  });
 
   return json({
     id: localJobID,
@@ -2388,14 +2369,98 @@ function resolveAudioSupply(env) {
   return null;
 }
 
+const AUDIO_MIMES = { mp3: "audio/mpeg", wav: "audio/wav", aac: "audio/aac", opus: "audio/ogg", flac: "audio/flac" };
+
+function speechResponse(bytes, format, model, billing, replay = false) {
+  return new Response(bytes, {
+    headers: {
+      "Content-Type": AUDIO_MIMES[format],
+      "X-WuMind-Cost-Yuan": String(billing.costYuan),
+      "X-WuMind-Balance-Yuan": String(billing.balanceYuan),
+      "X-WuMind-Admin-Exempt": String(Boolean(billing.adminExempt)),
+      "X-WuMind-Idempotent-Replay": String(replay),
+      "X-WuMind-Model": model,
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+async function audioFingerprint(bytes) {
+  return encodeUint8ArrayBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+
+async function replayAudio(env, userID, reserve, kind, model, fingerprint, json) {
+  const { reservation, cachedResponse: cached } = reserve;
+  if (reservation.kind !== kind || reservation.model_id !== model || (cached?.fingerprint && cached.fingerprint !== fingerprint)) {
+    return json({ error: "请求编号已用于其他任务，未重新提交。", code: "idempotency_conflict" }, 409);
+  }
+  const user = await env.DB.prepare("SELECT balance_micros, reserved_micros FROM users WHERE id = ?").bind(userID).first();
+  const billing = {
+    promptTokens: 0, completionTokens: 0, reasoningTokens: 0,
+    costYuan: 0,
+    originalCostYuan: microsToYuan(reservation.actual_micros),
+    balanceYuan: microsToYuan(user.balance_micros),
+    availableYuan: microsToYuan(Math.max(0, user.balance_micros - user.reserved_micros)),
+    adminExempt: reservation.reserved_micros === 0,
+  };
+  if (kind === "audio_stt" && typeof cached?.text === "string") {
+    return json({ ok: true, model, text: cached.text, billing, idempotentReplay: true });
+  }
+  if (kind === "audio_tts" && cached?.audioBase64 && Object.hasOwn(AUDIO_MIMES, cached.format)) {
+    const audio = decodeBase64BytesStrict(cached.audioBase64);
+    if (audio) return speechResponse(audio.bytes, cached.format, model, billing, true);
+  }
+  // Old or oversized results may lack a cache. Never call the provider a second time.
+  return json({
+    error: "该语音任务已结算，但原结果无法恢复。未重新提交或重复扣费。",
+    code: "duplicate_settled", idempotentReplay: true, billing,
+  }, 409);
+}
+
+async function beginAudio(env, user, { kind, model, idempotencyKey, fingerprint, reserveMicros, randomCode, json }) {
+  const exempt = isUserBillingExempt(env, user);
+  let reservationID = null;
+  if (!exempt || idempotencyKey) {
+    const reserve = await reserveCreditAtomic(env, {
+      userID: user.id, idempotencyKey, kind, modelID: model,
+      reserveMicros: exempt ? 0 : reserveMicros, ttlSeconds: 300, randomCode,
+    });
+    if (reserve.duplicateSettled) {
+      return { response: await replayAudio(env, user.id, reserve, kind, model, fingerprint, json) };
+    }
+    if (reserve.duplicateInFlight) {
+      return { response: json({ error: "相同语音任务正在处理中，请稍候。", code: "idempotency_in_progress" }, 409) };
+    }
+    if (reserve.insufficient) {
+      return { response: json({
+        error: `可用余额不足（可用 ¥${microsToYuan(reserve.availableMicros)}，本次预估 ¥${microsToYuan(reserveMicros)}），请先充值。`,
+        code: "insufficient_balance",
+      }, 402) };
+    }
+    reservationID = reserve.reservationID;
+  }
+  const supply = resolveAudioSupply(env);
+  const cap = exempt ? await checkAdminExemptQuota(env, user, reserveMicros) : null;
+  if (!supply || (cap && !cap.allowed)) {
+    const error = !supply ? { code: "upstream_key_missing", error: "网关尚未配置语音上游 Key。", status: 503 } : cap;
+    if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: error.code });
+    return { response: json({ error: error.error, code: error.code }, error.status) };
+  }
+  async function settle(payload, usage) {
+    const args = {
+      reservationID, userID: user.id, kind, model, provider: supply.provider, ...usage,
+      responsePayload: idempotencyKey && payload ? { ...payload, fingerprint } : null,
+    };
+    if (exempt) return recordAdminExemptUsage(env, { ...args, upstreamCostMicros: reserveMicros });
+    const billing = await settleReservationAtomic(env, { ...args, actualMicros: reserveMicros });
+    return { ...billing, adminExempt: false };
+  }
+  return { reservationID, supply, settle };
+}
+
 export async function handleManagedAudioSpeech(request, env, { json, authenticateUser, randomCode }) {
   const user = await authenticateUser(request, env);
   if (!user) return json({ error: "未授权，请先登录 WUMIND 账号。", code: "unauthorized" }, 401);
-
-  const supply = resolveAudioSupply(env);
-  if (!supply) {
-    return json({ error: "网关尚未配置语音合成上游 Key（AIHUBMIX_API_KEY / OPENAI_API_KEY）。", code: "upstream_key_missing" }, 503);
-  }
 
   let body;
   try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式错误。" }, 400); }
@@ -2422,43 +2487,17 @@ export async function handleManagedAudioSpeech(request, env, { json, authenticat
   // Conservative CNY retail price: ¥0.18 / 1,000 chars (min ¥0.02)
   const costYuan = Math.max(0.02, Math.round((input.length / 1000) * 0.18 * 10000) / 10000);
   const reserveMicros = yuanToMicros(costYuan);
-  const exempt = isUserBillingExempt(env, user);
   const idempotencyKey = extractIdempotencyKey(request, body);
-  let reservationID = null;
-
-  if (exempt) {
-    const cap = await checkAdminExemptQuota(env, user, reserveMicros);
-    if (!cap.allowed) return json({ error: cap.error, code: cap.code }, cap.status);
-  } else {
-    const reserve = await reserveCreditAtomic(env, {
-      userID: user.id,
-      idempotencyKey,
-      kind: "audio_tts",
-      modelID: model,
-      reserveMicros,
-      ttlSeconds: 120,
-      randomCode,
-    });
-    if (reserve.insufficient) {
-      return json({
-        error: `可用余额不足（可用 ¥${microsToYuan(reserve.availableMicros)}，本次预估 ¥${microsToYuan(reserveMicros)}），请先充值。`,
-        code: "insufficient_balance",
-      }, 402);
-    }
-    if (reserve.duplicateInFlight) {
-      return json({ error: "相同语音合成任务正在处理中，请稍候。", code: "idempotency_in_progress" }, 409);
-    }
-    reservationID = reserve.reservationID || reserve.reservation?.id || null;
-  }
+  const ttsPayload = { model, input, voice, response_format: format };
+  if (speed !== null && Math.abs(speed - 1.0) >= 0.02) ttsPayload.speed = speed;
+  if (instructions) ttsPayload.instructions = instructions;
+  const { reservationID, supply, settle, response } = await beginAudio(env, user, {
+    kind: "audio_tts", model, idempotencyKey, reserveMicros, randomCode, json,
+    fingerprint: idempotencyKey ? await audioFingerprint(new TextEncoder().encode(JSON.stringify(ttsPayload))) : null,
+  });
+  if (response) return response;
 
   try {
-    const ttsPayload = { model, input, voice, response_format: format };
-    if (speed !== null && Math.abs(speed - 1.0) >= 0.02) {
-      ttsPayload.speed = speed;
-    }
-    if (instructions) {
-      ttsPayload.instructions = instructions;
-    }
     const ttsHeaders = {
       "Content-Type": "application/json",
       Authorization: `Bearer ${supply.key}`,
@@ -2505,39 +2544,13 @@ export async function handleManagedAudioSpeech(request, env, { json, authenticat
       return json({ error: "上游未返回有效音频，本次未扣费。", code: "tts_empty_audio" }, 502);
     }
 
-    if (exempt) {
-      await recordAdminExemptUsage(env, {
-        userID: user.id,
-        kind: "admin_exempt_audio_tts",
-        provider: supply.provider,
-        model,
-        upstreamCostMicros: reserveMicros,
-        note: `语音合成 · ${input.length}字`,
-      });
-    } else if (reservationID) {
-      await settleReservationAtomic(env, {
-        reservationID,
-        userID: user.id,
-        actualMicros: reserveMicros,
-        kind: "audio_tts",
-        provider: supply.provider,
-        model,
-        promptTokens: input.length,
-        completionTokens: 0,
-        note: `语音合成 · ${model} · ${input.length}字`,
-      });
-    }
-
-    const mimeMap = { mp3: "audio/mpeg", wav: "audio/wav", aac: "audio/aac", opus: "audio/ogg", flac: "audio/flac" };
-    return new Response(audioBytes, {
-      status: 200,
-      headers: {
-        "Content-Type": mimeMap[format] || "audio/mpeg",
-        "X-WuMind-Cost-Yuan": String(microsToYuan(reserveMicros)),
-        "X-WuMind-Model": model,
-        "Cache-Control": "no-store",
-      },
+    // Bound Base64 + metadata below the reservation cache's 1.2 MB limit.
+    const payload = idempotencyKey && audioBytes.byteLength <= 800 * 1024
+      ? { audioBase64: encodeUint8ArrayBase64(audioBytes), format } : null;
+    const billing = await settle(payload, {
+      promptTokens: input.length, note: `语音合成 · ${model} · ${input.length}字`,
     });
+    return speechResponse(audioBytes, format, model, billing);
   } catch (err) {
     if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "tts_exception" });
     return json({ error: `语音合成异常（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 140)}），本次未扣费。`, code: "tts_exception" }, 502);
@@ -2547,11 +2560,6 @@ export async function handleManagedAudioSpeech(request, env, { json, authenticat
 export async function handleManagedAudioTranscriptions(request, env, { json, authenticateUser, randomCode }) {
   const user = await authenticateUser(request, env);
   if (!user) return json({ error: "未授权，请先登录 WUMIND 账号。", code: "unauthorized" }, 401);
-
-  const supply = resolveAudioSupply(env);
-  if (!supply) {
-    return json({ error: "网关尚未配置语音转写上游 Key（AIHUBMIX_API_KEY / OPENAI_API_KEY）。", code: "upstream_key_missing" }, 503);
-  }
 
   let body;
   try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式错误。" }, 400); }
@@ -2579,34 +2587,12 @@ export async function handleManagedAudioTranscriptions(request, env, { json, aut
   const sizeMB = audioBytes.byteLength / (1024 * 1024);
   const costYuan = Math.min(1.5, Math.round((0.06 + Math.max(0, sizeMB - 1) * 0.04) * 10000) / 10000);
   const reserveMicros = yuanToMicros(costYuan);
-  const exempt = isUserBillingExempt(env, user);
   const idempotencyKey = extractIdempotencyKey(request, body);
-  let reservationID = null;
-
-  if (exempt) {
-    const cap = await checkAdminExemptQuota(env, user, reserveMicros);
-    if (!cap.allowed) return json({ error: cap.error, code: cap.code }, cap.status);
-  } else {
-    const reserve = await reserveCreditAtomic(env, {
-      userID: user.id,
-      idempotencyKey,
-      kind: "audio_stt",
-      modelID: model,
-      reserveMicros,
-      ttlSeconds: 180,
-      randomCode,
-    });
-    if (reserve.insufficient) {
-      return json({
-        error: `可用余额不足（可用 ¥${microsToYuan(reserve.availableMicros)}，本次预估 ¥${microsToYuan(reserveMicros)}），请先充值。`,
-        code: "insufficient_balance",
-      }, 402);
-    }
-    if (reserve.duplicateInFlight) {
-      return json({ error: "相同录音转写任务正在处理中，请稍候。", code: "idempotency_in_progress" }, 409);
-    }
-    reservationID = reserve.reservationID || reserve.reservation?.id || null;
-  }
+  const { reservationID, supply, settle, response } = await beginAudio(env, user, {
+    kind: "audio_stt", model, idempotencyKey, reserveMicros, randomCode, json,
+    fingerprint: idempotencyKey ? `${await audioFingerprint(audioBytes)}:${language}` : null,
+  });
+  if (response) return response;
 
   try {
     const form = new FormData();
@@ -2630,46 +2616,16 @@ export async function handleManagedAudioTranscriptions(request, env, { json, aut
       return json({ error: `语音转写失败（${clean}），本次未扣费。`, code: `stt_upstream_${resp.status}` }, 502);
     }
 
-    const result = await resp.json().catch(() => ({}));
-    const text = String(result.text || "").trim();
-
-    if (exempt) {
-      await recordAdminExemptUsage(env, {
-        userID: user.id,
-        kind: "admin_exempt_audio_stt",
-        provider: supply.provider,
-        model,
-        upstreamCostMicros: reserveMicros,
-        note: `语音转写 · ${filename}`,
-      });
-    } else if (reservationID) {
-      await settleReservationAtomic(env, {
-        reservationID,
-        userID: user.id,
-        actualMicros: reserveMicros,
-        kind: "audio_stt",
-        provider: supply.provider,
-        model,
-        promptTokens: 0,
-        completionTokens: text.length,
-        note: `语音转写 · ${model}`,
-      });
+    const result = await resp.json().catch(() => null);
+    if (typeof result?.text !== "string") {
+      if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "stt_invalid_response" });
+      return json({ error: "上游未返回有效的转写结果，本次未扣费。", code: "stt_invalid_response" }, 502);
     }
-
-    const freshUser = await env.DB.prepare("SELECT balance_micros, reserved_micros FROM users WHERE id = ?").bind(user.id).first();
-    const bal = Number(freshUser?.balance_micros || 0);
-    const res = Number(freshUser?.reserved_micros || 0);
-    return json({
-      ok: true,
-      model,
-      text,
-      billing: {
-        costYuan: exempt ? 0 : microsToYuan(reserveMicros),
-        balanceYuan: microsToYuan(bal),
-        availableYuan: microsToYuan(Math.max(0, bal - res)),
-        adminExempt: exempt,
-      },
+    const text = result.text.trim();
+    const billing = await settle(text.length <= 180_000 ? { text } : null, {
+      completionTokens: text.length, note: `语音转写 · ${model}`,
     });
+    return json({ ok: true, model, text, billing });
   } catch (err) {
     if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "stt_exception" });
     return json({ error: `语音转写异常（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 140)}），本次未扣费。`, code: "stt_exception" }, 502);

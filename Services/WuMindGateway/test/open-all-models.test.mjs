@@ -376,3 +376,166 @@ test("managed /v1/audio/speech, /v1/audio/transcriptions, and paginated /v1/acco
   }
 });
 
+
+async function mediaFixture(t, exempt = false) {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(schemaSql);
+  const env = makeEnv(sqlite, { WELCOME_BALANCE_YUAN: "0" });
+  const request = (path, key, token, body) => worker.fetch(new Request("https://gw.test" + path, {
+    method: body ? "POST" : "GET",
+    headers: { Authorization: "Bearer " + token, "Idempotency-Key": key, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }), env);
+  const register = async () => (await request("/v1/account/register", "", "", { displayName: "媒体测试" })).json();
+  const { userID, userToken } = await register();
+  sqlite.prepare("UPDATE users SET balance_micros = 50000000, billing_exempt = ? WHERE id = ?").run(Number(exempt), userID);
+  const post = (path, key, body) => request(path, key, userToken, body);
+  const recover = (key, token = userToken) => request("/v1/videos/recovery", key, token);
+  const account = () => request("/v1/account/me", "", userToken);
+  return { sqlite, env, userID, post, recover, register, account };
+}
+
+for (const exempt of [false, true]) {
+  test(`video receipt lookup is owner-only, read-only and handles works synced before/during POST (exempt=${exempt})`, async t => {
+    const { sqlite, userID, register, post, recover } = await mediaFixture(t, exempt);
+    const other = await register();
+    const syncWork = () => sqlite.prepare(
+      "INSERT INTO user_works (id, user_id, work_type, idempotency_key) VALUES ('WRK-client', ?, 'video', 'vid-original')"
+    ).run(userID);
+    if (!exempt) syncWork();
+    const upstream = t.mock.method(globalThis, "fetch", async () => {
+      if (exempt) syncWork();
+      return Response.json({ id: "provider-id", status: "queued" });
+    });
+    assert.equal((await recover("vid-original", "bad-token")).status, 401);
+    assert.equal((await recover("vid-original/")).status, 400);
+    assert.equal((await recover("")).status, 400);
+    assert.equal((await (await recover("vid-original")).json()).job, null);
+    const body = { model: "sora-2", prompt: "日出", seconds: "4", size: "1280x720" };
+    const created = await (await post("/v1/videos", "vid-original", body)).json();
+    assert.equal(created.workID, "WRK-client", JSON.stringify(created));
+    assert.equal(sqlite.prepare("SELECT work_id FROM video_jobs WHERE id = ?").get(created.id).work_id, created.workID);
+    assert.equal((await (await post("/v1/videos", "vid-original", body)).json()).id, created.id);
+    const changes = () => sqlite.prepare("SELECT total_changes() AS n").get().n;
+    const before = changes();
+    const receipt = await (await recover("vid-original")).json();
+    assert.equal(receipt.idempotencyKey, "vid-original");
+    assert.equal(receipt.job.id, created.id);
+    assert.equal(receipt.job.workID, created.workID);
+    assert.equal(receipt.job.seconds, "4");
+    assert.equal(receipt.job.adminExempt, exempt);
+    assert.equal((await (await recover("vid-original", other.userToken)).json()).job, null);
+    assert.equal((await (await recover("vid-other")).json()).job, null);
+    assert.equal(changes(), before, "recovery cannot poll or settle");
+    if (exempt) {
+      sqlite.exec("DELETE FROM credit_reservations");
+      assert.equal((await (await recover("vid-original")).json()).job.id, created.id, "legacy exempt work");
+    } else {
+      sqlite.exec("DELETE FROM user_works");
+      assert.equal((await (await recover("vid-original")).json()).job.id, created.id, "reservation fallback");
+    }
+    assert.equal(upstream.mock.callCount(), 1);
+  });
+
+  test(`Kling extension and lip-sync retain original job and reservation (exempt=${exempt})`, async t => {
+    const { sqlite, userID, post, recover, env } = await mediaFixture(t, exempt);
+    env.KLING_API_KEY = "test-provider";
+    sqlite.prepare(
+      `INSERT INTO video_jobs (id, user_id, upstream_job_id, upstream_route, model_id, reservation_id, seconds)
+       VALUES ('VID-source', ?, 'provider-source', 'kling_official', 'kling-v3-omni', 'source-res', 8)`
+    ).run(userID);
+    const upstream = t.mock.method(globalThis, "fetch", async () => Response.json({ data: { task_id: "provider-job" } }));
+    for (const action of ["extend", "lip-sync"]) {
+      const submit = () => post("/v1/videos/" + action, action, { sourceJobID: "VID-source", text: "你好", seconds: 5 });
+      const first = await (await submit()).json();
+      assert.ok(first.id?.startsWith("VID-"), JSON.stringify(first));
+      assert.equal(first.seconds, action === "extend" ? "5" : "8");
+      if (exempt) assert.equal(first.reservedYuan, 0);
+      else if (action === "lip-sync") assert.equal(first.reservedYuan, 5.2);
+      else assert.ok(first.reservedYuan > 0);
+      const { job } = await (await recover(action)).json();
+      assert.equal(job.id, first.id);
+      assert.equal(job.reservedYuan, first.reservedYuan);
+      assert.equal(job.model, first.model);
+      assert.equal((await (await submit()).json()).id, first.id);
+    }
+    assert.equal(upstream.mock.callCount(), 2);
+  });
+
+  for (const speech of [true, false]) {
+    test(`managed ${speech ? "TTS" : "ASR"} deduplicates concurrent and settled calls (exempt=${exempt})`, async t => {
+      const { sqlite, userID, post, env, account } = await mediaFixture(t, exempt);
+      const started = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const upstream = t.mock.method(globalThis, "fetch", async () => {
+        started.resolve();
+        await release.promise;
+        return speech ? new Response("ID3-audio") : Response.json({ text: "字幕" });
+      });
+      const run = () => speech ? post("/v1/audio/speech", "same", { input: "朗读", format: "wav" })
+        : post("/v1/audio/transcriptions", "same", { audioBase64: "AQID" });
+      const pending = run();
+      await started.promise;
+      const duplicate = await run();
+      release.resolve();
+      assert.equal(duplicate.status, 409);
+      assert.equal((await duplicate.json()).code, "idempotency_in_progress");
+      const first = await pending;
+      const cost = exempt ? 0 : speech ? 0.02 : 0.06;
+      const wallet = sqlite.prepare("SELECT * FROM users WHERE id = ?").get(userID);
+      assert.equal(wallet.reserved_micros, 0);
+      assert.equal(wallet.balance_micros, (50 - cost) * 1e6);
+      assert.equal(wallet.total_spent_micros, cost * 1e6);
+      const summary = await (await account()).json();
+      assert.equal(summary.todaySpentYuan, cost);
+      assert.equal(summary.totalRequests, 1);
+      assert.equal(wallet.upstream_spent_micros, exempt ? (speech ? 20000 : 60000) : 0);
+      sqlite.prepare("UPDATE users SET balance_micros = 770000 WHERE id = ?").run(userID);
+      env.ADMIN_EXEMPT_RPM = "1";
+      const replay = await run();
+      for (const response of [first, replay]) {
+        const repeated = response === replay;
+        assert.equal(response.status, 200);
+        if (speech) {
+          assert.equal(await response.text(), "ID3-audio");
+          assert.equal(response.headers.get("Content-Type"), "audio/wav");
+          assert.equal(response.headers.get("X-WuMind-Cost-Yuan"), String(repeated ? 0 : cost));
+          assert.equal(response.headers.get("X-WuMind-Balance-Yuan"), String(repeated ? 0.77 : 50 - cost));
+          assert.equal(response.headers.get("X-WuMind-Idempotent-Replay"), String(repeated));
+          assert.equal(response.headers.get("X-WuMind-Admin-Exempt"), String(exempt));
+        } else {
+          const { text, billing, idempotentReplay } = await response.json();
+          assert.equal(text, "字幕");
+          assert.equal(Boolean(idempotentReplay), repeated);
+          assert.equal(billing.costYuan, repeated ? 0 : cost);
+          assert.equal(billing.balanceYuan, repeated ? 0.77 : 50 - cost);
+          assert.equal(billing.adminExempt, exempt);
+          for (const field of ["promptTokens", "completionTokens", "reasoningTokens"]) assert.ok(Number.isInteger(billing[field]));
+        }
+      }
+      const collision = await post("/v1/audio/speech", "same", { input: "不同内容" });
+      assert.equal((await collision.json()).code, "idempotency_conflict");
+      sqlite.exec("UPDATE credit_reservations SET response_json = NULL");
+      const missing = await run();
+      assert.equal(missing.status, 409);
+      assert.equal((await missing.json()).code, "duplicate_settled");
+      assert.equal(upstream.mock.callCount(), 1);
+      assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ledger WHERE kind LIKE '%audio_%'").get().n, 1);
+    });
+  }
+}
+
+test("TTS reports only the amount actually debited and never regenerates oversized results", async t => {
+  const { sqlite, post } = await mediaFixture(t);
+  const upstream = t.mock.method(globalThis, "fetch", async () => {
+    sqlite.exec("UPDATE users SET balance_micros = 7000");
+    return new Response(new Uint8Array(900_000));
+  });
+  const run = () => post("/v1/audio/speech", "long", { input: "朗读" });
+  const first = await run();
+  assert.equal(first.headers.get("X-WuMind-Cost-Yuan"), "0.007");
+  assert.equal(first.headers.get("X-WuMind-Balance-Yuan"), "0");
+  assert.equal((await (await run()).json()).code, "duplicate_settled");
+  assert.equal(upstream.mock.callCount(), 1);
+});

@@ -45,6 +45,7 @@ import {
   handleManagedImageRoute,
   handleManagedVideoCreate,
   handleListVideoJobs,
+  handleManagedVideoRecovery,
   handleReportDramaModelQuality,
   handleGetDramaModelLeaderboard,
   handleManagedVideoExtend,
@@ -419,10 +420,10 @@ async function fetchAccountPayload(user, env) {
       "SELECT id, kind, provider, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, operator_id, note, created_at FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT 30"
     ).bind(user.id).all(),
     env.DB.prepare(
-      "SELECT COUNT(*) AS req_count, COALESCE(SUM(prompt_tokens), 0) AS in_tok, COALESCE(SUM(completion_tokens), 0) AS out_tok, COALESCE(SUM(reasoning_tokens), 0) AS reason_tok FROM ledger WHERE user_id = ? AND (kind IN ('chat', 'image', 'image_edit', 'video', 'web_search', 'realtime_voice') OR kind LIKE 'admin_exempt_%')"
+      "SELECT COUNT(*) AS req_count, COALESCE(SUM(prompt_tokens), 0) AS in_tok, COALESCE(SUM(completion_tokens), 0) AS out_tok, COALESCE(SUM(reasoning_tokens), 0) AS reason_tok FROM ledger WHERE user_id = ? AND (kind IN ('chat', 'image', 'image_edit', 'video', 'web_search', 'realtime_voice', 'audio_tts', 'audio_stt') OR kind LIKE 'admin_exempt_%')"
     ).bind(user.id).first(),
     env.DB.prepare(
-      "SELECT COALESCE(SUM(cost_micros), 0) AS today_cost, COALESCE(SUM(upstream_cost_micros), 0) AS today_upstream_cost, COALESCE(SUM(prompt_tokens + completion_tokens + reasoning_tokens), 0) AS today_tok FROM ledger WHERE user_id = ? AND (kind IN ('chat', 'image', 'image_edit', 'video', 'web_search', 'realtime_voice') OR kind LIKE 'admin_exempt_%') AND date(created_at) = date('now')"
+      "SELECT COALESCE(SUM(cost_micros), 0) AS today_cost, COALESCE(SUM(upstream_cost_micros), 0) AS today_upstream_cost, COALESCE(SUM(prompt_tokens + completion_tokens + reasoning_tokens), 0) AS today_tok FROM ledger WHERE user_id = ? AND (kind IN ('chat', 'image', 'image_edit', 'video', 'web_search', 'realtime_voice', 'audio_tts', 'audio_stt') OR kind LIKE 'admin_exempt_%') AND date(created_at) = date('now')"
     ).bind(user.id).first(),
     wumindAccountUUID(user.id),
   ]);
@@ -696,7 +697,7 @@ async function handleAdminSummary(request, env) {
               COALESCE(SUM(CASE WHEN cost_micros > 0 THEN cost_micros ELSE 0 END), 0) AS spent,
               COALESCE(SUM(upstream_cost_micros), 0) AS upstream
        FROM ledger
-       WHERE (kind IN ('chat','image','image_edit','video','web_search','realtime_voice') OR kind LIKE 'admin_exempt_%')
+       WHERE (kind IN ('chat','image','image_edit','video','web_search','realtime_voice','audio_tts','audio_stt') OR kind LIKE 'admin_exempt_%')
          AND date(created_at) = date('now')`
     ).first(),
     env.DB.prepare("SELECT COUNT(*) AS cnt FROM users WHERE date(created_at) = date('now')").first(),
@@ -4810,6 +4811,9 @@ export default {
           randomCode,
           ctx,
         });
+      }
+      if (request.method === "GET" && path === "/v1/videos/recovery") {
+        return await handleManagedVideoRecovery(request, env, { json, authenticateUser });
       }
       if (request.method === "GET" && path === "/v1/videos") {
         return await handleListVideoJobs(request, env, { json, authenticateUser });

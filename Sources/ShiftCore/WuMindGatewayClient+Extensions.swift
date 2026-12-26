@@ -1402,6 +1402,34 @@ extension WuMindGatewayClient {
         return res.jobs
     }
 
+    private struct ManagedVideoRecoveryResponse: Decodable {
+        let idempotencyKey: String
+        let job: WuMindManagedVideoJob?
+    }
+
+    /// A lost submission receipt is ambiguous. Only query the original key, never replay the POST.
+    public func recoverManagedVideo(
+        gatewayURL: String,
+        userToken: String,
+        idempotencyKey: String
+    ) async throws -> WuMindManagedVideoJob? {
+        let key = idempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard key.range(of: "^[A-Za-z0-9_.:-]{1,96}$", options: .regularExpression) != nil else {
+            throw GatewayError.invalidResponse
+        }
+        let url = try makeURL(base: gatewayURL, path: "/v1/videos/recovery")
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
+        req.setValue(key, forHTTPHeaderField: "Idempotency-Key")
+        let result: ManagedVideoRecoveryResponse = try await performJSON(req)
+        guard result.idempotencyKey == key else { throw GatewayError.invalidResponse }
+        if let job = result.job, !job.id.hasPrefix("VID-") || job.id.count <= 4 {
+            throw GatewayError.invalidResponse
+        }
+        return result.job
+    }
+
     public func submitManagedVideo(
         gatewayURL: String,
         userToken: String,
@@ -2018,6 +2046,9 @@ public struct WuMindManagedSpeechResult: Sendable {
     public let audioData: Data
     public let model: String
     public let costYuan: Double?
+    public let balanceYuan: Double?
+    public let adminExempt: Bool?
+    public let idempotentReplay: Bool?
 }
 
 public struct WuMindManagedTranscriptionResult: Codable, Equatable, Sendable {
@@ -2025,6 +2056,28 @@ public struct WuMindManagedTranscriptionResult: Codable, Equatable, Sendable {
     public let model: String?
     public let text: String
     public let billing: WuMindBillingReceipt?
+    public let idempotentReplay: Bool?
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try fields.decode(Bool.self, forKey: .ok)
+        model = try fields.decodeIfPresent(String.self, forKey: .model)
+        text = try fields.decode(String.self, forKey: .text)
+        idempotentReplay = try fields.decodeIfPresent(Bool.self, forKey: .idempotentReplay)
+        do {
+            billing = try fields.decodeIfPresent(WuMindBillingReceipt.self, forKey: .billing)
+        } catch DecodingError.keyNotFound(let key, _) where ["promptTokens", "completionTokens", "reasoningTokens"].contains(key.stringValue) {
+            // Earlier audio receipts omitted token counts even when the debit succeeded.
+            struct LegacyReceipt: Decodable {
+                let costYuan: Double
+                let balanceYuan: Double
+                let adminExempt: Bool?
+            }
+            let old = try fields.decode(LegacyReceipt.self, forKey: .billing)
+            billing = WuMindBillingReceipt(promptTokens: 0, completionTokens: 0, reasoningTokens: 0,
+                                          costYuan: old.costYuan, balanceYuan: old.balanceYuan, adminExempt: old.adminExempt)
+        }
+    }
 }
 
 extension WuMindGatewayClient {
@@ -2103,7 +2156,12 @@ extension WuMindGatewayClient {
         }
         let costHeader = http.value(forHTTPHeaderField: "X-WuMind-Cost-Yuan").flatMap(Double.init)
         let modelHeader = http.value(forHTTPHeaderField: "X-WuMind-Model") ?? model
-        return WuMindManagedSpeechResult(audioData: data, model: modelHeader, costYuan: costHeader)
+        return WuMindManagedSpeechResult(
+            audioData: data, model: modelHeader, costYuan: costHeader,
+            balanceYuan: http.value(forHTTPHeaderField: "X-WuMind-Balance-Yuan").flatMap(Double.init),
+            adminExempt: http.value(forHTTPHeaderField: "X-WuMind-Admin-Exempt").flatMap(Bool.init),
+            idempotentReplay: http.value(forHTTPHeaderField: "X-WuMind-Idempotent-Replay").flatMap(Bool.init)
+        )
     }
 
     public func transcribeManagedAudio(

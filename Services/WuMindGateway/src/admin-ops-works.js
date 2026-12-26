@@ -118,36 +118,43 @@ export async function recordAdminExemptUsage(env, {
   reasoningTokens = 0,
   upstreamCostMicros = 0,
   note = "",
+  reservationID = null,
+  responsePayload = null,
 }) {
-  const userRow = await env.DB.prepare("SELECT balance_micros FROM users WHERE id = ?").bind(userID).first();
+  const userRow = await env.DB.prepare("SELECT balance_micros, reserved_micros FROM users WHERE id = ?").bind(userID).first();
   const bal = Number(userRow?.balance_micros || 0);
   const safeUpstream = Math.max(0, Math.round(Number(upstreamCostMicros || 0)));
   const exemptKind = kind.startsWith("admin_exempt_") ? kind : `admin_exempt_${kind}`;
   const cleanNote = `[管理员免扣 · 上游成本 ¥${microsToYuan(safeUpstream)}] ${String(note || "").trim()}`.slice(0, 180);
 
-  await env.DB.batch([
+  // A zero-value reservation lets keyed exempt calls commit their replay and
+  // upstream usage together, without changing the user's wallet.
+  const guard = reservationID
+    ? " AND EXISTS (SELECT 1 FROM credit_reservations WHERE id = ? AND user_id = users.id AND status = 'reserved' AND reserved_micros = 0)"
+    : "";
+  const guardArgs = reservationID ? [reservationID] : [];
+  const statements = [
     env.DB.prepare(
       `INSERT INTO ledger
-       (user_id, kind, provider, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, operator_id, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'production', ?, ?)`
+       (user_id, kind, provider, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, operator_id, note, reservation_id)
+       SELECT id, ?, ?, ?, ?, ?, ?, 0, ?, balance_micros, balance_micros, 'production', id, ?, ?
+       FROM users WHERE id = ?${guard}`
     ).bind(
-      userID,
-      exemptKind,
-      provider,
-      model,
-      promptTokens,
-      completionTokens,
-      reasoningTokens,
-      safeUpstream,
-      bal,
-      bal,
-      userID,
-      cleanNote
+      exemptKind, provider, model, promptTokens, completionTokens, reasoningTokens,
+      safeUpstream, cleanNote, reservationID, userID, ...guardArgs
     ),
     env.DB.prepare(
-      "UPDATE users SET upstream_spent_micros = upstream_spent_micros + ?, updated_at = datetime('now') WHERE id = ?"
-    ).bind(safeUpstream, userID),
-  ]);
+      `UPDATE users SET upstream_spent_micros = upstream_spent_micros + ?, updated_at = datetime('now') WHERE id = ?${guard}`
+    ).bind(safeUpstream, userID, ...guardArgs),
+  ];
+  if (reservationID) {
+    statements.push(env.DB.prepare(
+      `UPDATE credit_reservations SET status = 'settled', response_json = ?, settled_at = datetime('now')
+       WHERE id = ? AND user_id = ? AND status = 'reserved' AND reserved_micros = 0`
+    ).bind(responsePayload ? JSON.stringify(responsePayload) : null, reservationID, userID));
+  }
+  const results = await env.DB.batch(statements);
+  if (reservationID && results[2]?.meta?.changes === 0) throw new Error("Inactive exempt reservation");
 
   return {
     adminExempt: true,
@@ -157,6 +164,7 @@ export async function recordAdminExemptUsage(env, {
     costYuan: 0,
     upstreamCostYuan: microsToYuan(safeUpstream),
     balanceYuan: microsToYuan(bal),
+    availableYuan: microsToYuan(Math.max(0, bal - Number(userRow?.reserved_micros || 0))),
   };
 }
 
@@ -242,7 +250,7 @@ export async function handleAdminListUsers(request, env, { json, verifyAdminSecr
 
   const sql = q
     ? `SELECT u.*,
-         (SELECT COUNT(*) FROM ledger l WHERE l.user_id = u.id AND (l.kind IN ('chat','image','image_edit','video','web_search','realtime_voice') OR l.kind LIKE 'admin_exempt_%')) AS req_count,
+         (SELECT COUNT(*) FROM ledger l WHERE l.user_id = u.id AND (l.kind IN ('chat','image','image_edit','video','web_search','realtime_voice','audio_tts','audio_stt') OR l.kind LIKE 'admin_exempt_%')) AS req_count,
          (SELECT COALESCE(SUM(l.prompt_tokens + l.completion_tokens + l.reasoning_tokens), 0) FROM ledger l WHERE l.user_id = u.id) AS total_tokens,
          (SELECT MAX(l.created_at) FROM ledger l WHERE l.user_id = u.id) AS last_activity_at
        FROM users u
@@ -250,7 +258,7 @@ export async function handleAdminListUsers(request, env, { json, verifyAdminSecr
        ORDER BY u.created_at DESC, u.id DESC
        LIMIT ? OFFSET ?`
     : `SELECT u.*,
-         (SELECT COUNT(*) FROM ledger l WHERE l.user_id = u.id AND (l.kind IN ('chat','image','image_edit','video','web_search','realtime_voice') OR l.kind LIKE 'admin_exempt_%')) AS req_count,
+         (SELECT COUNT(*) FROM ledger l WHERE l.user_id = u.id AND (l.kind IN ('chat','image','image_edit','video','web_search','realtime_voice','audio_tts','audio_stt') OR l.kind LIKE 'admin_exempt_%')) AS req_count,
          (SELECT COALESCE(SUM(l.prompt_tokens + l.completion_tokens + l.reasoning_tokens), 0) FROM ledger l WHERE l.user_id = u.id) AS total_tokens,
          (SELECT MAX(l.created_at) FROM ledger l WHERE l.user_id = u.id) AS last_activity_at
        FROM users u
@@ -320,7 +328,7 @@ export async function handleAdminGetUserDetail(request, env, targetUserID, { jso
     return json({ error: `未找到注册用户 ${cleanID}。`, code: "user_not_found" }, 404);
   }
 
-  const usageFilter = `(kind IN ('chat','image','image_edit','video','web_search','realtime_voice') OR kind LIKE 'admin_exempt_%')`;
+  const usageFilter = `(kind IN ('chat','image','image_edit','video','web_search','realtime_voice','audio_tts','audio_stt') OR kind LIKE 'admin_exempt_%')`;
 
   const [todayRow, weekRow, allTimeRow, refundRow, byModelRows, byKindRows, ledgerRows, auditRows] = await Promise.all([
     env.DB.prepare(
