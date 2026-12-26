@@ -154,6 +154,15 @@ struct WuMindWorksView: View {
         .onAppear {
             openInitialWorkIfNeeded()
         }
+        .onChange(of: worksStore.activeOwnerID) { _ in
+            selectedWorkIDs.removeAll()
+            isSelecting = false
+            confirmingBatchDelete = false
+            pendingSingleDeleteWork = nil
+            activeWork = nil
+        }
+        .onChange(of: selectedFilter) { _ in resetBatchSelection() }
+        .onChange(of: searchText) { _ in resetBatchSelection() }
         .onChange(of: initialWorkID) { _ in
             openInitialWorkIfNeeded()
         }
@@ -162,6 +171,13 @@ struct WuMindWorksView: View {
             await refreshWorks()
             openInitialWorkIfNeeded()
         }
+    }
+
+    // 切换筛选或搜索时，不能让当前看不到的作品参与下一次批量删除。
+    private func resetBatchSelection() {
+        guard isSelecting || !selectedWorkIDs.isEmpty else { return }
+        confirmingBatchDelete = false
+        selectedWorkIDs.removeAll()
     }
 
     private func openInitialWorkIfNeeded() {
@@ -263,7 +279,7 @@ private struct WuMindWorksEmbeddedContentView: View {
                     .font(DS.Font.display)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                if !filteredWorks.isEmpty {
+                if isSelecting || !filteredWorks.isEmpty {
                     WuMindWorksSelectToggleButton(isSelecting: $isSelecting, selectedWorkIDs: $selectedWorkIDs)
                     WuMindWorksLayoutToggleButton(isGridMode: $isGridMode)
                 }
@@ -363,7 +379,8 @@ private struct WuMindWorksNavigationContentView: View {
                 onContinueInChat: onContinueInChat,
                 onRequestDelete: onRequestDelete
             )
-            .navigationTitle(initialFilter == nil ? "我的作品" : "\(initialFilter!.title)历史")
+            .navigationTitle(initialFilter.map { "\($0.title)历史" } ?? "我的作品")
+            .scrollDismissesKeyboard(.interactively)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
             .searchable(text: $searchText, prompt: "按标题、提示词或模型检索")
@@ -372,7 +389,7 @@ private struct WuMindWorksNavigationContentView: View {
                     Button("关闭", action: onDismiss)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if !filteredWorks.isEmpty {
+                    if isSelecting || !filteredWorks.isEmpty {
                         WuMindWorksSelectToggleButton(isSelecting: $isSelecting, selectedWorkIDs: $selectedWorkIDs)
                         WuMindWorksLayoutToggleButton(isGridMode: $isGridMode)
                     }
@@ -436,7 +453,8 @@ private struct WuMindWorksRefreshButton: View {
                 Image(systemName: "arrow.clockwise")
             }
         }
-        .accessibilityLabel("刷新作品")
+        .disabled(isSyncing)
+        .accessibilityLabel(isSyncing ? "正在刷新作品" : "刷新作品")
         .accessibilityIdentifier("wumind.works.refresh")
     }
 }

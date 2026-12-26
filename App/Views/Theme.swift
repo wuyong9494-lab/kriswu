@@ -958,6 +958,7 @@ struct FloatingTabBar<Tab: Hashable>: View {
     var badges: [Tab: Int] = [:]
     var onReselect: ((Tab) -> Void)? = nil
     @Namespace private var pill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -1011,7 +1012,7 @@ struct FloatingTabBar<Tab: Hashable>: View {
                 return
             }
             Haptics.select()
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.80)) { selection = item.tab }
+            withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.80)) { selection = item.tab }
         } label: {
             VStack(spacing: 3) {
                 ZStack(alignment: .topTrailing) {

@@ -6,19 +6,15 @@ struct DesktopNotesBrowser: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = WebModel(userAgent: WebPageLoader.desktopUserAgent)
     @State private var toast: String?
+    @State private var reading = false
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if model.isLoading {
-                    ProgressView().frame(maxWidth: .infinity)
+                DutyBrowserPage(model: model, onRetry: loadPage)
+                if model.hasLoadedPage {
+                    BrowserStatusNote(text: toast ?? "登录后打开「值班查看」，看到各组说明后点「读取本页」。")
                 }
-                WebView(webView: model.webView)
-                Text(toast ?? "登录后打开「值班查看」，看到上面各组的说明后点「读取本页」")
-                    .font(.footnote)
-                    .padding(8)
-                    .frame(maxWidth: .infinity)
-                    .background(.thinMaterial)
             }
             .appBackground()
             .navigationTitle("电脑版网页")
@@ -38,10 +34,15 @@ struct DesktopNotesBrowser: View {
                     Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
                         .disabled(!model.hasLoadedPage)
                     Spacer()
-                    Button("读取本页") {
+                    Button(reading ? "正在读取…" : "读取本页") {
+                        reading = true
                         Task {
+                            defer { reading = false }
                             await model.shareCookies()
-                            guard let html = await model.html() else { return }
+                            guard let html = await model.html() else {
+                                toast = "无法读取本页，请刷新后重试。"
+                                return
+                            }
                             let today = DayKey.today
                             // 顺便存下这一页周表里的全员排班
                             let weekRoster = RosterExtractor.fromDesktopHTML(html, reference: today, matcher: store.matcher)
@@ -81,18 +82,23 @@ struct DesktopNotesBrowser: View {
                         }
                     }
                     .bold()
-                    .disabled(!model.hasLoadedPage)
+                    .disabled(!model.hasLoadedPage || reading)
                 }
             }
             .onAppear {
                 model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
-                let custom = store.settings.desktopNotesURL
-                if !custom.isEmpty {
-                    model.load(custom)
-                } else if let url = SyncService.desktopDutyURL(from: store.settings.sourceURL) {
-                    model.load(url.absoluteString)
-                }
+                loadPage()
             }
+            .onChange(of: model.currentURL) { _ in toast = nil }
+        }
+    }
+
+    private func loadPage() {
+        let custom = store.settings.desktopNotesURL
+        if !custom.isEmpty {
+            model.load(custom)
+        } else if let url = SyncService.desktopDutyURL(from: store.settings.sourceURL) {
+            model.load(url.absoluteString)
         }
     }
 }

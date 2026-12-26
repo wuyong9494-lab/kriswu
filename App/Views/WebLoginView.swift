@@ -12,10 +12,18 @@ struct WebLoginView: View {
     @State private var toast: String?
     @FocusState private var editingAddress: Bool
 
+    private var hasAddress: Bool {
+        !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var canUsePage: Bool {
+        model.hasLoadedPage && !editingAddress && address == model.currentURL
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: DS.Space.xs) {
                     TextField("值班系统网址", text: $address)
                         .textFieldStyle(.roundedBorder)
                         .keyboardType(.URL)
@@ -23,41 +31,22 @@ struct WebLoginView: View {
                         .autocorrectionDisabled()
                         .focused($editingAddress)
                         .submitLabel(.go)
-                        .onSubmit { openAddress() }
-                    Button("前往") { openAddress() }
+                        .onSubmit { if hasAddress { openAddress() } }
                         .frame(minHeight: 44)
-                        .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(action: openAddress) {
+                        Text("前往").fixedSize().frame(minWidth: 44, minHeight: 44)
+                    }
+                    .disabled(!hasAddress)
                 }
                 .padding(.horizontal, DS.Space.m)
-                if model.navigationFailed {
-                    AppErrorBannerCard(message: "网页未能打开。请核对网址和网络连接。", retryTitle: "重试", onRetry: openAddress)
-                        .padding(DS.Space.m)
-                        .frame(maxWidth: DS.readableWidth)
-                    Spacer()
-                } else {
-                    WebView(webView: model.webView)
-                        .accessibilityHidden(!model.hasLoadedPage)
-                        .overlay(alignment: .top) {
-                            if model.isLoading { ProgressView("正在打开网页").padding(DS.Space.s) }
-                        }
-                        .overlay {
-                            if !model.isLoading && !model.hasLoadedPage {
-                                ZStack {
-                                    Color(uiColor: .systemBackground)
-                                    AppEmptyStateCard(icon: "globe", title: "输入值班网站的网址", message: "")
-                                        .padding(DS.Space.m)
-                                        .frame(maxWidth: DS.readableWidth)
-                                }
-                            }
-                        }
-                }
-                if let toast {
-                    Text(toast)
-                        .font(.footnote)
-                        .padding(8)
-                        .frame(maxWidth: .infinity)
-                        .background(.thinMaterial)
-                }
+                .frame(maxWidth: DS.readableWidth)
+                DutyBrowserPage(
+                    model: model,
+                    emptyTitle: "输入值班网站的网址",
+                    emptyMessage: "",
+                    onRetry: openAddress
+                )
+                if let toast { BrowserStatusNote(text: toast) }
             }
             .appBackground()
             .navigationTitle("网页登录")
@@ -77,12 +66,19 @@ struct WebLoginView: View {
                         }
                     }
                 }
-                ToolbarItemGroup(placement: .bottomBar) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
                     Button { model.webView.goBack() } label: { Image(systemName: "chevron.left").accessibilityLabel("后退") }
                         .disabled(!model.canGoBack)
                     Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
                         .disabled(!model.hasLoadedPage)
-                    Spacer()
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    if editingAddress {
+                        Spacer()
+                        Button("收起键盘") { editingAddress = false }
+                    }
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
                     Button("设为同步地址") {
                         Task {
                             await model.shareCookies()
@@ -97,7 +93,8 @@ struct WebLoginView: View {
                             }
                         }
                     }
-                    .disabled(!model.hasLoadedPage)
+                    .disabled(!canUsePage)
+                    Spacer()
                     Button("抓取本页") {
                         Task {
                             await model.shareCookies()
@@ -109,7 +106,7 @@ struct WebLoginView: View {
                         }
                     }
                     .bold()
-                    .disabled(!model.hasLoadedPage)
+                    .disabled(!canUsePage)
                 }
             }
             .sheet(item: $captured) { page in
@@ -125,7 +122,7 @@ struct WebLoginView: View {
             .onAppear {
                 model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
                 address = store.settings.sourceURL
-                if !address.isEmpty { model.load(address) }
+                if hasAddress { model.load(address) } else { editingAddress = true }
             }
             .onReceive(model.$currentURL) { url in
                 if let url, !editingAddress { address = url }
@@ -137,6 +134,73 @@ struct WebLoginView: View {
         editingAddress = false
         toast = nil
         model.load(address)
+    }
+}
+
+/// 让网页保持挂载。网络错误和未配置地址时，提示与重试按钮可在小屏或大字号下滚动。
+struct DutyBrowserPage: View {
+    @ObservedObject var model: WebModel
+    var emptyTitle = "还没有设置值班网站"
+    var emptyMessage = "请先在设置中打开网页登录，再设为同步地址。"
+    let onRetry: () -> Void
+
+    var body: some View {
+        WebView(webView: model.webView)
+            .accessibilityHidden(!model.hasLoadedPage)
+            .overlay(alignment: .top) {
+                if model.isLoading {
+                    ProgressView("正在打开网页")
+                        .padding(DS.Space.s)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.m))
+                        .padding(DS.Space.xs)
+                        .allowsHitTesting(false)
+                } else if !model.hasLoadedPage {
+                    ScrollView {
+                        Group {
+                            if model.navigationFailed {
+                                AppErrorBannerCard(
+                                    message: "网页未能打开。请核对网址和网络连接。",
+                                    retryTitle: "重试", onRetry: onRetry
+                                )
+                            } else {
+                                AppEmptyStateCard(icon: "globe", title: emptyTitle, message: emptyMessage)
+                            }
+                        }
+                        .padding(DS.Space.m)
+                        .frame(maxWidth: DS.readableWidth)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .background(Color(uiColor: .systemBackground))
+                }
+            }
+    }
+}
+
+/// 长提示可滚动，输入时给网页留出空间。
+struct BrowserStatusNote: View {
+    let text: String
+    @ObservedObject private var visibility = AppTabBarVisibility.shared
+
+    private var message: some View {
+        Text(text)
+            .font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: DS.readableWidth, alignment: .leading)
+    }
+
+    var body: some View {
+        if !visibility.isKeyboardVisible {
+            ViewThatFits(in: .vertical) {
+                message
+                ScrollView { message }.id(text)
+            }
+            .frame(maxHeight: DS.Space.xxl * 2)
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, DS.Space.xs)
+            .frame(maxWidth: .infinity)
+            .background(.thinMaterial)
+        }
     }
 }
 
@@ -290,6 +354,9 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
 
 struct WebView: UIViewRepresentable {
     let webView: WKWebView
-    func makeUIView(context: Context) -> WKWebView { webView }
+    func makeUIView(context: Context) -> WKWebView {
+        webView.scrollView.keyboardDismissMode = .interactive
+        return webView
+    }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }

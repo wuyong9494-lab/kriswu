@@ -14,7 +14,7 @@ struct StarCollectionView: View {
                                 .font(.system(.title2, design: .rounded).bold())
                             Text("累计 \(store.earnedStars) 星章").font(.headline).foregroundStyle(TileTheme.gold)
                         }
-                        Spacer(); RailBrandMark()
+                        if !dynamicTypeSize.isAccessibilitySize { Spacer(); RailBrandMark().accessibilityHidden(true) }
                     }
                     StarConstellationMap(earned:store.earnedStars)
                     if let next = StarRail.StarMap.next(earned: store.earnedStars) {
@@ -22,9 +22,9 @@ struct StarCollectionView: View {
                     } else { Text("十二颗星已全部修复。").font(.subheadline).foregroundStyle(TileTheme.gold) }
                     Text("旅程、主线、星约和远征的最佳星级累计修复星图；同一关反复通关不会重复获得星章。外观不改变规则和难度。")
                         .font(.caption).foregroundStyle(.white.opacity(0.6)).lineSpacing(4)
-                    Text("航行天幕").font(.title3.bold())
+                    Text("航行天幕").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                     ForEach(StarRail.SkyTheme.allCases, id: \.self) { sky in skyChoice(sky) }
-                    Text("星牌边框与背纹").font(.title3.bold())
+                    Text("星牌边框与背纹").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
                         ForEach(StarRail.CardBack.allCases, id: \.self) { back in backChoice(back) }
                     }
@@ -38,14 +38,15 @@ struct StarCollectionView: View {
     private func skyChoice(_ sky: StarRail.SkyTheme) -> some View {
         let unlocked = store.earnedStars >= sky.requiredStars
         return Button { store.select(sky: sky) } label: {
-            HStack(spacing: 14) {
+            StarAdaptiveRow(spacing: 14) {
                 RailSkyBackdrop(theme: sky).frame(width: 60, height: 48).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(sky.title).font(.subheadline.bold())
                     Text(unlocked ? "已解锁" : "\(sky.requiredStars) 星章解锁").font(.caption).foregroundStyle(.white.opacity(0.55))
-                }
-                Spacer()
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: store.sky == sky ? "checkmark.circle.fill" : unlocked ? "circle" : "lock.fill").foregroundStyle(TileTheme.mint)
+                    .accessibilityHidden(true)
             }.padding(12).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
         }.buttonStyle(.plain).disabled(!unlocked).accessibilityAddTraits(store.sky == sky ? .isSelected : []).accessibilityIdentifier("collection.sky.\(sky.rawValue)")
     }
@@ -56,7 +57,7 @@ struct StarCollectionView: View {
                 HStack(spacing: 5) {
                     RailCardBack(style: back, side: 46).rotationEffect(.degrees(-8))
                     RailTileFace(kind: 5, side: 46, covered: false, rail: nil, layer: 0, anchor: false, back: back)
-                }.frame(height: 64)
+                }.frame(height: 64).accessibilityHidden(true)
                 Label(back.title, systemImage: store.cardBack == back ? "checkmark.circle.fill" : unlocked ? "circle" : "lock.fill")
                     .font(.subheadline.bold()).foregroundStyle(StarRailStyle.accent(back))
                 Text(unlocked ? "已解锁" : "\(back.requiredStars) 星章解锁").font(.caption).foregroundStyle(.white.opacity(0.55))
@@ -94,6 +95,7 @@ struct StarConstellationMap: View {
                 .tint(TileTheme.mint)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("collection.map")
     }
 

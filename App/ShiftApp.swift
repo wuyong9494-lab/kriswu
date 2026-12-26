@@ -289,7 +289,7 @@ struct RootView: View {
     @State private var camera = false
     /// 点小组件打开某一天
     @State private var openDay: DayKey?
-    @State private var tabBarTop: CGFloat = .infinity
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 打开过的页：没打开过的不建（按需懒加载，切换后保持各自导航与滚动状态）
     @State private var visited: Set<Tab> = []
     /// 分享过来的数传计划（打开「发数传计划」时带进去）；从快捷指令打开时直接进扫描
@@ -334,7 +334,7 @@ struct RootView: View {
             store.settings.wumindStandaloneMode = false
         }
         visitedWorkspaces.insert(target)
-        withAnimation(.easeInOut(duration: 0.22)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
             activeWorkspace = target
         }
         if target == .duty && considerWhatsNew {
@@ -345,7 +345,7 @@ struct RootView: View {
     private func returnToLauncherHome() {
         ArenaOrientation.releaseAll()
         WuMindStore.shared.flushSave()
-        withAnimation(.easeInOut(duration: 0.22)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
             activeWorkspace = .home
         }
     }
@@ -468,7 +468,6 @@ struct RootView: View {
                 visited: $visited,
                 externalTab: $externalTab,
                 visitedExternal: $visitedExternal,
-                tabBarTop: $tabBarTop,
                 onSelectDuty: { switchWorkspace(to: .duty) },
                 onSelectWuMind: { switchWorkspace(to: .wumind) },
                 onSelectGames: { switchWorkspace(to: .games) },
@@ -694,7 +693,6 @@ private struct RootWorkspaceLayersView: View {
     @Binding var visited: Set<RootView.Tab>
     @Binding var externalTab: RootView.ExternalTab
     @Binding var visitedExternal: Set<RootView.ExternalTab>
-    @Binding var tabBarTop: CGFloat
     let onSelectDuty: () -> Void
     let onSelectWuMind: () -> Void
     let onSelectGames: () -> Void
@@ -724,7 +722,6 @@ private struct RootWorkspaceLayersView: View {
                         tabs: tabs,
                         tab: $tab,
                         visited: $visited,
-                        tabBarTop: $tabBarTop,
                         onReturnHome: onReturnHome,
                         onOpenSite: onOpenSite
                     )
@@ -740,7 +737,6 @@ private struct RootWorkspaceLayersView: View {
                         externalTabs: externalTabs,
                         externalTab: $externalTab,
                         visitedExternal: $visitedExternal,
-                        tabBarTop: $tabBarTop,
                         onReturnHome: onReturnHome
                     )
                     .environment(\.openGamesWorkspace, onSelectGames)
@@ -769,7 +765,7 @@ private struct RootDutyWorkspaceView: View {
     let tabs: [FloatingTabBar<RootView.Tab>.Item]
     @Binding var tab: RootView.Tab
     @Binding var visited: Set<RootView.Tab>
-    @Binding var tabBarTop: CGFloat
+    @State private var tabBarTop: CGFloat = .infinity
     let onReturnHome: () -> Void
     let onOpenSite: () -> Void
 
@@ -841,7 +837,7 @@ private struct RootWuMindWorkspaceView: View {
     let externalTabs: [FloatingTabBar<RootView.ExternalTab>.Item]
     @Binding var externalTab: RootView.ExternalTab
     @Binding var visitedExternal: Set<RootView.ExternalTab>
-    @Binding var tabBarTop: CGFloat
+    @State private var tabBarTop: CGFloat = .infinity
     let onReturnHome: () -> Void
 
     var body: some View {
@@ -857,7 +853,11 @@ private struct RootWuMindWorkspaceView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .onPreferenceChange(TabBarTopKey.self) { tabBarTop = $0 }
+            .onPreferenceChange(TabBarTopKey.self) { value in
+                if abs(value - tabBarTop) > 0.5 || value.isInfinite != tabBarTop.isInfinite {
+                    tabBarTop = value
+                }
+            }
             .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: "ext.\(externalTab.rawValue)") ? .infinity : tabBarTop)
             .fontDesign(.default)
         } else {
@@ -884,13 +884,14 @@ private struct RootWuMindWorkspaceView: View {
     }
 }
 
-/// 独立 Games 游戏工作区（从首页「Games」卡片直达，左上角返回首页）
+/// 独立游戏工作区，首页长按 WuMind 或从工作台进入。
 private struct RootGamesWorkspaceView: View {
     let onReturnHome: () -> Void
 
     var body: some View {
         NavigationStack {
             GamesHomeView(onReturnHome: onReturnHome)
+                .navigationBarTitleDisplayMode(.inline)
         }
     }
 }
@@ -909,14 +910,16 @@ private struct RootWorkspaceChromeModifier: ViewModifier {
             .preferredColorScheme(colorScheme)
             .overlay { ToastOverlay() }
             // 点了「先看演示」：仅在进入工作区后提示（绝不叠加在纯净双卡工作区首页上）
-            .overlay(alignment: .top) {
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if showReviewDemoBanner {
                     Button(action: onExitDemo) {
-                        Label("演示模式（虚构数据）· 点这里退出", systemImage: "play.rectangle.fill")
+                        Label("退出演示模式（虚构数据）", systemImage: "rectangle.portrait.and.arrow.right")
                             .font(.footnote.weight(.semibold))
                             .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(Capsule().fill(Color.orange))
-                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .background(Capsule().fill(Color.orange.opacity(0.16)))
+                            .foregroundStyle(.primary)
+                            .frame(minHeight: 44)
                     }
                     .padding(.top, 2)
                 }
@@ -1006,6 +1009,8 @@ private struct RootWorkspacePresentationsModifier: ViewModifier {
                     passPlanAutoScan: $passPlanAutoScan,
                     onClose: { rootSheet = nil }
                 )
+                .presentationDragIndicator(.visible)
+                .scrollDismissesKeyboard(.interactively)
             }
             // 第一次进入值班工作区：设置向导（冷启动停在双卡工作区首页时不弹窗遮挡）
             .fullScreenCover(isPresented: Binding(

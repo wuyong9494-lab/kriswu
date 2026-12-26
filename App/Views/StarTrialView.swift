@@ -6,6 +6,7 @@ struct StarTrialPlay: Identifiable {
 }
 
 struct StarTrialDailyCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject private var store = StarRailStore.shared
     let date: Date
     var open: (StarRail.Trial) -> Void
@@ -14,14 +15,17 @@ struct StarTrialDailyCard: View {
         let trial = StarRail.Trial.daily(at: date)
         Button { open(trial) } label: {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
+                StarAdaptiveRow {
                     Label("每日星约", systemImage: "sun.max.fill").font(.subheadline.bold())
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(DayKey(date: date, calendar: .dayMath).description).font(.caption.monospacedDigit())
                 }
                 HStack(spacing: 14) {
-                    TileGlyph(kind: trial.stageID + 2).frame(width: 50, height: 50)
-                        .padding(10).background(TileTheme.gold.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+                    if !typeSize.isAccessibilitySize {
+                        TileGlyph(kind: trial.stageID + 2).frame(width: 50, height: 50)
+                            .padding(10).background(TileTheme.gold.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+                            .accessibilityHidden(true)
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(trial.stage.title).font(.system(.title3, design: .rounded).bold())
                         Text(trial.rule.title).font(.subheadline).foregroundStyle(TileTheme.gold)
@@ -106,7 +110,7 @@ struct StarTrialHomeView: View {
         let best = store.trials.record(for: trial)
         let resumed = store.trials.runs[trial.id].flatMap(StarRail.Game.init(archive:))
         return Button { open(trial) } label: {
-            HStack(spacing: 14) {
+            StarAdaptiveRow(spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 17).fill(RailPalette.lilac.opacity(0.12))
                     Image(systemName: best?.stars == 3 && best?.rewinds == 0 ? "star.circle.fill" : "sparkle")
@@ -124,10 +128,10 @@ struct StarTrialHomeView: View {
                     } else {
                         Text("尚未完成").font(.footnote).foregroundStyle(.white.opacity(0.68))
                     }
-                }
-                Spacer(minLength: 0)
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 Text(resumed?.status == .won ? "战绩" : resumed?.status == .lost ? "复盘" : resumed?.actions.isEmpty == false ? "继续" : "挑战")
                     .font(.caption.bold())
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .padding(16).background(TileTheme.panel, in: RoundedRectangle(cornerRadius: 22))
             .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(RailPalette.lilac.opacity(0.2)))

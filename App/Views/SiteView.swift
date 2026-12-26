@@ -187,63 +187,80 @@ private struct SiteWebContent: View {
     let onSyncPage: () -> Void
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if isSourceEmpty {
-                AppEmptyStateCard(
-                    icon: "globe", title: "还没有设置值班网站",
-                    message: "登录后打开排班页，再点「设为同步地址」。",
-                    actionTitle: "打开网页登录", action: onOpenLogin
-                )
-                .padding(DS.Space.m)
-                .frame(maxWidth: DS.readableWidth)
-            } else if model.navigationFailed {
-                AppErrorBannerCard(message: "值班网站加载失败。请检查网络连接后重试。", retryTitle: "重新加载", onRetry: onReloadTarget)
+                ScrollView {
+                    AppEmptyStateCard(
+                        icon: "globe", title: "还没有设置值班网站",
+                        message: "登录后打开排班页，再点「设为同步地址」。",
+                        actionTitle: "打开网页登录", action: onOpenLogin
+                    )
                     .padding(DS.Space.m)
                     .frame(maxWidth: DS.readableWidth)
+                    .frame(maxWidth: .infinity)
+                }
             } else {
-                WebView(webView: model.webView)
+                DutyBrowserPage(model: model, onRetry: onReloadTarget)
                     .id(isDesktopMode ? "site.desktop" : "site.mobile")
-            }
-        }
-        .overlay(alignment: .top) {
-            if model.isLoading {
-                ProgressView(isDesktopMode ? "正在加载电脑版值班网站" : "正在加载值班网站")
-                    .padding(DS.Space.s)
+                browserControls
             }
         }
         .appBackground()
         .navigationTitle(isDesktopMode ? "值班网站 · 电脑版" : "值班网站")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .navigationBarLeading) {
-                if let onClose {
+            if let onClose {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("关闭", action: onClose)
                 }
-                Button { model.webView.goBack() } label: { Image(systemName: "chevron.left").accessibilityLabel("后退") }
-                    .disabled(!model.canGoBack)
-                Button { model.webView.goForward() } label: { Image(systemName: "chevron.right").accessibilityLabel("前进") }
-                    .disabled(!model.canGoForward)
             }
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button(action: onToggleDesktop) {
                     Image(systemName: isDesktopMode ? "iphone" : "desktopcomputer")
                         .accessibilityLabel(isDesktopMode ? "切回手机版" : "切到电脑版")
                 }
                 .disabled(isSourceEmpty)
-
-                Button(action: onSyncPage) {
-                    if syncingPage {
-                        DSSpinner(size: 14)
-                    } else {
-                        Image(systemName: "arrow.down.doc")
-                            .accessibilityLabel("同步本页内容")
-                    }
-                }
-                .disabled(!model.hasLoadedPage || syncingPage)
-
-                Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
-                    .disabled(!model.hasLoadedPage)
             }
         }
+    }
+
+    private var browserControls: some View {
+        HStack(spacing: DS.Space.xxs) {
+            Button { model.webView.goBack() } label: {
+                Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel("后退")
+            .disabled(!model.canGoBack)
+            Button { model.webView.goForward() } label: {
+                Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel("前进")
+            .disabled(!model.canGoForward)
+            Button { model.webView.reload() } label: {
+                Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel("刷新")
+            .disabled(!model.hasLoadedPage)
+            Spacer(minLength: 0)
+            Button(action: onSyncPage) {
+                if syncingPage {
+                    ProgressView().tint(.white)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Label("同步本页", systemImage: "arrow.down.doc")
+                            .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "arrow.down.doc")
+                    }
+                }
+            }
+            .buttonStyle(DSButtonStyle(kind: .primary))
+            .accessibilityLabel(syncingPage ? "正在同步本页" : "同步本页内容")
+            .disabled(!model.hasLoadedPage || syncingPage)
+        }
+        .padding(.horizontal, DS.Space.s)
+        .padding(.vertical, DS.Space.xxs)
+        .frame(maxWidth: DS.readableWidth)
+        .frame(maxWidth: .infinity)
+        .background(.thinMaterial)
     }
 }

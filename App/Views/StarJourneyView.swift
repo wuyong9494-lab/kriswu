@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StarJourneyHomeView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject private var store = StarRailStore.shared
     @State private var play: StarRailPlay?
     @State private var selectedAbility = StarJourney.Ability.capacitor
@@ -47,7 +48,7 @@ struct StarJourneyHomeView: View {
                     .font(.system(.title2, design: .rounded).bold())
                 Text("清盘 → 护送 → 返航").font(.subheadline).foregroundStyle(TileTheme.mint)
             }
-            Spacer(minLength:0); RailBrandMark(side:56)
+            if !typeSize.isAccessibilitySize { Spacer(minLength:0); RailBrandMark(side:56) }
         }
     }
     @ViewBuilder private func activeRun(_ run: StarJourney.Run) -> some View {
@@ -85,18 +86,22 @@ struct StarJourneyHomeView: View {
     }
     private var abilitySelection: some View {
         VStack(alignment:.leading,spacing:14) {
-            Text("选择本轮能力").font(.title3.bold())
+            Text("选择本轮能力").font(.title3.bold()).accessibilityAddTraits(.isHeader)
             Text("选定的能力会贯穿三关。").font(.caption).foregroundStyle(.white.opacity(0.6))
             ForEach(StarJourney.Ability.allCases,id:\.self) { ability in
                 Button { selectedAbility=ability } label: {
                     HStack(spacing:14) {
-                        Image(systemName:abilitySymbol(ability)).font(.title2).foregroundStyle(TileTheme.gold).frame(width:30)
+                        if !typeSize.isAccessibilitySize {
+                            Image(systemName:abilitySymbol(ability)).font(.title2).foregroundStyle(TileTheme.gold).frame(minWidth:30)
+                                .accessibilityHidden(true)
+                        }
                         VStack(alignment:.leading,spacing:6) {
                             Text(ability.title).font(.headline)
                             Text(ability.detail).font(.footnote).foregroundStyle(.white.opacity(0.75))
                         }
                         Spacer(minLength:0)
                         Image(systemName:selectedAbility == ability ? "checkmark.circle.fill" : "circle").foregroundStyle(TileTheme.mint)
+                            .accessibilityHidden(true)
                     }.padding(16).background(.white.opacity(selectedAbility == ability ? 0.10 : 0.04),in:RoundedRectangle(cornerRadius:18))
                     .overlay(RoundedRectangle(cornerRadius:18).strokeBorder(selectedAbility == ability ? TileTheme.mint.opacity(0.65) : .clear))
                 }.buttonStyle(.plain).accessibilityIdentifier("journey.ability.\(ability.rawValue)")
@@ -121,15 +126,17 @@ struct JourneyChapterStrip: View {
     let chapter: Int
     let completed: Int
     var body: some View {
-        HStack(spacing:8) {
+        StarAdaptiveRow {
             ForEach(0..<3,id:\.self) { index in
+                let title = ["清盘","护送","返航"][index]
                 VStack(spacing:6) {
                     Image(systemName:index < completed ? "checkmark.circle.fill" : ["square.grid.3x3.fill","sparkle","arrow.uturn.backward.circle"][index])
-                    Text(["清盘","护送","返航"][index]).font(.caption.bold())
+                    Text(title).font(.caption.bold())
                 }.frame(maxWidth:.infinity).padding(.vertical,12)
                     .foregroundStyle(index <= chapter ? TileTheme.mint : .white.opacity(0.3))
                     .background(index == chapter ? TileTheme.mint.opacity(0.12) : .white.opacity(0.035),in:RoundedRectangle(cornerRadius:14))
-                    .accessibilityLabel("第 \(index+1) 关，\(index < completed ? "已完成" : index == chapter ? "当前关卡" : "尚未到达")")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("第 \(index+1) 关，\(title)，\(index < completed ? "已完成" : index == chapter ? "当前关卡" : "尚未到达")")
             }
         }
     }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct StarExpeditionDailyCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject private var store = StarRailStore.shared
     let date: Date
     var open: (StarRail.Expedition) -> Void
@@ -8,13 +9,13 @@ struct StarExpeditionDailyCard: View {
         let route = StarRail.Expedition.daily(at: date)
         Button { open(route) } label: {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
+                StarAdaptiveRow {
                     Label("今日挑战 · 分岔远征", systemImage: "point.topleft.down.to.point.bottomright.curvepath").font(.subheadline.bold())
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(route.code).font(.caption.monospaced()).foregroundStyle(TileTheme.gold)
                 }
                 HStack(spacing: 14) {
-                    RailBrandMark(side: 52)
+                    if !typeSize.isAccessibilitySize { RailBrandMark(side: 52).accessibilityHidden(true) }
                     VStack(alignment: .leading, spacing: 5) {
                         Text(route.stage.title).font(.title3.bold())
                         Text("近岔 1 能量 · 远岔 2 能量 · 自选路线").font(.caption).foregroundStyle(.white.opacity(0.7))
@@ -57,6 +58,7 @@ struct StarExpeditionHomeView: View {
                         let routes = StarRail.Expedition.all.filter { $0.template == template }
                         VStack(alignment: .leading, spacing: 12) {
                             Text(routes[0].stage.title.components(separatedBy: " · ")[0]).font(.title3.bold()).foregroundStyle(TileTheme.mint)
+                                .accessibilityAddTraits(.isHeader)
                             Text(routes[0].stage.lesson).font(.caption).foregroundStyle(.white.opacity(0.6))
                             ForEach(routes) { route in row(route) }
                         }.padding(.top, 6)
@@ -73,20 +75,22 @@ struct StarExpeditionHomeView: View {
     private func row(_ route: StarRail.Expedition) -> some View {
         let best = store.expeditions.record(for: route)
         let resumed = !(store.expeditions.runs[route.id]?.actions.isEmpty ?? true)
-        return HStack(spacing: 8) {
+        return StarAdaptiveRow {
             Button { open(route) } label: {
-                HStack(spacing: 14) {
+                StarAdaptiveRow(spacing: 14) {
                     Text(String(format: "%02d", route.id)).font(.system(.title2, design: .rounded).bold()).foregroundStyle(TileTheme.mint)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(route.code).font(.subheadline.monospaced().bold())
                         TileStars(count: best?.stars ?? 0)
-                    }
-                    Spacer(minLength: 4)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                     Text(resumed ? "继续" : "出发").font(.subheadline.bold())
-                }.padding(14).frame(maxWidth: .infinity)
+                }.padding(14).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("expeditions.route.\(route.id)")
             if let best {
-                Button { replay = StarRailPlay(game: best) } label: { Image(systemName: "play.rectangle").frame(width: 44, height: 48) }
+                Button { replay = StarRailPlay(game: best) } label: {
+                    Image(systemName: "play.rectangle").frame(minWidth: 44, minHeight: 48)
+                        .padding(.horizontal, 8).contentShape(Rectangle())
+                }
                     .accessibilityLabel("回看第 \(route.id) 条最佳航线").accessibilityIdentifier("expeditions.best.\(route.id)")
             }
         }.background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))

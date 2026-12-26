@@ -1,11 +1,28 @@
 import SwiftUI
 
+/// Keep labels and actions together while giving larger text the full card width.
+struct StarAdaptiveRow<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var spacing: CGFloat = 8
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: spacing))
+        layout { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct TileGameHomeView: View {
     @ObservedObject private var records = TileRecordStore.shared
     @ObservedObject private var rails = StarRailStore.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var play: TilePlay?
     @State private var code = ""
+    @FocusState private var codeFocused: Bool
+    @ScaledMetric(relativeTo: .subheadline) private var stageWidth: CGFloat = 100
     @State private var lobby: GameRoomEntry?
     @State private var social = false
     @State private var help = false
@@ -30,12 +47,13 @@ struct TileGameHomeView: View {
                 hero
                 masterEntries
                 daily
+                journeyEntry
                 Button { modesExpanded.toggle() } label: {
                     HStack { Label("更多玩法",systemImage:"square.grid.2x2"); Spacer(); Image(systemName:modesExpanded ? "chevron.up" : "chevron.down") }
                         .font(.headline).padding(16).background(.white.opacity(0.05),in:RoundedRectangle(cornerRadius:16))
                 }.buttonStyle(.plain).accessibilityIdentifier("tiles.modes")
+                    .accessibilityValue(modesExpanded ? "已展开" : "已收起")
                 if modesExpanded {
-                    journeyEntry
                     constellationEntry
                     StarExpeditionDailyCard(date: now) { route in railPlay = StarRailPlay(game: rails.expeditions.game(for: route)) }
                     legacyResume
@@ -56,6 +74,7 @@ struct TileGameHomeView: View {
             }
             .padding(20).frame(maxWidth: 600).frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(RailSkyBackdrop(theme: rails.sky).ignoresSafeArea())
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
@@ -99,11 +118,10 @@ struct TileGameHomeView: View {
         Button {
             if let game = rails.save.game(for: rails.save.progress.nextStage.id) { railPlay = StarRailPlay(game: game) }
         } label: {
-            HStack {
+            StarAdaptiveRow {
                 Text("\(rails.save.progress.totalStars == 18 ? "精进航线" : "开始航行") · 第 \(rails.save.progress.nextStage.id) 关")
-                Spacer()
-                Text(rails.save.progress.nextStage.title).font(.subheadline)
-                Image(systemName: "arrow.right")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Label(rails.save.progress.nextStage.title, systemImage: "arrow.right").font(.subheadline)
             }
             .padding(.horizontal, 18)
         }
@@ -192,11 +210,14 @@ struct TileGameHomeView: View {
     private var journeyEntry: some View {
         VStack(spacing: 12) {
             Button { journeyHall = true } label: {
-                HStack {
+                StarAdaptiveRow {
                     Text(rails.journeys.pendingReward != nil ? "查看旅程奖励" : rails.journeys.active?.finished == false ? "继续旅程" : "开始星际旅程")
-                    Spacer()
-                    Text(rails.journeys.active?.finished == false ? "第 \(rails.journeys.active!.chapter+1)/3 关" : "三关连程").font(.subheadline)
-                    Image(systemName:"arrow.right")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let run = rails.journeys.active, !run.finished {
+                        Label("第 \(run.chapter + 1)/3 关", systemImage: "arrow.right").font(.subheadline)
+                    } else {
+                        Label("三关连程", systemImage: "arrow.right").font(.subheadline)
+                    }
                 }.padding(.horizontal,18)
             }.buttonStyle(TilePrimaryButton()).accessibilityIdentifier("tiles.journeyContinue")
             if let run=rails.journeys.active, !run.finished {
@@ -235,8 +256,10 @@ struct TileGameHomeView: View {
             masterRequest = rule
         } label: {
             HStack(spacing: 14) {
-                Image(systemName: rule == .classic ? "star.fill" : "sparkles")
-                    .font(.title).foregroundStyle(TileTheme.gold)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Image(systemName: rule == .classic ? "star.fill" : "sparkles")
+                        .font(.title).foregroundStyle(TileTheme.gold).accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title).font(.system(.title2, design: .rounded).bold())
                     Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.7))
@@ -259,7 +282,7 @@ struct TileGameHomeView: View {
                     .font(.subheadline.bold()).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
             }
             .buttonStyle(.plain).accessibilityIdentifier("tiles.continue")
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicTypeSize.isAccessibilitySize ? 1 : 3), spacing: 10) {
+            LazyVGrid(columns: [GridItem(dynamicTypeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: stageWidth), spacing: 10)], spacing: 10) {
                 ForEach(TileJourney.stages) { stage in
                     let unlocked = records.journey.isUnlocked(stage.id)
                     Button { open(stage) } label: {
@@ -281,6 +304,7 @@ struct TileGameHomeView: View {
                     .buttonStyle(.plain).disabled(!unlocked)
                     .accessibilityIdentifier("tiles.stage.\(stage.id)")
                     .accessibilityLabel("第 \(stage.id) 关，\(stage.name)，\(unlocked ? "已解锁" : "未解锁")")
+                    .accessibilityValue("\(records.journey.stars[stage.id] ?? 0) 星")
                 }
             }
         }
@@ -361,36 +385,46 @@ struct TileGameHomeView: View {
             HStack(spacing: 10) {
                 TextField("输入或粘贴挑战码", text: $code)
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .focused($codeFocused)
+                    .submitLabel(.go).onSubmit(startChallenge)
                     .font(.system(.subheadline, design: .monospaced)).padding(14)
                     .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityIdentifier("tiles.code")
-                Button {
-                    if let route = StarRail.Expedition.decode(code), !StarRail.Trial.containsCodePrefix(code) {
-                        railPlay = StarRailPlay(game: rails.expeditions.game(for: route)); return
-                    }
-                    if let trial = StarRail.Trial.decode(code), !StarRail.Expedition.containsCodePrefix(code) {
-                        trialPlay = StarTrialPlay(game: rails.trials.game(for: trial))
-                        return
-                    }
-                    guard !StarRail.Trial.containsCodePrefix(code), !StarRail.Expedition.containsCodePrefix(code), let decoded = TileGame.decode(code) else {
-                        ToastCenter.shared.show("挑战码不完整或版本不支持，请粘贴朋友分享的完整挑战码", style: .warning)
-                        return
-                    }
-                    play = TilePlay(level: decoded.level, seed: decoded.seed, mode: .challenge, ruleSet: decoded.ruleSet)
-                } label: {
-                    Image(systemName: "arrow.right").font(.headline).frame(width: 46, height: 46)
+                Button(action: startChallenge) {
+                    Image(systemName: "arrow.right").font(.headline).frame(minWidth: 46, minHeight: 46)
                         .background(TileTheme.mint, in: RoundedRectangle(cornerRadius: 13)).foregroundStyle(TileTheme.ink)
                 }
-                .buttonStyle(.plain).disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(.plain).disabled(codeIsEmpty)
                 .accessibilityLabel("开始挑战")
+                .accessibilityIdentifier("tiles.code.start")
             }
         }
     }
 
+    private var codeIsEmpty: Bool { code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private func startChallenge() {
+        guard !codeIsEmpty else { return }
+        if let route = StarRail.Expedition.decode(code), !StarRail.Trial.containsCodePrefix(code) {
+            codeFocused = false
+            railPlay = StarRailPlay(game: rails.expeditions.game(for: route))
+        } else if let trial = StarRail.Trial.decode(code), !StarRail.Expedition.containsCodePrefix(code) {
+            codeFocused = false
+            trialPlay = StarTrialPlay(game: rails.trials.game(for: trial))
+        } else if !StarRail.Trial.containsCodePrefix(code), !StarRail.Expedition.containsCodePrefix(code),
+                  let decoded = TileGame.decode(code) {
+            codeFocused = false
+            play = TilePlay(level: decoded.level, seed: decoded.seed, mode: .challenge, ruleSet: decoded.ruleSet)
+        } else {
+            ToastCenter.shared.show("挑战码不完整或版本不支持，请粘贴朋友分享的完整挑战码", style: .warning)
+        }
+    }
+
     private func sectionTitle(_ title: String, detail: String) -> some View {
-        HStack {
+        StarAdaptiveRow {
             Text(title).font(.system(.headline, design: .rounded))
-            Spacer()
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text(detail).font(.caption).foregroundStyle(.white.opacity(0.45))
         }
     }
@@ -414,6 +448,7 @@ struct TileGameHomeView: View {
                     helpRow("星轨主线与试炼", "每消除一组三张为轨道充能。预览移层后，决定先开窗还是留槽。星约试炼会改变槽位、储能和移层预算；三星且全程不撤回可点亮精通星章，允许随时重试。")
                 }
                 .padding(24)
+                .frame(maxWidth: 600).frame(maxWidth: .infinity)
             }
             .background(TileTheme.navy).navigationTitle("玩法与星级")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("明白了") { help = false } } }
@@ -423,7 +458,7 @@ struct TileGameHomeView: View {
 
     private func helpRow(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline).foregroundStyle(TileTheme.mint)
+            Text(title).font(.headline).foregroundStyle(TileTheme.mint).accessibilityAddTraits(.isHeader)
             Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineSpacing(5)
         }
     }

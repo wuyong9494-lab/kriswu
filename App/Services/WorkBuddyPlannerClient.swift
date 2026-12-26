@@ -1625,21 +1625,11 @@ struct WorkBuddyAuthSheet: View {
                     ProgressView()
                         .progressViewStyle(.linear)
                         .tint(DS.Palette.accent)
+                        .accessibilityLabel("正在加载工作台")
                 }
                 WebView(webView: model.webView)
                 if captureAndDismiss {
-                    HStack(spacing: DS.Space.s) {
-                        Image(systemName: "info.circle.fill")
-                            .foregroundStyle(DS.Palette.accent)
-                        Text(model.statusText)
-                            .font(DS.Font.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, DS.Space.m)
-                    .padding(.vertical, DS.Space.xs)
-                    .background(.thinMaterial)
+                    BrowserStatusNote(text: model.statusText)
                 }
             }
             .navigationTitle(captureAndDismiss ? "登录部门周工作台" : "网页版工作台")
@@ -1647,6 +1637,26 @@ struct WorkBuddyAuthSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if captureAndDismiss {
+                        Menu {
+                            if let url = URL(string: urlString) {
+                                Link(destination: url) {
+                                    Label("在浏览器中打开", systemImage: "safari")
+                                }
+                            }
+                            Button { model.resetAndReload() } label: {
+                                Label("重置登录缓存", systemImage: "trash.slash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("更多网页操作")
+                    } else if let url = URL(string: urlString) {
+                        Link(destination: url) { Image(systemName: "safari") }
+                            .accessibilityLabel("在浏览器中打开")
+                    }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { model.webView.goBack() } label: {
@@ -1657,23 +1667,9 @@ struct WorkBuddyAuthSheet: View {
                         Image(systemName: "arrow.clockwise")
                     }
                     .accessibilityLabel("刷新页面")
-                    if captureAndDismiss {
-                        Button {
-                            model.resetAndReload()
-                        } label: {
-                            Image(systemName: "trash.slash")
-                        }
-                        .accessibilityLabel("重置登录缓存")
-                    }
-                    if let url = URL(string: urlString) {
-                        Link(destination: url) {
-                            Image(systemName: "safari")
-                        }
-                        .accessibilityLabel("在浏览器中打开")
-                    }
                     Spacer()
                     if captureAndDismiss {
-                        Button(probing ? "验证中…" : "已完成登录 · 同步到 App") {
+                        Button(probing ? "验证中…" : "同步到 App") {
                             probing = true
                             Task {
                                 _ = await model.probeSession(silent: false, allowPassiveSync: false)

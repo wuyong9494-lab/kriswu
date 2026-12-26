@@ -12,25 +12,22 @@ struct SiteCodeFinderView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.isLoading { ProgressView().frame(maxWidth: .infinity) }
-            WebView(webView: model.webView)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("登录后打开「值班查看」或有「自动排班」按钮的页面，再点「查找」。只能找到在网页里排班的代码；网站在服务器上排班的话，这里找不到。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            DutyBrowserPage(model: model, onRetry: loadPage)
+            if model.isLoading || model.hasLoadedPage {
+                BrowserStatusNote(text: "登录后打开「值班查看」或有「自动排班」按钮的页面。只能查找网页中的排班代码，无法查看服务器上的代码。")
                 Button {
                     Task { await search() }
                 } label: {
                     Label(searching ? "正在查找…" : "查找排班代码", systemImage: "doc.text.magnifyingglass")
-                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
                 }
-                .buttonStyle(DSButtonStyle(kind: .primary))
-                .disabled(searching)
+                .buttonStyle(DSButtonStyle(kind: .primary, fullWidth: true))
+                .disabled(searching || !model.hasLoadedPage)
+                .padding(.horizontal, DS.Space.m)
+                .padding(.vertical, DS.Space.xs)
+                .frame(maxWidth: DS.readableWidth)
             }
-            .padding(10)
-            .background(.thinMaterial)
         }
-        // 底部的悬浮标签栏会挡住「查找」按钮：留出位置
         .appBackground()
         .navigationTitle("查找网页排班代码")
         .navigationBarTitleDisplayMode(.inline)
@@ -39,6 +36,7 @@ struct SiteCodeFinderView: View {
                 Button { model.webView.goBack() } label: { Image(systemName: "chevron.left").accessibilityLabel("后退") }
                     .disabled(!model.canGoBack)
                 Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
+                    .disabled(!model.hasLoadedPage)
             }
         }
         .sheet(isPresented: $showResults) {
@@ -46,14 +44,18 @@ struct SiteCodeFinderView: View {
         }
         .onAppear {
             model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
-            let custom = store.settings.desktopNotesURL
-            if !custom.isEmpty {
-                model.load(custom)
-            } else if let url = SyncService.desktopDutyURL(from: store.settings.sourceURL) {
-                model.load(url.absoluteString)
-            } else {
-                model.load(store.settings.sourceURL)
-            }
+            loadPage()
+        }
+    }
+
+    private func loadPage() {
+        let custom = store.settings.desktopNotesURL
+        if !custom.isEmpty {
+            model.load(custom)
+        } else if let url = SyncService.desktopDutyURL(from: store.settings.sourceURL) {
+            model.load(url.absoluteString)
+        } else {
+            model.load(store.settings.sourceURL)
         }
     }
 
@@ -107,6 +109,7 @@ private struct SiteCodeResultsView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(item: exportText) { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("分享找到的代码")
                         .disabled(snippets.isEmpty)
                 }
             }

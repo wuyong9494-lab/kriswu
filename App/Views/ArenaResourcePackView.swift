@@ -11,6 +11,8 @@ struct ArenaResourcePackView: View {
     var onProjectHeroes: (() -> Void)?
     @ObservedObject private var store = ArenaResourcePackStore.shared
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.verticalSizeClass) private var heightClass
     @State private var page = Page.heroes
     @State private var picking = false
     @State private var selectedMap: ArenaResourcePackManifest.Map?
@@ -18,10 +20,20 @@ struct ArenaResourcePackView: View {
     @AppStorage("arena.mixProjectHeroes") private var mixProjectHeroes = true
     private enum Page: String, CaseIterable { case heroes = "英雄资源", maps = "地图布局", themes = "大厅主题", music = "音乐" }
 
+    private var stackControls: Bool {
+        typeSize.isAccessibilitySize || (widthClass == .compact && heightClass != .compact)
+    }
+
+    private var pagePicker: some View {
+        Picker("资源类别", selection: $page) {
+            ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+    }
+
     var body: some View {
-        ArenaMenuScreen(title: "原版资源", onClose: onClose, scrollContent: false) {
+        ArenaMenuScreen(title: "原版资源", onClose: onClose) {
             VStack(alignment: .leading, spacing: 10) {
-                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                let layout = stackControls ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
                 layout {
                     if let manifest = store.manifest {
                         VStack(alignment: .leading, spacing: 2) {
@@ -37,7 +49,7 @@ struct ArenaResourcePackView: View {
                         Text("此版本尚未包含内置的原版资源。")
                             .font(.subheadline)
                     }
-                    Spacer()
+                    if !stackControls { Spacer() }
                     if let onProjectHeroes {
                         Button("项目英雄", action: onProjectHeroes).buttonStyle(ArenaMenuButtonStyle())
                     }
@@ -59,7 +71,7 @@ struct ArenaResourcePackView: View {
                 }
                 if let error = store.error ?? importError { Text(error).font(.caption).foregroundStyle(.orange) }
                 if let error = store.lobbySceneError {
-                    HStack {
+                    layout {
                         Text(error).font(.caption).foregroundStyle(.orange)
                         Button("重新加载大厅动画") { store.retryLobbyScene() }
                             .buttonStyle(ArenaMenuButtonStyle())
@@ -70,9 +82,8 @@ struct ArenaResourcePackView: View {
                         Toggle("本地对战加入项目英雄（混合队友和对手）", isOn: $mixProjectHeroes)
                             .font(.caption).tint(.cyan)
                     }
-                    Picker("资源类别", selection: $page) {
-                        ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
+                    if stackControls { pagePicker.pickerStyle(.menu) }
+                    else { pagePicker.pickerStyle(.segmented) }
                     Group {
                         switch page {
                         case .heroes: heroes(manifest)
@@ -80,7 +91,7 @@ struct ArenaResourcePackView: View {
                         case .themes: themes(manifest)
                         case .music: music(manifest)
                         }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Spacer()
                     VStack(spacing: 12) {
@@ -120,13 +131,31 @@ struct ArenaResourcePackView: View {
         store.selectHero(id: first.id)
     }
 
-    private func heroes(_ manifest: ArenaResourcePackManifest) -> some View {
+    private var useHeroMenu: Bool { stackControls || heightClass == .compact }
+
+    private func heroStatus(_ hero: ArenaResourcePackManifest.Hero, playable: Set<String>) -> String {
+        guard hero.modelFile != nil else { return "暂无模型" }
+        return playable.contains(hero.id) ? "可对战" : "仅预览"
+    }
+
+    @ViewBuilder private func heroSelector(_ manifest: ArenaResourcePackManifest) -> some View {
         let playable = Set(ArenaImportedCombatAssets.shared.playable.map(\.id))
         let ordered = manifest.heroes.sorted {
             if playable.contains($0.id) != playable.contains($1.id) { return playable.contains($0.id) }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
-        return HStack(alignment: .top, spacing: 12) {
+        if useHeroMenu {
+            Menu {
+                ForEach(ordered) { hero in
+                    Button { store.selectHero(id: hero.id) } label: {
+                        Text("\(hero.name) · \(heroStatus(hero, playable: playable))")
+                    }.disabled(hero.modelFile == nil)
+                        .accessibilityAddTraits(hero.id == store.selectedHeroID ? .isSelected : [])
+                }
+            } label: {
+                Label("切换英雄", systemImage: "person.2.fill").padding(.horizontal, 12)
+            }.buttonStyle(ArenaMenuButtonStyle())
+        } else {
             ScrollView {
                 LazyVStack(spacing: 6) {
                     ForEach(ordered) { hero in
@@ -136,18 +165,29 @@ struct ArenaResourcePackView: View {
                                 Spacer()
                                 if playable.contains(hero.id) { Image(systemName: "play.circle.fill").foregroundStyle(.green) }
                                 if hero.id == store.selectedHeroID { Image(systemName: "checkmark") }
-                            }.padding(9).frame(maxWidth: .infinity, minHeight: 40)
+                            }.padding(9).frame(maxWidth: .infinity, minHeight: 44)
                         }.buttonStyle(ArenaMenuButtonStyle()).disabled(hero.modelFile == nil)
+                            .accessibilityAddTraits(hero.id == store.selectedHeroID ? .isSelected : [])
+                            .accessibilityValue(heroStatus(hero, playable: playable))
                     }
                 }
-            }.frame(width: 165)
+            }
+            .frame(width: 180, height: 420)
+        }
+    }
+
+    private func heroes(_ manifest: ArenaResourcePackManifest) -> some View {
+        let layout = useHeroMenu ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                                 : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return layout {
+            heroSelector(manifest)
             if let hero = store.selectedHero, let file = hero.modelFile, let url = store.url(for: file) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(hero.name).font(.title3.bold())
                     ArenaImportedHeroView(url: url, name: hero.name, idleAnimation: hero.idleAnimation,
                                           heroID: hero.id,
                                           live: !picking && !store.importing)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity).frame(height: heightClass == .compact ? 150 : 240)
                     Text("左右拖动查看").font(.caption)
                     if let profile = ArenaImportedCombatAssets.shared.hero(id: hero.id), profile.canPlay {
                         Text("生命 \(profile.health) · 移速 \(profile.speed, specifier: "%.2f") · 弹药 \(profile.weapon?.ammoCapacity ?? 0)")
@@ -227,65 +267,62 @@ struct ArenaResourcePackView: View {
     }
 
     private func maps(_ manifest: ArenaResourcePackManifest) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("已适配的地图可在大厅的地图选择中进入对战；这里同时保留所有已读取的原始布局。")
-                    .font(.caption).foregroundStyle(.orange)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200))], spacing: 10) {
-                    ForEach(manifest.maps) { map in
-                        Button { selectedMap = map } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(map.title).font(.headline)
-                                Text("\(map.width) × \(map.height) · 查看布局").font(.caption)
-                            }.frame(maxWidth: .infinity, minHeight: 62, alignment: .leading).padding(10)
-                        }.buttonStyle(ArenaMenuButtonStyle())
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("已适配的地图可在大厅的地图选择中进入对战；这里同时保留所有已读取的原始布局。")
+                .font(.caption).foregroundStyle(.orange)
+            LazyVGrid(columns: [GridItem(typeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 200))], spacing: 10) {
+                ForEach(manifest.maps) { map in
+                    Button { selectedMap = map } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(map.title).font(.headline)
+                            Text("\(map.width) × \(map.height) · 查看布局").font(.caption)
+                        }.frame(maxWidth: .infinity, minHeight: 62, alignment: .leading).padding(10)
+                    }.buttonStyle(ArenaMenuButtonStyle())
                 }
             }
         }
     }
 
     private func themes(_ manifest: ArenaResourcePackManifest) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Toggle("在大厅使用原版背景和音乐", isOn: Binding(get: { store.enabled }, set: { store.setEnabled($0) }))
-                Text(manifest.themes.contains(where: { $0.sceneFile != nil })
-                     ? "选择后用于大厅，背景随原资源的动画时间轴播放。"
-                     : "当前资源包提供静态背景；大厅按钮操作当前 App 的实际功能。")
-                    .font(.caption).foregroundStyle(.white.opacity(0.8))
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 12) {
-                    ForEach(manifest.themes) { theme in
-                        Button { store.selectTheme(id: theme.id) } label: {
-                            VStack(spacing: 8) {
-                                if let url = store.url(for: theme.backgroundFile), let image = UIImage(contentsOfFile: url.path) {
-                                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 110)
-                                }
-                                Label(theme.title, systemImage: store.currentTheme?.id == theme.id ? "checkmark.circle.fill" : "circle")
-                                    .font(.subheadline)
-                            }.padding(8).frame(maxWidth: .infinity)
-                        }.buttonStyle(ArenaMenuButtonStyle())
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("在大厅使用原版背景和音乐", isOn: Binding(get: { store.enabled }, set: { store.setEnabled($0) }))
+            Text(manifest.themes.contains(where: { $0.sceneFile != nil })
+                 ? "选择后用于大厅，背景随原资源的动画时间轴播放。"
+                 : "当前资源包提供静态背景；大厅按钮操作当前 App 的实际功能。")
+                .font(.caption).foregroundStyle(.white.opacity(0.8))
+            LazyVGrid(columns: [GridItem(typeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 180))], spacing: 12) {
+                ForEach(manifest.themes) { theme in
+                    Button { store.selectTheme(id: theme.id) } label: {
+                        VStack(spacing: 8) {
+                            if let url = store.url(for: theme.backgroundFile), let image = UIImage(contentsOfFile: url.path) {
+                                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 110)
+                            }
+                            Label(theme.title, systemImage: store.currentTheme?.id == theme.id ? "checkmark.circle.fill" : "circle")
+                                .font(.subheadline)
+                        }.padding(8).frame(maxWidth: .infinity)
+                    }.buttonStyle(ArenaMenuButtonStyle())
+                        .accessibilityAddTraits(store.currentTheme?.id == theme.id ? .isSelected : [])
                 }
             }
         }
     }
 
     private func music(_ manifest: ArenaResourcePackManifest) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                Text("选择后立即用于大厅，音量和静音沿用现有声音设置。")
-                    .font(.caption).foregroundStyle(.white.opacity(0.8))
-                Button("跟随大厅主题") { store.selectLobbyMusic(id: nil) }.buttonStyle(ArenaMenuButtonStyle())
-                ForEach(manifest.music) { track in
-                    Button { store.setEnabled(true); store.selectLobbyMusic(id: track.id) } label: {
-                        HStack {
-                            Image(systemName: store.music(for: "lobby")?.track.id == track.id ? "speaker.wave.2.fill" : "music.note")
-                            Text(track.title).lineLimit(2)
-                            Spacer()
-                            Text("用于大厅").font(.caption)
-                        }.padding(10).frame(maxWidth: .infinity, minHeight: 44)
-                    }.buttonStyle(ArenaMenuButtonStyle())
-                }
+        let selectedTrackID = store.music(for: "lobby")?.track.id
+        return LazyVStack(alignment: .leading, spacing: 8) {
+            Text("选择后立即用于大厅，音量和静音沿用现有声音设置。")
+                .font(.caption).foregroundStyle(.white.opacity(0.8))
+            Button("跟随大厅主题") { store.selectLobbyMusic(id: nil) }.buttonStyle(ArenaMenuButtonStyle())
+            ForEach(manifest.music) { track in
+                Button { store.setEnabled(true); store.selectLobbyMusic(id: track.id) } label: {
+                    HStack {
+                        Image(systemName: selectedTrackID == track.id ? "speaker.wave.2.fill" : "music.note")
+                        Text(track.title).multilineTextAlignment(.leading)
+                        Spacer()
+                        if !stackControls { Text("用于大厅").font(.caption) }
+                    }.padding(10).frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(ArenaMenuButtonStyle())
+                    .accessibilityAddTraits(selectedTrackID == track.id ? .isSelected : [])
             }
         }
     }
@@ -299,35 +336,12 @@ private struct ArenaResourceMapView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                if let layout {
-                    Canvas { context, size in
-                        let cell = min(size.width / CGFloat(map.width), size.height / CGFloat(map.height))
-                        let origin = CGPoint(x: (size.width - cell * CGFloat(map.width)) / 2, y: (size.height - cell * CGFloat(map.height)) / 2)
-                        for (y, row) in layout.rows.enumerated() {
-                            for (x, symbol) in row.enumerated() {
-                                let tile = layout.legend[String(symbol)]
-                                let color: Color
-                                if let tile {
-                                    color = tile.water ? .blue : tile.bush ? .green : tile.blocksMovement ? .brown : Color(white: 0.82)
-                                } else { color = .purple }
-                                let rect = CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell, width: cell + 0.2, height: cell + 0.2)
-                                context.fill(Path(rect), with: .color(color))
-                            }
-                        }
-                    }
-                    .accessibilityLabel("地图布局，\(map.width) 列，\(map.height) 行")
-                    Text("棕色阻挡移动，绿色为草丛，蓝色为水域，紫色待确认。")
-                        .font(.caption).multilineTextAlignment(.center)
-                    Text("布局预览 · \(map.unresolvedCells) 格规则待确认")
-                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                } else if let error {
-                    AppErrorBannerCard(message: error)
-                } else {
-                    ProgressView("正在读取布局…")
-                }
-            }.padding().navigationTitle(map.title)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            ViewThatFits(in: .vertical) {
+                contents
+                ScrollView { contents }
+            }
+            .padding().navigationTitle(map.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .task {
             do {
@@ -337,6 +351,38 @@ private struct ArenaResourceMapView: View {
                 guard value.id == map.id else { throw ArenaResourcePackManifest.ValidationError.invalid("地图标识不匹配") }
                 layout = value
             } catch { self.error = "地图布局暂时无法显示" }
+        }
+    }
+
+    private var contents: some View {
+        VStack(spacing: 12) {
+            if let layout {
+                Canvas { context, size in
+                    let cell = min(size.width / CGFloat(map.width), size.height / CGFloat(map.height))
+                    let origin = CGPoint(x: (size.width - cell * CGFloat(map.width)) / 2, y: (size.height - cell * CGFloat(map.height)) / 2)
+                    for (y, row) in layout.rows.enumerated() {
+                        for (x, symbol) in row.enumerated() {
+                            let tile = layout.legend[String(symbol)]
+                            let color: Color
+                            if let tile {
+                                color = tile.water ? .blue : tile.bush ? .green : tile.blocksMovement ? .brown : Color(white: 0.82)
+                            } else { color = .purple }
+                            let rect = CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell, width: cell + 0.2, height: cell + 0.2)
+                            context.fill(Path(rect), with: .color(color))
+                        }
+                    }
+                }
+                .frame(minHeight: 150)
+                .accessibilityLabel("地图布局，\(map.width) 列，\(map.height) 行")
+                Text("棕色阻挡移动，绿色为草丛，蓝色为水域，紫色待确认。")
+                    .font(.caption).multilineTextAlignment(.center)
+                Text("布局预览 · \(map.unresolvedCells) 格规则待确认")
+                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            } else if let error {
+                AppErrorBannerCard(message: error)
+            } else {
+                ProgressView("正在读取布局…")
+            }
         }
     }
 }

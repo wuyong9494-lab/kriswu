@@ -5,6 +5,7 @@ import SwiftUI
 /// 大厅里的「赛季」：任务、赛季奖励（30 级）、商店（皮肤、表情）、排位段位
 struct ArenaSeasonSheet: View {
     @ObservedObject private var growth = ArenaProgressStore.shared
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var tab = Tab.quests
 
     enum Tab: String, CaseIterable, Identifiable {
@@ -14,27 +15,44 @@ struct ArenaSeasonSheet: View {
 
     private var progress: ArenaProgress { growth.progress }
 
+    private var tabPicker: some View {
+        Picker("赛季", selection: $tab) {
+            ForEach(Tab.allCases) { item in Text(item.rawValue).tag(item) }
+        }
+        .onChange(of: tab) { _ in opened = nil }
+    }
+
+    private var rowLayout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+            : AnyLayout(HStackLayout(spacing: DS.Space.s))
+    }
+
     var body: some View {
         VStack(spacing: 8) {
-            Picker("赛季", selection: $tab) {
-                ForEach(Tab.allCases) { item in Text(item.rawValue).tag(item) }
+            if typeSize.isAccessibilitySize {
+                tabPicker.pickerStyle(.menu)
+            } else {
+                tabPicker.pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
-            .onChange(of: tab) { _ in opened = nil }
-            ZStack(alignment: .bottom) {
+            ScrollViewReader { reader in
                 ScrollView {
-                    switch tab {
-                    case .quests: quests
-                    case .track: track
-                    case .shop: shop
-                    case .ranked: rankedInfo
-                    }
+                    VStack(alignment: .leading, spacing: DS.Space.m) {
+                        switch tab {
+                        case .quests: quests
+                        case .track: track
+                        case .shop: shop
+                        case .ranked: rankedInfo
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if let opened {
-                    questDetail(opened)
+                .id(tab)
+                .onChange(of: opened?.id) { id in
+                    if let id { reader.scrollTo(id, anchor: .top) }
                 }
             }
         }
+        .frame(maxWidth: 720)
         .onAppear { growth.refreshSeason() }
         .environment(\.colorScheme, .dark)
     }
@@ -48,11 +66,11 @@ struct ArenaSeasonSheet: View {
         return VStack(alignment: .leading, spacing: 8) {
             seasonHeader
             Text("每日")
-                .font(.system(size: 13, weight: .black, design: .rounded))
+                .font(DS.Font.caption.weight(.black)).accessibilityAddTraits(.isHeader)
                 .foregroundStyle(.white.opacity(0.8))
             ForEach(all.filter { !$0.weekly }) { questCard($0) }
             Text("每周")
-                .font(.system(size: 13, weight: .black, design: .rounded))
+                .font(DS.Font.caption.weight(.black)).accessibilityAddTraits(.isHeader)
                 .foregroundStyle(.white.opacity(0.8))
                 .padding(.top, 4)
             ForEach(all.filter(\.weekly)) { questCard($0) }
@@ -64,24 +82,21 @@ struct ArenaSeasonSheet: View {
         let into = state.tier >= ArenaSeason.tiers ? ArenaSeason.pointsPerTier : state.points % ArenaSeason.pointsPerTier
         let fraction = CGFloat(into) / CGFloat(ArenaSeason.pointsPerTier)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            rowLayout {
                 Text("赛季 \(state.tier) 级")
-                    .font(.system(size: 18, weight: .black, design: .rounded))
+                    .font(DS.Font.headline.weight(.black))
                     .foregroundStyle(.white)
                     .arenaOutline(1)
-                Spacer()
+                if !typeSize.isAccessibilitySize { Spacer() }
                 Text("还剩 \(ArenaSeason.daysLeft(Date(), calendar: .current)) 天")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(DS.Font.caption.bold())
                     .foregroundStyle(.white.opacity(0.85))
             }
-            ZStack(alignment: .leading) {
-                Capsule().fill(.black.opacity(0.45))
-                Capsule().fill(Color(red: 0.62, green: 0.4, blue: 1)).frame(width: 180 * fraction)
-            }
-            .frame(width: 180, height: 10)
-            .overlay(Capsule().strokeBorder(.black.opacity(0.6), lineWidth: 1.5))
+            progressBar(fraction, color: Color(red: 0.62, green: 0.4, blue: 1))
+                .frame(height: 10)
+                .overlay(Capsule().strokeBorder(.black.opacity(0.6), lineWidth: 1.5))
             Text(state.tier >= ArenaSeason.tiers ? "这一季满级了" : "再 \(ArenaSeason.pointsPerTier - into) 经验升到 \(state.tier + 1) 级")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(DS.Font.caption.bold())
                 .foregroundStyle(.white.opacity(0.85))
         }
         .padding(12)
@@ -90,14 +105,24 @@ struct ArenaSeasonSheet: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 2))
     }
 
-    private func questCard(_ quest: ArenaQuest) -> some View {
+    private func progressBar(_ fraction: CGFloat, color: Color) -> some View {
+        GeometryReader { bounds in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.black.opacity(0.45))
+                Capsule().fill(color).frame(width: bounds.size.width * min(1, max(0, fraction)))
+            }
+        }.accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func questCard(_ quest: ArenaQuest) -> some View {
         let value = progress.questProgress(quest)
         let done = value >= quest.target
         let fraction = CGFloat(value) / CGFloat(max(quest.target, 1))
-        return Button {
-            opened = quest
+        let expanded = opened?.id == quest.id
+        Button {
+            opened = expanded ? nil : quest
         } label: {
-            HStack(spacing: 10) {
+            rowLayout {
                 Image(systemName: done ? "checkmark.seal.fill" : "scroll.fill")
                     .font(.system(size: 22, weight: .black))
                     .foregroundStyle(.white)
@@ -106,26 +131,21 @@ struct ArenaSeasonSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.black.opacity(0.55), lineWidth: 2))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(quest.title)
-                        .font(.system(size: 16, weight: .black, design: .rounded))
+                        .font(DS.Font.callout.weight(.black))
                         .foregroundStyle(.white)
                         .arenaOutline(1)
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.black.opacity(0.45))
-                        Capsule().fill(done ? Color(red: 0.4, green: 0.9, blue: 0.35) : Color.orange)
-                            .frame(width: max(8, 160 * fraction))
-                    }
-                    .frame(width: 160, height: 8)
+                    progressBar(fraction, color: done ? Color(red: 0.4, green: 0.9, blue: 0.35) : Color.orange)
+                        .frame(height: 8)
                     Text("\(value)/\(quest.target)")
-                        .font(.system(size: 11, weight: .black, design: .rounded).monospacedDigit())
+                        .font(DS.Font.overline.weight(.black).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.85))
                 }
-                Spacer()
                 Text("+\(quest.points)")
-                    .font(.system(size: 16, weight: .black, design: .rounded).monospacedDigit())
+                    .font(DS.Font.callout.weight(.black).monospacedDigit())
                     .foregroundStyle(.white)
                     .arenaOutline(1)
                     .padding(.horizontal, 8)
-                    .frame(height: 32)
+                    .frame(minHeight: 32).fixedSize(horizontal: true, vertical: false)
                     .background(Capsule().fill(Color(red: 0.5, green: 0.28, blue: 0.9)))
                     .overlay(Capsule().strokeBorder(.black.opacity(0.55), lineWidth: 2))
             }
@@ -134,6 +154,10 @@ struct ArenaSeasonSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 2))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(quest.title)，进度 \(value)/\(quest.target)，奖励 \(quest.points) 赛季经验")
+        .accessibilityValue(expanded ? "已展开" : "已收起")
+        .id(quest.id)
+        if expanded { questDetail(quest) }
     }
 
     /// 第三层：这个任务怎么算
@@ -142,7 +166,7 @@ struct ArenaSeasonSheet: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(quest.title)
-                    .font(.system(size: 18, weight: .black, design: .rounded))
+                    .font(DS.Font.headline.weight(.black))
                     .foregroundStyle(.white)
                     .arenaOutline(1)
                 Spacer()
@@ -150,17 +174,18 @@ struct ArenaSeasonSheet: View {
                     opened = nil
                 } label: {
                     Image(systemName: "xmark").font(.headline.weight(.black)).foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(minWidth: 44, minHeight: 44)
                         .background(Circle().fill(Color(red: 0.85, green: 0.22, blue: 0.22)))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("收起任务详情")
             }
             Text(quest.detail)
-                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .font(DS.Font.body.bold())
                 .foregroundStyle(.white.opacity(0.92))
                 .fixedSize(horizontal: false, vertical: true)
             Text("进度 \(value)/\(quest.target)，做完 +\(quest.points) 赛季经验")
-                .font(.system(size: 12, weight: .black, design: .rounded).monospacedDigit())
+                .font(DS.Font.caption.weight(.black).monospacedDigit())
                 .foregroundStyle(Color(red: 1, green: 0.86, blue: 0.35))
         }
         .padding(12)
@@ -186,21 +211,25 @@ struct ArenaSeasonSheet: View {
         let prize = ArenaSeason.prize(tier)
         let reached = state.tier >= tier
         let claimed = state.claimed.contains(tier)
-        return HStack(spacing: DS.Space.s) {
-            Text("\(tier)")
-                .font(.system(size: 15, weight: .black, design: .rounded).monospacedDigit())
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(reached ? Color(red: 0.55, green: 0.35, blue: 0.95) : Color.gray.opacity(0.5)))
-            prizeIcon(prize)
+        return rowLayout {
+            HStack(spacing: DS.Space.s) {
+                Text("\(tier)")
+                    .font(DS.Font.callout.weight(.black).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 32, minHeight: 32)
+                    .background(Capsule().fill(reached ? Color(red: 0.55, green: 0.35, blue: 0.95) : Color.gray.opacity(0.5)))
+                    .accessibilityLabel("第 \(tier) 级")
+                prizeIcon(prize).accessibilityHidden(true)
+            }
             Text(prize.title).font(DS.Font.headline)
-            Spacer()
+            if !typeSize.isAccessibilitySize { Spacer() }
             if claimed {
                 Label("领过了", systemImage: "checkmark").font(DS.Font.caption).foregroundStyle(.secondary)
             } else if reached {
                 Button("领取") { ArenaSound.shared.menu(growth.claim(tier) != nil ? .uiReward : .uiError) }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.55, green: 0.35, blue: 0.95))
+                    .accessibilityLabel("领取第 \(tier) 级奖励，\(prize.title)")
             } else {
                 Image(systemName: "lock.fill").foregroundStyle(.secondary)
             }
@@ -225,11 +254,11 @@ struct ArenaSeasonSheet: View {
 
     @ViewBuilder private var shop: some View {
         Section {
-            HStack {
+            rowLayout {
                 Label("\(progress.coins)", systemImage: "dollarsign.circle.fill")
                     .font(DS.Font.headline.monospacedDigit())
                     .foregroundStyle(.yellow)
-                Spacer()
+                if !typeSize.isAccessibilitySize { Spacer() }
                 Text("金币打完一局就给").font(DS.Font.caption).foregroundStyle(.secondary)
             }
         }
@@ -255,14 +284,14 @@ struct ArenaSeasonSheet: View {
 
     private func skinRow(_ skin: ArenaSkin) -> some View {
         let owned = progress.owns(skin: skin)
-        return HStack(spacing: DS.Space.s) {
+        return rowLayout {
             BrawlerBadge(brawler: skin.brawler, size: 36)
                 .overlay(Circle().strokeBorder(skin.color, lineWidth: 3))
             VStack(alignment: .leading, spacing: 2) {
                 Text(skin.name).font(DS.Font.headline)
                 Text(skin.brawler.name).font(DS.Font.caption).foregroundStyle(.secondary)
             }
-            Spacer()
+            if !typeSize.isAccessibilitySize { Spacer() }
             if owned {
                 Label("有了", systemImage: "checkmark").font(DS.Font.caption).foregroundStyle(.secondary)
             } else {
@@ -273,16 +302,17 @@ struct ArenaSeasonSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(progress.coins < skin.price)
+                .accessibilityLabel("购买\(skin.name)，\(skin.price) 金币")
             }
         }
     }
 
     private func emoteRow(_ emote: ArenaEmote) -> some View {
         let owned = progress.owns(emote: emote)
-        return HStack(spacing: DS.Space.s) {
+        return rowLayout {
             Text(emote.symbol).font(.system(size: 30))
             Text(emote.name).font(DS.Font.headline)
-            Spacer()
+            if !typeSize.isAccessibilitySize { Spacer() }
             if owned {
                 Label("有了", systemImage: "checkmark").font(DS.Font.caption).foregroundStyle(.secondary)
             } else if let price = emote.price {
@@ -293,6 +323,7 @@ struct ArenaSeasonSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(progress.coins < price)
+                .accessibilityLabel("购买\(emote.name)，\(price) 金币")
             } else {
                 Text("赛季奖励").font(DS.Font.caption).foregroundStyle(.secondary)
             }
@@ -316,13 +347,14 @@ struct ArenaSeasonSheet: View {
         Section {
             ForEach(ArenaRank.tiers.indices, id: \.self) { k in
                 let tier = ArenaRank.tiers[k]
-                HStack {
-                    Image(systemName: "shield.lefthalf.filled").foregroundStyle(rankColor(k))
-                    Text(tier.name).font(DS.Font.headline)
-                    Spacer()
+                rowLayout {
+                    Label { Text(tier.name).font(DS.Font.headline) } icon: {
+                        Image(systemName: "shield.lefthalf.filled").foregroundStyle(rankColor(k))
+                    }
+                    if !typeSize.isAccessibilitySize { Spacer() }
                     Text("\(tier.points) 分起 · 电脑 \(tier.botLevel) 级").font(DS.Font.caption).foregroundStyle(.secondary)
-                    if k == current { Image(systemName: "location.fill").foregroundStyle(DS.Palette.accent) }
-                }
+                    if k == current { Image(systemName: "location.fill").foregroundStyle(DS.Palette.accent).accessibilityLabel("当前段位") }
+                }.accessibilityElement(children: .combine)
             }
         } header: {
             Text("段位")
@@ -375,6 +407,7 @@ struct ArenaSkinSection: View {
             }
         }
         .disabled(!owned)
+        .accessibilityAddTraits(wearing ? .isSelected : [])
     }
 }
 

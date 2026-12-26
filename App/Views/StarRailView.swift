@@ -8,6 +8,7 @@ struct StarRailPlay: Identifiable {
 
 struct StarRailHomeView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject private var store = StarRailStore.shared
     @State private var play: StarRailPlay?
 
@@ -24,14 +25,17 @@ struct StarRailHomeView: View {
                                 .font(.subheadline.monospacedDigit()).foregroundStyle(TileTheme.gold)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        RailHomeArtwork(back: store.cardBack).scaleEffect(0.7).frame(width: 112, height: 110)
+                        if !typeSize.isAccessibilitySize {
+                            RailHomeArtwork(back: store.cardBack).scaleEffect(0.7).frame(width: 112, height: 110)
+                        }
                     }
                     if let notice = store.notice { Text(notice).font(.footnote).foregroundStyle(TileTheme.gold) }
                     ForEach(StarRail.stages) { stage in
                         if stage.id % 2 == 1 {
-                            HStack {
+                            StarAdaptiveRow {
                                 Text(RailPalette.chapter(stage.id)).font(.headline)
-                                Spacer()
+                                    .accessibilityAddTraits(.isHeader)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 Text(stage.id <= 2 ? "学会观察" : stage.id <= 4 ? "规划下一组" : "安排往返顺序")
                                     .font(.caption).foregroundStyle(.white.opacity(0.45))
                             }
@@ -62,7 +66,7 @@ struct StarRailHomeView: View {
         return Button {
             if let game = store.save.game(for: stage.id) { play = StarRailPlay(game: game) }
         } label: {
-            HStack(spacing: 14) {
+            StarAdaptiveRow(spacing: 14) {
                 Text(String(format: "%02d", stage.id))
                     .font(.system(.title, design: .rounded).bold()).foregroundStyle(TileTheme.mint)
                 VStack(alignment: .leading, spacing: 6) {
@@ -72,10 +76,10 @@ struct StarRailHomeView: View {
                     if let old = store.save.progress.legacyStars[stage.id] {
                         Text("旧版 \(old) 星已保留").font(.caption2).foregroundStyle(.white.opacity(0.45))
                     }
-                }
-                Spacer(minLength: 0)
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 if unlocked {
                     Text(resumed ? "继续" : "出发").font(.subheadline.bold())
+                        .fixedSize(horizontal: true, vertical: false)
                 } else {
                     Image(systemName: "lock.fill")
                 }
@@ -89,6 +93,8 @@ struct StarRailHomeView: View {
         }
         .buttonStyle(.plain).disabled(!unlocked).accessibilityIdentifier("rails.stage.\(stage.id)")
         .accessibilityLabel("第 \(stage.id) 关，\(stage.title)，\(unlocked ? (resumed ? "继续进度" : "已解锁") : "未解锁")")
+        .accessibilityValue("\(store.save.progress.stars[stage.id] ?? 0) 星")
+        .accessibilityHint(Text(stage.lesson))
     }
 }
 
@@ -128,7 +134,8 @@ struct StarRailBoardView: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                if dynamicTypeSize.isAccessibilitySize {
+                let sideBySide = geo.size.width > geo.size.height * 1.3
+                if dynamicTypeSize.isAccessibilitySize || (!sideBySide && (geo.size.height < 540 || dynamicTypeSize >= .xxLarge)) {
                     ScrollView {
                         VStack(spacing: 12) {
                             objective
@@ -144,7 +151,7 @@ struct StarRailBoardView: View {
                         .padding(12).frame(maxWidth: 620).frame(maxWidth: .infinity)
                     }
                     .accessibilityIdentifier("rails.board.scroll")
-                } else if geo.size.width > geo.size.height * 1.3 {
+                } else if sideBySide {
                     HStack(spacing: 12) {
                         playArea.frame(maxWidth: .infinity, maxHeight: .infinity)
                         ScrollView {
@@ -213,11 +220,13 @@ struct StarRailBoardView: View {
     }
     private var chainMeter: some View {
         let chain = game.chain
-        return HStack(spacing: 6) {
-            Image(systemName: "sparkles").foregroundStyle(TileTheme.gold)
+        return StarAdaptiveRow(spacing: 6) {
+            if !dynamicTypeSize.isAccessibilitySize {
+                Image(systemName: "sparkles").foregroundStyle(TileTheme.gold).accessibilityHidden(true)
+            }
             Text(chain.current > 0 ? "\(chain.current) 连消 · 余 \(chain.stepsLeft) 步" : "三消后4步内续连")
                 .accessibilityIdentifier("rails.chain")
-            Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text("本局 \(chain.score) 分").monospacedDigit()
                 .accessibilityIdentifier("rails.score")
         }
@@ -226,9 +235,9 @@ struct StarRailBoardView: View {
     }
     private var objective: some View {
         VStack(spacing: 5) {
-            HStack(spacing: 8) {
+            StarAdaptiveRow {
                 RailEnergyMeter(value: game.state.energy, limit: game.stage.energyLimit).accessibilityIdentifier("rails.energy")
-                Spacer(minLength: 0)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Text(journeyConfig?.objective == .escort ? "配对 \(min(2,game.state.matches))/2 组" : "消除 \(game.state.matches * 3)/\(game.stage.cards.count)")
                 Text("移层 \(game.state.shifts)/\(game.stage.plannedMoves)").foregroundStyle(.white.opacity(0.55))
             }
@@ -240,9 +249,9 @@ struct StarRailBoardView: View {
                 ProgressView(value: Double(game.state.matches * 3), total: Double(game.stage.cards.count)).tint(TileTheme.mint)
             }
             if let config = journeyConfig {
-                HStack {
+                StarAdaptiveRow {
                     Text("\(config.ability.title) · \(game.stage.capacity) 格")
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if let budget = config.energyBudget { Text("总耗能 \(game.state.spentEnergy)/\(budget)").accessibilityIdentifier("journey.budget") }
                     else if config.objective == .escort { Text("星核 → \(config.route == .supply ? "近岔" : "远岔")").accessibilityIdentifier("journey.goal") }
                 }.font(.footnote.weight(.semibold)).foregroundStyle(TileTheme.gold)
@@ -295,11 +304,11 @@ struct StarRailBoardView: View {
                 }.font(.footnote.weight(.semibold)).foregroundStyle(game.gateOpen(in:game.state) ? TileTheme.mint : TileTheme.gold)
                 .accessibilityIdentifier("journey.gate")
             }
-            HStack(spacing: 8) {
+            StarAdaptiveRow {
                 ForEach(game.stage.rails) { rail in
                     Button { showPreview(rail.id) } label: {
                         HStack(spacing: 6) {
-                            Text(rail.id == 0 ? "A" : "B").font(.system(size: 16, weight: .heavy, design: .rounded))
+                            Text(rail.id == 0 ? "A" : "B").font(.system(.callout, design: .rounded).weight(.heavy))
                             Text("\(rail.stopName(game.state.positions[rail.id])) · \(selectedRail == rail.id ? "预览中" : "预览移层")")
                                 .font(.footnote.weight(.semibold))
                             Spacer(minLength: 0)
@@ -323,10 +332,10 @@ struct StarRailBoardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("rails.preview.instruction")
                 destinationChoices(preview)
-                HStack(spacing: 6) {
+                StarAdaptiveRow(spacing: 6) {
                     Text("露出 \(preview.revealed.count)").foregroundStyle(TileTheme.mint)
                     Text("盖住 \(preview.covered.count)").foregroundStyle(.orange)
-                    Spacer(minLength: 0)
+                    if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
                     Text(preview.reason ?? "余能 \(preview.proposed.energy) · 预览不消耗")
                         .foregroundStyle(preview.canMove ? .white.opacity(0.6) : TileTheme.gold)
                         .fixedSize(horizontal: false, vertical: true)
@@ -337,7 +346,7 @@ struct StarRailBoardView: View {
                         .font(.footnote).foregroundStyle(RailPalette.lilac)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(spacing: 8) {
+                StarAdaptiveRow {
                     Button { clearPreview() } label: {
                         Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
@@ -349,8 +358,8 @@ struct StarRailBoardView: View {
                         let cost = game.moveCost(rail: rail.id, to: stop, in: game.state)
                         Label("确认移动到\(rail.stopName(stop)) · \(cost == 0 ? "免费" : "−\(cost)能量")", systemImage: "arrow.right")
                             .font(.footnote.weight(.bold)).padding(.horizontal, 12)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .foregroundStyle(RailPalette.ink).background(TileTheme.mint, in: Capsule())
+                            .padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(RailPalette.ink).background(TileTheme.mint, in: RoundedRectangle(cornerRadius: 22))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).disabled(!preview.canMove || !session.canInteract)
@@ -363,7 +372,7 @@ struct StarRailBoardView: View {
     @ViewBuilder private func destinationChoices(_ preview: StarRail.Preview) -> some View {
         let rail = game.stage.rails[preview.rail]
         if rail.stopCount > 2 && game.state.positions[rail.id] == 0 {
-            HStack(spacing: 8) {
+            StarAdaptiveRow {
                 ForEach(1..<rail.stopCount, id: \.self) { stop in
                     Button { selectedStop = stop } label: {
                         Text("\(rail.stopName(stop)) · \(game.moveCost(rail:rail.id,to:stop,in:game.state)) 能量")
@@ -378,27 +387,27 @@ struct StarRailBoardView: View {
     }
     private var trayAndTools: some View {
         VStack(spacing: 5) {
-            HStack {
+            StarAdaptiveRow {
                 Text(lastFeedback ?? "收集槽").fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("rails.feedback")
-                Spacer(minLength: 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text("\(game.state.tray.count)/\(game.stage.capacity) 格").monospacedDigit()
             }
             .font(.footnote.weight(.medium))
             .foregroundStyle(game.state.tray.count >= game.stage.capacity - 2 ? TileTheme.gold : TileTheme.mint)
             StarRailTray(game: game, state: game.state).frame(height: 42).accessibilityIdentifier("rails.tray")
-            HStack {
+            StarAdaptiveRow {
                 Button {
                     clearPreview()
                     if session.undo() { lastFeedback = "已撤回上一手"; if haptics { Haptics.select() }; store.keep(game) }
                 } label: { Label("撤回", systemImage: "arrow.uturn.backward").frame(minHeight: 44) }
                 .disabled(!session.canInteract || !game.canUndo).accessibilityIdentifier("rails.undo")
-                Spacer(minLength: 6)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
                 Button { stopAnimation(); clearPreview(); replay = StarRailPlay(game: game) } label: {
                     Label("复盘", systemImage: "backward.end").frame(minHeight: 44)
                 }
                 .disabled(game.actions.isEmpty).accessibilityIdentifier("rails.replay")
-                Spacer(minLength: 6)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
                 Button { restartPrompt = true } label: { Text("重开").frame(minWidth: 44, minHeight: 44) }.accessibilityIdentifier("rails.restart")
             }
             .font(.footnote.weight(.semibold)).frame(minHeight: 44)
@@ -515,12 +524,14 @@ struct StarRailBoardView: View {
         }
         Section("配对观察 · 当前局面") {
             ForEach(game.kindPlans(in: game.state)) { item in
-                HStack {
-                    TileGlyph(kind: item.kind).frame(width: 30, height: 30)
-                    Text(StarRail.names[item.kind]); Spacer()
+                StarAdaptiveRow {
+                    HStack {
+                        TileGlyph(kind: item.kind).frame(width: 30, height: 30)
+                        Text(StarRail.names[item.kind])
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                     Text("槽内 \(item.inTray) · 可取 \(item.available) · 在盘 \(item.remaining)")
                         .font(.caption).foregroundStyle(item.canComplete ? TileTheme.mint : .secondary)
-                }
+                }.accessibilityElement(children: .combine)
             }
         }
     }

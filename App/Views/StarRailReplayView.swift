@@ -37,7 +37,7 @@ struct StarRailReplayView: View {
                     VStack(spacing: 12) {
                         canvas.frame(minHeight: 160)
                         ScrollView { controls }.frame(maxHeight: geo.size.height * 0.52)
-                    }.padding(12)
+                    }.padding(12).frame(maxWidth: 620).frame(maxWidth: .infinity)
                 }
             }
             .background(RailSkyBackdrop(theme: sky).ignoresSafeArea())
@@ -50,19 +50,21 @@ struct StarRailReplayView: View {
     }
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            StarAdaptiveRow {
                 Text("第 \(index) / \(game.actions.count) 手").monospacedDigit().accessibilityIdentifier("replay.step")
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text("储能 \(states[index].energy) · 峰值 \(states[index].peak)").font(.caption).foregroundStyle(TileTheme.gold)
             }.font(.headline)
             Text(index == 0 ? "初始棋盘" : game.actionDescription(at: index - 1)).font(.subheadline).foregroundStyle(TileTheme.mint)
             StarRailTray(game: game, state: states[index]).frame(height: 38)
-            HStack {
+            StarAdaptiveRow {
                 Button { index = max(0, index - 1) } label: { Label("上一步", systemImage: "chevron.left").frame(minHeight: 44) }
                     .disabled(index == 0).accessibilityIdentifier("replay.previous")
-                Spacer()
+                    .keyboardShortcut(.leftArrow, modifiers: [])
+                if !dynamicTypeSize.isAccessibilitySize { Spacer() }
                 Button { index = min(game.actions.count, index + 1) } label: { Label("下一步", systemImage: "chevron.right").frame(minHeight: 44) }
                     .disabled(index == game.actions.count).accessibilityIdentifier("replay.next")
+                    .keyboardShortcut(.rightArrow, modifiers: [])
             }.font(.subheadline.bold())
             if let restore {
                 Button("从这里重试 · 撤回 \(game.actions.count - index) 手") { restore(index); dismiss() }
@@ -72,7 +74,7 @@ struct StarRailReplayView: View {
                     .font(.footnote).foregroundStyle(.white.opacity(0.72))
             }
             if !moments.isEmpty {
-                Text("关键步骤").font(.subheadline.bold())
+                Text("关键步骤").font(.subheadline.bold()).accessibilityAddTraits(.isHeader)
                 ForEach(moments) { moment in
                     Button { index = moment.restoreIndex } label: {
                         VStack(alignment: .leading, spacing: 5) {
