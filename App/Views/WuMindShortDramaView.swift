@@ -6016,7 +6016,7 @@ private struct WuMindImportScriptSheet: View {
 // MARK: - Lightweight Scroll-Performance & One-Tap Pacing Repair Views
 
 @MainActor
-private struct WuMindAsyncBase64ThumbnailView<Placeholder: View>: View {
+struct WuMindAsyncBase64ThumbnailView<Placeholder: View>: View {
     let base64: String?
     let maxPixelSize: Int
     @ViewBuilder let placeholder: () -> Placeholder
