@@ -267,13 +267,23 @@ final class WuMindWorksStore: ObservableObject {
     ) -> WuMindLocalWork? {
         let owner = currentOwnerID
         ensureOwnerLoaded(owner)
-        guard let idx = works.firstIndex(where: { $0.id == id || (remoteWorkID != nil && $0.id == remoteWorkID) }) else {
-            return nil
-        }
+        // A cloud refresh can import the final ID while the original receipt is still local.
+        // Prefer the local receipt and merge the cloud twin in the same index write.
+        let cloudIndex = remoteWorkID.flatMap { remoteID in works.firstIndex { $0.id == remoteID } }
+        guard let idx = works.firstIndex(where: { $0.id == id }) ?? cloudIndex else { return nil }
 
         var item = works[idx]
         if let remoteWorkID, !remoteWorkID.isEmpty, item.id != remoteWorkID {
             item.id = remoteWorkID
+            if let cloudIndex {
+                let remote = works[cloudIndex]
+                item.hasRemoteAsset = item.hasRemoteAsset || remote.hasRemoteAsset
+                item.hasRemoteProject = item.hasRemoteProject || remote.hasRemoteProject
+                item.upstreamJobID = item.upstreamJobID ?? remote.upstreamJobID
+                item.assetFileName = item.assetFileName ?? remote.assetFileName
+                item.projectFileName = item.projectFileName ?? remote.projectFileName
+                item.thumbnailFileName = item.thumbnailFileName ?? remote.thumbnailFileName
+            }
         }
         if let title, !title.isEmpty { item.title = String(title.prefix(80)) }
         item.status = "completed"
@@ -290,7 +300,7 @@ final class WuMindWorksStore: ObservableObject {
             if writeFile(rawAsset, name: fname, owner: owner) {
                 item.assetFileName = fname
                 item.assetSizeBytes = rawAsset.count
-            } else if item.videoSubmission != nil {
+            } else if item.videoSubmission != nil || item.modelID == "wumind-drama-composer" {
                 // Keep the receipt and local ID for another read-only download.
                 return nil
             }
@@ -325,9 +335,16 @@ final class WuMindWorksStore: ObservableObject {
         item.lastAssetUploadError = nil
         item.syncedToCloud = false
 
+        let previous = works
         works[idx] = item
+        if let cloudIndex, cloudIndex != idx, works[cloudIndex].id == item.id {
+            works.remove(at: cloudIndex)
+        }
         works.sort { $0.updatedAt > $1.updatedAt }
-        saveIndex(for: owner)
+        guard saveIndex(for: owner) else {
+            works = previous
+            return nil
+        }
         WuMindJobLiveActivityManager.sync(work: item)
         WuMindSpotlightIndexer.shared.indexWork(item, thumbnailURL: localThumbnailURL(for: item))
 

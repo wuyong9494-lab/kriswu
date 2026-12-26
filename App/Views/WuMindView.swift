@@ -198,7 +198,7 @@ struct WuMindWorkspaceView: View {
 
     enum WuMindMainTab: String, CaseIterable, Identifiable {
         case chat = "对话"
-        case workbench = "创作"
+        case workbench = "工作台"
         case works = "资产"
         case profile = "我的"
         var id: String { rawValue }

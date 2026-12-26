@@ -1920,6 +1920,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var pendingRequestedSeconds: Int?
     public var pendingSubmittedAt: Date?
     public var pendingIdempotencyKey: String?
+    public var pendingSubmission: WuMindDramaSubmission?
     public var qaReport: WuMindShotQAReport?
     public var performanceCues: [WuMindPerformanceCue]
     public var cameraRig: WuMindStageCameraRig?
@@ -2047,7 +2048,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         case preferredEngine, preferredManagedModelID, preferredResolution, preferredAudioMode
         case takes, activeTakeID, subtitleEnabled, voiceoverEnabled
         case dialogueBeats, cameraBlockingNote, isLocked
-        case pendingGatewayJobID, pendingModelID, pendingRequestedSeconds, pendingSubmittedAt, pendingIdempotencyKey
+        case pendingGatewayJobID, pendingModelID, pendingRequestedSeconds, pendingSubmittedAt, pendingIdempotencyKey, pendingSubmission
         case qaReport
         case performanceCues, cameraRig, liveActionFusion, regionEditSpec, localizedTracks, mergedSceneGroupID
         case needsVisualReview, keyframePortraitRevisions
@@ -2156,6 +2157,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             needsVisualReview: needsVisualReview,
             keyframePortraitRevisions: keyframePortraitRevisions
         )
+        pendingSubmission = try c.decodeIfPresent(WuMindDramaSubmission.self, forKey: .pendingSubmission)
     }
 
     public var activeTake: WuMindShotTake? {

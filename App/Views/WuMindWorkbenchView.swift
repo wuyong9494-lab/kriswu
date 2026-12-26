@@ -65,98 +65,31 @@ struct WuMindWorkbenchView: View {
     var body: some View {
         GeometryReader { geometry in
             let wide = geometry.size.width >= 760 && !dynamicTypeSize.isAccessibilitySize
-            let columns = dynamicTypeSize.isAccessibilitySize || geometry.size.width < 340 ? 1 : (wide ? 3 : 2)
+            let columns = dynamicTypeSize.isAccessibilitySize || geometry.size.width < 340 ? 1 : (geometry.size.width >= 940 ? 3 : 2)
+            let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+                              : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
             ScrollView {
                 VStack(alignment: .leading, spacing: WuMindStudioTheme.Layout.space3) {
-                    Text("创作")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                        .accessibilityAddTraits(.isHeader)
-
-                    if let latest = worksStore.works.first {
-                        HStack(spacing: 10) {
-                            Button {
-                                Haptics.tap()
-                                selectedDetailWork = latest
-                            } label: {
-                                HStack(spacing: 12) {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(WuMindStudioTheme.cinemaElevated)
-                                        .frame(width: 44, height: 44)
-                                        .overlay(
-                                            Image(systemName: latest.workType.iconName)
-                                                .font(.system(size: 18, weight: .medium))
-                                                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                                        )
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("继续创作")
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                                        Text(latest.title.isEmpty ? latest.workType.title : latest.title)
-                                            .font(.body.weight(.semibold))
-                                            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer(minLength: 4)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            Menu {
-                                Button {
-                                    selectedDetailWork = latest
-                                } label: {
-                                    Label("查看详情", systemImage: "eye")
-                                }
-                                Button(role: .destructive) {
-                                    pendingDeleteLatestWork = latest
-                                } label: {
-                                    Label("删除此创作", systemImage: "trash")
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                                    .frame(width: 36, height: 36)
-                                    .background(WuMindStudioTheme.cinemaElevated, in: Circle())
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("更多操作")
-                        }
-                        .yongObsidianCard(cornerRadius: WuMindStudioTheme.Layout.cardRadius, padding: 14)
-                        .contextMenu {
-                            Button {
-                                selectedDetailWork = latest
-                            } label: {
-                                Label("查看详情", systemImage: "eye")
-                            }
-                            Button(role: .destructive) {
-                                pendingDeleteLatestWork = latest
-                            } label: {
-                                Label("删除此创作", systemImage: "trash")
-                            }
-                        }
-                    }
-
-                    if activeCount > 0 {
-                        WuMindWorkbenchActiveJobsStripView(
-                            running: worksStore.works.filter(\.isInProgress),
-                            elevatedSurface: WuMindStudioTheme.cinemaSurface,
-                            onSelectWork: { selectedDetailWork = $0 }
-                        )
-                    }
-
-                    WuMindWorkbenchStudioGridView(
-                        entries: studioEntries,
-                        columns: columns,
-                        toolIconSize: toolIconSize,
-                        dynamicTypeSize: dynamicTypeSize,
-                        elevatedSurface: WuMindStudioTheme.cinemaSurface,
-                        subtleBorder: WuMindStudioTheme.cinemaBorder,
-                        onDismissSearchFocus: { searchFocused = false }
+                    WuMindWorkbenchHeaderRowView(
+                        onOpenGlobalSearch: { searchFocused = false; showingGlobalSearch = true },
+                        onOpenSettings: { searchFocused = false; onOpenSettings() }
                     )
+                    WuMindWorkbenchSearchBarView(toolQuery: $toolQuery, searchFocused: $searchFocused)
+                    layout {
+                        WuMindWorkbenchDirectoryView(
+                            matches: matchedDirectoryEntries,
+                            columns: columns,
+                            toolIconSize: toolIconSize,
+                            dynamicTypeSize: dynamicTypeSize,
+                            elevatedSurface: WuMindStudioTheme.cinemaSurface,
+                            subtleBorder: WuMindStudioTheme.cinemaBorder,
+                            onDismissSearchFocus: { searchFocused = false }
+                        )
+                        if searchTerm.isEmpty {
+                            recentActivity
+                                .frame(width: wide ? 260 : nil)
+                        }
+                    }
                 }
                 .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
                 .padding(.top, 12)
@@ -234,6 +167,93 @@ struct WuMindWorkbenchView: View {
         }
     }
 
+    private var recentActivity: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let latest = worksStore.works.first {
+                HStack(spacing: 10) {
+                    Button {
+                        Haptics.tap()
+                        selectedDetailWork = latest
+                    } label: {
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(WuMindStudioTheme.cinemaElevated)
+                                .frame(width: 44, height: 44)
+                                .overlay(
+                                    Image(systemName: latest.workType.iconName)
+                                        .font(.system(size: 18, weight: .medium))
+                                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                                )
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("继续创作")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                Text(latest.title.isEmpty ? latest.workType.title : latest.title)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("wumind.workbench.continue")
+
+                    Menu {
+                        Button {
+                            selectedDetailWork = latest
+                        } label: {
+                            Label("查看详情", systemImage: "eye")
+                        }
+                        Button(role: .destructive) {
+                            pendingDeleteLatestWork = latest
+                        } label: {
+                            Label("删除此创作", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                            .frame(width: 44, height: 44)
+                            .background(WuMindStudioTheme.cinemaElevated, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("更多操作")
+                }
+                .yongObsidianCard(cornerRadius: WuMindStudioTheme.Layout.cardRadius, padding: 14)
+                .contextMenu {
+                    Button {
+                        selectedDetailWork = latest
+                    } label: {
+                        Label("查看详情", systemImage: "eye")
+                    }
+                    Button(role: .destructive) {
+                        pendingDeleteLatestWork = latest
+                    } label: {
+                        Label("删除此创作", systemImage: "trash")
+                    }
+                }
+            } else {
+                Button(action: onSwitchToWorks) {
+                    Label("查看作品与历史版本", systemImage: "tray")
+                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("wumind.workbench.continue")
+            }
+
+            if activeCount > 0 {
+                WuMindWorkbenchActiveJobsStripView(
+                    running: worksStore.works.filter(\.isInProgress),
+                    elevatedSurface: WuMindStudioTheme.cinemaSurface,
+                    onSelectWork: { selectedDetailWork = $0 }
+                )
+            }
+        }
+    }
+
     private var searchTerm: String {
         toolQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -266,7 +286,7 @@ struct WuMindWorkbenchView: View {
         case .speech: return ("语音合成与高精度转写", .mint)
         case .work: return ("公文润色与办公辅助", .indigo)
         case .agentOS: return ("多步自主工具执行", .indigo)
-        case .hub: return ("全部 AI 工具目录", .indigo)
+        case .hub: return ("全部工具目录", .indigo)
         }
     }
 
@@ -312,7 +332,8 @@ private struct WuMindWorkbenchHeaderRowView: View {
     var body: some View {
         HStack(spacing: 4) {
             Text("工作台")
-                .font(DS.Font.display)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Button(action: onOpenGlobalSearch) {
@@ -481,24 +502,20 @@ private struct WuMindWorkbenchStudioGridView: View {
                     onDismissSearchFocus()
                     entry.action()
                 } label: {
-                    VStack(alignment: .leading, spacing: 14) {
-                        RoundedRectangle(cornerRadius: WuMindStudioTheme.Layout.smallRadius, style: .continuous)
-                            .fill(WuMindStudioTheme.cinemaElevated)
-                            .frame(width: 42, height: 42)
-                            .overlay(
-                                Image(systemName: entry.icon)
-                                    .font(.system(size: 19, weight: .medium))
-                                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                            )
+                    HStack(spacing: 12) {
+                        Image(systemName: entry.icon)
+                            .font(.system(size: min(toolIconSize, 29), weight: .medium))
+                            .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                            .frame(width: 34, height: 44)
                             .accessibilityHidden(true)
-
                         Text(entry.title)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                     .background(
                         WuMindStudioTheme.cinemaSurface,
                         in: RoundedRectangle(cornerRadius: WuMindStudioTheme.Layout.cardRadius, style: .continuous)

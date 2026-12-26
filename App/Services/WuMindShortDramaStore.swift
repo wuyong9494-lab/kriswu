@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreImage
 import CoreMedia
 import CoreVideo
+import CryptoKit
 import Foundation
 import QuartzCore
 import UIKit
@@ -60,7 +61,13 @@ final class WuMindShortDramaStore: ObservableObject {
         }
     }
 
-    @Published var project: WuMindShortDramaProject
+    @Published var project: WuMindShortDramaProject {
+        didSet {
+            if project.id != oldValue.id { cloudAudioEnabled = false }
+            if exportedMP4URL != nil { exportedMP4URL = nil }
+            if lastExportSummary != nil { lastExportSummary = nil }
+        }
+    }
     @Published var episodes: [WuMindShortDramaProject] = []
     @Published var publishVariants: [WuMindPlatformPublishVariant]
     @Published var isGeneratingStoryboard = false
@@ -123,6 +130,14 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var isRunningQA = false
     @Published var qaProgressText = ""
     @Published var isResumingPendingJobs = false
+    @Published var cloudAudioEnabled = false
+    @Published var allowScriptContinuation = false
+    private var audioInFlight = Set<String>()
+    private let speechCache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = 12 * 1024 * 1024
+        return cache
+    }()
     @Published var generatingSceneAssetID: UUID?
     @Published var generatingSideProfileCharIDs: Set<UUID> = []
     @Published var modelLeaderboard: [WuMindModelQualityRecord] = []
@@ -175,12 +190,18 @@ final class WuMindShortDramaStore: ObservableObject {
     private var auditionTask: Task<Void, Never>?
     private var shotTask: Task<Void, Never>?
     private var shotTasksByID: [UUID: Task<Void, Never>] = [:]
+    @Published private var budget = WuMindDramaBudget()
+    private var qaTask: Task<Void, Never>?
+    private var resumeTask: Task<Void, Never>?
+    private var takeBatches: [UUID: Task<Void, Never>] = [:]
     private var shotRunTokens: [UUID: UUID] = [:]
     private var batchShootTask: Task<Void, Never>?
     private var fullPipelineTask: Task<Void, Never>?
     private var exportTask: Task<Void, Never>?
     private var exportRunToken = UUID()
     private var publishTask: Task<Void, Never>?
+    private var platformCopyTask: Task<Void, Never>?
+    private var publishRun = UUID()
     private var auditionPlayer: AVAudioPlayer?
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var backgroundProtectionCount = 0
@@ -259,6 +280,9 @@ final class WuMindShortDramaStore: ObservableObject {
         suppressDefaultsPersistence = true
         defer { suppressDefaultsPersistence = false }
 
+        cloudAudioEnabled = false
+        allowScriptContinuation = false
+        speechCache.removeAllObjects()
         activeOwnerID = normalized
         exportedMP4URL = nil
         lastExportSummary = nil
@@ -330,7 +354,7 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     private static func isUntouchedLegacySample(_ project: WuMindShortDramaProject) -> Bool {
-        project.title == "深夜值班室的秘密" && project.shots.allSatisfy { !$0.isRendered }
+        project.title == "深夜值班室的秘密" && project.actualSpentYuan == 0 && project.shots.allSatisfy { !$0.isRendered && !$0.hasPendingVideo }
     }
 
     private static func resolveInitialProject(ownerID: String) -> (project: WuMindShortDramaProject, removedUntouchedSampleID: UUID?) {
@@ -462,15 +486,9 @@ final class WuMindShortDramaStore: ObservableObject {
         let store = WuMindStore.shared
         guard store.channel == .managed, store.hasGatewayURL else { return nil }
         let videoModels = store.enabledManagedVideoModels
-        if let customID = shot.preferredManagedModelID?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !customID.isEmpty,
-           let exact = videoModels.first(where: { $0.id == customID }) {
-            return exact
-        }
-        if let projectDefault = project.defaultManagedModelID?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !projectDefault.isEmpty,
-           let exact = videoModels.first(where: { $0.id == projectDefault }) {
-            return exact
+        for candidate in [shot.preferredManagedModelID, project.defaultManagedModelID] {
+            guard let id = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { continue }
+            return videoModels.first(where: { $0.id == id })
         }
         return managedCatalogModel(for: shot.preferredEngine) ?? videoModels.first
     }
@@ -683,7 +701,7 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     func estimatedRemainingBatchCost(using chatStore: WuMindStore) -> (yuan: Double, upstreamUSD: Double, shotCount: Int) {
-        let pending = project.shots.filter { $0.activeTake == nil }
+        let pending = project.shots.filter { $0.activeTake == nil && !$0.isLocked && !$0.hasPendingVideo }
         var totalYuan = 0.0
         var totalUSD = 0.0
         for shot in pending {
@@ -863,7 +881,17 @@ final class WuMindShortDramaStore: ObservableObject {
         )
     }
 
+    private func canReplaceShot(_ shotID: UUID) -> Bool {
+        guard shotRunTokens[shotID] == nil, takeBatches[shotID] == nil,
+              !project.shots.contains(where: { $0.id == shotID && $0.hasPendingVideo }) else {
+            lastError = "镜头仍在处理，请先完成或查询原任务。"
+            return false
+        }
+        return true
+    }
+
     func deleteShot(shotID: UUID) {
+        guard canReplaceShot(shotID) else { return }
         guard project.shots.count > 1 else {
             lastError = "至少需要保留 1 个镜头。"
             return
@@ -879,6 +907,9 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     func cancelShotGeneration(shotID: UUID) {
+        takeBatches[shotID]?.cancel()
+        takeBatches[shotID] = nil
+        shotRunTokens[shotID] = nil
         shotTasksByID[shotID]?.cancel()
         shotTasksByID.removeValue(forKey: shotID)
         activeShotProgressByID.removeValue(forKey: shotID)
@@ -886,6 +917,69 @@ final class WuMindShortDramaStore: ObservableObject {
             activeShotGenerationID = activeShotProgressByID.keys.first
             activeShotProgress = activeShotGenerationID.flatMap { activeShotProgressByID[$0] }
         }
+    }
+
+    private func audioKey(_ fields: [String], bytes: Data = Data()) throws -> String {
+        var hash = SHA256()
+        hash.update(data: try JSONEncoder().encode([activeOwnerID, project.id.uuidString, WuMindStore.shared.managedAccountID] + fields))
+        hash.update(data: bytes)
+        return "drama-" + hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func checkAudioContext(gateway: String, token: String) throws {
+        try Task.checkCancellation()
+        let store = WuMindStore.shared
+        guard cloudAudioEnabled, store.channel == .managed, store.gatewayBaseURL == gateway,
+              !token.isEmpty, store.managedSessionToken == token else {
+            throw AIVideoToolError.generationFailed("请在本集预算处开启云端音频，并检查登录状态。")
+        }
+    }
+
+    fileprivate func speech(gatewayURL: String, userToken: String, text: String, voice: String,
+                            format: String, speed: Double, instructions: String) async throws -> Data {
+        try checkAudioContext(gateway: gatewayURL, token: userToken)
+        let model = "gpt-4o-mini-tts"
+        let key = try audioKey([gatewayURL, model, voice, format, String(speed), instructions, text])
+        if let cached = speechCache.object(forKey: key as NSString) { return cached as Data }
+        guard audioInFlight.insert(key).inserted else { throw AIVideoToolError.generationFailed("正在合成这段台词。") }
+        defer { audioInFlight.remove(key) }
+        let pid = project.id, owner = activeOwnerID
+        let price = WuMindDramaAudioPricing.speech(text)
+        let hold = try reserveCost(price)
+        defer { budget.release(hold) }
+        let result = try await WuMindGatewayClient().synthesizeManagedSpeech(
+            gatewayURL: gatewayURL, userToken: userToken, text: text, voice: voice, model: model,
+            format: format, speed: speed, instructions: instructions, idempotencyKey: key
+        )
+        guard project.id == pid, activeOwnerID == owner else { throw CancellationError() }
+        if result.adminExempt != true && result.idempotentReplay != true {
+            recordActualSpendYuan(result.costYuan ?? price)
+        }
+        guard !result.audioData.isEmpty else { throw AIVideoToolError.generationFailed("未收到有效配音。") }
+        speechCache.setObject(result.audioData as NSData, forKey: key as NSString, cost: result.audioData.count)
+        try checkAudioContext(gateway: gatewayURL, token: userToken)
+        return result.audioData
+    }
+
+    private func transcribe(gateway: String, token: String, audio: Data) async throws -> WuMindManagedTranscriptionResult {
+        try checkAudioContext(gateway: gateway, token: token)
+        let key = try audioKey([gateway, "whisper-1", "zh"], bytes: audio)
+        guard audioInFlight.insert(key).inserted else { throw AIVideoToolError.generationFailed("台词正在核验。") }
+        defer { audioInFlight.remove(key) }
+        let pid = project.id, owner = activeOwnerID
+        let price = WuMindDramaAudioPricing.transcription(byteCount: audio.count)
+        let hold = try reserveCost(price)
+        defer { budget.release(hold) }
+        let result = try await WuMindGatewayClient().transcribeManagedAudio(
+            gatewayURL: gateway, userToken: token, audioData: audio, filename: "dialogue.m4a",
+            mimeType: "audio/mp4", model: "whisper-1", language: "zh", idempotencyKey: key
+        )
+        guard project.id == pid, activeOwnerID == owner else { throw CancellationError() }
+        if result.billing?.adminExempt != true && result.idempotentReplay != true {
+            recordActualSpendYuan(result.billing?.costYuan ?? price)
+        }
+        try checkAudioContext(gateway: gateway, token: token)
+        return result
     }
 
     /// Plays a quick Cloud Neural TTS audition for a shot's dialogue or character voice preset.
@@ -925,20 +1019,13 @@ final class WuMindShortDramaStore: ObservableObject {
             do {
                 let token = try await store.ensureManagedAccount()
                 try Task.checkCancellation()
-                let res = try await WuMindGatewayClient().synthesizeManagedSpeech(
-                    gatewayURL: gatewayBaseURL,
-                    userToken: token,
-                    text: clean,
-                    voice: WuMindShortDramaComposer.neuralVoiceNamePublic(for: preset),
-                    model: "gpt-4o-mini-tts",
-                    format: "mp3",
-                    speed: 1.0,
-                    instructions: direction
-                )
-                try Task.checkCancellation()
                 guard let self, self.auditioningTargetID == myAuditionID else { return }
+                let data = try await self.speech(gatewayURL: gatewayBaseURL, userToken: token, text: clean,
+                    voice: WuMindShortDramaComposer.neuralVoiceNamePublic(for: preset), format: "mp3",
+                    speed: 1.0, instructions: direction)
+                guard self.auditioningTargetID == myAuditionID else { return }
                 WuMindShortDramaAudioSession.activatePlayback()
-                let player = try AVAudioPlayer(data: res.audioData)
+                let player = try AVAudioPlayer(data: data)
                 player.prepareToPlay()
                 player.play()
                 self.auditionPlayer = player
@@ -1064,156 +1151,38 @@ final class WuMindShortDramaStore: ObservableObject {
         }()
         let primaryLabel = effectiveScriptModelDisplayName(using: chatStore)
         lastScriptLLMModelUsed = primaryModelID
-        var lastErr: Error?
-        var primaryReturnedText = ""
-
-        do {
-            let res = try await chatStore.runStatelessChat(
-                messages: messages,
-                systemPrompt: systemPrompt,
-                deepThinking: false,
-                overrideModelID: explicitModelID,
-                includeWarningsInAnswer: false,
-                onAnswerDelta: { [weak self] partial in
-                    self?.updateStoryboardStatusThrottled("正在用 \(primaryLabel) 生成分镜与台词（已输出 \(partial.count) 字）…")
-                }
-            )
-            primaryReturnedText = res.answer
-            if let parsed = WuMindShortDramaEngine.parseStoryboardStrict(
-                from: res.answer,
+        let session = chatStore.managedSessionID, channel = chatStore.channel, gateway = chatStore.gatewayBaseURL
+        let res = try await chatStore.runStatelessChat(
+            messages: messages,
+            systemPrompt: systemPrompt,
+            deepThinking: false,
+            overrideModelID: primaryModelID.isEmpty ? nil : primaryModelID,
+            includeWarningsInAnswer: false,
+            onAnswerDelta: { [weak self] partial in
+                self?.updateStoryboardStatusThrottled("正在用 \(primaryLabel) 生成分镜与台词（已输出 \(partial.count) 字）…")
+            }
+        )
+        try Task.checkCancellation()
+        if let parsed = WuMindShortDramaEngine.parseStoryboardStrict(
+            from: res.answer,
+            premise: premise,
+            genre: genre,
+            targetDurationSeconds: targetDurationSeconds,
+            defaultEngine: defaultEngine
+        ) {
+            guard allowContinuationExpansion, allowScriptContinuation, session == chatStore.managedSessionID,
+                  channel == chatStore.channel, gateway == chatStore.gatewayBaseURL else { return parsed }
+            return await completeDurationIfUnderTarget(
+                parsed,
+                targetDurationSeconds: targetDurationSeconds,
                 premise: premise,
                 genre: genre,
-                targetDurationSeconds: targetDurationSeconds,
-                defaultEngine: defaultEngine
-            ) {
-                guard allowContinuationExpansion else { return parsed }
-                return await completeDurationIfUnderTarget(
-                    parsed,
-                    targetDurationSeconds: targetDurationSeconds,
-                    premise: premise,
-                    genre: genre,
-                    defaultEngine: defaultEngine,
-                    overrideModelID: explicitModelID,
-                    using: chatStore
-                )
-            }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            lastErr = error
+                defaultEngine: defaultEngine,
+                overrideModelID: primaryModelID.isEmpty ? nil : primaryModelID,
+                using: chatStore
+            )
         }
-
-        let strictRetrySuffix = "\n【重要】上一次输出未通过 JSON 校验：请严格只输出扁平合法 JSON，所有字段值均为纯字符串（durationSeconds 为数字），禁止嵌套对象或数组，字符串内禁止使用英文双引号。"
-
-        // When user explicitly selected a script model, retry ONCE on the exact same model (no silent hijacking!).
-        if let explicitModelID {
-            if primaryReturnedText.count > 120 {
-                updateStoryboardStatusThrottled("正使用所选模型 \(primaryLabel) 重试校验分镜 JSON…", force: true)
-                do {
-                    let retryRes = try await chatStore.runStatelessChat(
-                        messages: messages,
-                        systemPrompt: "\(systemPrompt)\(strictRetrySuffix)",
-                        deepThinking: false,
-                        overrideModelID: explicitModelID,
-                        includeWarningsInAnswer: false,
-                        onAnswerDelta: { [weak self] partial in
-                            self?.updateStoryboardStatusThrottled("正在用 \(primaryLabel) 重试输出分镜（已输出 \(partial.count) 字）…")
-                        }
-                    )
-                    if let parsed = WuMindShortDramaEngine.parseStoryboardStrict(
-                        from: retryRes.answer,
-                        premise: premise,
-                        genre: genre,
-                        targetDurationSeconds: targetDurationSeconds,
-                        defaultEngine: defaultEngine
-                    ) {
-                        guard allowContinuationExpansion else { return parsed }
-                        return await completeDurationIfUnderTarget(
-                            parsed,
-                            targetDurationSeconds: targetDurationSeconds,
-                            premise: premise,
-                            genre: genre,
-                            defaultEngine: defaultEngine,
-                            overrideModelID: explicitModelID,
-                            using: chatStore
-                        )
-                    }
-                    lastErr = NSError(
-                        domain: "WuMindShortDrama",
-                        code: -2,
-                        userInfo: [NSLocalizedDescriptionKey: "所选编剧模型（\(primaryLabel)）未返回有效分镜 JSON，可在「编剧模型」中切换其他模型重试。"]
-                    )
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    lastErr = error
-                }
-            }
-        } else if chatStore.channel == .managed {
-            // Only auto-fallback when user left script model on "跟随对话默认".
-            let priority = ["gpt-5.4-mini", "deepseek-v3.2", "claude-sonnet-4-6", "gpt-5.4", "deepseek-v4-flash"]
-            let enabled = chatStore.enabledManagedModels
-            let retryCandidate = priority.first(where: { cand in
-                cand != primaryModelID && enabled.contains(where: { $0.id == cand })
-            }) ?? enabled.first(where: { $0.id != primaryModelID })?.id
-
-            if let retryModel = retryCandidate {
-                let retryLabel = enabled.first(where: { $0.id == retryModel })?.displayName ?? retryModel
-                let retrySystemPrompt = primaryReturnedText.count > 200
-                    ? "\(systemPrompt)\(strictRetrySuffix)"
-                    : systemPrompt
-                updateStoryboardStatusThrottled("默认模型未返回有效 JSON，切换至 \(retryLabel) 重试生成…", force: true)
-                do {
-                    let retryRes = try await chatStore.runStatelessChat(
-                        messages: messages,
-                        systemPrompt: retrySystemPrompt,
-                        deepThinking: false,
-                        overrideModelID: retryModel,
-                        includeWarningsInAnswer: false,
-                        onAnswerDelta: { [weak self] partial in
-                            self?.updateStoryboardStatusThrottled("正在用 \(retryLabel) 生成分镜（已输出 \(partial.count) 字）…")
-                        }
-                    )
-                    if let parsed = WuMindShortDramaEngine.parseStoryboardStrict(
-                        from: retryRes.answer,
-                        premise: premise,
-                        genre: genre,
-                        targetDurationSeconds: targetDurationSeconds,
-                        defaultEngine: defaultEngine
-                    ) {
-                        lastScriptLLMModelUsed = retryModel
-                        guard allowContinuationExpansion else { return parsed }
-                        return await completeDurationIfUnderTarget(
-                            parsed,
-                            targetDurationSeconds: targetDurationSeconds,
-                            premise: premise,
-                            genre: genre,
-                            defaultEngine: defaultEngine,
-                            overrideModelID: retryModel,
-                            using: chatStore
-                        )
-                    }
-                    lastErr = NSError(
-                        domain: "WuMindShortDrama",
-                        code: -2,
-                        userInfo: [NSLocalizedDescriptionKey: "模型（\(retryLabel)）未返回有效分镜 JSON（输出长度 \(retryRes.answer.count) 字）"]
-                    )
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    lastErr = error
-                }
-            }
-        }
-
-        if let lastErr {
-            throw lastErr
-        }
-        throw NSError(
-            domain: "WuMindShortDrama",
-            code: -1,
-            userInfo: [NSLocalizedDescriptionKey: "所选编剧模型（\(primaryLabel)）未返回有效分镜 JSON（输出长度 \(primaryReturnedText.count) 字），可在「编剧模型」中切换其他模型重试。"]
-        )
+        throw AIVideoToolError.generationFailed("\(primaryLabel) 未返回有效分镜。已保留原稿，请检查模型或精简输入后手动重试。")
     }
 
     func polishCurrentScript(
@@ -1227,7 +1196,7 @@ final class WuMindShortDramaStore: ObservableObject {
         if mode == .expandDurationSameScene {
             project.targetDurationSeconds = desiredDuration
         }
-        saveProjectSnapshot(label: "AI 扩写前备份")
+        saveProjectSnapshot(label: "扩写前备份")
         let backupSnapshotID = project.snapshots.first?.id
         let modelLabel = effectiveScriptModelDisplayName(using: chatStore)
         isPolishingScript = true
@@ -1310,7 +1279,7 @@ final class WuMindShortDramaStore: ObservableObject {
         guard let id = lastPrePolishSnapshotID else { return }
         restoreProjectSnapshot(id: id)
         lastPrePolishSnapshotID = nil
-        lastNotice = "已一键恢复至 AI 扩写前的原剧本。"
+        lastNotice = "已一键恢复至 扩写前的原剧本。"
     }
 
     // MARK: - Smart Auto-Cut (Waveform Dead-Air Trimming & Scene-Aware Pacing)
@@ -1776,7 +1745,10 @@ final class WuMindShortDramaStore: ObservableObject {
         return false
     }
 
-    private func executeSingleShotForPool(shotID sid: UUID) async -> Bool {
+    private func executeSingleShotForPool(shotID sid: UUID, channel: WuMindChannel,
+                                          gateway: String, session: UUID) async -> Bool {
+        let store = WuMindStore.shared
+        guard !Task.isCancelled, store.channel == channel, store.gatewayBaseURL == gateway, store.managedSessionID == session else { return false }
         guard let shot = self.project.shots.first(where: { $0.id == sid }) else {
             return false
         }
@@ -1831,7 +1803,17 @@ final class WuMindShortDramaStore: ObservableObject {
         defer { generatingCharacterIDs.remove(characterID) }
 
         do {
+            let costEstimate = imageModel.unitPriceYuan > 0 ? imageModel.unitPriceYuan : 0
+            let imageOwner = self.activeOwnerID, imageGateway = store.gatewayBaseURL, imageAccount = store.managedAccountID
+            func imageContextValid() -> Bool {
+                !Task.isCancelled && self.activeOwnerID == imageOwner && self.project.id == snapshotProject.id &&
+                    store.channel == .managed && store.gatewayBaseURL == imageGateway && store.managedAccountID == imageAccount
+            }
+            guard imageContextValid() else { return nil }
+            let imageHold = try self.reserveCost(costEstimate)
+            defer { self.budget.release(imageHold) }
             let token = try await store.ensureManagedAccount()
+            guard imageContextValid(), store.managedSessionToken == token else { return nil }
             let res = try await WuMindGatewayClient().generateManagedImages(
                 gatewayURL: gatewayBaseURL,
                 userToken: token,
@@ -1845,16 +1827,16 @@ final class WuMindShortDramaStore: ObservableObject {
                 referenceImage: nil,
                 idempotencyKey: "drama-portrait-\(snapshotProject.id.uuidString.prefix(8))-\(characterID.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
             )
+            guard self.activeOwnerID == imageOwner, self.project.id == snapshotProject.id else { return nil }
+            if res.billing?.adminExempt != true { self.recordActualSpendYuan(res.billing?.costYuan ?? costEstimate) }
+            guard imageContextValid() else { return nil }
             guard let first = res.data.first,
                   let rawData = Data(base64Encoded: first.b64_json),
                   let compressedB64 = await Self.compressReferenceImageBase64(from: rawData) else {
                 lastError = "「\(character.name)」定妆照解码失败。"
                 return nil
             }
-            let portraitImgCost = (res.billing?.adminExempt == true)
-                ? (res.billing?.upstreamCostYuan ?? estimatedPrepImageCostYuan())
-                : (res.billing?.costYuan ?? estimatedPrepImageCostYuan())
-            recordActualSpendYuan(portraitImgCost)
+            guard imageContextValid() else { return nil }
             updateCharacterReferenceImage(
                 characterID: characterID,
                 jpegBase64: compressedB64,
@@ -2044,7 +2026,17 @@ final class WuMindShortDramaStore: ObservableObject {
         }
 
         do {
+            let costEstimate = editModel.unitPriceYuan > 0 ? editModel.unitPriceYuan : 0
+            let imageOwner = self.activeOwnerID, imageGateway = store.gatewayBaseURL, imageAccount = store.managedAccountID
+            func imageContextValid() -> Bool {
+                !Task.isCancelled && self.activeOwnerID == imageOwner && self.project.id == snapshotProject.id &&
+                    store.channel == .managed && store.gatewayBaseURL == imageGateway && store.managedAccountID == imageAccount
+            }
+            guard imageContextValid() else { return nil }
+            let imageHold = try self.reserveCost(costEstimate)
+            defer { self.budget.release(imageHold) }
             let token = try await store.ensureManagedAccount()
+            guard imageContextValid(), store.managedSessionToken == token else { return nil }
             let res = try await WuMindGatewayClient().generateManagedImages(
                 gatewayURL: gatewayBaseURL,
                 userToken: token,
@@ -2058,15 +2050,15 @@ final class WuMindShortDramaStore: ObservableObject {
                 referenceImages: labeledRefs,
                 idempotencyKey: "drama-kf-\(snapshotProject.id.uuidString.prefix(8))-\(shotID.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
             )
+            guard self.activeOwnerID == imageOwner, self.project.id == snapshotProject.id else { return nil }
+            if res.billing?.adminExempt != true { self.recordActualSpendYuan(res.billing?.costYuan ?? costEstimate) }
+            guard imageContextValid() else { return nil }
             guard let first = res.data.first,
                   let rawData = Data(base64Encoded: first.b64_json),
                   let compressedB64 = await Self.compressReferenceImageBase64(from: rawData) else {
                 return existing.isEmpty ? nil : existing
             }
-            let kfImgCost = (res.billing?.adminExempt == true)
-                ? (res.billing?.upstreamCostYuan ?? estimatedPrepImageCostYuan())
-                : (res.billing?.costYuan ?? estimatedPrepImageCostYuan())
-            recordActualSpendYuan(kfImgCost)
+            guard imageContextValid() else { return nil }
             updateShotKeyframeImage(shotID: shotID, jpegBase64: compressedB64)
             if let liveIdx = project.shots.firstIndex(where: { $0.id == shotID }) {
                 var revMap: [UUID: Int] = [:]
@@ -2278,19 +2270,25 @@ final class WuMindShortDramaStore: ObservableObject {
 
     func retryFailedShots() {
         let failedIDs = Array(shotErrorByID.keys).filter { fid in
-            project.shots.contains(where: { $0.id == fid })
+            project.shots.contains(where: { $0.id == fid && !$0.hasPendingVideo })
         }
-        guard !failedIDs.isEmpty else { return }
+        guard !failedIDs.isEmpty else { lastNotice = "请先查询原任务。"; return }
         shootBatchShots(targetIDs: failedIDs, label: "失败重拍")
     }
 
     // MARK: - Phase 3: Lock, Budget Cap, Duration Optimizer, Scene/Side-Profile Assets, Cloud Recovery & Auto QA
 
     var pendingCloudJobCount: Int {
-        project.shots.filter {
-            let jid = $0.pendingGatewayJobID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return !jid.isEmpty
-        }.count
+        project.shots.filter(\.hasPendingVideo).count
+    }
+
+    var outstandingBudgetYuan: Double { budget.outstanding(for: project) }
+
+    private func reserveCost(_ amount: Double) throws -> UUID {
+        guard let hold = budget.reserve(amount, for: project) else {
+            throw AIVideoToolError.generationFailed("本集剩余预算不足或无法确认价格，已暂停。请先核对待确认任务和预算。")
+        }
+        return hold
     }
 
     func activeModelAllowedDurations() -> [Int] {
@@ -2322,7 +2320,7 @@ final class WuMindShortDramaStore: ObservableObject {
     func setBudgetCapYuan(_ cap: Double?) {
         if let cap, cap > 0 {
             project.budgetCapYuan = (cap * 100).rounded() / 100
-            lastNotice = String(format: "已设置整集预算封顶 ¥%.0f，到达上限将自动暂停并询问你。", project.budgetCapYuan!)
+            lastNotice = String(format: "本集媒体预算 ¥%.0f，预计超出时将暂停。", project.budgetCapYuan!)
         } else {
             project.budgetCapYuan = nil
             lastNotice = "已取消整集预算封顶。"
@@ -2343,7 +2341,7 @@ final class WuMindShortDramaStore: ObservableObject {
     /// Accumulates real settled (or fallback-estimated) spend into `project.actualSpentYuan` and persists immediately.
     private func recordActualSpendYuan(_ amount: Double) {
         guard amount.isFinite, amount > 0 else { return }
-        project.actualSpentYuan = ((project.actualSpentYuan + amount) * 100).rounded() / 100
+        project.actualSpentYuan = ((project.actualSpentYuan + amount) * 1_000_000).rounded() / 1_000_000
         project.updatedAt = Date()
         persistProject()
     }
@@ -2381,6 +2379,7 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     func splitOverBudgetDialogueShot(shotID: UUID) {
+        guard canReplaceShot(shotID) else { return }
         let before = project.shots.count
         project = WuMindShortDramaEngine.splitOverBudgetDialogueShot(
             project: project,
@@ -2469,7 +2468,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 let map = WuMindShortDramaEngine.parseDialoguePacingRepairMap(from: res.answer)
                 guard let newDialogue = map["dialogue"] ?? map[shotID.uuidString] ?? map.values.first,
                       !newDialogue.isEmpty else {
-                    self.lastError = "AI 润色返回格式异常，已保留原台词，请重试。"
+                    self.lastError = "润色返回格式异常，已保留原台词，请重试。"
                     Haptics.warning()
                     return
                 }
@@ -2490,7 +2489,7 @@ final class WuMindShortDramaStore: ObservableObject {
             } catch is CancellationError {
                 // Clean cancellation
             } catch {
-                self.lastError = "AI 台词润色失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                self.lastError = "台词润色失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
                 Haptics.warning()
             }
         }
@@ -2547,11 +2546,11 @@ final class WuMindShortDramaStore: ObservableObject {
             var parts: [String] = []
             if adjustedCount > 0 { parts.append("调整时长 \(adjustedCount) 镜") }
             if splitCount > 0 { parts.append("拆分超长台词 \(splitCount) 镜") }
-            let tail = remainingNeedAI > 0 ? "；另有 \(remainingNeedAI) 镜因模型档位跨度较大，建议点「AI 一键润色全部」。" : "。"
+            let tail = remainingNeedAI > 0 ? "；另有 \(remainingNeedAI) 镜因模型档位跨度较大，建议点「一键润色全部」。" : "。"
             lastNotice = "已完成免费调优：\(parts.joined(separator: "、"))\(tail)"
             Haptics.success()
         } else if remainingNeedAI > 0 {
-            lastNotice = "有 \(remainingNeedAI) 镜无法仅靠改档位消除黄字（例如 [5,10]s 粗档位），请点「AI 一键润色全部」一次搞定。"
+            lastNotice = "有 \(remainingNeedAI) 镜无法仅靠改档位消除黄字（例如 [5,10]s 粗档位），请点「一键润色全部」一次搞定。"
             Haptics.tap()
         } else {
             lastNotice = "全部未出片镜头台词节奏已均衡。"
@@ -2599,8 +2598,8 @@ final class WuMindShortDramaStore: ObservableObject {
         if batchEntries.isEmpty {
             lastError = nil
             lastNotice = localAdjusted > 0
-                ? "已通过本地调整时长修复全部 \(localAdjusted) 镜，未消耗 AI 额度。"
-                : "全部未出片镜头台词节奏已均衡，无需 AI 润色。"
+                ? "已通过本地调整时长修复全部 \(localAdjusted) 镜，未消耗 额度。"
+                : "全部未出片镜头台词节奏已均衡，无需 润色。"
             Haptics.success()
             return
         }
@@ -2645,7 +2644,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     self.project.updatedAt = Date()
                     self.persistProject()
                     let localPart = localAdjusted > 0 ? "本地调时 \(localAdjusted) 镜 + " : ""
-                    self.lastNotice = "已完成\(localPart)AI 润色 \(aiFixed) 镜，已完整保留首帧与角色定妆照。"
+                    self.lastNotice = "已完成\(localPart)润色 \(aiFixed) 镜，已完整保留首帧与角色定妆照。"
                     Haptics.success()
                 } else {
                     self.lastError = "批量润色返回格式异常，已保留原台词，可重试或单镜修复。"
@@ -2654,7 +2653,7 @@ final class WuMindShortDramaStore: ObservableObject {
             } catch is CancellationError {
                 // Clean cancellation
             } catch {
-                self.lastError = "AI 批量润色失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                self.lastError = "批量润色失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
                 Haptics.warning()
             }
         }
@@ -2730,7 +2729,17 @@ final class WuMindShortDramaStore: ObservableObject {
             self.generatingSideProfileCharIDs.insert(characterID)
             defer { self.generatingSideProfileCharIDs.remove(characterID) }
             do {
+                let costEstimate = imageModel.unitPriceYuan > 0 ? imageModel.unitPriceYuan : 0
+                let imageOwner = self.activeOwnerID, imageGateway = store.gatewayBaseURL, imageAccount = store.managedAccountID
+                func imageContextValid() -> Bool {
+                    !Task.isCancelled && self.activeOwnerID == imageOwner && self.project.id == projectSnap.id &&
+                        store.channel == .managed && store.gatewayBaseURL == imageGateway && store.managedAccountID == imageAccount
+                }
+                guard imageContextValid() else { return }
+                let imageHold = try self.reserveCost(costEstimate)
+                defer { self.budget.release(imageHold) }
                 let token = try await store.ensureManagedAccount()
+                guard imageContextValid(), store.managedSessionToken == token else { return }
                 let res = try await WuMindGatewayClient().generateManagedImages(
                     gatewayURL: store.gatewayBaseURL,
                     userToken: token,
@@ -2744,6 +2753,9 @@ final class WuMindShortDramaStore: ObservableObject {
                     referenceImages: [frontRef],
                     idempotencyKey: "drama-side-\(projectSnap.id.uuidString.prefix(8))-\(characterID.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
                 )
+                guard self.activeOwnerID == imageOwner, self.project.id == projectSnap.id else { return }
+                if res.billing?.adminExempt != true { self.recordActualSpendYuan(res.billing?.costYuan ?? costEstimate) }
+                guard imageContextValid() else { return }
                 guard let first = res.data.first,
                       let rawData = Data(base64Encoded: first.b64_json),
                       let compressed = await Self.compressReferenceImageBase64(from: rawData),
@@ -2751,11 +2763,8 @@ final class WuMindShortDramaStore: ObservableObject {
                     self.lastError = "「\(charSnap.name)」侧面定妆照解码失败。"
                     return
                 }
+                guard imageContextValid() else { return }
                 self.project.characters[liveIdx].sideProfileImageBase64 = compressed
-                let sideImgCost = (res.billing?.adminExempt == true)
-                    ? (res.billing?.upstreamCostYuan ?? self.estimatedPrepImageCostYuan())
-                    : (res.billing?.costYuan ?? self.estimatedPrepImageCostYuan())
-                self.recordActualSpendYuan(sideImgCost)
                 self.project.updatedAt = Date()
                 self.persistProject()
                 self.lastNotice = "已生成「\(charSnap.name)」侧面定妆照，已存入演员库。"
@@ -2790,7 +2799,17 @@ final class WuMindShortDramaStore: ObservableObject {
         generatingSceneAssetID = sceneAssetID
         defer { if generatingSceneAssetID == sceneAssetID { generatingSceneAssetID = nil } }
         do {
+            let costEstimate = imageModel.unitPriceYuan > 0 ? imageModel.unitPriceYuan : 0
+            let imageOwner = self.activeOwnerID, imageGateway = store.gatewayBaseURL, imageAccount = store.managedAccountID
+            func imageContextValid() -> Bool {
+                !Task.isCancelled && self.activeOwnerID == imageOwner && self.project.id == projectSnap.id &&
+                    store.channel == .managed && store.gatewayBaseURL == imageGateway && store.managedAccountID == imageAccount
+            }
+            guard imageContextValid() else { return nil }
+            let imageHold = try self.reserveCost(costEstimate)
+            defer { self.budget.release(imageHold) }
             let token = try await store.ensureManagedAccount()
+            guard imageContextValid(), store.managedSessionToken == token else { return nil }
             let res = try await WuMindGatewayClient().generateManagedImages(
                 gatewayURL: store.gatewayBaseURL,
                 userToken: token,
@@ -2804,6 +2823,9 @@ final class WuMindShortDramaStore: ObservableObject {
                 referenceImage: nil,
                 idempotencyKey: "drama-scene-\(projectSnap.id.uuidString.prefix(8))-\(sceneAssetID.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
             )
+            guard self.activeOwnerID == imageOwner, self.project.id == projectSnap.id else { return nil }
+            if res.billing?.adminExempt != true { self.recordActualSpendYuan(res.billing?.costYuan ?? costEstimate) }
+            guard imageContextValid() else { return nil }
             guard let first = res.data.first,
                   let rawData = Data(base64Encoded: first.b64_json),
                   let compressed = await Self.compressReferenceImageBase64(from: rawData),
@@ -2811,11 +2833,8 @@ final class WuMindShortDramaStore: ObservableObject {
                 lastError = "场景「\(assetSnap.name)」基准图解码失败。"
                 return nil
             }
+            guard imageContextValid() else { return nil }
             project.sceneLibrary[liveIdx].anchorImageBase64 = compressed
-            let sceneImgCost = (res.billing?.adminExempt == true)
-                ? (res.billing?.upstreamCostYuan ?? estimatedPrepImageCostYuan())
-                : (res.billing?.costYuan ?? estimatedPrepImageCostYuan())
-            recordActualSpendYuan(sceneImgCost)
             project.updatedAt = Date()
             persistProject()
             lastNotice = "已生成场景「\(assetSnap.name)」固定空间基准图，后续同场分镜将自动对齐布局与光影。"
@@ -2829,29 +2848,140 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     func resumeAllPendingCloudJobs() {
-        let pendingIDs = project.shots.compactMap { shot -> UUID? in
-            let jid = shot.pendingGatewayJobID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return jid.isEmpty ? nil : shot.id
-        }
-        guard !isResumingPendingJobs, !pendingIDs.isEmpty else {
-            lastNotice = "当前没有待恢复的云端视频任务。"
+        guard !isResumingPendingJobs else { return }
+        let ids = project.shots.filter(\.hasPendingVideo).map(\.id)
+        guard !ids.isEmpty else { lastNotice = "没有待查询的任务。"; return }
+        guard WuMindStore.shared.channel == .managed, WuMindStore.shared.managedSessionToken != nil else {
+            lastError = "请切回内置通道，登录提交时使用的账号后再查询。"
             return
         }
         isResumingPendingJobs = true
         lastError = nil
-        lastNotice = "正在恢复 \(pendingIDs.count) 个原云端任务（不重新提交、0 重复扣费）…"
-        Task { @MainActor [weak self] in
-            defer { self?.isResumingPendingJobs = false }
+        lastNotice = "正在查询 \(ids.count) 个原任务…"
+        resumeTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            var recovered = 0
-            for sid in pendingIDs {
-                if Task.isCancelled { break }
-                if await self.executeSingleShotForPool(shotID: sid) {
-                    recovered += 1
+            defer {
+                if !Task.isCancelled {
+                    self.isResumingPendingJobs = false
+                    self.resumeTask = nil
                 }
             }
-            self.lastNotice = "云端任务恢复完成：成功取回 \(recovered)/\(pendingIDs.count) 个镜头成片。"
-            if recovered > 0 { Haptics.success() } else { Haptics.warning() }
+            var count = 0
+            for id in ids {
+                guard !Task.isCancelled else { return }
+                if await self.recoverShot(id) { count += 1 }
+            }
+            guard !Task.isCancelled else { return }
+            self.lastNotice = "取回 \(count) 个镜头，仍有 \(self.pendingCloudJobCount) 个待确认。"
+            if let reason = ids.compactMap({ self.shotErrorByID[$0] }).first { self.lastError = reason }
+        }
+    }
+
+    /// Read-only upstream, even for reshoots, key-only receipts and disabled models.
+    /// This path never goes through generation, preparation, ASR or automatic dubbing.
+    private func recoverShot(_ id: UUID) async -> Bool {
+        let store = WuMindStore.shared
+        guard let shot = project.shots.first(where: { $0.id == id }), shot.hasPendingVideo,
+              shotRunTokens[id] == nil, !Task.isCancelled,
+              store.channel == .managed, let token = store.managedSessionToken, !token.isEmpty else { return false }
+        let owner = activeOwnerID, pid = project.id, gateway = store.gatewayBaseURL, account = store.managedAccountID
+        let workStore = WuMindWorksStore.shared
+        let receipt = shot.pendingSubmission
+        let key = shot.pendingIdempotencyKey
+        let jobID = shot.pendingGatewayJobID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let work = workStore.works.first {
+            $0.params["shotID"] == id.uuidString && $0.params["dramaProjectID"] == pid.uuidString &&
+            (($0.id == receipt?.workID) || (key != nil && $0.idempotencyKey == key) ||
+             (!jobID.isEmpty && $0.upstreamJobID == jobID))
+        }
+        let origin = receipt?.origin ?? work?.videoSubmission
+        let verified = origin?.matches(gateway: gateway, accountID: account, idempotencyKey: key)
+            ?? work?.videoJobOrigin?.matches(gateway: gateway, accountID: account, jobID: jobID)
+        guard verified == true else {
+            shotErrorByID[id] = "无法核对原任务归属。请检查原账号、网关及作品记录，旧记录缺少凭据时请联系管理员核对。"
+            return false
+        }
+        let run = UUID()
+        shotRunTokens[id] = run
+        defer { if shotRunTokens[id] == run { shotRunTokens[id] = nil } }
+        func liveIndex() -> Int? {
+            guard !Task.isCancelled, activeOwnerID == owner, project.id == pid, shotRunTokens[id] == run,
+                  store.channel == .managed, store.managedAccountID == account, store.managedSessionToken == token,
+                  store.gatewayBaseURL == gateway else { return nil }
+            return project.shots.firstIndex { $0.id == id && $0.hasPendingVideo && $0.pendingIdempotencyKey == key }
+        }
+        let workID = receipt?.workID ?? work?.id
+        shotErrorByID[id] = nil
+        do {
+            let client = WuMindGatewayClient()
+            let job: WuMindManagedVideoJob
+            if !jobID.isEmpty {
+                job = try await client.fetchManagedVideoStatus(gatewayURL: gateway, userToken: token, jobID: jobID)
+            } else if let found = try await origin?.recover(gateway: gateway, accountID: account, idempotencyKey: key,
+                                                            token: token, client: client) {
+                job = found
+            } else {
+                throw AIVideoToolError.generationFailed("原提交仍待确认，请稍后再查。")
+            }
+            guard let index = liveIndex(), !job.id.isEmpty, jobID.isEmpty || jobID == job.id else { return false }
+            if job.isFailed {
+                project.shots[index].clearPendingVideo()
+                persistProject()
+                let reason = job.error ?? "云端已确认原任务失败，可手动重拍。"
+                if let workID { workStore.failWork(id: workID, errorMessage: reason) }
+                shotErrorByID[id] = reason
+                return false
+            }
+            project.shots[index].pendingGatewayJobID = job.id
+            persistProject()
+            if let workID, !job.isCompleted {
+                workStore.updateProgress(id: workID, status: job.status, progress: job.progress ?? 0, upstreamJobID: job.id,
+                                         videoJobOrigin: .init(gateway: gateway, accountID: account, jobID: job.id))
+            }
+            guard job.isCompleted else { return false }
+            if project.shots[index].takes.contains(where: { $0.gatewayJobID == job.id }) {
+                project.shots[index].clearPendingVideo()
+                persistProject()
+                return true
+            }
+            let data = try await client.downloadManagedVideoContent(gatewayURL: gateway, userToken: token, jobID: job.id)
+            guard liveIndex() != nil, !data.isEmpty else { return false }
+            let filename = "shot_\(id.uuidString)_\(UUID().uuidString).mp4"
+            let url = Self.projectMediaDir(projectID: pid, create: true).appendingPathComponent(filename)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            var installed = false
+            defer { if !installed { try? FileManager.default.removeItem(at: url) } }
+            let audio = await WuMindShortDramaComposer.clipHasAudibleAudioTrack(url: url)
+            guard let duration = await Self.measureActualVideoDurationSeconds(url: url), duration > 0,
+                  let current = liveIndex() else { return false }
+            let number = (project.shots[current].takes.map(\.takeNumber).max() ?? 0) + 1
+            let estimate = job.reservedYuan ?? receipt?.estimatedYuan ?? 0
+            let cost = job.billing?.costYuan ?? (job.adminExempt == true ? 0 : estimate)
+            let take = WuMindShotTake(takeNumber: number, engine: receipt?.engine ?? shot.preferredEngine,
+                modelID: job.model, promptUsed: receipt?.prompt ?? shot.visualPrompt, revisionNote: "恢复原任务",
+                videoFilename: filename, originalVideoFilename: nil, durationSeconds: duration, estimatedCostYuan: estimate,
+                usedReferenceImage: receipt?.usedReference ?? false, hasNativeAudio: audio,
+                hasDubbedAudio: key?.hasPrefix("drama-lip-") == true,
+                usedKeyframeAnchor: receipt?.usedKeyframe ?? false, gatewayJobID: job.id,
+                upstreamRoute: job.upstreamRoute, billedSeconds: shot.pendingRequestedSeconds, actualCostYuan: cost)
+            let live = project.shots[current]
+            project = WuMindShortDramaEngine.applySingleShotTake(project: project, shotID: id, take: take,
+                updatedFraming: live.cameraFraming, updatedVisualPrompt: live.visualPrompt,
+                updatedDialogue: nil, keepDialogueAndVoice: true)
+            if key?.hasPrefix("drama-ext-") == true { project.shots[current].durationSeconds = duration }
+            project.shots[current].clearPendingVideo()
+            installed = true
+            recordActualSpendYuan(cost)
+            persistProject()
+            if let workID {
+                workStore.completeWork(id: workID, title: "\(project.title) · \(shot.title) (Take \(number))",
+                    assetData: data, assetMime: "video/mp4", assetExtension: "mp4", remoteWorkID: job.workID)
+            }
+            ensureTakeThumbnail(for: take)
+            return true
+        } catch {
+            if liveIndex() != nil { shotErrorByID[id] = "原任务待确认，请稍后再查。\(error.localizedDescription)" }
+            return false
         }
     }
 
@@ -2863,17 +2993,21 @@ final class WuMindShortDramaStore: ObservableObject {
         }
         isRunningQA = true
         qaProgressText = "准备质检 \(renderedIDs.count) 个镜头…"
-        Task { @MainActor [weak self] in
+        let pid = project.id, owner = activeOwnerID, session = chatStore.managedSessionID
+        qaTask = Task { @MainActor [weak self] in
             defer {
-                self?.isRunningQA = false
-                self?.qaProgressText = ""
+                if !Task.isCancelled {
+                    self?.isRunningQA = false
+                    self?.qaProgressText = ""
+                    self?.qaTask = nil
+                }
             }
             guard let self else { return }
             var passCount = 0
             var warnCount = 0
             var failCount = 0
             for (idx, sid) in renderedIDs.enumerated() {
-                if Task.isCancelled { break }
+                guard !Task.isCancelled, self.activeOwnerID == owner, self.project.id == pid, chatStore.managedSessionID == session else { return }
                 self.qaProgressText = "正在质检 \(idx + 1)/\(renderedIDs.count) 镜（时长/黑屏/台词ASR\(includeVisionAudit ? "/视觉" : "")）…"
                 if let report = await self.runAutomatedShotQA(shotID: sid, includeVisionAudit: includeVisionAudit, using: chatStore) {
                     switch report.status {
@@ -2884,6 +3018,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     }
                 }
             }
+            guard !Task.isCancelled, self.activeOwnerID == owner, self.project.id == pid else { return }
             self.lastNotice = "自动质检完成：通过 \(passCount) · 待复核 \(warnCount) · 未通过 \(failCount)。"
             if failCount == 0 && warnCount == 0 { Haptics.success() } else { Haptics.warning() }
         }
@@ -2940,20 +3075,11 @@ final class WuMindShortDramaStore: ObservableObject {
             return shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
         }()
         if !expectedLine.isEmpty {
-            if chatStore.channel == .managed && chatStore.hasGatewayURL {
+            if cloudAudioEnabled && chatStore.channel == .managed && chatStore.hasGatewayURL {
                 if let audioData = await Self.extractAudioM4AData(from: videoURL) {
                     do {
                         let token = try await chatStore.ensureManagedAccount()
-                        let asr = try await WuMindGatewayClient().transcribeManagedAudio(
-                            gatewayURL: chatStore.gatewayBaseURL,
-                            userToken: token,
-                            audioData: audioData,
-                            filename: "qa_\(shotID.uuidString.prefix(8)).m4a",
-                            mimeType: "audio/mp4",
-                            model: "whisper-1",
-                            language: "zh",
-                            idempotencyKey: "qa-asr-\(take.id.uuidString.prefix(12))"
-                        )
+                        let asr = try await transcribe(gateway: chatStore.gatewayBaseURL, token: token, audio: audioData)
                         transcriptText = asr.text
                         let eval = WuMindShortDramaEngine.evaluateDialogueTranscript(
                             expected: expectedLine,
@@ -3156,7 +3282,7 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     func shootAllUnrenderedShots() {
-        let unrenderedIDs = project.shots.filter { !$0.isRendered && !$0.isLocked }.map(\.id)
+        let unrenderedIDs = project.shots.filter { !$0.isRendered && !$0.isLocked && !$0.hasPendingVideo }.map(\.id)
         guard !unrenderedIDs.isEmpty else {
             lastNotice = "所有未锁定分镜均已出片，无需重复生成。"
             return
@@ -3166,13 +3292,20 @@ final class WuMindShortDramaStore: ObservableObject {
 
     private func shootBatchShots(targetIDs: [UUID], label: String) {
         let filteredIDs = targetIDs.filter { tid in
-            guard let s = project.shots.first(where: { $0.id == tid }), !s.isLocked else { return false }
+            guard let s = project.shots.first(where: { $0.id == tid }), !s.isLocked, !s.hasPendingVideo,
+                  shotRunTokens[tid] == nil, takeBatches[tid] == nil else { return false }
             return activeShotProgressByID[tid] == nil && shotTasksByID[tid] == nil
         }
         guard !isBatchShooting, !filteredIDs.isEmpty else {
             if !isBatchShooting && !targetIDs.isEmpty {
                 lastNotice = "所选镜头已锁定或正在生成中，无需重复提交。"
             }
+            return
+        }
+        if WuMindStore.shared.channel == .managed && project.shots.contains(where: {
+            filteredIDs.contains($0.id) && resolvedManagedVideoModel(for: $0) == nil
+        }) {
+            lastError = "部分分镜所选模型不可用，已暂停。请重新选择模型。"
             return
         }
         batchShootTask?.cancel()
@@ -3186,6 +3319,8 @@ final class WuMindShortDramaStore: ObservableObject {
         let total = targetIDs.count
         let concurrency = project.sequentialContinuityMode ? 1 : max(1, min(4, maxParallelShots))
         let useSequential = project.sequentialContinuityMode
+        let channel = WuMindStore.shared.channel, gateway = WuMindStore.shared.gatewayBaseURL
+        let session = WuMindStore.shared.managedSessionID
         beginBackgroundProtection(name: "WuMindShortDramaBatchParallel")
 
         batchShootTask = Task { @MainActor [weak self] in
@@ -3333,16 +3468,20 @@ final class WuMindShortDramaStore: ObservableObject {
                         }
                     }
                     self.batchProgressText = "③ 连贯接力拍摄第 \(i + 1)/\(orderedTargetIDs.count) 镜（已完成 \(doneCount) · 失败 \(failedCount)）"
-                    let ok = await self.executeSingleShotForPool(shotID: sid)
+                    let ok = await self.executeSingleShotForPool(shotID: sid, channel: channel, gateway: gateway, session: session)
                     if ok {
                         doneCount += 1
                     } else {
                         failedCount += 1
+                        if self.project.shots.contains(where: { $0.id == sid && $0.hasPendingVideo }) {
+                            self.lastNotice = "已暂停接力拍摄，请先查询原任务。"
+                            return
+                        }
                     }
                 }
                 if !Task.isCancelled {
                     if failedCount == 0 {
-                        self.lastNotice = "连贯接力拍摄完成（\(doneCount)/\(total) 镜全部出片），可前往「3 剪辑成片」合成 \(self.project.resolution.shortLabel) MP4。"
+                        self.lastNotice = "连贯接力拍摄完成（\(doneCount)/\(total) 镜全部出片），可前往「成片」合成 \(self.project.resolution.shortLabel) MP4。"
                         Haptics.success()
                     } else {
                         self.lastNotice = "连贯接力拍摄结束：成功 \(doneCount)/\(total) 镜，失败 \(failedCount) 镜（可点「重试失败镜头」一键补拍）。"
@@ -3390,14 +3529,14 @@ final class WuMindShortDramaStore: ObservableObject {
                 onStep: onUpdate
             ) { [weak self] sid in
                 guard let self else { return false }
-                return await self.executeSingleShotForPool(shotID: sid)
+                return await self.executeSingleShotForPool(shotID: sid, channel: channel, gateway: gateway, session: session)
             }
             let doneCount = poolResult.done
             let failedCount = poolResult.failed
 
             if !Task.isCancelled {
                 if failedCount == 0 {
-                    self.lastNotice = "并发拍摄完成（\(doneCount)/\(total) 镜全部出片），可前往「3 剪辑成片」合成 \(self.project.resolution.shortLabel) MP4。"
+                    self.lastNotice = "并发拍摄完成（\(doneCount)/\(total) 镜全部出片），可前往「成片」合成 \(self.project.resolution.shortLabel) MP4。"
                     Haptics.success()
                 } else {
                     self.lastNotice = "并发拍摄结束：成功 \(doneCount)/\(total) 镜，失败 \(failedCount) 镜（可点「重试失败镜头」一键补拍）。"
@@ -3430,6 +3569,7 @@ final class WuMindShortDramaStore: ObservableObject {
         project.resolution = resolution
         project.aspectRatio = aspectRatio
 
+        let channel = chatStore.channel, session = chatStore.managedSessionID, gateway = chatStore.gatewayBaseURL
         fullPipelineTask = Task { @MainActor [weak self] in
             defer { self?.isRunningFullPipeline = false }
             guard let self else { return }
@@ -3448,11 +3588,19 @@ final class WuMindShortDramaStore: ObservableObject {
             self.project.aspectRatio = aspectRatio
             self.persistProject()
 
+            guard channel == chatStore.channel, session == chatStore.managedSessionID, gateway == chatStore.gatewayBaseURL else {
+                self.lastError = "通道或账号已变更，脚本已保留，请重新确认拍摄。"
+                return
+            }
             self.shootAllUnrenderedShots()
             if let bTask = self.batchShootTask {
                 await bTask.value
             }
             guard !Task.isCancelled, WuMindShortDramaEngine.renderedShotCount(for: self.project) > 0 else { return }
+            guard self.project.shots.allSatisfy({ $0.isRendered && !$0.hasPendingVideo }) else {
+                self.lastNotice = "部分镜头未完成，已暂停自动导出。可在成片页手动导出粗剪。"
+                return
+            }
             self.exportRoughCutMP4()
             if let eTask = self.exportTask {
                 await eTask.value
@@ -3731,6 +3879,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 hydrated.aspectRatio = targetAspect
                 hydrated.defaultManagedModelID = targetDefaultModel
                 hydrated.audioMode = targetAudioMode
+                hydrated.budgetCapYuan = prevProject.budgetCapYuan
                 self.project = hydrated
                 self.takeThumbnails.removeAll()
                 self.shotErrorByID.removeAll()
@@ -3742,7 +3891,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 let continuityIssues = WuMindShortDramaEngine.auditStoryboardContinuityAndOverlap(for: hydrated)
                 let issueSuffix = continuityIssues.isEmpty
                     ? ""
-                    : "；检测到 \(continuityIssues.count) 处相邻镜重叠/时序风险，可点「一键 AI 修复重镜/时序」"
+                    : "；检测到 \(continuityIssues.count) 处相邻镜重叠/时序风险，可点「一键 修复重镜/时序」"
                 self.lastNotice = "已用 \(modelLabel) 导入脚本《\(title)》（\(mode.shortLabel)），共拆解 \(hydrated.shots.count) 镜\(issueSuffix)。"
                 Haptics.success()
             } catch is CancellationError {
@@ -3879,7 +4028,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     defaultEngine: preferredEngine,
                     using: chatStore
                 ) else {
-                    self?.lastError = "AI 编剧返回格式异常，已保留当前剧集与创意输入，请重试。"
+                    self?.lastError = "编剧返回格式异常，已保留当前剧集与创意输入，请重试。"
                     Haptics.warning()
                     return
                 }
@@ -3894,6 +4043,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 hydrated.aspectRatio = targetAspect
                 hydrated.defaultManagedModelID = targetDefaultModel
                 hydrated.audioMode = targetAudioMode
+                hydrated.budgetCapYuan = prevProject.budgetCapYuan
                 self.project = hydrated
                 self.takeThumbnails.removeAll()
                 self.shotErrorByID.removeAll()
@@ -3902,7 +4052,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 self.lastStoryboardSucceeded = true
                 self.persistProject()
                 let title = WuMindShortDramaEngine.sanitizedProjectTitle(hydrated.title)
-                self.lastNotice = "已用 AI 撰写新剧《\(title)》共 \(hydrated.shots.count) 镜详细脚本（上个剧集已保留在顶部剧集菜单）。"
+                self.lastNotice = "已用 撰写新剧《\(title)》共 \(hydrated.shots.count) 镜详细脚本（上个剧集已保留在顶部剧集菜单）。"
                 Haptics.success()
             } catch is CancellationError {
                 self?.lastStoryboardSucceeded = false
@@ -3910,7 +4060,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 guard let self else { return }
                 self.lastStoryboardSucceeded = false
                 let errText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                self.lastError = "AI 编剧调用失败（\(errText)），已保留当前剧集与创意输入，请检查网络或切换模型后重试。"
+                self.lastError = "编剧调用失败（\(errText)），已保留当前剧集与创意输入，请检查网络或切换模型后重试。"
                 Haptics.warning()
             }
         }
@@ -4037,7 +4187,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     defaultEngine: preferredEngine,
                     using: chatStore
                 ) else {
-                    self?.lastError = "第 \(nextEpNum) 集 AI 续写返回格式异常，已保留当前剧集，请重试。"
+                    self?.lastError = "第 \(nextEpNum) 集 续写返回格式异常，已保留当前剧集，请重试。"
                     Haptics.warning()
                     return
                 }
@@ -4064,7 +4214,7 @@ final class WuMindShortDramaStore: ObservableObject {
             } catch {
                 guard let self else { return }
                 let errText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                self.lastError = "第 \(nextEpNum) 集 AI 续写失败（\(errText)），已保留当前剧集，请检查网络或切换模型后重试。"
+                self.lastError = "第 \(nextEpNum) 集 续写失败（\(errText)），已保留当前剧集，请检查网络或切换模型后重试。"
                 Haptics.warning()
             }
         }
@@ -4131,6 +4281,10 @@ final class WuMindShortDramaStore: ObservableObject {
         guard let target = allList.first(where: { $0.id == episodeID }) else {
             return
         }
+        guard !target.shots.contains(where: \.hasPendingVideo) else {
+            lastError = "本集仍有待确认任务，请先查询。"
+            return
+        }
         if project.id == episodeID {
             cancelActiveTask()
         }
@@ -4179,6 +4333,10 @@ final class WuMindShortDramaStore: ObservableObject {
         }
         let targets = allList.filter { $0.seriesID == seriesID }
         guard !targets.isEmpty else { return }
+        guard !targets.contains(where: { $0.shots.contains(where: \.hasPendingVideo) }) else {
+            lastError = "本系列仍有待确认任务，请先查询。"
+            return
+        }
         let seriesName = WuMindShortDramaEngine.sanitizedProjectTitle(targets.first?.seriesTitle ?? targets.first?.title ?? "未命名短剧")
         if project.seriesID == seriesID {
             cancelActiveTask()
@@ -4330,10 +4488,11 @@ final class WuMindShortDramaStore: ObservableObject {
         updatedDialogue: String?,
         bypassReferenceImages: Bool = false
     ) {
-        shotTasksByID[shotID]?.cancel()
+        guard shotRunTokens[shotID] == nil, shotTasksByID[shotID] == nil, takeBatches[shotID] == nil else { return }
         shotErrorByID.removeValue(forKey: shotID)
         let t = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { if !Task.isCancelled { self.shotTasksByID[shotID] = nil } }
             _ = await self.executeSingleShot(
                 shotID: shotID,
                 engine: engine,
@@ -4351,7 +4510,11 @@ final class WuMindShortDramaStore: ObservableObject {
 
     /// Updates ONLY the audio track of an already-rendered shot (free — never regenerates video or spends video credits).
     @MainActor
-    func redubShotAudioOnly(shotID: UUID) {
+    func redubShotAudioOnly(shotID: UUID, cloud: Bool = false) {
+        guard !cloud || (cloudAudioEnabled && WuMindStore.shared.channel == .managed && WuMindStore.shared.hasGatewayURL) else {
+            lastError = "请先开启云端音频。"
+            return
+        }
         guard let shotIdx = project.shots.firstIndex(where: { $0.id == shotID }),
               let take = project.shots[shotIdx].activeTake else {
             lastError = "本镜尚未出片，请先生成画面后再更新声音。"
@@ -4399,18 +4562,18 @@ final class WuMindShortDramaStore: ObservableObject {
             return
         }
 
-        shotTasksByID[shotID]?.cancel()
+        guard shotRunTokens[shotID] == nil, shotTasksByID[shotID] == nil, takeBatches[shotID] == nil else { return }
         shotErrorByID.removeValue(forKey: shotID)
         let runToken = UUID()
         shotRunTokens[shotID] = runToken
-        activeShotProgressByID[shotID] = .init(stage: "正在免费更新本镜声音…", percent: 35, elapsedSeconds: 0)
+        activeShotProgressByID[shotID] = .init(stage: "正在更新本镜声音…", percent: 35, elapsedSeconds: 0)
         activeShotGenerationID = shotID
         activeShotProgress = activeShotProgressByID[shotID]
         beginBackgroundProtection(name: "WuMindShortDramaRedub")
 
         let emotionTone = shot.emotionTone
         let store = WuMindStore.shared
-        let useManaged = store.channel == .managed && store.hasGatewayURL
+        let useManaged = cloud && store.channel == .managed && store.hasGatewayURL
         let gatewayBaseURL = store.gatewayBaseURL
         let takeID = take.id
         let takeNumber = take.takeNumber
@@ -4456,7 +4619,7 @@ final class WuMindShortDramaStore: ObservableObject {
             }
 
             guard !dialogue.isEmpty || hasMultiBeats else {
-                self.lastError = "当前镜头没有台词，无法生成云端配音。"
+                self.lastError = "请先填写台词。"
                 Haptics.warning()
                 return
             }
@@ -4500,7 +4663,7 @@ final class WuMindShortDramaStore: ObservableObject {
             }
             guard let voURL = synthesizedURL else {
                 guard !Task.isCancelled, self.shotRunTokens[shotID] == runToken else { return }
-                self.lastError = "云端配音合成失败，请检查网络或通道设置后重试。"
+                self.lastError = "配音未完成，请检查语音设置和可用预算。"
                 Haptics.warning()
                 return
             }
@@ -4532,7 +4695,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     self.exportedMP4URL = nil
                     self.lastExportSummary = nil
                     self.persistProject()
-                    self.lastNotice = "已免费更新本镜配音（\(voicePreset.displayName) · 未重拍画面）。"
+                    self.lastNotice = "已更新本镜配音（\(useManaged ? voicePreset.displayName : "本机语音")）。"
                     Haptics.success()
                 }
             } catch is CancellationError {
@@ -4559,26 +4722,29 @@ final class WuMindShortDramaStore: ObservableObject {
         bypassReferenceImages: Bool = false
     ) async -> Bool {
         guard let shot = project.shots.first(where: { $0.id == shotID }) else { return false }
+        guard !Task.isCancelled, shotRunTokens[shotID] == nil else { return false }
+        guard !shot.hasPendingVideo else {
+            let reason = "原任务仍待确认，请先点「恢复原任务」。"
+            shotErrorByID[shotID] = reason
+            if !suppressGlobalError { lastError = reason }
+            return false
+        }
+        let owner = activeOwnerID
+        let initialAccount = WuMindStore.shared.managedAccountID
+        let initialSession = WuMindStore.shared.managedSessionID
         let useManaged = WuMindStore.shared.channel == .managed
         let managedModel: WuMindCatalogModel? = {
             guard useManaged else { return nil }
             let videoModels = WuMindStore.shared.enabledManagedVideoModels
-            if let overrideID = preferredManagedModelID?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !overrideID.isEmpty,
-               let exact = videoModels.first(where: { $0.id == overrideID }) {
-                return exact
+            if let overrideID = preferredManagedModelID?.trimmingCharacters(in: .whitespacesAndNewlines), !overrideID.isEmpty {
+                return videoModels.first(where: { $0.id == overrideID })
             }
-            if let shotIDPref = shot.preferredManagedModelID?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !shotIDPref.isEmpty,
-               let exact = videoModels.first(where: { $0.id == shotIDPref }) {
-                return exact
-            }
-            return resolvedManagedVideoModel(for: shot) ?? managedCatalogModel(for: engine) ?? videoModels.first
+            return resolvedManagedVideoModel(for: shot)
         }()
 
         if useManaged {
             guard managedModel != nil else {
-                let msg = "内置通道尚无可用的视频模型，请先在模型广场启用或检查余额。"
+                let msg = "所选视频模型不可用，请先在分镜里重新选定模型。"
                 shotErrorByID[shotID] = msg
                 if !suppressGlobalError { lastError = msg }
                 return false
@@ -4705,19 +4871,14 @@ final class WuMindShortDramaStore: ObservableObject {
         let projectID = currentProject.id
         let shotTitle = shot.title
         let gatewayBaseURL = WuMindStore.shared.gatewayBaseURL
-        let existingPendingJobID = (!isReshoot
-            ? shot.pendingGatewayJobID?.trimmingCharacters(in: .whitespacesAndNewlines)
-            : nil)
-        let isResumingExistingJob = (existingPendingJobID?.isEmpty == false)
-        let idempotencyKey: String = {
-            if !isReshoot,
-               let savedKey = shot.pendingIdempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !savedKey.isEmpty {
-                return savedKey
-            }
-            let attemptNonce = UUID().uuidString.prefix(6)
-            return "drama-\(projectID.uuidString.prefix(8))-\(shotID.uuidString.prefix(8))-t\(nextTakeNumber)-\(bypassReferenceImages ? "noref" : "ref")-\(attemptNonce)"
-        }()
+        func isCurrentRun() -> Bool {
+            let store = WuMindStore.shared
+            return !Task.isCancelled && self.activeOwnerID == owner && self.project.id == projectID
+                && self.shotRunTokens[shotID] == runToken && self.project.shots.contains(where: { $0.id == shotID })
+                && (store.channel == .managed) == useManaged
+                && (!useManaged || (store.gatewayBaseURL == gatewayBaseURL && store.managedAccountID == initialAccount && store.managedSessionID == initialSession))
+        }
+        let idempotencyKey = "drama-\(UUID().uuidString)"
         let taskChainID = "drama-\(projectID.uuidString)"
         let rawModelSupportsRef: Bool = {
             if let managedModel {
@@ -4760,7 +4921,8 @@ final class WuMindShortDramaStore: ObservableObject {
             ],
             status: "in_progress",
             progress: 8,
-            idempotencyKey: idempotencyKey
+            idempotencyKey: idempotencyKey,
+            syncToCloud: !useManaged
         )
         let workID = workItem.id
 
@@ -4783,11 +4945,13 @@ final class WuMindShortDramaStore: ObservableObject {
         var submittedJobID: String? = nil
         var submittedUpstreamRoute: String? = nil
         var upstreamConfirmedFailed = false
+        var attemptedSubmission = false
         do {
+            let videoHold = try reserveCost(estimatedCost)
+            defer { budget.release(videoHold) }
             // Gate 5: Never silently bypass reference-image locking on managed Seedance without user opt-in
             let isSeedanceManaged = useManaged && (managedModel?.id.lowercased().contains("doubao-seedance") == true)
-            if !isResumingExistingJob,
-               isSeedanceManaged,
+            if isSeedanceManaged,
                currentProject.autoLockCharacterPortraits,
                !bypassReferenceImages,
                !currentProject.allowSilentRefFallback {
@@ -4799,7 +4963,7 @@ final class WuMindShortDramaStore: ObservableObject {
             var usedKeyframeAnchor = false
 
             // Gate 4: Enforce hard budget cap INCLUDING upcoming portrait/keyframe prep BEFORE generating any images
-            if !isResumingExistingJob, let cap = self.project.budgetCapYuan, cap > 0 {
+            if let cap = self.project.budgetCapYuan, cap > 0 {
                 let prepUnit = self.estimatedPrepImageCostYuan()
                 var requiredPrepCost = 0.0
                 if !effectiveBypassRef, useManaged, currentProject.autoLockCharacterPortraits, character != nil {
@@ -4824,7 +4988,7 @@ final class WuMindShortDramaStore: ObservableObject {
             }
 
             // Gate 8: Skip Stage 0 portrait/keyframe prep completely when recovering an already-submitted cloud video job
-            if !isResumingExistingJob {
+            do {
                 if !effectiveBypassRef, useManaged, currentProject.autoLockCharacterPortraits, let char = character {
                     let appearingInShot = WuMindShortDramaEngine.appearingCharacters(in: shot, project: currentProject)
                     for castMember in appearingInShot where (castMember.referenceImageBase64?.isEmpty != false) {
@@ -4963,6 +5127,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     preservedVoiceLabel: latestChar?.voicePreset.displayName
                 )
 
+            guard isCurrentRun() else { throw CancellationError() }
             var mp4Data: Data
             let resolvedModelID: String
             var remoteWorkID: String? = nil
@@ -4990,58 +5155,57 @@ final class WuMindShortDramaStore: ObservableObject {
                     ? self.shotMotionBrushByID[shotID]
                     : nil
                 let submitted: WuMindManagedVideoJob
-                if let resumeID = existingPendingJobID, !resumeID.isEmpty {
-                    setShotProgress(.init(
-                        stage: "正在恢复原云端任务 \(resumeID.prefix(8))（0 重复扣费）…",
-                        percent: 20,
-                        elapsedSeconds: 0
-                    ))
-                    submitted = try await client.fetchManagedVideoStatus(
-                        gatewayURL: gatewayBaseURL,
-                        userToken: gatewayUserToken,
-                        jobID: resumeID
-                    )
-                } else {
-                    // Gate 8: Persist stable idempotencyKey BEFORE network submit so crashes/timeouts reuse the same key.
-                    if let liveIdx = self.project.shots.firstIndex(where: { $0.id == shotID }) {
-                        self.project.shots[liveIdx].pendingIdempotencyKey = idempotencyKey
-                        self.project.shots[liveIdx].pendingModelID = managedModel.id
-                        self.project.shots[liveIdx].pendingRequestedSeconds = durationInt
-                        self.project.shots[liveIdx].pendingSubmittedAt = Date()
-                        self.project.updatedAt = Date()
-                        self.persistProject()
-                    }
-                    submitted = try await client.submitManagedVideo(
-                        gatewayURL: gatewayBaseURL,
-                        userToken: gatewayUserToken,
-                        modelID: managedModel.id,
-                        prompt: finalPlan.finalGenerationPrompt,
-                        seconds: durationInt,
-                        size: wireSize,
-                        idempotencyKey: idempotencyKey,
-                        inputReference: passInputRef,
-                        firstFrame: passFirstFrame,
-                        lastFrame: passLastFrame,
-                        referenceImages: subjectRefURIs,
-                        soundEnabled: requestNativeAudio,
-                        resolution: effectiveResolution.rawValue,
-                        aspectRatio: effectiveAspect.rawValue,
-                        cameraControl: shotCameraControl,
-                        motionBrush: shotMotionBrush,
-                        returnLastFrame: true,
-                        allowRealPersonTextFallback: self.project.allowSilentRefFallback,
-                        regionEdit: shot.regionEditSpec
-                    )
-                    if let liveIdx = self.project.shots.firstIndex(where: { $0.id == shotID }) {
-                        self.project.shots[liveIdx].pendingGatewayJobID = submitted.id
-                        self.project.shots[liveIdx].pendingModelID = managedModel.id
-                        self.project.shots[liveIdx].pendingRequestedSeconds = durationInt
-                        self.project.shots[liveIdx].pendingSubmittedAt = Date()
-                        self.project.shots[liveIdx].pendingIdempotencyKey = idempotencyKey
-                        self.project.updatedAt = Date()
-                        self.persistProject()
-                    }
+                guard isCurrentRun(), let liveIdx = project.shots.firstIndex(where: { $0.id == shotID && !$0.hasPendingVideo }),
+                      let origin = WuMindManagedVideoSubmission(gateway: gatewayBaseURL, accountID: accountID, idempotencyKey: idempotencyKey),
+                      Self.projectJSONURL(ownerID: owner, create: true) != nil, Self.seriesJSONURL(ownerID: owner, create: true) != nil
+                else { throw AIVideoToolError.generationFailed("无法保存提交记录，已暂停。") }
+                let failures = Self.diskWriter.failedWrites
+                project.shots[liveIdx].pendingSubmission = WuMindDramaSubmission(origin: origin, workID: workID,
+                    engine: engine, estimatedYuan: estimatedCost, prompt: finalPlan.finalGenerationPrompt,
+                    usedReference: hasRefLocked, usedKeyframe: usedKeyframeAnchor && hasRefLocked)
+                project.shots[liveIdx].pendingIdempotencyKey = idempotencyKey
+                project.shots[liveIdx].pendingModelID = managedModel.id
+                project.shots[liveIdx].pendingRequestedSeconds = durationInt
+                project.shots[liveIdx].pendingSubmittedAt = Date()
+                budget.release(videoHold)
+                persistProject()
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    Self.diskWriter.perform { done.resume() }
                 }
+                guard isCurrentRun(), store.managedSessionToken == gatewayUserToken,
+                      project.shots.contains(where: { $0.id == shotID && $0.pendingIdempotencyKey == idempotencyKey }),
+                      Self.diskWriter.failedWrites == failures,
+                      WuMindWorksStore.shared.prepareManagedVideoSubmission(id: workID, gateway: gatewayBaseURL,
+                          accountID: accountID, idempotencyKey: idempotencyKey) else {
+                    throw AIVideoToolError.generationFailed("提交记录未保存或账号已变化，未发送请求。")
+                }
+                attemptedSubmission = true
+                submitted = try await client.submitManagedVideo(
+                    gatewayURL: gatewayBaseURL,
+                    userToken: gatewayUserToken,
+                    modelID: managedModel.id,
+                    prompt: finalPlan.finalGenerationPrompt,
+                    seconds: durationInt,
+                    size: wireSize,
+                    idempotencyKey: idempotencyKey,
+                    inputReference: passInputRef,
+                    firstFrame: passFirstFrame,
+                    lastFrame: passLastFrame,
+                    referenceImages: subjectRefURIs,
+                    soundEnabled: requestNativeAudio,
+                    resolution: effectiveResolution.rawValue,
+                    aspectRatio: effectiveAspect.rawValue,
+                    cameraControl: shotCameraControl,
+                    motionBrush: shotMotionBrush,
+                    returnLastFrame: true,
+                    allowRealPersonTextFallback: self.project.allowSilentRefFallback,
+                    regionEdit: shot.regionEditSpec
+                )
+                guard isCurrentRun(), let index = project.shots.firstIndex(where: {
+                    $0.id == shotID && $0.pendingIdempotencyKey == idempotencyKey
+                }) else { throw CancellationError() }
+                project.shots[index].pendingGatewayJobID = submitted.id
+                persistProject()
                 submittedJobID = submitted.id
                 submittedUpstreamRoute = submitted.upstreamRoute
                 remoteWorkID = submitted.workID
@@ -5065,24 +5229,19 @@ final class WuMindShortDramaStore: ObservableObject {
                     // Adaptive fast polling: 2.0s early, 3.0s mid, 4.5s late
                     let sleepNs: UInt64 = elapsed < 30 ? 2_000_000_000 : (elapsed < 120 ? 3_000_000_000 : 4_500_000_000)
                     try await Task.sleep(nanoseconds: sleepNs)
+                    guard isCurrentRun(), store.managedSessionToken == gatewayUserToken else { throw CancellationError() }
                     currentJob = try await client.fetchManagedVideoStatus(
                         gatewayURL: gatewayBaseURL,
                         userToken: gatewayUserToken,
                         jobID: submitted.id
                     )
                 }
+                guard isCurrentRun(), currentJob.id == submitted.id else { throw CancellationError() }
                 if currentJob.isFailed {
                     upstreamConfirmedFailed = true
                     throw AIVideoToolError.generationFailed(currentJob.error ?? "云端视频生成失败。")
                 }
-                if let billing = currentJob.billing {
-                    let billedVal = (billing.adminExempt == true)
-                        ? (billing.upstreamCostYuan ?? estimatedCost)
-                        : billing.costYuan
-                    if billedVal > 0 || billing.adminExempt != true {
-                        settledVideoCost = billedVal
-                    }
-                }
+                settledVideoCost = currentJob.billing?.costYuan ?? (currentJob.adminExempt == true ? 0 : estimatedCost)
                 setShotProgress(.init(stage: "正在下载生成的 MP4 片段…", percent: 95, elapsedSeconds: Date().timeIntervalSince(pollStart)))
                 mp4Data = try await client.downloadManagedVideoContent(
                     gatewayURL: gatewayBaseURL,
@@ -5189,7 +5348,8 @@ final class WuMindShortDramaStore: ObservableObject {
             }
 
             try Task.checkCancellation()
-            let filename = "shot_\(shotID.uuidString.prefix(8))_take\(nextTakeNumber).mp4"
+            guard isCurrentRun() else { throw CancellationError() }
+            let filename = "shot_\(shotID.uuidString)_\(runToken.uuidString).mp4"
             let dir = Self.projectMediaDir(projectID: projectID, create: true)
             let fileURL = dir.appendingPathComponent(filename)
             try mp4Data.write(to: fileURL, options: [.atomic, .completeFileProtection])
@@ -5211,7 +5371,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 return effectiveDialogue
             }()
             var nativeTranscriptAudit: WuMindShortDramaEngine.WuMindDialogueTranscriptAudit? = nil
-            if audioMode == .smartAuto,
+            if cloudAudioEnabled, isCurrentRun(), audioMode == .smartAuto,
                hasNativeAudio,
                !expectedSpokenLine.isEmpty,
                useManaged,
@@ -5228,16 +5388,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     }
                     if let token = asrToken {
                         do {
-                            let asr = try await WuMindGatewayClient().transcribeManagedAudio(
-                                gatewayURL: gatewayBaseURL,
-                                userToken: token,
-                                audioData: audioData,
-                                filename: "stage4_\(shotID.uuidString.prefix(8)).m4a",
-                                mimeType: "audio/mp4",
-                                model: "whisper-1",
-                                language: "zh",
-                                idempotencyKey: "stage4-asr-\(shotID.uuidString.prefix(8))-\(nextTakeNumber)"
-                            )
+                            let asr = try await transcribe(gateway: gatewayBaseURL, token: token, audio: audioData)
                             nativeTranscriptAudit = WuMindShortDramaEngine.evaluateDialogueTranscript(
                                 expected: expectedSpokenLine,
                                 actual: asr.text,
@@ -5259,15 +5410,10 @@ final class WuMindShortDramaStore: ObservableObject {
             var hasDubbedAudio = false
             var preservedRawFilename: String? = nil
             let measuredPreDub = await Self.measureActualVideoDurationSeconds(url: fileURL) ?? Double(durationInt)
+            guard isCurrentRun() else { throw CancellationError() }
             if shouldAutoDub {
-                let dubStage: String = {
-                    if autoDubbedForMismatch {
-                        return "原声与台词不符，正在自动替换为精准云端角色配音…"
-                    }
-                    return !hasNativeAudio
-                        ? "检测到无有效声音，正在用云端情感配音完整补全…"
-                        : "正在合成角色专属云端情感配音…"
-                }()
+                let useCloud = cloudAudioEnabled && useManaged
+                let dubStage = useCloud ? "正在合成云端配音…" : "正在合成本机配音…"
                 setShotProgress(.init(
                     stage: dubStage,
                     percent: 97,
@@ -5279,7 +5425,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 defer { try? FileManager.default.removeItem(at: dubTempDir) }
 
                 var ttsToken: String? = gatewayUserTokenForTTS
-                if useManaged && ttsToken == nil {
+                if useCloud && ttsToken == nil {
                     ttsToken = try? await WuMindStore.shared.ensureManagedAccount()
                 }
                 let synthesizedURL: URL?
@@ -5292,7 +5438,7 @@ final class WuMindShortDramaStore: ObservableObject {
                         shotDurationSeconds: measuredPreDub,
                         tempDir: dubTempDir,
                         shotIndex: nextTakeNumber,
-                        gatewayURL: useManaged ? gatewayBaseURL : nil,
+                        gatewayURL: useCloud ? gatewayBaseURL : nil,
                         gatewayUserToken: ttsToken
                     )
                 } else {
@@ -5305,7 +5451,7 @@ final class WuMindShortDramaStore: ObservableObject {
                         suggestedSpeed: postDubAudit.suggestedTTSSpeed,
                         tempDir: dubTempDir,
                         shotIndex: nextTakeNumber,
-                        gatewayURL: useManaged ? gatewayBaseURL : nil,
+                        gatewayURL: useCloud ? gatewayBaseURL : nil,
                         gatewayUserToken: ttsToken
                     )
                 }
@@ -5336,6 +5482,9 @@ final class WuMindShortDramaStore: ObservableObject {
                 }
             }
 
+            if shouldAutoDub && !hasDubbedAudio && isCurrentRun() {
+                self.lastError = "画面已保留，配音未完成。请检查台词时长、语音设置和预算，无需重拍。"
+            }
             let measuredDuration = await Self.measureActualVideoDurationSeconds(url: fileURL) ?? measuredPreDub
             let take = WuMindShotTake(
                 takeNumber: nextTakeNumber,
@@ -5359,6 +5508,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 actualCostYuan: settledVideoCost
             )
 
+            guard isCurrentRun() else { throw CancellationError() }
             let beforeSnapshot = self.project
             self.project = WuMindShortDramaEngine.applySingleShotTake(
                 project: self.project,
@@ -5370,11 +5520,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 keepDialogueAndVoice: keepDialogueAndVoice
             )
             if let liveIdx = self.project.shots.firstIndex(where: { $0.id == shotID }) {
-                self.project.shots[liveIdx].pendingGatewayJobID = nil
-                self.project.shots[liveIdx].pendingModelID = nil
-                self.project.shots[liveIdx].pendingRequestedSeconds = nil
-                self.project.shots[liveIdx].pendingSubmittedAt = nil
-                self.project.shots[liveIdx].pendingIdempotencyKey = nil
+                self.project.shots[liveIdx].clearPendingVideo()
             }
             self.recordActualSpendYuan(settledVideoCost)
             let audit = WuMindProjectRevisionEngine.auditShortDramaSingleShotReshoot(
@@ -5407,42 +5553,26 @@ final class WuMindShortDramaStore: ObservableObject {
                 Haptics.success()
             }
             return true
-        } catch is CancellationError {
-            if let jobID = submittedJobID, !jobID.isEmpty {
-                WuMindWorksStore.shared.markStatusUnconfirmed(
-                    id: workID,
-                    upstreamJobID: jobID,
-                    message: "任务已中断，任务号 \(jobID) 可能仍在云端生成，请在工作台点击「恢复查询」，不会重复扣费。"
-                )
-            } else {
-                WuMindWorksStore.shared.failWork(id: workID, errorMessage: "用户已取消提交")
-            }
-            return false
         } catch {
-            let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            let classification = WuMindVideoJobFailureClassifier.classify(
-                upstreamJobID: submittedJobID,
-                upstreamConfirmedFailed: upstreamConfirmedFailed
-            )
-            if classification == .pollStatusUnconfirmed {
-                let unconfirmedMsg = "暂时无法确认进度（\(msg)）。任务号 \(submittedJobID ?? "") 可能仍在生成，请在分镜页点击「恢复原任务」，不会重复扣费。"
-                WuMindWorksStore.shared.markStatusUnconfirmed(id: workID, upstreamJobID: submittedJobID, message: unconfirmedMsg)
-                self.shotErrorByID[shotID] = unconfirmedMsg
-                if !suppressGlobalError { self.lastError = unconfirmedMsg }
-            } else {
-                if upstreamConfirmedFailed, let liveIdx = self.project.shots.firstIndex(where: { $0.id == shotID }) {
-                    self.project.shots[liveIdx].pendingGatewayJobID = nil
-                    self.project.shots[liveIdx].pendingModelID = nil
-                    self.project.shots[liveIdx].pendingRequestedSeconds = nil
-                    self.project.shots[liveIdx].pendingSubmittedAt = nil
-                    self.project.shots[liveIdx].pendingIdempotencyKey = nil
-                    self.persistProject()
+            guard activeOwnerID == owner, project.id == projectID else { return false }
+            let rejected = upstreamConfirmedFailed || !attemptedSubmission ||
+                (submittedJobID == nil && WuMindManagedVideoSubmission.isDefinitiveRejection(error))
+            let reason: String
+            if rejected {
+                if let index = project.shots.firstIndex(where: { $0.id == shotID && $0.pendingIdempotencyKey == idempotencyKey }) {
+                    project.shots[index].clearPendingVideo()
+                    persistProject()
                 }
-                WuMindWorksStore.shared.failWork(id: workID, errorMessage: msg)
-                self.shotErrorByID[shotID] = msg
-                if !suppressGlobalError { self.lastError = msg }
+                reason = error is CancellationError ? "已取消。" : error.localizedDescription
+                WuMindWorksStore.shared.failWork(id: workID, errorMessage: reason)
+            } else {
+                reason = "原提交结果待确认，请点「恢复原任务」查询，无需重拍。"
+                WuMindWorksStore.shared.markStatusUnconfirmed(id: workID, upstreamJobID: submittedJobID, message: reason)
             }
-            if !suppressGlobalError { Haptics.warning() }
+            if isCurrentRun() {
+                shotErrorByID[shotID] = reason
+                if !suppressGlobalError { lastError = reason; Haptics.warning() }
+            }
             return false
         }
     }
@@ -5469,6 +5599,7 @@ final class WuMindShortDramaStore: ObservableObject {
 
     func updateShot(_ updated: WuMindDramaShot) {
         guard let idx = project.shots.firstIndex(where: { $0.id == updated.id }) else { return }
+        guard canReplaceShot(updated.id), !updated.hasPendingVideo else { return }
         project.shots[idx] = updated
         project.updatedAt = Date()
         exportedMP4URL = nil
@@ -5543,7 +5674,7 @@ final class WuMindShortDramaStore: ObservableObject {
 
         let snapshot = project
         let mediaDir = Self.projectMediaDir(projectID: snapshot.id, create: true)
-        let useManagedTTS = WuMindStore.shared.channel == .managed && WuMindStore.shared.hasGatewayURL
+        let useManagedTTS = cloudAudioEnabled && WuMindStore.shared.channel == .managed && WuMindStore.shared.hasGatewayURL
         let gatewayBaseURL = WuMindStore.shared.gatewayBaseURL
 
         let myToken = UUID()
@@ -5573,12 +5704,20 @@ final class WuMindShortDramaStore: ObservableObject {
                 }
                 try Task.checkCancellation()
                 guard let self, self.exportRunToken == myToken else { return }
+                var current = self.project
+                current.actualSpentYuan = snapshot.actualSpentYuan
+                current.updatedAt = snapshot.updatedAt
+                guard current == snapshot else {
+                    self.lastNotice = "剪辑内容已变更，请重新导出。"
+                    return
+                }
                 let outputURL = summary.url
                 self.exportedMP4URL = outputURL
                 self.lastExportSummary = summary
                 let rendered = summary.includedShotCount
                 let total = summary.totalShotCount
                 // Archive finished MP4 with mapped read to avoid heap OOM spikes on 1080P exports
+                var archived = false
                 if let mp4Data = try? Data(contentsOf: outputURL, options: [.mappedIfSafe]), !mp4Data.isEmpty {
                     let archiveItem = WuMindWorksStore.shared.recordSubmittedTask(
                         workType: .video,
@@ -5593,15 +5732,24 @@ final class WuMindShortDramaStore: ObservableObject {
                         ],
                         status: "in_progress",
                         progress: 95,
-                        idempotencyKey: "drama-export-\(snapshot.id.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
+                        idempotencyKey: "drama-export-\(UUID().uuidString)",
+                        syncToCloud: false
                     )
-                    WuMindWorksStore.shared.completeWork(
+                    archived = WuMindWorksStore.shared.completeWork(
                         id: archiveItem.id,
                         title: "《\(snapshot.title)》短剧成片 (\(rendered)/\(total)镜)",
                         assetData: mp4Data,
                         assetMime: "video/mp4",
                         assetExtension: "mp4"
-                    )
+                    ) != nil
+                    if !archived {
+                        WuMindWorksStore.shared.failWork(id: archiveItem.id, errorMessage: "本机归档失败，请检查剩余存储空间。", syncToCloud: false)
+                    }
+                }
+                guard archived else {
+                    self.lastError = "已导出 MP4，但作品库未保存成功。请先分享存到文件，再检查可用空间。"
+                    Haptics.warning()
+                    return
                 }
                 let durText = String(format: "%.1f", summary.verifiedDurationSeconds)
                 let resTag = "\(snapshot.resolution.shortLabel) \(snapshot.aspectRatio.shortLabel) (\(summary.resolutionLabel))"
@@ -5611,11 +5759,11 @@ final class WuMindShortDramaStore: ObservableObject {
                 )
                 let qaCheck = WuMindShortDramaEngine.buildEpisodeQASummary(for: snapshot)
                 if rendered == total && durationCompliant && qaCheck.failedShots == 0 {
-                    self.lastNotice = "\(resTag) 完整成片导出完成（\(rendered)/\(total) 镜 · 实测 \(durText) 秒，符合严格目标 \(snapshot.targetDurationSeconds)±0.5s），已归档至作品库。"
+                    self.lastNotice = "\(resTag) 完整成片导出完成（\(rendered)/\(total) 镜 · 实测 \(durText) 秒，符合严格目标 \(snapshot.targetDurationSeconds)±0.5s），已保存至本机作品库。"
                 } else if rendered == total && !durationCompliant {
                     self.lastNotice = "\(resTag) 全镜已导出，但时长存在偏差（实测 \(durText) 秒 / 严格目标 \(snapshot.targetDurationSeconds)±0.5s），请在时间轴微调后重导。"
                 } else {
-                    self.lastNotice = "\(resTag) 粗剪 MP4 已导出（已纳入 \(rendered)/\(total) 镜 · 实测 \(durText) 秒），已归档至作品库。"
+                    self.lastNotice = "\(resTag) 粗剪 MP4 已导出（已纳入 \(rendered)/\(total) 镜 · 实测 \(durText) 秒），已保存至本机作品库。"
                 }
                 Haptics.success()
             } catch is CancellationError {
@@ -5629,6 +5777,16 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     func cancelActiveTask() {
+        qaTask?.cancel()
+        qaTask = nil
+        isRunningQA = false
+        qaProgressText = ""
+        resumeTask?.cancel()
+        resumeTask = nil
+        isResumingPendingJobs = false
+        for task in takeBatches.values { task.cancel() }
+        takeBatches.removeAll()
+        exportRunToken = UUID()
         storyboardTask?.cancel()
         storyboardTask = nil
         polishTask?.cancel()
@@ -5646,6 +5804,10 @@ final class WuMindShortDramaStore: ObservableObject {
         fullPipelineTask = nil
         exportTask?.cancel()
         exportTask = nil
+        publishRun = UUID()
+        platformCopyTask?.cancel()
+        platformCopyTask = nil
+        isPolishingPlatformCopy = false
         publishTask?.cancel()
         publishTask = nil
         auditionTask?.cancel()
@@ -5818,115 +5980,9 @@ final class WuMindShortDramaStore: ObservableObject {
         extraSeconds: Int,
         lastFrameDataURI: String?
     ) async -> String? {
-        guard let shotIdx = project.shots.firstIndex(where: { $0.id == shotID }) else {
-            return "未找到目标镜头。"
-        }
-        let store = WuMindStore.shared
-        guard store.channel == .managed, store.hasGatewayURL else {
-            return "当前未启用内置视频网关，无法执行续写。"
-        }
-        let shot = project.shots[shotIdx]
-        let gateway = store.gatewayBaseURL
-        let model = resolvedManagedVideoModel(for: shot)
-        let effRes = shot.preferredResolution ?? project.resolution
-        let safeSecs = max(3, min(10, extraSeconds))
-        let trimmedPrompt = extendPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectivePrompt = trimmedPrompt.isEmpty
-            ? "自然延续上一镜头动作、光影与构图：\(shot.visualPrompt)"
-            : trimmedPrompt
-        do {
-            let token = try await store.ensureManagedAccount()
-            guard store.gatewayBaseURL == gateway else {
-                throw WuMindGatewayClient.GatewayError.invalidGatewayURL
-            }
-            let client = WuMindGatewayClient()
-            var job = try await client.submitManagedVideoExtend(
-                gatewayURL: gateway,
-                userToken: token,
-                sourceJobID: shot.activeTake?.gatewayJobID,
-                modelID: model?.id,
-                prompt: effectivePrompt,
-                seconds: safeSecs,
-                resolution: effRes.rawValue,
-                aspectRatio: project.aspectRatio.rawValue,
-                lastFrameImage: lastFrameDataURI,
-                idempotencyKey: "drama-ext-\(UUID().uuidString.prefix(10))"
-            )
-            while !job.isCompleted && !job.isFailed {
-                try Task.checkCancellation()
-                try await Task.sleep(nanoseconds: 3_000_000_000)
-                job = try await client.fetchManagedVideoStatus(
-                    gatewayURL: gateway,
-                    userToken: token,
-                    jobID: job.id
-                )
-            }
-            if job.isFailed {
-                return job.error ?? "镜头续写失败，预留额度已退还。"
-            }
-            let mp4Data = try await client.downloadManagedVideoContent(
-                gatewayURL: gateway,
-                userToken: token,
-                jobID: job.id
-            )
-            let filename = "shot_extend_\(UUID().uuidString.prefix(8)).mp4"
-            let fileURL = Self.projectMediaDir(projectID: project.id, create: true).appendingPathComponent(filename)
-            try mp4Data.write(to: fileURL, options: [.atomic, .completeFileProtection])
-            let measured = await Self.measureActualVideoDurationSeconds(url: fileURL) ?? Double(safeSecs)
-            let estCost = model?.estimatedVideoCostYuan(seconds: safeSecs, resolution: effRes.rawValue) ?? 0
-            let take = WuMindShotTake(
-                takeNumber: 1,
-                engine: shot.preferredEngine,
-                modelID: model?.id ?? shot.preferredManagedModelID ?? "extend",
-                promptUsed: effectivePrompt,
-                revisionNote: "续写 +\(safeSecs)s",
-                videoFilename: filename,
-                durationSeconds: measured,
-                estimatedCostYuan: estCost,
-                usedReferenceImage: lastFrameDataURI != nil,
-                hasNativeAudio: true,
-                hasDubbedAudio: false,
-                usedKeyframeAnchor: lastFrameDataURI != nil,
-                usedLastFrame: false,
-                usedSubjectReference: false,
-                gatewayJobID: job.id,
-                upstreamRoute: job.upstreamRoute
-            )
-            let newShot = WuMindDramaShot(
-                title: "\(shot.title) · 续写",
-                cameraFraming: shot.cameraFraming,
-                cameraMovement: shot.cameraMovement,
-                sceneSetting: shot.sceneSetting,
-                actionBeat: effectivePrompt,
-                emotionTone: shot.emotionTone,
-                sfxCue: shot.sfxCue,
-                storyBeatTag: shot.storyBeatTag,
-                visualPrompt: effectivePrompt,
-                dialogue: "",
-                subtitleText: "",
-                characterID: shot.characterID,
-                durationSeconds: measured,
-                preferredEngine: shot.preferredEngine,
-                preferredManagedModelID: model?.id ?? shot.preferredManagedModelID,
-                preferredResolution: effRes,
-                takes: [take],
-                activeTakeID: take.id
-            )
-            let insertAt = min(project.shots.count, shotIdx + 1)
-            project.shots.insert(newShot, at: insertAt)
-            exportedMP4URL = nil
-            lastExportSummary = nil
-            persistProject()
-            ensureTakeThumbnail(for: take)
-            try? await store.refreshManagedAccount()
-            lastNotice = "已完成镜头续写（+\(String(format: "%.1f", measured))s）并插入时间线第 \(insertAt + 1) 镜。"
-            Haptics.success()
-            return nil
-        } catch is CancellationError {
-            return "已取消续写"
-        } catch {
-            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        }
+        let prompt = extendPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return await runShotEdit(shotID: shotID, text: prompt, extraSeconds: max(4, min(10, extraSeconds)),
+                                 lastFrame: lastFrameDataURI, lipSync: nil)
     }
 
     func applyLipSync(
@@ -5935,95 +5991,204 @@ final class WuMindShortDramaStore: ObservableObject {
         voiceID: String,
         voiceSpeed: Double
     ) async -> String? {
-        guard let shotIdx = project.shots.firstIndex(where: { $0.id == shotID }) else {
-            return "未找到目标镜头。"
-        }
+        let text = dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "请输入对口型台词。" }
+        return await runShotEdit(shotID: shotID, text: text, extraSeconds: 0,
+                                 lastFrame: nil, lipSync: (voiceID, voiceSpeed))
+    }
+
+    /// A continuation belongs to a new timeline shot. Persist that destination before sending
+    /// so the same recovery code can install the take after cancellation or process termination.
+    private func runShotEdit(shotID: UUID, text: String, extraSeconds: Int, lastFrame: String?,
+                             lipSync: (voice: String, speed: Double)?) async -> String? {
         let store = WuMindStore.shared
-        guard store.channel == .managed, store.hasGatewayURL else {
-            return "当前未启用内置视频网关，无法执行对口型。"
+        guard store.channel == .managed, store.hasGatewayURL else { return "请先启用内置视频网关。" }
+        guard let shot = project.shots.first(where: { $0.id == shotID }) else { return "未找到目标镜头。" }
+        let extensionPrefix = "drama-ext-\(shotID.uuidString)-"
+        guard !shot.hasPendingVideo, !project.shots.contains(where: { $0.pendingIdempotencyKey?.hasPrefix(extensionPrefix) == true }),
+              shotRunTokens[shotID] == nil, shotTasksByID[shotID] == nil, takeBatches[shotID] == nil else {
+            return "此镜头已有任务，请在分镜页恢复原任务，避免重复扣费。"
         }
-        let shot = project.shots[shotIdx]
-        let gateway = store.gatewayBaseURL
-        let cleanDialogue = dialogue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanDialogue.isEmpty else {
-            return "请输入对口型台词。"
+        let isExtension = lipSync == nil
+        let sourceID = shot.activeTake?.gatewayJobID
+        guard isExtension || sourceID?.isEmpty == false else { return "请先选择可在原网关查询的视频，再执行对口型。" }
+        let targetID = isExtension ? UUID() : shotID
+        let key = (isExtension ? extensionPrefix : "drama-lip-") + UUID().uuidString
+        let prompt = text.isEmpty ? "自然延续上一镜头动作、光影与构图：\(shot.visualPrompt)" : text
+        let resolution = shot.preferredResolution ?? project.resolution
+        let aspect = project.aspectRatio.rawValue
+        let owner = activeOwnerID, pid = project.id, gateway = store.gatewayBaseURL
+        let session = store.managedSessionID, account = store.managedAccountID
+        let run = UUID()
+        shotRunTokens[shotID] = run
+        shotRunTokens[targetID] = run
+        defer {
+            if shotRunTokens[shotID] == run { shotRunTokens[shotID] = nil }
+            if shotRunTokens[targetID] == run { shotRunTokens[targetID] = nil }
         }
+
+        func sameSession() -> Bool {
+            activeOwnerID == owner && project.id == pid && store.gatewayBaseURL == gateway &&
+            store.managedAccountID == account && store.managedSessionID == session && store.channel == .managed
+        }
+        func checkCurrent(_ token: String) throws {
+            try Task.checkCancellation()
+            guard sameSession(), store.managedSessionToken == token, shotRunTokens[shotID] == run,
+                  shotRunTokens[targetID] == run,
+                  project.shots.contains(where: { $0.id == shotID && $0.activeTakeID == shot.activeTakeID }) else {
+                throw CancellationError()
+            }
+        }
+        let works = WuMindWorksStore.shared
+        let client = WuMindGatewayClient()
+        var workID: String?
+        var attempted = false
+        var acceptedID: String?
+        var confirmedFailure = false
         do {
             let token = try await store.ensureManagedAccount()
-            guard store.gatewayBaseURL == gateway else {
-                throw WuMindGatewayClient.GatewayError.invalidGatewayURL
+            try checkCurrent(token)
+            guard let origin = WuMindManagedVideoSubmission(gateway: gateway, accountID: account, idempotencyKey: key),
+                  Self.projectJSONURL(ownerID: owner, create: true) != nil,
+                  Self.seriesJSONURL(ownerID: owner, create: true) != nil else {
+                return "无法保存提交记录，已暂停。"
             }
-            let client = WuMindGatewayClient()
-            var job = try await client.submitManagedVideoLipSync(
-                gatewayURL: gateway,
-                userToken: token,
-                sourceJobID: shot.activeTake?.gatewayJobID,
-                videoURL: nil,
-                text: cleanDialogue,
-                voiceID: voiceID,
-                voiceSpeed: voiceSpeed,
-                audioURL: nil,
-                idempotencyKey: "drama-lip-\(UUID().uuidString.prefix(10))"
-            )
-            while !job.isCompleted && !job.isFailed {
-                try Task.checkCancellation()
-                try await Task.sleep(nanoseconds: 3_000_000_000)
-                job = try await client.fetchManagedVideoStatus(
-                    gatewayURL: gateway,
-                    userToken: token,
-                    jobID: job.id
-                )
+            // Match the billing basis of the native gateway routes. Lip-sync bills the
+            // source job's seconds, even if the timeline has since been trimmed.
+            let model = resolvedManagedVideoModel(for: shot)
+            let modelID: String
+            let seconds: Int
+            let estimate: Double
+            if isExtension {
+                let native = shot.activeTake?.upstreamRoute == "kling_official"
+                let original = store.enabledManagedVideoModels.first { $0.id == shot.activeTake?.modelID }
+                let priceModel = native ? original : (model ?? original)
+                guard priceModel != nil || native else { return "无法确认续写价格，请先选择可用视频模型。" }
+                modelID = priceModel?.id ?? shot.activeTake?.modelID ?? "extend"
+                seconds = extraSeconds
+                estimate = max(0.01, priceModel?.perSecondYuan(forResolution: resolution.rawValue) ?? 0.9189) * Double(seconds)
+            } else {
+                modelID = "kling-lip-sync"
+                if let billed = shot.activeTake?.billedSeconds, billed > 0 {
+                    seconds = max(5, billed)
+                } else if let sourceID {
+                    let source = try await client.fetchManagedVideoStatus(gatewayURL: gateway, userToken: token, jobID: sourceID)
+                    try checkCurrent(token)
+                    guard source.id == sourceID, source.isCompleted, let billed = Int(source.seconds ?? ""), billed > 0 else {
+                        return "无法核实原视频计费时长，请稍后重试。"
+                    }
+                    seconds = max(5, billed)
+                } else { return "没有可用的原视频任务号。" }
+                estimate = 0.65 * Double(seconds)
             }
-            if job.isFailed {
-                return job.error ?? "对口型精修失败。"
+            let hold = try reserveCost(estimate)
+            defer { budget.release(hold) }
+            guard let idx = project.shots.firstIndex(where: { $0.id == shotID && !$0.hasPendingVideo }) else {
+                return "原镜头已改变，未提交。"
             }
-            let mp4Data = try await client.downloadManagedVideoContent(
-                gatewayURL: gateway,
-                userToken: token,
-                jobID: job.id
-            )
-            let filename = "shot_lipsync_\(UUID().uuidString.prefix(8)).mp4"
-            let fileURL = Self.projectMediaDir(projectID: project.id, create: true).appendingPathComponent(filename)
-            try mp4Data.write(to: fileURL, options: [.atomic, .completeFileProtection])
-            let measured = await Self.measureActualVideoDurationSeconds(url: fileURL) ?? shot.durationSeconds
-            let nextTakeNum = (shot.takes.map(\.takeNumber).max() ?? 0) + 1
-            let take = WuMindShotTake(
-                takeNumber: nextTakeNum,
-                engine: shot.preferredEngine,
-                modelID: shot.activeTake?.modelID ?? shot.preferredManagedModelID ?? "lip-sync",
-                promptUsed: cleanDialogue,
-                revisionNote: "对口型精修",
-                videoFilename: filename,
-                durationSeconds: measured,
-                estimatedCostYuan: 0,
-                usedReferenceImage: false,
-                hasNativeAudio: true,
-                hasDubbedAudio: true,
-                usedKeyframeAnchor: false,
-                usedLastFrame: false,
-                usedSubjectReference: false,
-                gatewayJobID: job.id,
-                upstreamRoute: job.upstreamRoute
-            )
-            project = WuMindShortDramaEngine.applySingleShotTake(
-                project: project,
-                shotID: shotID,
-                take: take,
-                updatedDialogue: cleanDialogue,
-                keepDialogueAndVoice: true
-            )
-            exportedMP4URL = nil
-            lastExportSummary = nil
+            if isExtension {
+                let next = WuMindDramaShot(id: targetID, title: "\(shot.title) · 续写", cameraFraming: shot.cameraFraming,
+                    cameraMovement: shot.cameraMovement, sceneSetting: shot.sceneSetting, actionBeat: prompt,
+                    emotionTone: shot.emotionTone, sfxCue: shot.sfxCue, storyBeatTag: shot.storyBeatTag,
+                    visualPrompt: prompt, dialogue: "", subtitleText: "", characterID: shot.characterID,
+                    durationSeconds: Double(seconds), preferredEngine: shot.preferredEngine,
+                    preferredManagedModelID: modelID, preferredResolution: resolution)
+                project.shots.insert(next, at: idx + 1)
+            }
+            let dest = isExtension ? idx + 1 : idx
+            let work = works.recordSubmittedTask(workType: .video, title: project.shots[dest].title,
+                prompt: prompt, modelID: modelID,
+                params: ["channel": "managed", "dramaProjectID": pid.uuidString, "shotID": targetID.uuidString,
+                         "seconds": String(seconds), "resolution": resolution.rawValue, "aspectRatio": aspect],
+                status: "queued", progress: 5, idempotencyKey: key, syncToCloud: false)
+            workID = work.id
+            let failures = Self.diskWriter.failedWrites
+            func receipt(_ amount: Double) -> WuMindDramaSubmission {
+                WuMindDramaSubmission(origin: origin, workID: work.id, engine: shot.preferredEngine,
+                    estimatedYuan: amount, prompt: prompt, usedReference: lastFrame != nil, usedKeyframe: lastFrame != nil)
+            }
+            project.shots[dest].pendingSubmission = receipt(estimate)
+            project.shots[dest].pendingIdempotencyKey = key
+            project.shots[dest].pendingModelID = modelID
+            project.shots[dest].pendingRequestedSeconds = seconds
+            project.shots[dest].pendingSubmittedAt = Date()
+            budget.release(hold) // The durable receipt now holds the budget.
             persistProject()
-            ensureTakeThumbnail(for: take)
-            try? await store.refreshManagedAccount()
-            lastNotice = "已完成对口型精修（Take \(nextTakeNum)）。"
-            Haptics.success()
-            return nil
-        } catch is CancellationError {
-            return "已取消对口型"
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                Self.diskWriter.perform { done.resume() }
+            }
+            try checkCurrent(token)
+            guard Self.diskWriter.failedWrites == failures,
+                  project.shots.contains(where: { $0.id == targetID && $0.pendingIdempotencyKey == key }),
+                  works.prepareManagedVideoSubmission(id: work.id, gateway: gateway, accountID: account, idempotencyKey: key)
+            else { throw AIVideoToolError.generationFailed("提交记录未保存，未发出请求。") }
+
+            attempted = true
+            let job: WuMindManagedVideoJob
+            if let lipSync {
+                job = try await client.submitManagedVideoLipSync(gatewayURL: gateway, userToken: token,
+                    sourceJobID: sourceID, videoURL: nil, text: prompt, voiceID: lipSync.voice,
+                    voiceSpeed: lipSync.speed, audioURL: nil, idempotencyKey: key)
+            } else {
+                job = try await client.submitManagedVideoExtend(gatewayURL: gateway, userToken: token,
+                    sourceJobID: sourceID, modelID: modelID, prompt: prompt, seconds: seconds,
+                    resolution: resolution.rawValue, aspectRatio: aspect, lastFrameImage: lastFrame, idempotencyKey: key)
+            }
+            try checkCurrent(token)
+            guard job.id.hasPrefix("VID-"), job.id.count > 4,
+                  let current = project.shots.firstIndex(where: { $0.id == targetID && $0.pendingIdempotencyKey == key })
+            else { throw WuMindGatewayClient.GatewayError.invalidResponse }
+            acceptedID = job.id
+            if job.isFailed {
+                confirmedFailure = true
+                throw AIVideoToolError.generationFailed(job.error ?? "云端已确认原任务失败。")
+            }
+            project.shots[current].pendingGatewayJobID = job.id
+            project.shots[current].pendingSubmission = receipt(job.reservedYuan ?? estimate)
+            persistProject()
+            works.updateProgress(id: work.id, status: "in_progress", progress: job.progress ?? 10, upstreamJobID: job.id,
+                                 videoJobOrigin: .init(gateway: gateway, accountID: account, jobID: job.id))
+
+            // Hand off the target lock to recoverShot. It alone installs the take and
+            // records actual spend, whether resumed now or after a cold start.
+            shotRunTokens[targetID] = nil
+            for _ in 0..<200 {
+                guard sameSession(), store.managedSessionToken == token, !Task.isCancelled,
+                      project.shots.contains(where: { $0.id == targetID && $0.pendingIdempotencyKey == key }) else {
+                    throw CancellationError()
+                }
+                let installed = await recoverShot(targetID)
+                guard sameSession(), store.managedSessionToken == token else { return "账号已切换，请回原账号恢复查询。" }
+                if installed {
+                    exportedMP4URL = nil
+                    lastExportSummary = nil
+                    lastNotice = isExtension ? "已完成续写并插入时间线。" : "已完成对口型精修。"
+                    Haptics.success()
+                    try? await store.refreshManagedAccount()
+                    return nil
+                }
+                if let error = shotErrorByID[targetID] {
+                    if !project.shots.contains(where: { $0.id == targetID && $0.pendingIdempotencyKey == key }) { return error }
+                    break
+                }
+                try await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+            throw AIVideoToolError.generationFailed("请在分镜页恢复查询原任务。")
         } catch {
-            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            guard sameSession() else { return "账号、网关或项目已切换，请回原项目核对任务。" }
+            guard let workID,
+                  let target = project.shots.firstIndex(where: { $0.id == targetID && $0.pendingIdempotencyKey == key })
+            else { return error.localizedDescription }
+            if !attempted || confirmedFailure || (acceptedID == nil && WuMindManagedVideoSubmission.isDefinitiveRejection(error)) {
+                if isExtension { project.shots.remove(at: target) } else { project.shots[target].clearPendingVideo() }
+                persistProject()
+                works.failWork(id: workID, errorMessage: error.localizedDescription, syncToCloud: false)
+                return error.localizedDescription
+            }
+            let message = "原任务待确认，请在分镜页恢复查询，避免重复扣费。"
+            works.markStatusUnconfirmed(id: workID, upstreamJobID: acceptedID, message: message)
+            shotErrorByID[targetID] = message
+            return message
         }
     }
 
@@ -6134,13 +6299,20 @@ final class WuMindShortDramaStore: ObservableObject {
 
     func shootBatchTakes(shotID: UUID, count: Int) {
         guard let shot = project.shots.first(where: { $0.id == shotID }) else { return }
+        guard takeBatches[shotID] == nil, shotRunTokens[shotID] == nil, shotTasksByID[shotID] == nil,
+              !shot.hasPendingVideo else { lastError = "请先查询或完成原任务。"; return }
         let clamped = max(2, min(4, count))
+        let pid = project.id, owner = activeOwnerID, store = WuMindStore.shared
+        let channel = store.channel, gateway = store.gatewayBaseURL, account = store.managedAccountID
         lastError = nil
-        lastNotice = "正在为「\(shot.title)」并发抽卡 \(clamped) 个版本，完成后可在 Take 列表对比标星…"
-        Task { @MainActor [weak self] in
+        lastNotice = "正在依次生成 \(clamped) 个版本…"
+        takeBatches[shotID] = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { if !Task.isCancelled { self.takeBatches[shotID] = nil } }
             var successCount = 0
             for i in 1...clamped {
+                guard !Task.isCancelled, self.project.id == pid, self.activeOwnerID == owner,
+                      store.channel == channel, store.gatewayBaseURL == gateway, store.managedAccountID == account else { return }
                 let ok = await self.executeSingleShot(
                     shotID: shotID,
                     engine: shot.preferredEngine,
@@ -6150,7 +6322,12 @@ final class WuMindShortDramaStore: ObservableObject {
                     updatedDialogue: nil,
                     suppressGlobalError: true
                 )
-                if ok { successCount += 1 }
+                guard !Task.isCancelled else { return }
+                guard ok else {
+                    self.lastError = self.shotErrorByID[shotID] ?? "生成中断，后续版本已暂停。"
+                    break
+                }
+                successCount += 1
             }
             self.lastNotice = "「\(shot.title)」抽卡完成：成功 \(successCount)/\(clamped) 版，可点击 ★ 标星留存最佳画面。"
             if successCount > 0 { Haptics.success() } else { Haptics.warning() }
@@ -6301,11 +6478,10 @@ final class WuMindShortDramaStore: ObservableObject {
         let snapshot = project
         let currentVariants = publishVariants
         let overrideModel = resolvedScriptModelID(using: chatStore)
-        Task { [weak self] in
+        let owner = activeOwnerID
+        platformCopyTask = Task { @MainActor [weak self] in
             defer {
-                Task { @MainActor [weak self] in
-                    self?.isPolishingPlatformCopy = false
-                }
+                if !Task.isCancelled { self?.isPolishingPlatformCopy = false }
             }
             do {
                 let prompt = WuMindMultiPlatformPublishEngine.llmPolishPrompt(for: snapshot)
@@ -6315,7 +6491,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     deepThinking: false,
                     overrideModelID: overrideModel
                 )
-                guard let self else { return }
+                guard let self, !Task.isCancelled, self.activeOwnerID == owner, self.project.id == snapshot.id else { return }
                 self.publishVariants = WuMindMultiPlatformPublishEngine.applyPolishedCopy(
                     rawOutput: res.answer,
                     onto: currentVariants
@@ -6324,9 +6500,9 @@ final class WuMindShortDramaStore: ObservableObject {
                 self.publishNotice = "已用 Yong 为 5 个平台分别重写封面主标题、发布标题与话题标签。"
                 Haptics.success()
             } catch {
-                guard let self else { return }
+                guard let self, !Task.isCancelled, self.activeOwnerID == owner, self.project.id == snapshot.id else { return }
                 let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                self.publishError = "AI 润色未完成（\(msg)），当前保留可直接使用的 5 平台默认适配文案。"
+                self.publishError = "润色未完成（\(msg)），当前保留可直接使用的 5 平台默认适配文案。"
                 Haptics.warning()
             }
         }
@@ -6369,25 +6545,30 @@ final class WuMindShortDramaStore: ObservableObject {
         let pkgDir = Self.publishPackageDir(projectID: baseProject.id, create: true)
         let dyOpenID = Keychain.douyinOpenID
         let dyAccessToken = Keychain.douyinAccessToken
-        let useManagedTTS = WuMindStore.shared.channel == .managed && WuMindStore.shared.hasGatewayURL
+        let useManagedTTS = cloudAudioEnabled && WuMindStore.shared.channel == .managed && WuMindStore.shared.hasGatewayURL
         let gatewayBaseURL = WuMindStore.shared.gatewayBaseURL
 
-        publishTask = Task { [weak self] in
+        let owner = activeOwnerID, run = UUID()
+        publishRun = run
+        publishTask = Task { @MainActor [weak self] in
             defer {
-                Task { @MainActor [weak self] in
+                if self?.publishRun == run {
                     self?.isRunningPublishBatch = false
                     self?.publishBatchStatus = ""
                     self?.endBackgroundProtection()
                 }
             }
-
+            guard let self, self.publishRun == run, !Task.isCancelled else { return }
+            func stillActive() -> Bool {
+                !Task.isCancelled && self.publishRun == run && self.activeOwnerID == owner && self.project.id == baseProject.id
+            }
             let ttsToken: String? = useManagedTTS ? (try? await WuMindStore.shared.ensureManagedAccount()) : nil
             var submittedCount = 0
             var manualCount = 0
             var failedCount = 0
 
             for (step, variant) in selectedVariants.enumerated() {
-                if Task.isCancelled { break }
+                guard stillActive() else { return }
                 let platformName = variant.platform.displayName
                 await MainActor.run { [weak self] in
                     self?.publishBatchStatus = "(\(step + 1)/\(selectedVariants.count)) 正在生成「\(platformName)」专属剪辑 MP4 与封面…"
@@ -6411,8 +6592,17 @@ final class WuMindShortDramaStore: ObservableObject {
                     ) { [weak self] stage in
                         let store = self
                         await MainActor.run {
+                            guard store?.publishRun == run else { return }
                             store?.publishBatchStatus = "「\(platformName)」\(stage)"
                         }
+                    }
+                    guard stillActive() else { return }
+                    var current = self.project
+                    current.actualSpentYuan = baseProject.actualSpentYuan
+                    current.updatedAt = baseProject.updatedAt
+                    guard current == baseProject else {
+                        self.publishError = "剪辑内容已变化，已暂停发布，请检查后重新确认。"
+                        return
                     }
                     try? FileManager.default.removeItem(at: mp4Dest)
                     try FileManager.default.moveItem(at: exportedTempURL, to: mp4Dest)
@@ -6431,7 +6621,8 @@ final class WuMindShortDramaStore: ObservableObject {
                         await MainActor.run { [weak self] in
                             self?.publishBatchStatus = "正在通过抖音官方接口提交审核（需用户知情授权）…"
                         }
-                        let mp4Data = try Data(contentsOf: mp4Dest)
+                        guard stillActive() else { return }
+                        let mp4Data = try Data(contentsOf: mp4Dest, options: [.mappedIfSafe])
                         do {
                             let receipt = try await DouyinOfficialPublishClient().submitForReview(.init(
                                 openID: openID,
@@ -6449,6 +6640,7 @@ final class WuMindShortDramaStore: ObservableObject {
                             updated.exportedMP4Filename = mp4Filename
                             updated.exportedCoverPNGFilename = coverFilename
                             await MainActor.run { [weak self] in
+                                guard self?.publishRun == run, self?.project.id == baseProject.id else { return }
                                 self?.updatePublishVariant(updated)
                             }
                             submittedCount += 1
@@ -6462,6 +6654,7 @@ final class WuMindShortDramaStore: ObservableObject {
                             updated.exportedMP4Filename = mp4Filename
                             updated.exportedCoverPNGFilename = coverFilename
                             await MainActor.run { [weak self] in
+                                guard self?.publishRun == run, self?.project.id == baseProject.id else { return }
                                 self?.updatePublishVariant(updated)
                             }
                             failedCount += 1
@@ -6473,6 +6666,7 @@ final class WuMindShortDramaStore: ObservableObject {
                             coverPNGFilename: coverFilename
                         )
                         await MainActor.run { [weak self] in
+                            guard self?.publishRun == run, self?.project.id == baseProject.id else { return }
                             self?.updatePublishVariant(updated)
                         }
                         manualCount += 1
@@ -6486,6 +6680,7 @@ final class WuMindShortDramaStore: ObservableObject {
                         errorMessage: errMsg
                     )
                     await MainActor.run { [weak self] in
+                        guard self?.publishRun == run, self?.project.id == baseProject.id else { return }
                         self?.updatePublishVariant(updated)
                     }
                     failedCount += 1
@@ -6493,7 +6688,7 @@ final class WuMindShortDramaStore: ObservableObject {
             }
 
             await MainActor.run { [weak self] in
-                guard let self else { return }
+                guard let self, self.publishRun == run, self.project.id == baseProject.id else { return }
                 var summaryParts: [String] = []
                 if submittedCount > 0 { summaryParts.append("抖音已提交审核 \(submittedCount) 条") }
                 if manualCount > 0 { summaryParts.append("待手动发布包 \(manualCount) 份已备齐") }
@@ -6883,7 +7078,7 @@ enum WuMindShortDramaComposer {
 
             var insertedDubForShot = false
             if shouldSynthesizeDub, let voiceoverTrack {
-                await onProgress("2/3 正在合成第 \(index + 1)/\(totalCount) 镜云端神经配音轨…")
+                await onProgress("2/3 正在合成第 \(index + 1)/\(totalCount) 镜配音轨…")
                 let preset = character?.voicePreset ?? .narrator
                 let voInsertAt = CMTimeMaximum(insertAt, lastAudioEnd)
                 let room = CMTimeSubtract(actualEnd, voInsertAt)
@@ -6933,6 +7128,9 @@ enum WuMindShortDramaComposer {
                             } else {
                                 // Gentle time-fit capped at 1.18x so dialogue never turns chipmunk-fast
                                 let maxAllowedInput = CMTime(seconds: roomSec * 1.18, preferredTimescale: 600)
+                                guard voSec <= roomSec * 1.18 else {
+                                    throw ComposerError.exportFailed("第 \(index + 1) 镜台词过长，请缩短台词或延长镜头。")
+                                }
                                 let safeInputDur = CMTimeMinimum(voDur, maxAllowedInput)
                                 if (try? voiceoverTrack.insertTimeRange(CMTimeRange(start: .zero, duration: safeInputDur), of: voTrack, at: voInsertAt)) != nil {
                                     voiceoverTrack.scaleTimeRange(CMTimeRange(start: voInsertAt, duration: safeInputDur), toDuration: room)
@@ -6947,7 +7145,10 @@ enum WuMindShortDramaComposer {
                 }
             }
 
-            // Only insert source clip audio when cloud voiceover was NOT inserted for this shot (prevents double-voice overlap).
+            if shouldSynthesizeDub && !insertedDubForShot {
+                throw ComposerError.exportFailed("第 \(index + 1) 镜配音未完成，请检查台词时长、语音设置和预算后再导出。")
+            }
+            // Avoid overlapping source and synthesized audio.
             if !insertedDubForShot, let originalAudioTrack {
                 let useRawNativeAudio = (rawAudioURL != clipURL)
                     && (shotAudioMode == .nativeOnly || (shotAudioMode == .smartAuto && clipAudible))
@@ -7865,7 +8066,10 @@ enum WuMindShortDramaComposer {
         guard voSec > 0.05, vidSec > 0.05 else {
             throw ComposerError.exportFailed("配音时长过短。")
         }
-        if voSec > vidSec + 0.05 && voSec <= vidSec * 1.12 {
+        guard voSec <= vidSec * 1.18 else {
+            throw ComposerError.exportFailed("台词超出画面时长，请缩短台词或延长镜头。")
+        }
+        if voSec > vidSec {
             try dstVO.insertTimeRange(CMTimeRange(start: .zero, duration: voDuration), of: srcVO, at: .zero)
             dstVO.scaleTimeRange(CMTimeRange(start: .zero, duration: voDuration), toDuration: videoDuration)
         } else {
@@ -7938,54 +8142,18 @@ enum WuMindShortDramaComposer {
                 ? preset.voiceDirectionHint
                 : "\(preset.voiceDirectionHint) 本句情绪：\(emotionTone)。"
             let initialSpeed = max(1.0, min(1.22, suggestedSpeed))
-            for attempt in 0..<2 {
-                try? FileManager.default.removeItem(at: aacURL)
-                if let result = try? await WuMindGatewayClient().synthesizeManagedSpeech(
-                    gatewayURL: gw,
-                    userToken: token,
-                    text: text,
-                    voice: neuralVoiceNamePublic(for: preset),
-                    model: "gpt-4o-mini-tts",
-                    format: "aac",
-                    speed: initialSpeed,
-                    instructions: direction
-                ), !result.audioData.isEmpty {
-                    do {
-                        try result.audioData.write(to: aacURL, options: [.atomic])
-                        // Measure actual TTS duration; if longer than the clip, re-synthesize ONCE slightly faster so zero words are lost!
-                        if let maxSec = targetMaxSeconds, maxSec > 1.2 {
-                            let asset = AVURLAsset(url: aacURL)
-                            if let rawDur = try? await asset.load(.duration) {
-                                let actualSec = CMTimeGetSeconds(rawDur)
-                                if actualSec.isFinite && actualSec > maxSec - 0.15 {
-                                    let fitSpeed = min(1.32, max(initialSpeed + 0.08, actualSec / max(1.0, maxSec - 0.15)))
-                                    if let fitted = try? await WuMindGatewayClient().synthesizeManagedSpeech(
-                                        gatewayURL: gw,
-                                        userToken: token,
-                                        text: text,
-                                        voice: neuralVoiceNamePublic(for: preset),
-                                        model: "gpt-4o-mini-tts",
-                                        format: "aac",
-                                        speed: fitSpeed,
-                                        instructions: direction
-                                    ), !fitted.audioData.isEmpty {
-                                        try fitted.audioData.write(to: aacURL, options: [.atomic])
-                                    }
-                                }
-                            }
-                        }
-                        return aacURL
-                    } catch {
-                        break
-                    }
-                }
-                if attempt == 0 {
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                }
+            do {
+                let data = try await WuMindShortDramaStore.shared.speech(gatewayURL: gw, userToken: token,
+                    text: text, voice: neuralVoiceNamePublic(for: preset), format: "aac",
+                    speed: initialSpeed, instructions: direction)
+                try data.write(to: aacURL, options: [.atomic, .completeFileProtection])
+                return aacURL
+            } catch {
+                if !Task.isCancelled { WuMindShortDramaStore.shared.lastError = "云端配音未完成。\(error.localizedDescription)" }
+                return nil
             }
-            // Do not silently substitute robotic on-device speech when gateway TTS was explicitly configured.
-            return nil
         }
+        guard gatewayURL == nil, !Task.isCancelled else { return nil }
 
         // 2. Fallback: On-device AVSpeechSynthesizer with neutral pitch (1.0) & natural rate (only when gateway unavailable)
         let cafURL = tempDir.appendingPathComponent("vo_\(shotIndex).caf")
@@ -8062,13 +8230,13 @@ enum WuMindShortDramaComposer {
                 shotIndex: shotIndex * 100 + bIdx,
                 gatewayURL: gatewayURL,
                 gatewayUserToken: gatewayUserToken
-            ) else { continue }
+            ) else { return nil }
 
             let segAsset = AVURLAsset(url: segURL)
             guard let segTrack = try? await segAsset.loadTracks(withMediaType: .audio).first,
-                  let segDur = try? await segAsset.load(.duration) else { continue }
+                  let segDur = try? await segAsset.load(.duration) else { return nil }
             let segSec = CMTimeGetSeconds(segDur)
-            guard segSec > 0.08 else { continue }
+            guard segSec > 0.08 else { return nil }
 
             let availCM = CMTime(seconds: maxRoom, preferredTimescale: 600)
             if segSec <= maxRoom {
@@ -8077,8 +8245,8 @@ enum WuMindShortDramaComposer {
                     insertedCount += 1
                 }
             } else {
-                let maxAllowedInput = CMTime(seconds: maxRoom * 1.18, preferredTimescale: 600)
-                let clampedInput = CMTimeMinimum(segDur, maxAllowedInput)
+                guard segSec <= maxRoom * 1.18 else { return nil }
+                let clampedInput = segDur
                 if (try? mixedTrack.insertTimeRange(CMTimeRange(start: .zero, duration: clampedInput), of: segTrack, at: insertAt)) != nil {
                     mixedTrack.scaleTimeRange(CMTimeRange(start: insertAt, duration: clampedInput), toDuration: availCM)
                     lastEnd = CMTimeMaximum(lastEnd, CMTimeAdd(insertAt, availCM))
@@ -8087,7 +8255,7 @@ enum WuMindShortDramaComposer {
             }
         }
 
-        guard insertedCount > 0 else { return nil }
+        guard insertedCount > 0, insertedCount == activeBeats.count else { return nil }
         let outURL = tempDir.appendingPathComponent("multibeat_vo_\(shotIndex)_\(UUID().uuidString.prefix(4)).m4a")
         try? FileManager.default.removeItem(at: outURL)
         guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {

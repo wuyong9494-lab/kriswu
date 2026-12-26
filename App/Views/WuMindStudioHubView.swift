@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Direct-access **创作 (Studio Hub)** tab replacing multi-level tool grids.
+/// 工作台的工具目录和常用创作页面。
 /// Pure-black (`#000000`) obsidian canvas across ALL 4 tabs with monochrome white active pills.
 /// Defaults to `.tools` (`全部`) so `wumind.quick.*` UI tests remain immediately accessible.
 struct WuMindStudioHubView: View {
@@ -46,9 +46,11 @@ struct WuMindStudioHubView: View {
     @State private var selectedSection: StudioSection = .tools
     @State private var showingDramaAPIConfig = false
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4), spacing: 6) {
                 ForEach(StudioSection.allCases) { sec in
                     let active = selectedSection == sec
                     Button {
@@ -58,14 +60,16 @@ struct WuMindStudioHubView: View {
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: sec.icon)
-                                .font(.footnote.weight(.semibold))
+                            if !dynamicTypeSize.isAccessibilitySize {
+                                Image(systemName: sec.icon)
+                                    .font(.footnote.weight(.semibold))
+                                    .accessibilityHidden(true)
+                            }
                             Text(sec.rawValue)
                                 .font(.subheadline.weight(active ? .semibold : .medium))
                         }
                         .foregroundStyle(active ? Color.black : WuMindStudioTheme.cinemaTextSecondary)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 38)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(
                             Capsule(style: .continuous)
                                 .fill(active ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.cinemaSurface)
@@ -76,9 +80,9 @@ struct WuMindStudioHubView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
                     .accessibilityIdentifier("wumind.studio.tab.\(sec.id)")
                 }
-                Spacer(minLength: 0)
             }
             .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
             .padding(.top, 8)

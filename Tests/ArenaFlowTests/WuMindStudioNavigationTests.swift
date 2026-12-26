@@ -43,16 +43,22 @@ final class WuMindStudioNavigationTests: XCTestCase {
     }
 
     func testShortDramaSampleAPIAndPublishSettings() {
-        tap(app.buttons["wumind.model.picker"])
-        tap(app.buttons["wumind.channel.ownAPI"])
-        navigationBar("WUMIND 模型与能力中心").buttons["完成"].tap()
-        openTool("video", title: "视频")
-        tap(app.buttons["ai.video.mode.shortDrama"])
+        tap(app.buttons["wumind.tab.workbench"])
+        let drama = app.buttons["wumind.quick.drama"]
+        reveal(drama)
+        drama.tap()
+        func step(_ number: Int) {
+            let control = app.buttons["ai.drama.step.\(number)"]
+            reveal(control, down: true)
+            control.tap()
+            XCTAssertTrue(control.isSelected)
+        }
+        step(0)
         let sample = app.buttons["ai.drama.loadSample"]
         reveal(sample)
         sample.tap()
-        let loaded = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "已载入 6 镜 36 秒")).firstMatch
-        XCTAssertTrue(loaded.waitForExistence(timeout: 5))
+        tap(app.buttons["ai.drama.sample.rainStationSuspense"])
+        capture("ShortDrama-Script")
 
         let configure = app.buttons["ai.drama.apiConfig"]
         reveal(configure)
@@ -64,6 +70,22 @@ final class WuMindStudioNavigationTests: XCTestCase {
         XCTAssertTrue(app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH %@", "模型或接入点 ID")).firstMatch.exists)
         api.buttons["完成"].tap()
 
+        step(1)
+        capture("ShortDrama-Characters")
+        step(2)
+        let first = app.buttons["ai.drama.shot.1.reshoot"]
+        reveal(first)
+        first.tap()
+        let close = app.navigationBars.buttons["关闭"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        capture("ShortDrama-ShotDetail")
+        close.tap()
+        step(3)
+        capture("ShortDrama-Edit")
+        step(4)
+        let export = app.buttons["ai.drama.exportMP4"]
+        reveal(export)
+        XCTAssertFalse(export.isEnabled)
         let publish = app.buttons["ai.drama.multiPublish"]
         reveal(publish)
         publish.tap()
@@ -77,7 +99,7 @@ final class WuMindStudioNavigationTests: XCTestCase {
         capture("ShortDrama-PublishAuthorization")
         auth.buttons["完成"].tap()
         platforms.buttons["关闭"].tap()
-        _ = navigationBar("视频")
+        XCTAssertTrue(publish.waitForExistence(timeout: 5))
     }
 
     func testLocalPPTSlideEditUpdatesPreview() throws {
