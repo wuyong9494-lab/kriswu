@@ -604,9 +604,7 @@ struct WuMindWorkspaceView: View {
                 store.flushSave()
             }
         ))
-        .preferredColorScheme(.dark)
-        .toolbarBackground(Color.black, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarBackground(WuMindStudioTheme.cinemaBG, for: .navigationBar)
     }
 
     private func applyPendingDutyHandoffIfNeeded() {
@@ -796,8 +794,9 @@ struct WuMindWorkspaceView: View {
         return last
     }
 
-    private var lazyTranscriptTurns: [WuMindTurn] {
-        liveTranscriptTail == nil ? turns : Array(turns.dropLast())
+    private var lazyTranscriptTurns: ArraySlice<WuMindTurn> {
+        let history = turns
+        return liveTranscriptTail == nil ? history[...] : history.dropLast()
     }
 
     private func handleSlashCommand(_ cmd: WuMindSlashCommand) {
@@ -934,7 +933,7 @@ struct WuMindWorkspaceView: View {
     }
 
     private var activeAccentColor: Color {
-        store.channel == .managed ? WuMindStudioTheme.klingLimeStart : store.activeProviderForDisplay.brandColor
+        store.channel == .managed ? WuMindStudioTheme.accent : store.activeProviderForDisplay.brandColor
     }
 
     private func performArchive(_ convo: WuMindConversation) {
@@ -1813,6 +1812,8 @@ struct WuMindTurnView: View, Equatable {
 
     nonisolated static func == (lhs: WuMindTurnView, rhs: WuMindTurnView) -> Bool {
         lhs.turn == rhs.turn
+            && lhs.liveAnswer?.revision == rhs.liveAnswer?.revision
+            && lhs.thinkingStartedAt == rhs.thinkingStartedAt
             && lhs.isLast == rhs.isLast
             && lhs.isGenerating == rhs.isGenerating
             && lhs.liveElapsedSeconds == rhs.liveElapsedSeconds

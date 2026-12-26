@@ -23,7 +23,7 @@ struct WuMindWorkspaceNavigationRoot: View {
     let activeAccentColor: Color
     let colorScheme: ColorScheme
     let turns: [WuMindTurn]
-    let lazyTranscriptTurns: [WuMindTurn]
+    let lazyTranscriptTurns: ArraySlice<WuMindTurn>
     let liveTranscriptTail: WuMindTurn?
     let generating: Bool
     let generatingInCurrentConversation: Bool
@@ -220,7 +220,6 @@ struct WuMindWorkspaceNavigationRoot: View {
             .navigationDestination(for: WuMindWorkspaceView.ToolboxDestination.self) { dest in
                 dest.page
                     .background(WuMindStudioTheme.cinemaBG)
-                    .preferredColorScheme(.dark)
                     .fontDesign(.default)
                     .toolbar(.visible, for: .navigationBar)
                     .toolbarBackground(WuMindStudioTheme.cinemaBG, for: .navigationBar)
@@ -242,7 +241,7 @@ private struct WuMindWorkspaceCanvasLayer: View {
     let activeAccentColor: Color
     let colorScheme: ColorScheme
     let turns: [WuMindTurn]
-    let lazyTranscriptTurns: [WuMindTurn]
+    let lazyTranscriptTurns: ArraySlice<WuMindTurn>
     let liveTranscriptTail: WuMindTurn?
     let generating: Bool
     let generatingInCurrentConversation: Bool
@@ -477,7 +476,7 @@ private struct WuMindWorkspaceMainColumn: View {
     let activeAccentColor: Color
     let colorScheme: ColorScheme
     let turns: [WuMindTurn]
-    let lazyTranscriptTurns: [WuMindTurn]
+    let lazyTranscriptTurns: ArraySlice<WuMindTurn>
     let liveTranscriptTail: WuMindTurn?
     let generating: Bool
     let generatingInCurrentConversation: Bool
@@ -705,7 +704,7 @@ private struct WuMindMainTabContentView: View {
     let activeAccentColor: Color
     let colorScheme: ColorScheme
     let turns: [WuMindTurn]
-    let lazyTranscriptTurns: [WuMindTurn]
+    let lazyTranscriptTurns: ArraySlice<WuMindTurn>
     let liveTranscriptTail: WuMindTurn?
     let generating: Bool
     let generatingInCurrentConversation: Bool
@@ -905,7 +904,7 @@ private struct WuMindChatStageView: View {
     let activeAccentColor: Color
     let colorScheme: ColorScheme
     let turns: [WuMindTurn]
-    let lazyTranscriptTurns: [WuMindTurn]
+    let lazyTranscriptTurns: ArraySlice<WuMindTurn>
     let liveTranscriptTail: WuMindTurn?
     let generating: Bool
     let generatingInCurrentConversation: Bool
@@ -1076,7 +1075,7 @@ private struct WuMindChatColumnView: View {
     let activeAccentColor: Color
     let colorScheme: ColorScheme
     let turns: [WuMindTurn]
-    let lazyTranscriptTurns: [WuMindTurn]
+    let lazyTranscriptTurns: ArraySlice<WuMindTurn>
     let liveTranscriptTail: WuMindTurn?
     let generating: Bool
     let generatingInCurrentConversation: Bool
@@ -1608,7 +1607,7 @@ private struct WuMindMainTabSwitcherBarView: View {
                         Text(tab.rawValue)
                             .font(.caption2.weight(active ? .semibold : .regular))
                     }
-                    .foregroundStyle(active ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.cinemaTextSecondary)
+                    .foregroundStyle(active ? WuMindStudioTheme.accent : WuMindStudioTheme.cinemaTextSecondary)
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .contentShape(Rectangle())
                 }
@@ -1638,7 +1637,7 @@ private struct WuMindTranscriptView: View {
     let elevatedSurface: Color
     let subtleBorder: Color
     let turns: [WuMindTurn]
-    let lazyTranscriptTurns: [WuMindTurn]
+    let lazyTranscriptTurns: ArraySlice<WuMindTurn>
     let liveTranscriptTail: WuMindTurn?
     let generating: Bool
     let generatingInCurrentConversation: Bool
@@ -1755,7 +1754,7 @@ private struct WuMindTranscriptScrollArea: View {
     let elevatedSurface: Color
     let subtleBorder: Color
     let turns: [WuMindTurn]
-    let lazyTranscriptTurns: [WuMindTurn]
+    let lazyTranscriptTurns: ArraySlice<WuMindTurn>
     let liveTranscriptTail: WuMindTurn?
     let generating: Bool
     let generatingInCurrentConversation: Bool
@@ -1884,7 +1883,7 @@ private struct WuMindTranscriptColumnStack: View {
     let elevatedSurface: Color
     let subtleBorder: Color
     let turns: [WuMindTurn]
-    let lazyTranscriptTurns: [WuMindTurn]
+    let lazyTranscriptTurns: ArraySlice<WuMindTurn>
     let liveTranscriptTail: WuMindTurn?
     let generating: Bool
     let generatingInCurrentConversation: Bool
@@ -2396,7 +2395,7 @@ private struct WuMindWelcomeCanvasView: View {
                     HStack(spacing: 8) {
                         Image(systemName: recentWork.workType.iconName)
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                            .foregroundStyle(WuMindStudioTheme.accent)
                         Text("继续：\(recentWork.title.isEmpty ? recentWork.workType.title : recentWork.title)")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
