@@ -223,6 +223,7 @@ struct IncidentEditorSheet: View {
     }
 
     var body: some View {
+        let matches = similarMatches
         NavigationStack {
             Form {
                 Section {
@@ -253,7 +254,7 @@ struct IncidentEditorSheet: View {
                     Button {
                         applyQuickParse()
                     } label: {
-                        Label("智能提取卫星 / 站点 / 现象 / 处置", systemImage: "wand.and.stars")
+                        Label("提取故障信息", systemImage: "wand.and.stars")
                             .font(.subheadline.weight(.semibold))
                     }
                     .disabled(quickText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -261,9 +262,9 @@ struct IncidentEditorSheet: View {
                     Text("语音 / 速记提取")
                 }
 
-                if !similarMatches.isEmpty {
-                    Section("历史相似故障参考（\(similarMatches.count)）") {
-                        ForEach(similarMatches) { item in
+                if !matches.isEmpty {
+                    Section("历史相似故障参考（\(matches.count)）") {
+                        ForEach(matches) { item in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Text(item.satellite.isEmpty ? item.category.title : "\(item.satellite) · \(item.station)")
@@ -331,20 +332,15 @@ struct IncidentEditorSheet: View {
                     }
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
+            .appList()
             .navigationTitle(existing == nil ? "新增故障速记" : "编辑故障记录")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
-                        .fontWeight(.semibold)
-                        .disabled(symptom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                  && quickText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            .dutyEditorToolbar(
+                id: "incident.editor.save",
+                disabled: symptom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && quickText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                cancel: { dismiss() }, save: save
+            )
             .fullScreenCover(isPresented: $showingCamera) {
                 CameraPicker { image in
                     attachedImage = image
@@ -387,7 +383,11 @@ struct IncidentEditorSheet: View {
             applyQuickParse()
         }
         var photoName = photoRemoved ? nil : existingPhotoName
-        if let attachedImage, let savedName = incidents.savePhoto(attachedImage) {
+        if let attachedImage {
+            guard let savedName = incidents.savePhoto(attachedImage) else {
+                ToastCenter.shared.show("照片保存失败，请检查存储空间或移除照片后重试。", style: .error)
+                return
+            }
             photoName = savedName
         }
         let item = DutyIncident(

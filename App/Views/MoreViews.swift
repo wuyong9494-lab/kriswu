@@ -51,6 +51,7 @@ struct TaskChecklistCard: View {
                             Image(systemName: addingTask ? "xmark.circle.fill" : "plus.circle.fill")
                                 .font(.body)
                                 .foregroundStyle(DS.Palette.accent)
+                                .frame(width: 44, height: 44)
                                 .accessibilityLabel(addingTask ? "收起新增待办" : "添加本班待办")
                         }
                         .buttonStyle(.plain)
@@ -72,21 +73,25 @@ struct TaskChecklistCard: View {
                 }
 
                 if addingTask {
-                    HStack(spacing: 8) {
-                        TextField("输入本班临时待办…", text: $newTaskText)
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        TextField("本班临时待办", text: $newTaskText)
+                            .submitLabel(.done)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("duty.checklist.newTask")
                             .font(.subheadline)
                             .textFieldStyle(.roundedBorder)
                             .onSubmit(commitNewTask)
                         Button("添加", action: commitNewTask)
                             .font(.subheadline.weight(.semibold))
                             .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            .controlSize(.large)
+                            .accessibilityIdentifier("duty.checklist.add")
                             .disabled(newTaskText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
 
                 if entries.isEmpty {
-                    Text("今天暂无组别细项，点右上角 ＋ 可随时记一条本班待办（会同步到锁屏小组件）。")
+                    Text("暂无待办")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {

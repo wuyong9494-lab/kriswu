@@ -157,6 +157,7 @@ struct PassPlanRowEditor: View {
     }
 
     private func commitConfirmedRow(advance: Bool = false) {
+        guard canConfirmRow else { return }
         row.start = PassPlan.normalizedTime(row.start)
         row.end = PassPlan.normalizedTime(row.end)
         row = PassPlan.confirmedDeliveryReview(row, format: .recognizedContent)
@@ -393,7 +394,7 @@ struct PassPlanRowEditor: View {
                             .font(.footnote)
                             .foregroundStyle(DS.Palette.warning)
                     }
-                    Text("请核对下方每项上方对应的原图切片；无误可直接点「已核对」，有误改完点「保存修改」。")
+                    Text("请对照原图核对标记字段。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if !isNew {
@@ -402,7 +403,7 @@ struct PassPlanRowEditor: View {
                             Haptics.success()
                             commitConfirmedRow(advance: willAdvance)
                         } label: {
-                            Label(willAdvance ? "核对无误 · 下一条" : "核对无误 · 标为已核对", systemImage: willAdvance ? "arrow.right.circle.fill" : "checkmark.seal.fill")
+                            Label(willAdvance ? "核对无误 · 下一条" : "确认无误", systemImage: willAdvance ? "arrow.right.circle.fill" : "checkmark.seal.fill")
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
@@ -561,7 +562,7 @@ struct PassPlanRowEditor: View {
                 }
             }
         }
-        .scrollDismissesKeyboard(.immediately)
+        .appList()
         .task(id: evidenceTaskKey) {
             guard !isNew else { return }
             let hasStrip = sourceImage != nil
@@ -611,19 +612,17 @@ struct PassPlanRowEditor: View {
             .presentationDetents([.height(260), .medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .navigationTitle(isNew ? "手动补一条" : (reviewProgress.map { "核对（\($0.current)/\($0.total)）" } ?? "核对与修改计划"))
+        .navigationTitle(isNew ? "手动补一条" : (reviewProgress.map { "核对（\($0.current)/\($0.total)）" } ?? "手动修改计划"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                let willAdvance = !isNew && onConfirmAndNext != nil
-                Button(isNew ? "添加" : (willAdvance ? (editedTextManually ? "保存并下一条" : "已核对·下一条") : (editedTextManually ? "保存修改" : "已核对"))) {
-                    commitConfirmedRow(advance: willAdvance)
-                }
-                .fontWeight(.semibold)
-                .disabled(!canConfirmRow)
-                .accessibilityIdentifier("passplan.editor.primaryAction")
-            }
+        .dutyEditorToolbar(
+            id: "passplan.editor.primaryAction",
+            title: isNew ? "添加" : (onConfirmAndNext == nil
+                ? (editedTextManually ? "保存" : "已核对")
+                : (editedTextManually ? "保存并继续" : "核对并继续")),
+            disabled: !canConfirmRow,
+            cancel: { dismiss() }
+        ) {
+            commitConfirmedRow(advance: !isNew && onConfirmAndNext != nil)
         }
     }
 }

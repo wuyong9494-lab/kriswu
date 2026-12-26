@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 搜索成员 2.0：支持汉字/全拼/拼音首字母模糊搜索、快速筛选胶囊与行内一键收藏；
 /// 个人排班页支持「我 vs 他」14 天双人同屏对照与一键找他换班。
@@ -59,7 +60,7 @@ struct MemberSearchView: View {
                                     Text(item.rawValue)
                                         .font(.caption.weight(active ? .bold : .medium))
                                         .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
+                                        .frame(minHeight: 44)
                                         .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
                                         .foregroundStyle(active ? Color.white : Color.primary)
                                 }
@@ -118,7 +119,7 @@ struct MemberSearchView: View {
                                 Image(systemName: fav ? "star.fill" : "star")
                                     .font(.subheadline)
                                     .foregroundStyle(fav ? Color.orange : Color.secondary)
-                                    .padding(6)
+                                    .frame(width: 44, height: 44)
                                     .accessibilityLabel(fav ? "取消收藏\(name)" : "收藏\(name)")
                             }
                             .buttonStyle(.plain)
@@ -146,6 +147,13 @@ struct MemberSearchSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成") { dismiss() }
+                            .accessibilityIdentifier("duty.member.done")
+                    }
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("收起键盘") {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        }
                     }
                 }
         }

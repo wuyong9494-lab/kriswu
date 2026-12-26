@@ -1015,7 +1015,7 @@ private struct WeeklyMemberDetailSheet: View {
                                     .foregroundStyle(WeeklyPlannerStyle.color(for: member.role))
                             }
                         VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
+                            AppActionRow {
                                 Text(member.displayName)
                                     .font(DS.Font.headline)
                                 WeeklyTagPill(text: member.role.label, color: WeeklyPlannerStyle.color(for: member.role))
@@ -1028,7 +1028,7 @@ private struct WeeklyMemberDetailSheet: View {
                     .padding(.vertical, 2)
 
                     if onAddWork != nil || onEditProfile != nil || onOpenInDepartment != nil {
-                        HStack(spacing: DS.Space.xs) {
+                        AppActionRow {
                             if let onAddWork {
                                 Button {
                                     onAddWork()
@@ -1038,7 +1038,7 @@ private struct WeeklyMemberDetailSheet: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
+                                .controlSize(.regular)
                             }
                             if let onEditProfile {
                                 Button {
@@ -1049,7 +1049,7 @@ private struct WeeklyMemberDetailSheet: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .controlSize(.regular)
                             }
                             if let onOpenInDepartment {
                                 Button {
@@ -1059,7 +1059,7 @@ private struct WeeklyMemberDetailSheet: View {
                                         .font(.caption.weight(.semibold))
                                 }
                                 .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .controlSize(.regular)
                             }
                         }
                     }
@@ -1096,6 +1096,7 @@ private struct WeeklyMemberDetailSheet: View {
                     }
                 }
             }
+            .appList()
             .navigationTitle("\(member.displayName)的工作")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1170,27 +1171,24 @@ private struct WeeklyGroupEditorSheet: View {
             }
             .navigationTitle(group == nil ? "新建分组" : "编辑分组")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "保存中…" : "保存") {
-                        Task {
-                            saving = true
-                            let trimmedDesc = desc.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let ok: Bool
-                            if let group {
-                                ok = await store.updateWeeklyGroup(group, name: name, description: trimmedDesc.isEmpty ? nil : trimmedDesc)
-                            } else {
-                                ok = await store.addWeeklyGroup(name: name, description: trimmedDesc.isEmpty ? nil : trimmedDesc)
-                            }
-                            saving = false
-                            if ok { dismiss() }
-                        }
+            .appList()
+            .dutyEditorToolbar(
+                id: "weekly.group.save", isSaving: saving,
+                disabled: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                cancel: { dismiss() }
+            ) {
+                guard !saving else { return }
+                saving = true
+                Task { @MainActor in
+                    let trimmedDesc = desc.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let ok: Bool
+                    if let group {
+                        ok = await store.updateWeeklyGroup(group, name: name, description: trimmedDesc.isEmpty ? nil : trimmedDesc)
+                    } else {
+                        ok = await store.addWeeklyGroup(name: name, description: trimmedDesc.isEmpty ? nil : trimmedDesc)
                     }
-                    .bold()
-                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    saving = false
+                    if ok { dismiss() }
                 }
             }
         }
@@ -1251,7 +1249,11 @@ private struct WeeklyMemberEditorSheet: View {
                                             .fontWeight(.semibold)
                                     }
                                 }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
+                            .accessibilityValue(selected ? "已勾选" : "未勾选")
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     } header: {
                         Text("额外分管分组（多选）")
@@ -1262,28 +1264,25 @@ private struct WeeklyMemberEditorSheet: View {
             }
             .navigationTitle("编辑成员权限")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "保存中…" : "保存") {
-                        Task {
-                            saving = true
-                            let orderedManaged = groups.map(\.idString).filter { managedGroupIDs.contains($0) }
-                            let ok = await store.updateWeeklyMember(
-                                member,
-                                displayName: displayName,
-                                role: role,
-                                groupID: groupID.isEmpty ? nil : groupID,
-                                managedGroupIDs: orderedManaged
-                            )
-                            saving = false
-                            if ok { dismiss() }
-                        }
-                    }
-                    .bold()
-                    .disabled(saving || displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .appList()
+            .dutyEditorToolbar(
+                id: "weekly.member.save", isSaving: saving,
+                disabled: displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                cancel: { dismiss() }
+            ) {
+                guard !saving else { return }
+                saving = true
+                Task { @MainActor in
+                    let orderedManaged = groups.map(\.idString).filter { managedGroupIDs.contains($0) }
+                    let ok = await store.updateWeeklyMember(
+                        member,
+                        displayName: displayName,
+                        role: role,
+                        groupID: groupID.isEmpty ? nil : groupID,
+                        managedGroupIDs: orderedManaged
+                    )
+                    saving = false
+                    if ok { dismiss() }
                 }
             }
         }

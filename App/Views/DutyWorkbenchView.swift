@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CryptoKit
 import UserNotifications
 
@@ -201,10 +202,17 @@ private struct DutyChecklistView: View {
     let day: DayKey
 
     var body: some View {
-        ScrollView { TaskChecklistCard(day: day).padding() }
-            .appBackground()
-            .navigationTitle("组别任务清单")
-            .navigationBarTitleDisplayMode(.inline)
+        ScrollView {
+            TaskChecklistCard(day: day, alwaysShowAdd: true)
+                .padding(DS.Space.m)
+                .frame(maxWidth: DS.readableWidth)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .hidesFloatingTabBar()
+        .appBackground()
+        .navigationTitle("组别任务清单")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -666,5 +674,37 @@ private enum DutyHandoffMemoStorage {
         } else {
             try JSONEncoder().encode(value).write(to: url, options: [.atomic, .completeFileProtection])
         }
+    }
+}
+
+
+/// Keep a single validation and submission path for both keyboard and navigation actions.
+extension View {
+    func dutyEditorToolbar(
+        id: String,
+        title: String = "保存",
+        isSaving: Bool = false,
+        disabled: Bool,
+        cancel: @escaping () -> Void,
+        save: @escaping () -> Void
+    ) -> some View {
+        toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消", action: cancel).disabled(isSaving)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                AppSaveToolbarButton(title: title, isSaving: isSaving, isDisabled: disabled,
+                                     accessibilityID: id, action: save)
+            }
+            ToolbarItemGroup(placement: .keyboard) {
+                Button("收起键盘") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+                Spacer()
+                AppSaveToolbarButton(title: title, isSaving: isSaving, isDisabled: disabled,
+                                     accessibilityID: id + ".keyboard", action: save)
+            }
+        }
+        .interactiveDismissDisabled(isSaving)
     }
 }

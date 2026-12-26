@@ -194,11 +194,10 @@ struct WeeklyWorkEditorSheet: View {
                             Text(t.fullLabel).tag(t)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
 
                     HStack {
-                        Text("所属周次")
-                        Spacer()
+                        Spacer(minLength: 0)
                         Button {
                             weekKey = WeeklyWeek.shift(weekKey, by: -1)
                         } label: {
@@ -207,6 +206,7 @@ struct WeeklyWorkEditorSheet: View {
                                 .foregroundStyle(DS.Palette.accent)
                         }
                         .buttonStyle(.plain)
+                        .frame(minWidth: 44, minHeight: 44)
                         .accessibilityLabel("上一周")
 
                         VStack(spacing: 1) {
@@ -228,7 +228,9 @@ struct WeeklyWorkEditorSheet: View {
                                 .foregroundStyle(DS.Palette.accent)
                         }
                         .buttonStyle(.plain)
+                        .frame(minWidth: 44, minHeight: 44)
                         .accessibilityLabel("下一周")
+                        Spacer(minLength: 0)
                     }
 
                     if canPickOwner {
@@ -245,7 +247,7 @@ struct WeeklyWorkEditorSheet: View {
                 }
 
                 Section("工作内容") {
-                    TextField("标题（必填，简明描述本周工作项）", text: $title, axis: .vertical)
+                    TextField("工作标题（必填）", text: $title, axis: .vertical)
                         .lineLimit(1...3)
                     TextField("完成情况 / 进展备注（选填）", text: $detailText, axis: .vertical)
                         .lineLimit(3...8)
@@ -296,7 +298,7 @@ struct WeeklyWorkEditorSheet: View {
                                     hasCompletedDate = false
                                 }
                             }
-                        HStack(spacing: DS.Space.xs) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 60), spacing: DS.Space.xs)], spacing: DS.Space.xs) {
                             ForEach([0, 30, 50, 80, 100], id: \.self) { preset in
                                 Button("\(preset)%") {
                                     progress = Double(preset)
@@ -323,7 +325,7 @@ struct WeeklyWorkEditorSheet: View {
                             Text(p.label).tag(p)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                 }
 
                 Section {
@@ -343,17 +345,13 @@ struct WeeklyWorkEditorSheet: View {
             }
             .navigationTitle(editing == nil ? "新增\(itemType.shortLabel)" : "编辑工作项")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "保存中…" : "保存") {
-                        Task { await submit() }
-                    }
-                    .bold()
-                    .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+            .appList()
+            .dutyEditorToolbar(
+                id: "weekly.work.save", isSaving: saving,
+                disabled: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                cancel: { dismiss() }
+            ) {
+                Task { await submit() }
             }
             .onAppear {
                 if ownerID.isEmpty, let me = store.weeklyPlannerMe {
@@ -363,7 +361,9 @@ struct WeeklyWorkEditorSheet: View {
         }
     }
 
+    @MainActor
     private func submit() async {
+        guard !saving else { return }
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else { return }
         guard let owner = effectiveOwner else {
