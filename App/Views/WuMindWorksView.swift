@@ -272,43 +272,54 @@ private struct WuMindWorksEmbeddedContentView: View {
     let onContinueInChat: (WuMindLocalWork) -> Void
     let onRequestDelete: (WuMindLocalWork) -> Void
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack(spacing: 4) {
-                Text("作品")
-                    .font(DS.Font.display)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if isSelecting || !filteredWorks.isEmpty {
-                    WuMindWorksSelectToggleButton(isSelecting: $isSelecting, selectedWorkIDs: $selectedWorkIDs)
-                    WuMindWorksLayoutToggleButton(isGridMode: $isGridMode)
-                }
-                WuMindWorksRefreshButton(isSyncing: worksStore.isSyncing, onRefresh: onRefresh)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            HStack(spacing: DS.Space.s) {
-                HStack(spacing: DS.Space.xs) {
-                    Image(systemName: "magnifyingglass")
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var search: some View {
+        HStack(spacing: DS.Space.xs) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("搜索标题、提示词或模型", text: $searchText)
+                .submitLabel(.search)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    TextField("搜索标题、提示词或模型", text: $searchText)
-                        .submitLabel(.search)
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("清除搜索")
-                    }
+                        .frame(minWidth: 44, minHeight: 44)
                 }
-                .padding(.horizontal, DS.Space.s)
-                .frame(minHeight: 46)
-                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m))
-                WuMindWorksFilterMenuView(worksStore: worksStore, selectedFilter: $selectedFilter)
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.horizontal, DS.Space.s)
+        .frame(minHeight: 46)
+        .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.m))
+    }
+
+    private var actions: some View {
+        HStack(spacing: DS.Space.xs) {
+            WuMindWorksFilterMenuView(worksStore: worksStore, selectedFilter: $selectedFilter)
+            Spacer(minLength: 0)
+            if isSelecting || !filteredWorks.isEmpty {
+                WuMindWorksSelectToggleButton(isSelecting: $isSelecting, selectedWorkIDs: $selectedWorkIDs)
+                WuMindWorksLayoutToggleButton(isGridMode: $isGridMode)
+            }
+            WuMindWorksRefreshButton(isSyncing: worksStore.isSyncing, onRefresh: onRefresh)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+    }
+
+    var body: some View {
+        let wide = sizeClass == .regular && !typeSize.isAccessibilitySize
+        let layout = wide ? AnyLayout(HStackLayout(spacing: DS.Space.m))
+                          : AnyLayout(VStackLayout(spacing: DS.Space.xxs))
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            layout {
+                search
+                actions.fixedSize(horizontal: wide, vertical: false)
             }
             if !worksStore.works.isEmpty {
                 WuMindWorksFilterPillStripView(worksStore: worksStore, selectedFilter: $selectedFilter)
@@ -434,7 +445,7 @@ private struct WuMindWorksSelectToggleButton: View {
         } label: {
             Text(isSelecting ? "完成" : "选择")
                 .font(.subheadline.weight(.medium))
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("wumind.works.selectToggle")

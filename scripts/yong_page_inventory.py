@@ -163,7 +163,7 @@ CHANGES = {
     'WuMindWorkspaceView':'长对话与联网流程',
     'AILiveCallView':'语音服务改动，连接和中断待真机核验',
     'AIVideoToolView':'工具和生成区适配外观，媒体舞台保留暗底',
-    'WuMindWorksView':'筛选触控区和动态主题，队列共用历史行',
+    'WuMindWorksView':'去除重复标题，宽屏并排搜索和操作，大字分行，筛选触控区调整',
     'WuMindWorkListCardView':'详情、重试、查询独立操作，查询期间禁止连点',
     'WuMindWorkbenchTaskQueueSectionView':'复用作品行，横向筛选',
     'WuMindProfileTabView':'账户换行，管理员入口受限并直达',

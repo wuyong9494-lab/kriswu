@@ -202,9 +202,9 @@ WuMindWorkbenchExpandableRowView,子视图或组件,WuMind → 工作台 → 全
 WuMindWorkbenchPipelinesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchPipelinesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchPipelinesSectionView,WuMindWorkbenchView.swift:795
 WuMindWorkbenchRecipesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchRecipesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchRecipesSectionView,WuMindWorkbenchView.swift:706
 工作台任务,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务,继承入口条件,复用作品行，横向筛选,静态登记，未上机验收,WuMindWorkbenchTaskQueueSectionView,WuMindWorkbenchView.swift:845
-作品行,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行,继承入口条件,详情、重试、查询独立操作，查询期间禁止连点,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:918
-查看详情,菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行 → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:954
-长按菜单,长按菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行 → 长按菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:972
+作品行,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行,继承入口条件,详情、重试、查询独立操作，查询期间禁止连点,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:929
+查看详情,菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行 → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:965
+长按菜单,长按菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行 → 长按菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:983
 WuMindWorkbenchDirectoryView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchDirectoryView,WuMindWorkbenchView.swift:495
 WuMindWorkbenchStudioGridView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView → WuMindWorkbenchStudioGridView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchStudioGridView,WuMindWorkbenchView.swift:523
 WuMindWorkbenchHeaderRowView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchHeaderRowView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchHeaderRowView,WuMindWorkbenchView.swift:364
@@ -615,32 +615,32 @@ Yong 模型与能力中心,页面,WuMind → 我的 → 模型中心,继承入�
 AppActionRow,子视图或组件,WuMind → 资产 → AppActionRow,继承入口条件,仅盘点,静态登记，未上机验收,AppActionRow,Theme.swift:242
 WuMindNewCharacterAssetSheet,面板,WuMind → 资产 → WuMindNewCharacterAssetSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindAssetVaultView,WuMindAssetVaultView.swift:88
 作品库,页内状态,WuMind → 资产 → 作品库,继承入口条件,按选中版本重开 PPT 和 3D，角色补图分次保存并确认费用,静态登记，未上机验收,WuMindAssetVaultView,WuMindAssetVaultView.swift:8
-作品库,页面,WuMind → 资产 → 作品库,继承入口条件,筛选触控区和动态主题，队列共用历史行,静态登记，未上机验收,WuMindWorksView,WuMindWorksView.swift:9
+作品库,页面,WuMind → 资产 → 作品库,继承入口条件,去除重复标题，宽屏并排搜索和操作，大字分行，筛选触控区调整,静态登记，未上机验收,WuMindWorksView,WuMindWorksView.swift:9
 WuMindWorkDetailSheetHostView,面板,WuMind → 资产 → 作品库 → WuMindWorkDetailSheetHostView,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorksView,WuMindWorksView.swift:109
 WuMindWorkDetailSheetHostView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorkDetailSheetHostView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkDetailSheetHostView,WuMindWorksView.swift:217
 WuMindWorksEmbeddedContentView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksEmbeddedContentView,WuMindWorksView.swift:257
-WuMindWorksFilterMenuView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksFilterMenuView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksFilterMenuView,WuMindWorksView.swift:510
-全部 (…),菜单,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksFilterMenuView → 全部 (…),继承入口条件,入口登记,静态登记，未上机验收,WuMindWorksFilterMenuView,WuMindWorksView.swift:515
-WuMindWorksFilterPillStripView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksFilterPillStripView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksFilterPillStripView,WuMindWorksView.swift:462
-WuMindWorksLayoutToggleButton,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksLayoutToggleButton,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksLayoutToggleButton,WuMindWorksView.swift:403
-WuMindWorksMainListContentView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksMainListContentView,WuMindWorksView.swift:536
-WuMindWorkGridCardView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView → WuMindWorkGridCardView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkGridCardView,WuMindWorksView.swift:765
-查看详情,菜单,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView → WuMindWorkGridCardView → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkGridCardView,WuMindWorksView.swift:858
-查看详情,长按菜单,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView → WuMindWorkGridCardView → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkGridCardView,WuMindWorksView.swift:889
-WuMindWorksBatchSelectionBarView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView → WuMindWorksBatchSelectionBarView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksBatchSelectionBarView,WuMindWorksView.swift:707
-WuMindWorksRefreshButton,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksRefreshButton,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksRefreshButton,WuMindWorksView.swift:444
-WuMindWorksSelectToggleButton,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksSelectToggleButton,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksSelectToggleButton,WuMindWorksView.swift:423
-WuMindWorksNavigationContentView,页面,WuMind → 资产 → 作品库 → WuMindWorksNavigationContentView,继承入口条件,筛选后清除不可见勾选项、无匹配项仍可退出选择、同步去重,静态登记，未上机验收,WuMindWorksNavigationContentView,WuMindWorksView.swift:342
-作品详情,页面,WuMind → 资产 → 作品库 → 作品详情,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1159
+WuMindWorksFilterMenuView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksFilterMenuView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksFilterMenuView,WuMindWorksView.swift:521
+全部 (…),菜单,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksFilterMenuView → 全部 (…),继承入口条件,入口登记,静态登记，未上机验收,WuMindWorksFilterMenuView,WuMindWorksView.swift:526
+WuMindWorksFilterPillStripView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksFilterPillStripView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksFilterPillStripView,WuMindWorksView.swift:473
+WuMindWorksLayoutToggleButton,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksLayoutToggleButton,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksLayoutToggleButton,WuMindWorksView.swift:414
+WuMindWorksMainListContentView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksMainListContentView,WuMindWorksView.swift:547
+WuMindWorkGridCardView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView → WuMindWorkGridCardView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkGridCardView,WuMindWorksView.swift:776
+查看详情,菜单,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView → WuMindWorkGridCardView → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkGridCardView,WuMindWorksView.swift:869
+查看详情,长按菜单,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView → WuMindWorkGridCardView → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkGridCardView,WuMindWorksView.swift:900
+WuMindWorksBatchSelectionBarView,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksMainListContentView → WuMindWorksBatchSelectionBarView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksBatchSelectionBarView,WuMindWorksView.swift:718
+WuMindWorksRefreshButton,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksRefreshButton,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksRefreshButton,WuMindWorksView.swift:455
+WuMindWorksSelectToggleButton,子视图或组件,WuMind → 资产 → 作品库 → WuMindWorksEmbeddedContentView → WuMindWorksSelectToggleButton,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorksSelectToggleButton,WuMindWorksView.swift:434
+WuMindWorksNavigationContentView,页面,WuMind → 资产 → 作品库 → WuMindWorksNavigationContentView,继承入口条件,筛选后清除不可见勾选项、无匹配项仍可退出选择、同步去重,静态登记，未上机验收,WuMindWorksNavigationContentView,WuMindWorksView.swift:353
+作品详情,页面,WuMind → 资产 → 作品库 → 作品详情,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1170
 AppSectionCard,子视图或组件,WuMind → 资产 → 作品库 → 作品详情 → AppSectionCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,AppSectionCard,WuMindDesignComponents.swift:164
 IconBadge,子视图或组件,WuMind → 资产 → 作品库 → 作品详情 → IconBadge,继承入口条件,仅盘点,静态登记，未上机验收,IconBadge,Theme.swift:337
-WuMindWorkStatusBadgeView,子视图或组件,WuMind → 资产 → 作品库 → 作品详情 → WuMindWorkStatusBadgeView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkStatusBadgeView,WuMindWorksView.swift:1121
-WuMindWorkVersionCompareSheet,面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindWorkVersionCompareSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1308
-删除此作品？,确认面板,WuMind → 资产 → 作品库 → 作品详情 → 删除此作品？,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1287
-导出 / 分享原文件,分享,WuMind → 资产 → 作品库 → 作品详情 → 导出 / 分享原文件,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1510
-版本对比,页面,WuMind → 资产 → 作品库 → 作品详情 → 版本对比,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WuMindWorkVersionCompareSheet,WuMindWorksView.swift:1617
-菜单,菜单,WuMind → 资产 → 作品库 → 作品详情 → 版本对比 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkVersionCompareSheet,WuMindWorksView.swift:1689
-生成参数,展开面板,WuMind → 资产 → 作品库 → 作品详情 → 生成参数,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1236
+WuMindWorkStatusBadgeView,子视图或组件,WuMind → 资产 → 作品库 → 作品详情 → WuMindWorkStatusBadgeView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkStatusBadgeView,WuMindWorksView.swift:1132
+WuMindWorkVersionCompareSheet,面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindWorkVersionCompareSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1319
+删除此作品？,确认面板,WuMind → 资产 → 作品库 → 作品详情 → 删除此作品？,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1298
+导出 / 分享原文件,分享,WuMind → 资产 → 作品库 → 作品详情 → 导出 / 分享原文件,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1521
+版本对比,页面,WuMind → 资产 → 作品库 → 作品详情 → 版本对比,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WuMindWorkVersionCompareSheet,WuMindWorksView.swift:1628
+菜单,菜单,WuMind → 资产 → 作品库 → 作品详情 → 版本对比 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkVersionCompareSheet,WuMindWorksView.swift:1700
+生成参数,展开面板,WuMind → 资产 → 作品库 → 作品详情 → 生成参数,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1247
 删除作品,确认面板,WuMind → 资产 → 作品库 → 删除作品,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorksView,WuMindWorksView.swift:136
 删除选中的 … 项作品？,确认面板,WuMind → 资产 → 作品库 → 删除选中的 … 项作品？,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorksView,WuMindWorksView.swift:120
 删除角色,长按菜单,WuMind → 资产 → 删除角色,继承入口条件,入口登记,静态登记，未上机验收,WuMindAssetVaultView,WuMindAssetVaultView.swift:256
