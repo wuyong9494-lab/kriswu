@@ -40,7 +40,7 @@ public struct WuMindManagedVideoSubmission: Codable, Equatable, Sendable {
     public static func isDefinitiveRejection(_ error: Error) -> Bool {
         guard let error = error as? WuMindGatewayClient.GatewayError else { return false }
         switch error {
-        case .invalidGatewayURL, .unauthorized, .insufficientBalance, .modelNotEnabled,
+        case .invalidGatewayURL, .unauthorized, .insufficientBalance, .modelNotEnabled, .budgetRejected,
              .upstreamAuthFailed, .upstreamBalanceInsufficient:
             return true
         default:

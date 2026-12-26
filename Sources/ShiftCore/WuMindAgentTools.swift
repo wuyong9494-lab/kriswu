@@ -195,7 +195,7 @@ public enum WuMindAgentTools {
         guard let url = URL(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = url.scheme?.lowercased(),
               scheme == "https" || scheme == "http",
-              url.host?.isEmpty == false,
+              url.host?.isEmpty == false, (1...65535).contains(url.port ?? 443),
               url.user == nil, url.password == nil else { return false }
         return true
     }

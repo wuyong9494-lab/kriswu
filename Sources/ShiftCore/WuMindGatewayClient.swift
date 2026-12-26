@@ -220,12 +220,14 @@ public struct WuMindWebSearchResult: Codable, Identifiable, Equatable, Sendable 
     public let fetchError: String?
     public var id: String { url + title }
 
-    public var isFullTextRead: Bool { readStatus == "full_text" }
+    public var isFullTextRead: Bool {
+        readStatus == "full_text" && extractedText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    }
     public var isFetchFailed: Bool { readStatus == "fetch_failed" }
 
     public var readStatusBadge: String {
         switch readStatus {
-        case "full_text": return "已读取原文"
+        case "full_text" where isFullTextRead: return "已读取原文"
         case "fetch_failed": return fetchError ?? "原文无法打开"
         default: return "仅搜到摘要"
         }
@@ -268,7 +270,10 @@ public struct WuMindWebSearchResponse: Codable, Equatable, Sendable {
         if let status, status != "ok" { return status }
         if let code, code != "ok" { return code }
         if ok == false { return "upstream_error" }
-        return results.contains { WuMindAgentTools.isUsableSearchURL($0.url) } ? "ok" : "no_results"
+        return results.contains {
+            WuMindAgentTools.isUsableSearchURL($0.url) &&
+            ($0.isFullTextRead || !$0.snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } ? "ok" : "no_results"
     }
 }
 
@@ -279,7 +284,9 @@ public struct WuMindWebFetchResponse: Codable, Equatable, Sendable {
     public let extractedText: String
     public let fetchError: String?
 
-    public var isFullTextRead: Bool { ok && readStatus == "full_text" }
+    public var isFullTextRead: Bool {
+        ok && readStatus == "full_text" && !extractedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 public struct WuMindCloudScheduleRunRecord: Codable, Identifiable, Equatable, Sendable {
@@ -708,6 +715,7 @@ public struct WuMindGatewayClient: Sendable {
         case invalidGatewayURL
         case unauthorized
         case insufficientBalance
+        case budgetRejected(WuMindBudgetRejection)
         case modelNotEnabled(String)
         case upstreamAuthFailed(String)
         case modelRefused
@@ -723,6 +731,8 @@ public struct WuMindGatewayClient: Sendable {
                 return "此版本的 WuMind 内置服务地址缺失或无效，请联系管理员。"
             case .unauthorized:
                 return "网关认证失败，请重新登录或联系管理员。"
+            case .budgetRejected(let reason):
+                return reason.message
             case .insufficientBalance:
                 return "WUMIND 内置通道余额不足，请先充值或输入兑换码。"
             case .modelNotEnabled(let msg):
@@ -772,6 +782,8 @@ public struct WuMindGatewayClient: Sendable {
               let comps = URLComponents(string: trimmed),
               comps.scheme?.lowercased() == "https",
               let host = comps.host, !host.isEmpty,
+              (1...65535).contains(comps.port ?? 443), !trimmed.contains("\\"),
+              !trimmed.contains(where: { $0.isWhitespace || $0.isNewline }),
               comps.user == nil, comps.password == nil,
               comps.query == nil, comps.fragment == nil,
               let url = comps.url else {
@@ -833,6 +845,7 @@ public struct WuMindGatewayClient: Sendable {
     public func streamChat(
         gatewayURL: String,
         userToken: String,
+        projectBudget: WuMindProjectBudget? = nil,
         modelID: String,
         messages: [AIProviderMessage],
         systemPrompt: String?,
@@ -844,7 +857,6 @@ public struct WuMindGatewayClient: Sendable {
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let url = try makeURL(base: gatewayURL, path: "/v1/chat/completions")
                     let wireMessages: [[String: Any]] = messages.map { msg in
                         var item: [String: Any] = ["role": msg.role.rawValue, "content": msg.text]
                         if !msg.images.isEmpty {
@@ -865,14 +877,9 @@ public struct WuMindGatewayClient: Sendable {
                     if let tag = sessionTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
                         payload["sessionTag"] = String(tag.prefix(80))
                     }
-                    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
-                    req.httpMethod = "POST"
-                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    var req = try billableRequest(gatewayURL: gatewayURL, userToken: userToken,
+                        path: "/v1/chat/completions", timeout: 180, idempotencyKey: idempotencyKey, projectBudget: projectBudget)
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-                    if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
-                        req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
-                    }
                     req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
                     let parser = SSECollector(continuation: continuation)
@@ -881,6 +888,8 @@ public struct WuMindGatewayClient: Sendable {
                         case 200: return
                         case 401, 403: throw GatewayError.unauthorized
                         case 402: throw GatewayError.insufficientBalance
+                        case 404 where projectBudget != nil: throw GatewayError.budgetRejected(.unsupported)
+                        case _ where projectBudget != nil: throw GatewayError.serverMessage("项目请求暂时无法确认，请先同步预算，避免重复提交。")
                         default: throw GatewayError.serverMessage("网关服务暂不可用（HTTP \(code)），本次未扣费。")
                         }
                     }, { line in
@@ -1345,6 +1354,13 @@ public struct WuMindGatewayClient: Sendable {
         let code = parsed?.code?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let msg = !rawMessage.isEmpty ? rawMessage : rawError
 
+        if let rejection = WuMindBudgetRejection(rawValue: code.isEmpty ? rawError : code),
+           (400...499).contains(statusCode) {
+            return .budgetRejected(rejection)
+        }
+        if code == "project_request_conflict" || code == "project_request_pending" {
+            return .serverMessage("原请求仍待核对，请同步项目预算并查看原任务。")
+        }
         if code == "upstream_balance_insufficient" || rawError == "upstream_balance_insufficient" {
             let displayMsg = (!rawMessage.isEmpty ? rawMessage : (rawError == "upstream_balance_insufficient" ? "" : rawError))
             return .upstreamBalanceInsufficient(displayMsg.isEmpty ? "上游 API 余额不足，请前往 AIHubMix 充值（不扣您的 App 余额）。" : displayMsg)
@@ -1417,6 +1433,9 @@ public struct WuMindGatewayClient: Sendable {
                 throw GatewayError.invalidResponse
             }
             return decoded
+        }
+        if http.statusCode == 404, request.value(forHTTPHeaderField: "X-WuMind-Project-ID") != nil {
+            throw GatewayError.budgetRejected(.unsupported)
         }
         throw Self.mapHTTPError(statusCode: http.statusCode, data: data)
     }
@@ -1601,6 +1620,9 @@ public struct WuMindGatewayClient: Sendable {
         #if canImport(Darwin)
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
+        if http.statusCode == 404, request.value(forHTTPHeaderField: "X-WuMind-Project-ID") != nil {
+            throw GatewayError.budgetRejected(.unsupported)
+        }
         if http.statusCode != 200 {
             var errBytes = Data()
             for try await b in bytes {
@@ -1621,6 +1643,9 @@ public struct WuMindGatewayClient: Sendable {
         #else
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
+        if http.statusCode == 404, request.value(forHTTPHeaderField: "X-WuMind-Project-ID") != nil {
+            throw GatewayError.budgetRejected(.unsupported)
+        }
         if http.statusCode != 200 {
             if !data.isEmpty {
                 throw Self.mapHTTPError(statusCode: http.statusCode, data: data)

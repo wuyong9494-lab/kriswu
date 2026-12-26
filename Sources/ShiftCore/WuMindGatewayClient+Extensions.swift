@@ -1286,6 +1286,7 @@ extension WuMindGatewayClient {
     public func generateManagedImages(
         gatewayURL: String,
         userToken: String,
+        projectBudget: WuMindProjectBudget? = nil,
         modelID: String,
         prompt: String,
         size: String = "1024x1024",
@@ -1300,14 +1301,8 @@ extension WuMindGatewayClient {
         let cappedRefs = Array(referenceImages.prefix(4))
         let hasAnyRef = referenceImage != nil || !cappedRefs.isEmpty
         let path = hasAnyRef ? "/v1/images/edits" : "/v1/images/generations"
-        let url = try makeURL(base: gatewayURL, path: path)
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
-            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
-        }
+        var req = try billableRequest(gatewayURL: gatewayURL, userToken: userToken,
+            path: path, timeout: 300, idempotencyKey: idempotencyKey, projectBudget: projectBudget)
         var body: [String: Any] = [
             "model": modelID,
             "prompt": prompt,
@@ -1433,6 +1428,7 @@ extension WuMindGatewayClient {
     public func submitManagedVideo(
         gatewayURL: String,
         userToken: String,
+        projectBudget: WuMindProjectBudget? = nil,
         modelID: String,
         prompt: String,
         seconds: Int,
@@ -1452,14 +1448,8 @@ extension WuMindGatewayClient {
         referenceVideoURL: String? = nil,
         regionEdit: WuMindVideoRegionEditSpec? = nil
     ) async throws -> WuMindManagedVideoJob {
-        let url = try makeURL(base: gatewayURL, path: "/v1/videos")
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
-            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
-        }
+        var req = try billableRequest(gatewayURL: gatewayURL, userToken: userToken,
+            path: "/v1/videos", timeout: 60, idempotencyKey: idempotencyKey, projectBudget: projectBudget)
         var body: [String: Any] = [
             "model": modelID,
             "prompt": prompt,
@@ -1524,6 +1514,7 @@ extension WuMindGatewayClient {
     public func submitManagedVideoExtend(
         gatewayURL: String,
         userToken: String,
+        projectBudget: WuMindProjectBudget? = nil,
         sourceJobID: String? = nil,
         modelID: String? = nil,
         prompt: String,
@@ -1533,14 +1524,8 @@ extension WuMindGatewayClient {
         lastFrameImage: String? = nil,
         idempotencyKey: String? = nil
     ) async throws -> WuMindManagedVideoJob {
-        let url = try makeURL(base: gatewayURL, path: "/v1/videos/extend")
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
-            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
-        }
+        var req = try billableRequest(gatewayURL: gatewayURL, userToken: userToken,
+            path: "/v1/videos/extend", timeout: 60, idempotencyKey: idempotencyKey, projectBudget: projectBudget)
         var body: [String: Any] = [
             "prompt": prompt,
             "seconds": seconds,
@@ -1560,6 +1545,7 @@ extension WuMindGatewayClient {
     public func submitManagedVideoLipSync(
         gatewayURL: String,
         userToken: String,
+        projectBudget: WuMindProjectBudget? = nil,
         sourceJobID: String? = nil,
         videoURL: String? = nil,
         text: String,
@@ -1568,14 +1554,8 @@ extension WuMindGatewayClient {
         audioURL: String? = nil,
         idempotencyKey: String? = nil
     ) async throws -> WuMindManagedVideoJob {
-        let url = try makeURL(base: gatewayURL, path: "/v1/videos/lip-sync")
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
-            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
-        }
+        var req = try billableRequest(gatewayURL: gatewayURL, userToken: userToken,
+            path: "/v1/videos/lip-sync", timeout: 60, idempotencyKey: idempotencyKey, projectBudget: projectBudget)
         var body: [String: Any] = [
             "text": text,
             "voiceID": voiceID,
@@ -2106,6 +2086,7 @@ extension WuMindGatewayClient {
     public func synthesizeManagedSpeech(
         gatewayURL: String,
         userToken: String,
+        projectBudget: WuMindProjectBudget? = nil,
         text: String,
         voice: String = "alloy",
         model: String = "gpt-4o-mini-tts",
@@ -2114,14 +2095,8 @@ extension WuMindGatewayClient {
         instructions: String? = nil,
         idempotencyKey: String? = nil
     ) async throws -> WuMindManagedSpeechResult {
-        let url = try makeURL(base: gatewayURL, path: "/v1/audio/speech")
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
-            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
-        }
+        var req = try billableRequest(gatewayURL: gatewayURL, userToken: userToken,
+            path: "/v1/audio/speech", timeout: 90, idempotencyKey: idempotencyKey, projectBudget: projectBudget)
         var payload: [String: Any] = [
             "model": model,
             "input": text,
@@ -2152,6 +2127,7 @@ extension WuMindGatewayClient {
         }
         guard let http = response as? HTTPURLResponse else { throw GatewayError.invalidResponse }
         guard (200..<300).contains(http.statusCode), !data.isEmpty else {
+            if http.statusCode == 404, projectBudget != nil { throw GatewayError.budgetRejected(.unsupported) }
             throw Self.mapHTTPError(statusCode: http.statusCode, data: data)
         }
         let costHeader = http.value(forHTTPHeaderField: "X-WuMind-Cost-Yuan").flatMap(Double.init)
@@ -2167,6 +2143,7 @@ extension WuMindGatewayClient {
     public func transcribeManagedAudio(
         gatewayURL: String,
         userToken: String,
+        projectBudget: WuMindProjectBudget? = nil,
         audioData: Data,
         filename: String,
         mimeType: String,
@@ -2174,14 +2151,8 @@ extension WuMindGatewayClient {
         language: String? = "zh",
         idempotencyKey: String? = nil
     ) async throws -> WuMindManagedTranscriptionResult {
-        let url = try makeURL(base: gatewayURL, path: "/v1/audio/transcriptions")
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(userToken)", forHTTPHeaderField: "Authorization")
-        if let idem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !idem.isEmpty {
-            req.setValue(String(idem.prefix(96)), forHTTPHeaderField: "Idempotency-Key")
-        }
+        var req = try billableRequest(gatewayURL: gatewayURL, userToken: userToken,
+            path: "/v1/audio/transcriptions", timeout: 120, idempotencyKey: idempotencyKey, projectBudget: projectBudget)
         var payload: [String: Any] = [
             "model": model,
             "audioBase64": audioData.base64EncodedString(),

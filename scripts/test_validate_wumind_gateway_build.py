@@ -38,6 +38,8 @@ class BuildGatewayTests(unittest.TestCase):
 
     def test_invalid_operator_input_never_becomes_a_release_endpoint(self):
         invalid = ["http://release.fixture.edu", "https://staging.fixture.edu", "https://api.example.org",
+                   "https://release.fixture.edu:0", "https://release.fixture.edu:", "https://release.fixture.edu:65536",
+                   "https://release.fixture.edu/has space", "https://release.fixture.edu/\nadmin",
                    "https://dash.cloudflare.com/profile/edit", "https://release.fixture.edu/service?auth=value"]
         for address in invalid:
             with self.subTest(address=address), self.assertRaises(ValueError):

@@ -6,6 +6,8 @@ final class WuMindGatewayConfigurationTests: XCTestCase {
 
     func testEmptyOrDashboardDraftNeverWrites() {
         for draft in ["  ", "https://...workers.dev", "http://gw.example.com", "https://dash.cloudflare.com/a",
+                      "https://gw.example.com:0", "https://gw.example.com:65536", "https://gw.example.com/has space",
+                      "https://gw.example.com/ctl\ntest", "https://gw.example.com/path\\edit",
                       "https://user:pass@gw.example.com", "https://gw.example.com?token=invalid"] {
             XCTAssertThrowsError(try WuMindGatewayConfiguration.persistAddress(draft) { _ in
                 XCTFail("Invalid draft must never overwrite the saved address")

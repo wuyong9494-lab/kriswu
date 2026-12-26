@@ -74,6 +74,21 @@ final class WuMindSearchRoutingTests: XCTestCase {
         XCTAssertEqual(try status(""), "ok")
     }
 
+    func testSearchEvidenceNeedsContentAndReadableLink() throws {
+        let json = """
+        {"ok":true,"status":"ok","query":"公告","provider":"fixture","costYuan":0,
+         "results":[{"title":"空页","url":"https://source.example/empty","snippet":"  ","readStatus":"full_text","extractedText":" "},
+                    {"title":"坏链接","url":"https://source.example:65536/info","snippet":"摘要"}]}
+        """
+        let response = try JSONDecoder().decode(WuMindWebSearchResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(response.evidenceStatus, "no_results")
+        XCTAssertTrue(WuMindAgentTools.usableSearchResults(response.results).isEmpty)
+        XCTAssertFalse(response.results[0].isFullTextRead)
+        XCTAssertEqual(response.results[0].readStatusBadge, "仅搜到摘要")
+        let fetch = #"{"ok":true,"url":"https://source.example/empty","readStatus":"full_text","extractedText":" "}"#
+        XCTAssertFalse(try JSONDecoder().decode(WuMindWebFetchResponse.self, from: Data(fetch.utf8)).isFullTextRead)
+    }
+
     func testWorkerSSEStringStatusPreservesFailureReason() async throws {
         let client = WuMindGatewayClient(dataTransport: { _ in fatalError("Unexpected request") }, streamTransport: { _, status, line in
             try status(200)

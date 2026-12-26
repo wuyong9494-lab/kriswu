@@ -12,7 +12,8 @@ def address(raw):
     host = url.hostname or ""
     path = unquote(url.path).rstrip("/")
     labels = host.split(".")
-    if (url.scheme != "https" or len(labels) < 2
+    if (url.scheme != "https" or len(labels) < 2 or url.port == 0 or url.netloc.endswith(":")
+            or any(char.isspace() or ord(char) < 32 for char in raw)
             or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label) for label in labels)
             or url.username is not None or url.password is not None or "?" in raw or "#" in raw
             or labels[-1] in {"example", "invalid", "test", "localhost"}

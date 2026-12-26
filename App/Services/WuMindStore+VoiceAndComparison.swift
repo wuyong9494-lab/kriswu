@@ -11,6 +11,8 @@ extension WuMindStore {
     /// Executes a completion against the currently selected WUMIND channel & model without mutating
     /// `conversations`, disk snapshots, cloud sync, or long-term `memories`.
     func runStatelessChat(
+        projectBudget: WuMindProjectBudget? = nil,
+        onProjectCost: ((Double) -> Void)? = nil,
         messages: [AIProviderMessage],
         systemPrompt: String?,
         deepThinking: Bool = false,
@@ -44,11 +46,13 @@ extension WuMindStore {
             for try await event in WuMindGatewayClient().streamChat(
                 gatewayURL: request.gateway,
                 userToken: request.token,
+                projectBudget: projectBudget,
                 modelID: modelID,
                 messages: messages,
                 systemPrompt: systemPrompt,
                 deepThinking: deepThinking,
-                sessionTag: "stateless"
+                sessionTag: "stateless",
+                idempotencyKey: projectBudget == nil ? nil : "drama-chat-\(UUID().uuidString)"
             ) {
                 try Task.checkCancellation()
                 guard managedSessionID == request.sessionID else { throw CancellationError() }
@@ -63,6 +67,7 @@ extension WuMindStore {
                 case .billing(let b):
                     try validateManagedRequest(request)
                     managedBalanceYuan = b.balanceYuan
+                    if b.adminExempt != true { onProjectCost?(b.costYuan) }
                 case .warning(let warn):
                     if includeWarningsInAnswer && !warn.isEmpty {
                         answer += "\n\n⚠️ \(warn)"

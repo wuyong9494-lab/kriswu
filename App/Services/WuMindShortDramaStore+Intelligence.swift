@@ -199,7 +199,7 @@ extension WuMindShortDramaStore {
         \(script)
         """
         do {
-            let resp = try await chatStore.runStatelessChat(
+            let resp = try await runDramaChat(chatStore,
                 messages: [AIProviderMessage(role: .user, text: prompt)],
                 systemPrompt: "你是严谨的连续剧场记与剧情一致性监督，只输出合法 JSON。",
                 deepThinking: false,
@@ -384,13 +384,11 @@ extension WuMindShortDramaStore {
 
     func restoreProjectSnapshot(id: UUID) {
         guard let snap = project.snapshots.first(where: { $0.id == id }),
-              var restored = try? JSONDecoder().decode(WuMindShortDramaProject.self, from: snap.projectJSONData) else {
+              let restored = try? JSONDecoder().decode(WuMindShortDramaProject.self, from: snap.projectJSONData) else {
             lastError = "快照损坏或不存在，无法恢复。"
             return
         }
-        restored.snapshots = project.snapshots
-        restored.updatedAt = Date()
-        project = restored
+        guard installSafeSnapshot(restored) else { return }
         persistProject()
         lastNotice = "已回滚至快照「\(snap.label)」。"
         Haptics.select()
@@ -434,19 +432,20 @@ extension WuMindShortDramaStore {
         请解析为最简确定性修改指令，仅输出严格 JSON：
         { "action": "extend|dialogue|swap|grade|cut|reshoot", "shotIndex": 1, "shotIndexB": 2, "deltaSeconds": 1.5, "newDialogue": "", "gradePreset": "冷峻悬疑", "cutStyle": "悬疑慢燃", "note": "" }
         """
-        if let resp = try? await chatStore.runStatelessChat(
-            messages: [AIProviderMessage(role: .user, text: prompt)],
-            systemPrompt: "你是影视剪辑指令解析器，只输出合法 JSON。",
-            deepThinking: false,
-            overrideModelID: nil,
-            includeWarningsInAnswer: false
-        ) {
+        let shotIDs = project.shots.map(\.id)
+        do {
+            let resp = try await runDramaChat(chatStore,
+                messages: [AIProviderMessage(role: .user, text: prompt)],
+                systemPrompt: "你是影视剪辑指令解析器，只输出合法 JSON。",
+                includeWarningsInAnswer: false
+            )
+            guard project.shots.map(\.id) == shotIDs else { return localPlan }
             let jsonStr = WuMindShortDramaEngine.extractJSONObject(from: resp.answer)
             if !jsonStr.isEmpty,
                let data = jsonStr.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let kind = obj["action"] as? String {
-                let idx = max(0, ((obj["shotIndex"] as? Int) ?? 1) - 1)
+                let idx = max(1, (obj["shotIndex"] as? Int) ?? 1) - 1
                 var actions: [WuMindNLDirectorAction] = []
                 var repair: WuMindRepairLevel = .subtitleOnly
                 var cost = 0.0
@@ -462,7 +461,7 @@ extension WuMindShortDramaStore {
                         cost = 0.15
                     }
                 case "swap":
-                    let idxB = max(0, ((obj["shotIndexB"] as? Int) ?? 2) - 1)
+                    let idxB = max(1, (obj["shotIndexB"] as? Int) ?? 2) - 1
                     if idx != idxB { actions.append(.swapShots(indexA: idx, indexB: idxB)) }
                 case "grade":
                     if let g = WuMindPostGradePreset(rawValue: (obj["gradePreset"] as? String) ?? "") {
@@ -490,6 +489,10 @@ extension WuMindShortDramaStore {
                     )
                 }
             }
+        } catch is CancellationError {
+            return localPlan
+        } catch {
+            lastError = "未能解析改片指令。\(error.localizedDescription)"
         }
         return localPlan
     }
@@ -654,12 +657,16 @@ extension WuMindShortDramaStore {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
+        let pid = project.id, session = chatStore.managedSessionID
+        let gateway = chatStore.gatewayBaseURL, channel = chatStore.channel
         var attachments: [AIProviderMessage.ImageAttachment] = []
         for frac in stride(from: 0.08, through: 0.92, by: 0.14) {
             if let b64 = await Self.extractVideoFrameBase64(url: url, atFraction: frac, maxSide: 512), !b64.isEmpty {
                 attachments.append(AIProviderMessage.ImageAttachment(mimeType: "image/jpeg", base64Data: b64))
             }
         }
+        guard !Task.isCancelled, pid == project.id, session == chatStore.managedSessionID,
+              gateway == chatStore.gatewayBaseURL, channel == chatStore.channel else { return nil }
         guard !attachments.isEmpty else {
             lastError = "未能从所选视频中读取有效画面帧。"
             return nil
@@ -671,7 +678,7 @@ extension WuMindShortDramaStore {
             targetDurationSeconds: project.targetDurationSeconds
         )
         do {
-            let resp = try await chatStore.runStatelessChat(
+            let resp = try await runDramaChat(chatStore,
                 messages: [AIProviderMessage(role: .user, text: prompt, images: attachments)],
                 systemPrompt: "你是资深影视剪辑拉片导演，仅输出合法 JSON。",
                 deepThinking: false,
@@ -683,6 +690,8 @@ extension WuMindShortDramaStore {
                 return breakdown
             }
             lastError = "拆片解析失败，请更换更清晰的视频片段重试。"
+        } catch is CancellationError {
+            return nil
         } catch {
             lastError = "参考视频拆片失败：\(error.localizedDescription)"
         }
@@ -692,56 +701,85 @@ extension WuMindShortDramaStore {
     // MARK: - Wave B.4：多语言短剧发行
 
     func generateMultilingualDubbing(language: WuMindDistributionLanguage, using chatStore: WuMindStore) async -> Int {
+        guard !isRunningIntelligenceTask else { return 0 }
         isRunningIntelligenceTask = true
         intelligenceStatusText = "正在生成 \(language.displayName) 本地化译制与配音…"
         defer {
             isRunningIntelligenceTask = false
             intelligenceStatusText = ""
         }
-        let prompt = WuMindWaveBProduction.multilingualTranslationSystemPrompt(project: project, language: language)
+        let source = project, session = chatStore.managedSessionID
+        let gateway = chatStore.gatewayBaseURL, channel = chatStore.channel
+        let wantsSpeech = cloudAudioEnabled && channel == .managed
+        let prompt = WuMindWaveBProduction.multilingualTranslationSystemPrompt(project: source, language: language)
         do {
-            let resp = try await chatStore.runStatelessChat(
+            let resp = try await runDramaChat(chatStore,
                 messages: [AIProviderMessage(role: .user, text: prompt)],
                 systemPrompt: "你是专业短剧出海译制导演，仅输出合法 JSON。",
                 deepThinking: false,
                 overrideModelID: nil,
                 includeWarningsInAnswer: false
             )
-            let tracks = WuMindWaveBProduction.parseLocalizedDialogues(from: resp.answer, project: project, language: language)
+            guard source.shots == project.shots else {
+                lastError = "分镜已变化，已停止译制。"
+                return 0
+            }
+            let tracks = WuMindWaveBProduction.parseLocalizedDialogues(from: resp.answer, project: source, language: language)
             guard !tracks.isEmpty else {
                 lastError = "未解析出有效译文，请重试。"
                 return 0
             }
-            let mediaDir = Self.projectMediaDir(projectID: project.id, create: true)
-            let token = (chatStore.channel == .managed && chatStore.hasGatewayURL) ? (try? await chatStore.ensureManagedAccount()) : nil
-            var synthesized = 0
-            for (shotID, var track) in tracks {
-                if let token, chatStore.hasGatewayURL {
-                    let voiceMap: [String: String] = ["warmFemale": "nova", "brightFemale": "shimmer", "steadyMale": "onyx", "deepMale": "echo", "narrator": "alloy"]
-                    let voice = voiceMap[track.voicePresetRaw] ?? "alloy"
-                    if let tts = try? await WuMindGatewayClient().synthesizeManagedSpeech(
-                        gatewayURL: chatStore.gatewayBaseURL,
-                        userToken: token,
-                        text: track.translatedDialogue,
-                        voice: voice,
-                        format: "mp3",
-                        idempotencyKey: "ml-\(language.rawValue)-\(shotID.uuidString.prefix(8))"
-                    ) {
-                        let name = "dub_\(language.rawValue)_\(shotID.uuidString.prefix(8)).mp3"
-                        let url = mediaDir.appendingPathComponent(name)
-                        try? tts.audioData.write(to: url, options: .atomic)
+            let mediaDir = Self.projectMediaDir(projectID: source.id, create: true)
+            let token = chatStore.managedSessionToken
+            let voices = ["warmFemale": "nova", "brightFemale": "shimmer", "steadyMale": "onyx",
+                          "deepMale": "echo", "narrator": "alloy"]
+            var synthesized = 0, reused = 0
+            var speechFailure: String?
+            func current(_ idx: Int) -> Bool {
+                !Task.isCancelled && project.id == source.id && session == chatStore.managedSessionID &&
+                channel == chatStore.channel && gateway == chatStore.gatewayBaseURL &&
+                project.shots.indices.contains(idx) && project.shots[idx] == source.shots[idx]
+            }
+            // Save translations even if a budget refusal stops further audio requests.
+            for (idx, shot) in source.shots.enumerated() {
+                guard var track = tracks[shot.id] else { continue }
+                guard current(idx) else { throw CancellationError() }
+                let name = "dub_\(language.rawValue)_\(shot.id.uuidString).mp3"
+                let url = mediaDir.appendingPathComponent(name)
+                if let previous = shot.localizedTracks[language.rawValue],
+                   previous.translatedDialogue == track.translatedDialogue,
+                   previous.voicePresetRaw == track.voicePresetRaw,
+                   previous.localAudioFileName == name, FileManager.default.fileExists(atPath: url.path) {
+                    track.localAudioFileName = name
+                    reused += 1
+                } else if wantsSpeech, speechFailure == nil {
+                    do {
+                        guard let token, cloudAudioEnabled, token == chatStore.managedSessionToken else {
+                            throw AIVideoToolError.generationFailed("请检查云端配音开关和登录状态。")
+                        }
+                        let data = try await speech(gatewayURL: gateway, userToken: token, text: track.translatedDialogue,
+                            voice: voices[track.voicePresetRaw] ?? "alloy", format: "mp3", speed: 1,
+                            instructions: "以 \(language.displayName) 自然演绎这一句台词。")
+                        guard current(idx) else { throw CancellationError() }
+                        try data.write(to: url, options: [.atomic, .completeFileProtection])
                         track.localAudioFileName = name
                         synthesized += 1
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        speechFailure = error.localizedDescription
                     }
                 }
-                if let idx = project.shots.firstIndex(where: { $0.id == shotID }) {
-                    project.shots[idx].localizedTracks[language.rawValue] = track
-                }
+                guard current(idx) else { throw CancellationError() }
+                project.shots[idx].localizedTracks[language.rawValue] = track
             }
             project.updatedAt = Date()
             persistProject()
-            lastNotice = "已完成 \(tracks.count) 镜 \(language.displayName) 译制（成功合成 \(synthesized) 条保留音色云端配音）。"
+            lastNotice = "已译制 \(tracks.count) 镜 \(language.displayName) 台词，新增配音 \(synthesized) 条，复用 \(reused) 条。"
+            if let speechFailure { lastError = "已暂停后续配音，译文已保留。\(speechFailure)" }
             return tracks.count
+        } catch is CancellationError {
+            return 0
         } catch {
             lastError = "多语言译制失败：\(error.localizedDescription)"
             return 0
