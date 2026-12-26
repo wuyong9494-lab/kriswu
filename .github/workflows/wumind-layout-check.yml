@@ -20,6 +20,10 @@ on:
       - '.github/workflows/wumind-layout-check.yml'
   workflow_dispatch:
     inputs:
+      intel_runner:
+        description: Use the macOS 26 Intel pool when arm64 capacity is unavailable
+        type: boolean
+        default: false
       families:
         description: JSON array of simulator families
         required: false
@@ -43,7 +47,7 @@ concurrency:
 jobs:
   layout:
     name: ${{ matrix.device }} / ${{ matrix.suite }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.intel_runner && 'macos-26-intel' || 'macos-26' }}
     strategy:
       fail-fast: false
       matrix:
