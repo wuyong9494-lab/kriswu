@@ -74,7 +74,8 @@ jobs:
         DeepSeekChatNavigationTests/testLongHistoryReachesBothEndsAndKeepsReadingPositionDuringStreaming
         WuMindStudioNavigationTests/testShareLocalPDFToTenderInboxFromWorkbench
       DEVICE_FAMILY: ${{ matrix.device }}
-    timeout-minutes: 60
+    # The Intel fallback can take most of an hour to build the app alone.
+    timeout-minutes: ${{ inputs.intel_runner && 100 || 60 }}
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode and generate project
@@ -268,6 +269,17 @@ jobs:
             | tee wumind-layout.log | tail -n 100 || status=$?
           check_result wumind-layout ArenaFlowTests "${tests[@]}"
           exit "$status"
+      - name: Keep test receipts available separately from large screenshot exports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wumind-layout-checks-${{ matrix.device }}-${{ matrix.suite }}
+          path: |
+            wumind-layout-proof/*.md
+            wumind-layout-proof/device.txt
+            wumind-acceptance.log
+            wumind-layout.log
+          if-no-files-found: ignore
       - name: Extract layout proof
         if: always()
         run: |

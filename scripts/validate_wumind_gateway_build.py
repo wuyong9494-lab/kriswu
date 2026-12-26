@@ -4,6 +4,10 @@ import re
 import sys
 from urllib.parse import unquote, urlsplit
 
+# This historical production host must never be baked into a testing build,
+# even if the production variable was omitted when invoking xcodebuild.
+RELEASE_HOST = "wumind-billing-gateway.wuyong9494.workers.dev"
+
 
 def address(raw):
     if not raw:
@@ -43,7 +47,11 @@ def validate(env):
     except ValueError:
         # An unverified endpoint in the other configuration never enters this bundle.
         other = None
-    if selected == other or (release and
+    if other and selected[0] == other[0]:
+        raise ValueError()
+    if not release and selected[0] == RELEASE_HOST:
+        raise ValueError()
+    if release and (
             re.search(r"(?:^|[-./_])(test|staging|sandbox)(?:[-./_]|$)", selected[0] + selected[2], re.I)):
         raise ValueError()
 

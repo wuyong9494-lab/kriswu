@@ -8,12 +8,10 @@ import sys
 import urllib.request
 from urllib.parse import urlsplit
 
-from validate_wumind_gateway_build import address
+from validate_wumind_gateway_build import RELEASE_HOST, address
 
 BUNDLE = "com.kriswu.shiftreminder"
 VERSION = "1.2"
-# Public production host previously selected by the test archive job. Never a fallback.
-RELEASE_HOST = "wumind-billing-gateway.wuyong9494.workers.dev"
 
 
 class FlightError(Exception):

@@ -1,7 +1,7 @@
 """Exercise Xcode's WuMind gateway validation without making network requests."""
 import unittest
 
-from validate_wumind_gateway_build import validate
+from validate_wumind_gateway_build import RELEASE_HOST, validate
 
 
 class BuildGatewayTests(unittest.TestCase):
@@ -30,6 +30,18 @@ class BuildGatewayTests(unittest.TestCase):
     def test_release_rejects_shared_endpoint_even_when_written_differently(self):
         with self.assertRaises(ValueError):
             self.validate_build("Release", self.production, testing="https://RELEASE.fixture.edu:443/service/")
+
+    def test_changing_path_or_port_does_not_isolate_testing_and_production(self):
+        alternate = "https://RELEASE.fixture.edu:8443/other"
+        for config in ("Release", "Testing", "Debug"):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                self.validate_build(config, self.production if config == "Release" else alternate, testing=alternate)
+
+    def test_legacy_production_host_never_enters_a_test_build(self):
+        url = f"https://{RELEASE_HOST}/v1"
+        for config in ("Testing", "Debug"):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                self.validate_build(config, url, production="", testing=url)
 
     def test_unconfirmed_release_remains_empty(self):
         self.validate_build("Release", "", production="")
