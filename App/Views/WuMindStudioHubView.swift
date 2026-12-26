@@ -21,7 +21,7 @@ struct WuMindStudioHubView: View {
             switch self {
             case .tools: return "square.grid.2x2"
             case .video: return "film"
-            case .drama: return "clapperboard"
+            case .drama: return "film"
             case .image: return "photo"
             }
         }

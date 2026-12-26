@@ -966,7 +966,7 @@ struct AIVideoToolView: View {
                         showToast("已导入短剧分镜")
                         Haptics.success()
                     } label: {
-                        Label("导入短剧", systemImage: "clapperboard")
+                        Label("导入短剧", systemImage: "film")
                     }
                     .buttonStyle(YongPrimaryButtonStyle(compact: true))
                 }

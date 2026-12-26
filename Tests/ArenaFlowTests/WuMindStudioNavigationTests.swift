@@ -81,7 +81,13 @@ final class WuMindStudioNavigationTests: XCTestCase {
         capture("ShortDrama-ShotDetail")
         let follow = app.switches["ai.drama.caption.follow"].firstMatch
         reveal(follow)
-        if (follow.value as? String) == "1" { follow.tap() }
+        if (follow.value as? String) == "1" {
+            // SwiftUI exposes both the Form row and the trailing switch on iOS.
+            let x = max(0.5, 1 - 30 / max(follow.frame.width, 1))
+            follow.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+        }
+        let independent = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: follow)
+        XCTAssertEqual(XCTWaiter.wait(for: [independent], timeout: 5), .completed, "字幕未切换到独立编辑")
         let caption = app.descendants(matching: .any)["ai.drama.caption.text"].firstMatch
         reveal(caption)
         caption.tap()

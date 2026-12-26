@@ -180,8 +180,8 @@ struct SettingsView: View {
                     }
                 }
 
-                // 4. WuMind AI 与账号通道
-                Section("WuMind AI 与账号") {
+                // 4. WuMind 与账号通道
+                Section("WuMind 与账号") {
                     Button {
                         wuMindDestination = .settings
                     } label: {

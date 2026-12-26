@@ -1633,10 +1633,7 @@ final class DeepSeekChatNavigationTests: XCTestCase {
                       "一级「设置」页应正常显示底部导航栏")
 
         // Push L2: 商业计费管理
-        let adminBillingRow = app.buttons["settings.wumindAdmin"]
-        scrollToDutyControl(adminBillingRow, in: app)
-        XCTAssertTrue(adminBillingRow.waitForExistence(timeout: 8), "设置页缺少「商业计费管理」入口")
-        adminBillingRow.tap()
+        tapSettingsRow("settings.wumindAdmin", in: app, capture: "Subpage-before-opening")
 
         XCTAssertTrue(app.navigationBars["商业计费管理"].waitForExistence(timeout: 10), "商业计费管理二级页未打开")
         usleep(350_000)

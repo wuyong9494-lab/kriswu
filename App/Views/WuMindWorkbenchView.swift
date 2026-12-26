@@ -1,5 +1,19 @@
 import SwiftUI
 
+extension WuMindWorkType {
+    /// Return to the editor only. Retrying a paid job requires a new user action.
+    var editorDestination: WuMindWorkspaceView.ToolboxDestination {
+        switch self {
+        case .image: return .image
+        case .video: return .video
+        case .ppt: return .ppt
+        case .scene3d: return .spatial3d
+        case .document: return .tender
+        case .code: return .code
+        }
+    }
+}
+
 /// Unified WUMIND Workbench（「工作台」）:
 /// Consolidates multi-step creative workflows (PPT, 3D, Image, Video, Tender, Code, Agent OS),
 /// live background task tracking (queued / in_progress / completed / failed),
@@ -130,14 +144,7 @@ struct WuMindWorkbenchView: View {
                 },
                 onRetryWork: { failed in
                     selectedDetailWork = nil
-                    switch failed.workType {
-                    case .image: onOpenTool(.image)
-                    case .video: onOpenTool(.video)
-                    case .ppt: onOpenTool(.ppt)
-                    case .scene3d: onOpenTool(.spatial3d)
-                    case .document: onOpenTool(.tender)
-                    case .code: onOpenTool(.code)
-                    }
+                    onOpenTool(failed.workType.editorDestination)
                 }
             )
         }
@@ -249,7 +256,7 @@ struct WuMindWorkbenchView: View {
                 onOpenTool(link.destination)
             })
             if link.destination == .video, let onSelectDrama {
-                entries.append(.init(id: "wumind.quick.drama", title: "短剧", subtitle: "", icon: "clapperboard",
+                entries.append(.init(id: "wumind.quick.drama", title: "短剧", subtitle: "", icon: "film",
                                      tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "短剧 分镜 剪辑", action: onSelectDrama))
             }
             if link.destination == .code {

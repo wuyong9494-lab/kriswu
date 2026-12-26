@@ -4201,12 +4201,7 @@ struct WuMindShotDetailStudioSheet: View {
                                     .font(.footnote)
                             }
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("角色口型台词")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                                dialogueAndCaptionFields
-                            }
+                            dialogueAndCaptionFields
 
                             if !draftDialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 let detailAllowedDurations = dramaStore.allowedDurations(for: shot)
@@ -4921,19 +4916,28 @@ struct WuMindShotDetailStudioSheet: View {
                 draftDialogue = beats.map(\.text).joined(separator: "\n")
             }
         } else {
-            TextField("角色台词（可留空）", text: $draftDialogue, axis: .vertical)
-                .lineLimit(1...4)
-                .font(.body)
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text("角色口型台词").font(.subheadline.weight(.medium))
+                TextField("角色台词（可留空）", text: $draftDialogue, axis: .vertical)
+                    .lineLimit(1...4)
+                    .font(.body)
+                    .accessibilityIdentifier("ai.drama.dialogue.text")
+            }
         }
+        // Keep the switches in separate Form rows. Tapping one must not toggle its neighbour.
         Toggle("本镜显示字幕", isOn: $showCaption)
             .accessibilityIdentifier("ai.drama.caption.visible")
         Toggle("字幕跟随台词", isOn: $captionFollowsDialogue)
             .accessibilityIdentifier("ai.drama.caption.follow")
         if !captionFollowsDialogue {
-            TextField("独立字幕", text: $draftCaption, axis: .vertical)
-                .lineLimit(1...6)
-                .font(.body)
-                .accessibilityIdentifier("ai.drama.caption.text")
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text("独立字幕").font(.subheadline.weight(.medium))
+                TextField("输入字幕", text: $draftCaption, axis: .vertical)
+                    .lineLimit(1...6)
+                    .font(.body)
+                    .accessibilityLabel("独立字幕")
+                    .accessibilityIdentifier("ai.drama.caption.text")
+            }
         }
     }
 

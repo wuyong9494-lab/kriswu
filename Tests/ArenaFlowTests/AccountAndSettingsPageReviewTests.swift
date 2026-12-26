@@ -210,33 +210,6 @@ final class AccountAndSettingsPageReviewTests: XCTestCase {
         screenshot(name, in: app)
     }
 
-    private func tapSettingsRow(_ id: String, in app: XCUIApplication, capture: String? = nil) {
-        let row = app.buttons[id]
-        let tab = app.buttons["app.tab.设置"]
-        let navigation = app.navigationBars["设置"]
-        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70))
-        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
-        XCTAssertTrue(tab.waitForExistence(timeout: 5) && tab.isSelected)
-
-        // UIKit can report a partly exposed row as hittable even though the tab bar receives the tap.
-        for _ in 0..<12 {
-            if row.exists {
-                let frame = row.frame
-                if row.isHittable && frame.minY >= navigation.frame.maxY && frame.maxY <= tab.frame.minY {
-                    if let capture { screenshot(capture, in: app) }
-                    row.tap()
-                    return
-                }
-                if !frame.isEmpty && frame.midY < navigation.frame.maxY {
-                    upper.press(forDuration: 0.08, thenDragTo: lower)
-                    continue
-                }
-            }
-            lower.press(forDuration: 0.08, thenDragTo: upper)
-        }
-        XCTFail("正常滚动后设置行仍未完整露出：\(id)，行 \(row.frame)，底栏 \(tab.frame)")
-    }
-
     private func tap(_ element: XCUIElement, in app: XCUIApplication) {
         if !element.waitForExistence(timeout: 3) || !element.isHittable {
             let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70))
@@ -264,5 +237,39 @@ final class AccountAndSettingsPageReviewTests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable, "缺少返回" + parent + "的按钮")
         back.tap()
         expectPage(parent, in: app)
+    }
+}
+
+extension XCTestCase {
+    func tapSettingsRow(_ id: String, in app: XCUIApplication, capture: String? = nil) {
+        let row = app.buttons[id]
+        let tab = app.buttons["app.tab.设置"]
+        let navigation = app.navigationBars["设置"]
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
+        XCTAssertTrue(tab.waitForExistence(timeout: 5) && tab.isSelected)
+
+        // UIKit can report a partly exposed row as hittable even though the tab bar receives the tap.
+        for _ in 0..<12 {
+            if row.exists {
+                let frame = row.frame
+                if row.isHittable && frame.minY >= navigation.frame.maxY && frame.maxY <= tab.frame.minY {
+                    if let capture {
+                        let image = XCTAttachment(screenshot: app.screenshot())
+                        image.name = capture
+                        image.lifetime = .keepAlways
+                        add(image)
+                    }
+                    row.tap()
+                    return
+                }
+                if !frame.isEmpty && frame.midY < navigation.frame.maxY {
+                    upper.press(forDuration: 0.08, thenDragTo: lower)
+                    continue
+                }
+            }
+            lower.press(forDuration: 0.08, thenDragTo: upper)
+        }
+        XCTFail("正常滚动后设置行仍未完整露出：\(id)，行 \(row.frame)，底栏 \(tab.frame)")
     }
 }

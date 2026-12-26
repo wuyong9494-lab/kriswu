@@ -876,7 +876,7 @@ private struct WuMindMainTabContentView: View {
                 }
             )
         case .works:
-            WuMindAssetVaultView()
+            WuMindAssetVaultView(onOpenTool: onOpenTool)
         case .profile:
             WuMindProfileTabView(
                 store: store,

@@ -6,6 +6,7 @@ import UIKit
 /// 1) Generated Works Gallery (`WuMindWorksView(isEmbedded: true)`)
 /// 2) Cross-Project Character Asset Vault (3-view turnaround face lock + fixed voice preset)
 struct WuMindAssetVaultView: View {
+    let onOpenTool: (WuMindWorkspaceView.ToolboxDestination) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     enum VaultTab: String, CaseIterable, Identifiable {
         case works = "作品库"
@@ -66,7 +67,18 @@ struct WuMindAssetVaultView: View {
             .background(WuMindStudioTheme.cinemaBG)
 
             if selectedTab == .works {
-                WuMindWorksView(isEmbedded: true)
+                WuMindWorksView(
+                    isEmbedded: true,
+                    onReopenPPT: { deck, workID in
+                        WuMindPPTWorkflowStore.shared.loadExternalDeck(deck, workID: workID)
+                        onOpenTool(.ppt)
+                    },
+                    onReopenScene3D: { json, workID in
+                        WuMindSpatial3DStore.shared.openProjectJSON(json, linkedWorkID: workID)
+                        onOpenTool(.spatial3d)
+                    },
+                    onRetryWork: { work in onOpenTool(work.workType.editorDestination) }
+                )
             } else {
                 characterVaultContent
             }
