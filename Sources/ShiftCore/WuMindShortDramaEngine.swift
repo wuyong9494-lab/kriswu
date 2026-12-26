@@ -1642,7 +1642,7 @@ public enum WuMindDramaAudioMode: String, CaseIterable, Codable, Identifiable, S
     public var displayName: String {
         switch self {
         case .smartAuto: return "智能补音（推荐）"
-        case .unifiedNeuralDubbing: return "全片统一云端配音"
+        case .unifiedNeuralDubbing: return "全片统一配音"
         case .nativeOnly: return "仅保留视频原生音"
         }
     }
@@ -1650,11 +1650,11 @@ public enum WuMindDramaAudioMode: String, CaseIterable, Codable, Identifiable, S
     public var summary: String {
         switch self {
         case .smartAuto:
-            return "保留视频原生对白与音效；若某镜无有效声音，自动用角色云端神经音色补全（不与原声重叠）"
+            return "优先保留原声，无声镜头使用本机语音或已开启的云端音色。"
         case .unifiedNeuralDubbing:
-            return "全片台词统一使用角色固定云端神经配音，原声彻底静音避免重叠"
+            return "使用本机语音或已开启的云端音色，配音时静音原声。"
         case .nativeOnly:
-            return "不叠加 AI 配音，仅保留视频模型自身生成的音轨"
+            return "仅保留原片音轨。"
         }
     }
 }
@@ -1796,6 +1796,8 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
     public var createdAt: Date
     public var billedSeconds: Int?
     public var actualCostYuan: Double?
+    public var soundInputs: WuMindDramaSoundInputs?
+    public var previousSound: WuMindDramaSoundVersion?
 
     public init(
         id: UUID = UUID(),
@@ -1849,7 +1851,7 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         case id, takeNumber, engine, modelID, promptUsed, revisionNote
         case videoFilename, originalVideoFilename, durationSeconds, estimatedCostYuan
         case usedReferenceImage, hasNativeAudio, hasDubbedAudio, usedKeyframeAnchor, usedLastFrame, usedSubjectReference
-        case gatewayJobID, upstreamRoute, isStarred, createdAt, billedSeconds, actualCostYuan
+        case gatewayJobID, upstreamRoute, isStarred, createdAt, billedSeconds, actualCostYuan, soundInputs, previousSound
     }
 
     public init(from decoder: Decoder) throws {
@@ -1876,6 +1878,8 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.createdAt = try c.decode(Date.self, forKey: .createdAt)
         self.billedSeconds = try c.decodeIfPresent(Int.self, forKey: .billedSeconds)
         self.actualCostYuan = try c.decodeIfPresent(Double.self, forKey: .actualCostYuan)
+        soundInputs = try c.decodeIfPresent(WuMindDramaSoundInputs.self, forKey: .soundInputs)
+        previousSound = try c.decodeIfPresent(WuMindDramaSoundVersion.self, forKey: .previousSound)
     }
 }
 
@@ -1893,6 +1897,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var visualPrompt: String
     public var dialogue: String
     public var subtitleText: String
+    public var independentCaption: Bool?
     public var characterID: UUID?
     public var appearingCharacterIDs: [UUID]
     public var keyframeImageBase64: String?
@@ -2042,7 +2047,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, title, cameraFraming, cameraMovement
         case sceneSetting, sceneGroup, actionBeat, emotionTone, sfxCue, storyBeatTag
-        case visualPrompt, dialogue, subtitleText
+        case visualPrompt, dialogue, subtitleText, independentCaption
         case characterID, appearingCharacterIDs, keyframeImageBase64, endKeyframeImageBase64, extraReferenceImagesBase64, cameraPreset, transitionToNext, userDidCustomTrim
         case durationSeconds, trimStartSeconds, trimEndSeconds
         case preferredEngine, preferredManagedModelID, preferredResolution, preferredAudioMode
@@ -2157,6 +2162,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             needsVisualReview: needsVisualReview,
             keyframePortraitRevisions: keyframePortraitRevisions
         )
+        independentCaption = try c.decodeIfPresent(Bool.self, forKey: .independentCaption)
         pendingSubmission = try c.decodeIfPresent(WuMindDramaSubmission.self, forKey: .pendingSubmission)
     }
 
@@ -4798,12 +4804,10 @@ public enum WuMindShortDramaEngine {
                     s.subtitleText = oldShot.subtitleText
                     restoredDialogue = true
                 } else {
-                    s.dialogue = pShot.dialogue
-                    s.subtitleText = pShot.subtitleText
+                    s.updateSpokenLine(pShot.dialogue)
                 }
             } else if !newDialogueClean.isEmpty {
-                s.dialogue = pShot.dialogue
-                s.subtitleText = pShot.subtitleText
+                s.updateSpokenLine(pShot.dialogue)
             }
 
             if !pShot.visualPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -5842,8 +5846,7 @@ public enum WuMindShortDramaEngine {
             target.visualPrompt = updatedVisualPrompt
         }
         if !keepDialogueAndVoice, let updatedDialogue {
-            target.dialogue = updatedDialogue
-            target.subtitleText = updatedDialogue
+            target.updateSpokenLine(updatedDialogue)
         }
 
         target.preferredEngine = take.engine

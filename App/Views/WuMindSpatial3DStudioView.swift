@@ -1299,7 +1299,11 @@ private struct WuMindSpatialProjectLibrarySheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("已保存的 3D 空间工程（重开可继续编辑）") {
+                Section("已保存工程") {
+                    if spatialStore.savedProjectSummaries.isEmpty {
+                        Label("还没有工程，可从文件导入", systemImage: "folder")
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach(spatialStore.savedProjectSummaries, id: \.id) { item in
                         Button {
                             spatialStore.openSavedProject(id: item.id)
@@ -1325,11 +1329,10 @@ private struct WuMindSpatialProjectLibrarySheet: View {
                         .accessibilityValue(spatialStore.scene.id == item.id ? "当前" : "")
                     }
                     .onDelete { offsets in
-                        for idx in offsets {
-                            let id = spatialStore.savedProjectSummaries[idx].id
-                            if id != spatialStore.scene.id {
-                                spatialStore.deleteSavedProject(id: id)
-                            }
+                        let items = spatialStore.savedProjectSummaries
+                        let ids = offsets.filter { items.indices.contains($0) }.map { items[$0].id }
+                        for id in ids where id != spatialStore.scene.id {
+                            spatialStore.deleteSavedProject(id: id)
                         }
                     }
                 }
@@ -1343,6 +1346,7 @@ private struct WuMindSpatialProjectLibrarySheet: View {
                     }
                 }
             }
+            .appList()
             .navigationTitle("工程库")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1361,15 +1365,16 @@ private struct WuMindSpatialTripoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tripoKeyInput = Keychain.tripoAPIKey ?? ""
     @State private var savedBanner: String?
+    @State private var saveFailed = false
 
     var body: some View {
         NavigationStack {
             Form {
                 if let savedBanner {
                     Section {
-                        Label(savedBanner, systemImage: "checkmark.circle.fill")
+                        Label(savedBanner, systemImage: saveFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(saveFailed ? Color.red : Color.green)
                     }
                 }
 
@@ -1379,7 +1384,11 @@ private struct WuMindSpatialTripoSheet: View {
                         .autocorrectionDisabled()
                     HStack {
                         Button("保存 Tripo Key") {
-                            _ = Keychain.setTripoAPIKey(tripoKeyInput)
+                            saveFailed = !Keychain.setTripoAPIKey(tripoKeyInput)
+                            guard !saveFailed else {
+                                savedBanner = "未能保存 Tripo 凭据，请解锁设备后重试。"
+                                return
+                            }
                             savedBanner = tripoKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 ? "已清空 Tripo 3D Key。"
                                 : "已将 Tripo 3D Key 加密保存至本机 Keychain。"
@@ -1427,6 +1436,7 @@ private struct WuMindBinaryExportDocument: FileDocument {
 /// Secondary browsable 3D Tech Library sheet (`WuMind3DTechRegistry`) covering all 15 authoritative tools across 5 categories,
 /// strictly separating `研究候选`, `样例跑通`, and `已接入验收` with official URLs, pinned versions, hardware/cost, and dual licenses.
 private struct WuMind3DTechRegistrySheet: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.dismiss) private var dismiss
     @State private var statusFilter: WuMind3DTechStatus? = nil
 
@@ -1444,7 +1454,7 @@ private struct WuMind3DTechRegistrySheet: View {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("最近核对 \(WuMind3DTechRegistry.lastUpdatedDate)").font(DS.Font.caption)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), alignment: .leading)]) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 220 : 124), alignment: .leading)]) {
                             filterChip("全部 (\(WuMind3DTechRegistry.entries.count))", active: statusFilter == nil, tint: .indigo) {
                                 statusFilter = nil
                             }
@@ -1521,7 +1531,7 @@ private struct WuMind3DTechRegistrySheet: View {
                     }
                 }
             }
-            .listStyle(.insetGrouped)
+            .appList()
             .navigationTitle("3D 技术库")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1538,7 +1548,8 @@ private struct WuMind3DTechRegistrySheet: View {
             Text(title)
                 .font(DS.Font.caption.weight(.bold))
                 .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 44)
                 .background(active ? tint : tint.opacity(0.12), in: Capsule())
                 .foregroundStyle(active ? .white : tint)
         }

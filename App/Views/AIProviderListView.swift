@@ -94,12 +94,8 @@ struct ProviderKeyView: View {
 
     private var wmProvider: WuMindProvider? { WuMindProvider.from(provider) }
     private var isDark: Bool { colorScheme == .dark }
-    private var pageBg: Color {
-        isDark ? Color(red: 0.04, green: 0.045, blue: 0.065) : Color(red: 0.955, green: 0.96, blue: 0.98)
-    }
-    private var cardBg: Color {
-        isDark ? Color(red: 0.10, green: 0.11, blue: 0.145) : Color.white
-    }
+    private var pageBg: Color { DS.Palette.background }
+    private var cardBg: Color { DS.Palette.cardSurface }
     private var cardBorder: Color {
         isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)
     }
@@ -295,7 +291,9 @@ struct ProviderKeyView: View {
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                 }
-                .padding(14)
+                .padding(DS.Space.l)
+                .frame(maxWidth: DS.readableWidth)
+                .frame(maxWidth: .infinity)
             }
             .background(pageBg.ignoresSafeArea())
             .scrollDismissesKeyboard(.interactively)
@@ -306,6 +304,9 @@ struct ProviderKeyView: View {
                     Button("完成") { dismiss() }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
+                    Button("保存 Key") { saveOnly(remove: false) }
+                        .disabled(testing || !hasKeyToSave)
+                        .accessibilityIdentifier("ai.key.keyboardSave")
                     Spacer()
                     Button("收起键盘") {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

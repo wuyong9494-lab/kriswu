@@ -613,6 +613,31 @@ struct RecorderSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var recorder = VoiceRecorder()
     @State private var note = ""
+    @State private var pending: (url: URL, duration: TimeInterval)?
+    @State private var failure: String?
+    @State private var starting = false
+    @State private var discard = false
+
+    private func save(_ clip: (url: URL, duration: TimeInterval), interrupted: Bool = false) {
+        guard WorkLogStore.shared.addRecording(from: clip.url, duration: clip.duration, note: note) != nil else {
+            pending = clip
+            failure = "保存失败，录音还在。请解锁设备并检查可用空间，再点重新保存。"
+            return
+        }
+        failure = nil
+        pending = nil
+        ToastCenter.shared.show(interrupted ? "录音被打断，已保存前面的部分" : "录音已保存", style: .success)
+        if !interrupted { dismiss() }
+    }
+
+    private func start() async {
+        guard !starting, pending == nil, !recorder.isRecording else { return }
+        failure = nil
+        starting = true
+        defer { starting = false }
+        await recorder.start()
+    }
+
     /// 从控制中心、操作按钮打开时直接开始录
     var autoStart = false
 
@@ -638,25 +663,30 @@ struct RecorderSheet: View {
                     if let error = recorder.error {
                         AppErrorBannerCard(message: error)
                     }
-                    AppPrimaryCTA(title: recorder.isRecording ? "停止并保存" : "开始录音",
-                                  icon: recorder.isRecording ? "stop.fill" : "mic.fill") {
-                        if recorder.isRecording {
-                            if let r = recorder.stop() {
-                                if WorkLogStore.shared.addRecording(from: r.url, duration: r.duration, note: note) != nil {
-                                    ToastCenter.shared.show("录音已保存", style: .success)
-                                } else {
-                                    ToastCenter.shared.show("录音没存进去，解锁手机后再试一次", style: .error)
-                                }
-                                dismiss()
-                            }
-                        } else {
-                            Task { await recorder.start() }
-                        }
-                    }
+                    if let failure { AppErrorBannerCard(message: failure) }
                 }
                 .padding(DS.Space.m)
                 .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
+            }
+            .safeAreaInset(edge: .bottom) {
+                AppPrimaryCTA(title: pending != nil ? "重新保存" : (recorder.isRecording ? "停止并保存" : "开始录音"),
+                              icon: pending != nil ? "arrow.clockwise" : (recorder.isRecording ? "stop.fill" : "mic.fill")) {
+                    if let pending {
+                        save(pending)
+                    } else if recorder.isRecording {
+                        if let recording = recorder.stop() { save(recording) }
+                        else { failure = "录音过短，请重新录制至少半秒。" }
+                    } else {
+                        Task { await start() }
+                    }
+                }
+                .disabled(starting)
+                .accessibilityIdentifier("worklog.recording.primary")
+                .padding(DS.Space.m)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
             }
             .scrollDismissesKeyboard(.interactively)
             .appBackground()
@@ -665,16 +695,28 @@ struct RecorderSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") {
-                        recorder.cancel()
-                        dismiss()
+                        if pending != nil || recorder.isRecording { discard = true }
+                        else { dismiss() }
+                    }
+                    .disabled(starting)
+                    .confirmationDialog("放弃这段录音？", isPresented: $discard, titleVisibility: .visible) {
+                        Button("放弃录音", role: .destructive) {
+                            recorder.cancel()
+                            if let pending { try? FileManager.default.removeItem(at: pending.url) }
+                            pending = nil
+                            dismiss()
+                        }
+                        Button("取消", role: .cancel) {}
                     }
                 }
             }
         }
-        .interactiveDismissDisabled(recorder.isRecording)
+        .interactiveDismissDisabled(recorder.isRecording || pending != nil || starting)
         .presentationDetents([.medium, .large])
         // 录着的时候页面被关掉（锁屏上锁、又按了一次快捷录音）：把录到的存下来，不丢
         .onDisappear {
+            recorder.cancelPendingStart()
+            recorder.onInterrupted = nil
             if recorder.isRecording, let r = recorder.stop() {
                 if WorkLogStore.shared.addRecording(from: r.url, duration: r.duration, note: note) != nil {
                     ToastCenter.shared.show("录音已保存", style: .success)
@@ -683,11 +725,9 @@ struct RecorderSheet: View {
         }
         .task {
             recorder.onInterrupted = { url, duration in
-                if WorkLogStore.shared.addRecording(from: url, duration: duration, note: note) != nil {
-                    ToastCenter.shared.show("录音被打断，已保存前面的部分", style: .success)
-                }
+                save((url, duration), interrupted: true)
             }
-            if autoStart && !recorder.isRecording { await recorder.start() }
+            if autoStart { await start() }
         }
     }
 }

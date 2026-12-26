@@ -306,6 +306,47 @@ enum Keychain {
         setDeviceOnly(value, for: .workBuddyPlannerSession)
     }
 
+    /// Never treat a locked item as empty. If any write fails, attempt to restore the changed
+    /// members of the pair and always report failure to the editor.
+    private static func replaceCredentialGroup(_ entries: [(Key, String)]) -> Bool {
+        var pending: [(key: Key, old: String, new: String)] = []
+        for (key, input) in entries {
+            let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            var q = query(key)
+            q[kSecAttrSynchronizable as String] = false
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: AnyObject?
+            let status = SecItemCopyMatching(q as CFDictionary, &result)
+            let prior: String
+            if status == errSecItemNotFound {
+                prior = ""
+            } else if status == errSecSuccess, let data = result as? Data, let text = String(data: data, encoding: .utf8) {
+                prior = text
+            } else { return false }
+            if value != prior { pending.append((key, prior, value)) }
+        }
+        for (index, entry) in pending.enumerated() {
+            guard setDeviceOnly(entry.new, for: entry.key) else {
+                for saved in pending.prefix(index).reversed() { _ = setDeviceOnly(saved.old, for: saved.key) }
+                return false
+            }
+        }
+        return true
+    }
+
+    static func saveKlingCredentials(apiKey: String, access: String, secret: String) -> Bool {
+        guard access.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ==
+              secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return replaceCredentialGroup([(.klingAPIKey, apiKey), (.klingAccessKey, access), (.klingSecretKey, secret)])
+    }
+
+    static func saveDouyinCredentials(openID: String, token: String) -> Bool {
+        guard openID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ==
+              token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return replaceCredentialGroup([(.douyinOpenID, openID), (.douyinAccessToken, token)])
+    }
+
     private static func setDeviceOnly(_ value: String, for key: Key) -> Bool {
         var q = query(key)
         q[kSecAttrSynchronizable as String] = false

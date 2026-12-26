@@ -23,6 +23,12 @@ struct WuMindMultiPlatformPublishSheet: View {
     private var pageBg: Color { DS.Palette.background }
     private var cardBg: Color { DS.Palette.cardSurface }
     private var cardBorder: Color { DS.Palette.hairline }
+    @State private var confirmingPolish = false
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var sendsForReview: Bool {
+        dramaStore.isDouyinAuthorized && dramaStore.publishVariants.contains { $0.isSelected && $0.platform == .douyin }
+    }
+
     private var selectedCount: Int {
         dramaStore.publishVariants.filter(\.isSelected).count
     }
@@ -32,6 +38,7 @@ struct WuMindMultiPlatformPublishSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     publishingActions
+                        .disabled(dramaStore.isRunningPublishBatch)
 
                     if let notice = dramaStore.publishNotice {
                         bannerCard(text: notice, isError: false)
@@ -45,6 +52,7 @@ struct WuMindMultiPlatformPublishSheet: View {
 
                     ForEach(dramaStore.publishVariants) { variant in
                         platformCard(variant)
+                            .disabled(dramaStore.isRunningPublishBatch)
                     }
 
                     complianceConfirmationCard
@@ -57,6 +65,10 @@ struct WuMindMultiPlatformPublishSheet: View {
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: dramaStore.publishVariants) { _ in userInformedConsent = false }
+            .onChange(of: showingDouyinAuth) { _ in userInformedConsent = false }
+            .onChange(of: dramaStore.project.id) { _ in userInformedConsent = false }
             .background(pageBg.ignoresSafeArea())
             .navigationTitle("分平台发布")
             .navigationBarTitleDisplayMode(.inline)
@@ -75,6 +87,7 @@ struct WuMindMultiPlatformPublishSheet: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(dramaStore.isDouyinAuthorized ? .green : .orange)
                     }
+                    .disabled(dramaStore.isRunningPublishBatch)
                     .accessibilityIdentifier("ai.publish.douyinAuth")
                 }
             }
@@ -105,9 +118,12 @@ struct WuMindMultiPlatformPublishSheet: View {
                 }
             }
 
-            HStack(spacing: 8) {
+            let actions = textSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 8))
+            actions {
                 Button {
-                    dramaStore.polishMultiPlatformCopy(using: chatStore)
+                    confirmingPolish = true
                 } label: {
                     HStack(spacing: 5) {
                         if dramaStore.isPolishingPlatformCopy {
@@ -122,9 +138,19 @@ struct WuMindMultiPlatformPublishSheet: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(dramaStore.isPolishingPlatformCopy)
+                .disabled(dramaStore.isPolishingPlatformCopy || dramaStore.isRunningPublishBatch)
+                .confirmationDialog("使用当前通道润色平台标题？", isPresented: $confirmingPolish, titleVisibility: .visible) {
+                    Button("确认润色") {
+                        userInformedConsent = false
+                        dramaStore.polishMultiPlatformCopy(using: chatStore)
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("会发送剧本摘要和平台信息，按当前模型计费。")
+                }
 
                 Button {
+                    userInformedConsent = false
                     dramaStore.refreshMultiPlatformVariants(forceReset: true)
                     Haptics.tap()
                 } label: {
@@ -167,6 +193,10 @@ struct WuMindMultiPlatformPublishSheet: View {
                         .foregroundStyle(variant.isSelected ? accent : .secondary)
                 }
                 .buttonStyle(.plain)
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel(variant.platform.displayName)
+                .accessibilityValue(variant.isSelected ? "已选择" : "未选择")
+                .accessibilityAddTraits(variant.isSelected ? .isSelected : [])
 
                 Image(systemName: variant.platform.iconName)
                     .font(.subheadline.weight(.bold))
@@ -184,9 +214,9 @@ struct WuMindMultiPlatformPublishSheet: View {
                             .background((variant.platform == .douyin ? Color.pink : Color.secondary).opacity(0.14), in: Capsule())
                     }
                     Text(variant.targetAccountLabel)
-                        .font(.system(size: 11))
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: 4)
@@ -209,7 +239,7 @@ struct WuMindMultiPlatformPublishSheet: View {
                     }
 
                     Text(variant.cutPlan.strategySummary)
-                        .font(.system(size: 11))
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -464,7 +494,9 @@ struct WuMindMultiPlatformPublishSheet: View {
             }
 
             Toggle(isOn: $userInformedConsent) {
-                Text("我已核对以上各平台的剪辑版本、封面、标题与目标账号，明确知情抖音为代提交审核、其余平台为导出发布包手动确认，并同意保留 AI 内容标识。")
+                Text(sendsForReview
+                     ? "我已核对版本、封面、标题和账号，同意向抖音提交审核。其余平台只导出发布包，均保留 AI 内容标识。"
+                     : "我已核对版本、封面和标题，同意保留 AI 内容标识。本次只导出发布包。")
                     .font(.caption.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -483,24 +515,13 @@ struct WuMindMultiPlatformPublishSheet: View {
                     }
                     Text(dramaStore.isRunningPublishBatch
                          ? dramaStore.publishBatchStatus
-                         : "确认并执行（\(selectedCount) 个平台：抖音真提交 + 其余平台发布包）")
-                        .font(.caption.weight(.bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                         : (sendsForReview ? "提交抖音审核并导出 · \(selectedCount) 个平台" : "导出 \(selectedCount) 个平台的发布包"))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity)
-                .foregroundStyle(.white)
-                .padding(.vertical, 12)
-                .padding(.horizontal, 12)
-                .background(
-                    (userInformedConsent && selectedCount > 0 && !dramaStore.isRunningPublishBatch)
-                        ? LinearGradient(colors: [.pink, .purple], startPoint: .leading, endPoint: .trailing)
-                        : LinearGradient(colors: [Color.secondary.opacity(0.38), Color.secondary.opacity(0.38)], startPoint: .leading, endPoint: .trailing),
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                )
             }
-            .buttonStyle(.plain)
-            .disabled(!userInformedConsent || selectedCount == 0 || dramaStore.isRunningPublishBatch)
+            .buttonStyle(YongPrimaryButtonStyle())
+            .disabled(!userInformedConsent || selectedCount == 0 || dramaStore.isRunningPublishBatch || dramaStore.isPolishingPlatformCopy)
             .accessibilityIdentifier("ai.publish.confirmBatch")
         }
         .padding(13)
@@ -601,6 +622,7 @@ struct WuMindDouyinAuthSheet: View {
     @State private var openIDInput = Keychain.douyinOpenID ?? ""
     @State private var accessTokenInput = Keychain.douyinAccessToken ?? ""
     @State private var savedMessage: String?
+    @State private var saveFailed = false
 
     var body: some View {
         NavigationStack {
@@ -617,9 +639,9 @@ struct WuMindDouyinAuthSheet: View {
 
                 if let savedMessage {
                     Section {
-                        Label(savedMessage, systemImage: "checkmark.circle.fill")
+                        Label(savedMessage, systemImage: saveFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(saveFailed ? Color.red : Color.green)
                     }
                 }
 
@@ -634,8 +656,11 @@ struct WuMindDouyinAuthSheet: View {
 
                     HStack {
                         Button("保存抖音授权凭据") {
-                            _ = Keychain.setDouyinOpenID(openIDInput)
-                            _ = Keychain.setDouyinAccessToken(accessTokenInput)
+                            saveFailed = !Keychain.saveDouyinCredentials(openID: openIDInput, token: accessTokenInput)
+                            guard !saveFailed else {
+                                savedMessage = "未保存。请同时填写或清空两项，并确认设备已解锁。"
+                                return
+                            }
                             dramaStore.refreshMultiPlatformVariants(forceReset: false)
                             savedMessage = (openIDInput.isEmpty || accessTokenInput.isEmpty)
                                 ? "已清空抖音授权凭据，后续将改为导出抖音专属发布包。"

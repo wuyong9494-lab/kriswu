@@ -39,7 +39,7 @@ final class WuMindCharacterVaultStore: ObservableObject {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let data = try encoder.encode(assets)
-            try data.write(to: fileURL, options: [.atomic])
+            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
             return true
         } catch {
             lastError = "角色资产未写入本机，请检查存储空间。已停止后续生成。"
@@ -47,25 +47,32 @@ final class WuMindCharacterVaultStore: ObservableObject {
         }
     }
 
-    func addAsset(_ asset: WuMindCharacterAsset) {
+    @discardableResult
+    func addAsset(_ asset: WuMindCharacterAsset) -> Bool {
         var copy = asset
         copy.updatedAt = Date()
+        guard !assets.contains(where: { $0.id == copy.id }) else { return false }
+        lastNotice = nil
         assets.insert(copy, at: 0)
-        persist()
-        lastNotice = "已将「\(copy.name)」存入角色资产库，跨剧可永久复用。"
+        guard persist() else { assets.removeFirst(); return false }
+        lastError = nil
+        lastNotice = "已保存角色「\(copy.name)」。"
+        return true
     }
 
     func updateAsset(_ asset: WuMindCharacterAsset) {
         guard let idx = assets.firstIndex(where: { $0.id == asset.id }) else { return }
         var copy = asset
         copy.updatedAt = Date()
+        let previous = assets[idx]
         assets[idx] = copy
-        persist()
+        if !persist() { assets[idx] = previous }
     }
 
     func deleteAsset(id: UUID) {
+        let previous = assets
         assets.removeAll { $0.id == id }
-        persist()
+        if !persist() { assets = previous }
     }
 
     @discardableResult
@@ -78,12 +85,11 @@ final class WuMindCharacterVaultStore: ObservableObject {
             voicePreset: voicePreset,
             frontPortraitBase64: dataURI
         )
-        addAsset(asset)
-        return asset
+        return addAsset(asset) ? assets.first : nil
     }
 
     @discardableResult
-    func importFromDramaCharacter(_ character: WuMindDramaCharacter) -> WuMindCharacterAsset {
+    func importFromDramaCharacter(_ character: WuMindDramaCharacter) -> WuMindCharacterAsset? {
         if let existingIdx = assets.firstIndex(where: { $0.name == character.name }) {
             var updated = assets[existingIdx]
             if let ref = character.referenceImageBase64, !ref.isEmpty {
@@ -97,14 +103,16 @@ final class WuMindCharacterVaultStore: ObservableObject {
             }
             updated.voicePreset = character.voicePreset
             updated.updatedAt = Date()
+            lastNotice = nil
+            let previous = assets[existingIdx]
             assets[existingIdx] = updated
-            persist()
+            guard persist() else { assets[existingIdx] = previous; return nil }
+            lastError = nil
             lastNotice = "已更新资产库角色「\(updated.name)」。"
             return updated
         }
         let fresh = WuMindCharacterAsset.from(character)
-        addAsset(fresh)
-        return fresh
+        return addAsset(fresh) ? assets.first : nil
     }
 
     struct TurnaroundPlan {

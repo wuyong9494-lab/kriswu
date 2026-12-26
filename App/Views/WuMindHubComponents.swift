@@ -57,11 +57,9 @@ struct WuMindRechargeGuideSheet: View {
 
 struct WuMindAdminSetupGuideSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
-    private var cardBg: Color {
-        colorScheme == .dark ? Color(red: 0.125, green: 0.14, blue: 0.175) : Color.white
-    }
+    private var cardBg: Color { DS.Palette.cardSurface }
 
     var body: some View {
         NavigationStack {
@@ -71,7 +69,7 @@ struct WuMindAdminSetupGuideSheet: View {
                         step: "1",
                         title: "部署 Cloudflare Workers + D1 云端计费网关",
                         color: .indigo,
-                        summary: "在电脑终端进入仓库里的 Services/WuMindGateway 目录，登录免费 Cloudflare 账号并建库、建表、一键上线（点击下方命令可直接复制）：",
+                        summary: "先核对目标账号、Worker 和 D1 数据库。测试与正式环境必须分开，部署前先完成测试验收。",
                         commands: [
                             "cd Services/WuMindGateway && npx wrangler login",
                             "npx wrangler d1 create wumind-billing-db",
@@ -101,7 +99,7 @@ struct WuMindAdminSetupGuideSheet: View {
                         step: "3",
                         title: "在 App 管理员后台连接网关并验证",
                         color: .blue,
-                        summary: "回到上一页「WUMIND 商业计费管理」第 1 区：",
+                        summary: "在管理页打开网关诊断，检查当前环境。",
                         commands: [],
                         note: "在构建配置中分别填写已核实的测试或正式服务地址。打开「网关与诊断」，核对当前版本的网关后保存管理凭据，再拉取云端配置。"
                     )
@@ -155,8 +153,11 @@ struct WuMindAdminSetupGuideSheet: View {
     }
 
     private func adminStepCard(step: String, title: String, color: Color, summary: String, commands: [String], note: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 10) {
+            layout {
                 Text("第 \(step) 步")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
@@ -170,13 +171,13 @@ struct WuMindAdminSetupGuideSheet: View {
 
             if !summary.isEmpty {
                 Text(summary)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineSpacing(3)
             }
 
             if !commands.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                DisclosureGroup("查看命令") {
                     ForEach(commands, id: \.self) { cmd in
                         HStack(spacing: 8) {
                             Text(cmd)
@@ -189,7 +190,9 @@ struct WuMindAdminSetupGuideSheet: View {
                                 ToastCenter.shared.show("已复制命令", style: .success)
                             } label: {
                                 Image(systemName: "doc.on.doc")
-                                    .font(.caption2.weight(.semibold))
+                                    .font(.body.weight(.semibold))
+                                    .accessibilityLabel("复制命令")
+                                    .frame(minWidth: 44, minHeight: 44)
                                     .foregroundStyle(.white.opacity(0.85))
                                     .padding(6)
                                     .background(Color.white.opacity(0.14), in: Circle())

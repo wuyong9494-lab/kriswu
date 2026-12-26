@@ -282,10 +282,16 @@ private struct WuMindNewCharacterAssetSheet: View {
     @State private var voicePreset: WuMindDramaVoicePreset = .warmFemale
     @State private var pickedItem: PhotosPickerItem?
     @State private var pickedImage: UIImage?
+    @State private var importRunning = false
+    @State private var saveError: String?
+    @State private var saving = false
 
     var body: some View {
         NavigationStack {
             Form {
+                if let saveError {
+                    Section { Label(saveError, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                }
                 Section("角色基本信息") {
                     TextField("角色姓名（如：林晚）", text: $name)
                     TextField("人设定位（如：女主 · 冷静侦探）", text: $roleSummary)
@@ -299,6 +305,7 @@ private struct WuMindNewCharacterAssetSheet: View {
                     }
                 }
                 Section("正面定妆照（可选，保存后可生成三视图）") {
+                    if importRunning { ProgressView("正在读取照片") }
                     let currentPickedImage = pickedImage
                     PhotosPicker(selection: $pickedItem, matching: .images) {
                         HStack {
@@ -317,6 +324,7 @@ private struct WuMindNewCharacterAssetSheet: View {
                     }
                 }
             }
+            .appList()
             .navigationTitle("新建角色资产")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -325,7 +333,13 @@ private struct WuMindNewCharacterAssetSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
+                        guard !saving, !importRunning else { return }
                         let dataURI = pickedImage.flatMap { WuMindCharacterVaultStore.jpegDataURI(from: $0) }
+                        guard pickedImage == nil || dataURI != nil else {
+                            saveError = "参考照片无法处理，请重新选择。"
+                            return
+                        }
+                        saving = true
                         let asset = WuMindCharacterAsset(
                             name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名角色" : name.trimmingCharacters(in: .whitespacesAndNewlines),
                             roleSummary: roleSummary.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -334,20 +348,31 @@ private struct WuMindNewCharacterAssetSheet: View {
                             voicePreset: voicePreset,
                             frontPortraitBase64: dataURI
                         )
-                        vault.addAsset(asset)
+                        guard vault.addAsset(asset) else {
+                            saving = false
+                            saveError = vault.lastError ?? "角色未保存，请检查可用空间。"
+                            return
+                        }
                         dismiss()
                     }
                     .fontWeight(.bold)
+                    .disabled(saving || importRunning)
+                    .accessibilityIdentifier("ai.vault.character.save")
                 }
             }
-            .onChange(of: pickedItem) { item in
-                guard let item else { return }
-                Task { @MainActor in
-                    if let data = try? await item.loadTransferable(type: Data.self),
-                       let img = UIImage(data: data) {
-                        pickedImage = img
-                    }
+            .task(id: pickedItem) {
+                guard let item = pickedItem else { return }
+                importRunning = true
+                saveError = nil
+                let data = try? await item.loadTransferable(type: Data.self)
+                guard !Task.isCancelled, pickedItem == item else { return }
+                importRunning = false
+                guard let data, let image = UIImage(data: data) else {
+                    saveError = "未能读取所选照片，请重选。原来的照片没有改变。"
+                    pickedItem = nil
+                    return
                 }
+                pickedImage = image
             }
         }
     }

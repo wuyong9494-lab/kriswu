@@ -76,9 +76,24 @@ final class WuMindStudioNavigationTests: XCTestCase {
         let first = app.buttons["ai.drama.shot.1.reshoot"]
         reveal(first)
         first.tap()
-        let close = app.navigationBars.buttons["关闭"].firstMatch
+        let close = app.navigationBars.buttons["ai.drama.shot.save"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         capture("ShortDrama-ShotDetail")
+        let follow = app.switches["ai.drama.caption.follow"].firstMatch
+        reveal(follow)
+        if (follow.value as? String) == "1" { follow.tap() }
+        let caption = app.descendants(matching: .any)["ai.drama.caption.text"].firstMatch
+        reveal(caption)
+        caption.tap()
+        caption.typeText("42")
+        XCTAssertTrue(close.isHittable, "键盘弹起后应能直接保存")
+        close.tap()
+        reveal(first)
+        first.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        reveal(caption)
+        XCTAssertTrue((caption.value as? String)?.contains("42") == true)
+        capture("ShortDrama-IndependentCaption")
         close.tap()
         step(3)
         capture("ShortDrama-Edit")

@@ -252,11 +252,27 @@ final class WuMindWorksStore: ObservableObject {
         return work
     }
 
+    func stageMovie(_ url: URL) async -> WuMindDramaMovieArchive? {
+        let owner = currentOwnerID
+        ensureOwnerLoaded(owner)
+        let folder = ownerDirectory(owner)
+        let task = Task.detached(priority: .utility) {
+            try? WuMindDramaMovieArchive.copy(from: url, into: folder)
+        }
+        guard let movie = await task.value else { return nil }
+        guard !Task.isCancelled, owner == currentOwnerID, owner == activeOwnerID else {
+            try? fm.removeItem(at: movie.url)
+            return nil
+        }
+        return movie
+    }
+
     @discardableResult
     func completeWork(
         id: String,
         title: String? = nil,
         assetData: Data? = nil,
+        stagedMovie: WuMindDramaMovieArchive? = nil,
         assetMime: String? = nil,
         assetExtension: String? = nil,
         previewImageData: Data? = nil,
@@ -294,7 +310,13 @@ final class WuMindWorksStore: ObservableObject {
         item.updatedAt = Date()
 
         var previewB64: String? = nil
-        if let rawAsset = assetData, !rawAsset.isEmpty {
+        if let stagedMovie {
+            guard assetData == nil, item.workType == .video,
+                  stagedMovie.url.deletingLastPathComponent().standardizedFileURL.path == ownerDirectory(owner).standardizedFileURL.path,
+                  fm.fileExists(atPath: stagedMovie.url.path) else { return nil }
+            item.assetFileName = stagedMovie.url.lastPathComponent
+            item.assetSizeBytes = stagedMovie.bytes
+        } else if let rawAsset = assetData, !rawAsset.isEmpty {
             let ext = assetExtension ?? fileExtension(forMime: assetMime, type: item.workType)
             let fname = "\(item.id).\(ext)"
             if writeFile(rawAsset, name: fname, owner: owner) {
@@ -329,7 +351,7 @@ final class WuMindWorksStore: ObservableObject {
             }
         }
 
-        let hasBinaryToUpload = (assetData?.isEmpty == false)
+        let hasBinaryToUpload = stagedMovie != nil || (assetData?.isEmpty == false)
         let canSyncCloud = syncToCloud && WuMindStore.shared.hasGatewayURL && (WuMindStore.shared.managedSessionToken?.isEmpty == false)
         item.assetSyncState = hasBinaryToUpload ? (canSyncCloud ? .uploading : .localOnly) : .localOnly
         item.lastAssetUploadError = nil
@@ -353,6 +375,7 @@ final class WuMindWorksStore: ObservableObject {
                 await pushCreateOrUpdateToCloud(
                     item,
                     assetData: assetData,
+                    fileBytes: stagedMovie?.bytes,
                     previewBase64: previewB64,
                     projectJSON: projectJSON,
                     createNewVersion: false
@@ -913,7 +936,9 @@ final class WuMindWorksStore: ObservableObject {
         let owner = currentOwnerID
         ensureOwnerLoaded(owner)
         guard let item = works.first(where: { $0.id == id }) else { return }
-        let assetData = loadLocalAssetData(for: item)
+        let fileBytes: Int? = item.workType == .video && (item.parentWorkID ?? "").isEmpty
+            ? localAssetURL(for: item).flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } : nil
+        let assetData = fileBytes == nil ? loadLocalAssetData(for: item) : nil
         let projectJSON = loadLocalProjectJSON(for: item)
         let previewB64: String? = item.thumbnailFileName.flatMap { readFile(name: $0, owner: item.ownerID)?.base64EncodedString() }
         if let idx = works.firstIndex(where: { $0.id == id }) {
@@ -933,6 +958,7 @@ final class WuMindWorksStore: ObservableObject {
             await pushCreateOrUpdateToCloud(
                 item,
                 assetData: assetData,
+                fileBytes: fileBytes,
                 previewBase64: previewB64,
                 projectJSON: projectJSON,
                 createNewVersion: false
@@ -960,6 +986,7 @@ final class WuMindWorksStore: ObservableObject {
         ownerID: String,
         workType: WuMindWorkType,
         assetData: Data?,
+        fileBytes: Int? = nil,
         assetMime: String?,
         largeProjectJSON: String?
     ) async {
@@ -975,12 +1002,19 @@ final class WuMindWorksStore: ObservableObject {
             return
         }
 
+        let session = wmStore.managedSessionID
+        @MainActor func isCurrent() -> Bool {
+            !Task.isCancelled && currentOwnerID == ownerID && activeOwnerID == ownerID &&
+                gateway == wmStore.gatewayBaseURL && token == wmStore.managedSessionToken &&
+                session == wmStore.managedSessionID && works.contains { $0.id == localID }
+        }
+        guard isCurrent() else { return }
         let client = WuMindGatewayClient()
 
-        if let rawAsset = assetData, !rawAsset.isEmpty {
+        if let sizeBytes = fileBytes ?? assetData?.count, sizeBytes > 0 {
             if let idx = works.firstIndex(where: { $0.id == localID }) {
                 works[idx].assetSyncState = .uploading
-                works[idx].assetSizeBytes = rawAsset.count
+                works[idx].assetSizeBytes = sizeBytes
                 works[idx].lastAssetUploadError = nil
                 saveIndex(for: ownerID)
             }
@@ -989,7 +1023,7 @@ final class WuMindWorksStore: ObservableObject {
                 let localFile = works.first(where: { $0.id == localID }).flatMap { localAssetURL(for: $0) }
                 let fileMatches = localFile.flatMap { url -> Bool? in
                     let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue
-                    return size == rawAsset.count
+                    return size == sizeBytes
                 } ?? false
                 let uploaded: WuMindWorkAssetUploadResult
                 if let localFile, fileMatches {
@@ -1002,7 +1036,7 @@ final class WuMindWorksStore: ObservableObject {
                         mimeType: mime,
                         kind: "asset"
                     )
-                } else {
+                } else if let rawAsset = assetData {
                     uploaded = try await client.uploadWorkAssetBinary(
                         gatewayURL: gateway,
                         userToken: token,
@@ -1011,11 +1045,14 @@ final class WuMindWorksStore: ObservableObject {
                         mimeType: mime,
                         kind: "asset"
                     )
+                } else {
+                    throw CocoaError(.fileReadCorruptFile)
                 }
+                guard isCurrent() else { return }
                 if let idx = works.firstIndex(where: { $0.id == localID }) {
                     works[idx].hasRemoteAsset = true
                     works[idx].assetSyncState = .synced
-                    works[idx].assetSizeBytes = uploaded.sizeBytes ?? rawAsset.count
+                    works[idx].assetSizeBytes = uploaded.sizeBytes ?? sizeBytes
                     works[idx].assetSHA256 = uploaded.sha256
                     works[idx].lastAssetUploadError = nil
                     works[idx].syncedToCloud = true
@@ -1023,6 +1060,7 @@ final class WuMindWorksStore: ObservableObject {
                     applyBackupPolicy(to: [works[idx]])
                 }
             } catch let gwErr as WuMindGatewayClient.GatewayError {
+                guard isCurrent() else { return }
                 if let idx = works.firstIndex(where: { $0.id == localID }) {
                     if case .objectStorageUnconfigured(let msg) = gwErr {
                         works[idx].assetSyncState = .storageUnconfigured
@@ -1037,6 +1075,7 @@ final class WuMindWorksStore: ObservableObject {
                 }
                 return
             } catch {
+                guard isCurrent() else { return }
                 if let idx = works.firstIndex(where: { $0.id == localID }) {
                     works[idx].assetSyncState = .failed
                     works[idx].hasRemoteAsset = false
@@ -1048,6 +1087,7 @@ final class WuMindWorksStore: ObservableObject {
             }
         }
 
+        guard isCurrent() else { return }
         if let largeProjectJSON, !largeProjectJSON.isEmpty {
             do {
                 _ = try await client.uploadWorkAssetBinary(
@@ -1058,6 +1098,7 @@ final class WuMindWorksStore: ObservableObject {
                     mimeType: "application/json",
                     kind: "project"
                 )
+                guard isCurrent() else { return }
                 if let idx = works.firstIndex(where: { $0.id == localID }) {
                     works[idx].hasRemoteProject = true
                     saveIndex(for: ownerID)
@@ -1071,6 +1112,7 @@ final class WuMindWorksStore: ObservableObject {
     private func pushCreateOrUpdateToCloud(
         _ work: WuMindLocalWork,
         assetData: Data?,
+        fileBytes: Int? = nil,
         previewBase64: String?,
         projectJSON: String?,
         createNewVersion: Bool
@@ -1088,8 +1130,16 @@ final class WuMindWorksStore: ObservableObject {
         }
         let inlineProject = (projectJSON != nil && (projectJSON?.utf8.count ?? 0) <= 180_000) ? projectJSON : nil
         let r2Project = (projectJSON != nil && inlineProject == nil) ? projectJSON : nil
-        let hasBinaryAsset = (assetData?.isEmpty == false)
+        let hasBinaryAsset = fileBytes != nil || (assetData?.isEmpty == false)
 
+        let ownerID = work.ownerID, localID = work.id
+        let session = wmStore.managedSessionID
+        @MainActor func isCurrent() -> Bool {
+            !Task.isCancelled && currentOwnerID == ownerID && activeOwnerID == ownerID &&
+                gateway == wmStore.gatewayBaseURL && token == wmStore.managedSessionToken &&
+                session == wmStore.managedSessionID && works.contains { $0.id == localID }
+        }
+        guard isCurrent() else { return }
         let client = WuMindGatewayClient()
         let isFinalized = (work.status == "completed" || work.status == "failed")
 
@@ -1114,6 +1164,7 @@ final class WuMindWorksStore: ObservableObject {
                         createNewVersion: false
                     )
                 } catch {
+                    guard isCurrent() else { return }
                     // Initial POST /v1/works may not have reached cloud yet; create then reconcile.
                     remote = try await client.createWork(
                         gatewayURL: gateway,
@@ -1159,6 +1210,7 @@ final class WuMindWorksStore: ObservableObject {
                 )
             }
 
+            guard isCurrent() else { return }
             // If an older gateway replayed a stale queued/in_progress row by idempotency_key,
             // immediately PATCH the authoritative status/progress in place.
             if remote.status != work.status || (work.status == "completed" && remote.progress < 100) || (work.progress > remote.progress && work.status == remote.status) {
@@ -1182,6 +1234,7 @@ final class WuMindWorksStore: ObservableObject {
                 }
             }
 
+            guard isCurrent() else { return }
             if let idx = works.firstIndex(where: { $0.id == work.id }) {
                 if inlineProject != nil { works[idx].hasRemoteProject = true }
                 // Only mark synced immediately if there is NO binary asset waiting for R2 upload!
@@ -1191,7 +1244,6 @@ final class WuMindWorksStore: ObservableObject {
                 }
                 saveIndex(for: work.ownerID)
             }
-            guard gateway == wmStore.gatewayBaseURL, token == wmStore.managedSessionToken else { return }
             if hasBinaryAsset || r2Project != nil {
                 await uploadBinaryAssetsToR2(
                     localID: work.id,
@@ -1199,11 +1251,13 @@ final class WuMindWorksStore: ObservableObject {
                     ownerID: work.ownerID,
                     workType: work.workType,
                     assetData: assetData,
+                    fileBytes: fileBytes,
                     assetMime: work.assetMime,
                     largeProjectJSON: r2Project
                 )
             }
         } catch {
+            guard isCurrent() else { return }
             if let idx = works.firstIndex(where: { $0.id == work.id }) {
                 works[idx].syncedToCloud = false
                 if hasBinaryAsset {

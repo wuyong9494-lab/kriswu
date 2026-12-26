@@ -455,11 +455,20 @@ final class VoiceRecorder: NSObject, ObservableObject {
     /// 被来电、闹钟打断时：已经录到的部分交给这里保存
     var onInterrupted: ((URL, TimeInterval) -> Void)?
 
+    private var pendingStart: UUID?
+
+    func cancelPendingStart() { pendingStart = nil }
+
     func start() async {
+        guard !isRecording, pendingStart == nil, !Task.isCancelled else { return }
+        let request = UUID()
+        pendingStart = request
+        defer { if pendingStart == request { pendingStart = nil } }
         error = nil
         let granted = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             AVAudioSession.sharedInstance().requestRecordPermission { c.resume(returning: $0) }
         }
+        guard pendingStart == request, !Task.isCancelled else { return }
         guard granted else {
             error = "没有麦克风权限：到 iPhone「设置 › 值班提醒」里打开麦克风。"
             return
@@ -497,7 +506,7 @@ final class VoiceRecorder: NSObject, ObservableObject {
                       AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
                 Task { @MainActor in
                     guard let self, let result = self.stop() else { return }
-                    self.error = "录音被来电或闹钟打断，已保存前面的部分。"
+                    self.error = "录音被来电或闹钟打断。"
                     self.onInterrupted?(result.url, result.duration)
                 }
             }
@@ -531,6 +540,7 @@ final class VoiceRecorder: NSObject, ObservableObject {
     }
 
     func cancel() {
+        cancelPendingStart()
         recorder?.stop()
         recorder?.deleteRecording()
         cleanup()

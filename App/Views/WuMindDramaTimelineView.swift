@@ -113,7 +113,7 @@ struct WuMindDramaTimelineView: View {
                             tint: dramaStore.project.bgmTrackPreset == .none ? WuMindStudioTheme.cinemaTextSecondary : WuMindStudioTheme.klingLimeStart
                         )
                     }
-                    .tint(Color.white)
+                    .tint(WuMindStudioTheme.accent)
 
                     Spacer()
 
@@ -136,7 +136,7 @@ struct WuMindDramaTimelineView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 5) {
                         // Track 1: Video Filmstrip with per-cut smart/custom transition pills
-                        HStack(spacing: 6) {
+                        LazyHStack(spacing: 6) {
                             ForEach(Array(shots.enumerated()), id: \.element.id) { idx, shot in
                                 filmstripTile(index: idx, shot: shot)
                                 if idx < shots.count - 1 {
@@ -221,14 +221,14 @@ struct WuMindDramaTimelineView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "music.note")
                                 .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(dramaStore.project.bgmTrackPreset == .none ? WuMindStudioTheme.cinemaTextTertiary : WuMindStudioTheme.klingLimeStart)
+                                .foregroundStyle(dramaStore.project.bgmTrackPreset == .none ? WuMindStudioTheme.cinemaTextTertiary : WuMindStudioTheme.accent)
                             Text(
                                 dramaStore.project.bgmTrackPreset == .none
                                     ? "BGM 轨 · 点击上方「配乐」添加情绪音乐或导入音频"
                                     : "BGM · \(dramaStore.project.bgmTrackPreset.displayName) · 音量 \(Int((dramaStore.project.bgmVolume * 100).rounded()))%\(dramaStore.project.bgmAutoDucking ? " · 自动闪避" : "")"
                             )
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(dramaStore.project.bgmTrackPreset == .none ? WuMindStudioTheme.cinemaTextTertiary : WuMindStudioTheme.klingLimeStart)
+                            .foregroundStyle(dramaStore.project.bgmTrackPreset == .none ? WuMindStudioTheme.cinemaTextTertiary : WuMindStudioTheme.accent)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 8)
@@ -390,7 +390,7 @@ struct WuMindDramaTimelineView: View {
                 }
 
                 Button { showingNLDirectorSheet = true } label: {
-                    WuMindCinemaPill("一句话改片", icon: "text.bubble", tint: WuMindStudioTheme.klingLimeStart)
+                    WuMindCinemaPill("一句话改片", icon: "text.bubble", tint: WuMindStudioTheme.accent)
                 }
                 .buttonStyle(.plain)
 
@@ -484,8 +484,9 @@ struct WuMindDramaTimelineView: View {
 
                     Spacer(minLength: 0)
 
-                    if !shot.dialogue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text(shot.dialogue)
+                    if dramaStore.project.globalSubtitlesEnabled && shot.subtitleEnabled &&
+                        !shot.subtitleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(shot.subtitleText)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10)
@@ -518,16 +519,16 @@ struct WuMindDramaTimelineView: View {
             Haptics.select()
         } label: {
             ZStack(alignment: .bottomLeading) {
-                if let take = shot.activeTake, let thumb = dramaStore.takeThumbnails[take.id] {
-                    Image(uiImage: thumb)
-                        .resizable()
-                        .scaledToFill()
-                } else if let kf = WuMindCharacterVaultStore.decodeUIImage(from: shot.keyframeImageBase64) {
-                    Image(uiImage: kf)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    WuMindStudioTheme.klingTileFill
+                WuMindClipThumbnail(store: dramaStore, take: shot.activeTake) { thumb in
+                    if let thumb {
+                        Image(uiImage: thumb)
+                            .resizable()
+                            .scaledToFill()
+                    } else if shot.keyframeImageBase64 != nil {
+                        WuMindAsyncBase64ThumbnailView(base64: shot.keyframeImageBase64, maxPixelSize: 300) { WuMindStudioTheme.klingTileFill }
+                    } else {
+                        WuMindStudioTheme.klingTileFill
+                    }
                 }
 
                 LinearGradient(

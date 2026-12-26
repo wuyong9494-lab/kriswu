@@ -2894,6 +2894,7 @@ private extension Color {
 
 @MainActor
 private struct ImageStudioDiagnosticsSheet: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let routeBadge: String
     let activeModelID: String
     let entries: [AIImageRequestDiagnostic]
@@ -2918,10 +2919,15 @@ private struct ImageStudioDiagnosticsSheet: View {
                     } else {
                         ForEach(entries) { entry in
                             VStack(alignment: .leading, spacing: 5) {
-                                HStack {
+                                let header = textSize.isAccessibilitySize
+                                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                    : AnyLayout(HStackLayout(spacing: 8))
+                                header {
                                     Text(entry.requestID)
-                                        .font(.caption.monospaced().weight(.bold))
-                                    Spacer()
+                                        .font(.footnote.monospaced().weight(.semibold))
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if !textSize.isAccessibilitySize { Spacer() }
                                     Text(entry.succeeded ? "成功" : (entry.errorCategory?.label ?? "失败"))
                                         .font(.caption2.weight(.bold))
                                         .foregroundStyle(entry.succeeded ? Color.green : DS.Palette.danger)
@@ -2952,6 +2958,7 @@ private struct ImageStudioDiagnosticsSheet: View {
                     }
                 }
             }
+            .appList()
             .navigationTitle("画室脱敏诊断")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

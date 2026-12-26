@@ -33,7 +33,7 @@ struct DeepSeekPlanKeyView: View {
                     }
                     .padding(.vertical, 2)
                 } header: {
-                    Text("当前真实连接状态（api.deepseek.com）")
+                    Text("api.deepseek.com")
                 }
 
                 Section {
@@ -87,6 +87,7 @@ struct DeepSeekPlanKeyView: View {
                 }
             }
             .scrollDismissesKeyboard(.immediately)
+            .appList()
             .navigationTitle("DeepSeek API Key")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -94,6 +95,9 @@ struct DeepSeekPlanKeyView: View {
                     Button("完成") { dismiss() }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
+                    Button("保存 Key") { saveOnly() }
+                        .disabled(testing || trimmed.isEmpty)
+                        .accessibilityIdentifier("ai.deepseek.keyboardSave")
                     Spacer()
                     Button("收起键盘") {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

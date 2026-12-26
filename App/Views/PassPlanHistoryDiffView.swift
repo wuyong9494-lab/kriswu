@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 数传计划历史批次、增量变更对比与自学习纠偏词典管理视图。
 struct PassPlanHistoryDiffView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
@@ -42,12 +43,20 @@ struct PassPlanHistoryDiffView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("模块", selection: $tab) {
+                let selector = Picker("模块", selection: $tab) {
                     Text("变更对比").tag(0)
                     Text("历史批次").tag(1)
                     Text("纠偏词库").tag(2)
                 }
-                .pickerStyle(.segmented)
+                Group {
+                    if textSize.isAccessibilitySize || textSize >= .xxLarge {
+                        selector.pickerStyle(.menu)
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    } else {
+                        selector.pickerStyle(.segmented)
+                    }
+                }
                 .padding(.horizontal)
                 .padding(.vertical, 10)
 
@@ -174,6 +183,9 @@ struct PassPlanHistoryDiffView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .frame(maxWidth: DS.readableWidth)
+        .frame(maxWidth: .infinity)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func summaryPill(_ title: String, _ count: Int, _ color: Color) -> some View {
@@ -272,6 +284,9 @@ struct PassPlanHistoryDiffView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .frame(maxWidth: DS.readableWidth)
+        .frame(maxWidth: .infinity)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     // MARK: - 自学习纠偏词库
@@ -319,5 +334,8 @@ struct PassPlanHistoryDiffView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .frame(maxWidth: DS.readableWidth)
+        .frame(maxWidth: .infinity)
+        .scrollDismissesKeyboard(.interactively)
     }
 }
