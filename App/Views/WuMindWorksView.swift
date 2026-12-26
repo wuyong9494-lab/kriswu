@@ -946,10 +946,10 @@ private struct WuMindWorkListCardView: View {
                                 .lineLimit(1)
                         }
 
-                        if work.isFailed, let err = work.errorMessage, !err.isEmpty {
+                        if work.isFailed || work.isStatusUnknown, let err = work.errorMessage, !err.isEmpty {
                             Text(err)
                                 .font(.caption2)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(work.isStatusUnknown ? Color.orange : Color.red)
                                 .lineLimit(2)
                         }
 
@@ -982,7 +982,7 @@ private struct WuMindWorkListCardView: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
-                            } else if work.isInProgress && work.workType == .video && work.upstreamJobID != nil {
+                            } else if work.isInProgress && work.canQueryVideo {
                                 Button {
                                     refreshingWorkID = work.id
                                     Task {
@@ -1354,6 +1354,11 @@ struct WuMindWorkDetailSheet: View {
                     }
                 }
             }
+            if currentWork.params["shotID"] != nil, currentWork.videoSubmission != nil, !currentWork.isFailed {
+                Text("此处仅查询原视频。请回短剧分镜页恢复原任务，将成片加入分镜。")
+                    .font(DS.Font.caption)
+                    .foregroundStyle(.secondary)
+            }
             if let error = currentWork.errorMessage, !error.isEmpty {
                 Text(error)
                     .font(DS.Font.caption)
@@ -1459,7 +1464,7 @@ struct WuMindWorkDetailSheet: View {
     private var actionButtons: some View {
         let workID = currentWork.id
         let canRetry = currentWork.isFailed && onRetryWork != nil
-        let canQuery = currentWork.isInProgress && currentWork.workType == .video && currentWork.upstreamJobID != nil
+        let canQuery = currentWork.isInProgress && currentWork.canQueryVideo
         let canEdit = (loadedDeck != nil && onReopenPPT != nil)
             || (currentWork.workType == .scene3d && loadedProjectJSON != nil && onReopenScene3D != nil)
         let needsDownload = (currentWork.hasRemoteAsset && loadedAssetURL == nil)
@@ -1588,7 +1593,8 @@ struct WuMindWorkDetailSheet: View {
         case .query:
             let updated = await worksStore.refreshInProgressVideoWork(request.work)
             guard isCurrent(request) else { return }
-            guard let updated, updated.id == request.work.id, updated.ownerID == request.work.ownerID else {
+            guard let updated, updated.ownerID == request.work.ownerID,
+                  updated.id == request.work.id || (request.work.videoSubmission != nil && updated.videoSubmission == request.work.videoSubmission) else {
                 loadError = "未能取得此版本的任务进度，请稍后再次查询。"
                 return
             }

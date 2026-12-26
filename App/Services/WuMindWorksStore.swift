@@ -15,6 +15,7 @@ struct WuMindLocalWork: Codable, Identifiable, Equatable, Sendable {
     var status: String              // queued | in_progress | completed | failed
     var progress: Int               // 0...100
     var videoJobOrigin: WuMindVideoJobOrigin? = nil
+    var videoSubmission: WuMindManagedVideoSubmission? = nil
     var upstreamJobID: String?
     var idempotencyKey: String?
     var errorMessage: String?
@@ -38,7 +39,20 @@ struct WuMindLocalWork: Codable, Identifiable, Equatable, Sendable {
     var isCompleted: Bool { status == "completed" }
     var isFailed: Bool { status == "failed" }
     var isStatusUnknown: Bool { status == "status_unknown" }
-    var isInProgress: Bool { status == "queued" || status == "in_progress" || status == "status_unknown" }
+    var isInProgress: Bool {
+        status == "queued" || status == "in_progress" || isStatusUnknown ||
+            (workType == .video && ["pending", "processing", "running"].contains(status))
+    }
+    var canQueryVideo: Bool {
+        guard workType == .video, params["channel"] != "own_api", isInProgress || isCompleted else { return false }
+        if upstreamJobID == nil {
+            return videoSubmission != nil && videoSubmission?.idempotencyKey == idempotencyKey
+        }
+        return WuMindBackgroundVideoRecovery.canQuery(
+            jobID: upstreamJobID, channel: params["channel"], hasLocalAsset: false, status: status
+        )
+    }
+
     var taskChainID: String? { params["taskChainID"] }
 
     var resolvedAssetSyncState: WuMindAssetSyncState {
@@ -276,6 +290,9 @@ final class WuMindWorksStore: ObservableObject {
             if writeFile(rawAsset, name: fname, owner: owner) {
                 item.assetFileName = fname
                 item.assetSizeBytes = rawAsset.count
+            } else if item.videoSubmission != nil {
+                // Keep the receipt and local ID for another read-only download.
+                return nil
             }
             if previewImageData == nil && item.workType == .image {
                 if let thumb = makeThumbnailJPEG(from: rawAsset, maxDimension: 480) {
@@ -361,9 +378,28 @@ final class WuMindWorksStore: ObservableObject {
         }
     }
 
-    /// Marks an already-submitted remote video job as `status_unknown` ("暂时无法确认") when status polling
-    /// hits a network/timeout error — NEVER marks it failed and preserves the original `upstreamJobID` for
-    /// zero-duplicate, zero-double-charge status recovery.
+    /// Save the account-bound receipt atomically before sending any billable bytes.
+    /// A crash during POST must leave the same read-only recovery path as a lost response.
+    func prepareManagedVideoSubmission(id: String, gateway: String, accountID: String, idempotencyKey: String) -> Bool {
+        let owner = currentOwnerID
+        guard owner == activeOwnerID, let idx = works.firstIndex(where: { $0.id == id && $0.ownerID == owner }),
+              works[idx].workType == .video, works[idx].isInProgress, works[idx].upstreamJobID == nil,
+              works[idx].idempotencyKey == idempotencyKey, works[idx].videoSubmission == nil,
+              let receipt = WuMindManagedVideoSubmission(gateway: gateway, accountID: accountID, idempotencyKey: idempotencyKey),
+              receipt.matches(gateway: WuMindStore.shared.gatewayBaseURL, accountID: WuMindStore.shared.managedAccountID,
+                              idempotencyKey: idempotencyKey) else { return false }
+        let previous = works[idx]
+        works[idx].videoSubmission = receipt
+        works[idx].status = "status_unknown"
+        works[idx].errorMessage = "提交结果待确认，请查询原任务，避免重复扣费。"
+        guard saveIndex(for: owner) else {
+            works[idx] = previous
+            return false
+        }
+        return true
+    }
+
+    /// A POST can succeed even when the client never receives a job ID.
     func markStatusUnconfirmed(id: String, upstreamJobID: String?, message: String) {
         let owner = currentOwnerID
         ensureOwnerLoaded(owner)
@@ -627,7 +663,7 @@ final class WuMindWorksStore: ObservableObject {
 
     private var recoveringVideoJobs: Set<String> = []
 
-    /// Only original gateway-assigned jobs may be recovered. No submission or new billing request.
+    /// Only original gateway-assigned jobs or locally saved submission receipts may be queried.
     func reconcileBackgroundVideos(preferredWorkIDs: [String] = []) async {
         let owner = currentOwnerID
         ensureOwnerLoaded(owner)
@@ -636,10 +672,7 @@ final class WuMindWorksStore: ObservableObject {
         let studioJob = studio.isGenerating ? studio.activeJobID : nil
         let candidates = works.filter {
             if let studioJob, $0.upstreamJobID == studioJob { return false }
-            return WuMindBackgroundVideoRecovery.canQuery(
-                jobID: $0.upstreamJobID, channel: $0.params["channel"],
-                hasLocalAsset: localAssetURL(for: $0) != nil, status: $0.status
-            ) && $0.workType == .video
+            return $0.id != studio.activeWorkID && $0.canQueryVideo && localAssetURL(for: $0) == nil
         }
         let ordered = preferred.isEmpty
             ? candidates.filter { $0.isInProgress || !$0.hasRemoteAsset }
@@ -663,63 +696,94 @@ final class WuMindWorksStore: ObservableObject {
         }
     }
 
-    /// Recover by GET against the original job ID, including after returning from lock screen.
+    /// The studio and My Works share the same read-only path. Once the gateway gives us
+    /// a VID, pin it to the original account before any download or further polling.
     func refreshInProgressVideoWork(
         _ work: WuMindLocalWork, client: WuMindGatewayClient = .init(),
-        sessionToken: @MainActor () -> String? = { WuMindStore.shared.managedSessionToken }
+        sessionToken: @MainActor () -> String? = { WuMindStore.shared.managedSessionToken },
+        fromStudio: Bool = false
     ) async -> WuMindLocalWork? {
-        guard let work = works.first(where: { $0.id == work.id }) else { return nil }
-        guard work.workType == .video, let jobID = work.upstreamJobID,
-              WuMindBackgroundVideoRecovery.canQuery(
-                jobID: jobID, channel: work.params["channel"],
-                hasLocalAsset: localAssetURL(for: work) != nil, status: work.status
-              ) else { return work }
+        guard let work = works.first(where: { $0.id == work.id && $0.ownerID == work.ownerID }) else { return nil }
+        guard work.canQueryVideo, localAssetURL(for: work) == nil else { return work }
+        guard fromStudio || AIVideoStudioSessionStore.shared.activeWorkID != work.id else { return work }
         let wmStore = WuMindStore.shared
         let owner = work.ownerID
         let gateway = wmStore.gatewayBaseURL
+        let accountID = wmStore.managedAccountID
+        let session = wmStore.managedSessionID
         guard currentOwnerID == owner, activeOwnerID == owner else { return nil }
-        guard let origin = work.videoJobOrigin,
-              origin.matches(gateway: gateway, accountID: wmStore.managedAccountID, jobID: jobID) else {
-            let reason = work.videoJobOrigin == nil
-                ? "此记录缺少原网关或账号标识，无法安全查询。"
-                : "请切回提交视频时使用的网关和账号，再查询原任务。"
-            if work.errorMessage != reason {
-                markStatusUnconfirmed(id: work.id, upstreamJobID: jobID, message: reason)
+        var jobID = work.upstreamJobID
+        func unconfirmed(_ message: String) -> WuMindLocalWork? {
+            if work.errorMessage != message || !work.isStatusUnknown {
+                markStatusUnconfirmed(id: work.id, upstreamJobID: jobID, message: message)
             }
             return works.first { $0.id == work.id }
         }
-        guard wmStore.hasGatewayURL, let token = sessionToken(), !token.isEmpty,
-              recoveringVideoJobs.insert(jobID).inserted else { return work }
-        defer { recoveringVideoJobs.remove(jobID) }
+        if let jobID {
+            guard let origin = work.videoJobOrigin else {
+                return unconfirmed("此记录缺少原网关或账号标识，无法安全查询。")
+            }
+            guard origin.matches(gateway: gateway, accountID: accountID, jobID: jobID) else {
+                return unconfirmed("请切回提交视频时使用的网关和账号，再查询原任务。")
+            }
+        } else if work.videoSubmission?.matches(gateway: gateway, accountID: accountID, idempotencyKey: work.idempotencyKey) != true {
+            return unconfirmed("请切回提交视频时使用的网关和账号，再查询原任务。")
+        }
+        guard wmStore.hasGatewayURL, let token = sessionToken(), !token.isEmpty else {
+            return unconfirmed("请登录原账号后恢复查询。")
+        }
+        guard recoveringVideoJobs.insert(work.id).inserted else { return work }
+        defer { recoveringVideoJobs.remove(work.id) }
         func requestStillCurrent() -> Bool {
             !Task.isCancelled && currentOwnerID == owner && activeOwnerID == owner
-                && origin.matches(gateway: wmStore.gatewayBaseURL, accountID: wmStore.managedAccountID, jobID: jobID)
-                && sessionToken() == token
-                && works.contains { $0.id == work.id && $0.upstreamJobID == jobID && localAssetURL(for: $0) == nil }
+                && wmStore.gatewayBaseURL == gateway && wmStore.managedAccountID == accountID
+                && wmStore.managedSessionID == session && sessionToken() == token
+                && works.contains {
+                    $0.id == work.id && $0.ownerID == owner && $0.upstreamJobID == jobID
+                        && $0.videoSubmission == work.videoSubmission && !$0.isFailed && localAssetURL(for: $0) == nil
+                }
         }
         do {
-            guard let st = try await WuMindBackgroundVideoRecovery.fetchOriginalStatus(
-                origin: origin, gateway: gateway, accountID: wmStore.managedAccountID,
-                jobID: jobID, token: token, client: client
-            ), requestStillCurrent(), st.id == jobID else { return nil }
-            if st.isCompleted {
-                let mp4 = try await client.downloadManagedVideoContent(gatewayURL: gateway, userToken: token, jobID: jobID)
+            let st: WuMindManagedVideoJob
+            if let jobID {
+                guard let status = try await WuMindBackgroundVideoRecovery.fetchOriginalStatus(
+                    origin: work.videoJobOrigin, gateway: gateway, accountID: accountID,
+                    jobID: jobID, token: token, client: client
+                ), requestStillCurrent() else { return nil }
+                guard status.id == jobID else { throw WuMindGatewayClient.GatewayError.invalidResponse }
+                st = status
+            } else {
+                let recovered = try await work.videoSubmission?.recover(
+                    gateway: gateway, accountID: accountID, idempotencyKey: work.idempotencyKey, token: token, client: client
+                )
                 guard requestStillCurrent() else { return nil }
+                guard let recovered else {
+                    return unconfirmed("尚未查到原任务，网关可能仍在受理。请稍后恢复查询，不会重复提交。")
+                }
+                st = recovered
+                jobID = st.id
+                updateProgress(id: work.id, status: "in_progress", progress: st.progress ?? work.progress,
+                               upstreamJobID: st.id, videoJobOrigin: .init(gateway: gateway, accountID: accountID, jobID: st.id))
+            }
+            if st.isCompleted {
+                let mp4 = try await client.downloadManagedVideoContent(gatewayURL: gateway, userToken: token, jobID: st.id)
+                guard requestStillCurrent() else { return nil }
+                let singleClip = work.params["studio"] == "single_clip"
                 if AIVideoTool.isValidMP4(mp4),
-                   let saved = completeWork(id: work.id, assetData: mp4, assetMime: "video/mp4", assetExtension: "mp4", syncToCloud: false),
+                   let saved = completeWork(id: work.id, assetData: mp4, assetMime: "video/mp4", assetExtension: "mp4",
+                                            remoteWorkID: singleClip ? st.workID : nil, syncToCloud: singleClip && fromStudio),
                    localAssetURL(for: saved) != nil {
                     return saved
                 }
-                markStatusUnconfirmed(id: work.id, upstreamJobID: jobID, message: "视频已生成，但尚未保存到本机。请重新查询原任务。")
+                return unconfirmed("视频已生成，但尚未保存到本机。请重新查询原任务。")
             } else if st.isFailed {
                 failWork(id: work.id, errorMessage: st.error ?? "视频生成失败", syncToCloud: false)
             } else {
-                updateProgress(id: work.id, status: "in_progress", progress: st.progress ?? work.progress, upstreamJobID: jobID)
+                updateProgress(id: work.id, status: "in_progress", progress: st.progress ?? work.progress, upstreamJobID: st.id)
             }
         } catch {
             guard requestStillCurrent() else { return nil }
-            markStatusUnconfirmed(id: work.id, upstreamJobID: jobID,
-                                  message: "暂时无法确认云端进度，请稍后恢复查询。不会重新提交任务。")
+            return unconfirmed("暂时无法确认云端进度，请稍后恢复查询。不会重新提交任务。")
         }
         return works.first(where: { $0.id == work.id })
     }
@@ -1216,6 +1280,13 @@ final class WuMindWorksStore: ObservableObject {
     private func mergeRemoteWork(_ rw: WuMindCloudWork, owner: String) {
         if pendingDeletes.shouldSkipRemoteWork(rw.id) { return }
         let type = WuMindWorkType(rawValue: rw.workType) ?? .image
+        // A cloud work may arrive before the POST response, with another WRK id. Keep
+        // the original receipt/query action until the scoped video endpoint confirms it.
+        if type == .video, let key = rw.idempotencyKey, works.contains(where: {
+            $0.ownerID == owner && $0.isInProgress && $0.videoSubmission?.matches(
+                gateway: WuMindStore.shared.gatewayBaseURL, accountID: WuMindStore.shared.managedAccountID, idempotencyKey: key
+            ) == true
+        }) { return }
         let created = parseISO(rw.createdAt) ?? Date()
         let updated = parseISO(rw.updatedAt) ?? created
 
@@ -1456,12 +1527,16 @@ final class WuMindWorksStore: ObservableObject {
         return decoded
     }
 
-    private func saveIndex(for owner: String) {
-        let trimmed = Array(works.prefix(1000))
-        if let data = try? JSONEncoder().encode(trimmed) {
-            try? data.write(to: indexURL(for: owner), options: .atomic)
+    @discardableResult
+    private func saveIndex(for owner: String) -> Bool {
+        let trimmed = Array(works.prefix(1000)) + works.dropFirst(1000).filter { $0.videoSubmission != nil && $0.isInProgress }
+        defer { publishQuickWidgetSnapshot() }
+        do {
+            try JSONEncoder().encode(trimmed).write(to: indexURL(for: owner), options: .atomic)
+            return true
+        } catch {
+            return false
         }
-        publishQuickWidgetSnapshot()
     }
 
     private func writeFile(_ data: Data, name: String, owner: String) -> Bool {

@@ -12,7 +12,6 @@ struct AIVideoToolView: View {
     private static let lastModelKey = "wumind.video.lastModelID"
 
     private typealias GeneratedClip = AIVideoStudioSessionStore.GeneratedClip
-    private typealias UnconfirmedManagedVideoJob = AIVideoStudioSessionStore.UnconfirmedManagedVideoJob
 
     private struct InspirationCard: Identifiable {
         let id = UUID()
@@ -111,6 +110,7 @@ struct AIVideoToolView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var wmStore = WuMindStore.shared
     @ObservedObject private var sessionStore = AIVideoStudioSessionStore.shared
+    @ObservedObject private var worksStore = WuMindWorksStore.shared
     @State private var studioMode: StudioMode = .singleClip
     @State private var showingDramaAPIConfig = false
     @State private var showingHistory = false
@@ -127,6 +127,8 @@ struct AIVideoToolView: View {
     @State private var resolution: AIVideoTool.Resolution = .sd480
     @State private var configuringProvider: AIProvider?
     @State private var showingHighCostConfirm = false
+    @State private var showingNewTaskConfirm = false
+    @State private var confirmedPendingWorkID: String?
     @State private var pendingHighCostMessage = ""
 
     // Flagship I2V, camera, audio, enhancer & multi-job controls
@@ -183,9 +185,19 @@ struct AIVideoToolView: View {
         get { sessionStore.activeJobID }
         nonmutating set { sessionStore.activeJobID = newValue }
     }
-    private var unconfirmedJob: UnconfirmedManagedVideoJob? {
-        get { sessionStore.unconfirmedJob }
-        nonmutating set { sessionStore.unconfirmedJob = newValue }
+    // Rebuild from the durable receipt even after process termination. Never bind a
+    // different login's key, a short drama shot or a direct-provider job to this studio.
+    private var unconfirmedJob: WuMindLocalWork? {
+        guard useManagedGateway else { return nil }
+        return worksStore.works.first {
+            $0.params["studio"] == "single_clip" && $0.isInProgress && $0.canQueryVideo &&
+            $0.ownerID == worksStore.currentOwnerID && $0.videoSubmission?.matches(
+                gateway: wmStore.gatewayBaseURL, accountID: wmStore.managedAccountID, idempotencyKey: $0.idempotencyKey
+            ) == true
+        }
+    }
+    private var generationNotice: String? {
+        errorMessage ?? (isGenerating ? nil : unconfirmedJob?.errorMessage)
     }
     private var progress: AIVideoTool.ProgressUpdate? {
         get { sessionStore.progress }
@@ -331,8 +343,8 @@ struct AIVideoToolView: View {
                                 missingKeyCard
                             }
 
-                            if let errorMessage {
-                                errorBanner(errorMessage)
+                            if let notice = generationNotice {
+                                errorBanner(notice)
                             }
 
                             if isGenerating {
@@ -537,7 +549,7 @@ struct AIVideoToolView: View {
                 progress: progress?.percent,
                 jobID: activeJobID,
                 asset: clip?.fileURL,
-                notice: errorMessage,
+                notice: generationNotice,
                 onStop: { sessionStore.cancelGeneration() }
             )
             .onChange(of: WuMindWorksStore.shared.currentOwnerID) { owner in
@@ -575,6 +587,14 @@ struct AIVideoToolView: View {
             // video submission or polling task — returning to Launcher Home preserves all running tasks.
             sessionStore.activePlayer?.pause()
         }
+        .alert("仍有视频任务待确认", isPresented: $showingNewTaskConfirm) {
+            Button("另建任务，接受可能再次扣费", role: .destructive) {
+                startGeneration(confirmedPendingID: confirmedPendingWorkID)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("原任务可能仍在生成。另建任务将独立计费，原任务可在作品库继续查询。")
+        }
         .confirmationDialog(
             "高价视频生成确认",
             isPresented: $showingHighCostConfirm,
@@ -589,7 +609,7 @@ struct AIVideoToolView: View {
                 Haptics.select()
             }
             Button("确认按当前配置生成", role: .destructive) {
-                startGeneration(bypassCostWarning: true)
+                startGeneration(bypassCostWarning: true, confirmedPendingID: confirmedPendingWorkID)
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -963,7 +983,7 @@ struct AIVideoToolView: View {
                     .foregroundStyle(WuMindStudioTheme.dangerRed)
                 VStack(alignment: .leading, spacing: 3) {
                     if let pending = unconfirmedJob {
-                        Text("暂时无法确认 · 任务号 \(pending.jobID)")
+                        Text(pending.upstreamJobID.map { "暂时无法确认 · 任务号 \($0)" } ?? "视频提交结果待确认")
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
                             .foregroundStyle(WuMindStudioTheme.dangerRed)
                     }
@@ -975,9 +995,14 @@ struct AIVideoToolView: View {
             }
             if !isGenerating {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    if unconfirmedJob == nil && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button("重新发起（新任务）") {
-                            startGeneration()
+                    if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button(unconfirmedJob == nil ? "重新发起（新任务）" : "另建任务（可能再次扣费）") {
+                            if let pending = unconfirmedJob {
+                                confirmedPendingWorkID = pending.id
+                                showingNewTaskConfirm = true
+                            } else {
+                                startGeneration()
+                            }
                         }
                         .buttonStyle(YongSecondaryButtonStyle(compact: true, destructive: true))
                     }
@@ -1290,7 +1315,7 @@ struct AIVideoToolView: View {
                     .frame(minHeight: 16)
                 }
                 .buttonStyle(YongPrimaryButtonStyle())
-                .disabled(pending == nil && !canSubmit)
+                .disabled(isGenerating || (pending == nil && !canSubmit))
                 .accessibilityIdentifier("ai.video.generate")
             }
         }
@@ -1399,7 +1424,11 @@ struct AIVideoToolView: View {
         }
     }
 
-    private func startGeneration(bypassCostWarning: Bool = false) {
+    private func startGeneration(bypassCostWarning: Bool = false, confirmedPendingID: String? = nil) {
+        if let pending = unconfirmedJob, pending.id != confirmedPendingID {
+            resumeUnconfirmedJob(pending)
+            return
+        }
         let baseTrimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isGenerating, !baseTrimmed.isEmpty else { return }
         var effectivePrompt = baseTrimmed
@@ -1441,6 +1470,7 @@ struct AIVideoToolView: View {
             if !bypassCostWarning && (est >= 5.0 || (estUSD ?? 0) >= 0.50) {
                 let usdPart = estUSD.map { String(format: "（上游约 $%.2f）", $0) } ?? ""
                 pendingHighCostMessage = "当前选择「\(managedModel.displayName)」\(selectedResolution.rawValue) · \(selectedDuration)s，预估费用约 ¥\(String(format: "%.2f", est))\(usdPart)。\n建议先切到「极速省钱」档 + 480p 试拍，确认效果后再升档导出。"
+                confirmedPendingWorkID = confirmedPendingID
                 showingHighCostConfirm = true
                 return
             }
@@ -1481,44 +1511,53 @@ struct AIVideoToolView: View {
             }()
             let gateway = wmStore.gatewayBaseURL
             let sizeStr = preferredSize
-            let work = WuMindWorksStore.shared.recordSubmittedTask(
-                workType: .video,
-                title: String(baseTrimmed.prefix(40)),
-                prompt: trimmed,
-                modelID: managedModel.id,
-                params: [
-                    "seconds": "\(selectedDuration)",
-                    "size": sizeStr,
-                    "resolution": selectedResolution.rawValue,
-                    "channel": "managed"
-                ],
-                status: "queued",
-                progress: 5,
-                idempotencyKey: idemKey
-            )
-
-            let badgeKey = work.id
+            let badgeKey = "WRK-\(UUID().uuidString.prefix(12).uppercased())"
             recentJobBadges.insert((id: badgeKey, model: managedModel.displayName, status: "生成中"), at: 0)
             if recentJobBadges.count > 6 { recentJobBadges.removeLast(recentJobBadges.count - 6) }
 
             errorMessage = nil
-            unconfirmedJob = nil
             isGenerating = true
             activeJobID = nil
             progress = .init(stage: "正在通过 Yong 网关提交视频任务…", percent: 5, elapsedSeconds: 0)
-            let started = Date()
             presentGenerationStage(prompt: trimmed)
 
             generateTask?.cancel()
             generateTask = Task {
-                // Phase 1: Submission ONLY (if this fails, no remote job was created -> safe to mark failed)
+                defer { finishManagedRun(workID: badgeKey) }
                 let token: String
-                let accountID: String
-                let submitted: WuMindManagedVideoJob
                 do {
                     token = try await wmStore.ensureManagedAccount()
-                    guard wmStore.gatewayBaseURL == gateway else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
-                    accountID = wmStore.managedAccountID
+                    guard !Task.isCancelled, useManagedGateway, wmStore.gatewayBaseURL == gateway,
+                          wmStore.managedSessionToken == token else { throw WuMindGatewayClient.GatewayError.unauthorized }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    errorMessage = error.localizedDescription
+                    return
+                }
+                // Resolve the account first: initial registration can change the owner of the works index.
+                let accountID = wmStore.managedAccountID
+                let session = wmStore.managedSessionID
+                let work = worksStore.recordSubmittedTask(
+                    id: badgeKey, workType: .video, title: String(baseTrimmed.prefix(40)),
+                    prompt: trimmed, modelID: managedModel.id,
+                    params: [
+                        "seconds": "\(selectedDuration)", "size": sizeStr, "resolution": selectedResolution.rawValue,
+                        "aspect": selectedAspect.rawValue, "modelName": managedModel.displayName,
+                        "channel": "managed", "studio": "single_clip"
+                    ],
+                    status: "queued", progress: 5, idempotencyKey: idemKey, syncToCloud: false
+                )
+                guard worksStore.prepareManagedVideoSubmission(
+                    id: work.id, gateway: gateway, accountID: accountID, idempotencyKey: idemKey
+                ) else {
+                    let message = "无法保存视频任务记录，尚未提交。请检查本机存储空间和账号。"
+                    worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
+                    errorMessage = message
+                    return
+                }
+                sessionStore.activeWorkID = work.id
+                let submitted: WuMindManagedVideoJob
+                do {
                     submitted = try await WuMindGatewayClient().submitManagedVideo(
                         gatewayURL: gateway,
                         userToken: token,
@@ -1537,49 +1576,39 @@ struct AIVideoToolView: View {
                         motionBrush: submittedMotionBrush,
                         returnLastFrame: true
                     )
-                } catch is CancellationError {
-                    isGenerating = false
-                    progress = nil
-                    return
+                    guard submitted.id.hasPrefix("VID-"), submitted.id.count > 4 else {
+                        throw WuMindGatewayClient.GatewayError.invalidResponse
+                    }
                 } catch {
-                    let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                    errorMessage = "内置视频提交失败（\(managedModel.id)）：\(msg)"
-                    WuMindWorksStore.shared.failWork(id: work.id, errorMessage: msg)
-                    if let idx = recentJobBadges.firstIndex(where: { $0.id == badgeKey }) {
-                        recentJobBadges[idx].status = "失败"
+                    guard !Task.isCancelled, sessionStore.activeWorkID == work.id, work.ownerID == worksStore.currentOwnerID,
+                          wmStore.managedSessionID == session, wmStore.managedSessionToken == token else { return }
+                    if WuMindManagedVideoSubmission.isDefinitiveRejection(error) {
+                        let message = error.localizedDescription
+                        worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
+                        errorMessage = message
+                    } else {
+                        let message = "未收到完整的提交结果。任务可能已受理，请恢复查询，不会重复提交。"
+                        worksStore.markStatusUnconfirmed(id: work.id, upstreamJobID: nil, message: message)
                     }
                     Haptics.warning()
-                    isGenerating = false
-                    progress = nil
                     return
                 }
-
-                // Server accepted the job! From this point onward, transient poll/download errors
-                // MUST NEVER mark the work as failed — show "暂时无法确认" and resume with original jobID.
+                guard !Task.isCancelled, sessionStore.activeWorkID == work.id, work.ownerID == worksStore.currentOwnerID,
+                      wmStore.gatewayBaseURL == gateway, wmStore.managedAccountID == accountID,
+                      wmStore.managedSessionID == session, wmStore.managedSessionToken == token else { return }
                 activeJobID = submitted.id
-                WuMindWorksStore.shared.updateProgress(
-                    id: work.id,
-                    status: submitted.status,
-                    progress: max(10, submitted.progress ?? 10),
+                worksStore.updateProgress(
+                    id: work.id, status: "in_progress", progress: max(10, submitted.progress ?? 10),
                     upstreamJobID: submitted.id,
                     videoJobOrigin: .init(gateway: gateway, accountID: accountID, jobID: submitted.id)
                 )
-                let jobCtx = UnconfirmedManagedVideoJob(
-                    workID: work.id,
-                    jobID: submitted.id,
-                    remoteWorkID: submitted.workID,
-                    gatewayURL: gateway,
-                    accountID: accountID,
-                    prompt: trimmed,
-                    modelName: managedModel.displayName,
-                    aspect: selectedAspect,
-                    duration: selectedDuration,
-                    started: started
-                )
-                await pollAndDownloadManagedVideo(jobCtx, initialJob: submitted, token: token)
-                if let idx = recentJobBadges.firstIndex(where: { $0.id == badgeKey }) {
-                    recentJobBadges[idx].status = (errorMessage == nil) ? "完成" : "待确认"
+                if submitted.isFailed {
+                    let message = submitted.error ?? "云端已确认视频生成失败。"
+                    worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
+                    errorMessage = message
+                    return
                 }
+                await pollAndDownloadManagedVideo(work)
             }
             return
         }
@@ -1678,155 +1707,69 @@ struct AIVideoToolView: View {
         if let job = unconfirmedJob, !isGenerating { resumeUnconfirmedJob(job) }
     }
 
-    private func resumeUnconfirmedJob(_ job: UnconfirmedManagedVideoJob) {
-        guard !isGenerating else { return }
-        guard wmStore.gatewayBaseURL == job.gatewayURL, wmStore.managedAccountID == job.accountID else {
-            errorMessage = "请切回提交此视频时使用的网关和账号，再查询原任务。"
-            return
-        }
+    private func resumeUnconfirmedJob(_ work: WuMindLocalWork) {
+        guard !isGenerating, work.id == unconfirmedJob?.id else { return }
         errorMessage = nil
         isGenerating = true
-        activeJobID = job.jobID
-        progress = .init(
-            stage: "正在用原任务号恢复查询进度（不重复提交）…",
-            percent: 25,
-            elapsedSeconds: Date().timeIntervalSince(job.started)
-        )
-        presentGenerationStage(prompt: job.prompt)
+        activeJobID = work.upstreamJobID
+        sessionStore.activeWorkID = work.id
+        progress = .init(stage: "正在恢复查询原任务…", percent: work.progress, elapsedSeconds: Date().timeIntervalSince(work.createdAt))
+        presentGenerationStage(prompt: work.prompt)
         generateTask?.cancel()
         generateTask = Task {
-            let token: String
-            do {
-                token = try await wmStore.ensureManagedAccount()
-            } catch {
-                let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                errorMessage = "暂时无法确认云端状态（\(msg)），服务器可能仍在生成，请稍后重试恢复查询。"
-                isGenerating = false
-                progress = nil
-                return
-            }
-            await pollAndDownloadManagedVideo(job, initialJob: nil, token: token)
+            defer { finishManagedRun(workID: work.id) }
+            await pollAndDownloadManagedVideo(work)
         }
     }
 
-    /// Phase 2: Read-only status polling & MP4 download for an already-accepted job ID.
-    /// NEVER marks the work `"failed"` on network/timeout errors — transitions to `"status_unknown"` ("暂时无法确认")
-    /// and preserves `unconfirmedJob` so the user can resume polling with the EXACT SAME job ID!
-    private func pollAndDownloadManagedVideo(
-        _ job: UnconfirmedManagedVideoJob,
-        initialJob: WuMindManagedVideoJob?,
-        token: String
-    ) async {
-        defer {
-            isGenerating = false
-            progress = nil
+    private func finishManagedRun(workID: String) {
+        guard !Task.isCancelled else { return }
+        sessionStore.activeWorkID = nil
+        isGenerating = false
+        progress = nil
+        if let idx = recentJobBadges.firstIndex(where: { $0.id == workID }) {
+            let pending = worksStore.works.contains { $0.id == workID && $0.isInProgress }
+            recentJobBadges[idx].status = pending ? "待确认" : (errorMessage == nil ? "完成" : "失败")
         }
+    }
 
-        var downloading = false
-        var upstreamConfirmedFailed = false
-        do {
-            var current: WuMindManagedVideoJob
-            if let initialJob {
-                current = initialJob
-            } else {
-                current = try await WuMindGatewayClient().fetchManagedVideoStatus(
-                    gatewayURL: job.gatewayURL,
-                    userToken: token,
-                    jobID: job.jobID
-                )
+    /// Both an unacknowledged POST and a known job resume through the same GET-only path.
+    private func pollAndDownloadManagedVideo(_ work: WuMindLocalWork) async {
+        while !Task.isCancelled && sessionStore.activeWorkID == work.id {
+            let result = await worksStore.refreshInProgressVideoWork(work, fromStudio: true)
+            guard !Task.isCancelled, sessionStore.activeWorkID == work.id,
+                  work.ownerID == worksStore.currentOwnerID else { return }
+            guard let result else {
+                errorMessage = "暂时无法确认云端进度，请在原账号和网关恢复查询。"
+                return
             }
-            while !current.isCompleted && !current.isFailed {
-                try Task.checkCancellation()
-                try await Task.sleep(nanoseconds: 4_000_000_000)
-                current = try await WuMindGatewayClient().fetchManagedVideoStatus(
-                    gatewayURL: job.gatewayURL,
-                    userToken: token,
-                    jobID: job.jobID
-                )
-                let pct = current.progress ?? 35
-                progress = .init(
-                    stage: current.status == "queued" ? "云端排队渲染中…" : "视频渲染中（\(pct)%）…",
-                    percent: pct,
-                    elapsedSeconds: Date().timeIntervalSince(job.started)
-                )
-                WuMindWorksStore.shared.updateProgress(
-                    id: job.workID,
-                    status: current.status,
-                    progress: pct,
-                    upstreamJobID: job.jobID
-                )
-            }
-
-            if current.isFailed {
-                upstreamConfirmedFailed = true
-                let msg = current.error ?? "上游确认视频生成失败，预留额度已全额退还。"
-                WuMindWorksStore.shared.failWork(id: job.workID, errorMessage: msg)
-                unconfirmedJob = nil
-                errorMessage = msg
+            activeJobID = result.upstreamJobID
+            if result.isStatusUnknown || result.isFailed {
+                errorMessage = result.isFailed ? result.errorMessage : nil
                 Haptics.warning()
                 return
             }
-
-            downloading = true
-            progress = .init(stage: "正在下载 MP4 成片…", percent: 95, elapsedSeconds: Date().timeIntervalSince(job.started))
-            let mp4Data = try await WuMindGatewayClient().downloadManagedVideoContent(
-                gatewayURL: job.gatewayURL,
-                userToken: token,
-                jobID: job.jobID
-            )
-            let saved = WuMindWorksStore.shared.completeWork(
-                id: job.workID,
-                assetData: mp4Data,
-                assetMime: "video/mp4",
-                assetExtension: "mp4",
-                remoteWorkID: job.remoteWorkID
-            )
-            let fileURL: URL
-            if let saved, let local = WuMindWorksStore.shared.localAssetURL(for: saved) {
-                fileURL = local
-            } else {
-                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("wumind_video_\(UUID().uuidString.prefix(8)).mp4")
-                try mp4Data.write(to: tmp, options: .atomic)
-                fileURL = tmp
-            }
-            let clip = GeneratedClip(
-                prompt: job.prompt,
-                modelName: job.modelName,
-                aspect: job.aspect,
-                duration: job.duration,
-                fileURL: fileURL,
-                elapsedSeconds: Date().timeIntervalSince(job.started)
-            )
-            unconfirmedJob = nil
-            errorMessage = nil
-            clips.insert(clip, at: 0)
-            if !showingGenerationStage { play(clip) }
-            try? await wmStore.refreshManagedAccount()
-            Haptics.success()
-        } catch is CancellationError {
-            // Task remains safely persisted in My Works for later read-only status refresh
-        } catch {
-            let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            let classification = WuMindVideoJobFailureClassifier.classify(
-                upstreamJobID: job.jobID,
-                upstreamConfirmedFailed: upstreamConfirmedFailed
-            )
-            if classification == .pollStatusUnconfirmed {
-                let phase = downloading ? "成片下载" : "原任务状态查询"
-                let notice = "\(phase)受阻，暂时无法确认云端进度（\(msg)）。服务器可能仍在生成，请点下方「恢复查询进度（原任务）」，不会重复生成或扣费。"
-                unconfirmedJob = job
-                errorMessage = notice
-                WuMindWorksStore.shared.markStatusUnconfirmed(
-                    id: job.workID,
-                    upstreamJobID: job.jobID,
-                    message: notice
+            let elapsed = Date().timeIntervalSince(work.createdAt)
+            if result.isCompleted, let fileURL = worksStore.localAssetURL(for: result) {
+                let clip = GeneratedClip(
+                    prompt: work.prompt,
+                    modelName: work.params["modelName"] ?? work.modelID,
+                    aspect: AIVideoTool.AspectRatio(rawValue: work.params["aspect"] ?? "") ?? .landscape16x9,
+                    duration: Int(work.params["seconds"] ?? "") ?? 5,
+                    fileURL: fileURL, elapsedSeconds: elapsed
                 )
-            } else {
-                unconfirmedJob = nil
-                errorMessage = msg
-                WuMindWorksStore.shared.failWork(id: job.workID, errorMessage: msg)
+                errorMessage = nil
+                clips.insert(clip, at: 0)
+                if !showingGenerationStage { play(clip) }
+                sessionStore.activeWorkID = nil
+                Haptics.success()
+                try? await wmStore.refreshManagedAccount()
+                return
             }
-            Haptics.warning()
+            guard result.isInProgress else { return }
+            progress = .init(stage: "视频渲染中（\(result.progress)%）…", percent: result.progress, elapsedSeconds: elapsed)
+            do { try await Task.sleep(nanoseconds: 4_000_000_000) }
+            catch { return }
         }
     }
 

@@ -147,23 +147,12 @@ final class AIVideoStudioSessionStore: ObservableObject {
         let createdAt = Date()
     }
 
-    struct UnconfirmedManagedVideoJob {
-        let workID: String
-        let jobID: String
-        let remoteWorkID: String?
-        let gatewayURL: String
-        let accountID: String
-        let prompt: String
-        let modelName: String
-        let aspect: AIVideoTool.AspectRatio
-        let duration: Int
-        let started: Date
-    }
-
     @Published var prompt: String = ""
     @Published var isGenerating: Bool = false
     @Published var activeJobID: String? = nil
-    @Published var unconfirmedJob: UnconfirmedManagedVideoJob? = nil
+    /// The durable pending job lives in the account-scoped works index.
+    /// This value only prevents a simultaneous background lookup during an active run.
+    var activeWorkID: String?
     @Published var progress: AIVideoTool.ProgressUpdate? = nil
     @Published var clips: [GeneratedClip] = []
     @Published var activeClipID: UUID? = nil
@@ -178,6 +167,13 @@ final class AIVideoStudioSessionStore: ObservableObject {
 
     /// Explicit user-triggered stop ONLY — never called from `onDisappear`!
     func cancelGeneration() {
+        if let activeWorkID, WuMindWorksStore.shared.activeOwnerID == WuMindWorksStore.shared.currentOwnerID {
+            WuMindWorksStore.shared.markStatusUnconfirmed(
+                id: activeWorkID, upstreamJobID: activeJobID,
+                message: "已停止等待。原任务可能仍在生成，请恢复查询，避免重复扣费。"
+            )
+        }
+        activeWorkID = nil
         generateTask?.cancel()
         generateTask = nil
         isGenerating = false
@@ -191,7 +187,6 @@ final class AIVideoStudioSessionStore: ObservableObject {
         activePlayer?.pause()
         activePlayer = nil
         prompt = ""
-        unconfirmedJob = nil
         clips = []
         activeClipID = nil
         errorMessage = nil
