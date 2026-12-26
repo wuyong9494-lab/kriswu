@@ -8,13 +8,7 @@ final class GameDirectoryReviewTests: XCTestCase {
         let app = openGames()
         defer { app.terminate() }
         app.buttons["games.tiles"].tap()
-        let modes = app.buttons["tiles.modes"]
-        reveal(modes, in: app)
-        modes.tap()
-        for (id, title) in [
-            ("tiles.journeyContinue", "星际旅程"), ("tiles.collection", "星图修复"),
-            ("tiles.expeditions", "分岔远征"), ("tiles.trials", "星约试炼"), ("tiles.starRails", "星轨移层")
-        ] {
+        func review(_ id: String, _ title: String) {
             let entry = app.buttons[id]
             reveal(entry, in: app)
             entry.tap()
@@ -24,6 +18,14 @@ final class GameDirectoryReviewTests: XCTestCase {
             page.buttons["返回"].tap()
             XCTAssertTrue(app.navigationBars["星了个星"].waitForExistence(timeout: 8))
         }
+        review("tiles.journeyContinue", "星际旅程")
+        let modes = app.buttons["tiles.modes"]
+        reveal(modes, in: app)
+        modes.tap()
+        review("tiles.collection", "星图修复")
+        review("tiles.expeditions", "分岔远征")
+        review("tiles.trials", "星约试炼")
+        review("tiles.starRails", "星轨移层")
     }
 
     func testArenaLobbyPanelsFromDutyGames() {
@@ -89,7 +91,7 @@ final class GameDirectoryReviewTests: XCTestCase {
     private func openGames() -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-demo"]
+        app.launchArguments = ["-demo", "-rails.testDomain", UUID().uuidString]
         app.launch()
         let launcher = app.buttons["workspace.home.wumind"]
         XCTAssertTrue(launcher.waitForExistence(timeout: 12))

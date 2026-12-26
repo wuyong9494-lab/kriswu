@@ -600,7 +600,7 @@ extension WuMindShortDramaStore {
         }
     }
 
-    private nonisolated static func compressedTimeline(_ snapshot: WuMindShortDramaProject, media: URL) throws -> URL {
+    nonisolated static func compressedTimeline(_ snapshot: WuMindShortDramaProject, media: URL) throws -> URL {
         let files = FileManager.default
         let dir = try WuMindDramaMediaTransfer.stage(snapshot, media: media, temporary: files.temporaryDirectory)
         defer { try? files.removeItem(at: dir) }

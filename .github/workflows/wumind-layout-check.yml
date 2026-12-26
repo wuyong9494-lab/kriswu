@@ -29,7 +29,7 @@ on:
         required: false
         default: ''
       suites:
-        description: JSON array of simulator suites
+        description: JSON array of suites. Use release for focused checks on each device
         required: false
         default: '["chat","navigation","tools","games","directory","appearance"]'
 
@@ -78,45 +78,40 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           set -euo pipefail
-          test -d /Applications/Xcode_26.6.app
-          sudo xcode-select -s /Applications/Xcode_26.6.app
+          XCODE=$(find /Applications -maxdepth 1 -name 'Xcode_*.app' -type d |
+            grep -Ei '/Xcode_(2[6-9]|[3-9][0-9])(\.[0-9]+)*\.app$' | sort -V | tail -1)
+          test -n "$XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
           command -v xcodegen >/dev/null || brew install xcodegen
-          python3 scripts/test_validate_wumind_gateway_build.py
+          python3 -B -m unittest discover -s scripts -p 'test_*wumind*.py'
+          python3 -B scripts/yong_page_inventory.py --check
           python3 scripts/lint_swiftui_accessibility.py App/Views
           xcodegen generate
       - name: Run focused WuMind recovery, editing and chat checks
         run: |
           set -euo pipefail
-          DEVICE=$(xcrun simctl list devices available -j | python3 -c '
-          import json, os, sys
-          devices = json.load(sys.stdin)["devices"]
-          items = [(runtime, d["name"], d["udid"]) for runtime, rows in devices.items() if "iOS" in runtime for d in rows if d.get("isAvailable") and d["name"].startswith(os.environ["DEVICE_FAMILY"])]
-          items.sort(key=lambda v: (v[0], "Pro" in v[1], v[1]))
-          print(items[-1][2])')
-          xcrun simctl boot "$DEVICE" || true
-          xcrun simctl bootstatus "$DEVICE" -b
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
-          if [[ "$DEVICE_FAMILY" == "iPhone" ]]; then appearance=light; else appearance=dark; fi
-          if [[ "$SUITE" == "appearance" || "$SUITE" == "selected-alternate" ]]; then
-            if [[ "$DEVICE_FAMILY" == "iPhone" ]]; then appearance=dark; else appearance=light; fi
-          fi
-          xcrun simctl ui "$DEVICE" appearance "$appearance"
-          if [[ "$SUITE" == "chat" ]]; then
-            xcodebuild test -project ShiftReminder.xcodeproj -scheme ShiftReminder \
-              -destination "id=$DEVICE" -parallel-testing-enabled NO \
-              -only-testing:SiteTests/WuMindFlagshipAcceptanceTests \
-              -only-testing:SiteTests/WuMindLiveAcceptanceTests \
-              -resultBundlePath wumind-acceptance.xcresult CODE_SIGNING_ALLOWED=NO \
-              | tee wumind-acceptance.log | tail -n 80
-            xcrun simctl uninstall "$DEVICE" com.kriswu.shiftreminder || true
-          fi
           if [[ "$FLAGSHIP_PUSH" == true ]]; then
             SELECTED_TESTS="$FLAGSHIP_TARGETS"
             if [[ "$TARGETED_PUSH" == true ]]; then SELECTED_TESTS="$TARGETED_TESTS"; fi
           fi
           case "$SUITE" in
+            release)
+              tests=(DeepSeekChatNavigationTests/testWorkspaceLauncherHomeColdStartRoundTripAndDraftPreservation
+                     DeepSeekChatNavigationTests/testGroundStationAddSaveWithKeyboardOpenAndReEdit
+                     DeepSeekChatNavigationTests/testDeepSubpageHidesBottomTabBarAndRestoresOnPop
+                     DeepSeekChatNavigationTests/testLongHistoryReachesBothEndsAndKeepsReadingPositionDuringStreaming
+                     DeepSeekChatNavigationTests/testWorkbenchOpensOriginalTenToolsDirectly
+                     DeepSeekChatNavigationTests/testWuMindVideoGenerationStageLayoutWithoutNetwork
+                     DeepSeekChatNavigationTests/testDutyLargeTextCalendarFromLauncher
+                     DutyPageReviewTests/testSiteTabOpensLoginAndShowsOfflineRetry
+                     WuMindStudioNavigationTests/testShortDramaSampleAPIAndPublishSettings
+                     WuMindStudioNavigationTests/testWorksReopensOriginalPPTAndExportsEditedVersion
+                     AccountAndSettingsPageReviewTests/testWorksFromLauncherReturnsToChat)
+              ;;
             chat)
-              tests=(DeepSeekChatNavigationTests/testPersonalKeySetupFromChat
+              tests=(DeepSeekChatNavigationTests/testLongHistoryReachesBothEndsAndKeepsReadingPositionDuringStreaming
+                     DeepSeekChatNavigationTests/testPersonalKeySetupFromChat
                      DeepSeekChatNavigationTests/testStreamingScrollAndStopOnIdenticalOfflineInput
                      DeepSeekChatNavigationTests/testChatCodePreviewRunsAndSavesAnEditableVersion
                      DeepSeekChatNavigationTests/testWuMindTranscriptDefaultsToFoldedAndCanScroll
@@ -134,7 +129,9 @@ jobs:
                      DeepSeekChatNavigationTests/testExternalLoginFormAllowsKeyboardDismissAndMethodSwitch)
               ;;
             tools)
-              tests=(DeepSeekChatNavigationTests/testWuMindCleanLayoutAndToolSearch
+              tests=(WuMindStudioNavigationTests/testShortDramaSampleAPIAndPublishSettings
+                     WuMindStudioNavigationTests/testWorksReopensOriginalPPTAndExportsEditedVersion
+                     DeepSeekChatNavigationTests/testWuMindCleanLayoutAndToolSearch
                      DeepSeekChatNavigationTests/testWorkspaceManagementEditorsOpenWithValidSaveStates
                      DeepSeekChatNavigationTests/testWorkbenchOpensOriginalTenToolsDirectly
                      DeepSeekChatNavigationTests/testDutyWorkbenchPassPlanAndTenderNavigation)
@@ -168,6 +165,7 @@ jobs:
               ;;
             appearance)
               tests=(DutyDeepLinkReviewTests
+                     WuMindStudioNavigationTests/testLargeTextWorkbenchAndReportActions
                      DutyPageReviewTests/testMemberRowsAndHolidaySummaryFromDirectory
                      DeepSeekChatNavigationTests/testDutyLargeTextCalendarFromLauncher
                      DeepSeekChatNavigationTests/testWuMindCleanLayoutAndToolSearch)
@@ -182,10 +180,56 @@ jobs:
               tests=(StarRailFlowTests/testLargeTextBoardCanPickFromListAndReviewTheSameMove
                      StarTrialFlowTests/testBrandPrimaryEntryAndAccessibleListPicking
                      TileFlowTests/testJourneyStartsPicksUndoesAndReturnsHome
-                     DuelFlowTests/testLargestTextKeepsLobbySelectionAndPracticeReachable)
+                     StarJourneyFlowTests/testPulseSelectionChargePreviewAndRelaunch
+                     GameDirectoryReviewTests/testStarAdventureMenusFromDutyGames)
               ;;
             *) exit 2 ;;
           esac
+          if [[ "$DEVICE_FAMILY" == "iPad" && ( "$SUITE" == "release" || "$SUITE" == "navigation" ) ]]; then
+            tests+=(DeepSeekChatNavigationTests/testWideLauncherAndWorkbenchArrangeTheirContentSideBySide)
+          fi
+          python3 scripts/wumind_xctest.py --target ArenaFlowTests "${tests[@]}"
+          site_tests=(WuMindFlagshipAcceptanceTests WuMindLiveAcceptanceTests YongLiveCallLifecycleTests
+                      WuMindViewTypeDepthTests YongEditingPackageTests)
+          if [[ "$SUITE" == "chat" || "$SUITE" == "release" ]]; then
+            python3 scripts/wumind_xctest.py --target SiteTests "${site_tests[@]}"
+          fi
+          mkdir -p wumind-layout-proof
+          DEVICE=$(xcrun simctl list devices available -j |
+            python3 scripts/wumind_xctest.py --device "$DEVICE_FAMILY" 2>wumind-layout-proof/device.txt) ||
+            { cat wumind-layout-proof/device.txt; exit 1; }
+          xcrun simctl boot "$DEVICE" || true
+          xcrun simctl bootstatus "$DEVICE" -b
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          if [[ "$DEVICE_FAMILY" == "iPhone" ]]; then appearance=light; else appearance=dark; fi
+          if [[ "$SUITE" == "appearance" || "$SUITE" == "selected-alternate" ]]; then
+            if [[ "$DEVICE_FAMILY" == "iPhone" ]]; then appearance=dark; else appearance=light; fi
+          fi
+          xcrun simctl ui "$DEVICE" appearance "$appearance"
+          printf '%s %s %s\n' "$GITHUB_SHA" "$appearance" "$SUITE" >> wumind-layout-proof/device.txt
+          cat wumind-layout-proof/device.txt >> "$GITHUB_STEP_SUMMARY"
+
+          check_result() {
+            local bundle="$1" target="$2"
+            shift 2
+            xcrun xcresulttool get test-results tests --path "$bundle.xcresult" |
+              python3 scripts/wumind_xctest.py --target "$target" --report "wumind-layout-proof/$target.md" "$@"
+          }
+          if [[ "$SUITE" == "chat" || "$SUITE" == "release" ]]; then
+            site_selectors=()
+            for name in "${site_tests[@]}"; do
+              site_selectors+=("-only-testing:SiteTests/$name")
+            done
+            status=0
+            xcodebuild test -project ShiftReminder.xcodeproj -scheme ShiftReminder \
+              -destination "id=$DEVICE" -parallel-testing-enabled NO \
+              "${site_selectors[@]}" \
+              -resultBundlePath wumind-acceptance.xcresult CODE_SIGNING_ALLOWED=NO \
+              | tee wumind-acceptance.log | tail -n 80 || status=$?
+            check_result wumind-acceptance SiteTests "${site_tests[@]}"
+            if [[ "$status" != 0 ]]; then exit "$status"; fi
+            xcrun simctl uninstall "$DEVICE" com.kriswu.shiftreminder || true
+          fi
           selectors=()
           signing=(CODE_SIGNING_ALLOWED=NO)
           for name in "${tests[@]}"; do
@@ -213,10 +257,13 @@ jobs:
           ) &
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          status=0
           xcodebuild test -project ShiftReminder.xcodeproj -scheme ArenaFlow \
             -destination "id=$DEVICE" -parallel-testing-enabled NO \
             "${selectors[@]}" -resultBundlePath wumind-layout.xcresult "${signing[@]}" \
-            | tee wumind-layout.log | tail -n 100
+            | tee wumind-layout.log | tail -n 100 || status=$?
+          check_result wumind-layout ArenaFlowTests "${tests[@]}"
+          exit "$status"
       - name: Extract layout proof
         if: always()
         run: |
@@ -225,7 +272,7 @@ jobs:
           if [ -f wumind-layout.log ]; then cp wumind-layout.log wumind-layout-proof/; fi
           if [ -d wumind-hang-samples ]; then cp -R wumind-hang-samples wumind-layout-proof/; fi
           if [ -d wumind-layout.xcresult ]; then
-            xcrun xcresulttool export attachments --path wumind-layout.xcresult --output-path wumind-layout-proof
+            xcrun xcresulttool export attachments --path wumind-layout.xcresult --output-path wumind-layout-proof/screens
           fi
       - uses: actions/upload-artifact@v4
         if: always()
