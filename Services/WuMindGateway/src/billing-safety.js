@@ -1,3 +1,8 @@
+import {
+  assertProjectMatches, bindBudgetStatement, changedBudget, exceededBudget,
+  ProjectBudgetError, readBudget, markPending,
+} from "./project-budget.js";
+
 /**
  * WUMIND Billing Safety Kernel:
  * 1. Deterministic RFC 4122 UUID binding between WUMIND account ID (WM-XXXXXX) and StoreKit 2 appAccountToken.
@@ -120,6 +125,24 @@ export function computeChatReservationPlan(pricingItem, promptTokens, availableM
   };
 }
 
+// Replay must not require another available reservation. In particular, a
+// completed chat can use the last cent before the result reaches a device.
+export async function existingReservation(env, userID, key) {
+  if (!key) return null;
+  const reservation = await env.DB.prepare(
+    "SELECT * FROM credit_reservations WHERE user_id = ? AND idempotency_key = ?"
+  ).bind(userID, key).first();
+  if (!reservation) return null;
+  assertProjectMatches(env.projectBudget, reservation);
+  if (reservation.status === "settled") {
+    let cachedResponse = null;
+    try { cachedResponse = reservation.response_json ? JSON.parse(reservation.response_json) : null; } catch {}
+    return { duplicateSettled: true, reservation, cachedResponse };
+  }
+  if (reservation.status === "reserved") return { duplicateInFlight: true, reservation };
+  return { retryID: reservation.id };
+}
+
 /**
  * Atomically reserves `reserveMicros` from `users.balance_micros - users.reserved_micros`.
  * Enforces idempotency_key deduplication (replaying settled responses or rejecting in-flight duplicates).
@@ -135,25 +158,12 @@ export async function reserveCreditAtomic(env, {
 }) {
   await releaseExpiredReservations(env, userID);
 
-  if (idempotencyKey) {
-    const existing = await env.DB.prepare(
-      "SELECT * FROM credit_reservations WHERE user_id = ? AND idempotency_key = ?"
-    ).bind(userID, idempotencyKey).first();
-    if (existing) {
-      if (existing.status === "settled") {
-        let cached = null;
-        try { cached = existing.response_json ? JSON.parse(existing.response_json) : null; } catch {}
-        return { duplicateSettled: true, reservation: existing, cachedResponse: cached };
-      }
-      if (existing.status === "reserved") {
-        return { duplicateInFlight: true, reservation: existing };
-      }
-      // If previously released/expired, allow caller to retry cleanly by clearing the old idempotency key
-      await env.DB.prepare(
-        "UPDATE credit_reservations SET idempotency_key = NULL WHERE id = ? AND status IN ('released', 'expired')"
-      ).bind(existing.id).run();
-    }
+  const budget = env.projectBudget;
+  if (budget && (!budget.fingerprint || budget.key !== idempotencyKey)) {
+    throw new ProjectBudgetError("project_budget_invalid", "缺少有效请求编号或项目预算。", 400);
   }
+  const existing = await existingReservation(env, userID, idempotencyKey);
+  if (existing && !existing.retryID) return existing;
 
   const amount = Math.max(0, Math.round(Number(reserveMicros || 0)));
   const reservationID = `RES-${randomCode(12)}`;
@@ -162,15 +172,36 @@ export async function reserveCreditAtomic(env, {
   // Single atomic transaction: insert reservation ONLY if user has sufficient available balance,
   // then increment reserved_micros ONLY if the reservation row was inserted.
   // If any statement fails (including unique idempotency_key collision), D1 rolls back the entire batch.
+  // This aggregate sees every earlier committed hold in the same project.
+  // Do not precompute the amount outside the INSERT: two devices can submit
+  // concurrently. Settlement/release change this same row atomically.
+  const guardProject = budget ? `
+    AND EXISTS (
+      SELECT 1 FROM project_budgets b WHERE b.user_id = users.id AND b.project_id = ?
+        AND b.cap_micros IS ?
+        AND (? = 0 OR b.cap_micros IS NULL OR b.prior_micros + ? + COALESCE((
+          SELECT SUM(CASE WHEN status = 'reserved' THEN reserved_micros ELSE actual_micros END)
+          FROM credit_reservations WHERE user_id = b.user_id AND project_id = b.project_id
+          AND status IN ('reserved', 'settled')
+        ), 0) <= b.cap_micros)
+    )` : "";
+  const guardArgs = budget ? [budget.projectID, budget.cap, amount, amount] : [];
   try {
     await env.DB.batch([
+      ...(budget ? [bindBudgetStatement(env.DB, userID, budget)] : []),
+      // Only a confirmed release can be retried for a project. Return the key
+      // together with its replacement, never before the transaction begins.
+      ...(existing?.retryID ? [env.DB.prepare(
+        "UPDATE credit_reservations SET idempotency_key = NULL WHERE id = ? AND status IN ('released', 'expired')"
+      ).bind(existing.retryID)] : []),
       env.DB.prepare(
         `INSERT INTO credit_reservations
-         (id, user_id, idempotency_key, kind, model_id, environment, reserved_micros, actual_micros, status, expires_epoch)
-         SELECT ?, ?, ?, ?, ?, 'production', ?, 0, 'reserved', ?
+         (id, user_id, idempotency_key, kind, model_id, environment, reserved_micros, actual_micros, status, expires_epoch, project_id, request_fingerprint)
+         SELECT ?, ?, ?, ?, ?, 'production', ?, 0, 'reserved', ?, ?, ?
          FROM users
-         WHERE id = ? AND (balance_micros - reserved_micros) >= ?`
-      ).bind(reservationID, userID, idempotencyKey, kind, modelID, amount, expiresEpoch, userID, amount),
+         WHERE id = ? AND (balance_micros - reserved_micros) >= ?` + guardProject
+      ).bind(reservationID, userID, idempotencyKey, kind, modelID, amount, expiresEpoch,
+        budget?.projectID ?? null, budget?.fingerprint ?? null, userID, amount, ...guardArgs),
       env.DB.prepare(
         `UPDATE users
          SET reserved_micros = reserved_micros + ?, updated_at = datetime('now')
@@ -181,21 +212,8 @@ export async function reserveCreditAtomic(env, {
       ).bind(amount, userID, reservationID, userID),
     ]);
   } catch (err) {
-    if (idempotencyKey) {
-      const race = await env.DB.prepare(
-        "SELECT * FROM credit_reservations WHERE user_id = ? AND idempotency_key = ?"
-      ).bind(userID, idempotencyKey).first();
-      if (race) {
-        if (race.status === "settled") {
-          let cached = null;
-          try { cached = race.response_json ? JSON.parse(race.response_json) : null; } catch {}
-          return { duplicateSettled: true, reservation: race, cachedResponse: cached };
-        }
-        if (race.status === "reserved") {
-          return { duplicateInFlight: true, reservation: race };
-        }
-      }
-    }
+    const race = await existingReservation(env, userID, idempotencyKey);
+    if (race && !race.retryID) return race;
     throw err;
   }
 
@@ -204,6 +222,17 @@ export async function reserveCreditAtomic(env, {
   ).bind(reservationID, userID).first();
 
   if (!created) {
+    if (budget) {
+      // The competing request may have used the rest of the budget, so
+      // our INSERT ... SELECT matched zero rows instead of colliding.
+      const race = await existingReservation(env, userID, idempotencyKey);
+      if (race && !race.retryID) return race;
+      const state = await readBudget(env.DB, userID, budget.projectID);
+      if (state.capMicros !== budget.cap) throw changedBudget();
+      if (amount && budget.cap && state.spentMicros + state.reservedMicros + amount > budget.cap) {
+        throw exceededBudget();
+      }
+    }
     const u = await env.DB.prepare("SELECT balance_micros, reserved_micros FROM users WHERE id = ?").bind(userID).first();
     const bal = Number(u?.balance_micros || 0);
     const res = Number(u?.reserved_micros || 0);
@@ -216,6 +245,7 @@ export async function reserveCreditAtomic(env, {
     };
   }
 
+  if (budget) budget.reservationID = reservationID;
   return {
     ok: true,
     reservationID,
@@ -440,8 +470,16 @@ export async function releaseReservationAtomic(env, {
   userID,
   reason = "upstream_failed",
   targetStatus = "released",
+  uncertain = false,
 }) {
   if (!reservationID || !userID) return { released: false };
+  // A lost response or malformed submit receipt cannot prove the provider
+  // rejected the request. Keep the original key even after wallet TTL expiry.
+  if (env.projectBudget && targetStatus === "released" &&
+      (uncertain || /(?:timeout|exception|network_error|missing_id|missing_job_id|invalid_json|invalid_response|invalid_upstream_json|(?:http|upstream)_(?:408|5[0-9]{2}))$/.test(reason))) {
+    await markPending(env.DB, userID, reservationID);
+    throw new ProjectBudgetError("project_request_pending", "原任务结果仍待确认，请先查询原任务。");
+  }
   const row = await env.DB.prepare(
     "SELECT reserved_micros, status FROM credit_reservations WHERE id = ? AND user_id = ?"
   ).bind(reservationID, userID).first();

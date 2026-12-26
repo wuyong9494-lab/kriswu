@@ -1,3 +1,7 @@
+import {
+  ProjectBudgetError, budgetRequest, bindProjectPayload, handleProjectBudget,
+  readBudget, changedBudget, exceededBudget, clearAudioCache, markPending,
+} from "./project-budget.js";
 /**
  * WUMIND Real-Time Token Billing & Multi-Provider AI Gateway (Cloudflare Workers + D1)
  *
@@ -21,6 +25,7 @@ import {
   releaseExpiredReservations,
   computeChatReservationPlan,
   reserveCreditAtomic,
+  existingReservation,
   settleReservationAtomic,
   releaseReservationAtomic,
   processAppleIAPRevocation,
@@ -974,9 +979,9 @@ async function handleChatRecovery(request, env) {
   }
   await releaseExpiredReservations(env, user.id);
   const row = await env.DB.prepare(
-    `SELECT id, model_id, status, reserved_micros, actual_micros, response_json, created_at, settled_at
+    `SELECT id, model_id, status, project_id, reserved_micros, actual_micros, response_json, created_at, settled_at
      FROM credit_reservations
-     WHERE user_id = ? AND idempotency_key = ?
+     WHERE user_id = ? AND idempotency_key = ? AND kind = 'chat'
      ORDER BY created_at DESC LIMIT 1`
   ).bind(user.id, clientRequestID).first();
 
@@ -1018,6 +1023,13 @@ async function handleChatRecovery(request, env) {
       safeToRetry: false,
       message: "原请求仍在服务端执行中，请稍候再次查询恢复结果，无需重发以防重复计费。",
       updatedAt: row.created_at,
+    });
+  }
+  if (row.project_id && row.status === "expired") {
+    return json({
+      status: "expired", clientRequestID, model: row.model_id, safeToRetry: false, costYuan: 0,
+      message: "已释放本次预留，原任务结果仍待确认，未重新提交。",
+      updatedAt: row.settled_at || row.created_at,
     });
   }
   return json({
@@ -1066,6 +1078,7 @@ async function handleChatCompletions(request, env, ctx) {
     return json({ error: "请求 JSON 格式不正确。" }, 400);
   }
 
+  await bindProjectPayload(env, user.id, body);
   const rawMessages = Array.isArray(body.messages) ? body.messages : [];
   if (rawMessages.length === 0) return json({ error: "消息内容不能为空。" }, 400);
 
@@ -1124,9 +1137,12 @@ async function handleChatCompletions(request, env, ctx) {
   // 1. Check server-verified Admin fee-waiver OR enforce strict pre-request credit reservation
   const isExempt = isUserBillingExempt(env, user);
   let reservationID = null;
+  let reservationAmount = 0;
   let maxOutputTokens = Math.max(256, Math.min(32768, parseInt(env.CHAT_MAX_OUTPUT_TOKENS || (deepThinking ? "32768" : "16384"), 10) || 16384));
 
-  if (isExempt) {
+  const previous = env.projectBudget ? await existingReservation(env, user.id, idempotencyKey) : null;
+  const replay = previous?.retryID ? null : previous;
+  if (!replay && isExempt) {
     const requested = body.maxTokens ?? body.max_tokens;
     if (requested) {
       maxOutputTokens = Math.max(128, Math.min(maxOutputTokens, parseInt(requested, 10) || maxOutputTokens));
@@ -1136,12 +1152,21 @@ async function handleChatCompletions(request, env, ctx) {
     if (!capCheck.allowed) {
       return json({ error: capCheck.error, code: capCheck.code }, capCheck.status);
     }
-  } else {
+  } else if (!replay) {
     await releaseExpiredReservations(env, user.id);
     const freshUser = (await env.DB.prepare("SELECT balance_micros, reserved_micros FROM users WHERE id = ?").bind(user.id).first()) || user;
     const availableMicros = Math.max(0, Number(freshUser.balance_micros || 0) - Number(freshUser.reserved_micros || 0));
 
-    const plan = computeChatReservationPlan(pricingItem, fallbackPromptTokens, availableMicros, body.maxTokens ?? body.max_tokens, deepThinking, env);
+    let budgetAvailable = availableMicros;
+    if (env.projectBudget) {
+      const budget = env.projectBudget;
+      const stored = await readBudget(env.DB, user.id, budget.projectID);
+      if (stored.revision > 0 && budget.cap !== stored.capMicros) throw changedBudget();
+      const used = stored.revision > 0 ? stored.spentMicros + stored.reservedMicros : budget.prior;
+      if (budget.cap) budgetAvailable = Math.min(availableMicros, Math.max(0, budget.cap - used));
+    }
+    const plan = computeChatReservationPlan(pricingItem, fallbackPromptTokens, budgetAvailable, body.maxTokens ?? body.max_tokens, deepThinking, env);
+    if (plan.insufficient && budgetAvailable < availableMicros) throw exceededBudget();
     if (plan.insufficient) {
       return json({
         error: `可用余额不足以预留本次对话额度（可用 ¥${microsToYuan(plan.availableMicros)}，最低需预留 ¥${microsToYuan(plan.requiredMinMicros)}），请先充值。`,
@@ -1152,13 +1177,17 @@ async function handleChatCompletions(request, env, ctx) {
       }, 402);
     }
 
+    maxOutputTokens = plan.maxOutputTokens;
+    reservationAmount = plan.reserveMicros;
+  }
+  if (!isExempt || env.projectBudget) {
     // 2. Atomically reserve credit in D1 (prevents concurrent race overdrafts & duplicate retries)
-    const reserve = await reserveCreditAtomic(env, {
+    const reserve = replay || await reserveCreditAtomic(env, {
       userID: user.id,
       idempotencyKey,
       kind: "chat",
       modelID: pricingItem.id,
-      reserveMicros: plan.reserveMicros,
+      reserveMicros: reservationAmount,
       ttlSeconds: 600,
       randomCode,
     });
@@ -1211,7 +1240,6 @@ async function handleChatCompletions(request, env, ctx) {
     }
 
     reservationID = reserve.reservationID;
-    maxOutputTokens = plan.maxOutputTokens;
   }
 
   const releaseIfReserved = async (reason) => {
@@ -1220,10 +1248,32 @@ async function handleChatCompletions(request, env, ctx) {
     }
   };
 
+  // Stream errors occur after HTTP headers are committed. Emit their state
+  // in-band so a pending project hold cannot strand the client or writer.
+  const finishEmptyStream = async (writer, encoder, reason, clientDisconnected, streamAborted) => {
+    let failure = streamAborted
+      ? { code: "stream_interrupted", message: "上游连接在首字返回前断开，已释放预留额度。" }
+      : null;
+    try {
+      if (reservationID) {
+        await releaseReservationAtomic(env, {
+          reservationID, userID: user.id, reason, uncertain: clientDisconnected || streamAborted,
+        });
+      }
+    } catch (err) {
+      if (!(err instanceof ProjectBudgetError)) throw err;
+      failure = { code: err.code, message: err.message };
+    }
+    if (failure && !clientDisconnected) {
+      await writer.write(encoder.encode(`data: ${JSON.stringify({ wumind_error: failure })}\n\n`)).catch(() => {});
+    }
+  };
+
   const settleOrRecordExempt = async ({ actualMicros, promptTokens, completionTokens, reasoningTokens, note, responsePayload }) => {
     if (isExempt) {
       return await recordAdminExemptUsage(env, {
         userID: user.id,
+        reservationID, responsePayload,
         kind: "chat",
         provider: pricingItem.provider,
         model: pricingItem.id,
@@ -1463,10 +1513,7 @@ async function handleChatCompletions(request, env, ctx) {
             await writer.write(encoder.encode(`data: ${JSON.stringify({ wumind_billing: receipt })}\n\n`)).catch(() => {});
           }
         } else {
-          await releaseIfReserved(clientDisconnected ? "client_disconnected_empty" : (streamAborted ? "stream_interrupted" : "empty_stream"));
-          if (!clientDisconnected && streamAborted) {
-            await writer.write(encoder.encode(`data: ${JSON.stringify({ wumind_error: { code: "stream_interrupted", message: "上游连接在首字返回前断开，已全额释放预留额度未扣费。" } })}\n\n`)).catch(() => {});
-          }
+          await finishEmptyStream(writer, encoder, clientDisconnected ? "client_disconnected_empty" : (streamAborted ? "stream_interrupted" : "empty_stream"), clientDisconnected, streamAborted);
         }
         if (!clientDisconnected) {
           await sendObservedTrace(writer, encoder, traceFrame, Boolean(collectedReasoning) || reasoningTokens > 0);
@@ -1646,10 +1693,7 @@ async function handleChatCompletions(request, env, ctx) {
               await writer.write(encoder.encode(`data: ${JSON.stringify({ wumind_billing: receipt })}\n\n`)).catch(() => {});
             }
           } else {
-            await releaseIfReserved(clientDisconnected ? "claude_client_disconnected" : (streamAborted ? "claude_stream_aborted" : "claude_empty"));
-            if (!clientDisconnected && streamAborted) {
-              await writer.write(encoder.encode(`data: ${JSON.stringify({ wumind_error: { code: "stream_interrupted", message: "Claude 首字返回前连接中断，本次未扣费。" } })}\n\n`)).catch(() => {});
-            }
+            await finishEmptyStream(writer, encoder, clientDisconnected ? "claude_client_disconnected" : (streamAborted ? "claude_stream_aborted" : "claude_empty"), clientDisconnected, streamAborted);
           }
           if (!clientDisconnected) {
             await sendObservedTrace(writer, encoder, traceFrame, Boolean(collectedReasoning));
@@ -1864,10 +1908,7 @@ async function handleChatCompletions(request, env, ctx) {
               await writer.write(encoder.encode(`data: ${JSON.stringify({ wumind_billing: receipt })}\n\n`)).catch(() => {});
             }
           } else {
-            await releaseIfReserved(clientDisconnected ? "gemini_client_disconnected" : (streamAborted ? "gemini_stream_aborted" : "gemini_empty"));
-            if (!clientDisconnected && streamAborted) {
-              await writer.write(encoder.encode(`data: ${JSON.stringify({ wumind_error: { code: "stream_interrupted", message: "Gemini 首字返回前连接中断，本次未扣费。" } })}\n\n`)).catch(() => {});
-            }
+            await finishEmptyStream(writer, encoder, clientDisconnected ? "gemini_client_disconnected" : (streamAborted ? "gemini_stream_aborted" : "gemini_empty"), clientDisconnected, streamAborted);
           }
           if (!clientDisconnected) {
             await sendObservedTrace(writer, encoder, traceFrame, Boolean(collectedReasoning) || reasoningTokens > 0);
@@ -4675,7 +4716,7 @@ async function handleAdminTestOfficialProvider(request, env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, "");
+    let path = url.pathname.replace(/\/+$/, "");
 
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204 });
@@ -4705,6 +4746,17 @@ export default {
       await ensureSchemaUpgraded(env);
       const rawEnv = env;
       env = await buildEffectiveEnv(rawEnv);
+      if (path === "/v1/project-budget" && ["GET", "PUT"].includes(request.method)) {
+        return await handleProjectBudget(request, env, { authenticateUser, json, releaseExpiredReservations });
+      }
+      if (path === "/v1/audio/cache" && request.method === "DELETE") {
+        return await clearAudioCache(request, env, { authenticateUser, json });
+      }
+      if (path.startsWith("/v1/budgeted/")) {
+        path = "/v1/" + path.slice("/v1/budgeted/".length);
+        // The shared Worker env must never retain another request's project.
+        env = { ...env, projectBudget: budgetRequest(request, path) };
+      }
 
       if (request.method === "GET" && path === "/v1/public/config") {
         return json(await loadCommercialConfig(env));
@@ -5038,10 +5090,20 @@ export default {
       }
       return json({ error: "Not Found" }, 404);
     } catch (err) {
+      if (err instanceof ProjectBudgetError) return json({ error: err.message, code: err.code }, err.status);
+      if (env?.projectBudget?.reservationID) {
+        // A provider may have accepted this job before transport, parsing or
+        // storage failed. Never tell the client to submit a second paid job.
+        const { userID, reservationID } = env.projectBudget;
+        await markPending(env.DB, userID, reservationID).catch(() => {});
+        return json({ error: "原任务结果仍待确认，请查询原任务。", code: "project_request_pending" }, 409);
+      }
       return json({ error: "网关内部处理异常，请稍后重试。" }, 500);
     }
   },
   async scheduled(event, env, ctx) {
+    // Run retention independently of provider connectivity or schedule failures.
+    ctx.waitUntil(ensureSchemaUpgraded(env).then(() => pruneExpiredOperationalRows(env)));
     ctx.waitUntil(
       (async () => {
         await executeDueCloudSchedules(env);
@@ -5050,7 +5112,6 @@ export default {
           const config = await loadCommercialConfig(env);
           const models = await getPublicCallableModels(env, config.pricing, parseAIHubMixAllowlist);
           await evaluateAndEmitGatewayAlerts(env, { models });
-          await pruneExpiredOperationalRows(env);
           const nowEpoch = Math.floor(Date.now() / 1000);
           const lastRefreshRow = await env.DB.prepare("SELECT value FROM config WHERE key = 'last_official_price_refresh_epoch'").first();
           const lastRefresh = Number(lastRefreshRow?.value || 0);
@@ -5063,7 +5124,7 @@ export default {
             }
           }
         } catch {
-          // Non-blocking operational alert evaluation, price refresh & TTL pruning
+          // Non-blocking operational alert evaluation, price refresh
         }
       })()
     );

@@ -4,59 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { makeEnv, mediaFixture, schemaSql } from "./media-fixture.mjs";
 import worker from "../src/index.js";
 import { resolveCatalogModelForExecution } from "../src/model-catalog.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const schemaSql = fs.readFileSync(path.join(__dirname, "..", "schema.sql"), "utf8");
 const wranglerToml = fs.readFileSync(path.join(__dirname, "..", "wrangler.toml"), "utf8");
-
-function makeD1(sqlite) {
-  return {
-    prepare(sql) {
-      let args = [];
-      const stmtObj = {
-        bind(...v) { args = v; return stmtObj; },
-        async first() { return sqlite.prepare(sql).get(...args) ?? null; },
-        async all() { return { results: sqlite.prepare(sql).all(...args) }; },
-        async run() {
-          const info = sqlite.prepare(sql).run(...args);
-          return { success: true, meta: { changes: info.changes, last_row_id: info.lastInsertRowid } };
-        },
-        _execSync() {
-          const info = sqlite.prepare(sql).run(...args);
-          return { success: true, meta: { changes: info.changes, last_row_id: info.lastInsertRowid } };
-        },
-      };
-      return stmtObj;
-    },
-    async batch(statements) {
-      sqlite.exec("BEGIN IMMEDIATE");
-      try {
-        const out = [];
-        for (const s of statements) out.push(s._execSync());
-        sqlite.exec("COMMIT");
-        return out;
-      } catch (err) {
-        try { sqlite.exec("ROLLBACK"); } catch {}
-        throw err;
-      }
-    },
-  };
-}
-
-function makeEnv(sqlite, overrides = {}) {
-  return {
-    DB: makeD1(sqlite),
-    ADMIN_SECRET: "admin-secret-open-test",
-    AIHUBMIX_API_KEY: "sk-test-open-all",
-    AUTO_CREDIT_PAUSED: "false",
-    ALLOW_APPLE_PRODUCTION_IAP: "true",
-    ALLOW_APPLE_SANDBOX_TEST: "true",
-    OPEN_ALL_MODELS: "true",
-    ...overrides,
-  };
-}
 
 test("wrangler.toml enables open-all models and paid recharge switches", () => {
   assert.match(wranglerToml, /AUTO_CREDIT_PAUSED\s*=\s*"false"/);
@@ -125,7 +78,7 @@ test("admin discover with autoOpen prices models with official metadata and bloc
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-WuMind-Admin-Secret": "admin-secret-open-test",
+        "X-WuMind-Admin-Secret": env.ADMIN_SECRET,
       },
       body: JSON.stringify({ providers: ["aihubmix"], autoOpen: true }),
     });
@@ -376,26 +329,6 @@ test("managed /v1/audio/speech, /v1/audio/transcriptions, and paginated /v1/acco
   }
 });
 
-
-async function mediaFixture(t, exempt = false) {
-  const sqlite = new DatabaseSync(":memory:");
-  t.after(() => sqlite.close());
-  sqlite.exec(schemaSql);
-  const env = makeEnv(sqlite, { WELCOME_BALANCE_YUAN: "0" });
-  const request = (path, key, token, body) => worker.fetch(new Request("https://gw.test" + path, {
-    method: body ? "POST" : "GET",
-    headers: { Authorization: "Bearer " + token, "Idempotency-Key": key, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  }), env);
-  const register = async () => (await request("/v1/account/register", "", "", { displayName: "媒体测试" })).json();
-  const { userID, userToken } = await register();
-  sqlite.prepare("UPDATE users SET balance_micros = 50000000, billing_exempt = ? WHERE id = ?").run(Number(exempt), userID);
-  const post = (path, key, body) => request(path, key, userToken, body);
-  const recover = (key, token = userToken) => request("/v1/videos/recovery", key, token);
-  const account = () => request("/v1/account/me", "", userToken);
-  return { sqlite, env, userID, post, recover, register, account };
-}
-
 for (const exempt of [false, true]) {
   test(`video receipt lookup is owner-only, read-only and handles works synced before/during POST (exempt=${exempt})`, async t => {
     const { sqlite, userID, register, post, recover } = await mediaFixture(t, exempt);
@@ -440,7 +373,7 @@ for (const exempt of [false, true]) {
 
   test(`Kling extension and lip-sync retain original job and reservation (exempt=${exempt})`, async t => {
     const { sqlite, userID, post, recover, env } = await mediaFixture(t, exempt);
-    env.KLING_API_KEY = "test-provider";
+    env.KLING_API_KEY = crypto.randomUUID();
     sqlite.prepare(
       `INSERT INTO video_jobs (id, user_id, upstream_job_id, upstream_route, model_id, reservation_id, seconds)
        VALUES ('VID-source', ?, 'provider-source', 'kling_official', 'kling-v3-omni', 'source-res', 8)`

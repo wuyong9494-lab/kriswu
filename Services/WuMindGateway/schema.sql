@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS ledger (
 CREATE TABLE IF NOT EXISTS credit_reservations (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
+  project_id TEXT,
+  request_fingerprint TEXT,
   idempotency_key TEXT,
   kind TEXT NOT NULL,                  -- 'chat' | 'image' | 'image_edit' | 'video' | 'web_search'
   model_id TEXT NOT NULL DEFAULT '',
@@ -75,6 +77,23 @@ CREATE TABLE IF NOT EXISTS credit_reservations (
   settled_at TEXT,
   expires_epoch INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS project_budgets (
+  user_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  cap_micros INTEGER CHECK (cap_micros > 0),
+  prior_micros INTEGER NOT NULL DEFAULT 0 CHECK (prior_micros >= 0),
+  revision INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY(user_id, project_id)
+);
+CREATE TRIGGER IF NOT EXISTS purge_user_replays AFTER DELETE ON users
+BEGIN
+  UPDATE credit_reservations SET response_json = NULL,
+    status = CASE WHEN status = 'reserved' THEN 'expired' ELSE status END
+    WHERE user_id = OLD.id;
+  DELETE FROM project_budgets WHERE user_id = OLD.id;
+END;
+-- idx_credit_project is installed after existing D1 databases have both new columns.
 
 CREATE TABLE IF NOT EXISTS admin_credit_audit (
   id TEXT PRIMARY KEY,

@@ -121,3 +121,33 @@ WUMIND_GATEWAY_URL=https://你的网关域名 WUMIND_ADMIN_SECRET=你的管理�
 仅在 App Store 正式版上架且完成上述沙盒验收后：
 - 在 `wrangler.toml` 中设置 `ALLOW_APPLE_PRODUCTION_IAP = "true"`、`ALLOW_APPLE_SANDBOX_TEST = "false"`（建议同时设置 `REQUIRE_APPLE_SERVER_API = "true"`）；
 - 在 App 管理员后台将收款模式固定为 **「仅 Apple 应用内购（App Store 审核合规）」**。
+
+### 7. Yong 短剧项目预算和语音回放
+
+本节说明源码中的协议和本地模拟结果。尚未部署或验证远端 D1、上游结算与定时任务。现有数据由 `src/schema-upgrade.js` 增量升级，不重建余额或旧任务。
+
+**预算协议**
+
+所有接口都要求 WuMind 登录凭据。项目请求另带 `X-WuMind-Project-ID`（UUID）。项目以登录账号与 UUID 的组合隔离。金额以整数微元表示，1 元等于 1,000,000 微元。
+
+| 接口 | 约定 |
+| --- | --- |
+| `GET /v1/project-budget` | 返回 `version`（1）、`projectID`、`capMicros`、`spentMicros`、`reservedMicros`、`revision`。未绑定时版本号 `revision` 为 0，限额为 `null`，花费与预留均为 0 |
+| `PUT /v1/project-budget` | 请求体含 `revision`、`capMicros`、`priorMicros`。首次绑定传版本 0。改额须提交读到的最新版本，成功后版本递增。显式传 `null` 解除上限。旧版本返回 409 |
+| `POST /v1/budgeted/…` | 支持 `chat/completions`（含视觉）、`images/generations`、`images/edits`、`videos`、`videos/extend`、`videos/lip-sync`、`audio/speech`、`audio/transcriptions`。沿用原 JSON 请求体。要求 `Idempotency-Key`（1–96 个字母、数字或 `_.:-`）和 `X-WuMind-Project-Cap-Micros`（0 代表未设限）。迁移时附 `X-WuMind-Project-Prior-Micros` |
+| `DELETE /v1/audio/cache` | 清除当前账号的语音回放正文，返回 `ok` 和 `cleared`。只需登录，无需项目编号 |
+
+首次 PUT 或预留事务绑定项目时记录历史支出，后续请求无法覆盖。先前设备上未同步的历史支出无法由服务端还原。已绑定后，POST 不能修改上限。网关按实际模型和参数报价，D1 在同一原子批次校验可用余额、项目已结算额、在途预留和本次预留。钱包和项目共用预留与结算记录，生效后降低预算不会撤回已发出的任务。项目限制只覆盖接入以上协议的内置通道，无法约束旧客户端、自有通道或其他服务。
+
+**失败与恢复**
+
+- `project_budget_invalid`（400）、`project_budget_unsupported`（404）、`project_budget_changed`（409）和 `project_budget_exceeded`（409）在新请求送往上游前拦截。旧网关不支持新路由时停止，不自动降级。
+- 同一账号下，同一提交键只对应一个项目和一份请求内容。冲突返回 `project_request_conflict`（409）。提交键应跨重启保留。查询原视频用 `GET /v1/videos/recovery` 和原提交键，查询本身不触发上游请求或扣费。
+- 上游明确拒绝会释放预留。短剧图片和视频不会自动改协议、删参考图、去声音或缩短时长重发。超时、未收到有效回执等情况返回 `project_request_pending`，流式对话中断时通过事件返回状态。保留原键待核对。不得按新请求重试。
+- 语音、图片、对话、视频的预留期分别为 5、6、10、30 分钟。未结算的过期预留在清理时释放。已过期的项目键仍不可重发，迟到的已过期视频不会重新扣款。通过项目预算查询核对已结算、在途金额。
+
+**隐私与核对**
+
+语音合成回放最多保存 800 KiB 音频，转写最多保存 18 万字符。结算后 1 小时停止回放，按次检查，另由 Worker 定时清理正文（仓库配置每 15 分钟触发，实际清理取决于定时任务成功执行）。已清除、过期或超出回放上限的已结算请求返回 `duplicate_settled`（409），不重新生成。删除 `users` 记录时触发器清除该账号的回放正文并终止在途预留。项目的结算金额、提交键、请求摘要等去重信息保留，避免常规 30 天清理重置预算。清除网关回放不删除设备本地文件或供应商持有的数据。
+
+本地用 Node.js 22.13+ 运行 `node --test test/project-budget.test.mjs`。该测试使用内存 SQLite 和模拟上游。真实验收还需隔离测试 Worker、测试 D1、两个登录同一测试账号的设备，以及能够模拟超时、明确拒绝和并发完成的测试上游。核对一次任务最多一笔结算、恢复只查原任务、清除缓存后不重新生成。

@@ -122,6 +122,21 @@ async function runAdditiveUpgrades(env) {
       settled_at TEXT,
       expires_epoch INTEGER NOT NULL
     )`,
+    `CREATE TABLE IF NOT EXISTS project_budgets (
+      user_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      cap_micros INTEGER CHECK (cap_micros > 0),
+      prior_micros INTEGER NOT NULL DEFAULT 0 CHECK (prior_micros >= 0),
+      revision INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY(user_id, project_id)
+    )`,
+    `CREATE TRIGGER IF NOT EXISTS purge_user_replays AFTER DELETE ON users
+    BEGIN
+      UPDATE credit_reservations SET response_json = NULL,
+        status = CASE WHEN status = 'reserved' THEN 'expired' ELSE status END
+        WHERE user_id = OLD.id;
+      DELETE FROM project_budgets WHERE user_id = OLD.id;
+    END`,
     `CREATE TABLE IF NOT EXISTS admin_credit_audit (
       id TEXT PRIMARY KEY,
       idempotency_key TEXT UNIQUE,
@@ -245,6 +260,12 @@ async function runAdditiveUpgrades(env) {
   await ensureColumn(env.DB, "model_catalog", "last_synced_at", "TEXT");
 
   // Upgrade existing credit_reservations & video_jobs tables to lock submission-time price_version
+  await ensureColumn(env.DB, "credit_reservations", "project_id", "TEXT");
+  await ensureColumn(env.DB, "credit_reservations", "request_fingerprint", "TEXT");
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_credit_project ON credit_reservations(user_id,project_id,status) WHERE project_id IS NOT NULL").run();
+  await env.DB.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_audio_cache_expiry ON credit_reservations(settled_at) WHERE response_json IS NOT NULL AND kind IN ('audio_tts','audio_stt')"
+  ).run();
   await ensureColumn(env.DB, "credit_reservations", "price_version", "INTEGER NOT NULL DEFAULT 1");
   await ensureColumn(env.DB, "video_jobs", "is_admin_exempt", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(env.DB, "video_jobs", "estimated_cost_micros", "INTEGER NOT NULL DEFAULT 0");

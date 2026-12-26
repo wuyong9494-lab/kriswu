@@ -154,7 +154,14 @@ export async function recordAdminExemptUsage(env, {
     ).bind(responsePayload ? JSON.stringify(responsePayload) : null, reservationID, userID));
   }
   const results = await env.DB.batch(statements);
-  if (reservationID && results[2]?.meta?.changes === 0) throw new Error("Inactive exempt reservation");
+  if (reservationID && results[2]?.meta?.changes === 0) {
+    // Multiple devices may observe terminal video status simultaneously.
+    const previous = await env.DB.prepare(
+      "SELECT status FROM credit_reservations WHERE id=? AND user_id=? AND reserved_micros=0"
+    ).bind(reservationID, userID).first();
+    if (previous?.status !== "settled") throw new Error("Inactive exempt reservation");
+    return { adminExempt: true, alreadySettled: true, reservationID, costYuan: 0, balanceYuan: microsToYuan(bal) };
+  }
 
   return {
     adminExempt: true,

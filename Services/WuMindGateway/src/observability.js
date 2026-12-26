@@ -1,3 +1,4 @@
+import { AUDIO_REPLAY_SECONDS } from "./project-budget.js";
 import { fetchWithTimeout as upstreamFetch, UPSTREAM_TIMEOUTS } from "./upstream-fetch.js";
 /**
  * WUMIND Gateway Observability, Tier Coverage Contract, Webhook Alerting,
@@ -148,9 +149,19 @@ export async function pruneExpiredOperationalRows(env, { nowEpoch = Math.floor(D
   await runDelete("telemetry", "DELETE FROM client_telemetry_events WHERE created_at < datetime('now', '-90 days')");
   await runDelete("alerts", "DELETE FROM gateway_alerts_log WHERE last_emitted_epoch < ?", nowEpoch - 90 * 86400);
   await runDelete("scheduleRuns", "DELETE FROM schedule_runs WHERE executed_at < datetime('now', '-60 days')");
+  await runDelete("audioPayloads",
+    "UPDATE credit_reservations SET response_json=NULL WHERE kind IN ('audio_tts','audio_stt') AND response_json IS NOT NULL AND (settled_at IS NULL OR settled_at <= datetime(?, 'unixepoch'))",
+    nowEpoch - AUDIO_REPLAY_SECONDS
+  );
+  // The project total must never decrease when the normal cache retention
+  // period ends. Keep compact reservation rows and drop the response only.
+  await runDelete("projectPayloads",
+    "UPDATE credit_reservations SET response_json=NULL WHERE project_id IS NOT NULL AND response_json IS NOT NULL AND status != 'reserved' AND expires_epoch < ?",
+    nowEpoch - 30 * 86400
+  );
   await runDelete(
     "settledReservations",
-    "DELETE FROM credit_reservations WHERE status != 'reserved' AND expires_epoch < ?",
+    "DELETE FROM credit_reservations WHERE status != 'reserved' AND project_id IS NULL AND expires_epoch < ?",
     nowEpoch - 30 * 86400
   );
   return { pruned: results };

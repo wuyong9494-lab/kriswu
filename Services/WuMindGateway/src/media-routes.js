@@ -1,3 +1,4 @@
+import { bindProjectPayload, expireAudioReplay, ProjectBudgetError } from "./project-budget.js";
 /**
  * WUMIND Managed Media Gateway Routes (Image Generation, Reference-Image Editing & Video Generation):
  * - Enforces dynamic catalog capability, permission, and per-model parameter validation (zero silent fallback).
@@ -129,6 +130,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
     return json({ error: "请求 JSON 格式不正确。", code: "invalid_json", requestID, route: "managed_gateway" }, 400);
   }
 
+  await bindProjectPayload(env, user.id, body);
   const modelID = String(body.model || "").trim();
   const prompt = String(body.prompt || "").trim();
   if (!prompt || prompt.length > 8000) {
@@ -203,7 +205,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
   let reservationID = null;
   if (isExempt) {
     // Check idempotency against user_works for exempt admins too so retries never double-generate
-    if (idempotencyKey) {
+    if (!env.projectBudget && idempotencyKey) {
       const existingWork = await env.DB.prepare(
         "SELECT * FROM user_works WHERE user_id = ? AND idempotency_key = ?"
       ).bind(user.id, idempotencyKey).first();
@@ -226,14 +228,15 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
     if (!capCheck.allowed) {
       return json({ error: capCheck.error, code: capCheck.code, requestID, route: "managed_gateway", billingResult: "not_charged" }, capCheck.status);
     }
-  } else {
+  }
+  if (!isExempt || env.projectBudget) {
     // Atomic pre-request credit reservation + idempotency deduplication
     const reserve = await reserveCreditAtomic(env, {
       userID: user.id,
       idempotencyKey,
       kind: hasReferenceImage ? "image_edit" : "image",
       modelID: model.id,
-      reserveMicros,
+      reserveMicros: isExempt ? 0 : reserveMicros,
       ttlSeconds: 360,
       randomCode,
     });
@@ -244,7 +247,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
         alreadySettled: true,
         reservationID: reserve.reservation?.id || null,
         reservedYuan: microsToYuan(reserve.reservation?.reserved_micros || 0),
-        costYuan: microsToYuan(reserve.reservation?.actual_micros || 0),
+        costYuan: env.projectBudget ? 0 : microsToYuan(reserve.reservation?.actual_micros || 0),
         balanceYuan: microsToYuan(u?.balance_micros || 0),
         availableYuan: microsToYuan(Math.max(0, Number(u?.balance_micros || 0) - Number(u?.reserved_micros || 0))),
       };
@@ -477,7 +480,9 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
         upstreamRes = await callSingleGemini();
         rawText = await upstreamRes.text();
       }
-      if (!upstreamRes.ok && isAIHubMixGemini && (upstreamRes.status === 404 || rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
+      // A project approves a specific generation. Do not submit a second
+      // provider request on a protocol error or change the approved input.
+      if (!env.projectBudget && !upstreamRes.ok && isAIHubMixGemini && (upstreamRes.status === 404 || rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
         const fallback = await callAIHubMixUnified();
         upstreamRes = fallback.res;
         rawText = fallback.text;
@@ -510,7 +515,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
         body: form,
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
-      if (!upstreamRes.ok && supply.provider === "aihubmix" && (rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
+      if (!env.projectBudget && !upstreamRes.ok && supply.provider === "aihubmix" && (rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
         const fallback = await callAIHubMixUnified();
         upstreamRes = fallback.res;
         rawText = fallback.text;
@@ -540,7 +545,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
         body: JSON.stringify(reqPayload),
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
-      if (!upstreamRes.ok && supply.provider === "aihubmix" && (rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
+      if (!env.projectBudget && !upstreamRes.ok && supply.provider === "aihubmix" && (rawText.includes("protocol_not_supported") || rawText.includes("/ai/v1/images"))) {
         const fallback = await callAIHubMixUnified();
         upstreamRes = fallback.res;
         rawText = fallback.text;
@@ -644,7 +649,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
 
     const receipt = isExempt
       ? await recordAdminExemptUsage(env, {
-          userID: user.id,
+          userID: user.id, reservationID,
           kind: hasReferenceImage ? "image_edit" : "image",
           provider: model.upstreamProvider,
           model: model.id,
@@ -685,6 +690,7 @@ export async function handleManagedImageRoute(request, env, forceEditMode, {
       billingResult: isExempt ? "admin_exempt_recorded" : "settled",
     });
   } catch (err) {
+    if (err instanceof ProjectBudgetError) throw err;
     if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "upstream_exception" });
     const msg = `生图请求异常（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 160)}），本次未扣费。`;
     try {
@@ -854,7 +860,7 @@ async function saveVideoJob(env, submission, {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(localJobID, userID, upstreamJobID, route, base, modelID, reservationID,
     seconds, size, status, progress, downloadURL, isExempt ? 1 : 0, reserveMicros, workID);
-  if (isExempt && idempotencyKey) {
+  if (isExempt && idempotencyKey && !env.projectBudget) {
     // Only the zero-cost submission lock closes here. Upstream usage is still
     // tracked at completion, and paid reservations stay active until then.
     await env.DB.batch([
@@ -896,6 +902,7 @@ export async function handleManagedVideoCreate(request, env, {
 
   let body;
   try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式不正确。" }, 400); }
+  await bindProjectPayload(env, user.id, body);
 
   const modelID = String(body.model || "").trim();
   const prompt = String(body.prompt || "").trim();
@@ -1273,11 +1280,13 @@ export async function handleManagedVideoCreate(request, env, {
       }, UPSTREAM_TIMEOUTS.media);
       rawText = await upstreamRes.text();
 
+      // Project requests must keep the originally authorized duration,
+      // references and audio. The following retries apply to legacy calls only.
       // Smart media-combination retry on /ai/v1/videos (NEVER silently drop face lock!):
       // 1) If BOTH frame_images and input_references failed with unsupported_input_combination/schema_violation,
       //    retry with frame_images ONLY (preserving first/last frame lock).
       // 2) If frame_images alone failed on an R2V-only model, retry with input_references ONLY (preserving face image).
-      if (!upstreamRes.ok
+      if (!env.projectBudget && !upstreamRes.ok
         && supply.provider === "aihubmix"
         && (upstreamRes.status === 400 || upstreamRes.status === 422)
         && /unsupported_input_combination|schema_violation|frame_images|input_references/i.test(rawText)
@@ -1321,7 +1330,7 @@ export async function handleManagedVideoCreate(request, env, {
         }
       }
 
-      if (!upstreamRes.ok && fallbackRequest && fallbackRequest.statuses.includes(upstreamRes.status)) {
+      if (!env.projectBudget && !upstreamRes.ok && fallbackRequest && fallbackRequest.statuses.includes(upstreamRes.status)) {
         const retryRes = await upstreamFetch(fallbackRequest.url, {
           method: "POST",
           headers,
@@ -1339,7 +1348,7 @@ export async function handleManagedVideoCreate(request, env, {
 
     // Safety net: if an upstream model strictly rejects an invalid duration (e.g. kling-video-o1 rejecting 15s),
     // automatically clamp down to the nearest standard tier (10s or 5s) and retry once.
-    if (!upstreamRes.ok
+    if (!env.projectBudget && !upstreamRes.ok
       && (upstreamRes.status === 400 || upstreamRes.status === 422)
       && /duration.*invalid|invalid.*duration|unsupported.*duration|duration.*must be|duration value/i.test(rawText)
       && lastBodyObj && lastHeaders) {
@@ -1368,7 +1377,7 @@ export async function handleManagedVideoCreate(request, env, {
     }
 
     // Safety net: if an upstream model strictly rejects an optional audio parameter (400/422), strip it and retry once.
-    if (!upstreamRes.ok
+    if (!env.projectBudget && !upstreamRes.ok
       && (upstreamRes.status === 400 || upstreamRes.status === 422)
       && /unknown|unrecognized|unsupported|invalid|extra_forbidden|not allowed/i.test(rawText)
       && /\b(sound|audio|generate_audio|generateAudio)\b/i.test(rawText)
@@ -1389,7 +1398,7 @@ export async function handleManagedVideoCreate(request, env, {
 
     // Safety net: if ByteDance/Volcengine rejects a photorealistic face image with doubao_real_person_required,
     // automatically strip image reference fields and retry ONCE on the exact same model as text-to-video.
-    if (!upstreamRes.ok
+    if (!env.projectBudget && !upstreamRes.ok
       && (upstreamRes.status === 400 || upstreamRes.status === 422 || upstreamRes.status === 403)
       && /doubao_real_person_required|real[-_ ]?person/i.test(rawText)
       && allowRealPersonTextFallback
@@ -1466,7 +1475,7 @@ export async function handleManagedVideoCreate(request, env, {
 
     const localJobID = `VID-${randomCode(12)}`;
     const rawInitSt = String(created.status || created.data?.task_status || "queued").toLowerCase();
-    const initialStatus = (rawInitSt === "pending" || rawInitSt === "submitted") ? "queued" : (rawInitSt === "processing" || rawInitSt === "running" ? "in_progress" : (rawInitSt === "succeed" || rawInitSt === "succeeded" ? "completed" : rawInitSt));
+    const initialStatus = (["cancelled", "canceled", "expired"].includes(rawInitSt)) ? "failed" : (rawInitSt === "pending" || rawInitSt === "submitted") ? "queued" : (rawInitSt === "processing" || rawInitSt === "running" ? "in_progress" : (rawInitSt === "succeed" || rawInitSt === "succeeded" ? "completed" : rawInitSt));
     const initialProgress = Number(created.progress || 0);
     const createdOutputURL = created.output?.[0]?.content_url || created.output?.find?.((o) => o?.content_url || o?.url)?.content_url || created.url || created.output?.find?.((o) => o?.url)?.url || created.data?.task_result?.videos?.[0]?.url || created.content?.video_url || null;
 
@@ -1477,6 +1486,16 @@ export async function handleManagedVideoCreate(request, env, {
       params: { resolution: rateInfo.resolvedResolution, ...(realPersonRefStripped ? { realPersonRefStripped: true } : {}) },
     });
 
+    // A synchronous terminal result may have no later provider poll.
+    // Persist the job first, so recovery can still find the original ID.
+    let billing = null;
+    if (env.projectBudget && ["completed", "failed"].includes(initialStatus)) {
+      const job = await env.DB.prepare(
+        "SELECT * FROM video_jobs WHERE id = ? AND user_id = ?"
+      ).bind(localJobID, user.id).first();
+      billing = await finalizeVideoBilling(env, job, initialStatus);
+    }
+
     return json({
       id: localJobID,
       workID: syncedWorkID,
@@ -1485,6 +1504,7 @@ export async function handleManagedVideoCreate(request, env, {
       model: model.id,
       endpoint: submitURL,
       status: initialStatus,
+      ...(billing ? { billing } : {}),
       progress: initialProgress,
       seconds: paramCheck.secondsStr,
       size: paramCheck.size,
@@ -1496,6 +1516,7 @@ export async function handleManagedVideoCreate(request, env, {
       ...(realPersonRefStripped ? { realPersonRefStripped: true } : {}),
     });
   } catch (err) {
+    if (err instanceof ProjectBudgetError) throw err;
     if (!isExempt || idempotencyKey) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "video_submit_exception" });
     return json({
       error: `提交视频任务失败（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 160)}），本次未扣费。`,
@@ -1777,6 +1798,41 @@ export async function handleGetDramaModelLeaderboard(request, env, { json, authe
   return json({ items });
 }
 
+// Use the submission-time reservation even when polling from a device
+// without project headers. Never create a charge on a late, expired job.
+async function finalizeVideoBilling(env, job, status, errorMsg, repair = false) {
+  if (status !== "completed" && status !== "failed") return null;
+  const row = await env.DB.prepare(
+    "SELECT reserved_micros, project_id, status FROM credit_reservations WHERE id = ? AND user_id = ?"
+  ).bind(job.reservation_id, job.user_id).first();
+  if (repair && (!row?.project_id || row.status !== "reserved")) return null;
+  const exempt = Boolean(Number(job.is_admin_exempt));
+  if (status === "failed") {
+    if (!exempt || row?.project_id) {
+      await releaseReservationAtomic(env, {
+        reservationID: job.reservation_id, userID: job.user_id, reason: errorMsg || "video_failed",
+      });
+    }
+    return null;
+  }
+  if (row?.project_id && ["expired", "released"].includes(row.status)) {
+    return { reservationID: job.reservation_id, costYuan: 0, released: true };
+  }
+  const fields = {
+    userID: job.user_id, kind: "video", provider: job.upstream_route, model: job.model_id,
+    note: `视频生成 · ${job.seconds}s (${job.size})`,
+  };
+  if (exempt) {
+    return recordAdminExemptUsage(env, {
+      ...fields, reservationID: row?.project_id ? job.reservation_id : null,
+      upstreamCostMicros: Number(job.estimated_cost_micros || 0),
+    });
+  }
+  return settleReservationAtomic(env, {
+    ...fields, reservationID: job.reservation_id, actualMicros: Number(row?.reserved_micros || 0),
+  });
+}
+
 /**
  * GET /v1/videos/:id — Polls real upstream video job progress; settles credit ONCE on completion or releases on failure.
  */
@@ -1790,7 +1846,10 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
   if (!job) return json({ error: "未找到该视频任务。" }, 404);
 
   if (job.status === "completed" || job.status === "failed") {
+    // Repair an interrupted synchronous settlement, never poll or resubmit.
+    const billing = await finalizeVideoBilling(env, job, job.status, job.error_message, true);
     return json({
+      ...(billing ? { billing } : {}),
       id: job.id,
       workID: job.work_id || null,
       model: job.model_id,
@@ -1904,44 +1963,14 @@ export async function handleManagedVideoStatus(request, env, jobID, { json, auth
   }
 
   if (errorMsg) errorMsg = redactUpstreamDiagnostic(errorMsg, supply.key, supply.extraHeaders).slice(0, 320);
-  const jobExempt = Number(job.is_admin_exempt || 0) === 1;
-  let billingReceipt = null;
-  if (status === "completed") {
-    if (jobExempt) {
-      billingReceipt = await recordAdminExemptUsage(env, {
-        userID: user.id,
-        kind: "video",
-        provider: job.upstream_route,
-        model: job.model_id,
-        upstreamCostMicros: Number(job.estimated_cost_micros || 0),
-        note: `视频生成 · ${job.seconds}s (${job.size})`,
-      });
-    } else {
-      const resRow = await env.DB.prepare("SELECT reserved_micros FROM credit_reservations WHERE id = ?").bind(job.reservation_id).first();
-      billingReceipt = await settleReservationAtomic(env, {
-        reservationID: job.reservation_id,
-        userID: user.id,
-        actualMicros: Number(resRow?.reserved_micros || 0),
-        kind: "video",
-        provider: job.upstream_route,
-        model: job.model_id,
-        note: `视频生成 · ${job.seconds}s (${job.size})`,
-      });
-    }
-  } else if (status === "failed" && !jobExempt) {
-    await releaseReservationAtomic(env, {
-      reservationID: job.reservation_id,
-      userID: user.id,
-      reason: errorMsg || "video_failed",
-    });
-  }
+  const billingReceipt = await finalizeVideoBilling(env, job, status, errorMsg);
 
   const clampedProgress = Math.max(0, Math.min(100, Math.round(progress)));
-  await env.DB.prepare(
-    "UPDATE video_jobs SET status = ?, progress = ?, download_url = ?, error_message = ?, updated_at = datetime('now') WHERE id = ?"
+  const updated = await env.DB.prepare(
+    "UPDATE video_jobs SET status = ?, progress = ?, download_url = ?, error_message = ?, updated_at = datetime('now') WHERE id = ? AND status NOT IN ('completed','failed')"
   ).bind(status, clampedProgress, downloadURL, errorMsg, job.id).run();
 
-  if (job.work_id) {
+  if (job.work_id && updated.meta?.changes !== 0) {
     await env.DB.prepare(
       "UPDATE user_works SET status = ?, progress = ?, error_message = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
     ).bind(status, clampedProgress, errorMsg, job.work_id, user.id).run();
@@ -2133,6 +2162,7 @@ export async function handleManagedVideoExtend(request, env, {
 
   let body;
   try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式不正确。" }, 400); }
+  await bindProjectPayload(env, user.id, body);
 
   const sourceJobID = String(body.sourceJobID || body.source_job_id || "").trim();
   const prompt = String(body.prompt || "无缝延续上一镜画面动作、角色姿态与光影氛围").trim().slice(0, 4000);
@@ -2273,6 +2303,7 @@ export async function handleManagedVideoLipSync(request, env, {
 
   let body;
   try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式不正确。" }, 400); }
+  await bindProjectPayload(env, user.id, body);
 
   const sourceJobID = String(body.sourceJobID || body.source_job_id || "").trim();
   const videoURL = typeof body.videoURL === "string" ? body.videoURL.trim() : (typeof body.video_url === "string" ? body.video_url.trim() : "");
@@ -2390,7 +2421,8 @@ async function audioFingerprint(bytes) {
 }
 
 async function replayAudio(env, userID, reserve, kind, model, fingerprint, json) {
-  const { reservation, cachedResponse: cached } = reserve;
+  const { reservation } = reserve;
+  const cached = await expireAudioReplay(env.DB, userID, reservation) ? null : reserve.cachedResponse;
   if (reservation.kind !== kind || reservation.model_id !== model || (cached?.fingerprint && cached.fingerprint !== fingerprint)) {
     return json({ error: "请求编号已用于其他任务，未重新提交。", code: "idempotency_conflict" }, 409);
   }
@@ -2464,6 +2496,7 @@ export async function handleManagedAudioSpeech(request, env, { json, authenticat
 
   let body;
   try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式错误。" }, 400); }
+  await bindProjectPayload(env, user.id, body);
 
   const input = String(body.input || body.text || "").trim();
   if (!input) return json({ error: "朗读文本不能为空。", code: "empty_input" }, 400);
@@ -2552,6 +2585,7 @@ export async function handleManagedAudioSpeech(request, env, { json, authenticat
     });
     return speechResponse(audioBytes, format, model, billing);
   } catch (err) {
+    if (err instanceof ProjectBudgetError) throw err;
     if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "tts_exception" });
     return json({ error: `语音合成异常（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 140)}），本次未扣费。`, code: "tts_exception" }, 502);
   }
@@ -2563,6 +2597,7 @@ export async function handleManagedAudioTranscriptions(request, env, { json, aut
 
   let body;
   try { body = await request.json(); } catch { return json({ error: "请求 JSON 格式错误。" }, 400); }
+  await bindProjectPayload(env, user.id, body);
 
   const b64 = String(body.audioBase64 || body.base64Data || "").trim();
   if (!b64) return json({ error: "录音数据不能为空。", code: "empty_audio" }, 400);
@@ -2627,6 +2662,7 @@ export async function handleManagedAudioTranscriptions(request, env, { json, aut
     });
     return json({ ok: true, model, text, billing });
   } catch (err) {
+    if (err instanceof ProjectBudgetError) throw err;
     if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: "stt_exception" });
     return json({ error: `语音转写异常（${redactUpstreamDiagnostic(err?.message || err, supply.key, supply.extraHeaders).slice(0, 140)}），本次未扣费。`, code: "stt_exception" }, 502);
   }
