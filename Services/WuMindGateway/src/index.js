@@ -4724,8 +4724,10 @@ export default {
 
     if (request.method === "GET" && (path === "/health" || path === "/v1/health")) {
       let runtimeEnv = env;
+      let projectBudgetVersion = null;
       try {
         await ensureSchemaUpgraded(env);
+        if (env.DB) projectBudgetVersion = 1;
         runtimeEnv = await buildEffectiveEnv(env);
       } catch {
         // Never fail /health on optional config read
@@ -4734,6 +4736,7 @@ export default {
       return json({
         ok: true,
         service: "wumind-billing-gateway",
+        projectBudgetVersion,
         gatewayVersion: GATEWAY_VERSION,
         autoCreditPaused: String(env.AUTO_CREDIT_PAUSED || "true").toLowerCase() === "true",
         appleProductionIAPEnabled: String(env.ALLOW_APPLE_PRODUCTION_IAP || "false").toLowerCase() === "true",

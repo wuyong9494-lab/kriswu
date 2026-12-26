@@ -1,0 +1,223 @@
+"""ShiftReminder TestFlight operations. Importing the module performs no I/O."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+from wumind_testflight import (BUNDLE, VERSION, FlightError, NoRedirect, beta_groups,
+                               delivery_status, find_build, linked_ids, testing_url)
+
+
+def request_apple(method, path, body=None):
+    import jwt
+
+    now = int(time.time())
+    signed = jwt.encode({"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 600,
+                         "aud": "appstoreconnect-v1"}, os.environ["ASC_KEY_P8"],
+                        algorithm="ES256", headers={"kid": os.environ["ASC_KEY_ID"]})
+    req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {signed}", "Content-Type": "application/json"})
+    with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
+        data = response.read()
+        return json.loads(data) if data else {}
+
+
+def get_app(asc):
+    apps = asc("GET", f"/v1/apps?filter[bundleId]={BUNDLE}")["data"]
+    if len(apps) != 1 or apps[0]["attributes"].get("bundleId") != BUNDLE:
+        raise FlightError("Cannot identify one ShiftReminder app.")
+    return apps[0]["id"]
+
+
+def next_build(asc, app):
+    beta_groups(asc, app)
+    builds = asc("GET", f"/v1/builds?filter[app]={app}&filter[preReleaseVersion.platform]=IOS"
+                 f"&filter[preReleaseVersion.version]={VERSION}&sort=-version&limit=200")["data"]
+    numbers = [int(b["attributes"]["version"]) for b in builds
+               if re.fullmatch("[0-9]+", b["attributes"]["version"])]
+    number = str(max([760] + numbers) + 1)
+    if find_build(asc, app, number):
+        raise FlightError("Build number already taken. Inspect Apple before uploading.")
+    return number
+
+
+def receipt(env):
+    target = env.get("TARGET_BUILD", "")
+    if not re.fullmatch("[1-9][0-9]*", target):
+        raise FlightError("Expected a numeric build number.")
+    return {"bundle": BUNDLE, "version": VERSION, "build": target, "commit": env["GITHUB_SHA"],
+            "gateway": hashlib.sha256(testing_url(env).encode()).hexdigest()}
+
+
+def verify_receipt(env, path):
+    if json.loads(Path(path).read_text()) != receipt(env):
+        raise FlightError("Select the original Testing archive run, source revision and gateway.")
+
+
+def details(asc, build_id):
+    row = asc("GET", f"/v1/builds/{build_id}/buildBetaDetail").get("data")
+    return row or {}
+
+
+def inspect(asc, app, target):
+    if target == "inspect":
+        builds = asc("GET", f"/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=5")["data"]
+    else:
+        build = find_build(asc, app, target)
+        if not build:
+            raise FlightError("The original build is not indexed yet.")
+        builds = [build]
+    for build in builds:
+        attr = build["attributes"]
+        beta = details(asc, build["id"]).get("attributes", {})
+        print(json.dumps({"build": attr["version"], "processing": attr["processingState"],
+                          "expired": attr.get("expired"), "internal": beta.get("internalBuildState"),
+                          "external": beta.get("externalBuildState"),
+                          "groups": len(linked_ids(asc, build["id"]))}))
+
+
+def wait_for_build(asc, app, target, sleep):
+    for _ in range(60):
+        build = find_build(asc, app, target)
+        if build:
+            attr = build["attributes"]
+            if attr["processingState"] in ("FAILED", "INVALID"):
+                raise FlightError("Apple rejected this binary.")
+            if attr["processingState"] == "VALID" and attr.get("expired") is False:
+                beta = details(asc, build["id"])
+                states = [beta.get("attributes", {}).get(s) for s in ("internalBuildState", "externalBuildState")]
+                if any(s in ("PROCESSING_EXCEPTION", "EXPIRED", "NOT_APPLICABLE", "BETA_REJECTED") for s in states):
+                    raise FlightError("Build cannot be distributed. Inspect TestFlight.")
+                if all(s in READY for s in states):
+                    return build["id"], beta
+        sleep(20)
+    raise FlightError("Processing or compliance is pending. Query this build again without uploading.")
+
+
+ACTIVE = {"IN_BETA_TESTING", "WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED"}
+READY = ACTIVE | {"READY_FOR_BETA_TESTING", "READY_FOR_BETA_SUBMISSION"}
+
+
+def set_notes(asc, build_id, notes):
+    items = asc("GET", f"/v1/builds/{build_id}/betaBuildLocalizations?limit=200")["data"]
+    zh = next((x for x in items if x["attributes"].get("locale") == "zh-Hans"), None)
+    data = {"type": "betaBuildLocalizations", "attributes": {"whatsNew": notes}}
+    if zh:
+        if zh["attributes"].get("whatsNew") != notes:
+            data["id"] = zh["id"]
+            asc("PATCH", f"/v1/betaBuildLocalizations/{zh['id']}", {"data": data})
+    else:
+        data["attributes"]["locale"] = "zh-Hans"
+        data["relationships"] = {"build": {"data": {"type": "builds", "id": build_id}}}
+        asc("POST", "/v1/betaBuildLocalizations", {"data": data})
+
+
+def link_groups(asc, build_id, groups, sleep):
+    linked = linked_ids(asc, build_id)
+    for group in groups:
+        gid = group["id"]
+        if gid in linked or group["attributes"].get("hasAccessToAllBuilds"):
+            continue
+        try:
+            asc("POST", f"/v1/betaGroups/{gid}/relationships/builds",
+                {"data": [{"type": "builds", "id": build_id}]})
+        except urllib.error.HTTPError as err:
+            if err.code != 409:
+                raise
+    expected = {g["id"] for g in groups}
+    for _ in range(6):
+        if expected <= linked_ids(asc, build_id):
+            return
+        sleep(10)
+    raise FlightError("Could not confirm this build for every group. External review was not requested.")
+
+
+def submit_if_ready(asc, build_id):
+    state = details(asc, build_id)["attributes"]["externalBuildState"]
+    if state != "READY_FOR_BETA_SUBMISSION":
+        return
+    try:
+        existing = asc("GET", f"/v1/builds/{build_id}/betaAppReviewSubmission").get("data")
+    except urllib.error.HTTPError as err:
+        if err.code != 404:
+            raise
+        existing = None
+    if existing:
+        return
+    # A timeout here is ambiguous. Only a later read may establish the outcome.
+    asc("POST", "/v1/betaAppReviewSubmissions",
+        {"data": {"type": "betaAppReviewSubmissions",
+                  "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
+
+
+def distribute(asc, app, target, notes, sleep=time.sleep):
+    internal, external = beta_groups(asc, app)
+    build_id, beta = wait_for_build(asc, app, target, sleep)
+    set_notes(asc, build_id, notes)
+    if beta["attributes"].get("autoNotifyEnabled") is False:
+        asc("PATCH", f"/v1/buildBetaDetails/{beta['id']}",
+            {"data": {"type": "buildBetaDetails", "id": beta["id"], "attributes": {"autoNotifyEnabled": True}}})
+    link_groups(asc, build_id, internal + external, sleep)
+    for _ in range(6):
+        state = details(asc, build_id)["attributes"]["externalBuildState"]
+        if state in ACTIVE or state == "READY_FOR_BETA_SUBMISSION":
+            break
+        sleep(10)
+    submit_if_ready(asc, build_id)
+    for _ in range(8):
+        final = asc("GET", f"/v1/builds/{build_id}")["data"]
+        attr = final["attributes"]
+        if (final["id"] != build_id or attr.get("version") != target
+                or attr.get("processingState") != "VALID" or attr.get("expired") is not False):
+            raise FlightError("Build identity or processing state changed.")
+        current = details(asc, build_id)["attributes"]
+        if current.get("externalBuildState") in ACTIVE and current.get("internalBuildState") == "IN_BETA_TESTING":
+            result = delivery_status(asc, build_id, internal, external, attr, current)
+            return f"ShiftReminder {VERSION} ({target}) — {result}. Groups {len(internal)} internal, {len(external)} external."
+        sleep(15)
+    raise FlightError("Availability unconfirmed. Inspect the original build without uploading again.")
+
+
+def main(action, env, asc=request_apple):
+    if action == "next":
+        print(next_build(asc, get_app(asc)))
+        return
+    target = env["TARGET_BUILD"]
+    if action == "inspect":
+        inspect(asc, get_app(asc), target)
+        return
+    if action == "unconfirmed":
+        app = get_app(asc)
+        for _ in range(12):
+            if find_build(asc, app, target):
+                inspect(asc, app, target)
+                raise FlightError("Apple has this number. Verify its origin before distribution.")
+            time.sleep(15)
+        raise FlightError("Upload unconfirmed. Check the original build before any new upload.")
+    if action != "distribute":
+        raise FlightError("Unknown operation.")
+    verify_receipt(env, Path(env["RUNNER_TEMP"]) / "testing-receipt" / "testing-receipt.json")
+    notes = Path("scripts/wumind_testing_notes.txt").read_text().strip()
+    if not notes or len(notes) > 4000:
+        raise FlightError("Check beta release notes.")
+    result = distribute(asc, get_app(asc), target, notes)
+    print(result)
+    with open(env["GITHUB_STEP_SUMMARY"], "a") as report:
+        print(result, file=report)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1], os.environ)
+    except FlightError as exc:
+        sys.exit(str(exc))
+    except urllib.error.HTTPError as exc:
+        sys.exit(f"Apple request failed (HTTP {exc.code}). Inspect the original build.")
+    except Exception:
+        sys.exit("Cannot verify Apple or archive data. Check signing setup and inspect the original build.")

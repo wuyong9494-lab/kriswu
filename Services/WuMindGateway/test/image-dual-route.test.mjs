@@ -253,6 +253,9 @@ try {
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.ok, true);
+  assert.equal(health.projectBudgetVersion, 1);
+  const offline = await worker.fetch(new Request("https://gateway.test/v1/health"), {}, {});
+  assert.equal((await offline.json()).projectBudgetVersion, null);
   assert.ok(String(health.gatewayVersion).includes("image-dual-route"));
   assert.equal(health.autoCreditPaused, true);
   assert.equal(health.appleProductionIAPEnabled, false);

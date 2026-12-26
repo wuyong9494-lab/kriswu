@@ -1,0 +1,157 @@
+"""Guard the WuMind test archive and verify the exact iOS build before beta changes."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import sys
+import urllib.request
+
+from validate_wumind_gateway_build import address
+
+BUNDLE = "com.kriswu.shiftreminder"
+VERSION = "1.2"
+# Public production host previously selected by the test archive job. Never a fallback.
+RELEASE_HOST = "wumind-billing-gateway.wuyong9494.workers.dev"
+
+
+class FlightError(Exception):
+    pass
+
+
+def testing_url(env):
+    raw = env.get("WUMIND_TEST_GATEWAY_URL", "")
+    try:
+        parsed = address(raw)
+        release = address(env.get("WUMIND_PRODUCTION_GATEWAY_URL", ""))
+    except ValueError:
+        raise FlightError("Invalid public gateway configuration.") from None
+    if (not parsed or parsed[0] == RELEASE_HOST or (release and parsed[0] == release[0])
+            or not re.fullmatch(r"[a-z][a-z0-9-]+", parsed[0].rsplit(".", 1)[-1])
+            or parsed[0].endswith((".internal", ".local", ".lan"))):
+        raise FlightError("A verified, separate WUMIND_TEST_GATEWAY_URL is required.")
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9_.~-]+)*/?", raw):
+        raise FlightError("Only a public HTTPS origin and optional base path are accepted.")
+    return raw.rstrip("/")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        raise FlightError("The configured test API must not redirect.")
+
+
+def read_json(url):
+    try:
+        with urllib.request.build_opener(NoRedirect).open(url, timeout=15) as reply:
+            if reply.getcode() != 200 or reply.headers.get_content_type() != "application/json":
+                raise FlightError("The test API did not return JSON.")
+            result = json.loads(reply.read(2_000_001))
+        if not isinstance(result, dict):
+            raise FlightError("Invalid gateway response.")
+        return result
+    except (OSError, ValueError):
+        raise FlightError("Failed to read the test API. Verify deployment and public routes.") from None
+
+
+def check_gateway(env, fetch=read_json):
+    base = testing_url(env)
+    health = fetch(base + "/v1/health")
+    if (health.get("service") != "wumind-billing-gateway" or health.get("ok") is not True
+            or health.get("appleProductionIAPEnabled") is not False
+            or type(health.get("projectBudgetVersion")) is not int or health["projectBudgetVersion"] != 1):
+        raise FlightError("Test worker is missing project budgets or has unsafe payment settings.")
+    config = fetch(base + "/v1/public/config")
+    if config.get("searchConfigured") is not True or config.get("appleIAPProductionEnabled") is not False:
+        raise FlightError("Verify built-in search and test payment configuration on the test worker.")
+
+
+def check_archive(env, path):
+    base = testing_url(env)
+    build = env.get("TARGET_BUILD", "")
+    if not re.fullmatch("[1-9][0-9]*", build):
+        raise FlightError("Invalid target build.")
+    with Path(path).open("rb") as f:
+        info = plistlib.load(f)
+    if (info.get("CFBundleIdentifier") != BUNDLE or info.get("CFBundleShortVersionString") != VERSION
+            or info.get("CFBundleVersion") != build or info.get("WuMindGatewayURL") not in (base, base + "/")
+            or (env.get("GITHUB_SHA") and info.get("ArenaCommitSHA") != env["GITHUB_SHA"])):
+        raise FlightError("Signed archive identity or test gateway differs from the requested build.")
+
+
+def find_build(asc, app_id, target):
+    if not re.fullmatch("[1-9][0-9]*", target):
+        raise FlightError("Invalid target build.")
+    page = asc("GET", f"/v1/builds?filter[app]={app_id}&filter[version]={target}&include=preReleaseVersion&limit=200")
+    if page.get("links", {}).get("next"):
+        raise FlightError("Ambiguous Apple build query.")
+    versions = {entry["id"]: entry["attributes"] for entry in page.get("included", [])
+                if entry.get("type") == "preReleaseVersions"}
+    matches = []
+    for build in page["data"]:
+        attrs = build["attributes"]
+        if attrs.get("version") != target:
+            continue
+        link = build.get("relationships", {}).get("preReleaseVersion", {}).get("data") or {}
+        version = versions.get(link.get("id"))
+        if not version and attrs.get("processingState") == "PROCESSING":
+            return None
+        if not version:
+            raise FlightError("Missing Apple platform or version evidence.")
+        if version.get("platform") != "IOS" or version.get("version") != VERSION:
+            continue
+        if attrs.get("expired") is True:
+            raise FlightError("The selected build has expired.")
+        matches.append(build)
+    if len(matches) > 1:
+        raise FlightError("Ambiguous iOS release. No distribution changes made.")
+    return matches[0] if matches else None
+
+
+def beta_groups(asc, app_id):
+    response = asc("GET", f"/v1/apps/{app_id}/betaGroups?limit=200")
+    groups = response["data"]
+    if response.get("links", {}).get("next") or len({g["id"] for g in groups}) != len(groups):
+        raise FlightError("Incomplete or duplicate beta group information.")
+    internal = [g for g in groups if g["attributes"].get("isInternalGroup") is True]
+    external = [g for g in groups if g["attributes"].get("isInternalGroup") is False]
+    if not internal or not external or len(groups) != len(internal) + len(external):
+        raise FlightError("Both internal and external TestFlight groups must be identifiable.")
+    return internal, external
+
+
+def linked_ids(asc, build_id):
+    response = asc("GET", f"/v1/betaGroups?filter[builds]={build_id}&limit=200")
+    if response.get("links", {}).get("next"):
+        raise FlightError("Incomplete group membership evidence.")
+    return {g["id"] for g in response["data"]}
+
+
+def delivery_status(asc, build_id, internal, external, attrs, details):
+    if attrs.get("processingState") != "VALID" or attrs.get("expired") is not False:
+        raise FlightError("Apple has not confirmed a valid, unexpired build.")
+    if not internal or not external:
+        raise FlightError("Cannot verify both tester groups.")
+    if details.get("internalBuildState") != "IN_BETA_TESTING":
+        raise FlightError("Internal testing is not active yet.")
+    if not {g["id"] for g in internal + external} <= linked_ids(asc, build_id):
+        raise FlightError("Apple has not confirmed the exact build for each group.")
+    state = details.get("externalBuildState")
+    if state == "IN_BETA_TESTING":
+        return "Internal and external testing active"
+    if state in ("WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW"):
+        return "Internal testing active. External review pending"
+    if state == "BETA_APPROVED":
+        return "Internal testing active. External review approved, availability unconfirmed"
+    raise FlightError("External testing or review not confirmed.")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] == ["preflight"]:
+            check_gateway(os.environ)
+        elif len(sys.argv) == 3 and sys.argv[1] == "archive":
+            check_archive(os.environ, sys.argv[2])
+        else:
+            raise FlightError("Use preflight or archive <Info.plist>.")
+    except FlightError as exc:
+        sys.exit(str(exc))

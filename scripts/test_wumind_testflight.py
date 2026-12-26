@@ -1,0 +1,154 @@
+"""Offline TestFlight preflight and distribution checks with in-memory Apple responses."""
+import io
+import plistlib
+import unittest
+from unittest.mock import Mock, call, patch
+
+import wumind_testflight as flight
+
+
+class TestArchivePreflight(unittest.TestCase):
+    base = "https://staging.fixture.edu/service"
+    env = {
+        "WUMIND_TEST_GATEWAY_URL": base + "/",
+        "WUMIND_PRODUCTION_GATEWAY_URL": "https://release.fixture.edu",
+        "TARGET_BUILD": "810",
+    }
+    health = {"service": "wumind-billing-gateway", "ok": True, "appleProductionIAPEnabled": False,
+              "projectBudgetVersion": 1}
+    config = {"searchConfigured": True, "appleIAPProductionEnabled": False}
+
+    def test_only_an_independent_test_api_can_be_probed(self):
+        self.assertEqual(flight.testing_url(self.env), self.base)
+        for url in ("", "http://staging.fixture.edu", "https://dash.cloudflare.com/workers/edit",
+                    "https://127.0.0.1", "https://192.0.2.8", "https://[::1]", "https://worker.internal",
+                    "https://RELEASE.fixture.edu:443/different/path", f"https://{flight.RELEASE_HOST}/test",
+                    self.base + "?q=1", self.base + "/../workers", self.base + "/admin"):
+            fetch = Mock()
+            with self.subTest(url=url), self.assertRaises(flight.FlightError):
+                flight.check_gateway(dict(self.env, WUMIND_TEST_GATEWAY_URL=url), fetch)
+            fetch.assert_not_called()
+        with self.assertRaises(flight.FlightError):
+            flight.NoRedirect().redirect_request(None, None, 302, "", {}, self.base)
+
+    def test_gateway_requires_budgets_search_and_nonproduction_payments(self):
+        fetch = Mock(side_effect=[self.health, self.config])
+        flight.check_gateway(self.env, fetch)
+        self.assertEqual(fetch.call_args_list, [call(self.base + "/v1/health"),
+                                               call(self.base + "/v1/public/config")])
+        for field, value in (("service", "different"), ("ok", False), ("projectBudgetVersion", 0),
+                             ("projectBudgetVersion", True), ("projectBudgetVersion", 1.0), ("projectBudgetVersion", "1"),
+                             ("appleProductionIAPEnabled", True), ("searchConfigured", False),
+                             ("appleIAPProductionEnabled", True)):
+            health, config = dict(self.health), dict(self.config)
+            changed = health if field in health else config
+            for replacement in (value, None):
+                if replacement is None:
+                    del changed[field]
+                else:
+                    changed[field] = replacement
+                with self.subTest(field=field, value=replacement), self.assertRaises(flight.FlightError):
+                    flight.check_gateway(self.env, Mock(side_effect=[health, config]))
+
+    def test_invalid_build_numbers_abort_before_archive_access(self):
+        with patch.object(flight.Path, "open") as open_plist:
+            for build in ("", "0", "0810", "8.10", "810\n"):
+                with self.subTest(build=build), self.assertRaises(flight.FlightError):
+                    flight.check_archive(dict(self.env, TARGET_BUILD=build), "Memory.app/Info.plist")
+            open_plist.assert_not_called()
+
+    def test_signed_plist_matches_the_entire_target(self):
+        info = {"CFBundleIdentifier": "com.kriswu.shiftreminder", "CFBundleShortVersionString": "1.2",
+                "CFBundleVersion": "810", "WuMindGatewayURL": self.base}
+
+        def check(plist, env=self.env):
+            with patch.object(flight.Path, "open", return_value=io.BytesIO(plistlib.dumps(plist))):
+                flight.check_archive(env, "Memory.app/Info.plist")
+
+        check(info)
+        pinned = dict(self.env, GITHUB_SHA="a" * 40)
+        check(dict(info, ArenaCommitSHA=pinned["GITHUB_SHA"]), pinned)
+        for plist in (info, dict(info, ArenaCommitSHA="b" * 40)):
+            with self.subTest(sha=plist.get("ArenaCommitSHA")), self.assertRaises(flight.FlightError):
+                check(plist, pinned)
+        for field, value in (("CFBundleIdentifier", "other.app"), ("CFBundleShortVersionString", "1.1"),
+                             ("WuMindGatewayURL", 1),
+                             ("CFBundleVersion", "811"), ("WuMindGatewayURL", self.env["WUMIND_PRODUCTION_GATEWAY_URL"])):
+            with self.subTest(field=field), self.assertRaises(flight.FlightError):
+                check({**info, field: value})
+            with self.subTest(missing=field), self.assertRaises(flight.FlightError):
+                check({k: v for k, v in info.items() if k != field})
+
+
+class TestAppleDelivery(unittest.TestCase):
+    staff = {"id": "staff", "attributes": {"isInternalGroup": True, "hasAccessToAllBuilds": True}}
+    testers = {"id": "testers", "attributes": {"isInternalGroup": False}}
+    attrs = {"version": "810", "expired": False, "processingState": "VALID"}
+    build = {"id": "target", "attributes": attrs,
+             "relationships": {"preReleaseVersion": {"data": {"id": "ios", "type": "preReleaseVersions"}}}}
+    ios = {"id": "ios", "type": "preReleaseVersions", "attributes": {"version": "1.2", "platform": "IOS"}}
+    linked = {"data": [dict(staff, type="betaGroups"), dict(testers, type="betaGroups")]}
+
+    def test_only_unique_ios_version_matches(self):
+        for options in ({"platform": "MAC_OS"}, {"version": "1.1"}):
+            other = dict(self.ios, attributes={**self.ios["attributes"], **options})
+            asc = Mock(return_value={"data": [self.build], "included": [other]})
+            self.assertIsNone(flight.find_build(asc, "app", "810"))
+        asc = Mock(return_value={"data": [self.build], "included": [self.ios]})
+        self.assertEqual(flight.find_build(asc, "app", "810"), self.build)
+        asc.assert_called_once_with("GET", "/v1/builds?filter[app]=app&filter[version]=810&include=preReleaseVersion&limit=200")
+        with self.assertRaises(flight.FlightError):
+            flight.find_build(asc, "app", "810&other=1")
+        self.assertEqual(asc.call_count, 1)
+
+    def test_no_guessing_on_missing_or_ambiguous_evidence(self):
+        processing = dict(self.build, attributes=dict(self.attrs, processingState="PROCESSING"))
+        self.assertIsNone(flight.find_build(Mock(return_value={"data": [processing]}), "app", "810"))
+        page = {"data": [self.build], "included": [self.ios]}
+        expired = dict(self.build, attributes=dict(self.attrs, expired=True))
+        for response in (dict(page, data=[expired]), dict(page, included=[]), dict(page, links={"next": "more"}),
+                         dict(page, data=[self.build, dict(self.build, id="another")])):
+            with self.subTest(response=response), self.assertRaises(flight.FlightError):
+                flight.find_build(Mock(return_value=response), "app", "810")
+
+    def test_both_distinct_group_types_required(self):
+        page = {"data": [self.staff, self.testers]}
+        asc = Mock(return_value=page)
+        self.assertEqual(flight.beta_groups(asc, "app"), ([self.staff], [self.testers]))
+        asc.assert_called_once_with("GET", "/v1/apps/app/betaGroups?limit=200")
+        for groups in ([], [self.staff], [self.testers], [self.staff, self.testers, self.staff],
+                       [self.staff, self.testers, {"id": "unknown", "attributes": {}}]):
+            with self.subTest(groups=groups), self.assertRaises(flight.FlightError):
+                flight.beta_groups(Mock(return_value={"data": groups}), "app")
+        with self.assertRaises(flight.FlightError):
+            flight.beta_groups(Mock(return_value=dict(page, links={"next": "more"})), "app")
+
+    def status(self, asc, external="IN_BETA_TESTING", internal="IN_BETA_TESTING", attrs=None):
+        return flight.delivery_status(asc, "target", [self.staff], [self.testers], attrs or self.attrs,
+                                      {"internalBuildState": internal, "externalBuildState": external})
+
+    def test_review_and_approval_are_distinct_from_availability(self):
+        for state, expected in (("IN_BETA_TESTING", "Internal and external testing active"),
+                                ("WAITING_FOR_BETA_REVIEW", "Internal testing active. External review pending"),
+                                ("IN_BETA_REVIEW", "Internal testing active. External review pending"),
+                                ("BETA_APPROVED", "Internal testing active. External review approved, availability unconfirmed")):
+            with self.subTest(state=state):
+                asc = Mock(return_value=self.linked)
+                self.assertEqual(self.status(asc, state), expected)
+                asc.assert_called_once_with("GET", "/v1/betaGroups?filter[builds]=target&limit=200")
+
+    def test_every_group_must_be_confirmed_for_the_exact_build(self):
+        for response in (dict(self.linked, links={"next": "more"}), {"data": []},
+                         {"data": self.linked["data"][:1]}, {"data": self.linked["data"][1:]}):
+            with self.subTest(response=response), self.assertRaises(flight.FlightError):
+                self.status(Mock(return_value=response))
+
+    def test_unready_or_expired_build_is_not_delivered(self):
+        for options in ({"external": "REJECTED"}, {"internal": "PROCESSING"}, {"external": None},
+                        {"attrs": dict(self.attrs, expired=True)}, {"attrs": dict(self.attrs, processingState="FAILED")}):
+            with self.subTest(options=options), self.assertRaises(flight.FlightError):
+                self.status(Mock(return_value=self.linked), **options)
+
+
+if __name__ == "__main__":
+    unittest.main()
