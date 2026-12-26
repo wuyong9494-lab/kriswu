@@ -39,11 +39,18 @@ final class DutyPageReviewTests: XCTestCase {
         add(shot)
         let login = app.navigationBars["网页登录"]
         login.buttons["完成"].tap()
-        let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            !login.exists && open.isHittable
+        // On iPad the full-screen browser can disappear from the accessibility
+        // tree before the underlying site sheet has been restored. A hit test
+        // during that transition blocks on a stale snapshot.
+        let siteBar = app.navigationBars["值班网站"]
+        XCTAssertTrue(siteBar.waitForExistence(timeout: 12), "返回后未恢复值班网站")
+        let restored = app.buttons["打开网页登录"]
+        XCTAssertTrue(restored.waitForExistence(timeout: 8), "未配置网址时必须仍能重新登录")
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            restored.exists && restored.isHittable && !login.exists
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 10), .completed)
-        let closeSite = app.navigationBars.buttons["关闭"].firstMatch
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        let closeSite = siteBar.buttons["关闭"]
         XCTAssertTrue(closeSite.waitForExistence(timeout: 6))
         closeSite.tap()
         let today = app.buttons["app.tab.今天"]
