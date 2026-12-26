@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Static entry-point inventory. Does not build or launch the app, contact services, or read configuration."""
+from pathlib import Path
+import argparse
+import bisect
+import collections
+import csv
+import io
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+DEST = ROOT / "docs/Yong-page-inventory.csv"
+ROUTES = {
+    'WorkspaceLauncherHomeView':'启动',
+    'RootView':'启动 → 工作区路由',
+    'RootDutyWorkspaceView':'值班',
+    'RootWuMindWorkspaceView':'WuMind',
+    'RootGamesWorkspaceView':'首页 → 长按 WuMind → 游戏',
+    'RootSheetContentView':'值班 → 通知或快捷入口',
+    'WuMindWorkspaceView':'WuMind → 对话',
+    'WuMindStudioHubView':'WuMind → 工作台',
+    'WuMindWorkbenchView':'WuMind → 工作台 → 全部',
+    'WuMindAssetVaultView':'WuMind → 资产',
+    'WuMindWorksView':'WuMind → 资产 → 作品库',
+    'WuMindWorkDetailSheet':'WuMind → 资产 → 作品库 → 作品详情',
+    'WuMindArchivedConversationsSheet':'WuMind → 对话 → 侧栏 → 已归档对话',
+    'WuMindGlobalSearchSheet':'WuMind → 工作台 → 全局检索',
+    'AIProviderListView':'WuMind → 工作台 → 空间与账户 → 全部工具',
+    'AICodeWorkToolsView':'WuMind → 工作台 → 编程、网页或文档',
+    'WuMindProfileTabView':'WuMind → 我的',
+    'WuMindShortDramaView':'WuMind → 工作台 → 短剧',
+    'WuMindPPTStudioView':'WuMind → 工作台 → PPT',
+    'WuMindSpatial3DStudioView':'WuMind → 工作台 → 3D',
+    'AIImageToolView':'WuMind → 工作台 → 图片',
+    'AIVideoToolView':'WuMind → 工作台 → 视频',
+    'AILiveCallView':'WuMind → 工作台 → 实时语音',
+    'AISpeechToolView':'WuMind → 工作台 → 音频',
+    'DeepSeekTenderView':'WuMind → 工作台 → 标书',
+    'WuMindAgentWorkspaceView':'WuMind → 工作台 → 智能体',
+    'WuMindSettingsSheet':'WuMind → 我的 → Yong 设置',
+    'WuMindModelHubSheet':'WuMind → 我的 → 模型中心',
+    'WuMindWalletSheet':'WuMind → 我的 → 充值与账单',
+    'WuMindAdminBillingView':'值班 → 设置 → 商业计费管理',
+    'WuMindAdminUserDetailPage':'值班 → 设置 → 商业计费管理 → 用户与账单 → 用户详情',
+    'AllFeaturesView':'值班 → 全部功能',
+    'TodayView':'值班 → 今天',
+    'CalendarView':'值班 → 日历',
+    'StatsHubView':'值班 → 统计',
+    'SettingsView':'值班 → 设置',
+    'PassPlanView':'值班 → 全部功能 → 发数传计划',
+    'PassPlanOperatorsView':'值班 → 发数传计划 → 地面站与运营商',
+    'GroundStationRuleEditorView':'值班 → 发数传计划 → 地面站与运营商 → 添加或编辑',
+    'GamesHomeView':'WuMind → 工作台 → 游戏',
+}
+KINDS = {
+    'sheet':'面板', 'fullScreenCover':'全屏', 'popover':'浮层', 'alert':'警告框',
+    'confirmationDialog':'确认面板', 'contextMenu':'长按菜单', 'Menu':'菜单',
+    'fileImporter':'导入', 'fileExporter':'导出', 'photosPicker':'照片选取', 'PhotosPicker':'照片选取',
+    'NavigationLink':'导航', 'navigationDestination':'导航目标', 'feature':'功能目录',
+    'ShareLink':'分享', 'quickLookPreview':'快速预览', 'SharePreview':'分享预览',
+    'DisclosureGroup':'展开面板', 'navigationLink':'导航', 'LocationButton':'定位请求',
+}
+# Independent layout states rendered without a sheet or navigation link.
+STATES = {
+    'WuMindShortDramaView': ['剧本', '角色场景', '分镜', '剪辑', '成片'],
+    'WuMindPPTStudioView':['新建演示文稿', '当前页预览', '大纲', '本页编辑', '导出与分享'],
+    'WuMindSpatial3DStudioView':['场景视口','创作','已选对象','交付文件','场景层级'],
+    'WorkspaceLauncherHomeView':['值班', 'WuMind', '长按 WuMind → 游戏'],
+    'WuMindAssetVaultView':['作品库', '角色资产库'],
+    'WuMindStudioHubView':['全部','视频','短剧','图片'],
+    'WuMindWorkbenchView':['搜索工具','创作模板','继续编辑','任务记录','空间与账户','最近作品'],
+    'AICodeWorkToolsView':['编程', '网页（同编程）', '文档（办公）'],
+    'WuMindWalletSheet':['余额','兑换码','充值','最近账单'],
+    'WuMindAdminUserDetailPage':['直接加余额','管理员免充值权限'],
+    'WuMindAdminPricingPage':['核对价格变动','启用管理'],
+    'SettingsView':['账号与同步','提醒','微信推送','外观与显示','管理员工具'],
+    'GroundStationRuleEditorView':['添加地面站','编辑地面站','保存校验','删除确认'],
+}
+LINKS = {
+    'wumind/chat/{uuid}':'当前账号的对话', 'wumind/work/{id}':'当前账号的作品',
+    'wumind/works':'作品库', 'wumind/new':'新对话', 'wumind/voice':'实时语音',
+    **{'wumind/studio/' + slug: title for slug, title in [
+        ('image','画室'),('video','视频'),('ppt','幻灯片'),('3d','3D 空间'),
+        ('spatial3d','3D 空间'),('code','编程'),('tender','投标草稿'),('{其他}','工作台'),
+    ]},
+    'day/{date}':'指定日期', 'managed-calendar/{date}':'人员日历',
+    **{'capture/' + slug:title for slug,title in [
+        ('photo','拍照'), ('record','录音'), ('note','记一笔'), ('plan','拍数传计划'), ('sync','同步排班'),
+    ]},
+    'forecast':'值班预测', 'rest':'待休变化', 'restTrend':'待休变化',
+    'diagnostics':'诊断', 'site':'原网站', 'checklist/{date}':'当天值班详情（缺日期则今天）',
+}
+# Only describe changes specific to the current review. A shared component is not a page acceptance.
+CHANGES = {
+    'WorkspaceLauncherHomeView':'双入口与自适应布局',
+    'WuMindWorkbenchView':'十项共用目录，恢复模板、续作、任务和管理分组，新增游戏入口',
+    'WuMindStudioHubView':'自适应工作台导航',
+    'WuMindShortDramaView':'五步制作与媒体费用确认',
+    'GroundStationRuleEditorView':'固定保存与错误定位',
+    'WuMindPPTStudioView':'精简新建页，小窗口按高度调整生成操作，文稿信息自动换行',
+    'WuMindSpatial3DStudioView':'视口与操作面板响应式布局',
+    'WuMindWorkspaceView':'长对话与联网流程',
+    'AILiveCallView':'语音服务改动，连接和中断待真机核验',
+    'AIVideoToolView':'工具和生成区适配外观，媒体舞台保留暗底',
+    'WuMindWorksView':'筛选触控区和动态主题，队列共用历史行',
+    'WuMindWorkListCardView':'详情、重试、查询独立操作，查询期间禁止连点',
+    'WuMindWorkbenchTaskQueueSectionView':'复用作品行，横向筛选',
+    'WuMindProfileTabView':'账户换行，管理员入口受限并直达',
+    'WuMindAdminBillingView':'保留原角色判断，数值完整显示',
+    'WuMindAssetVaultView':'角色网格缩放，按缺图数确认费用，逐张保存',
+    'WuMindWalletSheet':'金额、兑换、套餐随字号换行和分栏',
+    'AIImageToolView':'输入与工具区适配浅深色',
+    'AIProviderListView':'共用工作台十项及统一路由',
+    'WuMindVirtualStudioSheet':'适配浅深色',
+    'SettingsView':'入口文案与状态换行',
+    'AllFeaturesView':'简化 WuMind 切换操作',
+    'ShiftTypesView':'关键词换行',
+    'GamesHomeView':'精简装饰标签，放大字体时改为纵向',
+}
+# Mixed sheets/forms have more than one title in the same Swift type.
+LABELS = {
+    'WorkspaceLauncherHomeView':'工作区首页', 'WuMindWorkspaceView':'聊天', 'WuMindProfileTabView':'我的',
+    'WuMindAssetVaultView':'资产', 'WuMindStudioHubView':'工作台', 'WuMindWorkbenchView':'全部工具与任务',
+    'WuMindWorksView':'作品库', 'WuMindWorkDetailSheet':'作品详情', 'SettingsView':'设置',
+    'WuMindSettingsSheet':'Yong 设置', 'WuMindWalletSheet':'Yong 钱包', 'WuMindAdminUserDetailPage':'用户详情',
+    'AICodeWorkToolsView':'编程与办公', 'WuMindShortDramaView':'短剧', 'TodayView':'今天',
+    'GroundStationRuleEditorView':'添加或编辑地面站', 'ShiftTypeEditor':'编辑班次',
+    'WuMindWorkbenchTaskQueueSectionView':'工作台任务', 'WuMindWorkListCardView':'作品行',
+}
+EXTRA_ROUTES = [
+    ('小游戏','首页 → 长按 WuMind → 游戏', 'GamesHomeView'),
+    ('小游戏','值班 → 全部功能 → 小游戏', 'GamesHomeView'),
+    ('小游戏','外部账户 → 游戏', 'GamesHomeView'),
+    ('管理员后台','WuMind → 我的 → 管理员后台', 'WuMindProfileTabView'),
+    ('外部账户','WuMind → 我的（外部账户）', 'ExternalAccountProfileView'),
+    ('网页','WuMind → 工作台 → 网页 → 编程', 'AICodeWorkToolsView'),
+    ('编程','WuMind → 工作台 → 编程', 'AICodeWorkToolsView'),
+    ('办公','WuMind → 工作台 → 文档', 'AICodeWorkToolsView'),
+    ('地面站与运营商','值班 → 全部功能 → 发数传计划 → 地面站与运营商', 'PassPlanOperatorsView'),
+]
+# Hide string and comment bodies while preserving offsets for source links. Interpolation
+# is ignored deliberately. Embedded SwiftUI call sites inside strings must not become routes.
+LEX = re.compile(r'//[^\n]*|/\*.*?\*/|#*""".*?"""#*|#*"(?:\\.|[^"\n\\])*"#*', re.S)
+VIEW = re.compile(r'\b(?:struct|class)\s+(\w+)(?:\s*<[^{}\n]*>)?\s*:\s*[^{}\n]*?\b(View|ViewModifier|UIViewControllerRepresentable|UIViewRepresentable|App|Scene)\b[^{}\n]*\{')
+OPEN = re.compile(r'(?<!\w)(' + '|'.join(KINDS) + r')\s*(?=[({])')
+CALL = re.compile(r'\b([A-Z]\w*)\s*(?:<[^>\n]*>)?\s*[(\{]')
+TITLE = re.compile(r'\.navigationTitle\s*\(\s*"([^"\n]{1,48})"')
+
+def clean_text(text):
+    val = re.sub(r'\\\([^)]*\)', '…', text).strip()
+    return re.sub(r'\s+', ' ', val)[:54]
+
+def inventory():
+    # project.yml excludes Duel*.swift from ShiftReminder (BladeRift target).
+    files = [ROOT / 'App/ShiftApp.swift']
+    files.extend(f for f in sorted((ROOT / 'App/Views').rglob('*.swift')) if not f.name.startswith('Duel'))
+    files += [ROOT / f'App/Services/{name}.swift' for name in ['WorkBuddyPlannerClient', 'WuMindThumbnailCache']]
+    defs, overlays, graph, rows = {}, [], collections.defaultdict(list), []
+    captures, feature_roles = [], {}
+    for f in files:
+        raw = f.read_text()
+        masked = LEX.sub(lambda m: ' ' * len(m.group()), raw)
+        lines = [m.start() for m in re.finditer('\n', raw)]
+        stack, pairs = [], {}
+        for match in re.finditer('[(){}]',masked):
+            if match.group() in '({':
+                stack.append(match.start())
+            elif stack:
+                pairs[stack.pop()] = match.start()
+        defs_in_file = [(m.start(),pairs.get(m.end()-1,len(raw)),m[1],m[2]) for m in VIEW.finditer(masked)]
+        def source(at):
+            return f'{f.name}:{bisect.bisect_left(lines,at)+1}'
+        def parent(at):
+            return next((name for a,b,name,_ in reversed(defs_in_file) if a < at < b), f.stem)
+        if f.name == 'ShiftApp.swift':
+            start = raw.index('static func view(_ name: String)')
+            for case in re.finditer(r'case ((?:"\w+"(?:, )?)+):\s*(?:NavigationStack \{ )?(\w+)\(', raw[start:]):
+                for arg in re.findall(r'"(\w+)"',case[1]):
+                    captures.append((arg,case[2],source(start+case.start())))
+        for lo,hi,name,kind in defs_in_file:
+            body = raw[lo:hi]
+            title = TITLE.search(body)
+            defs[name] = (LABELS.get(name, clean_text(title[1]) if title and '\\(' not in title[1] else name),
+                          source(lo), kind, masked[lo:hi])
+            for call in CALL.finditer(masked,lo,hi):
+                if call[1] != name:
+                    graph[name].append(call[1])
+        for m in OPEN.finditer(masked):
+            kind, part = m[1], m.end()
+            if kind[0].islower() and kind != 'feature' and masked[m.start()-1] != '.':
+                continue
+            if kind == 'feature' and (f.name != 'AllFeaturesView.swift' or 'func ' in raw[max(0,m.start()-6):m.start()]):
+                continue
+            end = pairs.get(part,part)
+            body_at = re.match(r'\s*\{',masked[end+1:]) if masked[part]=='(' else None
+            if body_at:
+                end=pairs.get(end+body_at.end(),end)
+            expr = raw[part:end+1]
+            if kind == 'feature':
+                role = re.search(r'access: \.(\w+)',expr)
+                if role:
+                    feature_roles[source(m.start())] = role[1]
+            label = re.search(r'(?:^\(\s*|(?:Label|Text|Button)\(\s*)"([^"\n]{1,52})"',expr)
+            binding = re.search(r'\$(\w+)',expr)
+            view = next((c[1] for c in CALL.finditer(masked,part,end) if c[1].endswith(('View','Sheet','Editor'))),None)
+            if kind in ('sheet', 'fullScreenCover', 'popover', 'navigationDestination', 'NavigationLink'):
+                title = LABELS.get(view,view) or (binding[1] if binding else None) or (clean_text(label[1]) if label else KINDS[kind])
+            else:
+                title = (clean_text(label[1]) if label else None) or view or (binding[1] if binding else KINDS[kind])
+            overlays.append((parent(m.start()),KINDS[kind],title,source(m.start())))
+    paths = {k:v for k,v in ROUTES.items() if k in defs}
+    q = collections.deque(paths)
+    while q:
+        u=q.popleft()
+        for name in graph[u]:
+            if name in defs and name not in paths:
+                paths[name]=paths[u]+' → '+defs[name][0]
+                q.append(name)
+    def add(name,kind,title,src,path,change):
+        body = defs.get(name,('','','',''))[-1]
+        flags = []
+        if re.search(r'\b(isExternalRestricted|externalTab|externalTabs)\b',body): flags.append('内外部角色分支')
+        if re.search(r'\b(?:isAdmin\w*|manager|canManage\w*|adminToken)\b',body): flags.append('管理权限分支')
+        if re.search(r'\b(?:isLoggedIn|isSignedIn|hasSession|managedSessionToken)\b',body): flags.append('登录分支')
+        if '.preferredColorScheme(' in body: flags.append('指定主题')
+        if name.startswith('WuMindAdmin') or title in ('管理员后台','管理员工具'): flags.append('管理员')
+        if 'WeeklyPermissions' in body: flags.append('部门权限分支')
+        if src in feature_roles: flags.append('管理员' if feature_roles[src]=='admin' else '管理者及以上')
+        if kind=='深链' and not path.startswith('shiftreminder://wumind/'): flags.append('内部身份')
+        if kind=='演示启动': flags.append('仅演示参数')
+        rows.append([title,kind,path, '、'.join(flags) or '继承入口条件',change,'静态登记，未上机验收',name,src])
+    for name,(title,source,kind,body) in defs.items():
+        path=paths.get(name,'待核对父入口 → '+name)
+        page='页面' if '.navigationTitle(' in body or name in ROUTES or name.endswith(('Sheet','Editor')) else '子视图或组件'
+        common = '复用列表或卡片样式' if re.search(r'\.appList\(|\.card\(|\bAppSectionCard\b',body) else '仅盘点'
+        if common == '仅盘点' and 'WuMindStudioTheme.' in body:
+            common = '引用统一主题，未逐控件验收'
+        add(name,page,title,source,path,CHANGES.get(name,common))
+        for state in STATES.get(name,[]):
+            add(name,'页内状态',state,source,path+' → '+state,CHANGES.get(name,'仅盘点'))
+    for name,kind,title,src in overlays:
+        add(name,kind,title,src,paths.get(name,'待核对父入口 → '+name)+' → '+title,'入口登记')
+    for title,via,name in EXTRA_ROUTES:
+        add(name,'其他入口',title,defs[name][1],via,CHANGES.get(name,'入口登记'))
+    for name,view,loc in captures:
+        title = defs.get(view,(view,))[0]
+        add(view,'演示启动',title,loc,'演示启动 -demo -screen '+name,'截图目录仅限显式演示启动')
+    for link,target in LINKS.items():
+        source='WuMindView.swift' if link.startswith('wumind/studio/') else ('WuMindSpotlightAndActivityPolicy.swift' if link.startswith('wumind/') else 'ShiftApp.swift')
+        add('RootView','深链',target,source,'shiftreminder://'+link,'路由登记')
+    for title,via in [('当前账号的对话或作品','Spotlight'),('工作留痕或数传计划','文件打开'),('乱斗资源包导入','打开 .arenapack'),('通知目标','通知中心')]:
+        add('RootView','系统入口',title,'ShiftApp.swift',via+' → '+title,'路由登记')
+    return sorted(rows,key=lambda r:(r[2],r[7]))
+
+def check_routes(rows):
+    """Offline consistency guards. These do not claim to verify runtime behavior."""
+    views = ROOT / 'App/Views'
+    providers = (views / 'AIProviderListView.swift').read_text()
+    routes = re.findall(r'\.init\(destination: \.(\w+),.*workbenchID: "([^"]+)"', providers)
+    existing = {'image','video','ppt','spatial3d','tender','code','live','speech','work','agentOS'}
+    if not existing <= {key for key,_ in routes} or len(set(x[1] for x in routes)) != len(routes):
+        sys.exit('工作台旧工具缺失或入口标识重复')
+    if any(f'case .{key}:' not in providers[providers.index('var page: some View'):] for key,_ in routes):
+        sys.exit('工作台缺少对应页面')
+    workbench = (views / 'WuMindWorkbenchView.swift').read_text()
+    launcher = (views / 'WorkspaceLauncherHomeView.swift').read_text()
+    if re.findall(r'workspace\("([^"]+)"',launcher) != ['值班','WuMind']:
+        sys.exit('首页工作区与约定不符')
+    if not all(token in workbench for token in ('WuMindStudioLink.all', 'onOpenTool(link.destination)',
+            'WuMindWorkbenchActivityPanelView(', 'wumind.quick.games', 'wumind.quick.drama')):
+        sys.exit('工作台未挂载完整工具目录或快捷入口')
+    if 'workspace.home.games' not in launcher or '.contextMenu' not in launcher:
+        sys.exit('首页缺少长按游戏入口')
+    for filename in ('WuMindView', 'WuMindWorkspaceSections', 'WuMindWorkbenchView',
+                     'WuMindProfileTabView', 'WuMindAssetVaultView', 'WuMindStudioHubView'):
+        if '.preferredColorScheme(.dark)' in (views / (filename+'.swift')).read_text():
+            sys.exit(filename+' 可能强制深色主题')
+    registered = {r[6] for r in rows if r[1] == '页面'}
+    if set(ROUTES) - registered:
+        sys.exit(f'需要更新静态入口 {sorted(set(ROUTES)-registered)}')
+    if any(x.startswith(('=', '+', '-', '@', '\t')) for r in rows for x in r):
+        sys.exit('清单字段可能被表格软件解释为公式，请核对源文案')
+
+def main():
+    cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--check', action='store_true')
+    args=cli.parse_args()
+    rows=inventory()
+    check_routes(rows)
+    out=io.StringIO()
+    writer=csv.writer(out,lineterminator='\n')
+    writer.writerow(['页面','类型','入口路径或静态调用链','权限与主题线索','改动','验证状态','所属视图','代码位置'])
+    writer.writerows(rows)
+    if args.check:
+        if not DEST.exists() or DEST.read_text() != out.getvalue():
+            sys.exit('页面清单已变更，请运行 python3 scripts/yong_page_inventory.py 并检查差异')
+    else:
+        DEST.parent.mkdir(exist_ok=True)
+        DEST.write_text(out.getvalue())
+    print(len(rows),'条',dict(collections.Counter(x[1] for x in rows)))
+if __name__=='__main__':
+    main()
