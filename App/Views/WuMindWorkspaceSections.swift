@@ -3494,7 +3494,7 @@ struct WuMindWorkspaceSheetsGroupAModifier: ViewModifier {
                 )
             }
             .fullScreenCover(isPresented: $showingRealtimeCall) {
-                AILiveCallView(autoConnectOnAppear: true) {
+                AILiveCallView(autoConnectOnAppear: true, isTemporaryChat: isTemporaryChat) {
                     showingRealtimeCall = false
                 }
             }

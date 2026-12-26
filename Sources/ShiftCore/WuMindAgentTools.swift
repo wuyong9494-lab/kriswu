@@ -30,6 +30,7 @@ public enum WuMindAgentTools {
     // MARK: - 0. Live Web Search & Deep Research (Own API: Tavily / Brave / DuckDuckGo Fallback)
 
     public static func formatSearchObservation(query: String, provider: String, results: [WuMindWebSearchResult]) -> String {
+        let results = usableSearchResults(results)
         guard !results.isEmpty else {
             return "【联网搜索：\(query)（\(provider) · 无结果）】未找到直接匹配结果，请不要编造来源或细节；如实告知用户未查到公开结果。"
         }
@@ -199,8 +200,25 @@ public enum WuMindAgentTools {
         return true
     }
 
+    /// A title and a link alone provide no evidence. A successful full-text flag
+    /// without any body must not be reported as a verified read.
+    public static func usableSearchResults(_ results: [WuMindWebSearchResult]) -> [WuMindWebSearchResult] {
+        results.compactMap { item in
+            let url = item.url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isUsableSearchURL(url) else { return nil }
+            let snippet = item.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+            let full = item.extractedText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let hasBody = item.isFullTextRead && !full.isEmpty
+            guard hasBody || !snippet.isEmpty else { return nil }
+            return .init(title: item.title, url: url, snippet: snippet, publishedDate: item.publishedDate,
+                         readStatus: hasBody ? "full_text" : (item.isFetchFailed ? "fetch_failed" : "snippet_only"),
+                         extractedText: hasBody ? full : nil, fetchError: item.fetchError)
+        }
+    }
+
     private static func directSearchResult(query: String, provider: String, items: [WuMindWebSearchResult]) -> ToolResult {
-        ToolResult(
+        let items = usableSearchResults(items)
+        return ToolResult(
             succeeded: !items.isEmpty,
             summary: items.isEmpty ? "\(provider) 未搜到有效结果" : "\(provider) 搜得 \(items.count) 条 · 仅摘要",
             observationText: formatSearchObservation(query: query, provider: provider, results: items),
@@ -254,7 +272,7 @@ public enum WuMindAgentTools {
     public static func validateExternalHTTPSURL(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
-              url.scheme?.lowercased() == "https",
+              url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
               let host = url.host?.lowercased(),
               !host.isEmpty else {
             return nil
@@ -322,7 +340,9 @@ public enum WuMindAgentTools {
             return ToolResult(
                 succeeded: true,
                 summary: "已读取 \(url.host ?? "网页")（\(bounded.count) 字）",
-                observationText: "【网页抓取结果：\(url.absoluteString)】\n\(bounded)"
+                observationText: "【网页抓取结果：\(url.absoluteString)】\n\(bounded)",
+                searchResults: [.init(title: url.host ?? "网页", url: url.absoluteString,
+                                      snippet: String(bounded.prefix(240)), readStatus: "full_text", extractedText: bounded)]
             )
         } catch {
             return ToolResult(

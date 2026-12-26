@@ -152,6 +152,17 @@ public struct WuMindWebCitation: Codable, Identifiable, Equatable, Hashable, Sen
     public var url: String
     public var snippet: String
     public var verifiedRead: Bool
+    public var fetchFailed: Bool?
+
+    public var sourceURL: URL? {
+        guard WuMindAgentTools.isUsableSearchURL(url) else { return nil }
+        return URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    public var sourceLabel: String {
+        guard let host = sourceURL?.host else { return "链接不可用" }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -159,7 +170,8 @@ public struct WuMindWebCitation: Codable, Identifiable, Equatable, Hashable, Sen
         domain: String,
         url: String,
         snippet: String = "",
-        verifiedRead: Bool = false
+        verifiedRead: Bool = false,
+        fetchFailed: Bool? = nil
     ) {
         self.id = id
         self.title = title
@@ -167,6 +179,7 @@ public struct WuMindWebCitation: Codable, Identifiable, Equatable, Hashable, Sen
         self.url = url
         self.snippet = snippet
         self.verifiedRead = verifiedRead
+        self.fetchFailed = fetchFailed
     }
 }
 

@@ -43,7 +43,7 @@ struct WuMindGeminiVoiceView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, DS.Space.m)
             if mode == .openAIRealtime {
-                NavigationStack { AILiveCallView() }
+                NavigationStack { AILiveCallView(isTemporaryChat: isTemporaryChat) }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: DS.Space.m) {

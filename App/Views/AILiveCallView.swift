@@ -34,6 +34,7 @@ struct AILiveVoiceTelemetry: Equatable {
 @MainActor
 struct AILiveCallView: View {
     var autoConnectOnAppear: Bool = false
+    var isTemporaryChat: Bool = false
     var onDismiss: (() -> Void)? = nil
 
     @Environment(\.scenePhase) private var phase
@@ -49,7 +50,11 @@ struct AILiveCallView: View {
     @AppStorage("wumind.live.voicePersona") private var selectedVoiceID = "alloy"
     @AppStorage("wumind.live.carryChatContext") private var carryChatContext = true
     @AppStorage("wumind.live.saveTranscriptToChat") private var saveTranscriptToChat = true
-    @State private var savedBannerText: String? = nil
+    @State private var transcriptSessionID: UUID?
+    @State private var transcriptConversationID: UUID?
+    @State private var transcriptModel = ""
+    @State private var transcriptVoice = ""
+    @State private var transcriptRoute = ""
 
     private var phaseColor: Color {
         switch call.callPhase {
@@ -80,10 +85,13 @@ struct AILiveCallView: View {
     }
 
     private var activeContextSummary: String? {
-        let seed = wmStore.voiceSeedContext()
+        guard !isTemporaryChat else { return nil }
+        // Rendering a transcript delta must never encode the entire attachment set.
+        let count = min(3, wmStore.recentVoiceTurns.count)
+        let files = wmStore.pendingAttachments.count
         var parts: [String] = []
-        if seed.priorTurnCount > 0 { parts.append("\(seed.priorTurnCount) 轮历史") }
-        if seed.attachmentCount > 0 { parts.append("\(seed.attachmentCount) 个附件") }
+        if count > 0 { parts.append("最近 \(count) 轮历史") }
+        if files > 0 { parts.append("\(files) 个附件") }
         return parts.isEmpty ? nil : "当前对话含 \(parts.joined(separator: " · "))"
     }
 
@@ -153,17 +161,13 @@ struct AILiveCallView: View {
                                 .font(DS.Font.body)
                                 .textSelection(.enabled)
                             HStack {
-                                if let savedBannerText {
-                                    Label(savedBannerText, systemImage: "checkmark.circle.fill")
-                                        .font(DS.Font.caption.weight(.semibold))
-                                        .foregroundStyle(DS.Palette.success)
-                                } else if call.hasSavedCurrentCall {
+                                if call.hasSavedCurrentCall {
                                     Label("已写入当前对话", systemImage: "checkmark.circle.fill")
                                         .font(DS.Font.caption.weight(.semibold))
                                         .foregroundStyle(DS.Palette.success)
                                 }
                                 Spacer()
-                                if !call.fullTranscriptEntries.isEmpty && !call.hasSavedCurrentCall {
+                                if !isTemporaryChat, !call.active, !call.fullTranscriptEntries.isEmpty, !call.hasSavedCurrentCall {
                                     Button {
                                         persistTranscriptEntries(call.fullTranscriptEntries)
                                     } label: {
@@ -208,19 +212,24 @@ struct AILiveCallView: View {
                         .accessibilityIdentifier("ai.live.voicePersona")
                     }
                     Divider()
-                    VStack(alignment: .leading, spacing: 2) {
-                        Toggle("携带当前对话上下文", isOn: $carryChatContext)
-                            .disabled(call.active)
-                            .accessibilityIdentifier("ai.live.carryContext")
-                        if let activeContextSummary {
-                            Text(activeContextSummary)
-                                .font(DS.Font.caption)
-                                .foregroundStyle(.secondary)
+                    if isTemporaryChat {
+                        Text("临时通话不读取已有对话，也不会保存字幕。")
+                            .font(DS.Font.caption)
+                    } else {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Toggle("携带当前对话上下文", isOn: $carryChatContext)
+                                .disabled(call.active)
+                                .accessibilityIdentifier("ai.live.carryContext")
+                            if let activeContextSummary {
+                                Text(activeContextSummary)
+                                    .font(DS.Font.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        Divider()
+                        Toggle("挂断自动写入当前对话", isOn: $saveTranscriptToChat)
+                            .accessibilityIdentifier("ai.live.autoSaveTranscript")
                     }
-                    Divider()
-                    Toggle("挂断自动写入当前对话", isOn: $saveTranscriptToChat)
-                        .accessibilityIdentifier("ai.live.autoSaveTranscript")
                     Divider()
                     DisclosureGroup(isExpanded: $showPipelineTrace) {
                         VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -285,23 +294,25 @@ struct AILiveCallView: View {
         .onAppear {
             keyAvailable = !useManagedGateway && Keychain.providerChatAPIKey(.openAI) != nil
             call.setForeground(phase == .active)
-            call.onTranscriptReadyToSave = { entries in
-                guard saveTranscriptToChat else { return }
-                persistTranscriptEntries(entries)
-            }
             if autoConnectOnAppear && !didAttemptAutoConnect && isReadyToCall && phase == .active {
                 didAttemptAutoConnect = true
-                if useManagedGateway || wmStore.selectedProvider == .openAI {
-                    startSelectedCall()
-                } else {
-                    confirmation = true
-                }
+                confirmation = true
             }
         }
         .onDisappear { call.hangUp() }
-        .onChange(of: wmStore.activeDataDestinationLabel) { _ in call.hangUp(reason: "调用通道已改变，请重新连接。") }
-        .onChange(of: wmStore.managedAccountID) { _ in
-            if call.connected && useManagedGateway { call.hangUp(reason: "登录账号已改变，请重新连接。") }
+        .onChange(of: wmStore.activeDataDestinationLabel) { _ in
+            confirmation = false
+            keyAvailable = !useManagedGateway && Keychain.providerChatAPIKey(.openAI) != nil
+            if call.active { call.hangUp(reason: "调用通道已改变，请重新连接。", isFailure: true) }
+        }
+        .onChange(of: wmStore.managedSessionID) { _ in
+            confirmation = false
+            call.discardForContextChange()
+        }
+        .onChange(of: wmStore.activeConversationID) { _ in
+            guard !isTemporaryChat, !call.hasSavedCurrentCall else { return }
+            confirmation = false
+            call.discardForContextChange()
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification).receive(on: DispatchQueue.main)) { _ in
             if call.active { call.hangUp(reason: "系统音频服务已重置，请重新连接。", isFailure: true) }
@@ -331,13 +342,13 @@ struct AILiveCallView: View {
         .sheet(isPresented: $showingKey) {
             ProviderKeyView(provider: .openAI) { keyAvailable = $0 }
         }
-        .alert("开始实时语音通话？", isPresented: $confirmation) {
+        .alert(call.callPhase == .disconnected ? "重新连接实时语音？" : "开始实时语音通话？", isPresented: $confirmation) {
             Button("开始通话") {
                 startSelectedCall()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("当前通道：\(activeRouteLabel)。音色：\(AILiveProtocol.VoicePersona.displayLabel(for: selectedVoiceID))。你和附近的声音会通过加密 WebSocket 实时传输，离开页面自动断开。")
+            Text("当前通道：\(activeRouteLabel)。音色：\(AILiveProtocol.VoicePersona.displayLabel(for: selectedVoiceID))。每次连接都会开启新通话，可能单独计费。你和附近的声音将通过加密 WebSocket 传输，离开页面自动断开。")
         }
     }
 
@@ -357,8 +368,8 @@ struct AILiveCallView: View {
     }
 
     private func buildVoiceContextInstructions() -> String? {
-        guard carryChatContext else { return nil }
-        let seed = wmStore.voiceSeedContext()
+        guard !isTemporaryChat, carryChatContext else { return nil }
+        let seed = wmStore.voiceSeedContext(includeImages: false)
         var sections: [String] = []
         if let summary = seed.attachmentSummary, !summary.isEmpty {
             sections.append(String(summary.prefix(600)))
@@ -376,9 +387,11 @@ struct AILiveCallView: View {
     }
 
     private func persistTranscriptEntries(_ entries: [AILiveTranscriptEntry]) {
-        guard !entries.isEmpty, !call.hasSavedCurrentCall else { return }
-        let voiceName = AILiveProtocol.VoicePersona.displayLabel(for: selectedVoiceID)
-        let modelName = model?.displayName ?? "Realtime"
+        guard !isTemporaryChat, !entries.isEmpty, !call.hasSavedCurrentCall,
+              transcriptSessionID == wmStore.managedSessionID,
+              transcriptConversationID == wmStore.activeConversationID else { return }
+        let voiceName = transcriptVoice
+        let modelName = transcriptModel
         let userLines = entries.filter { $0.role == "user" }.map(\.text)
         let assistantLines = entries.filter { $0.role == "assistant" }.map(\.text)
         let question: String
@@ -390,14 +403,18 @@ struct AILiveCallView: View {
             question = "🎙️ 实时语音通话记录（\(modelName) · \(voiceName)）"
             answer = (assistantLines.isEmpty ? userLines : assistantLines).joined(separator: "\n\n")
         }
-        wmStore.appendCompletedVoiceExchange(question: question, answer: answer)
+        wmStore.appendCompletedVoiceExchange(question: question, answer: answer, realtimeModel: modelName,
+                                             realtimeRoute: transcriptRoute)
         call.markCurrentCallSaved()
-        savedBannerText = "已写入当前对话"
     }
 
     private func startSelectedCall() {
-        guard phase == .active, isReadyToCall, let model else { return }
-        savedBannerText = nil
+        guard phase == .active, !call.active, isReadyToCall, let model else { return }
+        transcriptSessionID = wmStore.managedSessionID
+        transcriptConversationID = wmStore.activeConversationID
+        transcriptModel = model.displayName
+        transcriptVoice = AILiveProtocol.VoicePersona.displayLabel(for: selectedVoiceID)
+        transcriptRoute = activeRouteLabel
         let instructions = buildVoiceContextInstructions()
         call.onTranscriptReadyToSave = { entries in
             guard saveTranscriptToChat else { return }
@@ -405,8 +422,15 @@ struct AILiveCallView: View {
         }
         if useManagedGateway {
             call.beginManaged(model: model, store: wmStore, voice: selectedVoiceID, instructions: instructions)
-        } else if let key = Keychain.providerChatAPIKey(.openAI) {
-            call.beginOwnAPI(model: model, apiKey: key, customBaseURL: AIProviderEndpoints.baseURL(for: .openAI), voice: selectedVoiceID, instructions: instructions)
+        } else {
+            let baseURL = AIProviderEndpoints.baseURL(for: .openAI)
+            guard let key = Keychain.providerChatAPIKey(.openAI, baseURL: baseURL) else {
+                call.onTranscriptReadyToSave = nil
+                keyAvailable = false
+                showingKey = true
+                return
+            }
+            call.beginOwnAPI(model: model, apiKey: key, customBaseURL: baseURL, voice: selectedVoiceID, instructions: instructions)
         }
     }
 }
@@ -462,6 +486,9 @@ private final class LiveNetworkConnection: AILiveConnection {
     let session: URLSession
     let socket: URLSessionWebSocketTask
     private let monitor = NWPathMonitor()
+    private var heartbeat: Task<Void, Never>?
+    private var waitingForPong = false
+    private var transportFailure: URLError?
 
     init(request: URLRequest, protocols: [String]?) throws {
         let config = URLSessionConfiguration.ephemeral
@@ -479,19 +506,53 @@ private final class LiveNetworkConnection: AILiveConnection {
             socket = session.webSocketTask(with: request)
         }
         socket.maximumMessageSize = AILiveProtocol.maximumServerEventBytes
-        let callSocket = socket
-        monitor.pathUpdateHandler = { path in
-            if path.status == .unsatisfied {
-                callSocket.cancel(with: .goingAway, reason: nil)
-            }
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .unsatisfied else { return }
+            Task { @MainActor [weak self] in self?.disconnect(.notConnectedToInternet) }
         }
         monitor.start(queue: DispatchQueue(label: "wumind.voice.network"))
         socket.resume()
+        // Detect a silent half-open connection, including when the mic is muted.
+        // A ping never creates a replacement socket or submits another model turn.
+        heartbeat = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+                guard let self, self.socket.state == .running else { return }
+                guard !self.waitingForPong else { self.disconnect(.timedOut); return }
+                self.waitingForPong = true
+                self.socket.sendPing { [weak self] error in
+                    Task { @MainActor [weak self] in
+                        self?.waitingForPong = false
+                        if error != nil { self?.disconnect(.networkConnectionLost) }
+                    }
+                }
+            }
+        }
     }
 
-    func read() async throws -> URLSessionWebSocketTask.Message { try await socket.receive() }
+    private func disconnect(_ code: URLError.Code) {
+        guard heartbeat != nil, transportFailure == nil else { return }
+        transportFailure = URLError(code)
+        socket.cancel(with: .goingAway, reason: nil)
+    }
+
+    func read() async throws -> URLSessionWebSocketTask.Message {
+        do { return try await socket.receive() }
+        catch {
+            if let transportFailure { throw transportFailure }
+            switch (socket.response as? HTTPURLResponse)?.statusCode {
+            case 401: throw AILiveProtocolError.unauthorized
+            case 403: throw AILiveProtocolError.unpermitted
+            case 429: throw AILiveProtocolError.rateLimited
+            default: throw error
+            }
+        }
+    }
     func write(_ data: Data) async throws { try await socket.send(.string(String(decoding: data, as: UTF8.self))) }
     func close() {
+        heartbeat?.cancel()
+        heartbeat = nil
+        monitor.pathUpdateHandler = nil
         monitor.cancel()
         socket.cancel(with: .normalClosure, reason: nil)
         session.invalidateAndCancel()
@@ -559,11 +620,18 @@ final class AILiveCallController: ObservableObject {
     private var userSpeaking = false
     private var omitNoiseReduction = false
     private var sentSessionUpdate = false
+    private var managedCall = false
     private var selectedVoice = "alloy"
     private var sessionInstructions: String? = nil
     private var currentAssistantBuffer = ""
 
     func setForeground(_ value: Bool) { foreground = value }
+
+    func discardForContextChange() {
+        onTranscriptReadyToSave = nil
+        if active { hangUp(reason: "账号或对话已改变，请重新连接。", isFailure: true) }
+        resetTranscriptState()
+    }
 
     func markCurrentCallSaved() {
         hasSavedCurrentCall = true
@@ -597,6 +665,8 @@ final class AILiveCallController: ObservableObject {
         telemetry = AILiveVoiceTelemetry()
         needsMicrophoneSettings = false
         omitNoiseReduction = true
+        managedCall = true
+        let sessionID = store.managedSessionID
         callPhase = .connecting
         status = "等待麦克风授权…"
 
@@ -612,22 +682,25 @@ final class AILiveCallController: ObservableObject {
             self.status = "正在连接 WUMIND 实时语音网关…"
             self.startConnectTimer(generation)
             do {
-                let userToken = try await store.ensureManagedAccount()
+                guard store.managedSessionID == sessionID, store.channel == .managed else { throw CancellationError() }
+                let request = try await store.managedRequest()
                 guard self.id == generation, !Task.isCancelled else { return }
-                guard store.managedSessionToken == userToken else { throw WuMindGatewayClient.GatewayError.unauthorized }
-                let gwURL = try WuMindGatewayClient.normalizedGatewayURL(store.gatewayBaseURL)
+                guard request.sessionID == sessionID, store.channel == .managed else { self.discardForContextChange(); return }
+                let gwURL = try WuMindGatewayClient.normalizedGatewayURL(request.gateway)
                 let req = try AILiveProtocol.directWebSocketRequest(
                     model: model,
                     baseURL: gwURL.absoluteString,
-                    bearerToken: userToken
+                    bearerToken: request.token
                 )
                 try await self.runSocket(req, generation: generation)
             } catch is CancellationError {
                 self.fail(generation, "连接已取消")
-            } catch let error as LocalizedError {
-                self.fail(generation, (error as? AILiveProtocolError) == .unauthorized ? "内置语音授权失败，请重新登录或联系管理员。" : (error.errorDescription ?? "WUMIND 实时语音连接失败。"))
+            } catch let error as AILiveProtocolError {
+                self.fail(generation, self.protocolMessage(error))
+            } catch let error as WuMindGatewayClient.GatewayError {
+                self.fail(generation, error.errorDescription ?? "内置语音连接失败。")
             } catch {
-                self.fail(generation, "WUMIND 实时语音连接中断（\(error.localizedDescription)）。")
+                self.fail(generation, self.transportMessage(error))
             }
         }
     }
@@ -645,6 +718,7 @@ final class AILiveCallController: ObservableObject {
         resetTranscriptState()
         telemetry = AILiveVoiceTelemetry()
         needsMicrophoneSettings = false
+        managedCall = false
         let cleanCustomBase = customBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines)
         let useDirectRelay: Bool
         do { useDirectRelay = try !AILiveProtocol.usesOfficialHandshake(baseURL: cleanCustomBase) }
@@ -694,8 +768,24 @@ final class AILiveCallController: ObservableObject {
             } catch let error as MultiProviderAIError {
                 self.fail(generation, error.errorDescription ?? "未能连接实时语音服务。")
             } catch {
-                self.fail(generation, "实时语音连接中断（\(error.localizedDescription)）。请检查网络、模型（\(model.id)）及实时语音权限。")
+                self.fail(generation, self.transportMessage(error))
             }
+        }
+    }
+
+    private func protocolMessage(_ error: AILiveProtocolError) -> String {
+        if managedCall && error == .unauthorized { return "内置语音授权失败，请重新登录或联系管理员。" }
+        return error.errorDescription ?? "实时语音服务端结束了通话。"
+    }
+
+    private func transportMessage(_ error: Error) -> String {
+        switch (error as? URLError)?.code {
+        case .notConnectedToInternet, .networkConnectionLost:
+            return "网络已断开，麦克风已关闭。网络恢复后可重新连接。"
+        case .timedOut:
+            return "实时语音连接超时。请检查网络后重新连接。"
+        default:
+            return "实时语音连接中断。请检查网络与模型权限后重新连接。"
         }
     }
 
@@ -841,7 +931,7 @@ final class AILiveCallController: ObservableObject {
                 status = muted ? "麦克风已静音" : "请继续说话"
             }
         case .failure(let error):
-            fail(generation, error.errorDescription ?? "实时语音服务端结束了通话。")
+            fail(generation, protocolMessage(error))
         case .unhandled:
             break
         }
@@ -1007,8 +1097,11 @@ final class AILiveCallController: ObservableObject {
         active = false
         callPhase = isFailure ? .disconnected : .idle
         status = reason
+        sessionInstructions = nil
+        let save = onTranscriptReadyToSave
+        onTranscriptReadyToSave = nil
         if !hasSavedCurrentCall && !fullTranscriptEntries.isEmpty {
-            onTranscriptReadyToSave?(fullTranscriptEntries)
+            save?(fullTranscriptEntries)
         }
     }
 }

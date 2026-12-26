@@ -129,17 +129,18 @@ extension WuMindStore {
         guard hasGatewayURL else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
         isSyncingCloud = true
         defer { isSyncingCloud = false }
-        let token = try await ensureManagedAccount()
+        let request = try await managedRequest()
         let encrypted = try exportEncryptedBackupEnvelope(passphrase: passphrase)
         let nextVersion = cloudSyncVersion + 1
         let devName = UIDevice.current.name
         let ack = try await WuMindGatewayClient().pushCloudSyncSnapshot(
-            gatewayURL: gatewayBaseURL,
-            userToken: token,
+            gatewayURL: request.gateway,
+            userToken: request.token,
             encryptedPayload: encrypted,
             version: nextVersion,
             deviceName: devName
         )
+        try validateManagedRequest(request)
         cloudSyncVersion = ack.version
         lastCloudSyncAt = Date()
         lastCloudSyncDevice = devName
@@ -151,8 +152,9 @@ extension WuMindStore {
         guard hasGatewayURL else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
         isSyncingCloud = true
         defer { isSyncingCloud = false }
-        let token = try await ensureManagedAccount()
-        let env = try await WuMindGatewayClient().pullCloudSyncSnapshot(gatewayURL: gatewayBaseURL, userToken: token)
+        let request = try await managedRequest()
+        let env = try await WuMindGatewayClient().pullCloudSyncSnapshot(gatewayURL: request.gateway, userToken: request.token)
+        try validateManagedRequest(request)
         guard env.hasSnapshot, let payload = env.encryptedPayload, !payload.isEmpty else {
             return 0
         }
@@ -164,19 +166,23 @@ extension WuMindStore {
     }
 
     func createDevicePairingCode() async throws -> WuMindSyncPairingCode {
-        let token = try await ensureManagedAccount()
-        return try await WuMindGatewayClient().createPairingCode(gatewayURL: gatewayBaseURL, userToken: token)
+        let request = try await managedRequest()
+        let code = try await WuMindGatewayClient().createPairingCode(gatewayURL: request.gateway, userToken: request.token)
+        try validateManagedRequest(request)
+        return code
     }
 
     func claimDevicePairingCode(_ code: String) async throws -> WuMindRegistration {
         guard hasGatewayURL else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
         let gateway = gatewayBaseURL
         let owner = currentStorageOwnerID
+        let sessionID = managedSessionID
         let reg = try await WuMindGatewayClient().claimPairingCode(gatewayURL: gateway, code: code)
-        guard gatewayBaseURL == gateway, owner == currentStorageOwnerID,
+        guard !Task.isCancelled, sessionID == managedSessionID, gatewayBaseURL == gateway, owner == currentStorageOwnerID,
               Keychain.setWuMindGatewayUserToken(reg.userToken, gateway: gateway, accountID: reg.userID) else {
             throw WuMindGatewayClient.GatewayError.unauthorized
         }
+        if managedAccountID == reg.userID { invalidateManagedSession() }
         managedAccountID = reg.userID
         managedBalanceYuan = reg.balanceYuan
         if let name = reg.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
@@ -196,6 +202,9 @@ extension WuMindStore {
         }
         scheduleSave()
         try? await refreshManagedAccount()
+        guard gateway == gatewayBaseURL, reg.userID == managedAccountID, reg.userToken == managedSessionToken else {
+            throw WuMindGatewayClient.GatewayError.unauthorized
+        }
         return reg
     }
 
@@ -204,8 +213,9 @@ extension WuMindStore {
     @discardableResult
     func pullCloudCronResults() async throws -> Int {
         guard hasGatewayURL else { return 0 }
-        let token = try await ensureManagedAccount()
-        let remote = try await WuMindGatewayClient().fetchCloudSchedules(gatewayURL: gatewayBaseURL, userToken: token)
+        let request = try await managedRequest()
+        let remote = try await WuMindGatewayClient().fetchCloudSchedules(gatewayURL: request.gateway, userToken: request.token)
+        try validateManagedRequest(request)
         var imported = 0
         var stateChanged = false
 
@@ -291,32 +301,39 @@ extension WuMindStore {
     }
 
     func createManagedPaymentOrder(amountYuan: Double, channel: String) async throws -> WuMindPaymentOrder {
-        let token = try await ensureManagedAccount()
+        let request = try await managedRequest()
         let order = try await WuMindGatewayClient().createPaymentOrder(
-            gatewayURL: gatewayBaseURL,
-            userToken: token,
+            gatewayURL: request.gateway,
+            userToken: request.token,
             amountYuan: amountYuan,
             channel: channel
         )
+        try validateManagedRequest(request)
         managedPaymentOrders.insert(order, at: 0)
         return order
     }
 
     func refreshManagedPaymentOrders() async throws {
-        let token = try await ensureManagedAccount()
-        managedPaymentOrders = try await WuMindGatewayClient().fetchPaymentOrders(
-            gatewayURL: gatewayBaseURL,
-            userToken: token
+        let request = try await managedRequest()
+        let orders = try await WuMindGatewayClient().fetchPaymentOrders(
+            gatewayURL: request.gateway,
+            userToken: request.token
         )
+        try validateManagedRequest(request)
+        managedPaymentOrders = orders
     }
 
     func checkManagedPaymentOrderStatus(_ orderID: String) async throws -> WuMindPaymentOrderStatus {
-        let token = try await ensureManagedAccount()
+        let request = try await managedRequest()
         let result = try await WuMindGatewayClient().fetchPaymentOrderStatus(
-            gatewayURL: gatewayBaseURL,
-            userToken: token,
+            gatewayURL: request.gateway,
+            userToken: request.token,
             orderID: orderID
         )
+        try validateManagedRequest(request)
+        guard result.id == orderID else {
+            throw WuMindGatewayClient.GatewayError.serverMessage("返回的订单号与查询不符，请刷新订单列表。")
+        }
         managedBalanceYuan = result.balanceYuan
         if let idx = managedPaymentOrders.firstIndex(where: { $0.id == orderID }) {
             let old = managedPaymentOrders[idx]
@@ -333,6 +350,7 @@ extension WuMindStore {
         }
         if result.isPaid {
             try? await refreshManagedAccount()
+            try validateManagedRequest(request)
         }
         return result
     }

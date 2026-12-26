@@ -893,7 +893,7 @@ struct WuMindTurnCitationsSection: View {
                             Text("来源（\(webCitations.count)）")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.primary)
-                            Text(webCitations.prefix(3).map(\.domain).joined(separator: " · "))
+                            Text(webCitations.prefix(3).map(\.sourceLabel).joined(separator: " · "))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -913,7 +913,7 @@ struct WuMindTurnCitationsSection: View {
                     if sourcesExpanded {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(webCitations) { src in
-                                if let url = URL(string: src.url) {
+                                if let url = src.sourceURL {
                                     Link(destination: url) {
                                         sourceRow(src)
                                     }
@@ -935,7 +935,7 @@ struct WuMindTurnCitationsSection: View {
     private func sourceRow(_ src: WuMindWebCitation) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
-                Text(src.domain)
+                Text(verbatim: src.sourceLabel)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.blue)
                 if src.verifiedRead {
@@ -945,13 +945,19 @@ struct WuMindTurnCitationsSection: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Color.teal.opacity(0.14), in: Capsule())
+                } else {
+                    Text(src.fetchFailed == true ? "原文打不开 · 仅摘要" : "仅摘要")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                if src.sourceURL != nil {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
             }
-            Text(src.title)
+            Text(verbatim: src.title)
                 .font(.caption)
                 .foregroundStyle(.primary)
                 .lineLimit(2)

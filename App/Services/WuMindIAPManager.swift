@@ -16,6 +16,7 @@ final class WuMindIAPManager: ObservableObject {
         let originalTransactionID: String
         let jwsRepresentation: String
         let createdAt: Date
+        let appAccountToken: UUID?
     }
 
     @Published private(set) var productsByID: [String: Product] = [:]
@@ -62,6 +63,7 @@ final class WuMindIAPManager: ObservableObject {
             statusNote = "云端自动入账通道当前处于安全暂停状态（AUTO_CREDIT_PAUSED），暂不发起内购。"
             return
         }
+        let sessionID = store.managedSessionID
         let product: Product
         if let existing = productsByID[pack.id] {
             product = existing
@@ -74,23 +76,18 @@ final class WuMindIAPManager: ObservableObject {
             product = loaded
         }
 
+        guard sessionID == store.managedSessionID, !Task.isCancelled else { return }
         purchasingProductID = pack.id
         statusNote = nil
         defer { purchasingProductID = nil }
 
         do {
             // Ensure registered WM- account exists BEFORE calling Apple StoreKit so appAccountToken binds strictly to this account!
-            _ = try await store.ensureManagedAccount()
-            if store.managedAccountID.isEmpty {
-                try? await store.refreshManagedAccount()
-            }
-            var options: Set<Product.PurchaseOption> = []
-            if !store.managedAccountID.isEmpty {
-                let accountToken = WuMindGatewayClient.accountUUID(for: store.managedAccountID)
-                options.insert(.appAccountToken(accountToken))
-            }
-
-            let result = try await product.purchase(options: options)
+            let request = try await store.managedRequest()
+            let accountToken = WuMindGatewayClient.accountUUID(for: request.accountID)
+            let result = try await product.purchase(options: [.appAccountToken(accountToken)])
+            // A completed purchase remains in Transaction.unfinished until the buyer returns.
+            guard store.managedSessionID == request.sessionID else { return }
             switch result {
             case .success(let verification):
                 try await handleVerification(verification, store: store)
@@ -114,10 +111,14 @@ final class WuMindIAPManager: ObservableObject {
         isRecovering = true
         defer { isRecovering = false }
 
+        let sessionID = store.managedSessionID
         var recoveredCount = 0
+        var seen = Set<String>()
 
         // 1. Drain StoreKit 2 native unfinished transactions (survives offline, kill, and device switch)
         for await verification in Transaction.unfinished {
+            guard sessionID == store.managedSessionID, !Task.isCancelled else { return }
+            if case .verified(let transaction) = verification { seen.insert(String(transaction.id)) }
             do {
                 let credited = try await handleVerification(verification, store: store, silent: silent)
                 if credited { recoveredCount += 1 }
@@ -131,19 +132,24 @@ final class WuMindIAPManager: ObservableObject {
         // 2. Drain Keychain backup queue (survives local settings reset even if StoreKit listener missed a wake)
         let queued = loadPendingReceipts()
         for item in queued {
-            if inFlightTxIDs.contains(item.transactionID) { continue }
+            guard sessionID == store.managedSessionID, !Task.isCancelled else { return }
+            guard !seen.contains(item.transactionID), !inFlightTxIDs.contains(item.transactionID) else { continue }
+            if let buyer = item.appAccountToken, buyer != WuMindGatewayClient.accountUUID(for: store.managedAccountID) { continue }
             inFlightTxIDs.insert(item.transactionID)
             defer { inFlightTxIDs.remove(item.transactionID) }
             do {
-                let token = try await store.ensureManagedAccount()
+                let request = try await store.managedRequest()
+                guard sessionID == request.sessionID else { return }
                 let verified = try await WuMindGatewayClient().verifyAppleIAP(
-                    gatewayURL: store.gatewayBaseURL,
-                    userToken: token,
+                    gatewayURL: request.gateway,
+                    userToken: request.token,
                     productID: item.productID,
                     transactionID: item.transactionID,
                     originalTransactionID: item.originalTransactionID,
                     jwsRepresentation: item.jwsRepresentation
                 )
+                try store.validateManagedRequest(request)
+                guard verified.ok else { continue }
                 removePendingReceipt(transactionID: item.transactionID)
                 store.managedBalanceYuan = verified.balanceYuan
                 recoveredCount += 1
@@ -162,8 +168,10 @@ final class WuMindIAPManager: ObservableObject {
             }
         }
 
+        guard sessionID == store.managedSessionID else { return }
         if recoveredCount > 0 {
             try? await store.refreshManagedAccount()
+            guard sessionID == store.managedSessionID else { return }
             if !silent {
                 statusNote = "已自动恢复并补入账 \(recoveredCount) 笔 Apple 内购交易。"
                 ToastCenter.shared.show("已补入账 \(recoveredCount) 笔内购", style: .success)
@@ -217,15 +225,20 @@ final class WuMindIAPManager: ObservableObject {
                 transactionID: txID,
                 originalTransactionID: String(tx.originalID),
                 jwsRepresentation: verification.jwsRepresentation,
-                createdAt: Date()
+                createdAt: Date(),
+                appAccountToken: tx.appAccountToken
             )
             // Persist in Keychain BEFORE network call so app kill / offline / settings reset NEVER loses the order!
             enqueuePendingReceipt(receipt)
 
-            let token = try await store.ensureManagedAccount()
+            if let buyer = tx.appAccountToken, buyer != WuMindGatewayClient.accountUUID(for: store.managedAccountID) {
+                if !silent { statusNote = "请切回购买时的 Yong 账号，再恢复这笔订单。" }
+                return false
+            }
+            let request = try await store.managedRequest()
             let verified = try await WuMindGatewayClient().verifyAppleIAP(
-                gatewayURL: store.gatewayBaseURL,
-                userToken: token,
+                gatewayURL: request.gateway,
+                userToken: request.token,
                 productID: tx.productID,
                 transactionID: txID,
                 originalTransactionID: String(tx.originalID),
@@ -233,10 +246,16 @@ final class WuMindIAPManager: ObservableObject {
             )
 
             // Only finish the StoreKit transaction & dequeue AFTER server confirms atomic commit!
+            try store.validateManagedRequest(request)
+            guard verified.ok else {
+                throw WuMindGatewayClient.GatewayError.serverMessage("网关尚未确认入账，已保留原订单。")
+            }
             await tx.finish()
             removePendingReceipt(transactionID: txID)
+            try store.validateManagedRequest(request)
             store.managedBalanceYuan = verified.balanceYuan
             try? await store.refreshManagedAccount()
+            try store.validateManagedRequest(request)
 
             if !silent {
                 if verified.isSandboxTransaction {
@@ -283,10 +302,13 @@ final class WuMindIAPManager: ObservableObject {
 
     private func enqueuePendingReceipt(_ item: PendingReceipt) {
         var list = loadPendingReceipts()
-        if !list.contains(where: { $0.transactionID == item.transactionID }) {
+        if let index = list.firstIndex(where: { $0.transactionID == item.transactionID }) {
+            guard list[index].appAccountToken == nil, item.appAccountToken != nil else { return }
+            list[index] = item
+        } else {
             list.append(item)
-            savePendingReceipts(list)
         }
+        savePendingReceipts(list)
     }
 
     private func removePendingReceipt(transactionID: String) {

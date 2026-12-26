@@ -20,3 +20,19 @@ struct WuMindGatewayCredential: Codable {
         return token
     }
 }
+
+/// Transient only. Never persist or log a request or its bearer.
+struct WuMindManagedRequest: Sendable {
+    let gateway: String
+    let accountID: String
+    let sessionID: UUID
+    let token: String
+
+    func matches(gateway: String, accountID: String, sessionID: UUID,
+                 token: String?, responseUserID: String? = nil) -> Bool {
+        !gateway.isEmpty && !accountID.isEmpty && !self.token.isEmpty
+            && self.gateway == gateway && self.accountID == accountID
+            && self.sessionID == sessionID && self.token == token
+            && (responseUserID == nil || responseUserID == accountID)
+    }
+}

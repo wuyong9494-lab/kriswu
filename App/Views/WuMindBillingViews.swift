@@ -112,6 +112,13 @@ struct WuMindWalletSheet: View {
             .onDisappear {
                 stopOrderAutoPolling()
             }
+            .onChange(of: store.managedSessionID) { _ in
+                stopOrderAutoPolling()
+                voucherDraft = ""
+                feedback = nil
+                errorMessage = nil
+                iap.statusNote = nil
+            }
             .onChange(of: scenePhase) { newPhase in
                 if newPhase == .active {
                     if let pendingID = trackingOrderID {
@@ -911,13 +918,8 @@ struct WuMindWalletSheet: View {
             defer { busy = false }
             do {
                 try await store.syncManagedGatewayConfig()
-                if WuMindStore.shared.managedSessionToken == nil {
-                    _ = try? await store.ensureManagedAccount()
-                }
-                if WuMindStore.shared.managedSessionToken != nil {
-                    try await store.refreshManagedAccount()
-                    try? await store.refreshManagedPaymentOrders()
-                }
+                try await store.refreshManagedAccount()
+                try await store.refreshManagedPaymentOrders()
             } catch {
                 errorMessage = (error as? LocalizedError)?.errorDescription ?? "同步网关配置失败。"
             }
@@ -965,19 +967,26 @@ struct WuMindWalletSheet: View {
 
     private func startOrderAutoPolling(orderID: String) {
         orderPollTask?.cancel()
+        let sessionID = store.managedSessionID
         orderPollTask = Task { @MainActor in
             for _ in 0..<100 {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 if Task.isCancelled { return }
-                guard trackingOrderID == orderID else { return }
+                guard trackingOrderID == orderID, sessionID == store.managedSessionID else { return }
                 do {
                     let result = try await store.checkManagedPaymentOrderStatus(orderID)
+                    guard !Task.isCancelled, trackingOrderID == orderID, sessionID == store.managedSessionID else { return }
                     if result.isPaid {
                         handleOrderCredited(result)
                         return
                     }
+                } catch WuMindGatewayClient.GatewayError.unauthorized {
+                    guard sessionID == store.managedSessionID else { return }
+                    stopOrderAutoPolling()
+                    errorMessage = "登录状态已失效，请重新登录后核对原订单。"
+                    return
                 } catch {
-                    // Keep polling silently on transient network blips
+                    // A transient network failure can be checked again without creating an order.
                 }
             }
             if trackingOrderID == orderID {
@@ -995,10 +1004,13 @@ struct WuMindWalletSheet: View {
     private func checkOrderOnce(_ orderID: String, manual: Bool) {
         guard !checkingOrderNow else { return }
         checkingOrderNow = true
+        let sessionID = store.managedSessionID
         Task { @MainActor in
             defer { checkingOrderNow = false }
+            guard sessionID == store.managedSessionID else { return }
             do {
                 let result = try await store.checkManagedPaymentOrderStatus(orderID)
+                guard sessionID == store.managedSessionID else { return }
                 if result.isPaid {
                     handleOrderCredited(result)
                 } else if manual {
@@ -1437,9 +1449,13 @@ struct WuMindAdminBillingView: View {
                     gatewayURL: gatewayURL,
                     adminSecret: secret
                 )
-                await MainActor.run { self.summary = s }
+                await MainActor.run {
+                    guard wumind.gatewayBaseURL == gatewayURL, adminSecret == secret else { return }
+                    self.summary = s
+                }
             } catch {
                 await MainActor.run {
+                    guard wumind.gatewayBaseURL == gatewayURL, adminSecret == secret else { return }
                     self.summaryError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 }
             }
@@ -1450,9 +1466,13 @@ struct WuMindAdminBillingView: View {
                 let b = forceUpstreamRefresh
                     ? try await WuMindGatewayClient().adminRefreshUpstreamBalance(gatewayURL: gatewayURL, adminSecret: secret)
                     : try await WuMindGatewayClient().adminFetchUpstreamBalance(gatewayURL: gatewayURL, adminSecret: secret, refresh: false)
-                await MainActor.run { self.upstreamBalance = b }
+                await MainActor.run {
+                    guard wumind.gatewayBaseURL == gatewayURL, adminSecret == secret else { return }
+                    self.upstreamBalance = b
+                }
             } catch {
                 await MainActor.run {
+                    guard wumind.gatewayBaseURL == gatewayURL, adminSecret == secret else { return }
                     self.balanceError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 }
             }
@@ -1711,6 +1731,8 @@ private struct WuMindAdminPaymentsPage: View {
                     adminSecret: secret,
                     config: configDraft
                 )
+                guard !Task.isCancelled, wumind.gatewayBaseURL == gatewayURL,
+                      Keychain.wuMindGatewayAdminSecret(for: gatewayURL) == secret else { return }
                 wumind.updateManagedConfigLocally(published)
                 statusBanner = "收款码与合规配置已发布生效。"
                 onUpdated()
@@ -1742,6 +1764,8 @@ private struct WuMindAdminPaymentsPage: View {
                     count: voucherCount,
                     note: voucherNote
                 )
+                guard !Task.isCancelled, wumind.gatewayBaseURL == gatewayURL,
+                      Keychain.wuMindGatewayAdminSecret(for: gatewayURL) == secret else { return }
                 generatedVouchers = created + generatedVouchers
                 statusBanner = "已生成 \(created.count) 张 ¥\(String(format: "%.2f", amount)) 兑换码。"
             } catch {
@@ -1903,6 +1927,8 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
                     gatewayURL: gatewayURL,
                     adminSecret: secret
                 )
+                guard !Task.isCancelled, wumind.gatewayBaseURL == gatewayURL,
+                      Keychain.wuMindGatewayAdminSecret(for: gatewayURL) == secret else { return }
                 upstreamBalance = res
                 alertThresholdDraft = String(format: "%.2f", res.lowBalanceAlertUSD)
                 onUpdated()
@@ -1933,6 +1959,8 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
                     adminSecret: secret,
                     lowBalanceAlertUSD: val
                 )
+                guard !Task.isCancelled, wumind.gatewayBaseURL == gatewayURL,
+                      Keychain.wuMindGatewayAdminSecret(for: gatewayURL) == secret else { return }
                 upstreamBalance = res
                 statusBanner = String(format: "低余额报警阈值已更新为 $%.2f。", res.lowBalanceAlertUSD)
                 onUpdated()

@@ -217,20 +217,23 @@ extension WuMindStore {
             }
             return
         }
-        let gw = gatewayBaseURL
+        let sessionID = managedSessionID
         let idStr = id.uuidString
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.managedSessionID == sessionID else { return }
             do {
-                let token = try await self.ensureManagedAccount()
+                let request = try await self.managedRequest()
+                guard request.sessionID == sessionID else { return }
                 let ack = try await WuMindGatewayClient().updateCloudScheduleState(
-                    gatewayURL: gw,
-                    userToken: token,
+                    gatewayURL: request.gateway,
+                    userToken: request.token,
                     id: idStr,
                     action: action
                 )
+                try self.validateManagedRequest(request)
                 self.applyCloudScheduleAck(id: id, ack: ack)
             } catch {
+                guard !Task.isCancelled, self.managedSessionID == sessionID else { return }
                 // If schedule wasn't created remotely yet, upsert with updated state
                 self.syncScheduleToCloudIfApplicable(fallbackTask)
             }
@@ -249,7 +252,7 @@ extension WuMindStore {
             }
             return
         }
-        let gw = gatewayBaseURL
+        let sessionID = managedSessionID
         let parts = task.cadence.scheduleTimeComponents
         let nextEpoch: Int = {
             if task.serverStatus == "cancelled" || task.serverStatus == "completed" { return 0 }
@@ -263,12 +266,13 @@ extension WuMindStore {
         }()
 
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.managedSessionID == sessionID else { return }
             do {
-                let token = try await self.ensureManagedAccount()
+                let request = try await self.managedRequest()
+                guard request.sessionID == sessionID else { return }
                 let ack = try await WuMindGatewayClient().upsertCloudSchedule(
-                    gatewayURL: gw,
-                    userToken: token,
+                    gatewayURL: request.gateway,
+                    userToken: request.token,
                     id: task.id.uuidString,
                     title: task.title,
                     prompt: task.prompt,
@@ -284,8 +288,10 @@ extension WuMindStore {
                     enabled: task.enabled,
                     nextRunEpoch: nextEpoch
                 )
+                try self.validateManagedRequest(request)
                 self.applyCloudScheduleAck(id: task.id, ack: ack)
             } catch {
+                guard !Task.isCancelled, self.managedSessionID == sessionID else { return }
                 let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 if let idx = self.scheduledTasks.firstIndex(where: { $0.id == task.id }) {
                     self.scheduledTasks[idx].serverConfirmed = false

@@ -56,10 +56,22 @@ final class WuMindStore: ObservableObject {
 
     // Dual-Channel Managed Billing Gateway state
     @Published var channel: WuMindChannel = .managed
-    @Published var gatewayBaseURL: String = WuMindGatewayConfiguration.bundledAddress() ?? ""
+    @Published var gatewayBaseURL: String = WuMindGatewayConfiguration.bundledAddress() ?? "" {
+        didSet {
+            guard oldValue != gatewayBaseURL else { return }
+            invalidateManagedSession()
+            officialCapabilities = nil
+            managedCatalogModels = []
+            managedConfig = WuMindCommercialConfig(pricing: [])
+            managedSelectedModelID = ""
+        }
+    }
     // Keep the prior install's address on disk while this build has no approved endpoint.
     var inactiveSavedGateway: String?
-    @Published var managedAccountID: String = ""
+    @Published var managedAccountID: String = "" {
+        didSet { if oldValue != managedAccountID { invalidateManagedSession() } }
+    }
+    @Published private(set) var managedSessionID = UUID()
     @Published var registeredDisplayName: String = ""
     @Published var registeredRole: String = ""
     @Published var managedBalanceYuan: Double? = nil
@@ -203,6 +215,34 @@ final class WuMindStore: ObservableObject {
 
     var managedSessionToken: String? {
         Keychain.wuMindGatewayUserToken(for: gatewayBaseURL, accountID: managedAccountID)
+    }
+
+    /// Invalidate in-flight requests even if the user signs back in to the same wallet.
+    func invalidateManagedSession() {
+        managedSessionID = UUID()
+        managedAccountStatus = nil
+        managedBalanceYuan = nil
+        pendingDeferredBalanceYuan = nil
+        managedPaymentOrders = []
+        lastUpstreamBalanceNotice = nil
+    }
+
+    func managedRequest() async throws -> WuMindManagedRequest {
+        let token = try await ensureManagedAccount()
+        let request = WuMindManagedRequest(
+            gateway: gatewayBaseURL, accountID: managedAccountID, sessionID: managedSessionID, token: token
+        )
+        try validateManagedRequest(request)
+        return request
+    }
+
+    func validateManagedRequest(_ request: WuMindManagedRequest, responseUserID: String? = nil) throws {
+        try Task.checkCancellation()
+        guard request.matches(gateway: gatewayBaseURL, accountID: managedAccountID,
+                              sessionID: managedSessionID, token: managedSessionToken,
+                              responseUserID: responseUserID) else {
+            throw WuMindGatewayClient.GatewayError.unauthorized
+        }
     }
 
     var isGenerating: Bool { activeTurnID != nil }
@@ -351,7 +391,9 @@ final class WuMindStore: ObservableObject {
 
     func refreshOfficialCapabilities() async {
         guard hasGatewayURL else { return }
-        if let status = try? await WuMindGatewayClient().fetchGatewayCapabilities(gatewayURL: gatewayBaseURL) {
+        let gateway = gatewayBaseURL
+        if let status = try? await WuMindGatewayClient().fetchGatewayCapabilities(gatewayURL: gateway),
+           !Task.isCancelled, gatewayBaseURL == gateway {
             officialCapabilities = status
         }
     }
@@ -452,7 +494,7 @@ final class WuMindStore: ObservableObject {
         if config.callableModels == nil {
             config.callableModels = try? await client.fetchPublicModels(gatewayURL: gateway)
         }
-        guard gateway == gatewayBaseURL else { throw CancellationError() }
+        guard !Task.isCancelled, gateway == gatewayBaseURL else { throw CancellationError() }
         managedCatalogModels = config.callableModels ?? []
         updateManagedConfigLocally(config)
     }
@@ -483,12 +525,13 @@ final class WuMindStore: ObservableObject {
             }
             let gateway = gatewayBaseURL
             let owner = currentStorageOwnerID
+            let sessionID = managedSessionID
             let reg = try await WuMindGatewayClient().registerAccount(
                 gatewayURL: gateway,
                 displayName: cleanName,
                 registeredRole: resolvedRole
             )
-            guard gatewayBaseURL == gateway, owner == currentStorageOwnerID,
+            guard !Task.isCancelled, sessionID == managedSessionID, gatewayBaseURL == gateway, owner == currentStorageOwnerID,
                   Keychain.setWuMindGatewayUserToken(reg.userToken, gateway: gateway, accountID: reg.userID) else {
                 throw WuMindGatewayClient.GatewayError.unauthorized
             }
@@ -541,7 +584,9 @@ final class WuMindStore: ObservableObject {
         guard hasGatewayURL, !autoManagedSetupInFlight else { return }
         autoManagedSetupInFlight = true
         defer { autoManagedSetupInFlight = false }
+        let sessionID = managedSessionID
         try? await syncManagedGatewayConfig()
+        guard !Task.isCancelled, sessionID == managedSessionID else { return }
         if managedSessionToken == nil {
             _ = try? await ensureManagedAccount()
         }
@@ -566,12 +611,13 @@ final class WuMindStore: ObservableObject {
             : registeredRole
         let gateway = gatewayBaseURL
         let owner = currentStorageOwnerID
+        let sessionID = managedSessionID
         let reg = try await WuMindGatewayClient().registerAccount(
             gatewayURL: gateway,
             displayName: effectiveName,
             registeredRole: role
         )
-        guard gatewayBaseURL == gateway, owner == currentStorageOwnerID,
+        guard !Task.isCancelled, sessionID == managedSessionID, gatewayBaseURL == gateway, owner == currentStorageOwnerID,
               Keychain.setWuMindGatewayUserToken(reg.userToken, gateway: gateway, accountID: reg.userID) else {
             throw WuMindGatewayClient.GatewayError.unauthorized
         }
@@ -595,20 +641,14 @@ final class WuMindStore: ObservableObject {
     func didSignInExternalUser(displayName: String) {
         registeredDisplayName = displayName
         registeredRole = "external"
-        managedAccountStatus = nil
-        managedBalanceYuan = nil
-        managedPaymentOrders = []
+        invalidateManagedSession()
         saveSettingsOnly()
     }
 
     func refreshManagedAccount() async throws {
-        let token = try await ensureManagedAccount()
-        let gateway = gatewayBaseURL
-        let status = try await WuMindGatewayClient().fetchAccountStatus(gatewayURL: gateway, userToken: token)
-        guard gatewayBaseURL == gateway, managedSessionToken == token, managedAccountID == status.userID else {
-            throw WuMindGatewayClient.GatewayError.unauthorized
-        }
-        managedAccountID = status.userID
+        let request = try await managedRequest()
+        let status = try await WuMindGatewayClient().fetchAccountStatus(gatewayURL: request.gateway, userToken: request.token)
+        try validateManagedRequest(request, responseUserID: status.userID)
         managedBalanceYuan = status.balanceYuan
         managedAccountStatus = status
         if let name = status.displayName, !name.isEmpty, registeredDisplayName.isEmpty {
@@ -626,9 +666,9 @@ final class WuMindStore: ObservableObject {
     }
 
     func redeemManagedVoucher(_ code: String) async throws -> WuMindAccountStatus {
-        let token = try await ensureManagedAccount()
-        let status = try await WuMindGatewayClient().redeemVoucher(gatewayURL: gatewayBaseURL, userToken: token, code: code)
-        managedAccountID = status.userID
+        let request = try await managedRequest()
+        let status = try await WuMindGatewayClient().redeemVoucher(gatewayURL: request.gateway, userToken: request.token, code: code)
+        try validateManagedRequest(request, responseUserID: status.userID)
         managedBalanceYuan = status.balanceYuan
         managedAccountStatus = status
         scheduleSave()
@@ -1521,7 +1561,10 @@ final class WuMindStore: ObservableObject {
             priorTurns = conversations.first(where: { $0.id == convoID })?.turns ?? []
         }
 
-        let stableClientRequestID = "turn-\(turnID.uuidString)-\(nextBranchIndex ?? 0)-s1"
+        // A branch index is reused once old branches roll off the bounded history.
+        // The branch UUID stays unique across retries and across every agent step.
+        let runID = archivedBranches?.last?.id ?? turnID
+        let stableClientRequestID = "turn-\(runID.uuidString)-s1"
 
         // Clear any stale streaming buffer before starting
         pendingReasoning = ""
@@ -1613,7 +1656,7 @@ final class WuMindStore: ObservableObject {
             actualChannelLabel: destinationLabel,
             taskChainID: chainID,
             modelCapabilityBadge: initialCapabilityBadge,
-            clientRequestID: stableClientRequestID,
+            clientRequestID: activeChannel == .managed ? stableClientRequestID : nil,
             callTrace: pendingCallTrace,
             branches: archivedBranches,
             activeBranchIndex: nextBranchIndex
@@ -1701,17 +1744,25 @@ final class WuMindStore: ObservableObject {
 
         activeGenerationTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            var lastRequestID = stableClientRequestID
+            let turnSession = self.managedSessionID
             var currentStage = activeChannel == .managed ? "Yong 钱包鉴权与余额校验" : "准备上下文与通道连接"
             do {
                 let userToken: String? = activeChannel == .managed
                     ? try await self.ensureManagedAccount()
                     : managedSessionToken
 
+                try Task.checkCancellation()
+                guard self.activeTurnID == turnID else { return }
                 if let repoName = autoRepoName,
                    let fetched = try? await WuMindGitHubClient().fetchRepoContext(fullName: repoName, token: Keychain.githubToken) {
+                    try Task.checkCancellation()
+                    guard self.activeTurnID == turnID else { return }
                     self.attachedGitHubContext = fetched
                 }
 
+                try Task.checkCancellation()
+                guard self.activeTurnID == turnID else { return }
                 var enrichedPrompt = outgoingPrompt
                 var preSearchCostYuan = 0.0
                 var continueWithoutWeb = false
@@ -1752,9 +1803,30 @@ final class WuMindStore: ObservableObject {
                     var readyGateway: SearchGatewayReadiness?
                     if route == .gateway, let userToken {
                         readyGateway = await self.searchGatewayReadiness(url: gatewayURL, token: userToken)
+                        try Task.checkCancellation()
+                        guard self.activeTurnID == turnID else { return }
+                        if WuMindSearchRouting.requiresGatewayConsent(usesOwnChat: activeChannel == .ownAPI, route: route),
+                           let readyGateway, readyGateway.failure == nil {
+                            let action = readyGateway.actionLabel(maxSearches: subQueries.count)
+                            self.setInlineStatus(.warning, text: "等待确认搜索通道")
+                            let choice = await self.askSearchContinuation(
+                                turnID: turnID,
+                                message: "未配置个人搜索 Key。是否将本轮检索词发送到 Yong 网关？\n\(action)。",
+                                gatewayAction: action
+                            )
+                            try Task.checkCancellation()
+                            guard self.activeTurnID == turnID else { return }
+                            switch choice {
+                            case .cancel:
+                                self.finishGeneration(conversationID: convoID, turnID: turnID, state: .stopped)
+                                return
+                            case .continueOffline: continueWithoutWeb = true
+                            case .tryGateway: break
+                            }
+                        }
                     }
 
-                    searchPass: while true {
+                    searchPass: while !continueWithoutWeb {
                         var lastFailure = validGatewayURL
                             ? "请登录 Yong 后使用内置联网搜索。"
                             : "当前版本的内置搜索网关尚未配置，请联系管理员。"
@@ -1764,6 +1836,7 @@ final class WuMindStore: ObservableObject {
                             for (qIdx, subQuery) in subQueries.enumerated() {
                                 try Task.checkCancellation()
                                 guard self.activeTurnID == turnID else { return }
+                                if useAgent, maxCostYuan > 0, preSearchCostYuan >= maxCostYuan { break }
                                 let searchStart = Date()
                                 let searchRes = await self.performVerifiedWebSearch(
                                     query: subQuery,
@@ -1869,6 +1942,12 @@ final class WuMindStore: ObservableObject {
                     }
                 }
 
+                if useAgent, maxCostYuan > 0, preSearchCostYuan >= maxCostYuan {
+                    self.pendingCallTrace?.failureCode = "budget_stopped"
+                    self.pendingAnswer = "本轮联网检索已达到费用上限，未继续调用聊天模型。"
+                    self.finishGeneration(conversationID: convoID, turnID: turnID, state: .stopped)
+                    return
+                }
                 currentStage = "整理上下文与项目规则"
                 let prepared = await self.prepareContextTurnsAndAutoCompact(
                     conversationID: convoID,
@@ -1894,9 +1973,14 @@ final class WuMindStore: ObservableObject {
                 var totalCostYuan = preSearchCostYuan
                 var billedByGateway = preSearchCostYuan > 0
 
+                var budgetStopped = false
                 for stepIndex in 1...maxSteps {
                     try Task.checkCancellation()
                     guard self.activeTurnID == turnID else { return }
+                    if useAgent, maxCostYuan > 0, totalCostYuan >= maxCostYuan {
+                        budgetStopped = true
+                        break
+                    }
 
                     let isFinalForcedStep = useAgent && stepIndex == maxSteps
                     let allowToolsThisStep = useAgent && !isFinalForcedStep && !continueWithoutWeb
@@ -1919,7 +2003,12 @@ final class WuMindStore: ObservableObject {
                     }
 
                     let stepStart = Date()
-                    let stepRequestID = stepIndex == 1 ? stableClientRequestID : "turn-\(turnID.uuidString)-s\(stepIndex)"
+                    lastRequestID = "turn-\(runID.uuidString)-s\(stepIndex)"
+                    if activeChannel == .managed, stepIndex > 1 {
+                        self.mutateTurn(conversationID: convoID, turnID: turnID, persist: true) {
+                            $0.clientRequestID = lastRequestID
+                        }
+                    }
                     let stepOut = try await self.runSingleModelStep(
                         turnID: turnID,
                         channel: activeChannel,
@@ -1932,7 +2021,7 @@ final class WuMindStore: ObservableObject {
                         systemPrompt: sysPrompt,
                         isDeep: isDeep,
                         sessionTag: stepTag,
-                        clientRequestID: stepRequestID
+                        clientRequestID: lastRequestID
                     )
                     let stepElapsed = Date().timeIntervalSince(stepStart)
 
@@ -1946,19 +2035,19 @@ final class WuMindStore: ObservableObject {
                     if allowToolsThisStep,
                        let invocation = WuMindAgentProtocol.parseToolInvocation(from: stepOut.answer) {
                         // Budget & step guardrail check BEFORE running next tool
-                        if let stopReason = WuMindAgentProtocol.budgetStopReason(
+                        if WuMindAgentProtocol.budgetStopReason(
                             completedSteps: stepIndex,
                             maxSteps: maxSteps,
                             accumulatedCostYuan: totalCostYuan,
                             maxCostYuan: maxCostYuan,
                             isManagedChannel: activeChannel == .managed
-                        ) {
+                        ) != nil {
                             self.pendingAgentSteps.append(
                                 WuMindAgentStep(
                                     stepIndex: stepIndex,
                                     phase: .budgetStopped,
                                     toolName: invocation.tool,
-                                    toolSummary: stopReason,
+                                    toolSummary: "达到费用或步数上限，未再调用工具或模型。",
                                     resultPreview: "",
                                     promptTokens: stepOut.promptTokens,
                                     completionTokens: stepOut.completionTokens,
@@ -1968,31 +2057,7 @@ final class WuMindStore: ObservableObject {
                                     succeeded: true
                                 )
                             )
-                            self.pendingActiveAgentPhase = "已触发费用/步数保护，正在输出最终总结…"
-                            self.pendingAnswer = ""
-                            self.streamDirty = true
-                            workingMessages.append(.init(role: .assistant, text: stepOut.answer))
-                            workingMessages.append(.init(role: .user, text: "系统提示：\(stopReason) 请立即直接汇总给用户最终答案，不要再调用工具。"))
-                            let finalOut = try await self.runSingleModelStep(
-                                turnID: turnID,
-                                channel: activeChannel,
-                                provider: provider,
-                                modelID: modelID,
-                                apiKey: apiKey,
-                                ownBaseURL: ownBaseURL,
-                                userToken: userToken,
-                                messages: workingMessages,
-                                systemPrompt: self.composedSystemPrompt(conversationID: convoID, includeAgentDirective: false),
-                                isDeep: false,
-                                sessionTag: (sessionTagPrefix ?? "Agent") + " · 最终汇总",
-                                clientRequestID: "turn-\(turnID.uuidString)-final"
-                            )
-                            totalPromptTokens += finalOut.promptTokens
-                            totalCompletionTokens += finalOut.completionTokens
-                            totalReasoningTokens += finalOut.reasoningTokens
-                            totalCostYuan += finalOut.costYuan
-                            if finalOut.billedByGateway { billedByGateway = true }
-                            self.pendingAnswer = WuMindAgentProtocol.stripToolTags(from: finalOut.answer)
+                            budgetStopped = true
                             break
                         }
 
@@ -2027,6 +2092,11 @@ final class WuMindStore: ObservableObject {
                             channel: activeChannel,
                             userToken: userToken
                         )
+                        try Task.checkCancellation()
+                        guard self.activeTurnID == turnID else { return }
+                        if invocation.tool == "web_fetch", toolResult.succeeded {
+                            self.appendSearchCitations(toolResult.searchResults)
+                        }
                         let totalStepSec = stepElapsed + Date().timeIntervalSince(toolStart)
                         if toolResult.extraCostYuan > 0 {
                             totalCostYuan += toolResult.extraCostYuan
@@ -2105,6 +2175,10 @@ final class WuMindStore: ObservableObject {
                     break
                 }
 
+                if budgetStopped {
+                    self.pendingAnswer = "已达到本次智能体的费用或步数上限，未再调用工具或模型。已完成的步骤可在上方查看。"
+                    self.pendingCallTrace?.failureCode = "budget_stopped"
+                }
                 // Commit exact cumulative token & billing metrics across ALL steps!
                 self.mutateTurn(conversationID: convoID, turnID: turnID, persist: false) { item in
                     if totalPromptTokens > 0 || totalCompletionTokens > 0 {
@@ -2121,16 +2195,25 @@ final class WuMindStore: ObservableObject {
                 }
 
                 try Task.checkCancellation()
-                self.finishGeneration(conversationID: convoID, turnID: turnID, state: .complete)
+                if !budgetStopped && self.pendingAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.pendingCallTrace?.failureCode = "missing_answer"
+                    self.finishGeneration(conversationID: convoID, turnID: turnID,
+                                          state: .failed("没有收到可显示的回复正文。未自动重新提交。"))
+                } else {
+                    self.finishGeneration(conversationID: convoID, turnID: turnID, state: budgetStopped ? .stopped : .complete)
+                }
                 if activeChannel == .managed {
                     Task { @MainActor [weak self] in
+                        guard self?.managedSessionID == turnSession else { return }
                         try? await self?.refreshManagedAccount()
                     }
                 }
             } catch is CancellationError {
+                guard self.activeTurnID == turnID, self.pendingCallTrace?.clientRequestID == stableClientRequestID else { return }
                 self.compactingContext = false
                 self.finishGeneration(conversationID: convoID, turnID: turnID, state: .stopped)
             } catch {
+                guard self.activeTurnID == turnID, !Task.isCancelled else { return }
                 self.compactingContext = false
                 if case WuMindGatewayClient.GatewayError.upstreamBalanceInsufficient(let upMsg) = error {
                     self.lastUpstreamBalanceNotice = upMsg
@@ -2162,12 +2245,15 @@ final class WuMindStore: ObservableObject {
                     return false
                 }()
                 if activeChannel == .managed && !isAuthOrBalanceErr && self.hasGatewayURL,
-                   let token = managedSessionToken, !token.isEmpty {
-                    if let rec = try? await WuMindGatewayClient().recoverChatTask(
+                   self.managedSessionID == turnSession, let token = managedSessionToken, !token.isEmpty {
+                    let recovered = try? await WuMindGatewayClient().recoverChatTask(
                         gatewayURL: self.gatewayBaseURL,
                         userToken: token,
-                        clientRequestID: stableClientRequestID
-                    ) {
+                        clientRequestID: lastRequestID
+                    )
+                    guard self.activeTurnID == turnID, !Task.isCancelled else { return }
+                    if let rec = recovered, rec.clientRequestID == lastRequestID,
+                       self.managedSessionID == turnSession, self.managedSessionToken == token {
                         if rec.status == "settled" {
                             if let recReasoning = rec.reasoning, !recReasoning.isEmpty {
                                 self.pendingReasoning = recReasoning
@@ -2210,10 +2296,13 @@ final class WuMindStore: ObservableObject {
                                                       state: .failed("已保留原任务生成的片段。这不是完整答案，未重新提交。"))
                                 return
                             }
-                            if !self.pendingAnswer.isEmpty || !self.pendingReasoning.isEmpty {
+                            if rec.content?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
                                 self.finishGeneration(conversationID: convoID, turnID: turnID, state: .complete)
-                                return
+                            } else {
+                                self.finishGeneration(conversationID: convoID, turnID: turnID,
+                                                      state: .failed("原任务已结算，但未取回完整正文。已保留现有片段，未重新提交。"))
                             }
+                            return
                         } else if rec.status == "in_progress" {
                             self.pendingCallTrace?.failureCode = "network_interrupted_in_progress"
                             let holdMsg = rec.message ?? "网络连接已中断，但原任务仍在云端生成中（未重新提交、不重复扣费）。请稍候点击「查询原任务结果」恢复，不要重复发送。"
@@ -2230,7 +2319,7 @@ final class WuMindStore: ObservableObject {
                 let fallbackMsg = activeChannel == .managed
                     ? (hadPartialOutput
                         ? "流式接收中途断开，已保留已收到的片段（为避免重复计费不会自动重发）。请先点击「查询原任务结果」，确认未完成后再重发。"
-                        : "Yong 计费网关暂不可用，本次未扣费。")
+                        : "未能确认原任务结果及扣费状态，请先查询原任务或核对账单。未自动重发。")
                     : (hadPartialOutput
                         ? "流式接收中途断开，已保留已收到的片段（未自动重发）。如需重跑请点击「立即重试发送」。"
                         : "未收到完整回复，请检查网络或 API Key。")
@@ -2292,21 +2381,28 @@ final class WuMindStore: ObservableObject {
         }
         let owner = currentStorageOwnerID
         let gateway = gatewayBaseURL
+        let sessionID = managedSessionID
         do {
             let rec = try await WuMindGatewayClient().recoverChatTask(
                 gatewayURL: gateway,
                 userToken: token,
                 clientRequestID: requestID
             )
-            guard !Task.isCancelled, currentStorageOwnerID == owner,
+            guard !Task.isCancelled, currentStorageOwnerID == owner, sessionID == managedSessionID,
                   gatewayBaseURL == gateway, managedSessionToken == token else {
                 return "账号或网关已切换，没有写入查询结果。"
+            }
+            guard rec.clientRequestID == requestID, activeTurnID != turnID,
+                  conversations.first(where: { $0.id == conversationID })?.turns
+                    .first(where: { $0.id == turnID })?.clientRequestID == requestID else {
+                return "任务编号不符或对话已更新，未写入查询结果。"
             }
             switch rec.status {
             case "settled":
                 if let bal = rec.billing?.balanceYuan {
                     managedBalanceYuan = bal
                 }
+                let hasAnswer = rec.content?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 mutateTurn(conversationID: conversationID, turnID: turnID, persist: true) { item in
                     if let r = rec.reasoning, !r.isEmpty { item.reasoning = r }
                     if let c = rec.content, !c.isEmpty { item.answer = c }
@@ -2319,7 +2415,7 @@ final class WuMindStore: ObservableObject {
                         item.costYuan = cost
                     }
                     item.callTrace?.recoveredFromOriginalTask = true
-                    item.callTrace?.succeeded = rec.outputComplete != false
+                    item.callTrace?.succeeded = hasAnswer && rec.outputComplete != false && rec.failureCode != "model_refused"
                     item.callTrace?.failureCode = rec.outputComplete == false ? "stream_interrupted_partial" : nil
                     item.failureStage = rec.outputComplete == false ? "原任务中断 · 仅恢复片段" : nil
                     if rec.failureCode == "model_refused" {
@@ -2332,9 +2428,14 @@ final class WuMindStore: ObservableObject {
                     } else if rec.outputComplete == false {
                         item.state = .failed("已保留原任务生成的片段。这不是完整答案，未重新提交。")
                         item.modelCapabilityBadge = "原任务仅恢复片段"
-                    } else if !item.answer.isEmpty || !item.reasoning.isEmpty {
+                    } else if hasAnswer {
                         item.state = .complete
                         item.modelCapabilityBadge = "原任务已恢复"
+                    } else {
+                        item.state = .failed("原任务已结算，但未取回完整正文。未自动重新提交。")
+                        item.failureStage = "未取回正文"
+                        item.callTrace?.failureCode = "missing_recovery_content"
+                        item.modelCapabilityBadge = nil
                     }
                 }
                 if rec.failureCode == "model_refused" {
@@ -2343,16 +2444,16 @@ final class WuMindStore: ObservableObject {
                 if rec.outputComplete == false {
                     return "已保留原任务生成的片段，不是完整答案。未重新提交。"
                 }
-                if (rec.content?.isEmpty == false) || (rec.reasoning?.isEmpty == false) {
+                if hasAnswer {
                     return "已从原任务恢复完整结果（未重新提交、未重复扣费）。"
                 }
-                return "原任务已在服务端完成结算（¥\(String(format: "%.4f", rec.costYuan ?? 0))），但未缓存正文副本；为防重复计费未自动重发。"
+                return "原任务已结算，但未取回完整正文。未自动重新提交，请核对账单。"
             case "in_progress":
                 return rec.message ?? "原任务仍在云端生成中，请稍候再次点击「查询原任务结果」，不要重复发送。"
             case "released":
                 return rec.message ?? "原任务未完成且预扣额已退回，可安全重新发送。"
             default:
-                return rec.message ?? "服务端未找到该任务记录（可能未到达网关或未扣费），可安全重新发送。"
+                return rec.message ?? "服务端未找到该任务记录。请先核对账单，避免重复提交。"
             }
         } catch {
             return "暂时无法连接网关查询原任务状态，请待网络恢复后再点「查询原任务结果」。"
@@ -2440,6 +2541,7 @@ final class WuMindStore: ObservableObject {
 
         if channel == .managed {
             guard let token = userToken, token == managedSessionToken else { throw WuMindGatewayClient.GatewayError.unauthorized }
+            let session = managedSessionID
             var stepReasoning = ""
             var stepAnswer = ""
             var answerStarted = false
@@ -2455,7 +2557,7 @@ final class WuMindStore: ObservableObject {
                 sessionTag: sessionTag,
                 idempotencyKey: clientRequestID ?? "turn-\(turnID.uuidString)-\(messages.count)"
             ) {
-                guard !Task.isCancelled, activeTurnID == turnID else { throw CancellationError() }
+                guard !Task.isCancelled, activeTurnID == turnID, session == managedSessionID else { throw CancellationError() }
                 switch event {
                 case .trace(let tr):
                     pendingCallTrace?.actualModelID = tr.actualModel
@@ -2670,6 +2772,9 @@ final class WuMindStore: ObservableObject {
                 return .init(failure: "内置搜索登录状态已更改，请重新登录。", perSearchCostYuan: nil)
             }
             let account = try await client.fetchAccountStatus(gatewayURL: url, userToken: token)
+            guard url == gatewayBaseURL, token == managedSessionToken, account.userID == managedAccountID else {
+                return .init(failure: "内置搜索登录状态已更改，请重新登录。", perSearchCostYuan: nil)
+            }
             let cost = account.isBillingExempt ? 0 : config.webSearchCostYuan
             return .init(failure: nil, perSearchCostYuan: cost)
         } catch let error as WuMindGatewayClient.GatewayError {
@@ -2689,15 +2794,22 @@ final class WuMindStore: ObservableObject {
     private func appendSearchCitations(_ results: [WuMindWebSearchResult]) {
         for item in results {
             let url = item.url.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard WuMindAgentTools.isUsableSearchURL(url),
-                  !pendingWebCitations.contains(where: { $0.url == url }) else { continue }
+            guard WuMindAgentTools.isUsableSearchURL(url) else { continue }
+            if let index = pendingWebCitations.firstIndex(where: { $0.url == url }) {
+                if item.isFullTextRead {
+                    pendingWebCitations[index].verifiedRead = true
+                    pendingWebCitations[index].fetchFailed = false
+                }
+                continue
+            }
             let host = URL(string: url)?.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression) ?? url
             pendingWebCitations.append(.init(
                 title: item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? host : item.title,
                 domain: host,
                 url: url,
                 snippet: String(item.snippet.prefix(240)),
-                verifiedRead: item.isFullTextRead
+                verifiedRead: item.isFullTextRead,
+                fetchFailed: item.isFetchFailed
             ))
         }
         streamBuffer.liveWebCitations = pendingWebCitations
@@ -2736,6 +2848,9 @@ final class WuMindStore: ObservableObject {
             usesOwnChat: channel == .ownAPI, hasPersonalKey: keys.tavily != nil || keys.brave != nil,
             hasGatewaySession: hasGatewayURL && userToken?.isEmpty == false
         )
+        if selectedRoute == nil, WuMindSearchRouting.requiresGatewayConsent(usesOwnChat: channel == .ownAPI, route: route) {
+            return fail("search_not_configured", "未配置个人搜索 Key，未自动改用收费网关。请在对话中开启联网搜索并确认通道。")
+        }
         if route == .personal {
             guard keys.tavily != nil || keys.brave != nil else {
                 return fail("search_not_configured", "个人搜索配置已更改，请重新选择搜索通道。")
@@ -2802,7 +2917,7 @@ final class WuMindStore: ObservableObject {
             }
 
             if let balance = response.balanceYuan { managedBalanceYuan = balance }
-            let results = response.results.filter { WuMindAgentTools.isUsableSearchURL($0.url) }
+            let results = WuMindAgentTools.usableSearchResults(response.results)
             let status = response.evidenceStatus
             if status != "ok" && status != "no_results" {
                 return fail(status, response.error ?? "Yong 网关搜索不可用。", cost: response.costYuan)
@@ -2854,17 +2969,22 @@ final class WuMindStore: ObservableObject {
 
         case "web_fetch":
             let url = invocation.args["url"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if channel == .ownAPI { return await WuMindAgentTools.webFetch(urlString: url) }
             if let token = userToken, !token.isEmpty, token == managedSessionToken, hasGatewayURL, !url.isEmpty {
                 if let res = try? await WuMindGatewayClient().webFetch(
                     gatewayURL: gatewayBaseURL,
                     userToken: token,
                     url: url
                 ) {
-                    if res.isFullTextRead {
+                    if res.isFullTextRead, WuMindAgentTools.isUsableSearchURL(res.url),
+                       !res.extractedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         return WuMindAgentTools.ToolResult(
                             succeeded: true,
                             summary: "已读取原文（\(res.extractedText.count) 字）",
-                            observationText: "【网页原文已核实：\(res.url)】\n\(res.extractedText)"
+                            observationText: "【网页原文已核实：\(res.url)】\n\(res.extractedText)",
+                            searchResults: [.init(title: URL(string: res.url)?.host ?? "网页", url: res.url,
+                                                  snippet: String(res.extractedText.prefix(240)),
+                                                  readStatus: "full_text", extractedText: res.extractedText)]
                         )
                     } else {
                         let reason = res.fetchError ?? "原文无法打开"
@@ -2876,7 +2996,8 @@ final class WuMindStore: ObservableObject {
                     }
                 }
             }
-            return await WuMindAgentTools.webFetch(urlString: url)
+            return .init(succeeded: false, summary: "网关未能读取网页原文",
+                         observationText: "未读取正文，不得引用或编造网页内容。")
 
         case "calculator_verify":
             let expr = invocation.args["expression"] ?? ""
@@ -2977,13 +3098,16 @@ final class WuMindStore: ObservableObject {
             guard !task.isManagedCloudTask else { return false }
             return (task.nextRunAt ?? .distantFuture) <= now
         }
+        let sessionID = managedSessionID
         for task in dueTasks.prefix(2) {
+            guard !Task.isCancelled, managedSessionID == sessionID else { return }
             await runScheduledTaskNow(task, manualTrigger: false)
         }
     }
 
     func runScheduledTaskNow(_ task: WuMindScheduledTask, manualTrigger: Bool = true) async {
         guard runningScheduleID == nil else { return }
+        let sessionID = managedSessionID
         runningScheduleID = task.id
         beginBackgroundExecution()
         defer {
@@ -3092,6 +3216,7 @@ final class WuMindStore: ObservableObject {
 
         do {
             let userToken: String? = targetChannel == .managed ? try await ensureManagedAccount() : nil
+            guard sessionID == managedSessionID, !Task.isCancelled else { return }
             let apiKey = targetChannel == .ownAPI ? provider.apiKey() : nil
             let sysPrompt = composedSystemPrompt(conversationID: convo.id, includeAgentDirective: false)
             let estPrompt = WuMindContextEngine.estimateTokens((sysPrompt ?? "") + task.prompt)
@@ -3111,6 +3236,7 @@ final class WuMindStore: ObservableObject {
                     deepThinking: false,
                     sessionTag: "定时任务 · \(task.title)"
                 ) {
+                    guard sessionID == managedSessionID, !Task.isCancelled else { return }
                     switch ev {
                     case .trace: break
                     case .reasoning: break
@@ -3156,6 +3282,7 @@ final class WuMindStore: ObservableObject {
                 throw DeepSeekChatClient.Failure.missingKey
             }
 
+            guard sessionID == managedSessionID, !Task.isCancelled else { return }
             mutateTurn(conversationID: convo.id, turnID: turnID, persist: true) { item in
                 item.answer = answerText
                 item.promptTokens = promptTokens
@@ -3189,6 +3316,7 @@ final class WuMindStore: ObservableObject {
                 postBackgroundCompletionNotification(title: "AI 定时任务完成：\(task.title)", preview: answerText)
             }
         } catch {
+            guard sessionID == managedSessionID else { return }
             let errMsg = (error as? LocalizedError)?.errorDescription ?? "定时任务执行失败"
             let isInsufficient = errMsg.contains("余额") || errMsg.lowercased().contains("insufficient")
             let runStatus: WuMindScheduleRunStatus = isInsufficient ? .failedInsufficientBalance : .failedUpstream

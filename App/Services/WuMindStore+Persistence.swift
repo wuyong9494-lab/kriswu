@@ -64,10 +64,8 @@ extension WuMindStore {
         saveNow()
         clearInMemoryPrivateState()
         Keychain.clearWuMindGatewayUserToken()
+        if managedAccountID.isEmpty { invalidateManagedSession() }
         managedAccountID = ""
-        managedBalanceYuan = nil
-        managedAccountStatus = nil
-        managedPaymentOrders = []
         registeredDisplayName = ""
         registeredRole = ""
         activeStorageOwnerID = currentStorageOwnerID

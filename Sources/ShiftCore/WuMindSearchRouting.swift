@@ -26,6 +26,12 @@ public enum WuMindSearchRouting {
         return .unavailable
     }
 
+    /// A login makes the gateway available. Personal chat still requires explicit
+    /// consent to submit any of its queries to a different, potentially paid service.
+    public static func requiresGatewayConsent(usesOwnChat: Bool, route: Route) -> Bool {
+        usesOwnChat && route == .gateway
+    }
+
     public static func decision(hasSearchEvidence: Bool, route: Route, gatewayReady: Bool) -> Decision {
         .init(shouldAsk: !hasSearchEvidence, offerGateway: !hasSearchEvidence && route == .personal && gatewayReady)
     }

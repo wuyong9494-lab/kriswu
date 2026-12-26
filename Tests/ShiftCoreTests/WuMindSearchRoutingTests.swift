@@ -13,6 +13,39 @@ final class WuMindSearchRoutingTests: XCTestCase {
         XCTAssertEqual(WuMindSearchRouting.firstRoute(usesOwnChat: false, hasPersonalKey: true, hasGatewaySession: true), .gateway)
     }
 
+    func testOwnChatRequiresConsentBeforeSubmittingSearchToGateway() {
+        XCTAssertTrue(WuMindSearchRouting.requiresGatewayConsent(usesOwnChat: true, route: .gateway))
+        XCTAssertFalse(WuMindSearchRouting.requiresGatewayConsent(usesOwnChat: true, route: .personal))
+        XCTAssertFalse(WuMindSearchRouting.requiresGatewayConsent(usesOwnChat: false, route: .gateway))
+    }
+
+    func testEvidenceRequiresReadableTextAndNeverTrustsAnEmptyFullTextFlag() {
+        let items: [WuMindWebSearchResult] = [
+            .init(title: "空", url: "https://example.com/no-body", snippet: " ", readStatus: "full_text"),
+            .init(title: "链接", url: "javascript:alert(1)", snippet: "内容"),
+            .init(title: "摘要", url: "https://example.com/news", snippet: "内容", readStatus: "full_text", extractedText: " "),
+            .init(title: "原文", url: "https://example.com/read", snippet: "", readStatus: "full_text", extractedText: "正文"),
+            .init(title: "失败", url: "https://example.com/fail", snippet: "摘要", readStatus: "fetch_failed")
+        ]
+        let usable = WuMindAgentTools.usableSearchResults(items)
+        XCTAssertEqual(usable.map(\.title), ["摘要", "原文", "失败"])
+        XCTAssertEqual(usable.map(\.isFullTextRead), [false, true, false])
+        XCTAssertTrue(usable.last?.isFetchFailed == true)
+        let observation = WuMindAgentTools.formatSearchObservation(query: "新闻", provider: "mock", results: items)
+        XCTAssertTrue(observation.contains("已读原文 1 篇"))
+        XCTAssertFalse(observation.contains("javascript:"))
+    }
+
+    func testArchivedSourcesUseActualDestinationAndRejectNonWebLinks() throws {
+        let legacy = #"{"id":"1","title":"公告","domain":"spoof.example","url":"https://www.example.org/report","snippet":"摘要","verifiedRead":false}"#
+        var source = try JSONDecoder().decode(WuMindWebCitation.self, from: Data(legacy.utf8))
+        XCTAssertEqual(source.sourceLabel, "example.org")
+        for badURL in ["javascript:alert(1)", "file:///tmp/report", "https://user:pass@example.org"] {
+            source.url = badURL
+            XCTAssertNil(source.sourceURL)
+        }
+    }
+
     func testAllFailureNeedsExplicitChoiceEvenWithoutBackupAndPartialEvidenceDoesNot() {
         let fallback = WuMindSearchRouting.decision(hasSearchEvidence: false, route: .personal, gatewayReady: true)
         XCTAssertTrue(fallback.shouldAsk)

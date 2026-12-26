@@ -3411,8 +3411,9 @@ struct WuMindArchivedConversationsSheet: View {
 
     var body: some View {
         NavigationStack {
+            let matches = filteredArchived
             Group {
-                if filteredArchived.isEmpty {
+                if matches.isEmpty {
                     AppEmptyStateCard(
                         icon: "archivebox",
                         title: searchText.isEmpty ? "暂无已归档对话" : "未找到匹配的对话",
@@ -3422,7 +3423,7 @@ struct WuMindArchivedConversationsSheet: View {
                 } else {
                     List {
                         Section {
-                            ForEach(filteredArchived) { convo in
+                            ForEach(matches) { convo in
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(alignment: .top, spacing: 10) {
                                         Image(systemName: "archivebox.fill")
@@ -3498,7 +3499,7 @@ struct WuMindArchivedConversationsSheet: View {
                                 }
                             }
                         } header: {
-                            Text("已归档对话（\(filteredArchived.count)）")
+                            Text("已归档对话（\(matches.count)）")
                         } footer: {
                             Text("取消归档后，对话会按原更新时间回到历史列表。")
                         }

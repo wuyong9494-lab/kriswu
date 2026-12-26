@@ -56,6 +56,19 @@ final class WuMindTranscriptPresentationTests: XCTestCase {
         print("WUMIND_TEXT identicalInputBytes=\(input.utf8.count) flushes=250 fullBodyBytes=\(fullBytes) changedBlockBytes=\(changedBytes)")
     }
 
+    func testStreamingWithoutLineBreaksBoundsLayoutAndRetainsOriginalUnicode() {
+        var answer = WuMindStreamingAnswer()
+        let chunk = String(repeating: "👩🏻‍💻值班", count: 41)
+        for _ in 0..<150 {
+            answer.append(chunk)
+            XCTAssertLessThanOrEqual(answer.tail.utf8.count, 8_192)
+        }
+        XCTAssertGreaterThan(answer.completeBlocks.count, 10)
+        XCTAssertEqual(answer.text, String(repeating: chunk, count: 150))
+        XCTAssertEqual(answer.completeBlocks.joined() + answer.tail, answer.text)
+        XCTAssertEqual(answer.completeBlocks.reduce(answer.tail.count) { $0 + $1.count }, answer.text.count)
+    }
+
     func testScrollFollowsOverflowAndSkipsContentThatFitsOrHasSettled() {
         let heights: [Double] = [75, 100, 100, 105, 100, 100.5, 120, 100]
         let requests = heights.filter {

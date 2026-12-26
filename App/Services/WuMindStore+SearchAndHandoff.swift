@@ -14,6 +14,8 @@ final class WuMindSearchIndexCoordinator {
     private var activeOwnerID: String = ""
     private var conversationDB: WuMindSearchDatabase?
     private var indexedConversationOwner: String = ""
+    private var queuedConversations: [UUID: WuMindConversation] = [:]
+    private var indexRevision = UUID()
 
     private var workLogDB: WuMindSearchDatabase?
     private var workLogIndexedCount: Int = -1
@@ -22,34 +24,47 @@ final class WuMindSearchIndexCoordinator {
 
     func syncConversations(ownerID: String, databaseURL: URL, conversations: [WuMindConversation]) {
         let normalizedOwner = ownerID.isEmpty ? "local" : ownerID
-        let records = conversations.map { convo -> WuMindSearchDatabase.ConversationRecord in
-            let body = convo.turns
-                .map { "\($0.question)\n\($0.answer)" }
-                .joined(separator: "\n")
-            return WuMindSearchDatabase.ConversationRecord(
-                id: convo.id,
-                title: convo.title,
-                modelName: convo.modelDisplayName,
-                bodyText: body,
-                updatedAt: convo.updatedAt.timeIntervalSince1970,
-                isArchived: convo.isArchived
-            )
-        }
         let db: WuMindSearchDatabase
-        if activeOwnerID == normalizedOwner, let existing = conversationDB {
+        let rebuild: Bool
+        if activeOwnerID == normalizedOwner, let existing = conversationDB, existing.databaseURL == databaseURL {
             db = existing
+            rebuild = false
         } else {
             db = WuMindSearchDatabase(databaseURL: databaseURL)
             conversationDB = db
             activeOwnerID = normalizedOwner
+            rebuild = true
         }
-        indexedConversationOwner = normalizedOwner
-        ioQueue.async {
-            db.replaceAllConversations(records)
+        // Keep value snapshots (copy-on-write), never concatenate a whole account on the main actor.
+        let next = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let previous = queuedConversations
+        queuedConversations = next
+        let revision = UUID()
+        indexRevision = revision
+        indexedConversationOwner = ""
+        ioQueue.async { [weak self] in
+            let records = next.values.compactMap { convo -> WuMindSearchDatabase.ConversationRecord? in
+                if !rebuild, previous[convo.id] == convo { return nil }
+                let body = convo.turns.map { "\($0.question)\n\($0.answer)" }.joined(separator: "\n")
+                return .init(id: convo.id, title: convo.title, modelName: convo.modelDisplayName,
+                             bodyText: body, updatedAt: convo.updatedAt.timeIntervalSince1970, isArchived: convo.isArchived)
+            }
+            if rebuild {
+                db.replaceAllConversations(records)
+            } else {
+                for id in previous.keys where next[id] == nil { db.deleteConversation(id: id) }
+                for record in records { db.upsertConversation(record) }
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.indexRevision == revision else { return }
+                self.indexedConversationOwner = normalizedOwner
+            }
         }
     }
 
     func resetConversationIndex() {
+        queuedConversations = [:]
+        indexRevision = UUID()
         activeOwnerID = ""
         indexedConversationOwner = ""
         conversationDB = nil
@@ -68,7 +83,7 @@ final class WuMindSearchIndexCoordinator {
         if indexedConversationOwner == normalizedOwner, let db = conversationDB {
             let rankedIDs = db.searchConversationIDs(query: trimmed, includeArchived: includeArchived, limit: max(pool.count, 120))
             if !rankedIDs.isEmpty {
-                let byID = Dictionary(uniqueKeysWithValues: pool.map { ($0.id, $0) })
+                let byID = Dictionary(pool.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 let hits = rankedIDs.compactMap { byID[$0] }
                 if !hits.isEmpty {
                     return hits

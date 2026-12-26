@@ -28,7 +28,7 @@ extension WuMindStore {
 
         if activeChannel == .managed {
             guard hasGatewayURL else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
-            let token = try await ensureManagedAccount()
+            let request = try await managedRequest()
             if cleanOverride?.isEmpty != false {
                 if enabledManagedModels.isEmpty {
                     try? await syncManagedGatewayConfig()
@@ -38,11 +38,12 @@ extension WuMindStore {
                     ?? enabledManagedModels.first?.id
                     ?? "deepseek-chat"
             }
+            try validateManagedRequest(request)
             var reasoning = ""
             var answer = ""
             for try await event in WuMindGatewayClient().streamChat(
-                gatewayURL: gatewayBaseURL,
-                userToken: token,
+                gatewayURL: request.gateway,
+                userToken: request.token,
                 modelID: modelID,
                 messages: messages,
                 systemPrompt: systemPrompt,
@@ -50,6 +51,7 @@ extension WuMindStore {
                 sessionTag: "stateless"
             ) {
                 try Task.checkCancellation()
+                guard managedSessionID == request.sessionID else { throw CancellationError() }
                 switch event {
                 case .trace: break
                 case .reasoning(let d):
@@ -59,6 +61,7 @@ extension WuMindStore {
                     answer += d
                     onAnswerDelta?(answer)
                 case .billing(let b):
+                    try validateManagedRequest(request)
                     managedBalanceYuan = b.balanceYuan
                 case .warning(let warn):
                     if includeWarningsInAnswer && !warn.isEmpty {
@@ -140,17 +143,22 @@ extension WuMindStore {
         }
     }
 
+    var recentVoiceTurns: [WuMindTurn] {
+        let recent = (activeConversation?.turns ?? []).reversed().lazy
+            .filter { $0.state == .complete && !$0.answer.isEmpty }.prefix(6)
+        return Array(recent.reversed())
+    }
+
     /// Builds multimodal seed context from the active conversation and pending attachments
     /// so full-screen voice can seamlessly follow up on already-uploaded images, PDFs, or chats.
-    func voiceSeedContext() -> (
+    func voiceSeedContext(includeImages: Bool = true) -> (
         recentMessages: [AIProviderMessage],
         attachmentSummary: String?,
         nativeImages: [AIProviderMessage.ImageAttachment],
         priorTurnCount: Int,
         attachmentCount: Int
     ) {
-        let completed = (activeConversation?.turns ?? []).filter { $0.state == .complete && !$0.answer.isEmpty }
-        let tail = Array(completed.suffix(6))
+        let tail = recentVoiceTurns
         var msgs: [AIProviderMessage] = []
         for t in tail {
             var qText = t.question
@@ -165,7 +173,7 @@ extension WuMindStore {
         var images: [AIProviderMessage.ImageAttachment] = []
         for item in items {
             let doc = item.document
-            if let img = doc.makeAIImageAttachment() {
+            if includeImages, let img = doc.makeAIImageAttachment() {
                 images.append(img)
             }
             let body = String(doc.extractedText.prefix(3_000))
@@ -177,7 +185,7 @@ extension WuMindStore {
 
     /// Commits a completed full-screen Gemini Live Voice Q&A turn into the active conversation
     /// so the user can seamlessly continue typing, uploading files, or asking follow-up questions.
-    func appendCompletedVoiceExchange(question: String, answer: String) {
+    func appendCompletedVoiceExchange(question: String, answer: String, realtimeModel: String? = nil, realtimeRoute: String? = nil) {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         let a = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !a.isEmpty else { return }
@@ -186,12 +194,12 @@ extension WuMindStore {
         var turn = WuMindTurn(
             id: UUID(),
             question: q,
-            modelLabel: "\(activeModelDisplayName) · 语音",
-            provider: activeProviderForDisplay,
+            modelLabel: "\(realtimeModel ?? activeModelDisplayName) · 语音",
+            provider: realtimeModel == nil ? activeProviderForDisplay : .openAI,
             isDeepThinking: false,
             state: .complete,
             attachmentNames: attachedNames,
-            actualChannelLabel: activeDataDestinationLabel
+            actualChannelLabel: realtimeRoute ?? activeDataDestinationLabel
         )
         turn.answer = a
         appendTurn(turn, to: convoID)
@@ -373,7 +381,10 @@ extension WuMindStore {
             let indDirective = WuMindMultiModelEngine.independentCompareSystemPrompt(reviewerModel: target.displayName)
             sysPrompt = [baseSystem, indDirective].compactMap { $0 }.joined(separator: "\n\n")
             var historyMsgs: [AIProviderMessage] = []
-            for prior in convo.turns where prior.id != turnID && prior.state == .complete && !prior.answer.isEmpty {
+            let recent = convo.turns.reversed().lazy.filter {
+                $0.id != turnID && $0.state == .complete && !$0.answer.isEmpty
+            }.prefix(6)
+            for prior in recent.reversed() {
                 historyMsgs.append(.init(role: .user, text: String(prior.question.prefix(1_800))))
                 historyMsgs.append(.init(role: .assistant, text: String(prior.answer.prefix(2_400))))
             }
@@ -388,10 +399,10 @@ extension WuMindStore {
 
         if target.channel == .managed {
             guard hasGatewayURL else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
-            let token = try await ensureManagedAccount()
+            let request = try await managedRequest()
             for try await event in WuMindGatewayClient().streamChat(
-                gatewayURL: gatewayBaseURL,
-                userToken: token,
+                gatewayURL: request.gateway,
+                userToken: request.token,
                 modelID: target.modelID,
                 messages: messages,
                 systemPrompt: sysPrompt,
@@ -399,11 +410,13 @@ extension WuMindStore {
                 sessionTag: "compare-\(mode.rawValue)"
             ) {
                 try Task.checkCancellation()
+                guard managedSessionID == request.sessionID else { throw CancellationError() }
                 switch event {
                 case .trace: break
                 case .reasoning: break
                 case .content(let d): answer += d
                 case .billing(let b):
+                    try validateManagedRequest(request)
                     managedBalanceYuan = b.balanceYuan
                     promptTok = b.promptTokens
                     completionTok = b.completionTokens
