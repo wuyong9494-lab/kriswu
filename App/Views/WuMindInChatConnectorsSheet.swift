@@ -89,7 +89,7 @@ struct WuMindInChatConnectorsSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .appBackground()
-            .navigationTitle("聊天内连接与插件")
+            .navigationTitle("附件与插件")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -114,11 +114,11 @@ struct WuMindInChatConnectorsSheet: View {
                 Text(title)
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 Text(subtitle)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 11)
@@ -145,7 +145,7 @@ struct WuMindInChatConnectorsSheet: View {
                             .font(.subheadline.weight(.bold))
                         if store.attachedGitHubContext != nil {
                             Text("已连接")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.green)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -153,16 +153,16 @@ struct WuMindInChatConnectorsSheet: View {
                         }
                     }
                     Text(store.attachedGitHubContext?.repo.fullName ?? "将仓库文件附加到当前对话")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
                 Spacer()
                 Button {
                     dismiss()
                     onOpenFullGitHub()
                 } label: {
-                    Text(store.attachedGitHubContext != nil ? "管理文件" : "令牌/仓库")
+                    Text(store.attachedGitHubContext != nil ? "管理文件" : "设置")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.teal)
                         .padding(.horizontal, 9)
@@ -176,7 +176,7 @@ struct WuMindInChatConnectorsSheet: View {
             if let gh = store.attachedGitHubContext {
                 HStack(spacing: 8) {
                     Label("分支：\(gh.repo.defaultBranch) · 已挂载 \(gh.attachedFiles.count) 个文件", systemImage: "checkmark.circle.fill")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.teal)
                     Spacer()
                     Button("断开") {
@@ -187,9 +187,15 @@ struct WuMindInChatConnectorsSheet: View {
                     .foregroundStyle(.red)
                 }
             } else {
-                HStack(spacing: 8) {
-                    TextField("输入 owner/repo（如 apple/swift）", text: $quickRepoInput)
-                        .font(.caption.monospaced())
+                let row = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+                    : AnyLayout(HStackLayout(spacing: DS.Space.s))
+                row {
+                    TextField("owner/repo", text: $quickRepoInput)
+                        .font(.body.monospaced())
+                        .submitLabel(.go)
+                        .onSubmit { connectQuickRepo() }
+                        .frame(minHeight: 44)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .padding(.horizontal, 10)
@@ -204,12 +210,13 @@ struct WuMindInChatConnectorsSheet: View {
                             if connectingRepo {
                                 ProgressView().controlSize(.small).tint(.white)
                             } else {
-                                Text("直连")
-                                    .font(.caption.weight(.bold))
+                                Text("连接")
+                                    .font(.body.weight(.semibold))
+                                    .fixedSize()
                             }
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .frame(minHeight: 44)
                         .background(Color.teal, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .foregroundStyle(.white)
                     }
@@ -221,12 +228,12 @@ struct WuMindInChatConnectorsSheet: View {
 
             if let inlineSuccess {
                 Text(inlineSuccess)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.green)
             }
             if let inlineError {
                 Text(inlineError)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.orange)
             }
         }
@@ -264,9 +271,9 @@ struct WuMindInChatConnectorsSheet: View {
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(.primary)
                             Text(spec.subtitle)
-                                .font(.caption2)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         }
 
                         Spacer()
@@ -329,7 +336,7 @@ struct WuMindInChatConnectorsSheet: View {
 
     private func connectQuickRepo() {
         let raw = quickRepoInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return }
+        guard !connectingRepo, !raw.isEmpty else { return }
         connectingRepo = true
         inlineError = nil
         inlineSuccess = nil

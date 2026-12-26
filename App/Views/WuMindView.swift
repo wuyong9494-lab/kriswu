@@ -2268,7 +2268,7 @@ private struct WuMindTurnCompleteFooterView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .frame(minHeight: 44)
                         .background(elevatedSurface, in: Capsule())
                         .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
                 }
@@ -2280,7 +2280,7 @@ private struct WuMindTurnCompleteFooterView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 44)
                             .background(elevatedSurface, in: Capsule())
                             .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
                     }
@@ -2294,7 +2294,7 @@ private struct WuMindTurnCompleteFooterView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(DS.Palette.accent)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 44)
                             .background(DS.Palette.accent.opacity(0.11), in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -2308,7 +2308,7 @@ private struct WuMindTurnCompleteFooterView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 44)
                             .background(elevatedSurface, in: Capsule())
                             .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
                     }
@@ -2322,7 +2322,7 @@ private struct WuMindTurnCompleteFooterView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 44)
                             .background(elevatedSurface, in: Capsule())
                             .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
                     }
@@ -2337,7 +2337,7 @@ private struct WuMindTurnCompleteFooterView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 44)
                             .background(elevatedSurface, in: Capsule())
                             .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
                     }
@@ -2357,7 +2357,7 @@ private struct WuMindTurnCompleteFooterView: View {
                             agentCitations: turn.agentCitations ?? [],
                             failureNotices: turn.toolFailureNotices ?? []
                         )
-                        Section("调用通道") {
+                        Section {
                             LabeledContent("实际通道", value: channelInfo)
                             if allowVerifiedBadge, let badge = turn.modelCapabilityBadge, !badge.isEmpty {
                                 LabeledContent("能力状态") {
@@ -2371,9 +2371,14 @@ private struct WuMindTurnCompleteFooterView: View {
 
                     if let trace = turn.callTrace {
                         Section("性能与路由") {
-                            Text("\(trace.modelDiagnosticSummary) · \(trace.upstreamRoute) · \(trace.timing.compactSummary)")
-                                .font(.caption.monospacedDigit())
+                            Text(trace.modelDiagnosticSummary)
+                                .font(.body.weight(.medium))
+                                .textSelection(.enabled)
+                            LabeledContent("路由", value: trace.upstreamRoute)
+                            Text(trace.timing.compactSummary)
+                                .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("wumind.turn.latencyMetrics")
                         }
                     } else if turn.firstTokenMs != nil || turn.totalLatencyMs != nil {
@@ -2406,7 +2411,7 @@ private struct WuMindTurnCompleteFooterView: View {
                     }
 
                     if !turn.reasoning.isEmpty {
-                        Section("思考内容") {
+                        Section {
                             Button {
                                 onCopy(turn.reasoning)
                                 showTurnDetails = false
@@ -2416,6 +2421,7 @@ private struct WuMindTurnCompleteFooterView: View {
                         }
                     }
                 }
+                .listStyle(.insetGrouped)
                 .navigationTitle("回复详情")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -2424,7 +2430,8 @@ private struct WuMindTurnCompleteFooterView: View {
                     }
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 }

@@ -155,6 +155,14 @@ struct WuMindChatArtifactPreview: View {
     @State private var editingCode = false
     @State private var savedCodeWork: WuMindLocalWork?
     @State private var codeError: String?
+    @State private var confirmDiscard = false
+    @FocusState private var sourceFocused: Bool
+
+    private var hasCodeChanges: Bool { editingCode && plainText != previewHTML }
+
+    private func closePreview() {
+        if let onDismissPane { onDismissPane() } else { dismiss() }
+    }
 
 
     var body: some View {
@@ -179,7 +187,14 @@ struct WuMindChatArtifactPreview: View {
                             }
                             if editingCode {
                                 TextEditor(text: Binding(get: { plainText ?? "" }, set: { plainText = $0 }))
-                                    .font(.system(.footnote, design: .monospaced))
+                                    .font(.system(.body, design: .monospaced))
+                                    .autocorrectionDisabled()
+                                    .textInputAutocapitalization(.never)
+                                    .focused($sourceFocused)
+                                    .onAppear { sourceFocused = true }
+                                    .scrollDismissesKeyboard(.interactively)
+                                    .accessibilityLabel("网页源码")
+                                    .padding(.horizontal, DS.Space.s)
                                     .background(DS.Palette.background)
                             }
                         }
@@ -203,7 +218,7 @@ struct WuMindChatArtifactPreview: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("关闭") {
-                            if let onDismissPane { onDismissPane() } else { dismiss() }
+                            if hasCodeChanges { confirmDiscard = true } else { closePreview() }
                         }
                     }
                     if let sceneSource, let onReopenScene3D {
@@ -213,9 +228,10 @@ struct WuMindChatArtifactPreview: View {
                     }
                     if work.workType == .code, plainText != nil {
                         ToolbarItem(placement: .primaryAction) {
-                            Button(editingCode ? "保存版本" : "编辑源码") {
-                                if editingCode { saveCodeVersion() } else { editingCode = true }
+                            Button(editingCode ? (hasCodeChanges ? "保存版本" : "预览") : "编辑源码") {
+                                if hasCodeChanges { saveCodeVersion() } else { editingCode.toggle() }
                             }
+                            .accessibilityIdentifier("wumind.preview.editOrSave")
                         }
                     }
                     if !editingCode, let asset = WuMindWorksStore.shared.localAssetURL(for: savedCodeWork ?? work) {
@@ -224,7 +240,12 @@ struct WuMindChatArtifactPreview: View {
                         }
                     }
                 }
-                .task { loadLocalPreview() }
+                .interactiveDismissDisabled(hasCodeChanges)
+                .confirmationDialog("尚未保存源码修改", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                    Button("放弃修改并关闭", role: .destructive) { closePreview() }
+                    Button("继续编辑", role: .cancel) {}
+                }
+                .task { if !didLoad { loadLocalPreview() } }
                 .alert("保存代码", isPresented: Binding(get: { codeError != nil }, set: { if !$0 { codeError = nil } })) {
                     Button("好") { codeError = nil }
                 } message: { Text(codeError ?? "") }

@@ -218,13 +218,14 @@ struct WuMindGlobalSearchSheet: View {
 
                 Divider()
 
+                let matches = hits
                 if trimmedQuery.isEmpty {
                     emptyPromptView
-                } else if hits.isEmpty {
+                } else if matches.isEmpty {
                     noResultView
                 } else {
                     List {
-                        ForEach(hits) { hit in
+                        ForEach(matches) { hit in
                             Button {
                                 openHit(hit)
                             } label: {
@@ -237,6 +238,7 @@ struct WuMindGlobalSearchSheet: View {
                     .listStyle(.plain)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("全局检索")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -308,13 +310,14 @@ struct WuMindGlobalSearchSheet: View {
                             .font(.caption.weight(active ? .semibold : .regular))
                             .foregroundStyle(active ? Color.white : Color.primary)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .frame(minHeight: 44)
                             .background(
                                 active ? Color.accentColor : DS.Palette.surfaceSunken,
                                 in: Capsule()
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
                     .accessibilityIdentifier("wumind.globalSearch.scope.\(option.rawValue)")
                 }
             }
@@ -367,34 +370,29 @@ struct WuMindGlobalSearchSheet: View {
                         .font(.system(size: 34))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    Text(account.isExternalRestricted ? "跨对话与作品实时检索" : "跨对话、作品与工作留痕统一检索")
+                    Text("输入关键词查找记录")
                         .font(.headline)
-                    Text("基于本机账号隔离 FTS5 索引，输入关键词即可直达对应记录并高亮命中词。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, recentQueries.isEmpty ? 96 : 48)
+                .padding(.top, recentQueries.isEmpty ? 48 : 16)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var noResultView: some View {
-        VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 28))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text("未找到与「\(trimmedQuery)」匹配的记录")
-                .font(.subheadline.weight(.medium))
-            Text("可以尝试更短的关键词，或切换上方范围筛选。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
+        ScrollView {
+            VStack(spacing: DS.Space.s) {
+                Text("没有匹配的记录")
+                    .font(.headline)
+                Text("试试更短的关键词，或切换检索范围。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(DS.Space.l)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

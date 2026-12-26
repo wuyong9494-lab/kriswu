@@ -1137,6 +1137,25 @@ struct WuMindCodeCanvasSheet: View {
                     codeViewer
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let onSaveToWorks {
+                    Button {
+                        onSaveToWorks(normalizedLanguage, code)
+                    } label: {
+                        Label("保存到作品库", systemImage: "square.and.arrow.down")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(code.isEmpty)
+                    .accessibilityIdentifier("wumind.canvas.save")
+                    .frame(maxWidth: DS.readableWidth)
+                    .padding(.horizontal, DS.Space.m)
+                    .padding(.vertical, DS.Space.xs)
+                    .frame(maxWidth: .infinity)
+                    .background(.bar)
+                }
+            }
             .background(DS.Palette.surface)
             .navigationTitle(normalizedLanguage.isEmpty ? "代码画布" : "\(normalizedLanguage.uppercased()) 画布")
             .navigationBarTitleDisplayMode(.inline)
@@ -1161,14 +1180,6 @@ struct WuMindCodeCanvasSheet: View {
                         }
                         .accessibilityLabel(wrapLines ? "取消自动换行" : "自动换行")
                     }
-                    if let onSaveToWorks {
-                        Button {
-                            onSaveToWorks(normalizedLanguage, code)
-                        } label: {
-                            Image(systemName: "square.and.arrow.down")
-                        }
-                        .accessibilityLabel("保存到作品库")
-                    }
                     Button {
                         onCopy(code)
                     } label: {
@@ -1181,29 +1192,30 @@ struct WuMindCodeCanvasSheet: View {
     }
 
     private var codeViewer: some View {
-        let lines = code.components(separatedBy: "\n")
         let highlighted = WuMindCodeSyntaxHighlighter.highlight(code, language: language)
         return ScrollView([.vertical, wrapLines ? [] : .horizontal], showsIndicators: true) {
             HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .trailing, spacing: 0) {
-                    ForEach(Array(lines.indices), id: \.self) { idx in
-                        Text("\(idx + 1)")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.35))
-                            .frame(height: 19)
-                    }
+                // Wrapped rows can span several visual lines. A fixed-height gutter would drift.
+                if !wrapLines {
+                    let count = code.reduce(1) { $1.isNewline ? $0 + 1 : $0 }
+                    Text((1...count).map { String($0) }.joined(separator: "\n"))
+                        .font(.system(.body, design: .monospaced))
+                        .lineSpacing(4)
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(Color.white.opacity(0.65))
+                        .fixedSize()
+                        .padding(.vertical, 14)
+                        .accessibilityHidden(true)
                 }
-                .padding(.vertical, 14)
-                .padding(.leading, 12)
-
                 Text(highlighted)
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.system(.body, design: .monospaced))
                     .lineSpacing(4)
                     .textSelection(.enabled)
-                    .fixedSize(horizontal: !wrapLines, vertical: false)
+                    .fixedSize(horizontal: !wrapLines, vertical: true)
                     .padding(.vertical, 14)
                     .padding(.trailing, 16)
             }
+            .padding(.leading, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color(red: 0.085, green: 0.098, blue: 0.13))

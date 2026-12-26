@@ -10,11 +10,14 @@ import UniformTypeIdentifiers
 struct WuMindGitHubSheet: View {
     @ObservedObject var store: WuMindStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var repoInput = ""
     @State private var fileFilter = ""
     @State private var tokenDraft = ""
     @State private var hasToken = false
+    @State private var confirmDiscard = false
+    @State private var tokenFeedback: String?
 
     @State private var loadingRepo = false
     @State private var loadingFilePath: String?
@@ -104,7 +107,7 @@ struct WuMindGitHubSheet: View {
 
                         if !ctx.filePaths.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
-                                Text("点选附加源码文件（前 40 项）")
+                                Text("选择源码文件（最多显示 40 项）")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(.secondary)
                                 TextField("筛选文件路径（如 Swift / View / Package）", text: $fileFilter)
@@ -124,7 +127,8 @@ struct WuMindGitHubSheet: View {
                                             Text(path)
                                                 .font(.caption.monospaced())
                                                 .foregroundStyle(.primary)
-                                                .lineLimit(1)
+                                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                                .truncationMode(.middle)
                                             Spacer()
                                             if loadingFilePath == path {
                                                 ProgressView().controlSize(.small)
@@ -134,10 +138,11 @@ struct WuMindGitHubSheet: View {
                                                 Image(systemName: "plus.circle").foregroundStyle(.secondary)
                                             }
                                         }
-                                        .padding(.vertical, 4)
+                                        .frame(minHeight: 44)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityValue(attached ? "已附加" : "未附加")
                                     .disabled(loadingFilePath != nil)
                                 }
                             }
@@ -149,7 +154,7 @@ struct WuMindGitHubSheet: View {
 
                     // Connect any repo card
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("连接任意 GitHub 仓库")
+                        Text("仓库地址")
                             .font(.subheadline.weight(.bold))
                         TextField("输入 owner/repo 或 github.com 链接", text: $repoInput)
                             .font(.subheadline)
@@ -170,7 +175,7 @@ struct WuMindGitHubSheet: View {
                                 } else {
                                     Image(systemName: "link.badge.plus")
                                 }
-                                Text("连接并读取仓库上下文")
+                                Text("连接仓库")
                                     .font(.subheadline.weight(.bold))
                             }
                             .foregroundStyle(.white)
@@ -192,7 +197,7 @@ struct WuMindGitHubSheet: View {
                         if let statusMessage {
                             Text(statusMessage).font(.caption).foregroundStyle(.teal)
                         }
-                        Text("公开仓库免 Token 直连；在对话中直接粘贴 github.com/owner/repo 链接也会自动抓取上下文。")
+                        Text("公开仓库无需 Token。也可以在对话中粘贴仓库链接。")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -269,36 +274,45 @@ struct WuMindGitHubSheet: View {
 
                         SecureField(hasToken ? "输入新 Token 可替换（ghp_ / github_pat_）" : "粘贴 Fine-grained PAT（仅需 Contents 只读）",
                                     text: $tokenDraft)
-                            .font(.footnote)
+                            .font(.body)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
                             .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .onChange(of: tokenDraft) { value in
+                                if !value.isEmpty { tokenFeedback = nil }
+                            }
                             .accessibilityIdentifier("wumind.github.tokenInput")
 
-                        HStack(spacing: 10) {
+                        if let tokenFeedback {
+                            Text(tokenFeedback)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        let actions = typeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+                            : AnyLayout(HStackLayout(spacing: DS.Space.m))
+                        actions {
                             Button("保存 Token") {
                                 saveToken()
                             }
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                MultiProviderAIClient.sanitizePastedKey(tokenDraft).isEmpty
-                                    ? Color.secondary.opacity(0.35) : Color.teal,
-                                in: Capsule()
-                            )
-                            .buttonStyle(.plain)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .accessibilityIdentifier("wumind.github.saveToken")
                             .disabled(MultiProviderAIClient.sanitizePastedKey(tokenDraft).isEmpty)
 
                             if hasToken {
                                 Button("移除 Token", role: .destructive) {
-                                    _ = Keychain.setGitHubToken("")
+                                    guard Keychain.setGitHubToken("") else {
+                                        tokenFeedback = "移除失败，请解锁设备后再试。"
+                                        return
+                                    }
+                                    tokenDraft = ""
                                     hasToken = false
                                     userRepos = []
-                                    statusMessage = "已移除本机 GitHub Token。"
+                                    tokenFeedback = "已移除本机 GitHub Token。"
                                 }
                                 .font(.caption.weight(.semibold))
                             }
@@ -308,7 +322,13 @@ struct WuMindGitHubSheet: View {
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
                 }
-                .padding(14)
+                .padding(DS.Space.m)
+                .frame(maxWidth: DS.readableWidth)
+            }
+            .interactiveDismissDisabled(!tokenDraft.isEmpty)
+            .confirmationDialog("Token 尚未保存", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("放弃输入并关闭", role: .destructive) { tokenDraft = ""; dismiss() }
+                Button("继续编辑", role: .cancel) {}
             }
             .background(pageBg.ignoresSafeArea())
             .scrollDismissesKeyboard(.interactively)
@@ -316,7 +336,9 @@ struct WuMindGitHubSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("完成") {
+                        if tokenDraft.isEmpty { dismiss() } else { confirmDiscard = true }
+                    }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -340,16 +362,16 @@ struct WuMindGitHubSheet: View {
         let cleaned = MultiProviderAIClient.sanitizePastedKey(tokenDraft)
         guard !cleaned.isEmpty, cleaned.utf8.count <= 512,
               cleaned.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            statusError = "Token 格式不正确，请粘贴纯英文数字 GitHub Token。"
+            tokenFeedback = "Token 格式不正确，请检查长度或多余空格。"
             return
         }
         guard Keychain.setGitHubToken(cleaned) else {
-            statusError = "未能写入钥匙串，请解锁设备后重试。"
+            tokenFeedback = "未能写入钥匙串，请解锁设备后重试。"
             return
         }
         tokenDraft = ""
         hasToken = true
-        statusMessage = "GitHub Token 已安全保存到本机。"
+        tokenFeedback = "GitHub Token 已安全保存到本机。"
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
