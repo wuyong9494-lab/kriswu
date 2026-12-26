@@ -33,14 +33,17 @@ final class WuMindCharacterVaultStore: ObservableObject {
         assets = decoded
     }
 
-    private func persist() {
+    @discardableResult
+    private func persist() -> Bool {
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let data = try encoder.encode(assets)
             try data.write(to: fileURL, options: [.atomic])
+            return true
         } catch {
-            lastError = "保存角色资产库失败：\(error.localizedDescription)"
+            lastError = "角色资产未写入本机，请检查存储空间。已停止后续生成。"
+            return false
         }
     }
 
@@ -104,15 +107,32 @@ final class WuMindCharacterVaultStore: ObservableObject {
         return fresh
     }
 
-    /// Generates missing turnaround views (front, side profile, full body) via the active managed image model.
-    func generateTurnaroundViews(for assetID: UUID) {
+    struct TurnaroundPlan {
+        let asset: WuMindCharacterAsset
+        let model: WuMindCatalogModel
+        let gateway: String
+        let owner: String
+        let session: UUID
+        let role: AppUserAccessRole
+        let registeredRole: String
+        var count: Int { max(0, 3 - asset.turnaroundCount) }
+
+        var estimate: String {
+            guard model.pricingMode == "per_image", model.unitPriceYuan.isFinite, model.unitPriceYuan > 0 else {
+                return "费用暂无法估算，可能产生扣费。"
+            }
+            return String(format: "按当前单价预计 ¥%.4f，以实际账单为准。", model.unitPriceYuan * Double(count))
+        }
+    }
+
+    func prepareTurnaround(for assetID: UUID) -> TurnaroundPlan? {
+        lastNotice = nil
         guard !generatingAssetIDs.contains(assetID),
-              let idx = assets.firstIndex(where: { $0.id == assetID }) else { return }
-        let target = assets[idx]
+              let asset = assets.first(where: { $0.id == assetID }), asset.turnaroundCount < 3 else { return nil }
         let chatStore = WuMindStore.shared
-        guard chatStore.channel == .managed, chatStore.hasGatewayURL else {
-            lastError = "生成三视图定妆包需要开启 Yong 内置通道。"
-            return
+        guard chatStore.channel == .managed, chatStore.hasGatewayURL, !chatStore.managedAccountID.isEmpty else {
+            lastError = "请登录并选择内置通道后生成三视图。网关不可用时请联系管理员。"
+            return nil
         }
         let imageModels = chatStore.enabledManagedImageModels
         guard let model = imageModels.first(where: { $0.id.lowercased().contains("gemini-3.1-flash-image") })
@@ -120,75 +140,94 @@ final class WuMindCharacterVaultStore: ObservableObject {
             ?? imageModels.first(where: { $0.id.lowercased().contains("gpt-image-1") })
             ?? imageModels.first else {
             lastError = "当前未启用可用生图模型，无法自动生成三视图。"
-            return
+            return nil
         }
 
+        return TurnaroundPlan(
+            asset: asset, model: model, gateway: chatStore.gatewayBaseURL,
+            owner: chatStore.managedAccountID, session: chatStore.managedSessionID,
+            role: AppAccountManager.shared.accessRole, registeredRole: chatStore.registeredRole
+        )
+    }
+
+    // Recheck on both sides of every await. Never continue on a different
+    // account/model or overwrite a newer version of the asset.
+    private func stillAuthorized(_ plan: TurnaroundPlan, asset: WuMindCharacterAsset) -> Bool {
+        let store = WuMindStore.shared
+        guard !Task.isCancelled, store.channel == .managed, store.hasGatewayURL,
+              store.gatewayBaseURL == plan.gateway, store.managedSessionID == plan.session,
+              store.managedAccountID == plan.owner, store.registeredRole == plan.registeredRole,
+              AppAccountManager.shared.accessRole == plan.role,
+              let active = store.enabledManagedImageModels.first(where: { $0.id == plan.model.id }),
+              active.enabled, active.upstreamProvider == plan.model.upstreamProvider,
+              active.provider == plan.model.provider, active.pricingMode == plan.model.pricingMode,
+              active.unitPriceYuan == plan.model.unitPriceYuan, active.priceVersion == plan.model.priceVersion,
+              assets.first(where: { $0.id == asset.id }) == asset else {
+            lastNotice = nil
+            lastError = "账号、通道、模型或角色已更改，已停止后续生成。请核对账单与已有图片后再试。"
+            return false
+        }
+        return true
+    }
+
+    func generateTurnaroundViews(_ plan: TurnaroundPlan) {
+        let target = plan.asset
+        let assetID = target.id
+        guard plan.count > 0, !generatingAssetIDs.contains(assetID), stillAuthorized(plan, asset: target) else { return }
         generatingAssetIDs.insert(assetID)
         lastError = nil
-        lastNotice = "正在为「\(target.name)」生成正面 / 侧面 / 全身三视图锁脸包…"
-        let gateway = chatStore.gatewayBaseURL
+        lastNotice = "正在为「\(target.name)」补齐 \(plan.count) 张定妆照…"
+        let chatStore = WuMindStore.shared
+        let gateway = plan.gateway
         let baseDesc = [target.appearancePrompt, target.wardrobeNotes].filter { !$0.isEmpty }.joined(separator: "，")
         let effectiveDesc = baseDesc.isEmpty ? target.name : baseDesc
-        let hasFront = !(target.frontPortraitBase64 ?? "").isEmpty
-        let hasSide = !(target.sidePortraitBase64 ?? "").isEmpty
-        let hasFull = !(target.fullBodyPortraitBase64 ?? "").isEmpty
-        let modelID = model.id
+        let modelID = plan.model.id
 
         Task { @MainActor [weak self] in
-            defer { self?.generatingAssetIDs.remove(assetID) }
             guard let self else { return }
+            defer { self.generatingAssetIDs.remove(assetID) }
+            guard self.stillAuthorized(plan, asset: target) else { return }
             do {
                 let token = try await chatStore.ensureManagedAccount()
                 let client = WuMindGatewayClient()
                 var updated = target
-
-                if !hasFront {
-                    let prompt = "电影级角色正面定妆照，\(effectiveDesc)，纯深灰影棚背景，柔光，五官清晰对称，无文字无水印，写实摄影"
-                    let res = try await client.generateManagedImages(
+                let shots: [(WritableKeyPath<WuMindCharacterAsset, String?>, String, String, String)] = [
+                    (\.frontPortraitBase64, "电影级角色正面定妆照，\(effectiveDesc)，纯深灰影棚背景，柔光，五官清晰对称，无文字无水印，写实摄影", "1024x1024", "3:4"),
+                    (\.sidePortraitBase64, "电影级角色45度侧面肖像定妆照，保持与正面同一人同一张脸与发型服装，\(effectiveDesc)，纯深灰影棚背景，无文字无水印", "1024x1024", "3:4"),
+                    (\.fullBodyPortraitBase64, "电影级角色全身立绘定妆照，头到脚完整入画，保持同一张脸与服装鞋履一致，\(effectiveDesc)，纯深灰影棚背景，无文字无水印", "1024x1536", "9:16"),
+                ]
+                for (key, prompt, size, ratio) in shots {
+                    guard (updated[keyPath: key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                    guard self.stillAuthorized(plan, asset: updated) else { return }
+                    let result = try await client.generateManagedImages(
                         gatewayURL: gateway,
                         userToken: token,
                         modelID: modelID,
                         prompt: prompt,
-                        size: "1024x1024",
-                        aspectRatio: "3:4"
+                        size: size,
+                        aspectRatio: ratio
                     )
-                    if let first = res.data.first, let img = Self.decodeUIImage(from: first.b64_json) {
-                        updated.frontPortraitBase64 = Self.jpegDataURI(from: img)
+                    guard self.stillAuthorized(plan, asset: updated) else { return }
+                    guard let first = result.data.first, let image = Self.decodeUIImage(from: first.b64_json),
+                          let uri = Self.jpegDataURI(from: image),
+                          let index = self.assets.firstIndex(where: { $0.id == assetID }) else {
+                        self.lastNotice = nil
+                        self.lastError = "未收到可用图片，已停止后续生成。请核对账单和已有图片。"
+                        return
+                    }
+                    updated[keyPath: key] = uri
+                    updated.updatedAt = Date()
+                    self.assets[index] = updated
+                    guard self.persist() else {
+                        self.lastNotice = nil
+                        return
                     }
                 }
-                if !hasSide {
-                    let prompt = "电影级角色45度侧面肖像定妆照，保持与正面同一人同一张脸与发型服装，\(effectiveDesc)，纯深灰影棚背景，无文字无水印"
-                    let res = try await client.generateManagedImages(
-                        gatewayURL: gateway,
-                        userToken: token,
-                        modelID: modelID,
-                        prompt: prompt,
-                        size: "1024x1024",
-                        aspectRatio: "3:4"
-                    )
-                    if let first = res.data.first, let img = Self.decodeUIImage(from: first.b64_json) {
-                        updated.sidePortraitBase64 = Self.jpegDataURI(from: img)
-                    }
-                }
-                if !hasFull {
-                    let prompt = "电影级角色全身立绘定妆照，头到脚完整入画，保持同一张脸与服装鞋履一致，\(effectiveDesc)，纯深灰影棚背景，无文字无水印"
-                    let res = try await client.generateManagedImages(
-                        gatewayURL: gateway,
-                        userToken: token,
-                        modelID: modelID,
-                        prompt: prompt,
-                        size: "1024x1536",
-                        aspectRatio: "9:16"
-                    )
-                    if let first = res.data.first, let img = Self.decodeUIImage(from: first.b64_json) {
-                        updated.fullBodyPortraitBase64 = Self.jpegDataURI(from: img)
-                    }
-                }
-                self.updateAsset(updated)
-                self.lastNotice = "「\(updated.name)」三视图锁脸包已就绪（\(updated.turnaroundCount)/3 角度），多图参考模型将自动调用。"
+                self.lastNotice = "「\(updated.name)」三视图已保存。"
                 Haptics.success()
             } catch {
-                self.lastError = "生成三视图失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                self.lastNotice = nil
+                self.lastError = "三视图生成中断，已保留完成的图片。请先核对账单和网络，再手动补齐缺图。"
                 Haptics.warning()
             }
         }

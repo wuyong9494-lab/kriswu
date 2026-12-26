@@ -6,6 +6,7 @@ import UIKit
 /// 1) Generated Works Gallery (`WuMindWorksView(isEmbedded: true)`)
 /// 2) Cross-Project Character Asset Vault (3-view turnaround face lock + fixed voice preset)
 struct WuMindAssetVaultView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     enum VaultTab: String, CaseIterable, Identifiable {
         case works = "作品库"
         case characters = "角色资产库"
@@ -17,6 +18,7 @@ struct WuMindAssetVaultView: View {
     @State private var selectedTab: VaultTab = .works
     @State private var showingCreateCharacter = false
     @State private var pendingDeleteCharacter: WuMindCharacterAsset?
+    @State private var pendingTurnaround: WuMindCharacterVaultStore.TurnaroundPlan?
     @State private var toastText: String?
 
     var body: some View {
@@ -27,7 +29,7 @@ struct WuMindAssetVaultView: View {
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                     Spacer()
-                    if selectedTab == .characters {
+                    if selectedTab == .characters && !vault.assets.isEmpty {
                         Button {
                             showingCreateCharacter = true
                         } label: {
@@ -48,7 +50,7 @@ struct WuMindAssetVaultView: View {
                             Text(tab.rawValue)
                                 .font(.subheadline.weight(active ? .semibold : .medium))
                                 .foregroundStyle(active ? Color.black : WuMindStudioTheme.cinemaTextSecondary)
-                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(active ? WuMindStudioTheme.klingLimeStart : Color.clear, in: Capsule(style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -70,11 +72,18 @@ struct WuMindAssetVaultView: View {
             }
         }
         .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
-        .preferredColorScheme(.dark)
         .fontDesign(.default)
         .sheet(isPresented: $showingCreateCharacter) {
             WuMindNewCharacterAssetSheet()
-                .preferredColorScheme(.dark)
+        }
+        .alert("确认补齐三视图", isPresented: Binding(
+            get: { pendingTurnaround != nil },
+            set: { if !$0 { pendingTurnaround = nil } }
+        ), presenting: pendingTurnaround) { plan in
+            Button("生成 \(plan.count) 张") { vault.generateTurnaroundViews(plan) }
+            Button("取消", role: .cancel) {}
+        } message: { plan in
+            Text("角色「\(plan.asset.name)」将通过内置通道的 \(plan.model.id) 生成 \(plan.count) 张缺图。\n\(plan.estimate)")
         }
         .confirmationDialog(
             "删除角色「\(pendingDeleteCharacter?.name ?? "")」？",
@@ -136,14 +145,15 @@ struct WuMindAssetVaultView: View {
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 10)
-                                .background(WuMindStudioTheme.cinemaTextPrimary, in: Capsule())
+                                .background(WuMindStudioTheme.klingLimeStart, in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 60)
                 } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    let columns = typeSize >= .xxLarge ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 212), spacing: 12)]
+                    LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(vault.assets) { asset in
                             characterCard(asset)
                         }
@@ -167,7 +177,7 @@ struct WuMindAssetVaultView: View {
                 Text(asset.name)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 2)
                 Text("\(asset.turnaroundCount)/3")
                     .font(.system(size: 10, weight: .bold).monospacedDigit())
@@ -176,14 +186,15 @@ struct WuMindAssetVaultView: View {
                     pendingDeleteCharacter = asset
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(WuMindStudioTheme.dangerRed.opacity(0.9))
-                        .frame(width: 24, height: 24)
+                        .frame(width: 44, height: 44)
                         .background(WuMindStudioTheme.dangerRed.opacity(0.12), in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("删除角色 \(asset.name)")
+                .disabled(isGen)
             }
 
             Text(asset.roleSummary.isEmpty ? asset.appearancePrompt : asset.roleSummary)
@@ -191,21 +202,23 @@ struct WuMindAssetVaultView: View {
                 .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                 .lineLimit(2)
 
-            HStack(spacing: 6) {
+            AppActionRow {
                 Button {
-                    vault.generateTurnaroundViews(for: asset.id)
+                    pendingTurnaround = vault.prepareTurnaround(for: asset.id)
                 } label: {
                     HStack(spacing: 3) {
-                        if isGen { ProgressView().controlSize(.mini).tint(.white) }
-                        Text(isGen ? "生成中" : "补齐三视图")
+                        if isGen { ProgressView().controlSize(.mini).tint(WuMindStudioTheme.officialCyan) }
+                        Text(isGen ? "生成中" : (asset.turnaroundCount == 3 ? "已补齐" : "补齐三视图"))
                     }
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(WuMindStudioTheme.officialCyan)
-                    .frame(maxWidth: .infinity, minHeight: 28)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(WuMindStudioTheme.officialCyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
-                .disabled(isGen)
+                .disabled(isGen || asset.turnaroundCount == 3)
+                .accessibilityIdentifier("wumind.assets.generateViews")
 
                 Button {
                     dramaStore.importCharacterFromVault(asset)
@@ -213,11 +226,11 @@ struct WuMindAssetVaultView: View {
                     Haptics.success()
                 } label: {
                     Text("进短剧")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 9)
-                        .frame(minHeight: 28)
-                        .background(WuMindStudioTheme.cinemaTextPrimary, in: RoundedRectangle(cornerRadius: 8))
+                        .frame(minHeight: 44)
+                        .background(WuMindStudioTheme.klingLimeStart, in: RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
             }
@@ -285,7 +298,7 @@ private struct WuMindNewCharacterAssetSheet: View {
                         }
                     }
                 }
-                Section("正面定妆照（可选，也可保存后一键 AI 生成三视图）") {
+                Section("正面定妆照（可选，保存后可生成三视图）") {
                     let currentPickedImage = pickedImage
                     PhotosPicker(selection: $pickedItem, matching: .images) {
                         HStack {
