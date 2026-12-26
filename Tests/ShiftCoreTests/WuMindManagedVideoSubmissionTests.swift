@@ -10,6 +10,12 @@ final class WuMindManagedVideoSubmissionTests: XCTestCase {
     private let key = "vid-studio-1"
 
     func testLostReceiptSurvivesRelaunchAndNeverResubmits() async throws {
+        for endpoint in ["/v1/videos", "/v1/videos/extend", "/v1/videos/lip-sync"] {
+            try await verifyLostReceipt(endpoint: endpoint)
+        }
+    }
+
+    private func verifyLostReceipt(endpoint: String) async throws {
         actor Transport {
             var requests: [String] = []
             func send(_ request: URLRequest) throws -> (Data, URLResponse) {
@@ -17,6 +23,11 @@ final class WuMindManagedVideoSubmissionTests: XCTestCase {
                 requests.append("\(request.httpMethod ?? "") \(url.path)")
                 if request.httpMethod == "POST" {
                     XCTAssertEqual(request.value(forHTTPHeaderField: "Idempotency-Key"), "vid-studio-1")
+                    if !url.path.hasSuffix("/videos") {
+                        let data = try XCTUnwrap(request.httpBody)
+                        let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                        XCTAssertEqual(body?["sourceJobID"] as? String, "VID-source")
+                    }
                     // The upstream has already accepted the job when the connection drops.
                     throw URLError(.networkConnectionLost)
                 }
@@ -38,8 +49,17 @@ final class WuMindManagedVideoSubmissionTests: XCTestCase {
         let receipt = try XCTUnwrap(WuMindManagedVideoSubmission(gateway: gateway, accountID: "A", idempotencyKey: key))
         let persisted = try JSONEncoder().encode(receipt)
         do {
-            _ = try await client.submitManagedVideo(gatewayURL: gateway, userToken: "fixture", modelID: "fixture",
-                                                    prompt: "日出", seconds: 4, size: "1280x720", idempotencyKey: key)
+            switch endpoint {
+            case "/v1/videos/extend":
+                _ = try await client.submitManagedVideoExtend(gatewayURL: gateway, userToken: "fixture",
+                    sourceJobID: "VID-source", prompt: "日出", idempotencyKey: key)
+            case "/v1/videos/lip-sync":
+                _ = try await client.submitManagedVideoLipSync(gatewayURL: gateway, userToken: "fixture",
+                    sourceJobID: "VID-source", text: "日出", idempotencyKey: key)
+            default:
+                _ = try await client.submitManagedVideo(gatewayURL: gateway, userToken: "fixture", modelID: "fixture",
+                    prompt: "日出", seconds: 4, size: "1280x720", idempotencyKey: key)
+            }
             XCTFail("Expected a lost receipt")
         } catch {
             XCTAssertFalse(WuMindManagedVideoSubmission.isDefinitiveRejection(error))
@@ -65,7 +85,7 @@ final class WuMindManagedVideoSubmissionTests: XCTestCase {
         XCTAssertEqual(status?.status, "completed")
         let requests = await transport.requests
         XCTAssertEqual(requests, [
-            "POST /fixtures/v1/videos", "GET /fixtures/v1/videos/recovery",
+            "POST /fixtures" + endpoint, "GET /fixtures/v1/videos/recovery",
             "GET /fixtures/v1/videos/recovery", "GET /fixtures/v1/videos/VID-actual"
         ])
     }

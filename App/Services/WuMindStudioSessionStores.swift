@@ -144,6 +144,7 @@ final class AIVideoStudioSessionStore: ObservableObject {
         let duration: Int
         let fileURL: URL
         let elapsedSeconds: Double
+        var videoJobOrigin: WuMindVideoJobOrigin? = nil
         let createdAt = Date()
     }
 

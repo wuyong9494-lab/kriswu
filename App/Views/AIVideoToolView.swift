@@ -502,7 +502,7 @@ struct AIVideoToolView: View {
                 mode: .extend,
                 sourceTitle: String(clip.prompt.prefix(24)),
                 localVideoURL: clip.fileURL,
-                sourceJobID: nil,
+                sourceJobID: clip.videoJobOrigin?.jobID,
                 defaultDialogue: "",
                 defaultModelID: activeManagedVideoModel?.id ?? model.id,
                 defaultResolution: resolution.rawValue,
@@ -520,7 +520,7 @@ struct AIVideoToolView: View {
                 mode: .lipSync,
                 sourceTitle: String(clip.prompt.prefix(24)),
                 localVideoURL: clip.fileURL,
-                sourceJobID: nil,
+                sourceJobID: clip.videoJobOrigin?.jobID,
                 defaultDialogue: "",
                 defaultModelID: activeManagedVideoModel?.id ?? model.id,
                 defaultResolution: resolution.rawValue,
@@ -1511,104 +1511,27 @@ struct AIVideoToolView: View {
             }()
             let gateway = wmStore.gatewayBaseURL
             let sizeStr = preferredSize
-            let badgeKey = "WRK-\(UUID().uuidString.prefix(12).uppercased())"
-            recentJobBadges.insert((id: badgeKey, model: managedModel.displayName, status: "生成中"), at: 0)
-            if recentJobBadges.count > 6 { recentJobBadges.removeLast(recentJobBadges.count - 6) }
-
-            errorMessage = nil
-            isGenerating = true
-            activeJobID = nil
-            progress = .init(stage: "正在通过 Yong 网关提交视频任务…", percent: 5, elapsedSeconds: 0)
-            presentGenerationStage(prompt: trimmed)
-
-            generateTask?.cancel()
-            generateTask = Task {
-                defer { finishManagedRun(workID: badgeKey) }
-                let token: String
-                do {
-                    token = try await wmStore.ensureManagedAccount()
-                    guard !Task.isCancelled, useManagedGateway, wmStore.gatewayBaseURL == gateway,
-                          wmStore.managedSessionToken == token else { throw WuMindGatewayClient.GatewayError.unauthorized }
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    errorMessage = error.localizedDescription
-                    return
-                }
-                // Resolve the account first: initial registration can change the owner of the works index.
-                let accountID = wmStore.managedAccountID
-                let session = wmStore.managedSessionID
-                let work = worksStore.recordSubmittedTask(
-                    id: badgeKey, workType: .video, title: String(baseTrimmed.prefix(40)),
-                    prompt: trimmed, modelID: managedModel.id,
-                    params: [
-                        "seconds": "\(selectedDuration)", "size": sizeStr, "resolution": selectedResolution.rawValue,
-                        "aspect": selectedAspect.rawValue, "modelName": managedModel.displayName,
-                        "channel": "managed", "studio": "single_clip"
-                    ],
-                    status: "queued", progress: 5, idempotencyKey: idemKey, syncToCloud: false
+            startManagedRun(gateway: gateway, title: baseTrimmed, prompt: trimmed, modelID: managedModel.id,
+                            modelName: managedModel.displayName, seconds: selectedDuration, aspect: selectedAspect,
+                            resolution: selectedResolution, size: sizeStr, key: idemKey) { token in
+                try await WuMindGatewayClient().submitManagedVideo(
+                    gatewayURL: gateway,
+                    userToken: token,
+                    modelID: managedModel.id,
+                    prompt: trimmed,
+                    seconds: selectedDuration,
+                    size: sizeStr,
+                    idempotencyKey: idemKey,
+                    inputReference: submittedRef,
+                    lastFrame: submittedLastFrame,
+                    referenceImages: submittedCharacterRefs,
+                    soundEnabled: submittedSound,
+                    resolution: selectedResolution.rawValue,
+                    aspectRatio: selectedAspect.rawValue,
+                    cameraControl: submittedCameraControl,
+                    motionBrush: submittedMotionBrush,
+                    returnLastFrame: true
                 )
-                guard worksStore.prepareManagedVideoSubmission(
-                    id: work.id, gateway: gateway, accountID: accountID, idempotencyKey: idemKey
-                ) else {
-                    let message = "无法保存视频任务记录，尚未提交。请检查本机存储空间和账号。"
-                    worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
-                    errorMessage = message
-                    return
-                }
-                sessionStore.activeWorkID = work.id
-                let submitted: WuMindManagedVideoJob
-                do {
-                    submitted = try await WuMindGatewayClient().submitManagedVideo(
-                        gatewayURL: gateway,
-                        userToken: token,
-                        modelID: managedModel.id,
-                        prompt: trimmed,
-                        seconds: selectedDuration,
-                        size: sizeStr,
-                        idempotencyKey: idemKey,
-                        inputReference: submittedRef,
-                        lastFrame: submittedLastFrame,
-                        referenceImages: submittedCharacterRefs,
-                        soundEnabled: submittedSound,
-                        resolution: selectedResolution.rawValue,
-                        aspectRatio: selectedAspect.rawValue,
-                        cameraControl: submittedCameraControl,
-                        motionBrush: submittedMotionBrush,
-                        returnLastFrame: true
-                    )
-                    guard submitted.id.hasPrefix("VID-"), submitted.id.count > 4 else {
-                        throw WuMindGatewayClient.GatewayError.invalidResponse
-                    }
-                } catch {
-                    guard !Task.isCancelled, sessionStore.activeWorkID == work.id, work.ownerID == worksStore.currentOwnerID,
-                          wmStore.managedSessionID == session, wmStore.managedSessionToken == token else { return }
-                    if WuMindManagedVideoSubmission.isDefinitiveRejection(error) {
-                        let message = error.localizedDescription
-                        worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
-                        errorMessage = message
-                    } else {
-                        let message = "未收到完整的提交结果。任务可能已受理，请恢复查询，不会重复提交。"
-                        worksStore.markStatusUnconfirmed(id: work.id, upstreamJobID: nil, message: message)
-                    }
-                    Haptics.warning()
-                    return
-                }
-                guard !Task.isCancelled, sessionStore.activeWorkID == work.id, work.ownerID == worksStore.currentOwnerID,
-                      wmStore.gatewayBaseURL == gateway, wmStore.managedAccountID == accountID,
-                      wmStore.managedSessionID == session, wmStore.managedSessionToken == token else { return }
-                activeJobID = submitted.id
-                worksStore.updateProgress(
-                    id: work.id, status: "in_progress", progress: max(10, submitted.progress ?? 10),
-                    upstreamJobID: submitted.id,
-                    videoJobOrigin: .init(gateway: gateway, accountID: accountID, jobID: submitted.id)
-                )
-                if submitted.isFailed {
-                    let message = submitted.error ?? "云端已确认视频生成失败。"
-                    worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
-                    errorMessage = message
-                    return
-                }
-                await pollAndDownloadManagedVideo(work)
             }
             return
         }
@@ -1703,6 +1626,105 @@ struct AIVideoToolView: View {
         }
     }
 
+    /// Generation, continuation and lip-sync must all persist the same recovery
+    /// record before the first POST. Only this path is allowed to call submit.
+    @discardableResult
+    private func startManagedRun(
+        gateway: String, title: String, prompt: String, modelID: String, modelName: String,
+        seconds: Int, aspect: AIVideoTool.AspectRatio, resolution: AIVideoTool.Resolution,
+        size: String? = nil, key: String, showStage: Bool = true,
+        submit: @escaping @MainActor (String) async throws -> WuMindManagedVideoJob
+    ) -> Task<Void, Never> {
+        let initialSession = wmStore.managedSessionID
+        var params = [
+            "seconds": String(seconds), "resolution": resolution.rawValue, "aspect": aspect.rawValue,
+            "modelName": modelName, "channel": "managed", "studio": "single_clip"
+        ]
+        params["size"] = size
+        let badgeKey = "WRK-\(UUID().uuidString.prefix(12).uppercased())"
+        recentJobBadges.insert((id: badgeKey, model: modelName, status: "生成中"), at: 0)
+        if recentJobBadges.count > 6 { recentJobBadges.removeLast(recentJobBadges.count - 6) }
+
+        errorMessage = nil
+        isGenerating = true
+        activeJobID = nil
+        progress = .init(stage: "正在通过 Yong 网关提交视频任务…", percent: 5, elapsedSeconds: 0)
+        if showStage { presentGenerationStage(prompt: prompt) }
+
+        generateTask?.cancel()
+        let task = Task {
+            defer { finishManagedRun(workID: badgeKey) }
+            let token: String
+            do {
+                token = try await wmStore.ensureManagedAccount()
+                guard !Task.isCancelled, useManagedGateway, wmStore.gatewayBaseURL == gateway,
+                      wmStore.managedSessionToken == token, wmStore.managedSessionID == initialSession else {
+                    throw WuMindGatewayClient.GatewayError.unauthorized
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                errorMessage = error.localizedDescription
+                return
+            }
+            // Resolve the account first: initial registration can change the owner of the works index.
+            let accountID = wmStore.managedAccountID
+            let session = wmStore.managedSessionID
+            let work = worksStore.recordSubmittedTask(
+                id: badgeKey, workType: .video, title: String(title.prefix(40)),
+                prompt: prompt, modelID: modelID,
+                params: params,
+                status: "queued", progress: 5, idempotencyKey: key, syncToCloud: false
+            )
+            guard worksStore.prepareManagedVideoSubmission(
+                id: work.id, gateway: gateway, accountID: accountID, idempotencyKey: key
+            ) else {
+                let message = "无法保存视频任务记录，尚未提交。请检查本机存储空间和账号。"
+                worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
+                errorMessage = message
+                return
+            }
+            sessionStore.activeWorkID = work.id
+            let submitted: WuMindManagedVideoJob
+            do {
+                submitted = try await submit(token)
+                guard submitted.id.hasPrefix("VID-"), submitted.id.count > 4 else {
+                    throw WuMindGatewayClient.GatewayError.invalidResponse
+                }
+            } catch {
+                guard !Task.isCancelled, sessionStore.activeWorkID == work.id, work.ownerID == worksStore.currentOwnerID,
+                      wmStore.managedSessionID == session, wmStore.managedSessionToken == token else { return }
+                if WuMindManagedVideoSubmission.isDefinitiveRejection(error) {
+                    let message = error.localizedDescription
+                    worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
+                    errorMessage = message
+                } else {
+                    let message = "未收到完整的提交结果。任务可能已受理，请恢复查询，不会重复提交。"
+                    worksStore.markStatusUnconfirmed(id: work.id, upstreamJobID: nil, message: message)
+                }
+                Haptics.warning()
+                return
+            }
+            guard !Task.isCancelled, sessionStore.activeWorkID == work.id, work.ownerID == worksStore.currentOwnerID,
+                  wmStore.gatewayBaseURL == gateway, wmStore.managedAccountID == accountID,
+                  wmStore.managedSessionID == session, wmStore.managedSessionToken == token else { return }
+            activeJobID = submitted.id
+            worksStore.updateProgress(
+                id: work.id, status: "in_progress", progress: max(10, submitted.progress ?? 10),
+                upstreamJobID: submitted.id,
+                videoJobOrigin: .init(gateway: gateway, accountID: accountID, jobID: submitted.id)
+            )
+            if submitted.isFailed {
+                let message = submitted.error ?? "云端已确认视频生成失败。"
+                worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
+                errorMessage = message
+                return
+            }
+            await pollAndDownloadManagedVideo(work)
+        }
+        generateTask = task
+        return task
+    }
+
     private func resumePendingManagedJob() {
         if let job = unconfirmedJob, !isGenerating { resumeUnconfirmedJob(job) }
     }
@@ -1756,7 +1778,7 @@ struct AIVideoToolView: View {
                     modelName: work.params["modelName"] ?? work.modelID,
                     aspect: AIVideoTool.AspectRatio(rawValue: work.params["aspect"] ?? "") ?? .landscape16x9,
                     duration: Int(work.params["seconds"] ?? "") ?? 5,
-                    fileURL: fileURL, elapsedSeconds: elapsed
+                    fileURL: fileURL, elapsedSeconds: elapsed, videoJobOrigin: result.videoJobOrigin
                 )
                 errorMessage = nil
                 clips.insert(clip, at: 0)
@@ -1819,73 +1841,10 @@ struct AIVideoToolView: View {
         seconds extendSeconds: Int,
         lastFrameURI: String?
     ) async -> String? {
-        guard wmStore.hasGatewayURL else {
-            return "内置视频通道暂不可用，请先检查网关配置。"
-        }
-        let gateway = wmStore.gatewayBaseURL
-        let modelID = activeManagedVideoModel?.id ?? managedSelectedVideoID
-        let modelDisplay = activeManagedVideoModel?.displayName ?? modelID
-        let effectivePrompt = extendPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "自然延续上一镜头动作、光影与构图：\(source.prompt)"
-            : extendPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let started = Date()
-        do {
-            let token = try await wmStore.ensureManagedAccount()
-            guard wmStore.gatewayBaseURL == gateway else {
-                throw WuMindGatewayClient.GatewayError.invalidGatewayURL
-            }
-            let client = WuMindGatewayClient()
-            var job = try await client.submitManagedVideoExtend(
-                gatewayURL: gateway,
-                userToken: token,
-                sourceJobID: nil,
-                modelID: modelID,
-                prompt: effectivePrompt,
-                seconds: max(3, min(10, extendSeconds)),
-                resolution: resolution.rawValue,
-                aspectRatio: source.aspect.rawValue,
-                lastFrameImage: lastFrameURI,
-                idempotencyKey: "ext-\(UUID().uuidString.prefix(12))"
-            )
-            while !job.isCompleted && !job.isFailed {
-                try Task.checkCancellation()
-                try await Task.sleep(nanoseconds: 4_000_000_000)
-                job = try await client.fetchManagedVideoStatus(
-                    gatewayURL: gateway,
-                    userToken: token,
-                    jobID: job.id
-                )
-            }
-            if job.isFailed {
-                return job.error ?? "视频续写失败，预留额度已退还。"
-            }
-            let mp4 = try await client.downloadManagedVideoContent(
-                gatewayURL: gateway,
-                userToken: token,
-                jobID: job.id
-            )
-            let outURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("yong_extend_\(UUID().uuidString.prefix(8)).mp4")
-            try mp4.write(to: outURL, options: .atomic)
-            let clip = GeneratedClip(
-                prompt: "续写：\(effectivePrompt)",
-                modelName: modelDisplay,
-                aspect: source.aspect,
-                duration: extendSeconds,
-                fileURL: outURL,
-                elapsedSeconds: Date().timeIntervalSince(started)
-            )
-            clips.insert(clip, at: 0)
-            play(clip)
-            try? await wmStore.refreshManagedAccount()
-            showToast("已完成 +\(extendSeconds)s 镜头续写")
-            Haptics.success()
-            return nil
-        } catch is CancellationError {
-            return "已取消续写"
-        } catch {
-            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        }
+        let clean = extendPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = clean.isEmpty ? "自然延续上一镜头动作、光影与构图：\(source.prompt)" : clean
+        return await runClipEdit(source: source, text: prompt, seconds: max(4, min(10, extendSeconds)),
+                                 lastFrame: lastFrameURI, lipSync: nil)
     }
 
     private func runClipLipSync(
@@ -1894,67 +1853,58 @@ struct AIVideoToolView: View {
         voiceID: String,
         speed: Double
     ) async -> String? {
-        guard wmStore.hasGatewayURL else {
-            return "内置视频通道暂不可用，请先检查网关配置。"
+        guard source.videoJobOrigin != nil else { return "请先选择内置网关生成的视频，再执行对口型。" }
+        let dialogue = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !dialogue.isEmpty else { return "请输入对口型台词。" }
+        return await runClipEdit(source: source, text: dialogue, seconds: source.duration,
+                                 lastFrame: nil, lipSync: (voiceID, speed))
+    }
+
+    private func runClipEdit(
+        source: GeneratedClip, text: String, seconds: Int, lastFrame: String?,
+        lipSync: (voice: String, speed: Double)?
+    ) async -> String? {
+        guard useManagedGateway, wmStore.hasGatewayURL else { return "请先启用内置视频网关。" }
+        guard !isGenerating, unconfirmedJob == nil else {
+            return "已有视频任务正在处理或待确认，请返回视频页查询原任务，避免重复扣费。"
         }
         let gateway = wmStore.gatewayBaseURL
-        let started = Date()
-        do {
-            let token = try await wmStore.ensureManagedAccount()
-            guard wmStore.gatewayBaseURL == gateway else {
-                throw WuMindGatewayClient.GatewayError.invalidGatewayURL
-            }
+        if let origin = source.videoJobOrigin,
+           !origin.matches(gateway: gateway, accountID: wmStore.managedAccountID, jobID: origin.jobID) {
+            return "请切回生成该视频时的账号和网关。"
+        }
+        let sourceID = source.videoJobOrigin?.jobID
+        let modelID = lipSync == nil ? activeManagedVideoModel?.id ?? managedSelectedVideoID : "kling-lip-sync"
+        let displayName = lipSync == nil ? activeManagedVideoModel?.displayName ?? modelID : "可灵对口型"
+        let key = (lipSync == nil ? "ext-" : "lip-") + UUID().uuidString
+        let operation = lipSync == nil ? "续写" : "对口型"
+        let selectedResolution = resolution
+        let previous = clips.first?.id
+        let task = startManagedRun(
+            gateway: gateway, title: "\(operation) · \(text)", prompt: text, modelID: modelID,
+            modelName: displayName, seconds: seconds, aspect: source.aspect, resolution: selectedResolution,
+            key: key, showStage: false
+        ) { token in
             let client = WuMindGatewayClient()
-            var job = try await client.submitManagedVideoLipSync(
-                gatewayURL: gateway,
-                userToken: token,
-                sourceJobID: nil,
-                videoURL: nil,
-                text: text,
-                voiceID: voiceID,
-                voiceSpeed: speed,
-                audioURL: nil,
-                idempotencyKey: "lip-\(UUID().uuidString.prefix(12))"
-            )
-            while !job.isCompleted && !job.isFailed {
-                try Task.checkCancellation()
-                try await Task.sleep(nanoseconds: 4_000_000_000)
-                job = try await client.fetchManagedVideoStatus(
-                    gatewayURL: gateway,
-                    userToken: token,
-                    jobID: job.id
+            if let lipSync {
+                return try await client.submitManagedVideoLipSync(
+                    gatewayURL: gateway, userToken: token, sourceJobID: sourceID, videoURL: nil,
+                    text: text, voiceID: lipSync.voice, voiceSpeed: lipSync.speed, audioURL: nil, idempotencyKey: key
                 )
             }
-            if job.isFailed {
-                return job.error ?? "对口型生成失败。"
-            }
-            let mp4 = try await client.downloadManagedVideoContent(
-                gatewayURL: gateway,
-                userToken: token,
-                jobID: job.id
+            return try await client.submitManagedVideoExtend(
+                gatewayURL: gateway, userToken: token, sourceJobID: sourceID, modelID: modelID,
+                prompt: text, seconds: seconds, resolution: selectedResolution.rawValue,
+                aspectRatio: source.aspect.rawValue, lastFrameImage: lastFrame, idempotencyKey: key
             )
-            let outURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("yong_lipsync_\(UUID().uuidString.prefix(8)).mp4")
-            try mp4.write(to: outURL, options: .atomic)
-            let clip = GeneratedClip(
-                prompt: "对口型：\(text)",
-                modelName: source.modelName,
-                aspect: source.aspect,
-                duration: source.duration,
-                fileURL: outURL,
-                elapsedSeconds: Date().timeIntervalSince(started)
-            )
-            clips.insert(clip, at: 0)
-            play(clip)
-            try? await wmStore.refreshManagedAccount()
-            showToast("已完成对口型重生成")
-            Haptics.success()
-            return nil
-        } catch is CancellationError {
-            return "已取消对口型"
-        } catch {
-            return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
+        await task.value
+        guard !task.isCancelled else { return "已停止等待。请在原账号的作品库核对任务。" }
+        guard let clip = clips.first, clip.id != previous else {
+            return generationNotice ?? "请在作品库查询原任务。"
+        }
+        showToast("已完成\(operation)")
+        return nil
     }
 }
 
