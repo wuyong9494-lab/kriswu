@@ -76,8 +76,11 @@ jobs:
       - name: Keep receipts and small previews only
         run: |
           set -eu
+          if ! command -v convert >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick || true
+          fi
           python3 -I - <<'PY'
-          import shutil
+          import shutil, subprocess
           from pathlib import Path
           for device in Path("proof").glob("wumind-layout-proof-*-release"):
               dest = Path("receipts") / device.name
@@ -85,15 +88,13 @@ jobs:
               for name in ["device.txt", "SiteTests.md", "ArenaFlowTests.md", "wumind-layout.log", "wumind-acceptance.log"]:
                   if (device / name).is_file():
                       shutil.copyfile(device / name, dest / name)
-              try:
-                  from PIL import Image
-              except ImportError:
+              if not shutil.which("convert"):
                   continue
               for file in (device / "screens").rglob("*"):
-                  if file.suffix.lower() in {".png", ".jpg", ".jpeg"}:
-                      with Image.open(file) as picture:
-                          picture.thumbnail((540, 900))
-                          picture.convert("RGB").save(dest / (file.stem + ".jpg"), quality=80)
+                  if file.suffix.lower() in {".png", ".jpg", ".jpeg", ".heic", ".heif"}:
+                      subprocess.run(["convert", str(file), "-auto-orient", "-thumbnail", "540x900>",
+                                      "-strip", "-quality", "80", str(dest / (file.stem + ".jpg"))], check=True)
+              print("Previews:", len(list(dest.glob("*.jpg"))))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
