@@ -293,6 +293,15 @@ struct WuMindAssetSearchSheet: View {
 
     @State private var query = ""
     @State private var hits: [WuMindAssetSearchHit] = []
+    @State private var feedback: String?
+    @State private var didSearch = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private func search() {
+        feedback = nil
+        didSearch = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        hits = dramaStore.searchAllEpisodesAssets(query: query)
+    }
 
     var body: some View {
         NavigationStack {
@@ -304,10 +313,14 @@ struct WuMindAssetSearchSheet: View {
                             .font(.caption)
                             .padding(10)
                             .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
-                            .onSubmit { hits = dramaStore.searchAllEpisodesAssets(query: query) }
-                        Button("检索") {
-                            hits = dramaStore.searchAllEpisodesAssets(query: query)
-                        }
+                            .submitLabel(.search)
+                            .onSubmit { search() }
+                            .onChange(of: query) { _ in
+                                didSearch = false
+                                feedback = nil
+                                hits = []
+                            }
+                        Button("检索", action: search)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 12).padding(.vertical, 10)
@@ -316,15 +329,25 @@ struct WuMindAssetSearchSheet: View {
                     .padding(.horizontal, 14)
 
                     ScrollView {
-                        VStack(spacing: 8) {
+                        LazyVStack(spacing: 8) {
+                            if dramaStore.mediaTransferID != nil {
+                                ProgressView("正在复制素材")
+                            } else if let feedback {
+                                Text(feedback)
+                                    .font(.callout)
+                                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                            }
                             if hits.isEmpty {
-                                Text("输入角色、情绪、台词或场景关键词，跨所有剧集秒级定位可复用镜头。")
+                                Text(didSearch ? "未找到匹配镜头" : "输入角色、台词或场景查找镜头")
                                     .font(.caption)
                                     .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                                     .padding(24)
                             } else {
                                 ForEach(hits) { hit in
-                                    HStack {
+                                    let row = typeSize.isAccessibilitySize
+                                        ? AnyLayout(VStackLayout(alignment: .leading))
+                                        : AnyLayout(HStackLayout())
+                                    row {
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text("第\(hit.episodeNumber)集 · #\(hit.shotIndex + 1) \(hit.shotTitle)")
                                                 .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
@@ -334,11 +357,18 @@ struct WuMindAssetSearchSheet: View {
                                             Text("\(hit.matchedReasons.joined(separator: "·")) · \(String(format: "%.1fs", hit.durationSeconds))")
                                                 .font(.system(size: 10)).foregroundStyle(WuMindStudioTheme.officialCyan)
                                         }
-                                        Spacer()
+                                        if !typeSize.isAccessibilitySize { Spacer() }
                                         Button("剪入本集") {
-                                            dramaStore.appendSearchedAssetToCurrentTimeline(hit)
+                                            Task {
+                                                if await dramaStore.appendSearchedAssetToCurrentTimeline(hit) {
+                                                    dismiss()
+                                                } else {
+                                                    feedback = dramaStore.lastError ?? "素材未加入，请重新检索。"
+                                                }
+                                            }
                                         }
-                                        .font(.caption2.weight(.bold))
+                                        .disabled(dramaStore.mediaTransferID != nil)
+                                        .font(.callout.weight(.semibold))
                                         .foregroundStyle(.black)
                                         .padding(.horizontal, 9).padding(.vertical, 6)
                                         .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
@@ -353,11 +383,15 @@ struct WuMindAssetSearchSheet: View {
                 }
                 .padding(.top, 8)
             }
-            .navigationTitle("跨集素材语义检索")
+            .interactiveDismissDisabled(dramaStore.mediaTransferID != nil)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: dramaStore.project.id) { _ in dismiss() }
+            .navigationTitle("素材检索")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
+                        .disabled(dramaStore.mediaTransferID != nil)
                         .foregroundStyle(WuMindStudioTheme.accent)
                 }
             }
@@ -418,9 +452,10 @@ struct WuMindWaveBToolkitSheet: View {
                 }
             }
             .sheet(isPresented: $showSharePromo) {
-                if let url = dramaStore.lastPromoExportURL {
-                    WuMindDramaShareSheet(items: [url])
-                }
+                WuMindDramaShareSheet(url: dramaStore.lastPromoExportURL)
+            }
+            .onChange(of: dramaStore.lastPromoExportURL) { url in
+                if url == nil { showSharePromo = false }
             }
         }
     }
@@ -671,7 +706,31 @@ struct WuMindRegionEditSheet: View {
     }
 }
 
-struct WuMindDramaShareSheet: UIViewControllerRepresentable {
+struct WuMindDramaShareSheet: View {
+    let url: URL?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if let url, url.isFileURL, FileManager.default.isReadableFile(atPath: url.path) {
+            WuMindDramaShareActivity(items: [url])
+                .id(url)
+        } else {
+            NavigationStack {
+                ScrollView {
+                    AppEmptyStateCard(icon: "doc", title: "分享文件不可用", message: "请返回当前剧集重新导出。")
+                        .padding()
+                }
+                .navigationTitle("分享")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                }
+            }
+        }
+    }
+}
+
+private struct WuMindDramaShareActivity: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: items, applicationActivities: nil)

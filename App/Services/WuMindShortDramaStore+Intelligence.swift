@@ -509,81 +509,122 @@ extension WuMindShortDramaStore {
     // MARK: - 8. 跨集素材语义检索
 
     func searchAllEpisodesAssets(query: String) -> [WuMindAssetSearchHit] {
-        var pool = episodes
-        if !pool.contains(where: { $0.id == project.id }) {
-            pool.append(project)
-        }
+        let pool = [project] + episodes.filter { $0.id != project.id }
         return WuMindProductionIntelligence.searchSeriesAssets(query: query, across: pool)
     }
 
-    func appendSearchedAssetToCurrentTimeline(_ hit: WuMindAssetSearchHit) {
-        guard let sourceProj = (episodes + [project]).first(where: { $0.id == hit.projectID }),
-              let sourceShot = sourceProj.shots.first(where: { $0.id == hit.shotID }) else { return }
-        var cloned = sourceShot
-        cloned.id = UUID()
-        cloned.isLocked = false
-        cloned.pendingGatewayJobID = nil
-        if let take = sourceShot.activeTake, sourceProj.id != project.id {
-            let srcURL = Self.projectMediaDir(projectID: sourceProj.id, create: false).appendingPathComponent(take.videoFilename)
-            let dstDir = Self.projectMediaDir(projectID: project.id, create: true)
-            let dstName = "reused_\(UUID().uuidString.prefix(8))_\(take.videoFilename)"
-            let dstURL = dstDir.appendingPathComponent(dstName)
-            try? FileManager.default.copyItem(at: srcURL, to: dstURL)
-            var copiedTake = take
-            copiedTake.id = UUID()
-            copiedTake.videoFilename = dstName
-            cloned.takes = [copiedTake]
-            cloned.activeTakeID = copiedTake.id
+    func resetMediaTransfers() {
+        mediaTransferID = nil
+        if promoExportID != nil {
+            promoExportID = nil
+            isRunningIntelligenceTask = false
+            intelligenceStatusText = ""
         }
-        project.shots.append(cloned)
-        project.updatedAt = Date()
-        persistProject()
-        lastNotice = "已复用历史素材「\(hit.shotTitle)」并加入当前时间轴末尾（¥0 重拍费）。"
-        Haptics.select()
+        clearEditingPackage()
+        lastPromoExportURL = nil
+        lastPromoPosterImage = nil
     }
 
-    // MARK: - 9. 专业工程导出（FCPXML + JSON + SRT）
+    func clearEditingPackage() {
+        guard let url = exportedNLEPackageURL else { return }
+        exportedNLEPackageURL = nil
+        try? FileManager.default.removeItem(at: url)
+    }
 
-    func exportProNLEPackage() {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("YongNLE_\(UUID().uuidString.prefix(8))", isDirectory: true)
+    func appendSearchedAssetToCurrentTimeline(_ hit: WuMindAssetSearchHit) async -> Bool {
+        guard mediaTransferID == nil else { return false }
+        guard let source = ([project] + episodes).first(where: { $0.id == hit.projectID }),
+              let shot = source.shots.first(where: { $0.id == hit.shotID }) else {
+            lastError = "原镜头已变更，请重新检索。"
+            return false
+        }
+        let token = UUID()
+        mediaTransferID = token
+        defer { if mediaTransferID == token { mediaTransferID = nil } }
+        let from = Self.projectMediaDir(projectID: source.id, create: false)
+        let into = Self.projectMediaDir(projectID: project.id, create: true)
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let fcpxml = WuMindProductionIntelligence.exportFCPXML(project: project)
-            let manifest = WuMindProductionIntelligence.exportUniversalTimelineJSON(project: project)
-            let fcpxmlURL = dir.appendingPathComponent("project.fcpxml")
-            try fcpxml.write(to: fcpxmlURL, atomically: true, encoding: .utf8)
-            try manifest.write(to: dir.appendingPathComponent("timeline_manifest.json"), atomically: true, encoding: .utf8)
-            let srtLines = buildSimpleSRT(for: project)
-            try srtLines.write(to: dir.appendingPathComponent("subtitles.srt"), atomically: true, encoding: .utf8)
-            exportedNLEPackageURL = fcpxmlURL
-            lastNotice = "已生成专业剪辑工程（FCPXML 1.10 / JSON / SRT），可直接导入剪映专业版、达芬奇或 Final Cut Pro。"
+            let cloned = try await Task.detached(priority: .userInitiated) {
+                try WuMindDramaMediaTransfer.clone(shot, from: from, into: into)
+            }.value
+            guard mediaTransferID == token, !Task.isCancelled else {
+                if let name = cloned.activeTake?.videoFilename {
+                    try? FileManager.default.removeItem(at: into.appendingPathComponent(name))
+                }
+                return false
+            }
+            project.shots.append(cloned)
+            project.updatedAt = Date()
+            persistProject()
+            lastNotice = cloned.isRendered ? "已将「\(hit.shotTitle)」剪入本集。" : "已加入分镜草稿，原镜头尚未生成视频。"
             Haptics.select()
+            return true
         } catch {
-            lastError = "导出专业工程失败：\(error.localizedDescription)"
+            if mediaTransferID == token {
+                lastError = "素材未加入，请检查原视频和可用存储空间。"
+            }
+            return false
         }
     }
 
-    private func buildSimpleSRT(for project: WuMindShortDramaProject) -> String {
-        func fmt(_ sec: Double) -> String {
-            let totalMs = max(0, Int((sec * 1000).rounded()))
-            let h = totalMs / 3_600_000
-            let m = (totalMs % 3_600_000) / 60_000
-            let s = (totalMs % 60_000) / 1000
-            let ms = totalMs % 1000
-            return String(format: "%02d:%02d:%02d,%03d", h, m, s, ms)
-        }
-        var cursor = 0.0
-        var out: [String] = []
-        for (idx, shot) in project.shots.enumerated() {
-            let dur = shot.effectiveExportDuration
-            let text = shot.subtitleText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
-                out.append("\(idx + 1)\n\(fmt(cursor)) --> \(fmt(cursor + dur))\n\(text)\n")
+    // MARK: - 9. 专业工程导出（FCPXML + JSON + SRT + 选中的本地视频）
+
+    func exportProNLEPackage() async -> Bool {
+        guard mediaTransferID == nil else { return false }
+        clearEditingPackage()
+        let token = UUID()
+        mediaTransferID = token
+        defer { if mediaTransferID == token { mediaTransferID = nil } }
+        let snapshot = project
+        let media = Self.projectMediaDir(projectID: snapshot.id, create: false)
+        do {
+            let url = try await Task.detached(priority: .userInitiated) {
+                try Self.compressedTimeline(snapshot, media: media)
+            }.value
+            guard mediaTransferID == token, !Task.isCancelled, snapshot == project else {
+                try? FileManager.default.removeItem(at: url)
+                if mediaTransferID == token { lastError = "剪辑内容已变化，请重新导出。" }
+                return false
             }
-            cursor += dur
+            exportedNLEPackageURL = url
+            let gaps = snapshot.shots.filter { !$0.isRendered }.count
+            lastNotice = gaps == 0 ? "已打包剪辑工程、字幕和原视频。" : "已打包工程，\(gaps) 个未拍镜头保留为空位。"
+            Haptics.select()
+            return true
+        } catch {
+            if mediaTransferID == token {
+                lastError = (error as? WuMindDramaMediaTransfer.Failure)?.errorDescription
+                    ?? "工程未导出，请检查素材和可用存储空间。"
+            }
+            return false
         }
-        return out.joined(separator: "\n")
+    }
+
+    private nonisolated static func compressedTimeline(_ snapshot: WuMindShortDramaProject, media: URL) throws -> URL {
+        let files = FileManager.default
+        let dir = try WuMindDramaMediaTransfer.stage(snapshot, media: media, temporary: files.temporaryDirectory)
+        defer { try? files.removeItem(at: dir) }
+        let zip = files.temporaryDirectory.appendingPathComponent(dir.lastPathComponent + ".zip", isDirectory: false)
+        var coordinationError: NSError?
+        var copyError: Error?
+        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: dir, options: .forUploading, error: &coordinationError) { archive in
+            do {
+                try files.copyItem(at: archive, to: zip)
+                try files.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: zip.path)
+            } catch {
+                copyError = error
+            }
+        }
+        do {
+            if let coordinationError { throw coordinationError }
+            if let copyError { throw copyError }
+            let values = try zip.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true, (values.fileSize ?? 0) > 0 else { throw CocoaError(.fileWriteUnknown) }
+            return zip
+        } catch {
+            try? files.removeItem(at: zip)
+            throw error
+        }
     }
 
     // MARK: - Wave B.1：场次级长镜头合并
@@ -789,17 +830,26 @@ extension WuMindShortDramaStore {
     // MARK: - Wave B.5：自动宣发制作包
 
     func exportPromoKit(cutKind: WuMindPromoCutKind, focusActorName: String? = nil) async -> WuMindPromoPlan? {
+        guard !isRunningIntelligenceTask, promoExportID == nil else { return nil }
+        let token = UUID()
+        let original = project
+        lastPromoExportURL = nil
+        lastPromoPosterImage = nil
         let plan = WuMindWaveBProduction.buildPromoPlan(project: project, cutKind: cutKind, focusActorName: focusActorName)
         let renderedShots = project.shots.filter { plan.selectedShotIDs.contains($0.id) && $0.isRendered }
         guard !renderedShots.isEmpty else {
             lastError = "当前所选高光镜头尚未成片，请先完成至少 1 个镜头的拍摄。"
             return plan
         }
+        promoExportID = token
         isRunningIntelligenceTask = true
         intelligenceStatusText = "正在自动剪辑 \(cutKind.rawValue) 与宣发海报…"
         defer {
-            isRunningIntelligenceTask = false
-            intelligenceStatusText = ""
+            if promoExportID == token {
+                promoExportID = nil
+                isRunningIntelligenceTask = false
+                intelligenceStatusText = ""
+            }
         }
         var promoProj = project
         promoProj.shots = renderedShots
@@ -810,8 +860,14 @@ extension WuMindShortDramaStore {
                 mediaDirectory: mediaDir,
                 filenamePrefix: "PROMO_\(cutKind.rawValue)"
             ) { _ in }
+            guard promoExportID == token, !Task.isCancelled, original == project else {
+                try? FileManager.default.removeItem(at: summary.url)
+                if promoExportID == token { lastError = "剪辑内容已变化，请重新导出宣发片。" }
+                return nil
+            }
             lastPromoExportURL = summary.url
             let posterURL = FileManager.default.temporaryDirectory.appendingPathComponent("poster_\(UUID().uuidString.prefix(8)).png")
+            defer { try? FileManager.default.removeItem(at: posterURL) }
             if var variant = WuMindMultiPlatformPublishEngine.buildVariants(
                 from: project,
                 douyinAccountName: douyinAccountName,
@@ -826,11 +882,11 @@ extension WuMindShortDramaStore {
             if let data = try? Data(contentsOf: posterURL) {
                 lastPromoPosterImage = UIImage(data: data)
             }
-            lastNotice = "宣发包已生成：\(cutKind.rawValue)（\(String(format: "%.1f", summary.verifiedDurationSeconds))s）+ 竖版封面海报。"
+            lastNotice = lastPromoPosterImage == nil ? "宣发片已生成，封面未生成。" : "宣发包已生成：\(cutKind.rawValue)（\(String(format: "%.1f", summary.verifiedDurationSeconds))s）+ 竖版封面海报。"
             return plan
         } catch {
-            lastError = "导出宣发片失败：\(error.localizedDescription)"
-            return plan
+            if promoExportID == token { lastError = "宣发片未生成，请检查本地素材和存储空间。" }
+            return nil
         }
     }
 

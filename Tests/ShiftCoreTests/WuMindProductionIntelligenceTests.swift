@@ -178,6 +178,91 @@ final class WuMindProductionIntelligenceTests: XCTestCase {
         XCTAssertEqual(applied.postGradePreset, .noirSuspense)
     }
 
+
+    private func mediaFixture() throws -> (WuMindShortDramaProject, URL) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        var project = makeCourtDramaProject()
+        let take = WuMindShotTake(takeNumber: 1, engine: .seedance, modelID: "fixture", promptUsed: "",
+                                  revisionNote: "", videoFilename: "take & one.mp4", durationSeconds: 6,
+                                  estimatedCostYuan: 4, usedReferenceImage: false, gatewayJobID: "job",
+                                  billedSeconds: 6, actualCostYuan: 3)
+        try Data([1, 2, 3]).write(to: folder.appendingPathComponent(take.videoFilename))
+        project.shots[0].takes = [take]
+        project.shots[0].activeTakeID = take.id
+        project.shots[0].pendingGatewayJobID = "pending"
+        project.shots[0].pendingIdempotencyKey = "original"
+        project.shots[0].pendingSubmittedAt = Date()
+        return (project, folder)
+    }
+
+    func testReusingShotDetachesPaidJobAndOwnsItsFile() throws {
+        let (project, folder) = try mediaFixture()
+        let original = project.shots[0]
+        let copy = try WuMindDramaMediaTransfer.clone(original, from: folder, into: folder)
+        XCTAssertNotEqual(original.id, copy.id)
+        XCTAssertFalse(copy.hasPendingVideo)
+        XCTAssertNil(copy.pendingSubmittedAt)
+        XCTAssertTrue(original.hasPendingVideo)
+        let take = try XCTUnwrap(copy.activeTake)
+        XCTAssertNotEqual(take.id, original.activeTakeID)
+        XCTAssertNil(take.gatewayJobID)
+        XCTAssertEqual(take.actualCostYuan, 0)
+        XCTAssertEqual(take.estimatedCostYuan, 0)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(try XCTUnwrap(original.activeTake).videoFilename))
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(take.videoFilename)), Data([1, 2, 3]))
+        XCTAssertThrowsError(try WuMindDramaMediaTransfer.clone(original, from: folder, into: folder))
+    }
+
+    func testTimelineFolderIncludesOnlyActiveMediaAndRealSubtitleCues() throws {
+        var (project, folder) = try mediaFixture()
+        project.globalSubtitlesEnabled = true
+        project.shots[0].subtitleEnabled = false
+        project.shots[0].subtitleText = "disabled"
+        project.shots[0].userDidCustomTrim = true
+        project.shots[0].trimStartSeconds = 1
+        project.shots[0].trimEndSeconds = 4
+        project.shots[1].subtitleText = "visible"
+        project.shots[1].subtitleEnabled = true
+        project.shots[1].takes = []
+        project.shots[2].takes = project.shots[0].takes
+        project.shots[2].subtitleEnabled = false
+        try Data([4]).write(to: folder.appendingPathComponent("unused.mp4"))
+        let dir = try WuMindDramaMediaTransfer.stage(project, media: folder, temporary: folder)
+        let xml = try String(contentsOf: dir.appendingPathComponent("project.fcpxml"), encoding: .utf8)
+        XCTAssertTrue(xml.contains("src=\"media/shot_1.mp4\""))
+        XCTAssertTrue(xml.contains("start=\"30/30s\" duration=\"90/30s\""))
+        XCTAssertTrue(xml.contains("<gap "))
+        XCTAssertFalse(xml.contains("shot_2.mp4"))
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("media").path)
+        XCTAssertEqual(files, ["shot_1.mp4"])
+        let captions = try String(contentsOf: dir.appendingPathComponent("subtitles.srt"), encoding: .utf8)
+        XCTAssertTrue(captions.hasPrefix("1\n00:00:03,000 --> "))
+        XCTAssertTrue(captions.contains("visible"))
+        XCTAssertFalse(captions.contains("disabled"))
+        let json = try Data(contentsOf: dir.appendingPathComponent("timeline_manifest.json"))
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        let clips = try XCTUnwrap(root["clips"] as? [[String: Any]])
+        XCTAssertEqual(clips[0]["sourceStartSeconds"] as? Double, 1)
+        XCTAssertEqual(clips[2]["fileName"] as? String, "shot_1.mp4")
+    }
+
+    func testExportRejectsBrokenOrEscapedMediaWithoutLeavingPartialFiles() throws {
+        var (project, folder) = try mediaFixture()
+        let manager = FileManager.default
+        try manager.createSymbolicLink(at: folder.appendingPathComponent("link.mp4"),
+                                       withDestinationURL: folder.appendingPathComponent("take & one.mp4"))
+        try Data().write(to: folder.appendingPathComponent("empty.mp4"))
+        let before = try manager.contentsOfDirectory(atPath: folder.path).sorted()
+        for filename in ["../take.mp4", "missing.mp4", "link.mp4", "empty.mp4"] {
+            project.shots[0].takes[0].videoFilename = filename
+            XCTAssertThrowsError(try WuMindDramaMediaTransfer.stage(project, media: folder, temporary: folder))
+            XCTAssertThrowsError(try WuMindDramaMediaTransfer.clone(project.shots[0], from: folder, into: folder))
+        }
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: folder.path).sorted(), before)
+    }
+
     func testSemanticAssetSearchAndFCPXMLExport() {
         let project = makeCourtDramaProject()
         let hits = WuMindProductionIntelligence.searchSeriesAssets(query: "冷笑", across: [project])

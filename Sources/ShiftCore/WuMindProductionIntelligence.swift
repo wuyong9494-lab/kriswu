@@ -1519,16 +1519,25 @@ public enum WuMindProductionIntelligence {
         let px = project.resolution.pixelSize(for: project.aspectRatio)
         var resources = ""
         var spineClips = ""
-        var cursor = 0.0
+        var frames = 0
 
         for (idx, shot) in project.shots.enumerated() {
-            let dur = shot.effectiveExportDuration
-            let start = shot.userDidCustomTrim ? shot.trimStartSeconds : 0.0
-            let fileName = shot.activeTake?.videoFilename ?? "shot_\(idx + 1).mp4"
+            let full = shot.effectiveClipDuration
+            guard full.isFinite, full < 86400 else { continue }
+            let dur = Int((shot.effectiveExportDuration * 30).rounded())
+            let title = escapeXML("第\(idx + 1)镜·\(shot.title)")
+            defer { frames += dur }
+            guard let fileName = shot.activeTake?.videoFilename else {
+                spineClips += "            <gap name=\"\(title)\" offset=\"\(frames)/30s\" duration=\"\(dur)/30s\"/>\n"
+                continue
+            }
+            let fullFrames = Int((full * 30).rounded())
+            let start = shot.userDidCustomTrim ? max(0, min(full - 1, shot.trimStartSeconds)) : 0
+            let first = min(fullFrames - dur, Int((start * 30).rounded()))
             let resID = "r\(idx + 2)"
-            resources += "    <asset id=\"\(resID)\" name=\"\(escapeXML(shot.title))\" src=\"file://./\(escapeXML(mediaDirectoryName))/\(escapeXML(fileName))\" start=\"0s\" duration=\"\(String(format: "%.2f", shot.effectiveClipDuration))s\" hasVideo=\"1\" hasAudio=\"1\"/>\n"
-            spineClips += "            <asset-clip name=\"\(escapeXML("第\(idx + 1)镜·\(shot.title)"))\" ref=\"\(resID)\" offset=\"\(String(format: "%.2f", cursor))s\" start=\"\(String(format: "%.2f", start))s\" duration=\"\(String(format: "%.2f", dur))s\"/>\n"
-            cursor += dur
+            let path = escapeXML(mediaDirectoryName + "/" + fileName)
+            resources += "    <asset id=\"\(resID)\" name=\"\(escapeXML(shot.title))\" start=\"0s\" duration=\"\(fullFrames)/30s\" hasVideo=\"1\" format=\"r1\"><media-rep kind=\"original-media\" src=\"\(path)\"/></asset>\n"
+            spineClips += "            <asset-clip name=\"\(title)\" ref=\"\(resID)\" offset=\"\(frames)/30s\" start=\"\(first)/30s\" duration=\"\(dur)/30s\"/>\n"
         }
 
         return """
@@ -1541,7 +1550,7 @@ public enum WuMindProductionIntelligence {
           <library>
             <event name="\(escapeXML(project.seriesTitle))">
               <project name="\(escapeXML(project.title))">
-                <sequence format="r1" duration="\(String(format: "%.2f", cursor))s">
+                <sequence format="r1" duration="\(frames)/30s">
                   <spine>
         \(spineClips)          </spine>
                 </sequence>
@@ -1557,6 +1566,7 @@ public enum WuMindProductionIntelligence {
             let index: Int
             let title: String
             let fileName: String?
+            let sourceStartSeconds: Double
             let sceneGroup: String
             let dialogue: String
             let startSeconds: Double
@@ -1582,6 +1592,7 @@ public enum WuMindProductionIntelligence {
                 index: idx + 1,
                 title: shot.title,
                 fileName: shot.activeTake?.videoFilename,
+                sourceStartSeconds: shot.userDidCustomTrim ? max(0, min(shot.effectiveClipDuration - 1, shot.trimStartSeconds)) : 0,
                 sceneGroup: WuMindShortDramaEngine.normalizedSceneGroup(for: shot),
                 dialogue: shot.dialogue,
                 startSeconds: cursor,

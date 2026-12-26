@@ -327,10 +327,11 @@ struct WuMindDramaTimelineView: View {
         .sheet(isPresented: $showingAssetSearchSheet) {
             WuMindAssetSearchSheet(dramaStore: dramaStore)
         }
-        .sheet(isPresented: $showingExportNLEShare) {
-            if let url = dramaStore.exportedNLEPackageURL {
-                WuMindDramaShareSheet(items: [url])
-            }
+        .sheet(isPresented: $showingExportNLEShare, onDismiss: { dramaStore.clearEditingPackage() }) {
+            WuMindDramaShareSheet(url: dramaStore.exportedNLEPackageURL)
+        }
+        .onChange(of: dramaStore.exportedNLEPackageURL) { url in
+            if url == nil { showingExportNLEShare = false }
         }
         .fileImporter(
             isPresented: $showingBGMImporter,
@@ -400,14 +401,21 @@ struct WuMindDramaTimelineView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    dramaStore.exportProNLEPackage()
-                    if dramaStore.exportedNLEPackageURL != nil {
-                        showingExportNLEShare = true
+                    Task {
+                        if await dramaStore.exportProNLEPackage() { showingExportNLEShare = true }
                     }
                 } label: {
-                    WuMindCinemaPill("导出工程", icon: "square.and.arrow.up")
+                    if dramaStore.mediaTransferID != nil {
+                        ProgressView("整理素材").font(.caption)
+                    } else {
+                        WuMindCinemaPill("导出工程", icon: "square.and.arrow.up")
+                    }
                 }
+                .frame(minHeight: 44)
                 .buttonStyle(.plain)
+                .disabled(dramaStore.mediaTransferID != nil)
+                .accessibilityHint("打包剪辑文件、字幕和本地视频，未拍镜头保留为空位")
+                .accessibilityIdentifier("wumind.drama.timeline.package")
             }
         }
     }

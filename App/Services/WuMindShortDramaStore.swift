@@ -64,6 +64,7 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var project: WuMindShortDramaProject {
         didSet {
             if project.id != oldValue.id {
+                resetMediaTransfers()
                 budgetRefreshTask?.cancel()
                 budgetRead = UUID()
                 isUpdatingBudget = false
@@ -71,8 +72,12 @@ final class WuMindShortDramaStore: ObservableObject {
                 cloudAudioEnabled = false
                 resetThumbnailQueue()
             }
-            if exportedMP4URL != nil || lastExportSummary != nil || isExportingMP4 {
+            if exportedMP4URL != nil || lastExportSummary != nil || isExportingMP4
+                || lastPromoExportURL != nil || lastPromoPosterImage != nil || exportedNLEPackageURL != nil {
                 if WuMindDramaRenderInputs(project) != WuMindDramaRenderInputs(oldValue) {
+                    clearEditingPackage()
+                    lastPromoExportURL = nil
+                    lastPromoPosterImage = nil
                     exportedMP4URL = nil
                     lastExportSummary = nil
                     if isExportingMP4 {
@@ -158,6 +163,8 @@ final class WuMindShortDramaStore: ObservableObject {
     @Published var modelLeaderboard: [WuMindModelQualityRecord] = []
     @Published var isRunningIntelligenceTask = false
     @Published var intelligenceStatusText = ""
+    @Published var mediaTransferID: UUID?
+    @Published var promoExportID: UUID?
     @Published var exportedNLEPackageURL: URL?
     @Published var lastPromoExportURL: URL?
     @Published var lastPromoPosterImage: UIImage?
@@ -313,6 +320,7 @@ final class WuMindShortDramaStore: ObservableObject {
         budgetRead = UUID()
         isUpdatingBudget = false
         remoteBudget = nil
+        resetMediaTransfers()
         activeOwnerID = normalized
         exportedMP4URL = nil
         lastExportSummary = nil
