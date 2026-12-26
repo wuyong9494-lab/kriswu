@@ -139,4 +139,27 @@ final class WuMindDramaEditPlanTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: second.url), bytes)
         XCTAssertEqual(try manager.contentsOfDirectory(atPath: folder.path).count, 3)
     }
+
+    func testArchiveRechecksOverwrittenFileAndRejectsReplacedSymlink() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("export.mp4")
+        try Data([1]).write(to: source)
+        _ = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        let updated = Data([2, 3, 4])
+        try updated.write(to: source, options: .atomic)
+        let archive = try WuMindDramaMovieArchive.copy(from: source, into: folder)
+        XCTAssertEqual(archive.bytes, updated.count)
+        XCTAssertEqual(try Data(contentsOf: archive.url), updated)
+
+        try Data().write(to: source)
+        XCTAssertThrowsError(try WuMindDramaMovieArchive.copy(from: source, into: folder))
+        try manager.removeItem(at: source)
+        try manager.createSymbolicLink(at: source, withDestinationURL: archive.url)
+        XCTAssertThrowsError(try WuMindDramaMovieArchive.copy(from: source, into: folder))
+        XCTAssertEqual(try Data(contentsOf: archive.url), updated)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: folder.path).count, 2)
+    }
 }
