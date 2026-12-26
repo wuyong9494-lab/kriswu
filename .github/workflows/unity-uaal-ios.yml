@@ -134,7 +134,12 @@ jobs:
         if: github.event_name == 'push' || !inputs.upload_testflight
         run: |
           set -euo pipefail
+          # A generic simulator destination otherwise runs two concurrent
+          # whole-module builds for the app. Only this runner's slice is used.
+          runner_arch="$(uname -m)"
+          [[ "$runner_arch" == arm64 || "$runner_arch" == x86_64 ]]
           xcodebuild build -project ShiftReminder.xcodeproj -scheme WuMindTesting -configuration Testing \
+            ARCHS="$runner_arch" ONLY_ACTIVE_ARCH=YES \
             -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 
       - name: Install Apple client dependency

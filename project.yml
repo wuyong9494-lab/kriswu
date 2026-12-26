@@ -113,6 +113,9 @@ targets:
           WUMIND_BUILD_GATEWAY_URL: "$(WUMIND_TEST_GATEWAY_URL)"
         Testing:
           WUMIND_BUILD_GATEWAY_URL: "$(WUMIND_TEST_GATEWAY_URL)"
+          # Keep release optimization while avoiding a single, memory-heavy
+          # frontend for every Swift file in the application target.
+          SWIFT_COMPILATION_MODE: singlefile
         Release:
           WUMIND_BUILD_GATEWAY_URL: "$(WUMIND_PRODUCTION_GATEWAY_URL)"
     preBuildScripts:
