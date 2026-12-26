@@ -71,7 +71,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.proof_run }}
-          pattern: wumind-layout-proof-*-release
+          pattern: wumind-layout-proof-*-*
           path: proof
       - name: Keep receipts and small previews only
         run: |
@@ -82,7 +82,7 @@ jobs:
           python3 -I - <<'PY'
           import shutil, subprocess
           from pathlib import Path
-          for device in Path("proof").glob("wumind-layout-proof-*-release"):
+          for device in Path("proof").glob("wumind-layout-proof-*-*"):
               dest = Path("receipts") / device.name
               dest.mkdir(parents=True)
               for name in ["device.txt", "SiteTests.md", "ArenaFlowTests.md", "wumind-layout.log", "wumind-acceptance.log"]:
