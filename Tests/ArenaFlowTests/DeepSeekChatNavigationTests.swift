@@ -1609,12 +1609,17 @@ final class DeepSeekChatNavigationTests: XCTestCase {
     func testDeepSubpageHidesBottomTabBarAndRestoresOnPop() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-screen", "today"]
+        app.launchArguments = ["-demo"]
         app.launch()
         defer { app.terminate() }
 
-        // A cold start can briefly expose an empty window. Wait for the actual
-        // workspace tab before checking orientation or exercising navigation.
+        // Exercise the same workspace transition as a fresh install. The first
+        // frame of a cold simulator can still belong to SpringBoard.
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 25))
+        let duty = app.buttons["workspace.home.onDuty"]
+        XCTAssertTrue(duty.waitForExistence(timeout: 25))
+        ensurePortrait(app)
+        duty.tap()
         let settingsTab = app.buttons["app.tab.设置"]
         guard settingsTab.waitForExistence(timeout: 25) else {
             let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -1624,9 +1629,9 @@ final class DeepSeekChatNavigationTests: XCTestCase {
             XCTFail("启动后未进入一级工作区：缺少底部「设置」标签")
             return
         }
-        ensurePortrait(app)
         XCTAssertTrue(settingsTab.isHittable)
-        settingsTab.tap()
+        settingsTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 20), "点击设置后未到达一级设置页")
 
         // L1 Settings still shows bottom tab bar
         XCTAssertTrue(app.buttons["app.tab.今天"].waitForExistence(timeout: 8) && app.buttons["app.tab.今天"].isHittable,
