@@ -20,6 +20,10 @@ on:
       - '.github/workflows/wumind-layout-check.yml'
   workflow_dispatch:
     inputs:
+      proof_run:
+        description: Only repackage a completed layout run's receipts and previews, without launching simulators
+        type: string
+        default: ''
       intel_runner:
         description: Use the macOS 26 Intel pool when arm64 capacity is unavailable
         type: boolean
@@ -45,7 +49,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  receipts:
+    if: github.event_name == 'workflow_dispatch' && inputs.proof_run != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Verify the original layout run on this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ inputs.proof_run }}
+        run: |
+          set -euo pipefail
+          [[ "$NUMBER" =~ ^[1-9][0-9]{0,16}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NUMBER" |
+            jq -e --arg branch "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
+              .head_repository.full_name == $repo and .head_branch == $branch and
+              .status == "completed" and .path == ".github/workflows/wumind-layout-check.yml"'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.proof_run }}
+          pattern: wumind-layout-proof-*-release
+          path: proof
+      - name: Keep receipts and small previews only
+        run: |
+          set -eu
+          python3 -I - <<'PY'
+          import shutil
+          from pathlib import Path
+          for device in Path("proof").glob("wumind-layout-proof-*-release"):
+              dest = Path("receipts") / device.name
+              dest.mkdir(parents=True)
+              for name in ["device.txt", "SiteTests.md", "ArenaFlowTests.md", "wumind-layout.log", "wumind-acceptance.log"]:
+                  if (device / name).is_file():
+                      shutil.copyfile(device / name, dest / name)
+              try:
+                  from PIL import Image
+              except ImportError:
+                  continue
+              for file in (device / "screens").rglob("*"):
+                  if file.suffix.lower() in {".png", ".jpg", ".jpeg"}:
+                      with Image.open(file) as picture:
+                          picture.thumbnail((540, 900))
+                          picture.convert("RGB").save(dest / (file.stem + ".jpg"), quality=80)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: layout-receipts-${{ inputs.proof_run }}
+          path: receipts/
+          if-no-files-found: error
   layout:
+    if: github.event_name != 'workflow_dispatch' || inputs.proof_run == ''
     name: ${{ matrix.device }} / ${{ matrix.suite }}
     runs-on: ${{ inputs.intel_runner && 'macos-26-intel' || 'macos-26' }}
     strategy:
