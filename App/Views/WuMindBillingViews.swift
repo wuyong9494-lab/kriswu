@@ -89,7 +89,7 @@ struct WuMindWalletSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -140,7 +140,6 @@ struct WuMindWalletSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
         .fontDesign(.default)
     }
 
@@ -158,7 +157,7 @@ struct WuMindWalletSheet: View {
     private var balanceOverviewSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: DS.Space.m) {
+                AppActionRow {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Image(systemName: "creditcard.fill")
@@ -177,7 +176,6 @@ struct WuMindWalletSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Spacer()
                     if store.hasGatewayURL {
                         Button { refreshAll() } label: {
                             HStack(spacing: 5) {
@@ -191,7 +189,7 @@ struct WuMindWalletSheet: View {
                                     .font(.caption.weight(.semibold))
                             }
                             .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
+                            .frame(minHeight: 44)
                             .background(DS.Palette.cardElevated, in: Capsule())
                             .overlay(
                                 Capsule().strokeBorder(
@@ -383,7 +381,10 @@ struct WuMindWalletSheet: View {
     private var appleIAPSection: some View {
         Section {
             let packs = store.managedConfig.resolvedIAPPacks
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            let columns = dynamicTypeSize >= .xxLarge
+                ? [GridItem(.flexible())]
+                : [GridItem(.adaptive(minimum: 156), spacing: DS.Space.s)]
+            LazyVGrid(columns: columns, spacing: DS.Space.s) {
                 ForEach(packs) { pack in
                     let product = iap.productsByID[pack.id]
                     let isPurchasing = iap.purchasingProductID == pack.id
@@ -394,15 +395,13 @@ struct WuMindWalletSheet: View {
                         }
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 4) {
+                            AppActionRow {
                                 Text(pack.title)
-                                    .font(.caption.weight(.bold))
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Spacer()
                                 if let badge = pack.badge, !badge.isEmpty {
                                     Text(badge)
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.caption.weight(.bold))
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1.5)
@@ -483,8 +482,9 @@ struct WuMindWalletSheet: View {
 
     private var voucherSection: some View {
         Section {
-            HStack(spacing: 8) {
-                TextField("输入充值兑换码（如 WM-XXXX-XXXX-XXXX）", text: $voucherDraft)
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                TextField("输入充值兑换码", text: $voucherDraft)
+                    .frame(minHeight: 44)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.characters)
                     .font(.subheadline.monospaced())
@@ -493,7 +493,7 @@ struct WuMindWalletSheet: View {
                     redeemCode()
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.large)
                 .disabled(busy || voucherDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.hasGatewayURL)
             }
             if let feedback {
@@ -1365,13 +1365,12 @@ struct WuMindAdminBillingView: View {
                 Text(title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text(value)
                 .font(.title3.monospacedDigit().weight(.bold))
                 .foregroundStyle(tint == .secondary ? .primary : tint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .fixedSize(horizontal: false, vertical: true)
             Text(detail)
                 .font(.caption2)
                 .foregroundStyle(.secondary)

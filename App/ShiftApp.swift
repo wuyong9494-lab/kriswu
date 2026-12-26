@@ -388,7 +388,7 @@ struct RootView: View {
 
     init() {
         ChromeAppearance.apply()
-        let screenArg = UserDefaults.standard.string(forKey: "screen")
+        let screenArg = Self.requestedDemoScreen
         let initialTab = Tab(rawValue: screenArg ?? "") ?? .today
         _tab = State(initialValue: initialTab)
         if let screenArg, !screenArg.isEmpty {
@@ -416,7 +416,7 @@ struct RootView: View {
                 _activeWorkspace = State(initialValue: .games)
                 _visitedWorkspaces = State(initialValue: [.games])
             } else {
-                // 正常冷启动默认落在工作区选择首页（On Duty / WuMind / Games）
+                // 未指定默认工作区时显示「值班」「WuMind」。
                 _activeWorkspace = State(initialValue: .home)
             }
         }
@@ -431,13 +431,20 @@ struct RootView: View {
     ]
 
     private let externalTabs: [FloatingTabBar<ExternalTab>.Item] = [
-        .init(tab: .wumind, title: "Yong", icon: "sparkles"),
+        .init(tab: .wumind, title: "WuMind", icon: "sparkles"),
         .init(tab: .games, title: "游戏", icon: "gamecontroller"),
         .init(tab: .profile, title: "我的", icon: "person.crop.circle"),
     ]
 
+    // The capture catalog contains privileged screens and bypasses the normal
+    // navigation stack. Never route from persisted preferences or a live account.
+    private static var requestedDemoScreen: String? {
+        guard AppStore.launchDemo, ProcessInfo.processInfo.arguments.contains("-screen") else { return nil }
+        return UserDefaults.standard.string(forKey: "screen")
+    }
+
     private var customCatalogScreen: String? {
-        guard let screen = UserDefaults.standard.string(forKey: "screen"),
+        guard let screen = Self.requestedDemoScreen,
               !screen.isEmpty,
               screen != "home",
               screen != "launcher",
@@ -470,9 +477,7 @@ struct RootView: View {
             ),
             chrome: RootWorkspaceChromeModifier(
                 accentTheme: store.settings.accentTheme,
-                colorScheme: (customCatalogScreen == nil && activeWorkspace == .home)
-                    ? .dark
-                    : store.settings.appearance.colorScheme,
+                colorScheme: store.settings.appearance.colorScheme,
                 showReviewDemoBanner: inReviewDemo && activeWorkspace != .home,
                 onExitDemo: {
                     store.exitDemo()
@@ -738,6 +743,7 @@ private struct RootWorkspaceLayersView: View {
                         tabBarTop: $tabBarTop,
                         onReturnHome: onReturnHome
                     )
+                    .environment(\.openGamesWorkspace, onSelectGames)
                     .opacity(activeWorkspace == .wumind ? 1 : 0)
                     .zIndex(activeWorkspace == .wumind ? 2 : 0)
                     .allowsHitTesting(activeWorkspace == .wumind)
@@ -854,14 +860,12 @@ private struct RootWuMindWorkspaceView: View {
             .onPreferenceChange(TabBarTopKey.self) { tabBarTop = $0 }
             .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: "ext.\(externalTab.rawValue)") ? .infinity : tabBarTop)
             .fontDesign(.default)
-            .preferredColorScheme(.dark)
         } else {
             WuMindWorkspaceView(
                 onClose: nil,
                 onReturnHome: onReturnHome
             )
             .fontDesign(.default)
-            .preferredColorScheme(.dark)
         }
     }
 

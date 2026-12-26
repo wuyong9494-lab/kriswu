@@ -421,9 +421,7 @@ struct AIImageToolView: View {
         }
         .navigationTitle("画室")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
-        .toolbarBackground(Color.black, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarBackground(WuMindStudioTheme.cinemaBG, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 8) {
@@ -1234,7 +1232,7 @@ struct AIImageToolView: View {
                                 VStack(spacing: 3) {
                                     Image(systemName: "plus")
                                         .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(Color.white.opacity(0.9))
+                                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                                     Text("参考图")
                                         .font(.system(size: 10.5, weight: .medium))
                                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
@@ -1244,7 +1242,7 @@ struct AIImageToolView: View {
                         .frame(width: 60, height: 60)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(referenceImage != nil ? WuMindStudioTheme.klingLimeStart.opacity(0.65) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.75)
+                                .stroke(referenceImage != nil ? WuMindStudioTheme.accent.opacity(0.65) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.75)
                         )
                     }
                     .disabled(isGenerating)
@@ -1278,7 +1276,7 @@ struct AIImageToolView: View {
                         axis: .vertical
                     )
                     .font(.system(size: 14.5, weight: .regular))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                     .lineLimit(2...5)
                     .focused($promptFocused)
                     .disabled(isGenerating)
@@ -1290,7 +1288,7 @@ struct AIImageToolView: View {
                     if let referencePrepNote {
                         Text(referencePrepNote)
                             .font(.caption2)
-                            .foregroundStyle(WuMindStudioTheme.klingLimeStart.opacity(0.9))
+                            .foregroundStyle(WuMindStudioTheme.accent.opacity(0.9))
                             .lineLimit(1)
                     }
                 }
@@ -1301,7 +1299,7 @@ struct AIImageToolView: View {
                     } label: {
                         Group {
                             if isEnhancingPrompt {
-                                ProgressView().controlSize(.mini).tint(WuMindStudioTheme.klingLimeStart)
+                                ProgressView().controlSize(.mini).tint(WuMindStudioTheme.accent)
                             } else {
                                 Image(systemName: "wand.and.stars")
                                     .font(.system(size: 13, weight: .semibold))
@@ -1310,7 +1308,7 @@ struct AIImageToolView: View {
                         .frame(width: 30, height: 30)
                         .background(WuMindStudioTheme.klingTileFill, in: Circle())
                         .overlay(Circle().stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.65))
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                     }
                     .buttonStyle(.plain)
                     .disabled(isGenerating || isEnhancingPrompt || cleanedPrompt.isEmpty)
@@ -1345,7 +1343,7 @@ struct AIImageToolView: View {
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle((!negativePrompt.isEmpty || seedLockEnabled) ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.9))
+                                .foregroundStyle((!negativePrompt.isEmpty || seedLockEnabled) ? WuMindStudioTheme.accent : WuMindStudioTheme.cinemaTextPrimary)
                                 .frame(width: 34, height: 34)
                                 .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
@@ -1388,17 +1386,17 @@ struct AIImageToolView: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .lineLimit(1)
         }
-        .foregroundStyle(highlighted ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.92))
+        .foregroundStyle(highlighted ? WuMindStudioTheme.accent : WuMindStudioTheme.cinemaTextPrimary)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(minHeight: 34)
         .background(
-            highlighted ? WuMindStudioTheme.klingLimeStart.opacity(0.14) : WuMindStudioTheme.klingTileFill,
+            highlighted ? WuMindStudioTheme.accent.opacity(0.14) : WuMindStudioTheme.klingTileFill,
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(highlighted ? WuMindStudioTheme.klingLimeStart.opacity(0.45) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.7)
+                .stroke(highlighted ? WuMindStudioTheme.accent.opacity(0.45) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.7)
         )
     }
 
@@ -2825,7 +2823,7 @@ private struct ImageStudioLightbox: View {
             }
         }
         .foregroundStyle(.white)
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
         .onAppear {
             if let pos = completedSlots.firstIndex(where: { $0.index == initialIndex }) {
                 currentIndex = pos

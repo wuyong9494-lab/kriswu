@@ -6,6 +6,9 @@ import SwiftUI
 /// - Zero technical channel dumps, zero env key copy chips, zero promotional copy
 /// - Admin console is strictly hidden unless the user already configured an admin secret
 struct WuMindProfileTabView: View {
+    @EnvironmentObject private var appStore: AppStore
+    @ObservedObject private var account = AppAccountManager.shared
+    @State private var showingAdmin = false
     @ObservedObject var store: WuMindStore
     let onOpenWallet: () -> Void
     let onOpenModelHub: () -> Void
@@ -25,7 +28,7 @@ struct WuMindProfileTabView: View {
     }
 
     private var hasAdminAccess: Bool {
-        guard store.hasGatewayURL else { return false }
+        guard !account.isExternalRestricted, appStore.canEdit, store.hasGatewayURL else { return false }
         let secret = Keychain.wuMindGatewayAdminSecret(for: store.gatewayBaseURL)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return !secret.isEmpty
@@ -41,7 +44,7 @@ struct WuMindProfileTabView: View {
                 accountHeroCard
 
                 settingsGroup(title: "账户与钱包") {
-                    settingsRow("充值与账单", icon: "wallet.bifold", trailingText: balanceLabel, action: onOpenWallet)
+                    settingsRow("充值与账单", icon: "wallet.bifold", action: onOpenWallet)
                 }
 
                 settingsGroup(title: "模型与连接") {
@@ -62,7 +65,8 @@ struct WuMindProfileTabView: View {
                     settingsRow("Yong 设置", icon: "gearshape", action: onOpenSettings)
                     if hasAdminAccess {
                         rowDivider
-                        settingsRow("管理员后台", icon: "lock.shield", action: onOpenSettings)
+                        settingsRow("管理员后台", icon: "lock.shield") { showingAdmin = true }
+                            .accessibilityIdentifier("wumind.profile.admin")
                     }
                 }
             }
@@ -73,8 +77,23 @@ struct WuMindProfileTabView: View {
             .frame(maxWidth: .infinity)
         }
         .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
-        .preferredColorScheme(.dark)
         .fontDesign(.default)
+        .sheet(isPresented: $showingAdmin) {
+            NavigationStack {
+                if hasAdminAccess {
+                    WuMindAdminBillingView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { showingAdmin = false }
+                            }
+                        }
+                } else {
+                    Button("返回我的") { showingAdmin = false }
+                }
+            }
+        }
+        .onChange(of: account.isExternalRestricted) { if $0 { showingAdmin = false } }
+        .onChange(of: appStore.canEdit) { if !$0 { showingAdmin = false } }
     }
 
     private var balanceLabel: String {
@@ -96,7 +115,7 @@ struct WuMindProfileTabView: View {
                     Text(accountTitle)
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(store.channel == .managed ? "Yong 账户余额" : "自有密钥模式")
                         .font(.footnote)
                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
@@ -104,11 +123,10 @@ struct WuMindProfileTabView: View {
                 Spacer()
             }
 
-            HStack(alignment: .firstTextBaseline) {
+            AppActionRow {
                 Text(balanceLabel)
-                    .font(.system(size: 32, weight: .semibold).monospacedDigit())
+                    .font(.largeTitle.weight(.semibold).monospacedDigit())
                     .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                Spacer()
                 Button("充值", action: onOpenWallet)
                     .buttonStyle(YongPrimaryButtonStyle(compact: true))
             }
@@ -158,14 +176,15 @@ struct WuMindProfileTabView: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                     .frame(width: 24)
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                Spacer()
-                if let trailingText {
-                    Text(trailingText)
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                AppActionRow {
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                    if let trailingText {
+                        Text(trailingText)
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    }
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))

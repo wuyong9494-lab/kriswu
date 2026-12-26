@@ -200,12 +200,13 @@ struct AppBackground: View {
 }
 
 extension View {
-    /// 列表、表单二级页面统一优化：统一黑曜石圆角分组卡片、细分隔线与零掉帧静态背景
+    /// 二级列表和表单共享可读宽度、行距与键盘行为。
     func appList() -> some View {
         listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .listRowSeparatorTint(DS.Palette.hairline)
             .environment(\.defaultMinListRowHeight, 48)
+            .scrollDismissesKeyboard(.interactively)
             // iPad 上不铺满整个屏幕：一行太长不好读，限宽居中
             .frame(maxWidth: DS.readableWidth)
             .frame(maxWidth: .infinity)
@@ -222,44 +223,43 @@ extension View {
 
 // MARK: - 卡片
 
-/// 高帧率旗舰卡片：预混合实心黑曜石底面 + 顶部铂金金属细高光描边 + 轻量化解析阴影
+/// Keep shared cards inexpensive during scrolling, including large lists and split view.
 struct CardModifier: ViewModifier {
     var tint: Color?
     var padding: CGFloat = DS.Space.m
-    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Radius.l + 2, style: .continuous)
-        let baseFill: Color = {
-            guard let tint else { return DS.Palette.cardSurface }
-            return DS.Palette.cardSurface.blended(with: tint, scheme == .dark ? 0.11 : 0.05)
-        }()
-        let rimStroke: LinearGradient = {
-            if let tint {
-                return LinearGradient(
-                    colors: [tint.opacity(scheme == .dark ? 0.36 : 0.24), tint.opacity(scheme == .dark ? 0.12 : 0.08)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-            return LinearGradient(
-                colors: scheme == .dark
-                    ? [Color.white.opacity(0.13), Color.white.opacity(0.04)]
-                    : [Color.black.opacity(0.07), Color.black.opacity(0.04)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }()
-
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                shape
-                    .fill(baseFill)
-                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.045), radius: 8, x: 0, y: 3)
+            .background(DS.Palette.cardSurface, in: shape)
+            .overlay(shape.strokeBorder(tint?.opacity(0.28) ?? DS.Palette.hairline, lineWidth: 0.75))
+    }
+}
+
+/// Common action layout for tool panels. Keep text readable at accessibility sizes.
+struct AppActionRow<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var size
+    @ViewBuilder let content: () -> Content
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) { content() }
+    }
+
+    var body: some View {
+        Group {
+            if size.isAccessibilitySize {
+                stacked
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DS.Space.s) { content() }
+                        .fixedSize(horizontal: true, vertical: false)
+                    stacked
+                }
             }
-            .overlay(shape.strokeBorder(rimStroke, lineWidth: 0.85))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

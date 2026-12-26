@@ -192,14 +192,14 @@ struct AppSectionCard<Content: View>: View {
             }
             content()
         }
-        .padding(14)
+        .padding(DS.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             WuMindStudioTheme.cinemaSurface,
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
                 .stroke(tint?.opacity(0.35) ?? WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
         )
     }
@@ -219,7 +219,7 @@ struct AppPrimaryCTA: View {
     }
 
     var body: some View {
-        let bg = useMonochromeWhite ? Color.white : tint
+        let bg = useMonochromeWhite ? WuMindStudioTheme.klingLimeStart : tint
         let fg = useMonochromeWhite ? Color.black : Color.white
         Button {
             guard !isLoading && !isDisabled else { return }
@@ -233,12 +233,12 @@ struct AppPrimaryCTA: View {
                         .controlSize(.small)
                 } else if let icon {
                     Image(systemName: icon)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.callout.weight(.semibold))
                 }
                 Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .font(.body.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(fg)
             .padding(.vertical, 9)
@@ -287,6 +287,7 @@ struct AppSaveToolbarButton: View {
             } else {
                 Text(title)
                     .font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
             }
         }
         .accessibilityLabel(title)

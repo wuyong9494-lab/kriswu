@@ -64,12 +64,40 @@ final class GameDirectoryReviewTests: XCTestCase {
         }
     }
 
+    func testGamesShortcutFromWorkbench() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        defer { app.terminate() }
+        let home = app.buttons["workspace.home.wumind"]
+        XCTAssertTrue(home.waitForExistence(timeout: 12))
+        reveal(home, in: app)
+        home.tap()
+        let workbench = app.buttons["wumind.tab.workbench"]
+        XCTAssertTrue(workbench.waitForExistence(timeout: 10))
+        workbench.tap()
+        let games = app.buttons["wumind.quick.games"]
+        reveal(games, in: app)
+        XCTAssertFalse(games.frame.intersects(workbench.frame))
+        games.tap()
+        XCTAssertTrue(app.navigationBars["小游戏"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["arena.enter"].exists)
+        app.buttons["games.backToHome"].tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+    }
+
     private func openGames() -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["-demo"]
         app.launch()
-        let games = app.buttons["workspace.home.games"]
+        let launcher = app.buttons["workspace.home.wumind"]
+        XCTAssertTrue(launcher.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["workspace.home.games"].exists)
+        launcher.press(forDuration: 0.8)
+        let games = app.buttons.matching(NSPredicate(
+            format: "identifier == 'workspace.home.games' OR label == '游戏'"
+        )).firstMatch
         XCTAssertTrue(games.waitForExistence(timeout: 12))
         games.tap()
         XCTAssertTrue(app.navigationBars["小游戏"].waitForExistence(timeout: 8))

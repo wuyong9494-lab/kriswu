@@ -349,6 +349,25 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         shot.name = "WuMind-Wide-Workbench"
         shot.lifetime = .keepAlways
         add(shot)
+
+        let scene = app.buttons["wumind.quick.spatial3d"]
+        let scroll = app.scrollViews["wumind.workbench.scroll"]
+        for _ in 0..<4 where !scene.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(scene.isHittable)
+        scene.tap()
+        let canvas = app.scrollViews["ai.spatial3d.canvasColumn"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        let controls = app.scrollViews["ai.spatial3d.controlsColumn"]
+        if app.frame.width >= 1000 {
+            XCTAssertTrue(controls.waitForExistence(timeout: 6))
+            XCTAssertGreaterThanOrEqual(controls.frame.minX, canvas.frame.maxX)
+            XCTAssertTrue(app.frame.contains(controls.frame))
+        }
+        XCTAssertEqual(app.scrollViews.matching(identifier: "ai.spatial3d.canvasColumn").count, 1)
+        let sceneShot = XCTAttachment(screenshot: app.screenshot())
+        sceneShot.name = "WuMind-Wide-Spatial-Inspector"
+        sceneShot.lifetime = .keepAlways
+        add(sceneShot)
     }
 
     private func verifySpatialPreview(_ app: XCUIApplication) {
@@ -532,6 +551,9 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         XCTAssertTrue(homeRoot.waitForExistence(timeout: 15), "冷启动应直接停留在双卡工作区选择首页")
         XCTAssertTrue(dutyCard.waitForExistence(timeout: 10) && dutyCard.isHittable, "首页缺少值班入口")
         XCTAssertTrue(wumindCard.waitForExistence(timeout: 10) && wumindCard.isHittable, "首页缺少 WuMind 卡片")
+        XCTAssertEqual(dutyCard.label, "值班")
+        XCTAssertEqual(wumindCard.label, "WuMind")
+        XCTAssertFalse(app.buttons["workspace.home.games"].exists)
         XCTAssertFalse(app.buttons["app.tab.今天"].exists, "工作区选择首页不得出现底部导航栏")
         XCTAssertFalse(app.buttons["app.tab.值班表"].exists, "工作区选择首页不得出现值班表标签栏")
 
@@ -1538,6 +1560,8 @@ final class DeepSeekChatNavigationTests: XCTestCase {
 
         // Top-right Save MUST remain visible and hittable while keyboard is open
         XCTAssertTrue(saveBtn.exists && saveBtn.isHittable, "键盘打开时右上角「保存」按钮必须始终可见可点")
+        let keyboardSave = app.buttons["groundStation.editor.keyboardSave"]
+        XCTAssertTrue(keyboardSave.waitForExistence(timeout: 5) && keyboardSave.isHittable)
         let addWithKBShot = XCTAttachment(screenshot: app.screenshot())
         addWithKBShot.name = "GroundStation-add-keyboard-save"
         addWithKBShot.lifetime = .keepAlways
@@ -1565,9 +1589,9 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         XCTAssertEqual(editNameField.value as? String, stationName, "编辑地面站页应完整回显原有名称")
         editNameField.tap()
         editNameField.typeText("Edited")
-        usleep(250_000)
-
-        saveBtn.tap()
+        XCTAssertTrue(keyboardSave.waitForExistence(timeout: 5) && keyboardSave.isHittable)
+        XCTAssertTrue(saveBtn.isHittable)
+        keyboardSave.tap()
 
         XCTAssertTrue(app.navigationBars["地面站与运营商"].waitForExistence(timeout: 10), "二次编辑保存后未返回列表")
         let updatedRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", stationName + "Edited")).firstMatch

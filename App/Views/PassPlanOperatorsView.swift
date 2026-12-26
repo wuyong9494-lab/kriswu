@@ -262,6 +262,9 @@ struct GroundStationRuleEditorView: View {
     @State private var attemptedSave = false
     @State private var isSaving: Bool = false
     @State private var loadedInitial: Bool = false
+    @State private var originalRule: PassPlan.OperatorRule?
+    @State private var confirmingDelete = false
+    @State private var staleEdit = false
 
     private enum Field: Hashable { case name, prefixes, exact }
     @FocusState private var focusedField: Field?
@@ -269,16 +272,8 @@ struct GroundStationRuleEditorView: View {
     private var isEditing: Bool { editingIndex != nil }
 
     var body: some View {
+        let issue = attemptedSave && !isSaving ? validationIssue(for: draftRule) : nil
         Form {
-            if attemptedSave, !isSaving, let issue = validationIssue(for: draftRule) {
-                Section {
-                    AppErrorBannerCard(message: issue.message)
-                        .accessibilityIdentifier("groundStation.editor.validation")
-                }
-                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                .listRowBackground(Color.clear)
-            }
-
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 3) {
@@ -295,6 +290,9 @@ struct GroundStationRuleEditorView: View {
                         .submitLabel(.next)
                         .onSubmit { focusedField = .prefixes }
                         .accessibilityIdentifier("groundStation.field.name")
+                    if let issue, issue.field == .name {
+                        validationMessage(issue.message)
+                    }
                 }
                 .padding(.vertical, 2)
 
@@ -308,6 +306,9 @@ struct GroundStationRuleEditorView: View {
                         .submitLabel(.next)
                         .onSubmit { focusedField = .exact }
                         .accessibilityIdentifier("groundStation.field.prefixes")
+                    if let issue, issue.field == .prefixes {
+                        validationMessage(issue.message)
+                    }
                 }
                 .padding(.vertical, 2)
 
@@ -328,13 +329,11 @@ struct GroundStationRuleEditorView: View {
                 Text("前缀和完整站名至少填写一项。")
             }
 
-            if isEditing, let idx = editingIndex, store.settings.passPlanOperators.indices.contains(idx) {
+            if isEditing {
                 Section {
                     Button(role: .destructive) {
-                        store.settings.passPlanOperators.remove(at: idx)
-                        store.flushSave(wait: true)
-                        ToastCenter.shared.show("已删除地面站规则", style: .info)
-                        dismiss()
+                        focusedField = nil
+                        confirmingDelete = true
                     } label: {
                         Label("删除此地面站规则", systemImage: "trash")
                     }
@@ -343,7 +342,6 @@ struct GroundStationRuleEditorView: View {
             }
         }
         .appList()
-        .scrollDismissesKeyboard(.interactively)
         .hidesFloatingTabBar()
         .navigationTitle(isEditing ? "编辑地面站" : "添加地面站")
         .navigationBarTitleDisplayMode(.inline)
@@ -357,23 +355,69 @@ struct GroundStationRuleEditorView: View {
                 )
             }
             ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
                 Button("收起键盘") { focusedField = nil }
                     .font(.subheadline.weight(.medium))
+                Spacer()
+                AppSaveToolbarButton(
+                    isSaving: isSaving,
+                    accessibilityID: "groundStation.editor.keyboardSave",
+                    action: saveRule
+                )
             }
+        }
+        .confirmationDialog("删除此地面站规则？", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("删除", role: .destructive) { deleteRule() }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("地面站规则已变更", isPresented: $staleEdit) {
+            Button("返回列表") { dismiss() }
+        } message: {
+            Text("原规则已被移动、修改或删除，请从列表重新选择。")
         }
         .onAppear {
             guard !loadedInitial else { return }
             loadedInitial = true
             if let idx = editingIndex, store.settings.passPlanOperators.indices.contains(idx) {
                 let existing = store.settings.passPlanOperators[idx]
+                originalRule = existing
                 name = existing.name
                 prefixesText = existing.prefixes.joined(separator: "、")
                 exactStationsText = (existing.exactStations ?? []).joined(separator: "\n")
+            } else if isEditing {
+                staleEdit = true
             } else {
                 focusedField = .name
             }
         }
+    }
+
+    private func validationMessage(_ message: String) -> some View {
+        Text(message)
+            .font(.footnote)
+            .foregroundStyle(DS.Palette.danger)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("groundStation.editor.validation")
+    }
+
+    // The list may be reordered or replaced while this editor is on screen.
+    private func stillEditingOriginal(at index: Int) -> Bool {
+        guard let originalRule,
+              store.settings.passPlanOperators.indices.contains(index),
+              store.settings.passPlanOperators[index] == originalRule else {
+            focusedField = nil
+            staleEdit = true
+            return false
+        }
+        return true
+    }
+
+    private func deleteRule() {
+        guard !isSaving, let index = editingIndex, stillEditingOriginal(at: index) else { return }
+        isSaving = true
+        store.settings.passPlanOperators.remove(at: index)
+        store.flushSave(wait: true)
+        ToastCenter.shared.show("已删除地面站规则", style: .info)
+        dismiss()
     }
 
     private var draftRule: PassPlan.OperatorRule {
@@ -399,13 +443,14 @@ struct GroundStationRuleEditorView: View {
         if store.settings.passPlanOperators.enumerated().contains(where: { index, existing in
             index != editingIndex && existing.name.trimmingCharacters(in: .whitespacesAndNewlines) == rule.name
         }) {
-            return ("已存在名为「\(rule.name)」的地面站规则，请修改名称或返回列表直接编辑原条目。", .name)
+            return ("已有同名规则，请修改名称或返回列表编辑原条目。", .name)
         }
         return nil
     }
 
     private func saveRule() {
         guard !isSaving else { return }
+        if let index = editingIndex, !stillEditingOriginal(at: index) { return }
         attemptedSave = true
         let newRule = draftRule
         if let issue = validationIssue(for: newRule) {
@@ -415,7 +460,7 @@ struct GroundStationRuleEditorView: View {
         }
 
         isSaving = true
-        if let idx = editingIndex, store.settings.passPlanOperators.indices.contains(idx) {
+        if let idx = editingIndex {
             store.settings.passPlanOperators[idx] = newRule
         } else {
             store.settings.passPlanOperators.append(newRule)

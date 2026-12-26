@@ -31,20 +31,19 @@ struct WuMindSmartDirectorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                 }
             }
             .task {
                 await dramaStore.syncModelLeaderboard(using: chatStore)
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var headerActionCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("按「每秒合格成片成本 = 账面单价 ÷ 实测合格率」自动选模")
-                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             Text("系统综合每镜人数、动作难度、对白长度与同场连贯性，拒绝只看便宜单价导致反复重拍。")
                 .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             Button {
@@ -74,7 +73,7 @@ struct WuMindSmartDirectorSheet: View {
                 ForEach(dramaStore.modelLeaderboard.sorted { $0.effectiveQualifiedYuanPerSecond < $1.effectiveQualifiedYuanPerSecond }) { rec in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(rec.modelID).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                            Text(rec.modelID).font(.caption.weight(.semibold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                             Text("\(rec.sceneCategory.rawValue) · \(rec.passedCount)/\(rec.attempts) 合格 · 有效合格率 \(Int((rec.effectivePassRate * 100).rounded()))%")
                                 .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                         }
@@ -82,7 +81,7 @@ struct WuMindSmartDirectorSheet: View {
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(String(format: "¥%.2f/秒", rec.effectiveQualifiedYuanPerSecond))
                                 .font(.caption.weight(.bold).monospacedDigit())
-                                .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                                .foregroundStyle(WuMindStudioTheme.accent)
                             Text(String(format: "账面 ¥%.2f", rec.rawYuanPerSecond))
                                 .font(.system(size: 9).monospacedDigit())
                                 .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
@@ -100,11 +99,11 @@ struct WuMindSmartDirectorSheet: View {
     private var decisionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("最新排程结果（\(routingDecisions.count) 镜）")
-                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.accent)
             ForEach(routingDecisions) { d in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(d.recommendedModelID).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        Text(d.recommendedModelID).font(.caption.weight(.semibold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                         Text(d.rationale).font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                     }
                     Spacer()
@@ -113,7 +112,7 @@ struct WuMindSmartDirectorSheet: View {
                         .foregroundStyle(WuMindStudioTheme.officialCyan)
                 }
                 .padding(8)
-                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .padding(12)
@@ -160,17 +159,16 @@ struct WuMindNLDirectorConsoleSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var inputCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("一句话精确改片（无需翻找复杂菜单）")
-                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             TextField("例：第3镜太子的特写再保留2秒，或把第2镜台词改为「查！」", text: $commandText, axis: .vertical)
                 .font(.caption)
                 .lineLimit(2...4)
@@ -219,13 +217,13 @@ struct WuMindNLDirectorConsoleSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("修复级别：\(plan.repairLevel.rawValue)")
-                    .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                    .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.accent)
                 Spacer()
                 Text(String(format: "预计费用 ¥%.2f", plan.estimatedCostYuan))
                     .font(.caption.weight(.bold).monospacedDigit())
                     .foregroundStyle(plan.estimatedCostYuan == 0 ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
             }
-            Text(plan.summary).font(.caption).foregroundStyle(.white)
+            Text(plan.summary).font(.caption).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             if !plan.actions.isEmpty {
                 Button {
                     dramaStore.commitNLDirectorPlan(plan)
@@ -251,7 +249,7 @@ struct WuMindNLDirectorConsoleSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("非破坏性版本快照（\(dramaStore.project.snapshots.count)）")
-                    .font(.caption.weight(.bold)).foregroundStyle(.white)
+                    .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 Spacer()
                 Button("立即存档") {
                     dramaStore.saveProjectSnapshot(label: "手动备份")
@@ -266,7 +264,7 @@ struct WuMindNLDirectorConsoleSheet: View {
                 ForEach(dramaStore.project.snapshots) { snap in
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(snap.label).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                            Text(snap.label).font(.caption.weight(.semibold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                             Text(snap.createdAt.formatted(date: .omitted, time: .shortened))
                                 .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
                         }
@@ -275,7 +273,7 @@ struct WuMindNLDirectorConsoleSheet: View {
                             dramaStore.restoreProjectSnapshot(id: snap.id)
                         }
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(WuMindStudioTheme.klingTileFill, in: Capsule())
                     }
@@ -329,7 +327,7 @@ struct WuMindAssetSearchSheet: View {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text("第\(hit.episodeNumber)集 · #\(hit.shotIndex + 1) \(hit.shotTitle)")
-                                                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                                                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                                             if !hit.dialogue.isEmpty {
                                                 Text("“\(hit.dialogue)”").font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary).lineLimit(2)
                                             }
@@ -360,11 +358,10 @@ struct WuMindAssetSearchSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -407,7 +404,7 @@ struct WuMindWaveBToolkitSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                 }
             }
             .fileImporter(isPresented: $showVideoPicker, allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie]) { result in
@@ -426,14 +423,13 @@ struct WuMindWaveBToolkitSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var sceneMergeCard: some View {
         let candidates = dramaStore.sceneMergeCandidates()
         return VStack(alignment: .leading, spacing: 8) {
             Label("场次级长镜头合并（10–30s 省漂移）", systemImage: "rectangle.compress.vertical")
-                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             if candidates.isEmpty {
                 Text("暂无同场连续 ≥10s 可合并段落。").font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             } else {
@@ -441,7 +437,7 @@ struct WuMindWaveBToolkitSheet: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("「\(c.sceneGroup)」连续 \(c.shotIDs.count) 镜 · \(Int(c.totalDurationSeconds.rounded()))s")
-                                .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                .font(.caption.weight(.semibold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                             Spacer()
                             Button("标记合并组") {
                                 dramaStore.applyLongTakePlaceholderNote(for: c)
@@ -455,7 +451,7 @@ struct WuMindWaveBToolkitSheet: View {
                             .foregroundStyle(c.isRecommended ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
                     }
                     .padding(8)
-                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                    .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 8))
                 }
             }
         }
@@ -466,7 +462,7 @@ struct WuMindWaveBToolkitSheet: View {
     private var liveActionCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("实拍与生成融合（V2V 表演驱动）", systemImage: "person.and.background.dotted")
-                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             Text("上传手机实拍表演视频，保留真实表情动作与对白，由可灵模型替换古装/场景/特效。")
                 .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             Button("为当前首镜导入实拍视频") {
@@ -485,17 +481,17 @@ struct WuMindWaveBToolkitSheet: View {
     private var referenceBreakdownCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("参考视频智能拆片", systemImage: "film.stack")
-                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             Button(dramaStore.isRunningIntelligenceTask ? "拆片分析中…" : "导入参考视频提取原创节奏") {
                 pickerMode = .referenceBreakdown
                 showVideoPicker = true
             }
-            .font(.caption.weight(.bold)).foregroundStyle(.white)
+            .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             .padding(.horizontal, 12).padding(.vertical, 7)
             .background(WuMindStudioTheme.klingTileFill, in: Capsule())
             if let bd = referenceBreakdown {
                 Text("已识别 \(bd.beats.count) 拍 · \(bd.pacingStyle) · 均镜 \(String(format: "%.1f", bd.avgShotLength))s")
-                    .font(.caption2).foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                    .font(.caption2).foregroundStyle(WuMindStudioTheme.accent)
             }
         }
         .padding(12)
@@ -505,7 +501,7 @@ struct WuMindWaveBToolkitSheet: View {
     private var multilingualCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("多语言短剧出海发行", systemImage: "globe")
-                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             HStack {
                 Picker("目标语言", selection: $selectedLanguage) {
                     ForEach(WuMindDistributionLanguage.allCases) { lang in
@@ -531,7 +527,7 @@ struct WuMindWaveBToolkitSheet: View {
     private var promoKitCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("自动宣发制作包（预告 + 竖版海报）", systemImage: "megaphone.fill")
-                .font(.caption.weight(.bold)).foregroundStyle(.white)
+                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             HStack(spacing: 8) {
                 ForEach([WuMindPromoCutKind.trailer15s, .highlight30s], id: \.self) { kind in
                     Button(kind.rawValue) {
@@ -599,7 +595,7 @@ struct WuMindRegionEditSheet: View {
                                 .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
                         }
                         if let statusMessage {
-                            Text(statusMessage).font(.caption2).foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                            Text(statusMessage).font(.caption2).foregroundStyle(WuMindStudioTheme.accent)
                         }
                         Button("保存局部框选配置") {
                             let spec = WuMindVideoRegionEditSpec(
@@ -624,7 +620,7 @@ struct WuMindRegionEditSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                 }
             }
             .onAppear {
@@ -635,7 +631,6 @@ struct WuMindRegionEditSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var capabilityBanner: some View {
@@ -643,7 +638,7 @@ struct WuMindRegionEditSheet: View {
             Image(systemName: capabilityCheck.supported ? "checkmark.seal.fill" : "info.circle.fill")
                 .foregroundStyle(capabilityCheck.supported ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
             Text(capabilityCheck.supported ? "当前通道支持原生掩码局部控制" : (capabilityCheck.reason ?? "未开通原生掩码"))
-                .font(.caption2).foregroundStyle(.white)
+                .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)

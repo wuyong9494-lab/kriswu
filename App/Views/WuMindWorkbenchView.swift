@@ -7,8 +7,6 @@ import SwiftUI
 struct WuMindWorkbenchView: View {
     @ObservedObject var store: WuMindStore
     @ObservedObject private var worksStore = WuMindWorksStore.shared
-    @ObservedObject private var pptStore = WuMindPPTWorkflowStore.shared
-    @ObservedObject private var spatial3DStore = WuMindSpatial3DStore.shared
 
     let elevatedSurface: Color
     let subtleBorder: Color
@@ -35,6 +33,7 @@ struct WuMindWorkbenchView: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .body) private var toolIconSize: CGFloat = 23
+    @Environment(\.openGamesWorkspace) private var openGamesWorkspace
     @State private var toolQuery = ""
     @FocusState private var searchFocused: Bool
     @State private var showPipelines = false
@@ -44,7 +43,7 @@ struct WuMindWorkbenchView: View {
     @State private var showingGlobalSearch = false
     @State private var statusFilter: TaskStatusFilter = .all
     @State private var selectedDetailWork: WuMindLocalWork? = nil
-    @State private var pendingDeleteLatestWork: WuMindLocalWork? = nil
+    @State private var pendingDeleteWork: WuMindLocalWork? = nil
     @State private var refreshingWorkID: String? = nil
     @State private var retryingUploadID: String? = nil
 
@@ -58,7 +57,6 @@ struct WuMindWorkbenchView: View {
         }
     }
 
-    private var activeCount: Int { worksStore.works.filter(\.isInProgress).count }
     private var completedCount: Int { worksStore.works.filter(\.isCompleted).count }
     private var failedCount: Int { worksStore.works.filter(\.isFailed).count }
 
@@ -144,18 +142,18 @@ struct WuMindWorkbenchView: View {
             )
         }
         .confirmationDialog(
-            "删除「\((pendingDeleteLatestWork?.title.isEmpty == false ? pendingDeleteLatestWork?.title : pendingDeleteLatestWork?.workType.title) ?? "此创作")」？",
+            "删除「\((pendingDeleteWork?.title.isEmpty == false ? pendingDeleteWork?.title : pendingDeleteWork?.workType.title) ?? "此创作")」？",
             isPresented: Binding(
-                get: { pendingDeleteLatestWork != nil },
-                set: { if !$0 { pendingDeleteLatestWork = nil } }
+                get: { pendingDeleteWork != nil },
+                set: { if !$0 { pendingDeleteWork = nil } }
             ),
             titleVisibility: .visible
         ) {
             Button("删除此创作", role: .destructive) {
-                if let target = pendingDeleteLatestWork {
+                if let target = pendingDeleteWork {
                     worksStore.deleteWork(id: target.id)
                 }
-                pendingDeleteLatestWork = nil
+                pendingDeleteWork = nil
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -168,7 +166,8 @@ struct WuMindWorkbenchView: View {
     }
 
     private var recentActivity: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let running = worksStore.works.filter(\.isInProgress)
+        return VStack(alignment: .leading, spacing: DS.Space.m) {
             if let latest = worksStore.works.first {
                 HStack(spacing: 10) {
                     Button {
@@ -185,7 +184,7 @@ struct WuMindWorkbenchView: View {
                                         .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                                 )
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("继续创作")
+                                Text("最近作品")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                                 Text(latest.title.isEmpty ? latest.workType.title : latest.title)
@@ -198,7 +197,7 @@ struct WuMindWorkbenchView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("wumind.workbench.continue")
+                    .accessibilityIdentifier("wumind.workbench.latest")
 
                     Menu {
                         Button {
@@ -207,7 +206,7 @@ struct WuMindWorkbenchView: View {
                             Label("查看详情", systemImage: "eye")
                         }
                         Button(role: .destructive) {
-                            pendingDeleteLatestWork = latest
+                            pendingDeleteWork = latest
                         } label: {
                             Label("删除此创作", systemImage: "trash")
                         }
@@ -230,7 +229,7 @@ struct WuMindWorkbenchView: View {
                         Label("查看详情", systemImage: "eye")
                     }
                     Button(role: .destructive) {
-                        pendingDeleteLatestWork = latest
+                        pendingDeleteWork = latest
                     } label: {
                         Label("删除此创作", systemImage: "trash")
                     }
@@ -241,16 +240,42 @@ struct WuMindWorkbenchView: View {
                         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("wumind.workbench.continue")
+                .accessibilityIdentifier("wumind.workbench.latest")
             }
 
-            if activeCount > 0 {
+            if !running.isEmpty {
                 WuMindWorkbenchActiveJobsStripView(
-                    running: worksStore.works.filter(\.isInProgress),
+                    running: running,
                     elevatedSurface: WuMindStudioTheme.cinemaSurface,
                     onSelectWork: { selectedDetailWork = $0 }
                 )
             }
+
+            WuMindWorkbenchActivityPanelView(
+                store: store,
+                worksStore: worksStore,
+                elevatedSurface: WuMindStudioTheme.cinemaSurface,
+                subtleBorder: WuMindStudioTheme.cinemaBorder,
+                toolIconSize: toolIconSize,
+                dynamicTypeSize: dynamicTypeSize,
+                managementEntries: showManagement ? managementEntries : [],
+                filteredTasks: showQueue ? filteredTasks : [],
+                activeCount: running.count,
+                completedCount: showQueue ? completedCount : 0,
+                failedCount: showQueue ? failedCount : 0,
+                showRecipes: $showRecipes,
+                showPipelines: $showPipelines,
+                showQueue: $showQueue,
+                showManagement: $showManagement,
+                statusFilter: $statusFilter,
+                selectedDetailWork: $selectedDetailWork,
+                pendingDeleteWork: $pendingDeleteWork,
+                refreshingWorkID: $refreshingWorkID,
+                retryingUploadID: $retryingUploadID,
+                onOpenTool: onOpenTool,
+                onSwitchToWorks: onSwitchToWorks,
+                onDismissSearchFocus: { searchFocused = false }
+            )
         }
     }
 
@@ -274,39 +299,29 @@ struct WuMindWorkbenchView: View {
         let action: () -> Void
     }
 
-    private static func studioStyle(for destination: WuMindWorkspaceView.ToolboxDestination) -> (subtitle: String, tint: Color) {
-        switch destination {
-        case .image: return ("文生图 · 参考重绘", .pink)
-        case .video: return ("分镜成片 · 后台追踪", .purple)
-        case .ppt: return ("大纲到可编辑幻灯片", .orange)
-        case .spatial3d: return ("户型与交互 3D 场景", .cyan)
-        case .tender: return ("招标解析 · 应标编写", .teal)
-        case .code: return ("可运行单文件小应用", .blue)
-        case .live: return ("低延迟实时语音通话", .green)
-        case .speech: return ("语音合成与高精度转写", .mint)
-        case .work: return ("公文润色与办公辅助", .indigo)
-        case .agentOS: return ("多步自主工具执行", .indigo)
-        case .hub: return ("全部工具目录", .indigo)
-        }
-    }
-
     private var studioEntries: [StudioEntry] {
-        [
-            .init(id: "wumind.quick.image", title: "图片", subtitle: "", icon: "photo", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "图片 生图 画室") { onOpenTool(.image) },
-            .init(id: "wumind.quick.video", title: "视频", subtitle: "", icon: "film", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "视频 生成") { onOpenTool(.video) },
-            .init(id: "wumind.quick.drama", title: "短剧", subtitle: "", icon: "clapperboard", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "短剧 分镜 剪辑") {
-                if let onSelectDrama { onSelectDrama() } else { onOpenTool(.video) }
-            },
-            .init(id: "wumind.quick.ppt", title: "PPT", subtitle: "", icon: "rectangle.on.rectangle.angled", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "PPT 演示 幻灯片") { onOpenTool(.ppt) },
-            .init(id: "wumind.quick.work", title: "文档", subtitle: "", icon: "doc.richtext", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "文档 办公 公文") { onOpenTool(.work) },
-            .init(id: "deepSeek.chat.tender", title: "标书", subtitle: "", icon: "doc.text", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "标书 投标 招标") { onOpenTool(.tender) },
-            .init(id: "wumind.quick.spatial3d", title: "3D", subtitle: "", icon: "cube", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "3D 空间 建模") { onOpenTool(.spatial3d) },
-            .init(id: "wumind.quick.code", title: "编程", subtitle: "", icon: "chevron.left.forwardslash.chevron.right", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "编程 代码 工程") { onOpenTool(.code) },
-            .init(id: "wumind.quick.web", title: "网页", subtitle: "", icon: "globe", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "网页 前端 应用") { onOpenTool(.code) },
-            .init(id: "wumind.quick.agentOS", title: "智能体", subtitle: "", icon: "sparkles", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "智能体 工作流") { onOpenTool(.agentOS) },
-            .init(id: "wumind.quick.live", title: "实时语音", subtitle: "", icon: "waveform.circle", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "实时语音 通话") { onOpenTool(.live) },
-            .init(id: "wumind.quick.speech", title: "音频", subtitle: "", icon: "waveform", tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "音频 语音合成 转写") { onOpenTool(.speech) },
-        ]
+        // The directory owns all ten tool destinations. Shortcuts retain their
+        // position beside the associated tool, including when searching.
+        var entries: [StudioEntry] = []
+        for link in WuMindStudioLink.all {
+            entries.append(.init(id: link.workbenchID, title: link.compactTitle, subtitle: link.title,
+                                 icon: link.icon, tint: WuMindStudioTheme.cinemaTextPrimary, keywords: link.keywords) {
+                onOpenTool(link.destination)
+            })
+            if link.destination == .video, let onSelectDrama {
+                entries.append(.init(id: "wumind.quick.drama", title: "短剧", subtitle: "", icon: "clapperboard",
+                                     tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "短剧 分镜 剪辑", action: onSelectDrama))
+            }
+            if link.destination == .code {
+                entries.append(.init(id: "wumind.quick.web", title: "网页", subtitle: "", icon: "globe",
+                                     tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "网页 前端 应用") { onOpenTool(.code) })
+            }
+        }
+        if let openGamesWorkspace {
+            entries.append(.init(id: "wumind.quick.games", title: "游戏", subtitle: "", icon: "gamecontroller",
+                                 tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "游戏 休闲", action: openGamesWorkspace))
+        }
+        return entries
     }
 
     private var managementEntries: [StudioEntry] {
@@ -388,7 +403,7 @@ private struct WuMindWorkbenchSearchBarView: View {
         }
         .padding(.horizontal, DS.Space.s)
         .frame(minHeight: 44)
-        .background(Color(red: 0.071, green: 0.071, blue: 0.082), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5)
@@ -505,7 +520,7 @@ private struct WuMindWorkbenchStudioGridView: View {
                     HStack(spacing: 12) {
                         Image(systemName: entry.icon)
                             .font(.system(size: min(toolIconSize, 29), weight: .medium))
-                            .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                            .foregroundStyle(WuMindStudioTheme.accent)
                             .frame(width: 34, height: 44)
                             .accessibilityHidden(true)
                         Text(entry.title)
@@ -536,8 +551,6 @@ private struct WuMindWorkbenchStudioGridView: View {
 private struct WuMindWorkbenchActivityPanelView: View {
     @ObservedObject var store: WuMindStore
     @ObservedObject var worksStore: WuMindWorksStore
-    @ObservedObject var pptStore: WuMindPPTWorkflowStore
-    @ObservedObject var spatial3DStore: WuMindSpatial3DStore
     let elevatedSurface: Color
     let subtleBorder: Color
     let toolIconSize: CGFloat
@@ -553,6 +566,7 @@ private struct WuMindWorkbenchActivityPanelView: View {
     @Binding var showManagement: Bool
     @Binding var statusFilter: WuMindWorkbenchView.TaskStatusFilter
     @Binding var selectedDetailWork: WuMindLocalWork?
+    @Binding var pendingDeleteWork: WuMindLocalWork?
     @Binding var refreshingWorkID: String?
     @Binding var retryingUploadID: String?
     let onOpenTool: (WuMindWorkspaceView.ToolboxDestination) -> Void
@@ -562,7 +576,7 @@ private struct WuMindWorkbenchActivityPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WuMindWorkbenchExpandableRowView(
-                title: "一键组合流",
+                title: "创作模板",
                 icon: "wand.and.stars",
                 id: "wumind.workbench.recipes",
                 expanded: $showRecipes
@@ -583,8 +597,8 @@ private struct WuMindWorkbenchActivityPanelView: View {
             )
             if showPipelines {
                 WuMindWorkbenchPipelinesSectionView(
-                    pptStore: pptStore,
-                    spatial3DStore: spatial3DStore,
+                    pptStore: .shared,
+                    spatial3DStore: .shared,
                     onOpenTool: onOpenTool
                 )
             }
@@ -599,14 +613,15 @@ private struct WuMindWorkbenchActivityPanelView: View {
                 if showQueue {
                     WuMindWorkbenchTaskQueueSectionView(
                         worksStore: worksStore,
+                        store: store,
                         elevatedSurface: elevatedSurface,
-                        subtleBorder: subtleBorder,
                         filteredTasks: filteredTasks,
                         activeCount: activeCount,
                         completedCount: completedCount,
                         failedCount: failedCount,
                         statusFilter: $statusFilter,
                         selectedDetailWork: $selectedDetailWork,
+                        pendingDeleteWork: $pendingDeleteWork,
                         refreshingWorkID: $refreshingWorkID,
                         retryingUploadID: $retryingUploadID,
                         onSwitchToWorks: onSwitchToWorks
@@ -688,7 +703,7 @@ private struct WuMindWorkbenchRecipesSectionView: View {
             }
             recipeCard(
                 title: "笔记 / 纪要 → 决策汇报稿",
-                subtitle: "提炼核心结论、风险清单与可执行 Next Steps",
+                subtitle: "提炼结论、风险和行动清单",
                 icon: "doc.text.magnifyingglass",
                 tint: .indigo,
                 id: "wumind.recipe.notesToBrief"
@@ -808,41 +823,31 @@ private struct WuMindWorkbenchPipelinesSectionView: View {
 
 private struct WuMindWorkbenchTaskQueueSectionView: View {
     @ObservedObject var worksStore: WuMindWorksStore
+    @ObservedObject var store: WuMindStore
     let elevatedSurface: Color
-    let subtleBorder: Color
     let filteredTasks: [WuMindLocalWork]
     let activeCount: Int
     let completedCount: Int
     let failedCount: Int
     @Binding var statusFilter: WuMindWorkbenchView.TaskStatusFilter
     @Binding var selectedDetailWork: WuMindLocalWork?
+    @Binding var pendingDeleteWork: WuMindLocalWork?
     @Binding var refreshingWorkID: String?
     @Binding var retryingUploadID: String?
     let onSwitchToWorks: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("任务与产物队列")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    Haptics.tap()
-                    onSwitchToWorks()
-                } label: {
-                    Text("查看全部作品")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.indigo)
-                }
-                .buttonStyle(.plain)
-            }
+            Button("查看全部作品", action: onSwitchToWorks)
+                .frame(minHeight: 44)
 
-            HStack(spacing: 6) {
-                statusFilterChip(.all, count: worksStore.works.count)
-                statusFilterChip(.active, count: activeCount)
-                statusFilterChip(.completed, count: completedCount)
-                statusFilterChip(.failed, count: failedCount)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: DS.Space.xs) {
+                    statusFilterChip(.all, count: worksStore.works.count)
+                    statusFilterChip(.active, count: activeCount)
+                    statusFilterChip(.completed, count: completedCount)
+                    statusFilterChip(.failed, count: failedCount)
+                }
             }
 
             if filteredTasks.isEmpty {
@@ -850,7 +855,14 @@ private struct WuMindWorkbenchTaskQueueSectionView: View {
             } else {
                 LazyVStack(spacing: 10) {
                     ForEach(filteredTasks.prefix(12)) { work in
-                        taskRow(work)
+                        WuMindWorkListCardView(
+                            work: work, worksStore: worksStore, wmStore: store,
+                            isSelecting: false, selected: false,
+                            refreshingWorkID: $refreshingWorkID, retryingUploadID: $retryingUploadID,
+                            onTap: { selectedDetailWork = work },
+                            onRequestDelete: { pendingDeleteWork = work },
+                            compact: true
+                        )
                     }
                 }
             }
@@ -867,112 +879,9 @@ private struct WuMindWorkbenchTaskQueueSectionView: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(selected ? .white : .primary)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .frame(minHeight: 44)
                 .background(selected ? Color.indigo : elevatedSurface, in: Capsule())
-                .overlay(Capsule().strokeBorder(selected ? Color.indigo : subtleBorder, lineWidth: 0.9))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func taskRow(_ work: WuMindLocalWork) -> some View {
-        Button {
-            selectedDetailWork = work
-        } label: {
-            HStack(alignment: .top, spacing: 11) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.secondary.opacity(0.11))
-                        .frame(width: 50, height: 50)
-                    Image(systemName: work.workType.iconName)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(DS.Palette.iconPrimary)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(work.workType.title)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.indigo)
-                        if work.versionNumber > 1 {
-                            Text("v\(work.versionNumber)")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        let color: Color = work.isCompleted ? .green : (work.isFailed ? .red : .orange)
-                        Text(work.statusLabel)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(color)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(color.opacity(0.14), in: Capsule())
-                    }
-
-                    Text(work.title.isEmpty ? "未命名任务" : work.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
-                    if work.isFailed, let err = work.errorMessage, !err.isEmpty {
-                        Text(err)
-                            .font(.caption2)
-                            .foregroundStyle(.red)
-                            .lineLimit(2)
-                    } else {
-                        HStack(spacing: 6) {
-                            Text(work.resolvedAssetSyncState.badgeTitle)
-                                .font(.caption2)
-                                .foregroundStyle(work.resolvedAssetSyncState == .synced ? .blue : (work.resolvedAssetSyncState == .failed ? .red : .secondary))
-                            if let sz = work.formattedAssetSize {
-                                Text("· \(sz)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.tertiary)
-                            }
-                            Spacer()
-                            if work.isCompleted,
-                               (work.resolvedAssetSyncState == .failed || work.resolvedAssetSyncState == .pendingUpload),
-                               worksStore.localAssetURL(for: work) != nil {
-                                Button {
-                                    retryingUploadID = work.id
-                                    Task {
-                                        await worksStore.retryAssetUpload(id: work.id)
-                                        retryingUploadID = nil
-                                    }
-                                } label: {
-                                    if retryingUploadID == work.id {
-                                        ProgressView().controlSize(.mini)
-                                    } else {
-                                        Text(work.resolvedAssetSyncState == .pendingUpload ? "继续同步" : "重试同步")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(.orange)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            } else if work.isInProgress && work.workType == .video && work.upstreamJobID != nil {
-                                Button {
-                                    refreshingWorkID = work.id
-                                    Task {
-                                        _ = await worksStore.refreshInProgressVideoWork(work)
-                                        refreshingWorkID = nil
-                                    }
-                                } label: {
-                                    if refreshingWorkID == work.id {
-                                        ProgressView().controlSize(.mini)
-                                    } else {
-                                        Text(work.isStatusUnknown ? "恢复查询" : "查询进度")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(.blue)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(11)
-            .background(elevatedSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(subtleBorder, lineWidth: 1))
+                .overlay(Capsule().strokeBorder(selected ? Color.indigo : WuMindStudioTheme.cinemaBorder, lineWidth: 0.9))
         }
         .buttonStyle(.plain)
     }

@@ -1,64 +1,49 @@
 import SwiftUI
 import UIKit
 
-/// Unified **Yong Obsidian** Flagship Design System (iOS 16.2+ compatible).
-/// Restrained obsidian darkroom aesthetic strictly scoped to Yong (NEVER alters On Duty or Games):
-/// - Canvas: Obsidian Black `#08090B`
-/// - Level-1 Surface: Graphite `#15171A` (20pt radius)
-/// - Level-2 Overlay: Elevated Graphite `#202328` (12pt radius)
-/// - Primary Ink: Platinum White `#F2F3F5`
-/// - Secondary Ink: High-contrast neutral gray `#A1A6B0`
-/// - Brand Accent: Yong Electric-Lime `#9EF524` (strictly for active states & key CTAs)
-/// - Typography: Native iOS SF Pro (`.default`, non-rounded) with Dynamic Type support
+/// App-wide adaptive surfaces and scalable text. Bright fills are paired with dark labels.
+/// Use accent for colored text on surfaces, including on the light palette.
 enum WuMindStudioTheme {
     static let brandName = "Yong"
     static let brandTagline = "你的全能 AI 创作伙伴"
 
-    // Yong Obsidian Palette
-    static let klingCanvas = Color(red: 0.031, green: 0.035, blue: 0.043)           // #08090B
-    static let klingMistEmerald = Color(red: 0.04, green: 0.06, blue: 0.05)         // ultra-subtle neutral darkroom tint
-    static let klingComposerFill = Color(red: 0.082, green: 0.090, blue: 0.102)     // #15171A
-    static let klingTileFill = Color(red: 0.125, green: 0.137, blue: 0.157)         // #202328
-    static let klingRimBorder = Color.white.opacity(0.08)
-    static let klingLimeStart = Color(red: 0.62, green: 0.96, blue: 0.14)           // #9EF524
-    static let klingLimeEnd = Color(red: 0.48, green: 0.90, blue: 0.16)             // restrained lime end
+    static let klingCanvas = DS.Palette.background
+    static let klingMistEmerald = Color(light: 0xECF3EE, dark: 0x0A0F0C)
+    static let klingComposerFill = DS.Palette.cardSurface
+    static let klingTileFill = DS.Palette.cardElevated
+    static let klingRimBorder = DS.Palette.hairline
+    static let klingLimeStart = Color(light: 0xAFE974, dark: 0x9EF524)
+    static let klingLimeEnd = Color(light: 0x9DDA63, dark: 0x7CE629)
     static let klingLimeGradient = LinearGradient(
-        colors: [klingLimeStart, klingLimeEnd],
-        startPoint: .leading,
-        endPoint: .trailing
+        colors: [klingLimeStart, klingLimeEnd], startPoint: .leading, endPoint: .trailing
     )
-
-    // Unified Surface Tokens (referenced throughout Yong tabs & studios)
-    static let cinemaBG = klingCanvas                                               // #08090B
-    static let cinemaSurface = klingComposerFill                                    // #15171A
-    static let cinemaElevated = klingTileFill                                       // #202328
-    static let cinemaElevatedHigh = Color(red: 0.157, green: 0.173, blue: 0.196)    // #282C32
-    static let cinemaTrack = Color(red: 0.063, green: 0.067, blue: 0.078)           // #101114
+    static let cinemaBG = klingCanvas
+    static let cinemaSurface = klingComposerFill
+    static let cinemaElevated = klingTileFill
+    static let cinemaElevatedHigh = Color(light: 0xE7ECF1, dark: 0x282C32)
+    static let cinemaTrack = Color(light: 0xE9EDF2, dark: 0x101114)
     static let cinemaBorder = klingRimBorder
-    static let cinemaHairline = Color.white.opacity(0.06)
+    static let cinemaHairline = DS.Palette.hairline
 
-    // Platinum & High-Contrast Neutral Typography Colors
-    static let cinemaTextPrimary = Color(red: 0.949, green: 0.953, blue: 0.961)     // #F2F3F5
-    static let cinemaTextSecondary = Color(red: 0.631, green: 0.651, blue: 0.690)   // #A1A6B0
-    static let cinemaTextTertiary = Color(red: 0.431, green: 0.455, blue: 0.502)    // #6E7480
-
-    // Restrained Semantic Accents
-    static let accent = klingLimeStart
-    static let economyGreen = Color(red: 0.45, green: 0.92, blue: 0.24)
-    static let flagshipAmber = Color(red: 0.96, green: 0.67, blue: 0.25)
-    static let dangerRed = Color(red: 1.0, green: 0.27, blue: 0.23)                 // #FF453A
-    static let dangerSurface = Color(red: 0.115, green: 0.048, blue: 0.056)
-    static let dangerBorder = Color(red: 1.0, green: 0.27, blue: 0.23).opacity(0.32)
-    static let officialCyan = Color(red: 0.35, green: 0.80, blue: 0.98)
+    static let cinemaTextPrimary = DS.Palette.textPrimary
+    static let cinemaTextSecondary = DS.Palette.textSecondary
+    static let cinemaTextTertiary = Color(light: 0x616C7F, dark: 0x9299A8)
+    static let accent = Color(light: 0x276315, dark: 0x9EF524)
+    static let economyGreen = Color(light: 0x18672F, dark: 0x73EB3D)
+    static let flagshipAmber = Color(light: 0x8C500B, dark: 0xF5AB40)
+    static let dangerRed = Color(light: 0xB01E23, dark: 0xFF706B)
+    static let dangerSurface = Color(light: 0xFFEEEB, dark: 0x1D0C0E)
+    static let dangerBorder = dangerRed.opacity(0.32)
+    static let officialCyan = Color(light: 0x006681, dark: 0x59CCFA)
 
     /// Unified 8pt spacing, 20pt page horizontal margin, and crisp corner radii.
     enum Layout {
-        static let pageHorizontal: CGFloat = 20
+        static let pageHorizontal = DS.Space.m
         static let space1: CGFloat = 8
         static let space2: CGFloat = 16
         static let space3: CGFloat = 24
         static let smallRadius: CGFloat = 12
-        static let cardRadius: CGFloat = 20
+        static let cardRadius = DS.Radius.l
         static let minTouchTarget: CGFloat = 44
     }
 
@@ -82,7 +67,7 @@ enum WuMindStudioTheme {
     }
 }
 
-/// Quiet, distraction-free Obsidian Black (`#08090B`) canvas.
+/// Quiet canvas that follows the selected appearance.
 struct YongAmbientCanvas: View {
     var intensity: Double = 0.0
 
@@ -164,7 +149,7 @@ struct YongKeyframePairBar<Trailing: View>: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                     .frame(width: 24, height: 24)
-                    .background(Color.white.opacity(0.05), in: Circle())
+                    .background(WuMindStudioTheme.cinemaElevated, in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("互换首尾帧")
@@ -201,7 +186,7 @@ struct YongKeyframePairBar<Trailing: View>: View {
                         VStack(spacing: 3) {
                             Image(systemName: "plus")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Color.white.opacity(0.88))
+                                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                             Text(label)
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
@@ -243,12 +228,12 @@ struct YongPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(compact ? .subheadline.weight(.semibold) : .body.weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(Color.black)
             .padding(.horizontal, compact ? 14 : 18)
             .padding(.vertical, compact ? 8 : 11)
-            .frame(minHeight: compact ? 36 : 44)
+            .frame(minHeight: 44)
             .background(
                 WuMindStudioTheme.klingLimeStart.opacity(configuration.isPressed ? 0.82 : 1.0),
                 in: RoundedRectangle(cornerRadius: compact ? 999 : WuMindStudioTheme.Layout.smallRadius, style: .continuous)
@@ -271,17 +256,17 @@ struct YongSecondaryButtonStyle: ButtonStyle {
             ? WuMindStudioTheme.dangerBorder
             : WuMindStudioTheme.cinemaBorder
         let fg = destructive
-            ? Color(red: 1.0, green: 0.41, blue: 0.38)
+            ? WuMindStudioTheme.dangerRed
             : WuMindStudioTheme.cinemaTextPrimary
 
         return configuration.label
             .font(compact ? .subheadline.weight(.medium) : .body.weight(.medium))
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(fg)
             .padding(.horizontal, compact ? 12 : 16)
             .padding(.vertical, compact ? 7 : 10)
-            .frame(minHeight: compact ? 34 : 44)
+            .frame(minHeight: 44)
             .background(
                 fill.opacity(configuration.isPressed ? 0.72 : 1.0),
                 in: RoundedRectangle(cornerRadius: WuMindStudioTheme.Layout.smallRadius, style: .continuous)

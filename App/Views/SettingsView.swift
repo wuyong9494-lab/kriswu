@@ -369,9 +369,10 @@ struct SettingsView: View {
     private func row(_ title: String, icon: String, detail: String) -> some View {
         HStack(spacing: DS.Space.s) {
             IconBadge(icon: icon, size: 30)
-            Text(title).font(DS.Font.body)
-            Spacer()
-            Text(detail).font(DS.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+            AppActionRow {
+                Text(title).font(DS.Font.body)
+                Text(detail).font(DS.Font.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, DS.Space.xxs)
     }
@@ -419,13 +420,13 @@ struct SettingsView: View {
                     Label("班次类型与颜色", systemImage: "paintpalette")
                 }
             }
-            Toggle("首页卡片显示实时状态", isOn: $showLauncherLiveStatus)
+            Toggle("长按首页入口显示状态", isOn: $showLauncherLiveStatus)
                 .accessibilityIdentifier("settings.launcherLiveStatus")
             Picker("启动默认工作区", selection: $store.settings.defaultLaunchWorkspace) {
                 Text("工作区首页").tag("home")
-                Text("On Duty 值班").tag("duty")
-                Text("Yong AI").tag("wumind")
-                Text("Games 游戏").tag("games")
+                Text("值班").tag("duty")
+                Text("WuMind").tag("wumind")
+                Text("游戏").tag("games")
             }
             .accessibilityIdentifier("settings.defaultLaunchWorkspace")
             Picker("外观", selection: $store.settings.appearance) {
@@ -463,7 +464,7 @@ struct SettingsView: View {
             }
             .padding(.vertical, DS.Space.xxs)
         } footer: {
-            Text("外观和主题色默认跟随系统，也可以固定为喜欢的颜色。冷启动默认工作区设为「On Duty 值班」可直接进入今天页。")
+            Text("长按首页的 WuMind 可直接打开游戏。")
         }
     }
 
@@ -906,12 +907,12 @@ struct ShiftTypesView: View {
                             HStack {
                                 Image(systemName: type.symbol).font(.subheadline.weight(.semibold))
                                     .foregroundStyle(Color(hex: type.colorHex)).frame(width: 20)
-                                Text(type.name)
-                                Spacer()
-                                Text((type.keywords + type.codes).joined(separator: " "))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                AppActionRow {
+                                    Text(type.name)
+                                    Text((type.keywords + type.codes).joined(separator: " "))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                         .accessibilityIdentifier("settings.shiftType.\(type.id)")

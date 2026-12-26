@@ -116,17 +116,14 @@ struct AllFeaturesView: View {
                         withAnimation(DS.Motion.snappy) {
                             store.settings.wumindStandaloneMode = true
                         }
-                        ToastCenter.shared.show("已切至全屏 Yong 工作区（随时可从工作区返回切回值班）", style: .info)
                     } label: {
-                        DutySecondaryBanner(
-                            title: "切换全屏 Yong 工作区",
-                            subtitle: "专注进入全屏 Yong AI 对话与创作界面，随时可从工作区入口返回 On Duty 值班。",
-                            icon: "sparkles",
-                            color: .indigo,
-                            badge: "专注模式"
-                        )
+                        Label("打开 WuMind", systemImage: "sparkles")
+                            .font(.body.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("duty.features.wumind")
                 }
             }
             if visible.isEmpty {

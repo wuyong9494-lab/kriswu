@@ -105,7 +105,6 @@ struct WuMindWorksView: View {
             }
         }
         .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
-        .preferredColorScheme(.dark)
         .fontDesign(.default)
         .sheet(item: $activeWork) { work in
             WuMindWorkDetailSheetHostView(
@@ -478,7 +477,7 @@ private struct WuMindWorksFilterPillStripView: View {
                     .font(.caption.weight(active ? .semibold : .medium))
             }
             .padding(.horizontal, 12)
-            .frame(minHeight: 34)
+            .frame(minHeight: 44)
             .background(
                 active ? DS.Palette.accent : DS.Palette.surfaceSunken,
                 in: Capsule()
@@ -896,7 +895,10 @@ private struct WuMindWorkGridCardView: View {
     }
 }
 
-private struct WuMindWorkListCardView: View {
+/// The queue and history share a row. Retry and query are siblings of the detail
+/// button so touching either can never also open the detail sheet.
+struct WuMindWorkListCardView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let work: WuMindLocalWork
     @ObservedObject var worksStore: WuMindWorksStore
     @ObservedObject var wmStore: WuMindStore
@@ -907,150 +909,140 @@ private struct WuMindWorkListCardView: View {
     let onTap: () -> Void
     let onRequestDelete: () -> Void
 
+    var compact = false
+
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Button(action: onTap) {
-                HStack(alignment: .top, spacing: 12) {
-                    if isSelecting {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .font(.title3)
-                            .foregroundStyle(selected ? DS.Palette.accent : .secondary)
-                            .padding(.top, 22)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: DS.Space.xs) {
+                Button(action: onTap) {
+                    HStack(alignment: .top, spacing: DS.Space.s) {
+                        if isSelecting {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(selected ? DS.Palette.accent : .secondary)
+                        }
+                        if !compact && !typeSize.isAccessibilitySize {
+                            thumbnailBox.accessibilityHidden(true)
+                        }
+                        metadata
                     }
-                    thumbnailBox
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(work.title.isEmpty ? "未命名作品" : work.title)
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: DS.Space.xs) {
-                            Text(work.workType.title)
-                            if work.versionNumber > 1 { Text("v\(work.versionNumber)") }
-                            if let sizeLabel = work.formattedAssetSize { Text(sizeLabel) }
-                            WuMindWorkStatusBadgeView(work: work)
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                        if !work.modelID.isEmpty {
-                            Text("模型：\(work.modelID)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-
-                        if let timing = work.timing, let summary = WuMindWorkVisualStyle.formatTimingSummary(timing) {
-                            Text(summary)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.teal)
-                                .lineLimit(1)
-                        }
-
-                        if work.isFailed || work.isStatusUnknown, let err = work.errorMessage, !err.isEmpty {
-                            Text(err)
-                                .font(.caption2)
-                                .foregroundStyle(work.isStatusUnknown ? Color.orange : Color.red)
-                                .lineLimit(2)
-                        }
-
-                        HStack(spacing: 8) {
-                            Text(work.updatedAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                            assetSyncBadge
-                            Spacer()
-                            if work.isCompleted,
-                               (work.resolvedAssetSyncState == .failed || work.resolvedAssetSyncState == .localOnly || work.resolvedAssetSyncState == .pendingUpload),
-                               worksStore.localAssetURL(for: work) != nil,
-                               wmStore.hasGatewayURL {
-                                Button {
-                                    retryingUploadID = work.id
-                                    Task {
-                                        await worksStore.retryAssetUpload(id: work.id)
-                                        retryingUploadID = nil
-                                    }
-                                } label: {
-                                    if retryingUploadID == work.id {
-                                        ProgressView().controlSize(.mini)
-                                    } else {
-                                        Text(work.resolvedAssetSyncState == .pendingUpload ? "继续同步" : "重试同步")
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(Color.orange.opacity(0.16), in: Capsule())
-                                            .foregroundStyle(.orange)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            } else if work.isInProgress && work.canQueryVideo {
-                                Button {
-                                    refreshingWorkID = work.id
-                                    Task {
-                                        _ = await worksStore.refreshInProgressVideoWork(work)
-                                        refreshingWorkID = nil
-                                    }
-                                } label: {
-                                    if refreshingWorkID == work.id {
-                                        ProgressView().controlSize(.mini)
-                                    } else {
-                                        Text(work.isStatusUnknown ? "恢复查询" : "查询进度")
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(Color.blue.opacity(0.14), in: Capsule())
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                .padding(.vertical, DS.Space.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("wumind.works.open.\(work.id)")
-
-            if !isSelecting {
-                Menu {
-                    Button(action: onTap) {
-                        Label("查看详情", systemImage: "eye")
-                    }
-                    if work.isCompleted, worksStore.localAssetURL(for: work) != nil {
-                        Button {
-                            Task { await worksStore.retryAssetUpload(id: work.id) }
-                        } label: {
-                            Label("重新同步原文件到云端", systemImage: "icloud.and.arrow.up")
-                        }
-                    }
-                    Button(role: .destructive, action: onRequestDelete) {
-                        Label("删除作品", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 34, height: 34)
-                        .background(WuMindStudioTheme.cinemaElevated, in: Circle())
-                        .contentShape(Circle())
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("更多操作")
-            }
-        }
-        .overlay(alignment: .bottom) { Divider() }
-        .contextMenu {
-            if work.isCompleted, worksStore.localAssetURL(for: work) != nil {
-                Button {
-                    Task { await worksStore.retryAssetUpload(id: work.id) }
-                } label: {
-                    Label("重新同步原文件到云端", systemImage: "icloud.and.arrow.up")
+                .accessibilityIdentifier("wumind.works.open.\(work.id)")
+
+                if !isSelecting {
+                    Menu {
+                        Button(action: onTap) { Label("查看详情", systemImage: "eye") }
+                        contextActions
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("更多操作")
                 }
             }
-            Button(role: .destructive, action: onRequestDelete) {
-                Label("删除作品", systemImage: "trash")
+            if !isSelecting { taskAction }
+        }
+        .padding(.vertical, DS.Space.s)
+        .overlay(alignment: .bottom) { Divider() }
+        .contextMenu { contextActions }
+    }
+
+    private var metadata: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Text(work.title.isEmpty ? "未命名作品" : work.title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            AppActionRow {
+                Text(work.workType.title)
+                if work.versionNumber > 1 { Text("v\(work.versionNumber)") }
+                if let size = work.formattedAssetSize { Text(size) }
+                WuMindWorkStatusBadgeView(work: work)
             }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+
+            if !work.modelID.isEmpty {
+                Text("模型：\(work.modelID)").font(.caption).foregroundStyle(.secondary)
+            }
+            if let timing = work.timing, let summary = WuMindWorkVisualStyle.formatTimingSummary(timing) {
+                Text(summary).font(.caption.monospacedDigit()).foregroundStyle(.teal)
+            }
+            if work.isFailed || work.isStatusUnknown, let error = work.errorMessage, !error.isEmpty {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(work.isStatusUnknown ? Color.orange : Color.red)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+            }
+            AppActionRow {
+                Text(work.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                assetSyncBadge
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var contextActions: some View {
+        if work.isCompleted, worksStore.localAssetURL(for: work) != nil {
+            Button(action: retryUpload) {
+                Label("重新同步原文件到云端", systemImage: "icloud.and.arrow.up")
+            }
+            .disabled(retryingUploadID != nil || !wmStore.hasGatewayURL)
+        }
+        Button(role: .destructive, action: onRequestDelete) {
+            Label("删除作品", systemImage: "trash")
+        }
+    }
+
+    private func retryUpload() {
+        guard retryingUploadID == nil, wmStore.hasGatewayURL else { return }
+        retryingUploadID = work.id
+        Task {
+            defer { retryingUploadID = nil }
+            await worksStore.retryAssetUpload(id: work.id)
+        }
+    }
+
+    @ViewBuilder
+    private var taskAction: some View {
+        if work.isCompleted,
+           (work.resolvedAssetSyncState == .failed || work.resolvedAssetSyncState == .localOnly || work.resolvedAssetSyncState == .pendingUpload),
+           worksStore.localAssetURL(for: work) != nil,
+           wmStore.hasGatewayURL {
+            Button(action: retryUpload) {
+                Label(retryingUploadID == work.id ? "同步中…" :
+                        (work.resolvedAssetSyncState == .pendingUpload ? "继续同步" : "重试同步"),
+                      systemImage: "icloud.and.arrow.up")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .disabled(retryingUploadID != nil)
+            .accessibilityIdentifier("wumind.works.retryUpload.\(work.id)")
+        } else if work.isInProgress && work.canQueryVideo {
+            Button {
+                guard refreshingWorkID == nil else { return }
+                refreshingWorkID = work.id
+                Task {
+                    defer { refreshingWorkID = nil }
+                    _ = await worksStore.refreshInProgressVideoWork(work)
+                }
+            } label: {
+                Label(refreshingWorkID == work.id ? "查询中…" : (work.isStatusUnknown ? "恢复查询" : "查询进度"),
+                      systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .disabled(refreshingWorkID != nil)
+            .accessibilityIdentifier("wumind.works.query.\(work.id)")
         }
     }
 

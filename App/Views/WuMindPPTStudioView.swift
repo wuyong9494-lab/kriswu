@@ -678,6 +678,9 @@ struct WuMindPPTStudioView: View {
     var body: some View {
         GeometryReader { geometry in
             let wide = geometry.size.width >= 900 && !dynamicTypeSize.isAccessibilitySize
+            // Keep the primary action above the keyboard, except when the viewport
+            // is too short for both the form and a pinned button.
+            let pinAction = geometry.size.height >= 330 && !dynamicTypeSize.isAccessibilitySize
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.l) {
                     if let message = workflow.errorMessage {
@@ -693,6 +696,7 @@ struct WuMindPPTStudioView: View {
                         document(deck, wide: wide)
                     } else {
                         creationPage
+                        if !pinAction { generateButton }
                     }
                 }
                 .padding(.horizontal, wide ? DS.Space.xl : DS.Space.m)
@@ -701,6 +705,16 @@ struct WuMindPPTStudioView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if pinAction && workflow.deck == nil {
+                    generateButton
+                        .padding(.horizontal, wide ? DS.Space.xl : DS.Space.m)
+                        .padding(.vertical, DS.Space.s)
+                        .frame(maxWidth: DS.readableWidth)
+                        .frame(maxWidth: .infinity)
+                        .background(.regularMaterial)
+                }
+            }
         }
         .appBackground()
         .navigationTitle("幻灯片")
@@ -754,18 +768,20 @@ struct WuMindPPTStudioView: View {
         }
     }
 
+    private var generateButton: some View {
+        AppPrimaryCTA(title: "生成演示文稿", icon: "rectangle.on.rectangle", isDisabled: !canGenerate(topic: workflow.topicPrompt)) {
+            promptFocused = false
+            workflow.startAutonomousGeneration(using: store)
+        }
+        .accessibilityIdentifier("ai.ppt.generate")
+    }
+
     private var creationPage: some View {
-        VStack(alignment: .leading, spacing: DS.Space.l) {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text("新建演示文稿")
-                    .font(.largeTitle.bold())
-                    .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+            AppSectionCard(title: "演示主题") {
                 Text("\(workflow.slideCount) 页 · \(workflow.audience.title) · \(workflow.theme.title)")
                     .font(DS.Font.callout)
                     .foregroundStyle(.secondary)
-            }
-
-            AppSectionCard(title: "演示主题") {
                 TextField("例如：季度经营复盘与下一步计划", text: $workflow.topicPrompt, axis: .vertical)
                     .font(DS.Font.body)
                     .focused($promptFocused)
@@ -786,12 +802,6 @@ struct WuMindPPTStudioView: View {
                 .foregroundStyle(Color.accentColor)
                 .accessibilityIdentifier("ai.ppt.openMaterials")
             }
-
-            AppPrimaryCTA(title: "生成演示文稿", icon: "rectangle.on.rectangle", isDisabled: !canGenerate(topic: workflow.topicPrompt)) {
-                promptFocused = false
-                workflow.startAutonomousGeneration(using: store)
-            }
-            .accessibilityIdentifier("ai.ppt.generate")
 
             VStack(alignment: .leading, spacing: 0) {
                 Button {
@@ -954,10 +964,7 @@ struct WuMindPPTStudioView: View {
                 Text(deck.title)
                     .font(.title.bold())
                     .accessibilityAddTraits(.isHeader)
-                ViewThatFits(in: .horizontal) {
-                    HStack { documentMetadata(deck) }
-                    VStack(alignment: .leading) { documentMetadata(deck) }
-                }
+                AppActionRow { documentMetadata(deck) }
                 .font(DS.Font.caption)
                 .foregroundStyle(.secondary)
             }

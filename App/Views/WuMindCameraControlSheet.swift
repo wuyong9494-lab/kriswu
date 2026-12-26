@@ -108,7 +108,6 @@ struct WuMindCameraControlSheet: View {
             .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
             .navigationTitle("6 轴电影运镜")
             .navigationBarTitleDisplayMode(.inline)
-            .preferredColorScheme(.dark)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }

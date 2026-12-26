@@ -69,7 +69,7 @@ struct WuMindVirtualStudioSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                 }
             }
             .onAppear {
@@ -81,7 +81,6 @@ struct WuMindVirtualStudioSheet: View {
                 loreConflicts = dramaStore.auditLoreConflicts()
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     // MARK: - Tab 1: 虚拟摄影棚
@@ -161,7 +160,7 @@ struct WuMindVirtualStudioSheet: View {
                         p.addLine(to: CGPoint(x: w, y: gy))
                     }
                 }
-                .stroke(Color.white.opacity(0.06), lineWidth: 0.8)
+                .stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.8)
 
                 // 180-degree axis line between primary 2 actors
                 if map.actors.count >= 2 {
@@ -205,7 +204,7 @@ struct WuMindVirtualStudioSheet: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.black)
                         .padding(6)
-                        .background(WuMindStudioTheme.officialCyan, in: Circle())
+                        .background(Color.cyan, in: Circle())
                     Text("\(cam.lensMM)mm \(cam.anglePreset.rawValue)")
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(WuMindStudioTheme.officialCyan)
@@ -254,7 +253,7 @@ struct WuMindVirtualStudioSheet: View {
             HStack {
                 Text("第 \(shotIndex(shot) + 1) 镜 · \(shot.title)")
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 Spacer()
                 Button {
                     dramaStore.autoFillPerformanceCues(shotID: shot.id)
@@ -289,13 +288,13 @@ struct WuMindVirtualStudioSheet: View {
                     .foregroundStyle(.black)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(cue.isSpeaking ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.officialCyan, in: Capsule())
+                    .background(cue.isSpeaking ? WuMindStudioTheme.klingLimeStart : Color.cyan, in: Capsule())
                 Text(String(format: "%.1f–%.1fs", cue.startSeconds, cue.endSeconds))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                 Text(cue.isSpeaking ? "开口" : "闭口倾听")
                     .font(.caption2)
-                    .foregroundStyle(cue.isSpeaking ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.officialCyan)
+                    .foregroundStyle(cue.isSpeaking ? WuMindStudioTheme.accent : WuMindStudioTheme.officialCyan)
                 Spacer()
                 Button(role: .destructive) {
                     dramaStore.removePerformanceCue(shotID: shotID, cueID: cue.id)
@@ -314,7 +313,7 @@ struct WuMindVirtualStudioSheet: View {
                     }
                 }
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(WuMindStudioTheme.klingTileFill, in: Capsule())
 
@@ -327,7 +326,7 @@ struct WuMindVirtualStudioSheet: View {
                     }
                 }
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(WuMindStudioTheme.klingTileFill, in: Capsule())
 
@@ -340,7 +339,7 @@ struct WuMindVirtualStudioSheet: View {
                     }
                 }
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(WuMindStudioTheme.klingTileFill, in: Capsule())
             }
@@ -399,7 +398,7 @@ struct WuMindVirtualStudioSheet: View {
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                    .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 8))
                 }
             }
             .padding(10)
@@ -410,12 +409,12 @@ struct WuMindVirtualStudioSheet: View {
 
         if !dramaStore.project.storyBible.characters.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("角色状态与秘密").font(.caption.weight(.bold)).foregroundStyle(.white)
+                Text("角色状态与秘密").font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 ForEach(dramaStore.project.storyBible.characters) { c in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(c.actorName) · \(c.location.isEmpty ? "位置未定" : c.location)")
-                                .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                .font(.caption.weight(.semibold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                             if !c.hiddenSecrets.isEmpty {
                                 Text("秘密：\(c.hiddenSecrets.joined(separator: "、"))")
                                     .font(.caption2).foregroundStyle(WuMindStudioTheme.officialCyan)
@@ -432,7 +431,7 @@ struct WuMindVirtualStudioSheet: View {
                             }
                         }
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(c.status == .dead ? WuMindStudioTheme.dangerRed : WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(c.status == .dead ? WuMindStudioTheme.dangerRed : WuMindStudioTheme.accent)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(WuMindStudioTheme.klingTileFill, in: Capsule())
                     }
@@ -463,7 +462,7 @@ struct WuMindVirtualStudioSheet: View {
                     .foregroundStyle(f.isResolved ? WuMindStudioTheme.economyGreen : WuMindStudioTheme.flagshipAmber)
                 Text("第\(f.introducedEpisode)集 · \(f.title)")
                     .font(.caption)
-                    .foregroundStyle(f.isResolved ? WuMindStudioTheme.cinemaTextTertiary : .white)
+                    .foregroundStyle(f.isResolved ? WuMindStudioTheme.cinemaTextTertiary : WuMindStudioTheme.cinemaTextPrimary)
                 Spacer()
             }
             .contentShape(Rectangle())
@@ -488,7 +487,7 @@ struct WuMindVirtualStudioSheet: View {
                     } label: {
                         Text("#\(idx + 1) \(shot.title)")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(activeShot?.id == shot.id ? .black : .white)
+                            .foregroundStyle(activeShot?.id == shot.id ? .black : WuMindStudioTheme.cinemaTextPrimary)
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(activeShot?.id == shot.id ? WuMindStudioTheme.klingLimeStart : WuMindStudioTheme.klingTileFill, in: Capsule())
                     }

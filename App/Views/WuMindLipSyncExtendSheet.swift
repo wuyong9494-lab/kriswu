@@ -112,7 +112,6 @@ struct WuMindLipSyncExtendSheet: View {
             .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
             .navigationTitle(mode == .extend ? "一键续写" : "独立对口型")
             .navigationBarTitleDisplayMode(.inline)
-            .preferredColorScheme(.dark)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }

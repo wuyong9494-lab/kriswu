@@ -10,17 +10,28 @@ struct WuMindStudioLink: Identifiable {
     let workbenchID: String
     var id: String { destination.rawValue }
 
+    var compactTitle: String {
+        switch destination {
+        case .image: return "图片"
+        case .speech: return "音频"
+        case .work: return "文档"
+        case .agentOS: return "智能体"
+        case .spatial3d: return "3D"
+        default: return title
+        }
+    }
+
     static let all: [Self] = [
         .init(destination: .image, title: "生图", icon: "photo", keywords: "图片 局部编辑 画室 image", workbenchID: "wumind.quick.image"),
-        .init(destination: .video, title: "视频", icon: "video", keywords: "生成 短剧 分镜 剪辑 video", workbenchID: "wumind.quick.video"),
+        .init(destination: .video, title: "视频", icon: "video", keywords: "视频 生成 分镜 剪辑 video", workbenchID: "wumind.quick.video"),
         .init(destination: .ppt, title: "PPT", icon: "rectangle.on.rectangle.angled", keywords: "演示 幻灯片 汇报", workbenchID: "wumind.quick.ppt"),
-        .init(destination: .spatial3d, title: "3D 空间", icon: "cube", keywords: "建模 人物 建筑 CAD", workbenchID: "wumind.quick.spatial3d"),
+        .init(destination: .work, title: "办公助手", icon: "briefcase", keywords: "文档 值班 公文 交班", workbenchID: "wumind.quick.work"),
         .init(destination: .tender, title: "标书", icon: "doc.text", keywords: "投标 招标 PDF Word", workbenchID: "deepSeek.chat.tender"),
+        .init(destination: .spatial3d, title: "3D 空间", icon: "cube", keywords: "建模 人物 建筑 CAD", workbenchID: "wumind.quick.spatial3d"),
         .init(destination: .code, title: "编程", icon: "chevron.left.forwardslash.chevron.right", keywords: "代码 工程 code", workbenchID: "wumind.quick.code"),
+        .init(destination: .agentOS, title: "项目与智能体", icon: "square.stack.3d.up", keywords: "工具 项目空间 智能体", workbenchID: "wumind.quick.agentOS"),
         .init(destination: .live, title: "实时语音", icon: "phone", keywords: "语音 通话 对讲", workbenchID: "wumind.quick.live"),
-        .init(destination: .speech, title: "语音合成与转写", icon: "waveform", keywords: "音频 朗读 转文字 TTS STT", workbenchID: "wumind.quick.speech"),
-        .init(destination: .work, title: "办公助手", icon: "briefcase", keywords: "值班 公文 交班", workbenchID: "wumind.quick.work"),
-        .init(destination: .agentOS, title: "项目与智能体", icon: "square.stack.3d.up", keywords: "工具 项目空间 智能体", workbenchID: "wumind.quick.agentOS")
+        .init(destination: .speech, title: "语音合成与转写", icon: "waveform", keywords: "音频 朗读 转文字 转写 TTS STT", workbenchID: "wumind.quick.speech"),
     ]
 }
 
@@ -56,7 +67,6 @@ struct AIProviderListView: View {
         }
         .scrollContentBackground(.hidden)
         .background(WuMindStudioTheme.cinemaBG)
-        .preferredColorScheme(.dark)
         .fontDesign(.default)
         .navigationTitle("工具")
         .navigationBarTitleDisplayMode(.inline)

@@ -1,7 +1,6 @@
 import SwiftUI
 
 /// 工作台的工具目录和常用创作页面。
-/// Pure-black (`#000000`) obsidian canvas across ALL 4 tabs with monochrome white active pills.
 /// Defaults to `.tools` (`全部`) so `wumind.quick.*` UI tests remain immediately accessible.
 struct WuMindStudioHubView: View {
     enum StudioSection: String, CaseIterable, Identifiable {
@@ -125,11 +124,9 @@ struct WuMindStudioHubView: View {
             }
         }
         .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
-        .preferredColorScheme(.dark)
         .fontDesign(.default)
         .sheet(isPresented: $showingDramaAPIConfig) {
             WuMindShortDramaAPISheet()
-                .preferredColorScheme(.dark)
         }
     }
 }

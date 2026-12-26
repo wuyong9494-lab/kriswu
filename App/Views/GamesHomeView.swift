@@ -21,7 +21,11 @@ struct GamesHomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: DS.Space.m) {
-                hubHeader
+                if !GameProfile.nickname.isEmpty {
+                    Label(GameProfile.nickname, systemImage: "person.crop.circle")
+                        .font(.body.weight(.medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
                 // 多人战术乱斗：勇者乱斗
                 Button {
@@ -30,15 +34,9 @@ struct GamesHomeView: View {
                 } label: {
                     flagshipGameCard(
                         title: "勇者乱斗",
-                        englishTag: "HEROES ARENA · 3V3",
                         subtitle: "13 位英雄实时团战 · 面对面与远程联机",
-                        tags: ["3v3 乱斗", "13 位英雄", "面对面 / 远程"],
                         iconImageName: "GameIconBrawl",
-                        backgroundImageName: "GameBgBrawl",
-                        badgeText: "多人竞技",
-                        ctaLabel: "进入",
-                        scrimColor: Color(red: 0.14, green: 0.04, blue: 0.06),
-                        accent: Color(red: 1.0, green: 0.58, blue: 0.24)
+                        backgroundImageName: "GameBgBrawl"
                     )
                 }
                 .buttonStyle(PressableStyle())
@@ -50,15 +48,9 @@ struct GamesHomeView: View {
                 } label: {
                     flagshipGameCard(
                         title: "星了个星",
-                        englishTag: "STARFALL TILES · PUZZLE",
                         subtitle: "叠层三消 · 每日挑战与星际分岔远征",
-                        tags: ["星际旅程", "每日挑战", "分岔远征"],
                         iconImageName: "GameIconStarfall",
-                        backgroundImageName: "GameBgStarfall",
-                        badgeText: "星际益智",
-                        ctaLabel: "开局",
-                        scrimColor: Color(red: 0.05, green: 0.08, blue: 0.18),
-                        accent: Color(red: 0.98, green: 0.82, blue: 0.34)
+                        backgroundImageName: "GameBgStarfall"
                     )
                 }
                 .buttonStyle(PressableStyle())
@@ -95,158 +87,40 @@ struct GamesHomeView: View {
         }
     }
 
-    // MARK: - 旗舰大厅顶栏
-
-    private var hubHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("ARCADE LOUNGE · 休闲战区")
-                    .font(.system(size: 10, weight: .heavy, design: .rounded))
-                    .kerning(1.3)
-                    .foregroundStyle(Color(red: 0.85, green: 0.67, blue: 0.34))
-                Text("值班之余 · 随时开局")
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(.primary)
-            }
-            Spacer(minLength: 8)
-            HStack(spacing: 6) {
-                Image(systemName: "gamecontroller.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color(red: 0.96, green: 0.78, blue: 0.38))
-                Text(GameProfile.nickname.isEmpty ? "支持手柄 / 联机" : GameProfile.nickname)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .background(DS.Palette.cardSurface, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color(red: 0.88, green: 0.72, blue: 0.38).opacity(0.35), lineWidth: 1)
-            )
-        }
-        .padding(.horizontal, 2)
-    }
-
-    // MARK: - 高级主题背景图 + 独立图标游戏卡片
-
     private func flagshipGameCard(
-        title: String,
-        englishTag: String,
-        subtitle: String,
-        tags: [String],
-        iconImageName: String,
-        backgroundImageName: String,
-        badgeText: String,
-        ctaLabel: String,
-        scrimColor: Color,
-        accent: Color
+        title: String, subtitle: String, iconImageName: String, backgroundImageName: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .center, spacing: 12) {
-                Image(iconImageName)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                    .frame(width: 54, height: 54)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(accent.opacity(0.72), lineWidth: 1.3)
-                    )
-                    .shadow(color: Color.black.opacity(0.45), radius: 8, x: 0, y: 4)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(englishTag)
-                        .font(.system(size: 9, weight: .heavy, design: .rounded))
-                        .kerning(0.9)
-                        .foregroundStyle(accent)
-                    HStack(spacing: 6) {
-                        Text(title)
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.white)
-                            .shadow(color: Color.black.opacity(0.45), radius: 3, x: 0, y: 1)
-                        Text(badgeText)
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(accent.opacity(0.28), in: Capsule())
-                            .overlay(Capsule().strokeBorder(accent.opacity(0.55), lineWidth: 0.7))
-                            .foregroundStyle(.white)
-                    }
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.88))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 6)
-
-                HStack(spacing: 3) {
-                    Text(ctaLabel)
-                        .font(.caption.weight(.bold))
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.bold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(Color.black.opacity(0.36), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 0.9))
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+            : AnyLayout(HStackLayout(spacing: DS.Space.s))
+        return layout {
+            Image(iconImageName)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 54, height: 54)
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.m))
                 .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text(title).font(.title3.bold())
+                Text(subtitle)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            HStack(spacing: 7) {
-                ForEach(tags, id: \.self) { tag in
-                    Text(tag)
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.38), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
-                        .foregroundStyle(Color.white.opacity(0.94))
-                }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: "chevron.right").accessibilityHidden(true)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 156 : 136, alignment: .leading)
+        .foregroundStyle(.white)
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
         .background {
-            ZStack {
-                Image(backgroundImageName)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                LinearGradient(
-                    stops: [
-                        .init(color: scrimColor.opacity(0.76), location: 0.0),
-                        .init(color: scrimColor.opacity(0.42), location: 0.56),
-                        .init(color: Color.black.opacity(0.16), location: 1.0),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                LinearGradient(
-                    colors: [Color.clear, Color.black.opacity(0.36)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-            .allowsHitTesting(false)
+            Image(backgroundImageName).resizable().scaledToFill()
+                .overlay(Color.black.opacity(0.62))
+                .accessibilityHidden(true)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [accent.opacity(0.55), Color.white.opacity(0.16)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.15
-                )
-        )
-        .shadow(color: scrimColor.opacity(0.42), radius: 13, x: 0, y: 6)
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.l))
+        .contentShape(RoundedRectangle(cornerRadius: DS.Radius.l))
     }
 }
 

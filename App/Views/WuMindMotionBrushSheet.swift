@@ -205,7 +205,6 @@ struct WuMindMotionBrushSheet: View {
             .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
             .navigationTitle("手指运动笔刷")
             .navigationBarTitleDisplayMode(.inline)
-            .preferredColorScheme(.dark)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }

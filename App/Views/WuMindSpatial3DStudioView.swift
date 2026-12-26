@@ -71,53 +71,83 @@ struct WuMindSpatial3DStudioView: View {
             && !showingProjectImporter && !showingLocalFileExporter
     }
 
-    var body: some View {
+    @ViewBuilder
+    private var sceneControls: some View {
+        if let notice = spatialStore.lastNotice {
+            statusBanner(text: notice, isError: false)
+        }
+        if let error = spatialStore.lastError {
+            statusBanner(text: error, isError: true)
+        }
+        if spatialStore.isGenerating {
+            generatingProgressCard
+        }
+
+        if let blueprintDraft = spatialStore.activeBlueprintDraft {
+            blueprintOverlayReviewCard(blueprintDraft)
+        }
+
+        if let selected = spatialStore.selectedNode {
+            selectedNodeInspectorCard(selected)
+        }
+
+        if hasExportedFiles { exportDeliverablesCard }
+        creationStudioCard
+        if !hasExportedFiles { exportDeliverablesCard }
+
+        if !spatialStore.scene.dimensionAuditItems.isEmpty {
+            dimensionAuditCard
+        }
+
+        sceneOutlinerCard
+    }
+
+    private func sceneColumn<Content: View>(
+        _ id: String, @ViewBuilder content: () -> Content
+    ) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: DS.Space.m) {
-                viewportCard
-                sceneCaption
-                layerAndHistoryToolbar
-
-                if let notice = spatialStore.lastNotice {
-                    statusBanner(text: notice, isError: false)
-                }
-                if let error = spatialStore.lastError {
-                    statusBanner(text: error, isError: true)
-                }
-                if spatialStore.isGenerating {
-                    generatingProgressCard
-                }
-
-                if let blueprintDraft = spatialStore.activeBlueprintDraft {
-                    blueprintOverlayReviewCard(blueprintDraft)
-                }
-
-                if let selected = spatialStore.selectedNode {
-                    selectedNodeInspectorCard(selected)
-                }
-
-                if hasExportedFiles { exportDeliverablesCard }
-                creationStudioCard
-                if !hasExportedFiles { exportDeliverablesCard }
-
-                if !spatialStore.scene.dimensionAuditItems.isEmpty {
-                    dimensionAuditCard
-                }
-
-                sceneOutlinerCard
-
-            }
-            .padding(.horizontal, DS.Space.m)
-            .padding(.top, DS.Space.s)
-            .padding(.bottom, DS.Space.l)
-            .frame(maxWidth: 820)
-            .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: DS.Space.m) { content() }
+                .padding(.horizontal, DS.Space.m)
+                .padding(.top, DS.Space.s)
+                .padding(.bottom, DS.Space.l)
+                .frame(maxWidth: 820)
+                .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier("ai.spatial3d.\(id)")
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            // Keep the scene in view while adjusting its controls on wider iPads.
+            // Use a single viewport in either layout to keep the Metal load stable.
+            let split = geometry.size.width >= 940 && !typeSize.isAccessibilitySize
+            HStack(alignment: .top, spacing: 0) {
+                sceneColumn("canvasColumn") {
+                    viewportCard
+                    sceneCaption
+                    layerAndHistoryToolbar
+                    if !split { sceneControls }
+                }
+                if split {
+                    Divider()
+                    sceneColumn("controlsColumn") { sceneControls }
+                        .frame(width: min(520, geometry.size.width * 0.45))
+                }
+            }
+            .frame(maxWidth: 1350)
+            .frame(maxWidth: .infinity)
+        }
         .background(canvasBg.ignoresSafeArea())
         .navigationTitle("3D 空间")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("收起键盘") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+            }
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button {
                     showingWorksHistory = true

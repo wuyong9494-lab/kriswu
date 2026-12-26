@@ -424,9 +424,7 @@ struct AIVideoToolView: View {
         }
         .navigationTitle("视频")
         .navigationBarTitleDisplayMode(.inline)
-        .preferredColorScheme(.dark)
-        .toolbarBackground(Color.black, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarBackground(WuMindStudioTheme.cinemaBG, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 10) {
@@ -682,7 +680,7 @@ struct AIVideoToolView: View {
                         .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, minHeight: 36)
                         .foregroundStyle(selected ? Color.black : WuMindStudioTheme.cinemaTextSecondary)
-                        .background(selected ? Color.white : Color.clear, in: Capsule(style: .continuous))
+                        .background(selected ? WuMindStudioTheme.klingLimeStart : Color.clear, in: Capsule(style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -989,7 +987,7 @@ struct AIVideoToolView: View {
                     }
                     Text(message)
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.9))
+                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1101,13 +1099,13 @@ struct AIVideoToolView: View {
                                 .font(.system(size: 11.5, weight: .medium))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(selectedCharacterAsset != nil ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.9))
+                        .foregroundStyle(selectedCharacterAsset != nil ? WuMindStudioTheme.accent : WuMindStudioTheme.cinemaTextPrimary)
                         .padding(.horizontal, 10)
                         .frame(minHeight: 32)
                         .background(WuMindStudioTheme.klingTileFill, in: Capsule(style: .continuous))
-                        .overlay(Capsule().stroke(selectedCharacterAsset != nil ? WuMindStudioTheme.klingLimeStart.opacity(0.5) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
+                        .overlay(Capsule().stroke(selectedCharacterAsset != nil ? WuMindStudioTheme.accent.opacity(0.5) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
                     }
-                    .tint(Color.white)
+                    .tint(WuMindStudioTheme.cinemaTextPrimary)
 
                     Button {
                         promptFocused = false
@@ -1119,7 +1117,7 @@ struct AIVideoToolView: View {
                     } label: {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.88))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                             .frame(width: 32, height: 32)
                             .background(WuMindStudioTheme.klingTileFill, in: Circle())
                             .overlay(Circle().stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
@@ -1138,7 +1136,7 @@ struct AIVideoToolView: View {
                 )
                 .lineLimit(2...5)
                 .font(.system(size: 14.5, weight: .regular))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 .focused($promptFocused)
                 .accessibilityLabel("镜头描述")
                 .accessibilityIdentifier("ai.video.prompt")
@@ -1149,7 +1147,7 @@ struct AIVideoToolView: View {
                     } label: {
                         Group {
                             if isEnhancingPrompt {
-                                ProgressView().controlSize(.mini).tint(WuMindStudioTheme.klingLimeStart)
+                                ProgressView().controlSize(.mini).tint(WuMindStudioTheme.accent)
                             } else {
                                 Image(systemName: "wand.and.stars")
                                     .font(.system(size: 13, weight: .semibold))
@@ -1158,7 +1156,7 @@ struct AIVideoToolView: View {
                         .frame(width: 30, height: 30)
                         .background(WuMindStudioTheme.klingTileFill, in: Circle())
                         .overlay(Circle().stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.65))
-                        .foregroundStyle(WuMindStudioTheme.klingLimeStart)
+                        .foregroundStyle(WuMindStudioTheme.accent)
                     }
                     .buttonStyle(.plain)
                     .disabled(isGenerating || isEnhancingPrompt || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1217,7 +1215,7 @@ struct AIVideoToolView: View {
                         } label: {
                             videoPill(icon: "cube.transparent", text: activeModelDisplayName)
                         }
-                        .tint(Color.white)
+                        .tint(WuMindStudioTheme.cinemaTextPrimary)
                         .accessibilityIdentifier("ai.video.model")
 
                         Menu {
@@ -1258,7 +1256,7 @@ struct AIVideoToolView: View {
                                 highlighted: resolution != .sd480
                             )
                         }
-                        .tint(Color.white)
+                        .tint(WuMindStudioTheme.cinemaTextPrimary)
                         .accessibilityIdentifier("ai.video.resolution")
 
                         Menu {
@@ -1289,12 +1287,12 @@ struct AIVideoToolView: View {
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle((!motionBrushPayload.isEmpty || !cameraControl6Axis.isNeutral) ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.9))
+                                .foregroundStyle((!motionBrushPayload.isEmpty || !cameraControl6Axis.isNeutral) ? WuMindStudioTheme.accent : WuMindStudioTheme.cinemaTextPrimary)
                                 .frame(width: 34, height: 34)
                                 .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(WuMindStudioTheme.klingRimBorder, lineWidth: 0.7))
                         }
-                        .tint(Color.white)
+                        .tint(WuMindStudioTheme.cinemaTextPrimary)
                         .accessibilityLabel("高级视频与运镜设置")
                     }
                 }
@@ -1331,17 +1329,17 @@ struct AIVideoToolView: View {
             Image(systemName: icon).font(.system(size: 11, weight: .semibold))
             Text(text).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
         }
-        .foregroundStyle(highlighted ? WuMindStudioTheme.klingLimeStart : Color.white.opacity(0.92))
+        .foregroundStyle(highlighted ? WuMindStudioTheme.accent : WuMindStudioTheme.cinemaTextPrimary)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(minHeight: 34)
         .background(
-            highlighted ? WuMindStudioTheme.klingLimeStart.opacity(0.14) : WuMindStudioTheme.klingTileFill,
+            highlighted ? WuMindStudioTheme.accent.opacity(0.14) : WuMindStudioTheme.klingTileFill,
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(highlighted ? WuMindStudioTheme.klingLimeStart.opacity(0.45) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.7)
+                .stroke(highlighted ? WuMindStudioTheme.accent.opacity(0.45) : WuMindStudioTheme.klingRimBorder, lineWidth: 0.7)
         )
     }
 
@@ -2109,7 +2107,7 @@ struct WuMindVideoGenerationStage: View {
             .padding(.vertical, 12)
             .frame(maxWidth: 760)
         }
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
         .foregroundStyle(.white)
         .buttonStyle(.plain)
         .task(id: asset) {
