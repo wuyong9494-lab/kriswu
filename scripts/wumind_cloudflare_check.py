@@ -68,13 +68,28 @@ def inspect(api, env):
     return candidate
 
 
+def check_request(request):
+    resources = (
+        r"workers/subdomain"
+        rf"|workers/scripts/{TEST}/subdomain"
+        rf"|workers/scripts/(?:{LIVE}|{TEST})/(?:deployments|settings)"
+        r"|d1/database/[a-f0-9-]{36}"
+    )
+    require(request.method == "GET" and request.url.scheme == "https"
+            and request.url.host == "api.cloudflare.com"
+            and re.fullmatch(r"/client/v4/accounts(?:/[a-f0-9]{32}/(?:" + resources + r"))?/?",
+                             request.url.path),
+            "Only Cloudflare account metadata GET requests are permitted.")
+
+
 def main():
     import httpx
     from cloudflare import Cloudflare, APIStatusError
 
     try:
         with Cloudflare(base_url="https://api.cloudflare.com/client/v4", max_retries=0,
-                        http_client=httpx.Client(timeout=12, follow_redirects=False)) as api:
+                        http_client=httpx.Client(timeout=12, follow_redirects=False,
+                                                 event_hooks={"request": [check_request]})) as api:
             origin = inspect(api, os.environ)
     except FlightError as error:
         sys.exit(str(error))
@@ -83,6 +98,9 @@ def main():
     except Exception:
         # SDK errors can include raw requests, metadata or credentials.
         sys.exit("Cloudflare account or binding metadata could not be verified.")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as output:
+            print("origin=" + origin, file=output)
     print("Dedicated testing D1 confirmed. Public testing origin", origin)
 
 

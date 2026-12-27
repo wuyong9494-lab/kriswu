@@ -86,6 +86,14 @@
 - 每次新上传最多提交一次。原始归档需校验包名、版本、构建号、提交和测试网关。若返回不明确，只轮询原构建，不改组、不重传。查询时填写原构建号并保持上传关闭，或填 `inspect` 查看最近状态。只有已确认上传且保留原工作流回执的 Testing 包才可通过原构建号、运行编号和同一提交恢复分发。外测待审、已获批与测试可用分别报告。
 - [独立网关预检](https://github.com/wuyong9494-lab/kriswu/actions/runs/51930576033) 未取得通过校验的独立 WUMIND_TEST_GATEWAY_URL。检查在发出网关请求前停止，Apple 构建和分发步骤跳过。未签名、未上传 IPA，内测和外测均无分发回执。
 
+### Cloudflare 只读核对
+
+- [连接检查](https://github.com/wuyong9494-lab/kriswu/actions/runs/52057358840) 在凭据可用性检查时停止。未取得线上 Worker 或 D1 信息。
+- 独立分支的 Actions 使用 Cloudflare 官方客户端。管理员可将仅限相关账户的只读身份配置在 Actions Secret `CLOUDFLARE_API_TOKEN` 中。需要 Workers Scripts Read 和 D1 Read。若无法列出账户或有多个账户，在 Actions Variables 填写非密钥的 `CLOUDFLARE_ACCOUNT_ID`。无需授予部署、编辑或数据库写入权限。
+- `inspect_testing_worker` 只检查公开子域是否启用、当前部署流量和两个 Worker 的 D1 元数据。只允许指定的 Cloudflare 管理 API 读请求，不查询业务行。分流、生产库不符、地址冲突、额外存储绑定或测试库与生产库共用时停止。自定义域名需另行核验。
+- `check_gateway_only` 在隔离核对成功后访问测试网关的健康及能力接口。正式付款须关闭，项目预算接口及联网配置须可用。上传时重新执行两步检查，使用本次通过核对的公开地址作为 Testing 构建变量。不会回写生产配置。只检查时不要勾选上传。
+- 本轮离线脚本测试共 36 项通过，另用官方 SDK 的模拟传输核对 9 个元数据请求及工作流 150 种条件组合。以上结果不证明真实部署已隔离。
+
 ## 真实验收阻塞
 
 - 现有 `wrangler.toml` 的名称为 `wumind-billing-gateway`。仓库没有足以确认 `wumind-bulling-gateway-test` 的有效 API 地址和当前绑定用途的证据。不能按名字推导域名，Cloudflare 编辑页不可当作接口。测试与正式构建变量分别为 `WUMIND_TEST_GATEWAY_URL` 和 `WUMIND_PRODUCTION_GATEWAY_URL`，未填入占位地址。需核实对应的公开 HTTPS 地址及其健康、能力响应。

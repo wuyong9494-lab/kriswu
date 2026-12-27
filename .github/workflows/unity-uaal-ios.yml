@@ -42,8 +42,14 @@ env:
   WUMIND_PRODUCTION_GATEWAY_URL: ${{ vars.WUMIND_PRODUCTION_GATEWAY_URL }}
 
 jobs:
-  inspect-testing-worker:
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_testing_worker
+  test-gateway:
+    name: 核对 Worker、D1 隔离及测试网关
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.inspect_testing_worker || inputs.check_gateway_only ||
+      (inputs.upload_testflight && inputs.publish_only_build != 'inspect'))
+    outputs:
+      origin: ${{ steps.preflight.outputs.origin }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -66,32 +72,33 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/cf-client"
           "$RUNNER_TEMP/cf-client/bin/python" -m pip install -q --disable-pip-version-check cloudflare==5.11.0
       - name: Compare live Worker bindings using Cloudflare read APIs only
+        id: isolation
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: '"$RUNNER_TEMP/cf-client/bin/python" -B scripts/wumind_cloudflare_check.py'
-
-  test-gateway:
-    name: 核对独立测试网关
-    if: github.event_name == 'workflow_dispatch' && !inputs.inspect_testing_worker && inputs.check_gateway_only
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: scripts
-          persist-credentials: false
       - name: Verify public Testing configuration without Apple credentials
+        if: ${{ !inputs.inspect_testing_worker }}
+        id: preflight
+        env:
+          WUMIND_TEST_GATEWAY_URL: ${{ steps.isolation.outputs.origin }}
         run: |
           set -euo pipefail
           python3 -B scripts/wumind_testflight.py verify-test-worker
+          echo "origin=$WUMIND_TEST_GATEWAY_URL" >> "$GITHUB_OUTPUT"
 
   publish-existing-build:
     name: 核对原构建或恢复分发
-    if: github.event_name == 'workflow_dispatch' && !inputs.inspect_testing_worker && !inputs.check_gateway_only && inputs.publish_only_build != ''
+    needs: test-gateway
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' &&
+      !inputs.inspect_testing_worker && !inputs.check_gateway_only && inputs.publish_only_build != '' &&
+      (!inputs.upload_testflight || inputs.publish_only_build == 'inspect' ||
+      (needs.test-gateway.result == 'success' && needs.test-gateway.outputs.origin != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      WUMIND_TEST_GATEWAY_URL: ${{ needs.test-gateway.outputs.origin }}
       TARGET_BUILD: ${{ inputs.publish_only_build }}
     steps:
       - uses: actions/checkout@v4
@@ -102,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TARGET_BUILD" =~ ^[1-9][0-9]*$ && "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
-          python3 -B scripts/wumind_testflight.py preflight
+          test -n "$WUMIND_TEST_GATEWAY_URL"
       - uses: actions/download-artifact@v4
         if: inputs.upload_testflight && inputs.publish_only_build != 'inspect'
         with:
@@ -122,10 +129,15 @@ jobs:
 
   archive-and-deliver-shiftreminder:
     name: 构建 ShiftReminder 测试版
-    if: github.event_name == 'push' || (!inputs.inspect_testing_worker && !inputs.check_gateway_only && inputs.publish_only_build == '')
+    needs: test-gateway
+    if: >-
+      !cancelled() && (github.event_name == 'push' ||
+      (!inputs.inspect_testing_worker && !inputs.check_gateway_only && inputs.publish_only_build == '' &&
+      (!inputs.upload_testflight || (needs.test-gateway.result == 'success' && needs.test-gateway.outputs.origin != ''))))
     runs-on: macos-26
     timeout-minutes: 75
     env:
+      WUMIND_TEST_GATEWAY_URL: ${{ needs.test-gateway.outputs.origin }}
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
@@ -140,7 +152,7 @@ jobs:
             echo "::error::Use the original build number to inspect or resume a previous upload."
             exit 1
           fi
-          python3 -B scripts/wumind_testflight.py preflight
+          test -n "$WUMIND_TEST_GATEWAY_URL"
 
       - name: Select Xcode 26 or newer
         run: |

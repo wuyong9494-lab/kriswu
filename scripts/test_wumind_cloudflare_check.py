@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 from uuid import UUID
 
-from wumind_cloudflare_check import FlightError, TEST, inspect
+from wumind_cloudflare_check import FlightError, TEST, check_request, inspect
 
 
 class CloudflareMetadataTests(unittest.TestCase):
@@ -58,3 +58,20 @@ class CloudflareMetadataTests(unittest.TestCase):
         with self.assertRaises(FlightError):
             inspect(self.api, {})
         self.scripts.subdomain.get.assert_not_called()
+
+    def test_client_can_only_get_account_and_binding_metadata(self):
+        prefix = "/client/v4/accounts/" + "a" * 32
+        script = prefix + "/workers/scripts/" + TEST
+        url = Record(scheme="https", host="api.cloudflare.com", path=script + "/settings")
+        check_request(Record(method="GET", url=url))
+        for method in ["POST", "PUT", "PATCH", "DELETE"]:
+            with self.assertRaises(FlightError):
+                check_request(Record(method=method, url=url))
+        for path in [script, script + "/secrets", prefix + "/d1/database/" + self.prod.database_id + "/query"]:
+            url.path = path
+            with self.assertRaises(FlightError):
+                check_request(Record(method="GET", url=url))
+        url.path = script + "/settings"
+        url.host = "dash.cloudflare.com"
+        with self.assertRaises(FlightError):
+            check_request(Record(method="GET", url=url))
