@@ -1,0 +1,60 @@
+"""Offline checks for Cloudflare routing and D1 isolation before any Worker request."""
+from types import SimpleNamespace as Record
+import unittest
+from unittest.mock import Mock
+from uuid import UUID
+
+from wumind_cloudflare_check import FlightError, TEST, inspect
+
+
+class CloudflareMetadataTests(unittest.TestCase):
+    def setUp(self):
+        self.api = Mock()
+        self.api.accounts.list.return_value = Record(result=[Record(id="a"*32)], result_info=Record(total_count=1))
+        self.api.workers.subdomains.get.return_value = Record(subdomain="offline")
+        self.scripts = self.api.workers.scripts
+        self.scripts.subdomain.get.return_value = Record(enabled=True)
+        self.scripts.deployments.list.return_value = Record(result=Record(deployments=[{"versions":[{"percentage":100}]}]))
+        self.prod = Record(type="d1", name="DB", database_id=str(UUID(int=1)))
+        self.test = Record(type="d1", name="DB", database_id=str(UUID(int=2)))
+        self.bindings = [self.test]
+        self.scripts.script_and_version_settings.get.side_effect = lambda script, **_: Record(
+            bindings=self.bindings if script == TEST else [self.prod])
+        self.api.d1.database.get.side_effect = lambda key, **_: Record(
+            uuid=key, name="wumind-billing-db" if key == self.prod.database_id else "separate")
+
+    def test_gets_only_a_verified_account_subdomain_and_independent_database(self):
+        self.assertEqual(inspect(self.api, {}), f"https://{TEST}.offline.workers.dev")
+        self.assertEqual(self.api.d1.database.get.call_count, 2)
+        self.api.d1.database.query.assert_not_called()
+        self.scripts.secrets.list.assert_not_called()
+
+    def test_shared_or_extra_database_blocks(self):
+        for bindings in ([self.prod], [self.test, self.prod], [], [self.test, Record(type="service")]):
+            with self.subTest(count=len(bindings)), self.assertRaises(FlightError):
+                self.bindings = bindings
+                inspect(self.api, {})
+
+    def test_disabled_or_conflicting_route_never_reaches_d1(self):
+        with self.assertRaises(FlightError):
+            inspect(self.api, {"WUMIND_PRODUCTION_GATEWAY_URL": f"https://{TEST}.offline.workers.dev"})
+        self.scripts.subdomain.get.return_value.enabled = False
+        with self.assertRaises(FlightError):
+            inspect(self.api, {})
+        self.api.d1.database.get.assert_not_called()
+
+    def test_split_traffic_and_unknown_d1_are_rejected(self):
+        versions = self.scripts.deployments.list.return_value.result.deployments[0]["versions"]
+        versions[0]["percentage"] = 90
+        with self.assertRaises(FlightError):
+            inspect(self.api, {})
+        versions[0]["percentage"] = 100
+        self.test.database_id = None
+        with self.assertRaises(FlightError):
+            inspect(self.api, {})
+
+    def test_ambiguous_account_stops_before_worker_selection(self):
+        self.api.accounts.list.return_value.result_info.total_count = 2
+        with self.assertRaises(FlightError):
+            inspect(self.api, {})
+        self.scripts.subdomain.get.assert_not_called()

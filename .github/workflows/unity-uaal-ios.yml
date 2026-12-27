@@ -8,6 +8,10 @@ on:
       - '.github/releases/unity-uaal-ios.json'
   workflow_dispatch:
     inputs:
+      inspect_testing_worker:
+        description: 仅读取 Cloudflare 的 Worker、域名及 D1 绑定元数据，不调用应用或 Apple 接口
+        type: boolean
+        default: false
       check_gateway_only:
         description: 只检查独立测试网关配置，不签名、不上传、不更改测试组
         type: boolean
@@ -38,9 +42,38 @@ env:
   WUMIND_PRODUCTION_GATEWAY_URL: ${{ vars.WUMIND_PRODUCTION_GATEWAY_URL }}
 
 jobs:
+  inspect-testing-worker:
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_testing_worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - name: Require a configured Cloudflare connection
+        env:
+          CF_CONFIGURED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          if [[ "$CF_CONFIGURED" != true ]]; then
+            echo "::error::No Cloudflare API connection configured for this job."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Install Cloudflare client without credentials
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cf-client"
+          "$RUNNER_TEMP/cf-client/bin/python" -m pip install -q --disable-pip-version-check cloudflare==5.11.0
+      - name: Compare live Worker bindings using Cloudflare read APIs only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: '"$RUNNER_TEMP/cf-client/bin/python" -B scripts/wumind_cloudflare_check.py'
+
   test-gateway:
     name: 核对独立测试网关
-    if: github.event_name == 'workflow_dispatch' && inputs.check_gateway_only
+    if: github.event_name == 'workflow_dispatch' && !inputs.inspect_testing_worker && inputs.check_gateway_only
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -55,7 +88,7 @@ jobs:
 
   publish-existing-build:
     name: 核对原构建或恢复分发
-    if: github.event_name == 'workflow_dispatch' && !inputs.check_gateway_only && inputs.publish_only_build != ''
+    if: github.event_name == 'workflow_dispatch' && !inputs.inspect_testing_worker && !inputs.check_gateway_only && inputs.publish_only_build != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -89,7 +122,7 @@ jobs:
 
   archive-and-deliver-shiftreminder:
     name: 构建 ShiftReminder 测试版
-    if: github.event_name == 'push' || (!inputs.check_gateway_only && inputs.publish_only_build == '')
+    if: github.event_name == 'push' || (!inputs.inspect_testing_worker && !inputs.check_gateway_only && inputs.publish_only_build == '')
     runs-on: macos-26
     timeout-minutes: 75
     env:
