@@ -397,7 +397,7 @@ async function loadCommercialConfig(env) {
   };
 }
 
-async function authenticateUser(request, env) {
+export async function authenticateUser(request, env) {
   const auth = request.headers.get("Authorization") || "";
   const match = auth.match(/^Bearer\s+(.+)$/i);
   if (!match) return null;

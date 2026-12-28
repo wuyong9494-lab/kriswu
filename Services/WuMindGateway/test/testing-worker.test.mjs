@@ -111,3 +111,35 @@ test("The test cron defaults to retention without running cloud tasks or request
   assert.ok(statements.some(sql => /UPDATE credit_reservations SET response_json=NULL/.test(sql)));
   assert.ok(!statements.some(sql => /FROM schedules|last_official_price_refresh_epoch/.test(sql)));
 });
+
+test("Only the test Worker handles hours, with owner auth and no billing calls", async t => {
+  const { sqlite, env } = fixture(t);
+  const id = "d".repeat(32);
+  const path = "/hours/" + id;
+  const page = await call(env, path);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /工时填报/);
+  assert.match(page.headers.get("cache-control"), /no-store/);
+  const production = (await import("../src/index.js")).default;
+  const normal = await production.fetch(new Request("https://example.invalid" + path),env,{});
+  assert.notEqual(normal.status, 200);
+  const api = (action, body, token) => worker.fetch(new Request(origin + "/v1/hours/" + action, {
+    method: "POST", headers: { "Content-Type": "application/json", ...(token ? {authorization:"Bearer "+token}: {}) },
+    body:JSON.stringify(body),
+  }), env);
+  const token = crypto.randomUUID();
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  sqlite.prepare("INSERT INTO users(id,token_hash) VALUES(?,?)").run("organizer", Buffer.from(hash).toString("hex"));
+  const proof = "a".repeat(64);
+  const invite = {id,deadline: Math.floor(Date.now()/1000)+600,months:[{key:"2026-09",days:22}],
+    members:[{ref:"b".repeat(32),proof,box:Buffer.alloc(36).toString("base64"),count:1}]};
+  assert.equal((await api("create",invite,null)).status,401);
+  assert.equal((await api("create",invite,token)).status,200);
+  const employee = {id,proof,device:"1".repeat(32)};
+  assert.equal((await api("form",employee)).status,200);
+  assert.equal((await api("submit",{...employee,values:[[22]],version:0,confirm:false})).status,200);
+  assert.equal((await api("status",{id})).status,401);
+  const summary = await (await api("status",{id},token)).json();
+  assert.deepEqual(summary.members[0].values,[[22]]);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ledger").get().n,0);
+});

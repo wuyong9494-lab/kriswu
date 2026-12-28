@@ -1,10 +1,10 @@
-// WuMind Testing START | wumind-bulling-gateway-test | source 5dd01aa
+// WuMind Testing START | wumind-bulling-gateway-test | native attendance collection
 // src/project-budget.js
 var ProjectBudgetError = class extends Error {
-  constructor(code, message, status = 409) {
+  constructor(code, message, status2 = 409) {
     super(message);
     this.code = code;
-    this.status = status;
+    this.status = status2;
   }
 };
 var routes = /* @__PURE__ */ new Set([
@@ -538,10 +538,10 @@ function yuanToMicros(yuan) {
 }
 async function wumindAccountUUID(userID) {
   const normalized = String(userID || "").trim().toUpperCase();
-  const digest = new Uint8Array(
+  const digest2 = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`wumind:iap:account:${normalized}`))
   );
-  const bytes = digest.slice(0, 16);
+  const bytes = digest2.slice(0, 16);
   bytes[6] = bytes[6] & 15 | 80;
   bytes[8] = bytes[8] & 63 | 128;
   const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -1500,8 +1500,8 @@ function recordUpstreamFailure(key, now = Date.now(), config = CIRCUIT_DEFAULTS)
     state.openedUntil = now + config.cooldownMs;
   }
 }
-function isUpstreamFailureStatus(status) {
-  return status >= 500 && status <= 599;
+function isUpstreamFailureStatus(status2) {
+  return status2 >= 500 && status2 <= 599;
 }
 async function fetchWithTimeout(url, options = {}, config = {}) {
   const { timeoutMs = UPSTREAM_TIMEOUTS.chat, circuitKey = "", timeoutMessage } = typeof config === "number" ? { timeoutMs: config } : config || {};
@@ -2882,8 +2882,8 @@ function serializeCatalogRow(row) {
   };
 }
 function isModelRowPriced(row) {
-  const status = row.pricing_status ?? row.pricingStatus;
-  if (status === "pending_pricing") {
+  const status2 = row.pricing_status ?? row.pricingStatus;
+  if (status2 === "pending_pricing") {
     const mode2 = String(row.pricing_mode || row.pricingMode || "token");
     const retailOK = mode2 === "token" ? Number(row.input_price_per_million ?? row.inputPricePerMillion ?? 0) > 0 || Number(row.output_price_per_million ?? row.outputPricePerMillion ?? 0) > 0 : Number(row.unit_price_yuan ?? row.unitPriceYuan ?? 0) > 0;
     if (!retailOK) return false;
@@ -3161,7 +3161,7 @@ async function handleAdminDiscoverModels(request, env, { json: json2, verifyAdmi
     models: (allRows.results || []).map(serializeCatalogRow)
   });
 }
-function sanitizeUpstreamError(status, rawText, supply) {
+function sanitizeUpstreamError(status2, rawText, supply) {
   let msg = "";
   try {
     const parsed = JSON.parse(rawText);
@@ -3171,7 +3171,7 @@ function sanitizeUpstreamError(status, rawText, supply) {
     msg = String(rawText || "");
   }
   const clean = redactUpstreamDiagnostic(msg, supply.key, supply.extraHeaders).trim().slice(0, 260);
-  return clean ? `HTTP ${status}: ${clean}` : `HTTP ${status}`;
+  return clean ? `HTTP ${status2}: ${clean}` : `HTTP ${status2}`;
 }
 function classifyProbeFailureStatus(httpStatus, message) {
   const lower = String(message || "").toLowerCase();
@@ -4233,10 +4233,10 @@ async function handleAdminListCatalog(request, env, { json: json2, verifyAdminSe
 }
 var FAILED_PROBE_STATUSES = /* @__PURE__ */ new Set(["permission_denied", "unsupported_params", "error", "deprecated"]);
 function effectiveHonestProbeStatus(row) {
-  const status = String(row?.probe_status || row?.probeStatus || "unverified").trim();
-  if (FAILED_PROBE_STATUSES.has(status)) return status;
+  const status2 = String(row?.probe_status || row?.probeStatus || "unverified").trim();
+  if (FAILED_PROBE_STATUSES.has(status2)) return status2;
   const lastProbedAt = String(row?.last_probed_at || row?.lastProbedAt || "").trim();
-  if (status === "verified" && lastProbedAt.length > 0) return "verified";
+  if (status2 === "verified" && lastProbedAt.length > 0) return "verified";
   return "unverified";
 }
 async function refreshOfficialPricesFromAIHubMix(env) {
@@ -5336,8 +5336,8 @@ function decodeBase64ToBytes(b64) {
   return bytes;
 }
 async function sha256BytesHex(bytes) {
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const digest2 = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest2)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 function extensionForMime(mime) {
   const m = String(mime || "").toLowerCase();
@@ -5537,7 +5537,7 @@ async function upsertWorkFromGatewayTask(env, {
   modelID,
   params = {},
   referenceAssets = [],
-  status = "queued",
+  status: status2 = "queued",
   progress = 0,
   upstreamJobID = null,
   idempotencyKey = null,
@@ -5618,7 +5618,7 @@ async function upsertWorkFromGatewayTask(env, {
       if (!resolvedSyncState) resolvedSyncState = "storage_unconfigured";
     }
   }
-  const finalSyncState = resolvedSyncState || (status === "completed" ? "local_only" : "local_only");
+  const finalSyncState = resolvedSyncState || (status2 === "completed" ? "local_only" : "local_only");
   await env.DB.prepare(
     `INSERT INTO user_works
      (id, user_id, work_type, title, prompt, model_id, params_json, reference_assets_json, status, progress,
@@ -5657,7 +5657,7 @@ async function upsertWorkFromGatewayTask(env, {
     String(modelID || "").slice(0, 96),
     JSON.stringify(params || {}),
     JSON.stringify(referenceAssets || []),
-    status,
+    status2,
     Math.max(0, Math.min(100, Math.round(Number(progress || 0)))),
     upstreamJobID,
     idempotencyKey,
@@ -6386,10 +6386,10 @@ async function handleRealtimeWebSocketProxy(request, env, { json: json2, authent
   const pair = new WebSocketPair();
   const [clientWS, serverWS] = Object.values(pair);
   serverWS.accept();
-  let ended = false;
+  let ended2 = false;
   function closeSession(code = 1011, reason = "realtime_disconnected") {
-    if (ended) return;
-    ended = true;
+    if (ended2) return;
+    ended2 = true;
     for (const socket of [serverWS, upstreamWS]) {
       try {
         socket.close(code, reason);
@@ -6398,7 +6398,7 @@ async function handleRealtimeWebSocketProxy(request, env, { json: json2, authent
     }
   }
   serverWS.addEventListener("message", (evt) => {
-    if (ended) return;
+    if (ended2) return;
     try {
       upstreamWS.send(evt.data);
     } catch {
@@ -6411,7 +6411,7 @@ async function handleRealtimeWebSocketProxy(request, env, { json: json2, authent
   upstreamWS.addEventListener("message", async (evt) => {
     try {
       const data = typeof evt.data === "string" && evt.data.includes(upstreamKey) ? evt.data.replaceAll(upstreamKey, "[redacted]") : evt.data;
-      if (!ended) serverWS.send(data);
+      if (!ended2) serverWS.send(data);
     } catch {
       closeSession();
     }
@@ -6904,26 +6904,26 @@ function buildKlingOfficialLipSyncRequest(config, {
 function parseKlingTaskStatus(data) {
   const payload = data?.data || data || {};
   const raw = String(payload.task_status || "").toLowerCase();
-  let status = "in_progress";
+  let status2 = "in_progress";
   let progress = 45;
   if (raw === "submitted" || raw === "queued" || raw === "pending") {
-    status = "queued";
+    status2 = "queued";
     progress = 10;
   } else if (raw === "succeed" || raw === "succeeded" || raw === "completed") {
-    status = "completed";
+    status2 = "completed";
     progress = 100;
   } else if (raw === "failed" || raw === "cancelled" || raw === "canceled") {
-    status = "failed";
+    status2 = "failed";
     progress = 0;
   }
   const firstVideo = payload.task_result?.videos?.[0] || null;
   return {
-    status,
+    status: status2,
     progress,
     downloadURL: firstVideo?.url || null,
     upstreamVideoID: firstVideo?.id || null,
     duration: firstVideo?.duration ? Number(firstVideo.duration) : null,
-    errorMsg: status === "failed" ? payload.task_status_msg || data?.message || "可灵官方接口任务失败" : null
+    errorMsg: status2 === "failed" ? payload.task_status_msg || data?.message || "可灵官方接口任务失败" : null
   };
 }
 function buildArkOfficialVideoRequest(config, modelID, {
@@ -6985,24 +6985,24 @@ function buildArkOfficialVideoRequest(config, modelID, {
 }
 function parseArkTaskStatus(data) {
   const raw = String(data?.status || "").toLowerCase();
-  let status = "in_progress";
+  let status2 = "in_progress";
   let progress = 45;
   if (raw === "queued" || raw === "pending") {
-    status = "queued";
+    status2 = "queued";
     progress = 10;
   } else if (raw === "succeeded" || raw === "completed") {
-    status = "completed";
+    status2 = "completed";
     progress = 100;
   } else if (raw === "failed" || raw === "expired" || raw === "cancelled" || raw === "canceled") {
-    status = "failed";
+    status2 = "failed";
     progress = 0;
   }
   return {
-    status,
+    status: status2,
     progress,
     downloadURL: data?.content?.video_url || null,
     lastFrameURL: data?.content?.last_frame_url || null,
-    errorMsg: status === "failed" ? data?.error?.message || data?.error || "火山方舟 Ark 视频任务失败" : null
+    errorMsg: status2 === "failed" ? data?.error?.message || data?.error || "火山方舟 Ark 视频任务失败" : null
   };
 }
 
@@ -7023,7 +7023,7 @@ function decodeBase64Bytes(b64) {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
-function sanitizeErrorMessage(status, rawText, supply) {
+function sanitizeErrorMessage(status2, rawText, supply) {
   let msg = "";
   let code = "";
   try {
@@ -7035,7 +7035,7 @@ function sanitizeErrorMessage(status, rawText, supply) {
     msg = String(rawText || "");
   }
   const clean = redactUpstreamDiagnostic(msg, supply.key, supply.extraHeaders).trim().slice(0, 320);
-  return { clean: clean || `上游接口返回 HTTP ${status}`, code: redactUpstreamDiagnostic(code, supply.key, supply.extraHeaders).slice(0, 120) };
+  return { clean: clean || `上游接口返回 HTTP ${status2}`, code: redactUpstreamDiagnostic(code, supply.key, supply.extraHeaders).slice(0, 120) };
 }
 function isValidMP4Header(bytes) {
   return bytes instanceof Uint8Array && bytes.length >= 12 && bytes[4] === 102 && bytes[5] === 116 && bytes[6] === 121 && bytes[7] === 112;
@@ -7686,8 +7686,8 @@ async function handleManagedVideoRecovery(request, env, { json: json2, authentic
   if (!key || key !== extractIdempotencyKey(request)) {
     return json2({ error: "缺少或无效的视频请求编号。", code: "invalid_idempotency_key" }, 400);
   }
-  const { job, conflict } = await findManagedVideo(env, user.id, key);
-  if (conflict) return json2({ error: "请求编号冲突，无法确认原视频任务。", code: "idempotency_conflict" }, 409);
+  const { job, conflict: conflict2 } = await findManagedVideo(env, user.id, key);
+  if (conflict2) return json2({ error: "请求编号冲突，无法确认原视频任务。", code: "idempotency_conflict" }, 409);
   return json2({ idempotencyKey: key, job: job || null });
 }
 async function beginVideo(env, user, { idempotencyKey, modelID, reserveMicros, description, randomCode: randomCode2, json: json2 }) {
@@ -7700,8 +7700,8 @@ async function beginVideo(env, user, { idempotencyKey, modelID, reserveMicros, d
   if (isExempt) {
     const cap = await checkAdminExemptQuota(env, user, reserveMicros);
     if (!cap.allowed) {
-      const { allowed, status, ...details } = cap;
-      return { response: json2(details, status) };
+      const { allowed, status: status2, ...details } = cap;
+      return { response: json2(details, status2) };
     }
   }
   let reservationID;
@@ -7752,7 +7752,7 @@ async function saveVideoJob(env, submission, {
   seconds,
   size,
   params = {},
-  status = "queued",
+  status: status2 = "queued",
   progress = 5,
   downloadURL = null
 }) {
@@ -7771,7 +7771,7 @@ async function saveVideoJob(env, submission, {
     reservationID,
     seconds,
     size,
-    status,
+    status2,
     progress,
     downloadURL,
     isExempt ? 1 : 0,
@@ -7797,7 +7797,7 @@ async function saveVideoJob(env, submission, {
     prompt,
     modelID,
     params: { seconds, size, upstreamRoute: route, ...params },
-    status: status === "completed" ? "completed" : "in_progress",
+    status: status2 === "completed" ? "completed" : "in_progress",
     progress: Math.max(5, progress),
     upstreamJobID: localJobID,
     idempotencyKey,
@@ -8619,14 +8619,14 @@ async function handleGetDramaModelLeaderboard(request, env, { json: json2, authe
   }).sort((a, b) => a.effectiveQualifiedYuanPerSecond - b.effectiveQualifiedYuanPerSecond);
   return json2({ items });
 }
-async function finalizeVideoBilling(env, job, status, errorMsg, repair = false) {
-  if (status !== "completed" && status !== "failed") return null;
+async function finalizeVideoBilling(env, job, status2, errorMsg, repair = false) {
+  if (status2 !== "completed" && status2 !== "failed") return null;
   const row = await env.DB.prepare(
     "SELECT reserved_micros, project_id, status FROM credit_reservations WHERE id = ? AND user_id = ?"
   ).bind(job.reservation_id, job.user_id).first();
   if (repair && (!row?.project_id || row.status !== "reserved")) return null;
   const exempt = Boolean(Number(job.is_admin_exempt));
-  if (status === "failed") {
+  if (status2 === "failed") {
     if (!exempt || row?.project_id) {
       await releaseReservationAtomic(env, {
         reservationID: job.reservation_id,
@@ -8709,7 +8709,7 @@ async function handleManagedVideoStatus(request, env, jobID, { json: json2, auth
   } catch {
     return json2({ error: "上游视频状态响应无法解析。" }, 502);
   }
-  let status = "in_progress";
+  let status2 = "in_progress";
   let progress = Number(data.progress || job.progress || 10);
   let errorMsg = null;
   let lastFrameURL = null;
@@ -8717,14 +8717,14 @@ async function handleManagedVideoStatus(request, env, jobID, { json: json2, auth
   let downloadURL = data.output?.[0]?.content_url || data.output?.find?.((o) => o?.content_url || o?.url)?.content_url || data.url || data.video?.url || data.output?.find?.((o) => o?.url)?.url || job.download_url || null;
   if (isKlingOfficial) {
     const parsedK = parseKlingTaskStatus(data);
-    status = parsedK.status;
+    status2 = parsedK.status;
     progress = parsedK.progress;
     downloadURL = parsedK.downloadURL || downloadURL;
     upstreamVideoID = parsedK.upstreamVideoID || null;
     errorMsg = parsedK.errorMsg;
   } else if (isVolcengineArk) {
     const parsedA = parseArkTaskStatus(data);
-    status = parsedA.status;
+    status2 = parsedA.status;
     progress = parsedA.progress;
     downloadURL = parsedA.downloadURL || downloadURL;
     lastFrameURL = parsedA.lastFrameURL || null;
@@ -8733,22 +8733,22 @@ async function handleManagedVideoStatus(request, env, jobID, { json: json2, auth
     const rawSt = String(data.status || "in_progress").toLowerCase();
     const part = extractGeminiInteractionVideoPart(data);
     if (rawSt === "failed" || rawSt === "cancelled") {
-      status = "failed";
+      status2 = "failed";
       errorMsg = data.error?.message || "Gemini Omni 视频渲染失败。";
     } else if (rawSt === "completed" || part) {
-      status = "completed";
+      status2 = "completed";
       progress = 100;
       if (part?.uri) downloadURL = part.uri;
     } else {
-      status = rawSt === "queued" || rawSt === "pending" ? "queued" : "in_progress";
+      status2 = rawSt === "queued" || rawSt === "pending" ? "queued" : "in_progress";
     }
   } else if (supply.style === "gemini") {
     if (data.done) {
       if (data.error?.message) {
-        status = "failed";
+        status2 = "failed";
         errorMsg = data.error.message;
       } else {
-        status = "completed";
+        status2 = "completed";
         progress = 100;
         downloadURL = data.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri || downloadURL;
       }
@@ -8756,25 +8756,25 @@ async function handleManagedVideoStatus(request, env, jobID, { json: json2, auth
   } else {
     const rawSt = String(data.status || "in_progress").toLowerCase();
     if (rawSt === "completed" || rawSt === "succeeded") {
-      status = "completed";
+      status2 = "completed";
       progress = 100;
     } else if (rawSt === "failed" || rawSt === "cancelled" || rawSt === "canceled" || rawSt === "expired") {
-      status = "failed";
+      status2 = "failed";
       errorMsg = typeof data.error === "string" ? data.error : data.error?.message || "上游视频渲染失败。";
     } else {
-      status = rawSt === "queued" || rawSt === "pending" ? "queued" : "in_progress";
+      status2 = rawSt === "queued" || rawSt === "pending" ? "queued" : "in_progress";
     }
   }
   if (errorMsg) errorMsg = redactUpstreamDiagnostic(errorMsg, supply.key, supply.extraHeaders).slice(0, 320);
-  const billingReceipt = await finalizeVideoBilling(env, job, status, errorMsg);
+  const billingReceipt = await finalizeVideoBilling(env, job, status2, errorMsg);
   const clampedProgress = Math.max(0, Math.min(100, Math.round(progress)));
   const updated = await env.DB.prepare(
     "UPDATE video_jobs SET status = ?, progress = ?, download_url = ?, error_message = ?, updated_at = datetime('now') WHERE id = ? AND status NOT IN ('completed','failed')"
-  ).bind(status, clampedProgress, downloadURL, errorMsg, job.id).run();
+  ).bind(status2, clampedProgress, downloadURL, errorMsg, job.id).run();
   if (job.work_id && updated.meta?.changes !== 0) {
     await env.DB.prepare(
       "UPDATE user_works SET status = ?, progress = ?, error_message = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
-    ).bind(status, clampedProgress, errorMsg, job.work_id, user.id).run();
+    ).bind(status2, clampedProgress, errorMsg, job.work_id, user.id).run();
   }
   return json2({
     id: job.id,
@@ -8783,13 +8783,13 @@ async function handleManagedVideoStatus(request, env, jobID, { json: json2, auth
     upstreamVideoID,
     upstreamRoute: job.upstream_route,
     model: job.model_id,
-    status,
+    status: status2,
     progress: clampedProgress,
     seconds: String(job.seconds),
     size: job.size,
     error: errorMsg,
     lastFrameURL,
-    contentPath: status === "completed" ? `/v1/videos/${encodeURIComponent(job.id)}/content` : null,
+    contentPath: status2 === "completed" ? `/v1/videos/${encodeURIComponent(job.id)}/content` : null,
     billing: billingReceipt
   });
 }
@@ -9433,7 +9433,7 @@ function microsToYuan4(micros) {
   return Math.round(Number(micros || 0) / MICROS_PER_YUAN4 * 1e4) / 1e4;
 }
 function summarizeCatalogTierCoverage(models = []) {
-  const buckets = {
+  const buckets2 = {
     fast: [],
     reasoning: [],
     vision: [],
@@ -9448,26 +9448,26 @@ function summarizeCatalogTierCoverage(models = []) {
     const lower = id.toLowerCase();
     if (caps.includes("chat")) {
       if (m.supportsThinking || lower.includes("reasoner") || lower.includes("thinking") || lower.includes("r1")) {
-        buckets.reasoning.push(id);
+        buckets2.reasoning.push(id);
       } else {
-        buckets.fast.push(id);
+        buckets2.fast.push(id);
       }
       if (params.supportsVision === true) {
-        buckets.vision.push(id);
+        buckets2.vision.push(id);
       }
     }
     if (caps.includes("text_to_image") || caps.includes("image_edit")) {
-      buckets.image.push(id);
+      buckets2.image.push(id);
     }
     if (caps.includes("video")) {
-      buckets.video.push(id);
+      buckets2.video.push(id);
     }
   }
-  const coveredTiers = REQUIRED_PRODUCT_TIERS.filter((t) => buckets[t].length > 0);
-  const missingTiers = REQUIRED_PRODUCT_TIERS.filter((t) => buckets[t].length === 0);
+  const coveredTiers = REQUIRED_PRODUCT_TIERS.filter((t) => buckets2[t].length > 0);
+  const missingTiers = REQUIRED_PRODUCT_TIERS.filter((t) => buckets2[t].length === 0);
   const recommendedByTier = {};
   for (const tier of REQUIRED_PRODUCT_TIERS) {
-    recommendedByTier[tier] = buckets[tier][0] || null;
+    recommendedByTier[tier] = buckets2[tier][0] || null;
   }
   return {
     capabilitySource: "gateway_verified",
@@ -9475,11 +9475,11 @@ function summarizeCatalogTierCoverage(models = []) {
     missingTiers,
     recommendedByTier,
     counts: {
-      fast: buckets.fast.length,
-      reasoning: buckets.reasoning.length,
-      vision: buckets.vision.length,
-      image: buckets.image.length,
-      video: buckets.video.length
+      fast: buckets2.fast.length,
+      reasoning: buckets2.reasoning.length,
+      vision: buckets2.vision.length,
+      image: buckets2.image.length,
+      video: buckets2.video.length
     }
   };
 }
@@ -10235,9 +10235,9 @@ var DEFAULT_COMMERCIAL_CONFIG = {
   iapPacks: DEFAULT_IAP_PACKS,
   paymentWebhookNote: "支持支付宝/微信第三方回调 HMAC-SHA256 签名自动入账，或启用 Apple StoreKit 2 应用内购实时到账。"
 };
-function json(data, status = 200, extraHeaders = {}) {
+function json(data, status2 = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
-    status,
+    status: status2,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
@@ -12050,7 +12050,7 @@ function formatScheduleRunRow(r) {
 function formatScheduleRecord(r, runs = []) {
   const tz = normalizeScheduleTimezone(r.timezone || "Asia/Shanghai");
   const nextRunEpoch = Number(r.next_run_epoch || 0);
-  const status = String(r.status || (r.enabled ? "active" : "paused"));
+  const status2 = String(r.status || (r.enabled ? "active" : "paused"));
   return {
     id: r.id,
     title: r.title,
@@ -12063,8 +12063,8 @@ function formatScheduleRecord(r, runs = []) {
     scheduleMinute: Number(r.schedule_minute ?? 30),
     scheduleWeekday: Number(r.schedule_weekday ?? 2),
     executionMode: String(r.execution_mode || "ai_run"),
-    status,
-    enabled: Boolean(r.enabled) && status === "active",
+    status: status2,
+    enabled: Boolean(r.enabled) && status2 === "active",
     nextRunEpoch,
     nextRunBeijingText: nextRunEpoch > 0 ? formatEpochInTimezone(nextRunEpoch, "Asia/Shanghai") : "",
     supportsLockScreenCloudExecution: true,
@@ -12103,18 +12103,18 @@ async function handleUpsertSchedule(request, env) {
   if (!id || !title || !prompt) return json({ error: "缺少定时任务必填字段。" }, 400);
   const requestedStatus = String(body.status || "").trim().toLowerCase();
   const enabledFlag = body.enabled !== void 0 ? Boolean(body.enabled) : requestedStatus !== "paused" && requestedStatus !== "cancelled";
-  let status = "active";
+  let status2 = "active";
   if (requestedStatus === "cancelled") {
-    status = "cancelled";
+    status2 = "cancelled";
   } else if (requestedStatus === "completed") {
-    status = "completed";
+    status2 = "completed";
   } else if (!enabledFlag || requestedStatus === "paused") {
-    status = "paused";
+    status2 = "paused";
   }
-  const enabled = status === "active" ? 1 : 0;
+  const enabled = status2 === "active" ? 1 : 0;
   const nowEpoch = Math.floor(Date.now() / 1e3);
   let nextRunEpoch = Math.floor(Number(body.nextRunEpoch || 0));
-  if (status === "cancelled" || status === "completed") {
+  if (status2 === "cancelled" || status2 === "completed") {
     nextRunEpoch = 0;
   } else if (recurrenceKind === "once") {
     if (!Number.isFinite(nextRunEpoch) || nextRunEpoch <= 0) {
@@ -12168,7 +12168,7 @@ async function handleUpsertSchedule(request, env) {
     scheduleMinute,
     scheduleWeekday,
     executionMode,
-    status,
+    status2,
     enabled,
     nextRunEpoch
   ).run();
@@ -12307,7 +12307,7 @@ async function recordScheduleRun(env, {
   idempotencyKey,
   scheduledForEpoch,
   executionMode,
-  status,
+  status: status2,
   modelID,
   answerText = null,
   failureReason = null,
@@ -12329,7 +12329,7 @@ async function recordScheduleRun(env, {
     idempotencyKey,
     scheduledForEpoch,
     executionMode,
-    status,
+    status2,
     modelID || "",
     answerText != null ? String(answerText).slice(0, 12e3) : null,
     failureReason != null ? String(failureReason).slice(0, 600) : null,
@@ -13139,7 +13139,7 @@ data: ${JSON.stringify(payload)}
   } catch (err) {
     if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: err?.code || "web_search_failed" });
     const code = err?.code || "upstream_error";
-    const status = Number(err?.httpStatus || (code === "timeout" ? 504 : code === "search_not_configured" ? 503 : 502));
+    const status2 = Number(err?.httpStatus || (code === "timeout" ? 504 : code === "search_not_configured" ? 503 : 502));
     const prefix = code === "timeout" ? "联网搜索服务超时" : code === "search_not_configured" ? "联网搜索未配置" : "联网搜索上游暂不可用";
     return json({
       ok: false,
@@ -13150,7 +13150,7 @@ data: ${JSON.stringify(payload)}
       provider: "",
       results: [],
       costYuan: 0
-    }, status);
+    }, status2);
   }
   if (readTopPages > 0 && results.length > 0) {
     const targets = results.slice(0, readTopPages);
@@ -14839,6 +14839,808 @@ function claudeRefusalFrame() {
 `;
 }
 
+// src/duty-hours.js
+var DAY = 86400;
+var RETENTION = 30 * DAY;
+var time = () => Math.floor(Date.now() / 1e3);
+var isID = (s) => typeof s === "string" && /^[a-f0-9]{32}$/.test(s);
+var isProof = (s) => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
+var positive = (n, max) => Number.isSafeInteger(n) && n > 0 && n <= max;
+var array = (a, max) => Array.isArray(a) && positive(a.length, max);
+var tasks = /* @__PURE__ */ new Set(["create", "status", "close", "return", "delete", "extend"]);
+var staff = /* @__PURE__ */ new Set(["form", "submit"]);
+var conflict = "填报内容已更新，请刷新后核对。";
+var ended = "本次填报已结束，请联系发起人。";
+var missing = "未找到该任务，请确认发起账号或检查是否已过保留期。";
+var HoursError = class extends Error {
+  constructor(status2, message) {
+    super(message);
+    this.status = status2;
+  }
+};
+function fail(status2, message) {
+  throw new HoursError(status2, message);
+}
+function invalid2() {
+  fail(400, "填报参数无效，请核对后重试。");
+}
+function respond(data, status2 = 200) {
+  return Response.json(data, { status: status2, headers: {
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin"
+  } });
+}
+async function digest(value) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(buf), (n) => n.toString(16).padStart(2, "0")).join("");
+}
+async function readBody(request, max) {
+  if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    fail(415, "请使用 JSON 提交。");
+  }
+  if (!request.body) invalid2();
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let count = 0, text = "";
+  try {
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      count += value.byteLength;
+      if (count > max) {
+        await reader.cancel();
+        fail(413, "数据过大，请分批创建任务。");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    const body = JSON.parse(text + decoder.decode());
+    if (!isID(body?.id)) invalid2();
+    return body;
+  } catch (error) {
+    if (error instanceof HoursError) throw error;
+    invalid2();
+  }
+}
+var ready = /* @__PURE__ */ new WeakSet();
+async function hasSchema(db) {
+  if (ready.has(db)) return true;
+  if (!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='duty_hours_tasks'").first()) return false;
+  ready.add(db);
+  return true;
+}
+async function ensureSchema(db) {
+  if (await hasSchema(db)) return;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS duty_hours_tasks (
+      id TEXT PRIMARY KEY, owner TEXT NOT NULL, signature TEXT, months TEXT NOT NULL,
+      deadline INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0)`),
+    db.prepare("CREATE INDEX IF NOT EXISTS duty_hours_owner ON duty_hours_tasks(owner, deadline)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS duty_hours_expiry ON duty_hours_tasks(deadline)"),
+    db.prepare(`CREATE TABLE IF NOT EXISTS duty_hours_members (
+      task TEXT NOT NULL REFERENCES duty_hours_tasks(id) ON DELETE CASCADE,
+      ref TEXT NOT NULL, verifier TEXT NOT NULL, box TEXT NOT NULL, lines INTEGER NOT NULL,
+      device TEXT, version INTEGER NOT NULL DEFAULT 0, submitted INTEGER NOT NULL DEFAULT 0,
+      returned INTEGER NOT NULL DEFAULT 0, entries TEXT, PRIMARY KEY(task,ref), UNIQUE(task,verifier))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS duty_hours_failures (
+      bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires INTEGER NOT NULL)`),
+    db.prepare("CREATE INDEX IF NOT EXISTS duty_hours_failures_expiry ON duty_hours_failures(expires)")
+  ]);
+  ready.add(db);
+}
+async function pruneDutyHours(env) {
+  const db = env?.DB;
+  if (!db || !await hasSchema(db)) return;
+  const now = time();
+  await db.batch([
+    db.prepare("DELETE FROM duty_hours_tasks WHERE deadline<=?").bind(now - RETENTION),
+    db.prepare("DELETE FROM duty_hours_failures WHERE expires<=?").bind(now)
+  ]);
+}
+function memberResult(row) {
+  return {
+    version: row.version,
+    submittedAt: row.submitted,
+    returned: !!row.returned,
+    values: row.entries === null ? null : JSON.parse(row.entries)
+  };
+}
+async function status(db, owner, id) {
+  const now = time();
+  const { results } = await db.prepare(
+    `
+    SELECT t.deadline,t.closed,m.ref,m.version,m.submitted,m.returned,m.entries
+    FROM duty_hours_tasks t JOIN duty_hours_members m ON m.task=t.id
+    WHERE t.id=? AND t.owner=? AND t.signature IS NOT NULL AND t.deadline>? ORDER BY m.ref`
+  ).bind(id, owner, now - RETENTION).all();
+  const task = results[0];
+  if (!task) fail(404, missing);
+  return {
+    id,
+    closed: !!task.closed,
+    deadline: task.deadline,
+    members: results.map((r) => ({ ref: r.ref, ...memberResult(r) }))
+  };
+}
+function validBox(box) {
+  if (typeof box !== "string" || box.length < 40 || box.length > 262144 || box.length % 4) return false;
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(box);
+}
+function validateDeadline(deadline, now) {
+  if (!Number.isSafeInteger(deadline) || deadline <= now || deadline > now + 180 * DAY) {
+    fail(400, "请选择未来 180 天内的截止时间。");
+  }
+}
+async function create(db, owner, { id, months, deadline, members }) {
+  const now = time();
+  if (!Number.isSafeInteger(deadline)) invalid2();
+  if (!array(months, 12) || !array(members, 200)) invalid2();
+  const calendar = months.map((m) => {
+    if (typeof m?.key !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(m.key) || !positive(m.days, 31)) invalid2();
+    return { key: m.key, days: m.days };
+  });
+  if (new Set(calendar.map((m) => m.key)).size !== months.length) invalid2();
+  const refs = /* @__PURE__ */ new Set(), proofs = /* @__PURE__ */ new Set();
+  let lines = 0;
+  for (const m of members) {
+    if (!isID(m?.ref) || !isProof(m.proof) || !validBox(m.box) || !positive(m.count, 200) || refs.has(m.ref) || proofs.has(m.proof)) invalid2();
+    refs.add(m.ref);
+    proofs.add(m.proof);
+    lines += m.count;
+  }
+  if (lines > 3e3) fail(400, "单次填报最多包含 3000 行项目。");
+  const rows = await Promise.all(members.map(async (m) => ({
+    ref: m.ref,
+    verifier: await digest("member:" + id + ":" + m.proof),
+    box: m.box,
+    count: m.count
+  })));
+  rows.sort((a, b) => a.ref < b.ref ? -1 : 1);
+  const signature = await digest(JSON.stringify([calendar, deadline, rows]));
+  const matches = () => db.prepare("SELECT 1 FROM duty_hours_tasks WHERE id=? AND owner=? AND signature=?").bind(id, owner, signature).first();
+  if (deadline <= now && await hasSchema(db) && await matches()) return status(db, owner, id);
+  validateDeadline(deadline, now);
+  await ensureSchema(db);
+  await db.batch([
+    db.prepare(`INSERT INTO duty_hours_tasks(id,owner,signature,months,deadline)
+      SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM duty_hours_tasks WHERE owner=?
+        AND signature IS NOT NULL AND deadline>?)<24 ON CONFLICT(id) DO NOTHING`).bind(id, owner, signature, JSON.stringify(calendar), deadline, owner, now - RETENTION),
+    db.prepare(`INSERT INTO duty_hours_members(task,ref,verifier,box,lines)
+      SELECT ?,json_extract(value,'$.ref'),json_extract(value,'$.verifier'),
+        json_extract(value,'$.box'),json_extract(value,'$.count') FROM json_each(?)
+      WHERE EXISTS (SELECT 1 FROM duty_hours_tasks WHERE id=? AND owner=? AND signature=?)
+      ON CONFLICT(task,ref) DO NOTHING`).bind(id, JSON.stringify(rows), id, owner, signature)
+  ]);
+  if (!await matches()) fail(409, "任务编号冲突或任务数量已达上限，请核对已有任务。");
+  return status(db, owner, id);
+}
+async function manage(db, owner, action, body) {
+  const { id, ref } = body;
+  if (action === "create") return create(db, owner, body);
+  if (!await hasSchema(db)) fail(404, missing);
+  if (action === "delete") {
+    const [deleted] = await db.batch([
+      db.prepare("UPDATE duty_hours_tasks SET signature=NULL,months='[]',closed=1 WHERE id=? AND owner=?").bind(id, owner),
+      db.prepare(`DELETE FROM duty_hours_members WHERE task=? AND EXISTS
+        (SELECT 1 FROM duty_hours_tasks WHERE id=? AND owner=? AND signature IS NULL)`).bind(id, id, owner)
+    ]);
+    if (deleted.meta.changes !== 1) fail(404, missing);
+    return { ok: true };
+  }
+  if (action === "close") {
+    await db.prepare("UPDATE duty_hours_tasks SET closed=1 WHERE id=? AND owner=?").bind(id, owner).run();
+  } else if (action === "extend") {
+    validateDeadline(body.deadline, time());
+    const updated = await db.prepare(`UPDATE duty_hours_tasks SET deadline=?
+      WHERE id=? AND owner=? AND signature IS NOT NULL AND closed=0 AND deadline<?
+        AND deadline>unixepoch()-?`).bind(body.deadline, id, owner, body.deadline, RETENTION).run();
+    if (!updated.meta.changes) fail(409, "只能延长未手动关闭且在保留期内的任务，请刷新核对截止时间。");
+  } else if (action === "return") {
+    if (!isID(ref) || !positive(body.version, Number.MAX_SAFE_INTEGER)) invalid2();
+    const updated = await db.prepare(
+      `
+      UPDATE duty_hours_members SET device=NULL,returned=1,version=version+1
+      WHERE task=? AND ref=? AND version=? AND submitted>0 AND returned=0 AND EXISTS
+      (SELECT 1 FROM duty_hours_tasks WHERE id=? AND owner=? AND closed=0 AND deadline>unixepoch())`
+    ).bind(id, ref, body.version, id, owner).run();
+    if (!updated.meta.changes) fail(409, "任务已结束或提交已变化，请刷新核对后再退回。");
+  }
+  return status(db, owner, id);
+}
+function validateSubmission(body, lines, calendar) {
+  const { values, confirm, version } = body;
+  if (!Array.isArray(values) || values.length !== lines || !Number.isSafeInteger(version) || version < 0 || typeof confirm !== "boolean") invalid2();
+  const totals = calendar.map(() => 0);
+  for (const row of values) {
+    if (!Array.isArray(row) || row.length !== calendar.length) invalid2();
+    for (let i = 0; i < row.length; i++) {
+      const n = row[i];
+      if (typeof n !== "number" || n < 0 || n > 31 || n !== Math.round(n * 100) / 100) {
+        fail(400, "每项请填 0 至 31 天，最多保留两位小数。");
+      }
+      totals[i] += Math.round(n * 100);
+    }
+  }
+  if (totals.some((t) => t > 3100)) fail(400, "每月合计不能超过 31 天。");
+  if (!confirm && totals.some((t, i) => t !== calendar[i].days * 100)) {
+    fail(422, "合计与标准天数不符，请核对后确认差异再提交。");
+  }
+}
+async function buckets(request, id) {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const slot = Math.floor(time() / 300);
+  const prefix = id + ":" + slot + ":";
+  return { network: await digest(prefix + "ip:" + ip), task: await digest(prefix + "all"), expires: (slot + 1) * 300 };
+}
+async function employee(db, request, action, body) {
+  const { id, proof, device } = body;
+  if (!isProof(proof) || !isID(device)) invalid2();
+  if (!await hasSchema(db)) fail(410, ended);
+  const [rate, verifier, binding] = await Promise.all([
+    buckets(request, id),
+    digest("member:" + id + ":" + proof),
+    digest("browser:" + id + ":" + device)
+  ]);
+  const limited = await db.prepare(`SELECT 1 FROM duty_hours_failures
+    WHERE (bucket=? AND hits>=15) OR (bucket=? AND hits>=60)`).bind(rate.network, rate.task).first();
+  if (limited) fail(429, "核对次数过多，请 5 分钟后再试。");
+  const row = await db.prepare(`
+    SELECT t.deadline,t.closed,t.months,m.box,m.lines,m.device,m.version,m.submitted,m.returned,m.entries
+    FROM duty_hours_tasks t LEFT JOIN duty_hours_members m ON m.task=t.id AND m.verifier=?
+    WHERE t.id=? AND t.signature IS NOT NULL`).bind(verifier, id).first();
+  if (!row || row.closed || row.deadline <= time()) fail(410, ended);
+  if (!row.box) {
+    await db.batch([rate.network, rate.task].map((bucket) => db.prepare(`INSERT INTO duty_hours_failures(bucket,hits,expires) VALUES(?,1,?)
+        ON CONFLICT(bucket) DO UPDATE SET hits=hits+1 WHERE hits<60`).bind(bucket, rate.expires)));
+    fail(403, "信息不匹配，请核对姓名、员工编号和填报链接。");
+  }
+  if (row.device && row.device !== binding) fail(423, "已在其他设备提交，请用原设备修改，或联系发起人退回。");
+  const months = JSON.parse(row.months);
+  const result = { months, deadline: row.deadline, box: row.box };
+  if (action === "form") {
+    if (row.returned) return { ...result, version: row.version, submittedAt: 0, returned: true, values: null };
+    return { ...result, ...memberResult(row) };
+  }
+  validateSubmission(body, row.lines, months);
+  if (row.version !== body.version) fail(409, conflict);
+  const written = await db.prepare(
+    `
+    UPDATE duty_hours_members SET device=?,entries=?,returned=0,submitted=unixepoch(),version=version+1
+    WHERE task=? AND verifier=? AND version=? AND (device IS NULL OR device=?) AND EXISTS
+      (SELECT 1 FROM duty_hours_tasks WHERE id=? AND closed=0 AND deadline>unixepoch())
+    RETURNING version,submitted,returned,entries`
+  ).bind(binding, JSON.stringify(body.values), id, verifier, body.version, binding, id).first();
+  if (!written) fail(409, conflict);
+  return { ...result, ...memberResult(written) };
+}
+async function handleDutyHours(request, env, ownerID) {
+  try {
+    const url = new URL(request.url);
+    const action = url.pathname.split("/").pop();
+    if (url.pathname !== "/v1/hours/" + action || !tasks.has(action) && !staff.has(action)) fail(404, "接口不存在。");
+    if (request.method !== "POST") fail(405, "请使用 POST 提交。");
+    const origin2 = request.headers.get("Origin");
+    if (origin2 && origin2 !== url.origin) fail(403, "请重新打开原始填报链接。");
+    if (tasks.has(action) && !(typeof ownerID === "string" && ownerID.trim())) fail(401, "请登录后管理填报。");
+    const body = await readBody(request, action === "create" ? 1572864 : 65536);
+    return respond(await (staff.has(action) ? employee(env.DB, request, action, body) : manage(env.DB, ownerID, action, body)));
+  } catch (error) {
+    if (error instanceof HoursError) return respond({ error: error.message }, error.status);
+    return respond({ error: "填报服务暂不可用，请稍后重试。" }, 503);
+  }
+}
+
+// src/duty-hours-web.js
+function dutyHoursPage() {
+  const nonce = crypto.randomUUID().replaceAll("-", "");
+  return new Response(`<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>工时填报 · Yong</title>
+<style nonce="${nonce}">
+:root {
+  --bg:#f2f5f9; --surface:#fff; --ink:#142740; --muted:#53667a; --line:#d6e0ea;
+  --accent:#006859; --soft:#ddf3ec; --positive:#006859; --action:#006859;
+  --warn:#943e13; --notice:#fff1df; --focus:#1b69cf;
+  font:100%/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  background:var(--bg); color:var(--ink); font-variant-numeric:tabular-nums;
+}
+@media(prefers-color-scheme:dark){
+  :root { --bg:#10161f; --surface:#1b2531; --ink:#f3f8ff; --muted:#b6c4d5; --line:#405266;
+    --accent:#73e4cd; --soft:#1a3939; --positive:#88e6c7; --action:#067664;
+    --warn:#ffd2ac; --notice:#462a22; --focus:#99cdff; }
+}
+* {box-sizing:border-box; min-width:0;}
+[hidden] {display:none!important;}
+body, h1,h2,p {margin:0;}
+body {overflow-wrap:anywhere;}
+main {margin:auto; max-width:40rem; padding:max(18px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));}
+p,.sub {color:var(--muted); font-size:.9rem;}
+button,input {font:inherit; color:inherit; border-radius:.8rem;}
+button {min-height:44px; cursor:pointer; background:none; border:0; color:var(--accent); font-weight:600; padding:.55rem .7rem; touch-action:manipulation;}
+button:active {opacity:.72;}
+button:disabled {opacity:.62; cursor:default;}
+button.primary {color:white; background:var(--action); width:100%; min-height:50px;}
+button.secondary {background:var(--soft); width:100%; margin-top:.75rem;}
+input:not([type=checkbox]) {width:100%; min-height:48px; display:block; background:var(--surface); padding:.65rem .8rem; border:1px solid var(--line); font-size:max(16px,1rem);}
+input::placeholder {color:var(--muted); opacity:.9;}
+input[aria-invalid=true] {border-color:var(--warn);}
+input[type=checkbox] {accent-color:var(--action); width:1.4rem; height:1.4rem; flex-shrink:0;}
+:focus-visible {outline:3px solid var(--focus); outline-offset:2px;}
+h1 {font-size:1.8rem; line-height:1.25; margin:.6rem 0 .4rem; letter-spacing:-.03em;}
+h2 {font-size:1.2rem; line-height:1.4;}
+h2:focus {outline:none;}
+.row {display:flex; flex-wrap:wrap; gap:.5rem; justify-content:space-between; align-items:center;}
+.brand {display:flex; align-items:center; gap:.6rem; color:var(--accent); font-weight:700; font-size:1rem;}
+.card {background:var(--surface); border:1px solid var(--line); border-radius:1.1rem; padding:1rem; margin-top:.9rem;}
+#login {max-width:29rem; margin:clamp(1.25rem,7vh,4rem) auto 0;}
+#login .card {margin:1.5rem 0 1rem; padding:clamp(1rem,5vw,1.6rem);}
+#login label {display:block; margin-bottom:1.2rem; font-weight:600;}
+#login input {margin-top:.45rem; font-weight:400;}
+#privacy {max-width:29rem; margin:.8rem auto; font-size:.83rem; color:var(--muted);}
+#privacy strong {color:var(--ink);}
+.alert {margin:.8rem 0; padding:.85rem; color:var(--warn); background:var(--notice); border-radius:.8rem;}
+#who {font-weight:600;}
+#meta {margin:.2rem 0 .85rem;}
+#months {display:flex; gap:.55rem; overflow:auto; padding:.4rem 4px; margin:0 -4px; scroll-padding-inline:4px;}
+#months button {background:var(--surface); color:var(--muted); text-align:left; border:1px solid var(--line); padding:.65rem .8rem; flex:1 0 8.1rem;}
+#months button[aria-pressed=true] {background:var(--soft); border-color:var(--accent); color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent);}
+#months span {display:block; font-size:.86rem; margin-top:.25rem; font-weight:500;}
+#filter {margin-top:.6rem;}
+#hint,#nothing {margin-top:.7rem;}
+#entries .card {margin-top:.65rem;}
+#entries .title {font-weight:600; margin:.25rem 0 .7rem;}
+#entries .line {display:flex; flex-wrap:wrap; gap:.55rem; align-items:center;}
+#entries .line input {flex:1 1 6rem; font-weight:600;}
+#entries .line button {font-size:.9rem; background:var(--soft); flex:0 1 auto;}
+#entries input {scroll-margin-block:6rem 12rem;}
+#totals {font-size:.9rem; font-weight:600; color:var(--accent); flex:1 1 11rem;}
+.dock .row {min-height:44px; padding-bottom:.2rem;}
+#next {padding-inline:0; font-size:.9rem;}
+#totals.problem,#months .problem {color:var(--warn);}
+.dock {position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--line); margin-top:.85rem; padding:.35rem 0 max(.6rem,env(safe-area-inset-bottom));}
+#details p {margin-top:.5rem;}
+#details .row {align-items:baseline; margin-top:.75rem; padding-top:.65rem; border-top:1px solid var(--line); font-size:.93rem;}
+#details .row span {flex:1 1 10rem;}
+#details .row b {color:var(--positive);}
+#agreement {display:flex; gap:.55rem; align-items:center;}
+#reviewPane .actions {display:grid; grid-template-columns:1fr 2fr; gap:.6rem; margin-top:.8rem;}
+#done {text-align:center; padding:1.35rem .75rem;}
+#done h2 {color:var(--positive); font-size:1.55rem;}
+#done p {margin:.5rem 0;}
+@media(max-height:510px) { .dock {position:static;} }
+@media(min-width:500px){ main {padding-inline:24px;} }
+</style>
+</head>
+<body>
+<main>
+<header class="row">
+ <div class="brand"><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true" fill="none">
+  <rect width="32" height="32" rx="9" fill="var(--action)"/><path d="M9 12h14M12 7v4m8-4v4M9 9h14v15H9zM13 18l2 2 4-4" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+ </svg>Yong · 部门工作台</div>
+ <button id="exit" hidden>切换人员</button>
+</header>
+<noscript>请启用 JavaScript 后重新打开填报链接。</noscript>
+<section id="login">
+ <h1>工时填报</h1>
+ <p>填写本人信息，查看分配给你的项目。</p>
+ <form id="identity" class="card" method="post" autocomplete="off">
+  <label>姓名<input id="name" required maxlength="80" placeholder="请输入姓名" enterkeyhint="next"></label>
+  <label>员工编号<input id="employee" required maxlength="80" autocapitalize="off" spellcheck="false" placeholder="请输入完整工号，保留开头的 0" enterkeyhint="go"></label>
+  <button class="primary" id="open" disabled>查看我的项目</button>
+ </form>
+</section>
+<div id="status" class="alert" role="alert" tabindex="-1" hidden></div>
+<button id="reload" class="secondary" hidden>重新核对提交状态</button>
+<p id="privacy"><strong>仅供部门内部使用。</strong>请妥善保管链接，勿转发给无关人员。提交后请用同一设备和浏览器修改，换机请联系负责人退回。</p>
+<section id="task" hidden>
+ <h1 id="who"></h1>
+ <p id="meta"></p>
+ <section id="edit" hidden>
+  <h2 id="editorTitle" tabindex="-1">分配出勤天数</h2>
+  <div id="months" role="group" aria-label="选择填报月份"></div>
+  <p id="hint">空白按 0 天计算，最多两位小数。点「填余」把当月余数分给该项目。</p>
+  <input type="search" id="filter" hidden aria-label="筛选项目" placeholder="搜索项目名称或编号" autocomplete="off">
+  <div id="entries"></div>
+  <p id="nothing" hidden>没有匹配的项目，试试其他关键词。</p>
+  <div class="dock">
+   <div class="row"><div id="totals" aria-live="polite"></div><button id="next" hidden>下一月 ›</button></div>
+   <button id="review" class="primary">核对全部月份</button>
+  </div>
+ </section>
+ <section id="reviewPane" hidden>
+  <div id="done" class="card" hidden role="status">
+   <h2 tabindex="-1">已提交</h2>
+   <p id="receipt"></p>
+   <button id="modify" class="secondary">修改填报</button>
+  </div>
+  <h2 id="reviewTitle" tabindex="-1">核对出勤天数</h2>
+  <div id="details"></div>
+  <div id="check">
+   <label id="agreement" class="alert" hidden><input type="checkbox" id="confirm"><span id="reason"></span></label>
+   <p id="lock">提交后计入部门汇总。截止前可用此浏览器修改。</p>
+   <div class="actions"><button id="back">返回修改</button><button id="send" class="primary">确认提交</button></div>
+  </div>
+ </section>
+</section>
+</main>
+<script nonce="${nonce}">${employeeClient}<\/script>
+</body>
+</html>`, { headers: {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Content-Security-Policy": "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'"
+  } });
+}
+var employeeClient = String.raw`
+"use strict";
+(function () {
+  const $ = id => document.getElementById(id);
+  const id = (location.pathname.match(/^\/hours\/([0-9a-f]{32})\/?$/) || [])[1];
+  const secret = location.hash.slice(1);
+  const digest = text => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const hex = data => Array.from(new Uint8Array(data), v => v.toString(16).padStart(2, "0")).join("");
+  const days = hundredths => String(hundredths / 100);
+  const label = m => m.key.replace("-", "年") + "月";
+  const stamp = seconds => new Date((seconds + 28800) * 1000).toISOString().slice(0,16).replace("T", " ");
+  let auth, record, projects, inputs, month, pending = false, dirty = false;
+  const node = (tag, text, className) => {
+    const n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    if (className) n.className = className;
+    return n;
+  };
+
+  // Integer hundredths are used up to the API boundary, including autofill.
+  function units(raw) {
+    const text = String(raw).trim().replace(/[。．,，]/g, ".");
+    if (!text) return 0;
+    if (!/^(?:[0-9]+(?:\.[0-9]{0,2})?|\.[0-9]{1,2})$/.test(text)) return NaN;
+    const value = Math.round(Number(text) * 100);
+    return value <= 3100 ? value : NaN;
+  }
+
+  function deviceID() {
+    const k = "yong.hours.device." + id;
+    try {
+      let value = localStorage.getItem(k);
+      if (!value || !/^[a-f0-9]{32}$/.test(value)) {
+        value = hex(crypto.getRandomValues(new Uint8Array(16)));
+        localStorage.setItem(k, value);
+        if (localStorage.getItem(k) !== value) throw new Error();
+      }
+      return value;
+    } catch {
+      throw new Error("此浏览器无法保留设备信息，请退出无痕模式或允许网站存储后再试。");
+    }
+  }
+
+  async function unlock(box, suffix) {
+    try {
+      const data = Uint8Array.from(atob(box), c => c.charCodeAt(0));
+      const key = await crypto.subtle.importKey("raw", await digest("key:" + suffix), "AES-GCM", false, ["decrypt"]);
+      const bytes = await crypto.subtle.decrypt({name:"AES-GCM", iv:data.slice(0,12)}, key, data.slice(12));
+      const rows = JSON.parse(new TextDecoder().decode(bytes));
+      if (!Array.isArray(rows) || !rows.length ||
+          !rows.every(r => typeof r.title === "string" && typeof r.code === "string")) throw new Error();
+      return rows;
+    } catch {
+      throw new Error("未能打开项目清单，请核对姓名、工号和原始链接。");
+    }
+  }
+
+  function validForm(data, count) {
+    return data && Array.isArray(data.months) && data.months.length &&
+      data.months.every(m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m.key) && Number.isInteger(m.days) && m.days >= 0 && m.days <= 31) &&
+      Number.isSafeInteger(data.version) && Number.isSafeInteger(data.deadline) &&
+      Number.isSafeInteger(data.submittedAt) && typeof data.returned === "boolean" &&
+      (data.values === null ? !data.submittedAt : Array.isArray(data.values) && data.values.length === count &&
+        data.values.every(row => Array.isArray(row) && row.length === data.months.length &&
+          row.every(v => typeof v === "number" && Number.isFinite(units(v)))));
+  }
+
+  async function request(route, payload) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18000);
+    let response, data;
+    try {
+      response = await fetch("/v1/hours/" + route, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload),
+        signal:controller.signal, redirect:"error", credentials:"omit", cache:"no-store", referrerPolicy:"origin"
+      });
+      data = await response.json();
+    } catch {
+      throw new Error("网络中断或服务暂不可用，请检查网络后重试。");
+    } finally { clearTimeout(timer); }
+    if (!response.ok) {
+      const msg = data && typeof data.error === "string" ? data.error : "填报请求未成功，请稍后再试。";
+      const error = new Error(msg);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function alertUser(message, canReload) {
+    $("status").textContent = message || "";
+    $("status").hidden = !message;
+    $("reload").hidden = !canReload;
+    if (message) {
+      $("status").focus();
+      $("status").scrollIntoView({block:"center"});
+    }
+  }
+
+  function busy(value) {
+    pending = value;
+    for (const item of ["open","exit","send","back","reload","confirm","name","employee"]) $(item).disabled = value;
+    $("open").textContent = value ? "正在核对…" : "查看我的项目";
+    $("send").textContent = value ? "正在核对…" : "确认提交";
+    $("send").disabled = pending || (!$("agreement").hidden && !$("confirm").checked);
+  }
+
+  function sessionReset() {
+    if (pending || (dirty && !window.confirm("切换后将清除未提交的填写内容，继续吗？"))) return;
+    auth = record = projects = inputs = null;
+    dirty = false;
+    $("identity").reset();
+    $("filter").value = "";
+    $("who").textContent = $("meta").textContent = $("receipt").textContent = $("reason").textContent = $("totals").textContent = "";
+    for (const id of ["months","entries","details"]) $(id).replaceChildren();
+    $("exit").hidden = $("task").hidden = true;
+    $("login").hidden = $("privacy").hidden = false;
+    alertUser();
+    window.scrollTo(0,0);
+  }
+
+  function populate(data) {
+    record = data;
+    inputs = projects.map((_,i) => data.months.map((_,j) =>
+      data.values && data.values[i][j] !== 0 ? String(data.values[i][j]) : ""));
+    month = 0;
+    dirty = false;
+    $("meta").textContent = projects.length + " 个项目 · 截止 " + stamp(record.deadline) + "（北京时间）";
+    $("login").hidden = $("privacy").hidden = true;
+    $("task").hidden = $("exit").hidden = false;
+    $("filter").hidden = projects.length < 6;
+    $("filter").value = "";
+    if (record.submittedAt && !record.returned) showReview(true);
+    else showEditor();
+  }
+
+  async function openForm(event) {
+    event.preventDefault();
+    if (pending || $("open").disabled || auth) return;
+    const name = $("name").value.trim(), number = $("employee").value.trim();
+    if (!name || !number) return alertUser("请填写本人姓名和完整员工编号。");
+    alertUser();
+    busy(true);
+    try {
+      const suffix = secret + ":" + name + ":" + number;
+      const identity = {id, device:deviceID(), proof:hex(await digest("proof:" + suffix))};
+      const data = await request("form", identity);
+      const rows = await unlock(data.box, suffix);
+      if (!validForm(data, rows.length)) throw new Error("项目和月份没有匹配，请联系负责人核对。");
+      projects = rows;
+      auth = identity;
+      $("who").textContent = name + "的工时";
+      $("identity").reset();
+      populate(data);
+    } catch (error) { alertUser(error.message); }
+    finally { busy(false); }
+  }
+
+  const total = index => inputs.reduce((sum,row) => sum + units(row[index]), 0);
+  const target = index => record.months[index].days * 100;
+  const projectLabel = p => p.code + " · " + p.title;
+  function calculate() {
+    const sums = record.months.map((_,j) => total(j));
+    const sum = sums[month], delta = target(month) - sum;
+    const invalid = sums.findIndex(n => !Number.isFinite(n) || n > 3100);
+    sums.forEach((value,j) => {
+      const tab = $("months").children[j];
+      const info = tab.querySelector("span");
+      info.textContent = Number.isFinite(value) ? days(value) + " / " + record.months[j].days + " 天" : "请核对输入";
+      info.classList.toggle("problem", value !== target(j));
+      tab.setAttribute("aria-pressed", String(month === j));
+    });
+    for (let i = 0; i < projects.length; i++) {
+      const item = $("entries").children[i];
+      const value = units(inputs[i][month]);
+      const remaining = target(month) - sum + value;
+      const action = item.querySelector("button");
+      item.querySelector("input").setAttribute("aria-invalid", String(!Number.isFinite(value)));
+      action.disabled = !(remaining >= 0 && remaining !== value);
+      action.textContent = delta === 0 ? "已分完" : remaining >= 0 ? "填余 " + days(remaining) + " 天" : "填余";
+    }
+    $("totals").classList.toggle("problem", invalid >= 0 || delta < 0);
+    $("totals").textContent = invalid >= 0 ? label(record.months[invalid]) +
+      (Number.isFinite(sums[invalid]) ? "合计不能超过 31 天" : "请输入 0 至 31 天，最多两位小数") :
+      label(record.months[month]) + " · 合计 " + days(sum) + " 天 · " +
+      (delta === 0 ? "已分配完" : delta > 0 ? "还差 " + days(delta) + " 天" : "多填 " + days(-delta) + " 天");
+    $("review").disabled = invalid >= 0;
+  }
+
+  function filterProjects() {
+    const q = $("filter").value.trim().toLowerCase();
+    let count = 0;
+    projects.forEach((p,i) => {
+      const visible = projectLabel(p).toLowerCase().includes(q);
+      $("entries").children[i].hidden = !visible;
+      if (visible) count++;
+    });
+    $("nothing").hidden = count > 0;
+  }
+
+  function selectMonth(index) {
+    month = index;
+    $("next").hidden = index + 1 >= record.months.length;
+    $("entries").replaceChildren();
+    projects.forEach((p,i) => {
+      const card = node("div", null, "card");
+      const row = node("div", null, "line");
+      const title = node("div", p.title, "title");
+      const field = node("input");
+      field.inputMode = "decimal";
+      field.autocomplete = "off";
+      field.value = inputs[i][month];
+      field.placeholder = "0";
+      field.setAttribute("aria-label", label(record.months[month]) + " " + projectLabel(p) + " 出勤天数");
+      field.oninput = () => {
+        inputs[i][index] = field.value;
+        dirty = true;
+        calculate();
+      };
+      const fill = node("button");
+      fill.setAttribute("aria-label", "将当月剩余天数分配给 " + projectLabel(p));
+      fill.onclick = () => {
+        const remaining = target(index) - total(index) + units(field.value);
+        if (remaining >= 0 && remaining <= 3100) {
+          field.value = days(remaining);
+          field.oninput();
+        }
+      };
+      row.append(field, node("span","天"), fill);
+      card.append(node("div", p.code, "sub"), title, row);
+      $("entries").append(card);
+    });
+    calculate();
+    filterProjects();
+  }
+
+  function showEditor() {
+    alertUser();
+    $("edit").hidden = false;
+    $("reviewPane").hidden = true;
+    $("editorTitle").textContent = record.returned ? "已退回，请重新填写全部月份" : "分配出勤天数";
+    $("months").replaceChildren();
+    record.months.forEach((m,index) => {
+      const tab = node("button",label(m));
+      tab.append(node("span"));
+      tab.onclick = () => selectMonth(index);
+      $("months").append(tab);
+    });
+    selectMonth(month);
+    $("months").children[month].scrollIntoView({inline:"nearest",block:"nearest"});
+    $("editorTitle").focus();
+    window.scrollTo(0,0);
+  }
+
+  function showReview(saved) {
+    if (pending && !saved) return;
+    alertUser();
+    $("edit").hidden = true;
+    $("reviewPane").hidden = false;
+    $("details").replaceChildren();
+    $("done").hidden = !saved;
+    $("check").hidden = $("reviewTitle").hidden = saved;
+    const deviations = [];
+    record.months.forEach((m,index) => {
+      const sum = total(index);
+      const card = node("section", null, "card");
+      card.append(node("h2", label(m) + " · " + days(sum) + "\u00a0天"));
+      const count = inputs.filter(v => units(v[index]) > 0).length;
+      card.append(node("p", "核对天数 " + m.days + " 天 · " + count + " 个项目有出勤，其余按 0 天计算"));
+      if (sum !== target(index)) deviations.push(label(m));
+      projects.forEach((p,i) => {
+        const n = units(inputs[i][index]);
+        if (!n) return;
+        const item = node("div",null,"row");
+        item.append(node("span",projectLabel(p)),node("b",days(n) + " 天"));
+        card.append(item);
+      });
+      $("details").append(card);
+    });
+    $("agreement").hidden = !deviations.length;
+    $("reason").textContent = deviations.join("、") + "的合计与核对天数不同。我已核对，确认按实际出勤提交。";
+    $("confirm").checked = false;
+    $("send").disabled = deviations.length > 0;
+    if (saved) {
+      $("receipt").textContent = stamp(record.submittedAt) + "（北京时间）已计入部门汇总。";
+      $("done").querySelector("h2").focus();
+    } else {
+      $("reviewTitle").focus();
+    }
+    window.scrollTo(0,0);
+  }
+
+  // A timeout may occur after a successful write. Re-read only; never replay a POST automatically.
+  async function reconcile() {
+    if (pending) return;
+    busy(true);
+    try {
+      const data = await request("form", auth);
+      if (!validForm(data, projects.length) || data.box !== record.box) throw new Error("无法核对本人项目，请重新打开链接。");
+      if (data.version === record.version && data.returned === record.returned) {
+        alertUser("尚未收到本次提交，已保留填写内容。核对后可再次提交。");
+      } else if (window.confirm("服务器记录已有变化。要载入最新记录并替换本页填写内容吗？")) {
+        populate(data);
+      }
+    } catch (error) { alertUser(error.message, true); }
+    finally { busy(false); }
+  }
+
+  async function submit() {
+    if (pending || $("send").disabled || $("check").hidden || $("reviewPane").hidden) return;
+    alertUser();
+    busy(true);
+    try {
+      const values = inputs.map(row => row.map(raw => units(raw) / 100));
+      const data = await request("submit", { ...auth, version:record.version, values, confirm:$("confirm").checked });
+      if (!validForm(data, projects.length) || data.box !== record.box || !data.submittedAt ||
+          data.returned || data.version <= record.version) throw new Error("未能确认提交结果，请先核对状态。");
+      populate(data);
+    } catch (error) {
+      const uncertain = !error.status || error.status >= 500;
+      alertUser(uncertain ? "提交结果未确认，请先核对提交状态。" : error.message, uncertain || error.status === 409);
+    } finally { busy(false); }
+  }
+
+  if (!id || !/^[a-f0-9]{64}$/.test(secret)) {
+    $("login").hidden = true;
+    alertUser("填报链接不完整。请复制群消息中的完整链接（含 # 和后面的内容），在浏览器中打开，或请负责人重新分享。");
+    return;
+  }
+  if (!window.crypto || !crypto.subtle || !window.TextEncoder || !window.AbortController) {
+    $("login").hidden = true;
+    alertUser("当前浏览器不支持安全填报，请更新微信，或复制完整链接到系统浏览器打开。");
+    return;
+  }
+  $("identity").onsubmit = openForm;
+  $("open").disabled = false;
+  $("exit").onclick = sessionReset;
+  $("next").onclick = () => {
+    if (month + 1 >= record.months.length) return;
+    $("filter").value = "";
+    selectMonth(month + 1);
+    const tab = $("months").children[month];
+    tab.focus();
+    tab.scrollIntoView({inline:"nearest",block:"start"});
+  };
+  $("filter").oninput = filterProjects;
+  $("review").onclick = () => showReview(false);
+  $("modify").onclick = $("back").onclick = showEditor;
+  $("confirm").onchange = () => { $("send").disabled = pending || !$("confirm").checked; };
+  $("send").onclick = submit;
+  $("reload").onclick = reconcile;
+  window.addEventListener("beforeunload", event => {
+    if (dirty && !pending) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+  window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+})();
+`;
+
 // src/testing.js
 var origin = "https://wumind-bulling-gateway-test.wuyong9494.workers.dev";
 var testing_default = {
@@ -14849,13 +15651,31 @@ var testing_default = {
     if (!env.DB) {
       return Response.json({ error: "Testing database unavailable" }, { status: 503 });
     }
+    const path = new URL(request.url).pathname;
+    if (request.method === "GET" && /^\/hours\/[a-f0-9]{32}$/.test(path)) return dutyHoursPage();
+    if (path.startsWith("/v1/hours/")) {
+      let owner = null;
+      if (path !== "/v1/hours/form" && path !== "/v1/hours/submit") {
+        try {
+          const user = await authenticateUser(request, env);
+          if (user && user.registered_role !== "externalUser" && !/^Bearer\s+wm_ext_/i.test(request.headers.get("Authorization") || "")) owner = user.id;
+        } catch {
+          return Response.json({ error: "请稍后重新连接。" }, { status: 503 });
+        }
+      }
+      return handleDutyHours(request, env, owner);
+    }
     return index_default.fetch(request, { ...env, ALLOW_APPLE_PRODUCTION_IAP: "false" }, ctx);
   },
   scheduled(event, env, ctx) {
     if (env.WUMIND_TEST_SCHEDULES_ENABLED === "true") {
+      ctx.waitUntil(pruneDutyHours(env));
       return index_default.scheduled(event, { ...env, ALLOW_APPLE_PRODUCTION_IAP: "false" }, ctx);
     }
-    ctx.waitUntil(ensureSchemaUpgraded(env).then(() => pruneExpiredOperationalRows(env)));
+    ctx.waitUntil(Promise.all([
+      ensureSchemaUpgraded(env).then(() => pruneExpiredOperationalRows(env)),
+      pruneDutyHours(env)
+    ]));
   }
 };
 export {

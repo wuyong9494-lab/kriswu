@@ -1,0 +1,188 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { runInNewContext } from "node:vm";
+import { dutyHoursPage } from "../src/duty-hours-web.js";
+
+const script = html => html.match(/<script nonce="[^"]+">([\s\S]+?)<\/script>/)[1];
+const random = () => randomBytes(16).toString("hex");
+const id = random(), secret = random() + random();
+const path = "/hours/" + id;
+
+test("the landing page is self-contained and has fresh CSP nonces, no cache or referrer", async () => {
+  const response = dutyHoursPage();
+  const html = await response.text();
+  const csp = response.headers.get("content-security-policy");
+  assert.notEqual(csp, dutyHoursPage().headers.get("content-security-policy"));
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /form-action 'none'/);
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /connect-src 'self'/);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  for (const type of ["style", "script"]) {
+    const nonce = html.match(new RegExp('<' + type + ' nonce="(\\w+)">'))[1];
+    assert.ok(csp.includes(type + "-src 'nonce-" + nonce + "'"));
+  }
+  assert.doesNotMatch(html, /innerHTML|outerHTML|document\.write|sendBeacon|https?:\/\//);
+  assert.match(html, /viewport-fit=cover/);
+});
+
+function boot(client, hash) {
+  const elements = {};
+  const getElementById = name => elements[name] ||= {
+    disabled: true, focus() {}, scrollIntoView() {}, reset() {},
+  };
+  const storage = new Map(), sent = [];
+  runInNewContext(client, {
+    document: { getElementById }, location: { pathname: path, hash },
+    crypto, TextEncoder, AbortController, clearTimeout, setTimeout,
+    window: { crypto, TextEncoder, AbortController, addEventListener() {} },
+    localStorage: { getItem:k => storage.get(k), setItem:(k,v) => storage.set(k,v) },
+    fetch: async (url, opts) => {
+      sent.push({url,body:JSON.parse(opts.body)});
+      return Response.json({error:"核对失败"},{status:403});
+    },
+  });
+  return { getElementById, elements, storage, sent };
+}
+
+test("stripped links stop before collecting identity, with recovery instructions", async () => {
+  const client = script(await dutyHoursPage().text());
+  for (const fragment of ["", "#", "#" + secret.slice(1), "#" + secret + "?fake"]) {
+    const { elements, storage, sent } = boot(client, fragment);
+    assert.equal(elements.login.hidden, true);
+    assert.match(elements.status.textContent, /完整链接/);
+    assert.equal(sent.length + storage.size, 0);
+  }
+});
+
+test("only the proof and scoped device token accompany a form request; leading zeros survive", async () => {
+  const { elements, getElementById: $, storage, sent } = boot(script(await dutyHoursPage().text()), "#" + secret);
+  $("name").value = " 测试人员 ";
+  $("employee").value = " 0012 ";
+  const open = () => elements.identity.onsubmit({preventDefault() {}});
+  await Promise.all([open(), open()]);
+  assert.equal(sent.length, 1);
+  const { body, url } = sent[0];
+  assert.equal(url, "/v1/hours/form");
+  assert.match(body.device, /^[a-f0-9]{32}$/);
+  const proof = createHash("sha256").update("proof:" + secret + ":测试人员:0012").digest("hex");
+  assert.deepEqual(body, {device:body.device, id, proof});
+  assert.deepEqual([...storage.values()], [body.device]);
+  assert.equal(elements.status.textContent, "核对失败");
+  await open();
+  assert.deepEqual(sent[1].body, body);
+});
+
+// Optional full integration. No real identities, credentials or network.
+// HOURS_CHROMIUM=/usr/bin/chromium node --test test/duty-hours-web.test.mjs
+test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS_CHROMIUM, timeout: 45000 }, async t => {
+  const { chromium } = createRequire(import.meta.url)("playwright");
+  const { DatabaseSync } = await import("node:sqlite");
+  const { makeEnv } = await import("./media-fixture.mjs");
+  const { handleDutyHours } = await import("../src/duty-hours.js");
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const { DB } = makeEnv(sqlite);
+  const origin = "https://hours.invalid";
+  const owner = random(), ref = random();
+  async function manage(action, params) {
+    const r = await handleDutyHours(new Request(origin + "/v1/hours/" + action, {
+      method:"POST",body:JSON.stringify({id,...params}),headers:{"Content-Type":"application/json"}
+    }), { DB }, owner);
+    assert.equal(r.status, 200);
+    return r.json();
+  }
+  const suffix = secret + ":测试人员:0012";
+  const proof = createHash("sha256").update("proof:" + suffix).digest("hex");
+  const key = createHash("sha256").update("key:" + suffix).digest();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm",key,iv);
+  const projects = Array.from({length:7},(_,i) => ({code:"P00" + i,title:"测试项目 " + i}));
+  projects[1].title = "<img src=x>项目二";
+  const box = Buffer.concat([iv,cipher.update(JSON.stringify(projects)),cipher.final(),cipher.getAuthTag()]).toString("base64");
+  await manage("create", {deadline:Math.floor(Date.now()/1000)+3600, members:[{ref,proof,box,count:7}],
+    months:[{key:"2026-11",days:21},{key:"2026-12",days:23}]});
+  const browser = await chromium.launch({executablePath:process.env.HOURS_CHROMIUM});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:360,height:780}, isMobile:true, hasTouch:true});
+  page.setDefaultTimeout(4000);
+  const problems = [];
+  page.on("pageerror", e=>problems.push(e.message));
+  let submissions = 0, drop = false;
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    let response;
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === path) response = dutyHoursPage();
+    else if (["/v1/hours/form","/v1/hours/submit"].includes(url.pathname)) {
+      const headers = await req.allHeaders();
+      if (headers.origin !== origin || (headers.referer && headers.referer !== origin + "/")) problems.push("Unexpected request origin or referrer");
+      response = await handleDutyHours(new Request(url, {
+        method:req.method(),headers,body:req.postData(),
+      }), {DB}, null);
+      if (url.pathname.endsWith("/submit")) {
+        submissions++;
+        if (drop) return route.abort();
+      }
+    } else return route.abort();
+    await route.fulfill({status:response.status,body:await response.text(),headers:Object.fromEntries(response.headers)});
+  });
+  const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const open = async () => {
+    await page.fill("#name","测试人员");
+    await page.fill("#employee","0012");
+    await page.click("#open");
+  };
+  await page.goto(origin + path + "#" + secret);
+  await fits();
+  await open();
+  await page.waitForSelector("#edit");
+  await fits();
+  assert.equal(await page.locator("#entries img").count(),0);
+  const fields = page.locator("#entries input");
+  await fields.first().fill("1.125");
+  assert.ok(await page.isDisabled("#review"));
+  await fields.first().fill("1.25");
+  await page.locator("#entries button").nth(1).click();
+  assert.equal(await fields.nth(1).inputValue(),"19.75");
+  await page.click("#next");
+  assert.equal(await page.locator("#months button").nth(1).getAttribute("aria-pressed"),"true");
+  await page.fill("#filter","P003");
+  await page.locator("#entries button:visible").click();
+  await page.fill("#filter","");
+  assert.equal(await fields.nth(3).inputValue(),"23");
+  await page.click("#review");
+  assert.ok(await page.isHidden("#agreement"));
+  await page.click("#send");
+  await page.waitForSelector("#done");
+  assert.equal(submissions,1);
+  const member = (await manage("status")).members[0];
+  assert.deepEqual(member.values.slice(0,4), [[1.25,0],[19.75,0],[0,0],[0,23]]);
+  await manage("return",{ref,version:member.version});
+  await page.click("#exit");
+  await open();
+  await page.waitForSelector("#edit");
+  assert.match(await page.innerText("#editorTitle"),/退回/);
+  assert.equal(await fields.first().inputValue(),"");
+  await page.emulateMedia({colorScheme:"dark"});
+  await page.setViewportSize({width:320,height:620});
+  await page.evaluate(() => document.documentElement.style.fontSize = "22px");
+  await fits();
+  await fields.first().fill(".25");
+  await page.click("#review");
+  await fits();
+  assert.ok(await page.isDisabled("#send"));
+  await page.check("#confirm");
+  drop = true;
+  await page.click("#send");
+  await page.waitForSelector("#reload");
+  page.once("dialog", dialog => dialog.accept());
+  await page.click("#reload");
+  await page.waitForSelector("#done");
+  assert.equal(submissions,2);
+  assert.deepEqual(problems,[]);
+});
