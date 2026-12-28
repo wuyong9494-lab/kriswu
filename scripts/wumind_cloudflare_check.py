@@ -45,6 +45,45 @@ def active_version(api, account, worker):
     return versions[0].get("version_id")
 
 
+def search_state(bindings):
+    """Classify binding names/types only. Never log names, provider choice or values."""
+    names = {name for name, kind in bindings if isinstance(name, str)}
+    if any(name in SEARCH and kind == "secret_text" for name, kind in bindings):
+        return "recognized"
+    if names & SEARCH:
+        return "unexpected binding type"
+    if any(re.search(r"TAVILY|BRAVE|SERPER|SERPAPI|EXA_API|BING_SEARCH|SEARCH.*(KEY|TOKEN)", name, re.I)
+           for name in names):
+        return "unrecognized search-related name"
+    return "absent"
+
+
+def audit_search_history(api, target):
+    # Only in the explicit read-only inspection. One bounded page of version
+    # metadata includes drafts. Do not claim all these versions received traffic.
+    page = api.workers.scripts.versions.list(TEST, account_id=target.account)
+    versions = page.result.items[:10]
+    counts = {}
+    checked = set()
+    for item in versions:
+        version = item.id
+        if version in checked:
+            continue
+        require(isinstance(version, str) and re.fullmatch(
+            r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", version), "Invalid Cloudflare version metadata.")
+        checked.add(version)
+        path = f"/accounts/{target.account}/workers/scripts/{TEST}/versions/{version}"
+        data = api.get(path, cast_to=dict[str, object])["result"]
+        bindings = data["resources"].get("bindings")
+        require(data.get("id") == version and isinstance(bindings, list), "Invalid Cloudflare binding metadata.")
+        state = search_state([(b.get("name"), b.get("type")) for b in bindings])
+        if version == target.version:
+            print("Cloudflare check active test version search:", state)
+        else:
+            counts[state] = counts.get(state, 0) + 1
+    print("Cloudflare check other test versions:", sum(counts.values()), counts)
+
+
 def bound_database(api, account, worker):
     version = active_version(api, account, worker)
     settings = api.workers.scripts.script_and_version_settings.get(worker, account_id=account)
@@ -65,7 +104,7 @@ def bound_database(api, account, worker):
     # parameter. The database contents and query APIs are never used.
     db = api.d1.database.get(db_id, account_id=account)
     require(identifier(db.uuid) == db_id and db.name, "D1 binding does not match the account database.")
-    return db_id, db.name, version, frozenset((b.name, b.type) for b in bindings) if worker == TEST else None
+    return db_id, db.name, version, frozenset((getattr(b, "name", None), b.type) for b in bindings)
 
 
 def isolated_target(api, env):
@@ -90,7 +129,7 @@ def isolated_target(api, env):
     candidate = "https://" + TEST + "." + domain + ".workers.dev"
     testing_url(dict(env, WUMIND_TEST_GATEWAY_URL=candidate))
     test_id, test_name, version, bindings = bound_database(api, account, TEST)
-    prod_id, prod_name, _, _ = bound_database(api, account, LIVE)
+    prod_id, prod_name, _, prod_bindings = bound_database(api, account, LIVE)
     require(test_id != prod_id and test_name.casefold() != prod_name.casefold(),
             "Testing D1 is shared with production.")
     # wrangler.toml is a sample (its database_id is a placeholder). Anchor the
@@ -104,7 +143,12 @@ def isolated_target(api, env):
     print("Cloudflare check independent D1 UUIDs and testing label confirmed.")
     configured = env.get("WUMIND_TEST_GATEWAY_URL", "")
     require(not configured or configured.rstrip("/") == candidate, "Configured testing URL differs from Cloudflare.")
-    return Target(candidate, account, test_id, version, bindings)
+    target = Target(candidate, account, test_id, version, bindings)
+    if env.get("INSPECT_SEARCH_BINDINGS") == "true":
+        print("Cloudflare check test search metadata:", search_state(bindings))
+        print("Cloudflare check reference search metadata:", search_state(prod_bindings))
+        audit_search_history(api, target)
+    return target
 
 
 def inspect(api, env):

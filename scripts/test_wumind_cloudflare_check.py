@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID
 
-from wumind_cloudflare_check import FlightError, TEST, LIVE, RELEASE_HOST, check_request, inspect, status_message
+from wumind_cloudflare_check import FlightError, TEST, LIVE, RELEASE_HOST, check_request, inspect, search_state, status_message
 
 
 class CloudflareMetadataTests(unittest.TestCase):
@@ -49,6 +49,34 @@ class CloudflareMetadataTests(unittest.TestCase):
             binding.type = "plain_text"
             with self.assertRaises(FlightError):
                 inspect(self.api, {})
+
+    def test_bounded_inspection_does_not_disclose_values_or_names(self):
+        ids = [str(UUID(int=n+10)) for n in range(13)]
+        self.scripts.deployments.list.return_value.result.deployments[0]["versions"][0]["version_id"] = ids[0]
+        self.scripts.versions.list.return_value.result.items = [Record(id=v) for v in ids]
+        def data(path, **kwargs):
+            version = path.split("/")[-1]
+            entries = [] if version == ids[0] else [
+                {"name": "TAVILY_API_KEY", "type": "secret_text", "text": "never print this"}]
+            return {"result": {"id": version, "resources": {"bindings": entries}}}
+        self.api.get.side_effect = data
+        inspect(self.api, {})
+        self.scripts.versions.list.assert_not_called()
+        with patch("builtins.print") as report:
+            inspect(self.api, {"INSPECT_SEARCH_BINDINGS": "true"})
+            report.assert_any_call("Cloudflare check active test version search:", "absent")
+            report.assert_any_call("Cloudflare check other test versions:", 9, {"recognized": 9})
+            for private in ["never print this", "TAVILY_API_KEY", *ids]:
+                self.assertNotIn(private, str(report.call_args_list))
+        self.assertEqual(self.api.get.call_count, 10)
+        self.assertTrue(all("/" + TEST + "/versions/" in c.args[0] for c in self.api.get.call_args_list))
+        self.scripts.secrets.list.assert_not_called()
+        self.api.d1.database.query.assert_not_called()
+
+    def test_search_typo_is_distinct_from_missing_or_non_secret(self):
+        self.assertEqual(search_state([("BRAVE_API_KEY", "secret_text")]), "unrecognized search-related name")
+        self.assertEqual(search_state([("SERPER_API_KEY", "plain_text")]), "unexpected binding type")
+        self.assertEqual(search_state([("AIHUBMIX_API_KEY", "secret_text")]), "absent")
 
     def test_disabled_or_conflicting_route_never_reaches_d1(self):
         with self.assertRaises(FlightError):
