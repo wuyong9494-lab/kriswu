@@ -220,6 +220,7 @@ final class WuMindStore: ObservableObject {
     /// Invalidate in-flight requests even if the user signs back in to the same wallet.
     func invalidateManagedSession() {
         managedSessionID = UUID()
+        NotificationCenter.default.post(name: .hoursAccountChanged, object: nil)
         managedAccountStatus = nil
         managedBalanceYuan = nil
         pendingDeferredBalanceYuan = nil

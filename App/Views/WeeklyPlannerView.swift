@@ -169,6 +169,7 @@ struct WeeklyPlannerHomeCard: View {
 struct WeeklyPlannerView: View {
     enum PlannerTab: String, CaseIterable, Identifiable {
         case dashboard = "看板"
+        case hours = "工时填报"
         case mine = "我的"
         case department = "部门"
         case meeting = "周例会"
@@ -180,6 +181,7 @@ struct WeeklyPlannerView: View {
         var fullTitle: String {
             switch self {
             case .dashboard: return "完成情况看板"
+            case .hours: return "工时填报"
             case .mine: return "我的工作"
             case .department: return "部门工作总览"
             case .meeting: return "周例会现场"
@@ -191,6 +193,7 @@ struct WeeklyPlannerView: View {
         var icon: String {
             switch self {
             case .dashboard: return "chart.bar.xaxis"
+            case .hours: return "clock.badge.checkmark"
             case .mine: return "doc.text"
             case .department: return "person.2"
             case .meeting: return "calendar"
@@ -201,7 +204,7 @@ struct WeeklyPlannerView: View {
 
         var sidebarSection: String {
             switch self {
-            case .dashboard: return "概览"
+            case .dashboard, .hours: return "概览"
             case .mine, .department, .meeting: return "工作"
             case .history, .organization: return "管理"
             }
@@ -301,7 +304,7 @@ struct WeeklyPlannerView: View {
                         .accessibilityLabel("正在同步部门周工作台")
                 }
 
-                if store.isWeeklyPlannerSignedIn && (me?.approved == true || AppStore.isDemo) {
+                if activeTab != .hours && store.isWeeklyPlannerSignedIn && (me?.approved == true || AppStore.isDemo) {
                     Button {
                         editorContext = WorkEditorContext(editing: nil, itemType: .plan, ownerID: me?.userID)
                     } label: {
@@ -581,8 +584,10 @@ struct WeeklyPlannerView: View {
                         .frame(width: 224)
                     Divider()
                     VStack(spacing: 0) {
-                        ipadContentHeader
-                        Divider()
+                        if activeTab != .hours {
+                            ipadContentHeader
+                            Divider()
+                        }
                         if showsWeekNavigator {
                             weekNavigatorBar
                                 .padding(.horizontal, DS.Space.m)
@@ -617,7 +622,7 @@ struct WeeklyPlannerView: View {
 
     private var ipadSidebar: some View {
         let sections: [(title: String, tabs: [PlannerTab])] = [
-            ("概览", [.dashboard]),
+            ("概览", store.isSatOps ? [.dashboard, .hours] : [.dashboard]),
             ("工作", [.mine, .department, .meeting]),
             ("管理", [.history, .organization]),
         ]
@@ -766,7 +771,7 @@ struct WeeklyPlannerView: View {
     private var compactTabStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
-                ForEach(PlannerTab.allCases) { tab in
+                ForEach(PlannerTab.allCases.filter { store.isSatOps || $0 != .hours }) { tab in
                     let selected = activeTab == tab
                     Button {
                         Haptics.tap()
@@ -801,6 +806,10 @@ struct WeeklyPlannerView: View {
     @ViewBuilder
     private var activeTabContent: some View {
         switch activeTab {
+        case .hours:
+            if store.isSatOps, let me, me.active, me.approved, !me.deleted {
+                DutyHoursView(department: me.userID).id(me.userID)
+            }
         case .dashboard:
             WeeklyDashboardTab(
                 startWeekKey: $dashboardStartWeekKey,

@@ -47,6 +47,9 @@ ROUTES = {
     'TodayView':'值班 → 今天',
     'DepartmentPlannerView':'值班 → 今天 → 部门周工作台',
     'WeeklyPlannerView':'值班 → 部门周工作台 → 登录后',
+    'DutyHoursView':'值班 → 部门周工作台 → 工时填报',
+    'HoursPreview':'值班 → 部门周工作台 → 工时填报 → 导入上级原表',
+    'HoursDetail':'值班 → 部门周工作台 → 工时填报 → 本机任务',
     'WeeklyPlannerHomeCard':'值班 → 今天 → 部门周工作台卡片',
     'SatOpsLoginForm':'值班 → 部门周工作台 → 登录或改密',
     'WeeklyReportBrowser':'值班 → WorkBuddy 记录 → 连接与设置 → 打开备用网址',
@@ -68,6 +71,8 @@ KINDS = {
 }
 # Independent layout states rendered without a sheet or navigation link.
 STATES = {
+    'DutyHoursView':['首次连接','本机任务','创建重试'],
+    'HoursDetail':['待提交','需核对','分享填报链接','复制群链接','项目明细','退回重填','延长截止时间','按原表导出 Excel'],
     'WuMindShortDramaView': ['剧本', '角色场景', '分镜', '剪辑', '成片'],
     'WuMindPPTStudioView':['新建演示文稿', '当前页预览', '大纲', '本页编辑', '导出与分享'],
     'WuMindSpatial3DStudioView':['场景视口','创作','已选对象','交付文件','场景层级'],
@@ -137,7 +142,10 @@ CHANGES = {
     'PassPlanRowEditor':'核对与键盘保存，手动修改计划标题',
     'IncidentEditorSheet':'键盘保存、复用相似条目结果，图片存储失败保留表单',
     'WeeklyPlannerHomeCard':'部门周工作台直达原生页，WorkBuddy 记录单列',
-    'DepartmentPlannerView':'独立的部门服务会话，登录后复用原生六个模块',
+    'DepartmentPlannerView':'独立部门服务会话，登录后显示工时填报和现有工作模块',
+    'DutyHoursView':'本机分账号管理原表和填报任务',
+    'HoursPreview':'含隐藏行，核对人数、月份、天数、截止时间和授权范围',
+    'HoursDetail':'个人项目明细、退回、催报、延期、汇总、封存和原表导出',
     'SatOpsLoginForm':'账号登录、可信网络确认、首次改密和失败提示',
     'WeeklyPlannerView':'原生看板、工作、例会、历史和管理，按当前会话读写',
     'WeeklyReportBrowser':'仅手动预览备用网页，主工作台不使用浏览器',
@@ -191,6 +199,7 @@ CHANGES = {
 }
 # Mixed sheets/forms have more than one title in the same Swift type.
 LABELS = {
+    'DutyHoursView':'工时填报','HoursPreview':'核对填报任务','HoursDetail':'填报进度与汇总',
     'DepartmentPlannerView':'部门周工作台', 'WeeklyPlannerView':'工作台原生看板',
     'WeeklyPlannerHomeCard':'部门周工作台卡片', 'SatOpsLoginForm':'部门账号登录与改密',
     'WeeklyReportBrowser':'备用周报网页', 'WeeklyPlannerConnectionSheet':'工作台连接与设置',
@@ -292,6 +301,12 @@ def inventory():
                 title = LABELS.get(view,view) or (binding[1] if binding else None) or (clean_text(label[1]) if label else KINDS[kind])
             else:
                 title = (clean_text(label[1]) if label else None) or view or (binding[1] if binding else KINDS[kind])
+            if parent(m.start()) in ('DutyHoursView','HoursDetail'):
+                for key,caption in [('desk.preview','核对填报任务'),('desk.breakdown','项目明细'),('desk.share','系统分享'),
+                                    ('$picking','导入上级原表'),('$extending','延长截止时间'),('decision?.rawValue','确认任务操作')]:
+                    if key in expr:
+                        title=caption
+                        break
             overlays.append((parent(m.start()),KINDS[kind],title,source(m.start())))
     paths = {k:v for k,v in ROUTES.items() if k in defs}
     q = collections.deque(paths)
@@ -309,6 +324,7 @@ def inventory():
         if re.search(r'\b(?:isLoggedIn|isSignedIn|hasSession|managedSessionToken)\b',body): flags.append('登录分支')
         if '.preferredColorScheme(' in body: flags.append('指定主题')
         if name.startswith('WuMindAdmin') or title in ('管理员后台','管理员工具'): flags.append('管理员')
+        if name in ('DutyHoursView','HoursPreview','HoursDetail'): flags.append('已批准部门账号及本人任务')
         if 'WeeklyPermissions' in body: flags.append('部门权限分支')
         if src in feature_roles: flags.append('管理员' if feature_roles[src]=='admin' else '管理者及以上')
         if kind=='深链' and not path.startswith('shiftreminder://wumind/'): flags.append('内部身份')

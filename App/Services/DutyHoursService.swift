@@ -1,0 +1,230 @@
+import Foundation
+import CryptoKit
+
+private typealias HoursError = DutyHoursCollection.Failure
+
+struct DutyHoursImport: Sendable {
+    let workbook: DutyHoursWorkbook
+    let file: Data
+    let name: String
+    var people: Int { Set(workbook.lines.map(\.employeeID)).count }
+    var digest: String { DutyHoursFiles.hash(file) }
+
+    init(url: URL) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard url.pathExtension.lowercased() == "xlsx",
+              let handle = try? FileHandle(forReadingFrom: url) else { throw HoursError.badFile }
+        defer { try? handle.close() }
+        let limit = 8 * 1024 * 1024
+        guard let data = try handle.read(upToCount: limit + 1), data.count <= limit else { throw HoursError.badFile }
+        file = data
+        name = url.lastPathComponent
+        workbook = try DutyHoursWorkbook(data: data)
+        let groups = Dictionary(grouping: workbook.lines, by: \.employeeID)
+        guard (1...12).contains(workbook.months.count), (1...200).contains(groups.count),
+              workbook.lines.count <= 3000, groups.values.allSatisfy({ $0.count <= 200 }) else {
+            throw HoursError.limit
+        }
+        guard groups.values.allSatisfy({ Set($0.map(\.name)).count == 1 }),
+              workbook.lines.allSatisfy({ !$0.employeeID.contains(":") && !$0.name.contains(":") })
+        else { throw HoursError.mismatch }
+    }
+}
+
+enum DutyHoursFiles {
+    static func hash(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    private static func randomID() -> String {
+        UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    static func prepare(_ source: DutyHoursImport, deadline: Date, scope: String) throws -> DutyHoursCollection {
+        guard deadline.timeIntervalSinceNow > 0, deadline.timeIntervalSinceNow < 180 * 86400 else {
+            throw HoursError.deadline
+        }
+        let id = randomID()
+        let secret = SymmetricKey(size: .bits256).withUnsafeBytes { hash(Data($0)) }
+        var people: [DutyHoursCollection.Participant] = []
+        var members: [DutyHoursCollection.Invitation.Entry] = []
+        let groups = Dictionary(grouping: source.workbook.lines, by: \.employeeID)
+        for group in groups.values.sorted(by: { ($0.first?.row ?? 0) < ($1.first?.row ?? 0) }) {
+            guard let first = group.first else { throw HoursError.mismatch }
+            let ref = randomID()
+            let suffix = [secret, first.name, first.employeeID].joined(separator: ":")
+            let proof = hash(Data(("proof:" + suffix).utf8))
+            let key = SymmetricKey(data: SHA256.hash(data: Data(("key:" + suffix).utf8)))
+            let projects = group.map { ["code": $0.projectID, "title": $0.projectName] }
+            let json = try JSONEncoder().encode(projects)
+            guard let combined = try AES.GCM.seal(json, using: key).combined else { throw HoursError.local }
+            let box = combined.base64EncodedString()
+            guard box.utf8.count <= 256 * 1024 else { throw HoursError.limit }
+            members.append(.init(ref: ref, proof: proof, box: box, count: group.count))
+            people.append(.init(id: ref, name: first.name, employeeID: first.employeeID, rows: group.map(\.row)))
+        }
+        let invitation = DutyHoursCollection.Invitation(id: id, months: source.workbook.months,
+                                                        deadline: Int(deadline.timeIntervalSince1970), members: members)
+        guard try JSONEncoder().encode(invitation).count <= 1_500_000 else { throw HoursError.limit }
+        let item = DutyHoursCollection(invitation: invitation, participants: people, created: Date(),
+                                       digest: source.digest, originalName: source.name)
+        let folder = try directory(scope)
+        let original = folder.appendingPathComponent(id + ".xlsx")
+        // Persist the exact encrypted create payload first. A lost HTTP response
+        // must not create a second collection or invalidate a shared link.
+        do {
+            try source.file.write(to: original, options: [.atomic, .completeFileProtection])
+            guard Keychain.setConnectorToken(secret, for: keyID(scope, id)) else { throw HoursError.local }
+            try save(item, scope: scope)
+        } catch {
+            try? FileManager.default.removeItem(at: original)
+            Keychain.setConnectorToken("", for: keyID(scope, id))
+            throw HoursError.local
+        }
+        return item
+    }
+
+    static func keyID(_ scope: String, _ id: String) -> String { "department.hours." + scope + "." + id }
+
+    private static func directory(_ scope: String) throws -> URL {
+        let fm = FileManager.default
+        var url = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                             appropriateFor: nil, create: true).appendingPathComponent("DutyHours/" + scope, isDirectory: true)
+        try fm.createDirectory(at: url, withIntermediateDirectories: true)
+        var attr = URLResourceValues()
+        attr.isExcludedFromBackup = true
+        try url.setResourceValues(attr)
+        return url
+    }
+
+    static func load(_ scope: String) throws -> [DutyHoursCollection] {
+        let names = try FileManager.default.contentsOfDirectory(at: directory(scope), includingPropertiesForKeys: nil)
+        return try names.filter { $0.pathExtension == "json" }.map { url -> DutyHoursCollection in
+            let item = try JSONDecoder().decode(DutyHoursCollection.self, from: Data(contentsOf: url))
+            guard item.id + ".json" == url.lastPathComponent, item.id.count == 32, item.id.allSatisfy(\.isHexDigit)
+            else { throw HoursError.local }
+            return item
+        }.sorted { $0.created > $1.created }
+    }
+
+    static func save(_ item: DutyHoursCollection, scope: String) throws {
+        let file = try directory(scope).appendingPathComponent(item.id + ".json")
+        try JSONEncoder().encode(item).write(to: file, options: [.atomic, .completeFileProtection])
+    }
+
+    static func remove(_ item: DutyHoursCollection, scope: String) throws {
+        let dir = try directory(scope)
+        for ext in [".xlsx", ".json"] {
+            let url = dir.appendingPathComponent(item.id + ext)
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        }
+        Keychain.setConnectorToken("", for: keyID(scope, item.id))
+    }
+
+    static func readOriginal(_ item: DutyHoursCollection, scope: String) throws -> DutyHoursWorkbook {
+        let file = try directory(scope).appendingPathComponent(item.id + ".xlsx")
+        let data = try Data(contentsOf: file)
+        guard hash(data) == item.digest else { throw HoursError.mismatch }
+        return try DutyHoursWorkbook(data: data)
+    }
+
+    static func export(_ item: DutyHoursCollection, scope: String) throws -> URL {
+        let workbook = try readOriginal(item, scope: scope)
+        let values = try item.mappedValues()
+        guard Set(workbook.lines.map(\.row)) == Set(values.keys) else { throw HoursError.mismatch }
+        let output = try workbook.export(values: values)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DutyHours-" + randomID(), isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(URL(fileURLWithPath: item.originalName).lastPathComponent)
+        try output.write(to: url, options: [.atomic, .completeFileProtection])
+        return url
+    }
+}
+
+private final class DutyHoursNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+struct DutyHoursConnection: Sendable {
+    let origin: String
+    let scope: String
+    private let session: UUID
+    private let token: String
+
+    @MainActor
+    init(department: String) throws {
+        guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted, !department.isEmpty else {
+            throw HoursError.account
+        }
+        let store = WuMindStore.shared
+        guard let base = WuMindGatewayConfiguration.bundledAddress(), base.hasPrefix("https://"),
+              base == store.gatewayBaseURL else { throw HoursError.server }
+        guard let credential = store.managedSessionToken, !credential.isEmpty, !store.managedAccountID.isEmpty
+        else { throw HoursError.account }
+        origin = base
+        token = credential
+        session = store.managedSessionID
+        scope = DutyHoursFiles.hash(Data([base, store.managedAccountID, department].joined(separator: "\u{0}").utf8))
+    }
+
+    @MainActor
+    func validate() throws {
+        guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
+              WuMindStore.shared.managedSessionID == session,
+              WuMindStore.shared.gatewayBaseURL == origin else { throw HoursError.account }
+    }
+
+    private struct Action: Encodable {
+        let id: String
+        let ref: String?
+        let version: Int?
+        let deadline: Int?
+    }
+    struct Problem: LocalizedError { let errorDescription: String? }
+
+    func update(_ item: DutyHoursCollection, action: String, ref: String? = nil, extensionDate: Date? = nil) async throws -> DutyHoursCollection {
+        try await validate()
+        guard let url = URL(string: origin + "/v1/hours/" + action) else { throw HoursError.server }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let command = Action(id: item.id, ref: ref, version: item.status?.members.first { $0.ref == ref }?.version,
+                             deadline: extensionDate.map { Int($0.timeIntervalSince1970) })
+        request.httpBody = try action == "create" ? encoder.encode(item.invitation) : encoder.encode(command)
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        let client = URLSession(configuration: config, delegate: DutyHoursNoRedirect(), delegateQueue: nil)
+        defer { client.finishTasksAndInvalidate() }
+        let (bytes, raw) = try await client.data(for: request)
+        try await validate()
+        guard let http = raw as? HTTPURLResponse, http.url == url else { throw HoursError.network }
+        switch http.statusCode {
+        case 200...299: break
+        case 400 where action == "extend": throw HoursError.deadline
+        case 401, 403: throw HoursError.account
+        case 404 where action == "delete" && item.status == nil: return item
+        case 404: throw Problem(errorDescription: "没有找到该任务，请核对创建账号和工时服务版本。")
+        case 409: throw Problem(errorDescription: "任务状态已变化，请刷新后再操作。")
+        case 410: throw Problem(errorDescription: "填报链接已截止或已过期，请刷新查看本机记录。")
+        case 429: throw Problem(errorDescription: "操作频繁，请稍后再试。")
+        default: throw HoursError.network
+        }
+        if action == "delete" {
+            guard (try? JSONDecoder().decode([String: Bool].self, from: bytes))?["ok"] == true else {
+                throw HoursError.network
+            }
+            return item
+        }
+        var next = item
+        try next.receive(JSONDecoder().decode(DutyHoursCollection.Status.self, from: bytes))
+        return next
+    }
+}
