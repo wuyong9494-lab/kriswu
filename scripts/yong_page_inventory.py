@@ -45,6 +45,11 @@ ROUTES = {
     'WuMindAdminUserDetailPage':'值班 → 设置 → 商业计费管理 → 用户与账单 → 用户详情',
     'AllFeaturesView':'值班 → 全部功能',
     'TodayView':'值班 → 今天',
+    'DepartmentPlannerView':'值班 → 今天 → 部门周工作台',
+    'WeeklyPlannerView':'值班 → 部门周工作台 → 登录后',
+    'WeeklyPlannerHomeCard':'值班 → 今天 → 部门周工作台卡片',
+    'SatOpsLoginForm':'值班 → 部门周工作台 → 登录或改密',
+    'WeeklyReportBrowser':'值班 → WorkBuddy 记录 → 连接与设置 → 打开备用网址',
     'CalendarView':'值班 → 日历',
     'StatsHubView':'值班 → 统计',
     'SettingsView':'值班 → 设置',
@@ -131,9 +136,11 @@ CHANGES = {
     'WuMindGitHubSheet':'令牌保存反馈、未保存保护和长路径',
     'PassPlanRowEditor':'核对与键盘保存，手动修改计划标题',
     'IncidentEditorSheet':'键盘保存、复用相似条目结果，图片存储失败保留表单',
-    'WeeklyPlannerHomeCard':'周报入口与看板说明更新',
-    'WeeklyPlannerView':'未登录直接打开周报，已登录从更多菜单进入',
-    'WeeklyReportBrowser':'使用系统浏览器，独立于 WorkBuddy 登录和排班凭据',
+    'WeeklyPlannerHomeCard':'部门周工作台直达原生页，WorkBuddy 记录单列',
+    'DepartmentPlannerView':'独立的部门服务会话，登录后复用原生六个模块',
+    'SatOpsLoginForm':'账号登录、可信网络确认、首次改密和失败提示',
+    'WeeklyPlannerView':'原生看板、工作、例会、历史和管理，按当前会话读写',
+    'WeeklyReportBrowser':'仅手动预览备用网页，主工作台不使用浏览器',
     'WeeklyPlannerConnectionSheet':'周报网址和 WorkBuddy 连接分开设置与恢复',
     'WeeklyWorkEditorSheet':'保存防连点，进度选项换行',
     'WeeklyGroupEditorSheet':'工具栏与键盘保存，防重复提交',
@@ -158,7 +165,7 @@ CHANGES = {
     'WuMindClipThumbnail':'按可见区取帧，限制缓存与解码并发',
     'WuMindDramaTimelineView':'延迟加载与独立字幕预览、工程打包进度和防重复操作',
     'WorkspaceLauncherHomeView':'双入口与自适应布局',
-    'WuMindWorkbenchView':'十项共用目录，恢复模板、续作、任务和管理分组，新增游戏入口',
+    'WuMindWorkbenchView':'十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索',
     'WuMindStudioHubView':'自适应工作台导航',
     'WuMindShortDramaView':'五步制作与媒体费用确认',
     'GroundStationRuleEditorView':'固定保存与错误定位',
@@ -184,7 +191,9 @@ CHANGES = {
 }
 # Mixed sheets/forms have more than one title in the same Swift type.
 LABELS = {
-    'WeeklyReportBrowser':'部门周报', 'WeeklyPlannerConnectionSheet':'工作台连接与设置',
+    'DepartmentPlannerView':'部门周工作台', 'WeeklyPlannerView':'工作台原生看板',
+    'WeeklyPlannerHomeCard':'部门周工作台卡片', 'SatOpsLoginForm':'部门账号登录与改密',
+    'WeeklyReportBrowser':'备用周报网页', 'WeeklyPlannerConnectionSheet':'工作台连接与设置',
     'WorkspaceLauncherHomeView':'工作区首页', 'WuMindWorkspaceView':'聊天', 'WuMindProfileTabView':'我的',
     'WuMindAssetVaultView':'资产', 'WuMindStudioHubView':'工作台', 'WuMindWorkbenchView':'全部工具与任务',
     'WuMindWorksView':'作品库', 'WuMindWorkDetailSheet':'作品详情', 'SettingsView':'设置',
@@ -194,9 +203,16 @@ LABELS = {
     'WuMindWorkbenchTaskQueueSectionView':'工作台任务', 'WuMindWorkListCardView':'作品行',
 }
 EXTRA_ROUTES = [
-    ('部门周报','值班 → 今天 → 部门周工作台 → 打开部门周报', 'WeeklyReportBrowser'),
-    ('部门周报','值班 → 全部功能 → 部门周工作台 → 更多 → 打开部门周报', 'WeeklyReportBrowser'),
-    ('周报网址','值班 → 部门周工作台 → 更多 → 工作台连接与设置 → 周报网址', 'WeeklyPlannerConnectionSheet'),
+    ('部门周工作台','值班 → 今天 → 周工作台快捷按钮', 'DepartmentPlannerView'),
+    ('部门周工作台','值班 → 管理者 → 周工作台', 'DepartmentPlannerView'),
+    ('部门周工作台','值班 → 全部功能 → 部门周工作台', 'DepartmentPlannerView'),
+    ('部门周工作台','值班 → 工作留痕 → 详情 → 转为本周周报 → 部门周工作台', 'DepartmentPlannerView'),
+    ('部门周工作台','值班 → 部门工作台通知', 'DepartmentPlannerView'),
+    ('WorkBuddy 记录','值班 → 今天 → WorkBuddy 记录', 'WeeklyPlannerView'),
+    ('WorkBuddy 记录','值班 → WorkBuddy 待办通知 → 我的工作', 'WeeklyPlannerView'),
+    ('备用网址','值班 → WorkBuddy 记录 → 更多 → 工作台连接与设置', 'WeeklyPlannerConnectionSheet'),
+    ('小游戏','值班 → 今天 → 日期旁的游戏', 'GamesHomeView'),
+    ('小游戏','WuMind → 工作台 → 搜索游戏或游戏名', 'GamesHomeView'),
     ('小游戏','首页 → 长按 WuMind → 游戏', 'GamesHomeView'),
     ('小游戏','值班 → 全部功能 → 小游戏', 'GamesHomeView'),
     ('小游戏','外部账户 → 游戏', 'GamesHomeView'),
@@ -340,6 +356,16 @@ def check_routes(rows):
         sys.exit('工作台未挂载完整工具目录或快捷入口')
     if 'workspace.home.games' not in launcher or '.contextMenu' not in launcher:
         sys.exit('首页缺少长按游戏入口')
+    department = (views / 'DepartmentPlannerView.swift').read_text()
+    today = (views / 'TodayView.swift').read_text()
+    if ('WeeklyPlannerView()' not in department or 'SatOpsLoginForm()' not in department
+            or any(token in department for token in ('WeeklyReportBrowser(', 'SFSafariViewController(', 'WKWebView('))):
+        sys.exit('部门工作台必须直接使用原生页面和部门登录')
+    if ('today.games' not in today or 'games: matchingGame' not in workbench
+            or today.count('DepartmentPlannerView()') < 2
+            or 'NavigationLink { DepartmentPlannerView() }' not in (views/'WeeklyPlannerView.swift').read_text()
+            or '{ DepartmentPlannerView() }' not in (views/'AllFeaturesView.swift').read_text()):
+        sys.exit('缺少常用工作台或游戏入口')
     for filename in ('WuMindView', 'WuMindWorkspaceSections', 'WuMindWorkbenchView',
                      'WuMindProfileTabView', 'WuMindAssetVaultView', 'WuMindStudioHubView'):
         if '.preferredColorScheme(.dark)' in (views / (filename+'.swift')).read_text():

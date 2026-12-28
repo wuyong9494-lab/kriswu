@@ -1,6 +1,6 @@
 页面,类型,入口路径或静态调用链,权限与主题线索,改动,验证状态,所属视图,代码位置
 当前账号的对话或作品,系统入口,Spotlight → 当前账号的对话或作品,内外部角色分支,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
-RootWuMindWorkspaceView,页面,WuMind,内外部角色分支,外部账户底栏单独测量，忽略细小位置变化,静态登记，未上机验收,RootWuMindWorkspaceView,ShiftApp.swift:834
+RootWuMindWorkspaceView,页面,WuMind,内外部角色分支,外部账户底栏单独测量，忽略细小位置变化,静态登记，未上机验收,RootWuMindWorkspaceView,ShiftApp.swift:838
 聊天,页面,WuMind → 对话,内外部角色分支、登录分支,长对话与联网流程,静态登记，未上机验收,WuMindWorkspaceView,WuMindView.swift:103
 WuMindWorkspaceAlertsModifier,子视图或组件,WuMind → 对话 → WuMindWorkspaceAlertsModifier,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkspaceAlertsModifier,WuMindWorkspaceSections.swift:3761
 临时聊天不执行联网搜索,警告框,WuMind → 对话 → WuMindWorkspaceAlertsModifier → 临时聊天不执行联网搜索,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkspaceAlertsModifier,WuMindWorkspaceSections.swift:3823
@@ -194,32 +194,32 @@ showingRegenSheet,面板,WuMind → 工作台 → PPT → showingRegenSheet,继�
 WuMindShortDramaAPISheet,面板,WuMind → 工作台 → WuMindShortDramaAPISheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindStudioHubView,WuMindStudioHubView.swift:128
 全局检索,页面,WuMind → 工作台 → 全局检索,内外部角色分支,复用检索结果、键盘与空状态,静态登记，未上机验收,WuMindGlobalSearchSheet,WuMindGlobalSearchSheet.swift:113
 全部,页内状态,WuMind → 工作台 → 全部,继承入口条件,自适应工作台导航,静态登记，未上机验收,WuMindStudioHubView,WuMindStudioHubView.swift:5
-全部工具与任务,页面,WuMind → 工作台 → 全部,继承入口条件,十项共用目录，恢复模板、续作、任务和管理分组，新增游戏入口,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
-WuMindGlobalSearchSheet,面板,WuMind → 工作台 → 全部 → WuMindGlobalSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:117
-WuMindWorkbenchActiveJobsStripView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActiveJobsStripView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchActiveJobsStripView,WuMindWorkbenchView.swift:435
-WuMindWorkbenchActivityPanelView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchActivityPanelView,WuMindWorkbenchView.swift:572
-WuMindWorkbenchExpandableRowView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchExpandableRowView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchExpandableRowView,WuMindWorkbenchView.swift:674
-WuMindWorkbenchPipelinesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchPipelinesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchPipelinesSectionView,WuMindWorkbenchView.swift:795
-WuMindWorkbenchRecipesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchRecipesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchRecipesSectionView,WuMindWorkbenchView.swift:706
-工作台任务,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务,继承入口条件,复用作品行，横向筛选,静态登记，未上机验收,WuMindWorkbenchTaskQueueSectionView,WuMindWorkbenchView.swift:845
+全部工具与任务,页面,WuMind → 工作台 → 全部,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
+WuMindGlobalSearchSheet,面板,WuMind → 工作台 → 全部 → WuMindGlobalSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:126
+WuMindWorkbenchActiveJobsStripView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActiveJobsStripView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchActiveJobsStripView,WuMindWorkbenchView.swift:509
+WuMindWorkbenchActivityPanelView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchActivityPanelView,WuMindWorkbenchView.swift:646
+WuMindWorkbenchExpandableRowView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchExpandableRowView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchExpandableRowView,WuMindWorkbenchView.swift:748
+WuMindWorkbenchPipelinesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchPipelinesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchPipelinesSectionView,WuMindWorkbenchView.swift:869
+WuMindWorkbenchRecipesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchRecipesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchRecipesSectionView,WuMindWorkbenchView.swift:780
+工作台任务,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务,继承入口条件,复用作品行，横向筛选,静态登记，未上机验收,WuMindWorkbenchTaskQueueSectionView,WuMindWorkbenchView.swift:919
 作品行,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行,继承入口条件,详情、重试、查询独立操作，查询期间禁止连点,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:929
 查看详情,菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行 → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:965
 长按菜单,长按菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行 → 长按菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:983
-WuMindWorkbenchDirectoryView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchDirectoryView,WuMindWorkbenchView.swift:495
-WuMindWorkbenchStudioGridView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView → WuMindWorkbenchStudioGridView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchStudioGridView,WuMindWorkbenchView.swift:523
-WuMindWorkbenchHeaderRowView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchHeaderRowView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchHeaderRowView,WuMindWorkbenchView.swift:364
-WuMindWorkbenchLatestWorkRow,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:290
-查看详情,菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:326
-查看详情,长按菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:349
-WuMindWorkbenchSearchBarView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchSearchBarView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchSearchBarView,WuMindWorkbenchView.swift:395
-任务记录,页内状态,WuMind → 工作台 → 全部 → 任务记录,继承入口条件,十项共用目录，恢复模板、续作、任务和管理分组，新增游戏入口,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
-作品详情,面板,WuMind → 工作台 → 全部 → 作品详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:132
-创作模板,页内状态,WuMind → 工作台 → 全部 → 创作模板,继承入口条件,十项共用目录，恢复模板、续作、任务和管理分组，新增游戏入口,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
-删除此创作,确认面板,WuMind → 工作台 → 全部 → 删除此创作,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:151
-搜索工具,页内状态,WuMind → 工作台 → 全部 → 搜索工具,继承入口条件,十项共用目录，恢复模板、续作、任务和管理分组，新增游戏入口,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
-最近作品,页内状态,WuMind → 工作台 → 全部 → 最近作品,继承入口条件,十项共用目录，恢复模板、续作、任务和管理分组，新增游戏入口,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
-空间与账户,页内状态,WuMind → 工作台 → 全部 → 空间与账户,继承入口条件,十项共用目录，恢复模板、续作、任务和管理分组，新增游戏入口,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
-继续编辑,页内状态,WuMind → 工作台 → 全部 → 继续编辑,继承入口条件,十项共用目录，恢复模板、续作、任务和管理分组，新增游戏入口,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
+WuMindWorkbenchDirectoryView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchDirectoryView,WuMindWorkbenchView.swift:569
+WuMindWorkbenchStudioGridView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView → WuMindWorkbenchStudioGridView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchStudioGridView,WuMindWorkbenchView.swift:597
+WuMindWorkbenchHeaderRowView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchHeaderRowView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchHeaderRowView,WuMindWorkbenchView.swift:395
+WuMindWorkbenchLatestWorkRow,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:321
+查看详情,菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:357
+查看详情,长按菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:380
+WuMindWorkbenchSearchBarView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchSearchBarView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchSearchBarView,WuMindWorkbenchView.swift:469
+任务记录,页内状态,WuMind → 工作台 → 全部 → 任务记录,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
+作品详情,面板,WuMind → 工作台 → 全部 → 作品详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:141
+创作模板,页内状态,WuMind → 工作台 → 全部 → 创作模板,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
+删除此创作,确认面板,WuMind → 工作台 → 全部 → 删除此创作,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:160
+搜索工具,页内状态,WuMind → 工作台 → 全部 → 搜索工具,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
+最近作品,页内状态,WuMind → 工作台 → 全部 → 最近作品,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
+空间与账户,页内状态,WuMind → 工作台 → 全部 → 空间与账户,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
+继续编辑,页内状态,WuMind → 工作台 → 全部 → 继续编辑,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
 画室,页面,WuMind → 工作台 → 图片,登录分支,输入与工具区适配浅深色,静态登记，未上机验收,AIImageToolView,AIImageToolView.swift:11
 图片,页内状态,WuMind → 工作台 → 图片,继承入口条件,自适应工作台导航,静态登记，未上机验收,WuMindStudioHubView,WuMindStudioHubView.swift:5
 AIHubMix 连接,页面,WuMind → 工作台 → 图片 → AIHubMix 连接,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,AIHubMixConnectionSheet,AIProviderListView.swift:438
@@ -252,6 +252,7 @@ showingRefPhotoPicker,照片选取,WuMind → 工作台 → 图片 → showingRe
 ProviderKeyView,面板,WuMind → 工作台 → 实时语音 → ProviderKeyView,继承入口条件,入口登记,静态登记，未上机验收,AILiveCallView,AILiveCallView.swift:342
 开始通话,警告框,WuMind → 工作台 → 实时语音 → 开始通话,继承入口条件,入口登记,静态登记，未上机验收,AILiveCallView,AILiveCallView.swift:345
 连接到首次启动播放 … ms,展开面板,WuMind → 工作台 → 实时语音 → 连接到首次启动播放 … ms,继承入口条件,入口登记,静态登记，未上机验收,AILiveCallView,AILiveCallView.swift:234
+小游戏,其他入口,WuMind → 工作台 → 搜索游戏或游戏名,继承入口条件,精简装饰标签，放大字体时改为纵向,静态登记，未上机验收,GamesHomeView,GamesHomeView.swift:14
 办公,其他入口,WuMind → 工作台 → 文档,登录分支,入口登记,静态登记，未上机验收,AICodeWorkToolsView,AICodeWorkToolsView.swift:6
 项目与智能体,页面,WuMind → 工作台 → 智能体,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WuMindAgentWorkspaceView,WuMindAgentWorkspaceView.swift:8
 CardTitle,子视图或组件,WuMind → 工作台 → 智能体 → CardTitle,继承入口条件,仅盘点,静态登记，未上机验收,CardTitle,Theme.swift:313
@@ -675,10 +676,14 @@ pickedItem,照片选取,WuMind → 资产 → 新建角色资产 → pickedItem,
 实时语音,深链,shiftreminder://wumind/voice,内外部角色分支,路由登记,静态登记，未上机验收,RootView,WuMindSpotlightAndActivityPolicy.swift
 当前账号的作品,深链,shiftreminder://wumind/work/{id},内外部角色分支,路由登记,静态登记，未上机验收,RootView,WuMindSpotlightAndActivityPolicy.swift
 作品库,深链,shiftreminder://wumind/works,内外部角色分支,路由登记,静态登记，未上机验收,RootView,WuMindSpotlightAndActivityPolicy.swift
-RootDutyWorkspaceView,页面,值班,继承入口条件,值班独立测量底栏，键盘状态去重,静态登记，未上机验收,RootDutyWorkspaceView,ShiftApp.swift:762
+RootDutyWorkspaceView,页面,值班,继承入口条件,值班独立测量底栏，键盘状态去重,静态登记，未上机验收,RootDutyWorkspaceView,ShiftApp.swift:766
 FloatingTabBar,子视图或组件,值班 → FloatingTabBar,继承入口条件,仅盘点,静态登记，未上机验收,FloatingTabBar,Theme.swift:949
+WorkBuddy 记录,其他入口,值班 → WorkBuddy 待办通知 → 我的工作,管理权限分支、部门权限分支,原生看板、工作、例会、历史和管理，按当前会话读写,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:169
+备用网址,其他入口,值班 → WorkBuddy 记录 → 更多 → 工作台连接与设置,继承入口条件,周报网址和 WorkBuddy 连接分开设置与恢复,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:510
+备用周报网页,页面,值班 → WorkBuddy 记录 → 连接与设置 → 打开备用网址,继承入口条件,仅手动预览备用网页，主工作台不使用浏览器,静态登记，未上机验收,WeeklyReportBrowser,WeeklyPlannerView.swift:8
 今天,页面,值班 → 今天,管理权限分支,复用列表或卡片样式,静态登记，未上机验收,TodayView,TodayView.swift:3
-DateHeader,子视图或组件,值班 → 今天 → DateHeader,管理权限分支,仅盘点,静态登记，未上机验收,DateHeader,TodayView.swift:192
+DateHeader,子视图或组件,值班 → 今天 → DateHeader,管理权限分支,仅盘点,静态登记，未上机验收,DateHeader,TodayView.swift:191
+GamesHomeView,导航,值班 → 今天 → DateHeader → GamesHomeView,管理权限分支,入口登记,静态登记，未上机验收,DateHeader,TodayView.swift:212
 DayEditor,页面,值班 → 今天 → DayEditor,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DayEditor,CalendarView.swift:689
 DayEditor,面板,值班 → 今天 → DayEditor,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:159
 DayRosterView,导航,值班 → 今天 → DayEditor → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,DayEditor,CalendarView.swift:767
@@ -688,59 +693,66 @@ SwapLedgerView,导航,值班 → 今天 → DayEditor → SwapLedgerView,继承�
 WorkLogDetailView,导航,值班 → 今天 → DayEditor → WorkLogDetailView,继承入口条件,入口登记,静态登记，未上机验收,DayEditor,CalendarView.swift:783
 WorkLogView,导航,值班 → 今天 → DayEditor → WorkLogView,继承入口条件,入口登记,静态登记，未上机验收,DayEditor,CalendarView.swift:777
 DiagnosticsView,导航,值班 → 今天 → DiagnosticsView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:54
-DutyInsightCard,子视图或组件,值班 → 今天 → DutyInsightCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyInsightCard,TodayView.swift:881
-DutyForecastView,导航,值班 → 今天 → DutyInsightCard → DutyForecastView,继承入口条件,入口登记,静态登记，未上机验收,DutyInsightCard,TodayView.swift:889
+DutyInsightCard,子视图或组件,值班 → 今天 → DutyInsightCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyInsightCard,TodayView.swift:902
+DutyForecastView,导航,值班 → 今天 → DutyInsightCard → DutyForecastView,继承入口条件,入口登记,静态登记，未上机验收,DutyInsightCard,TodayView.swift:910
 DutyWorkbenchCard,子视图或组件,值班 → 今天 → DutyWorkbenchCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:8
 DayRosterView,导航,值班 → 今天 → DutyWorkbenchCard → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:118
 DutyHandoffView,导航,值班 → 今天 → DutyWorkbenchCard → DutyHandoffView,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:104
 DutyHandoffView,导航,值班 → 今天 → DutyWorkbenchCard → DutyHandoffView,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:78
 PassPlanView,导航,值班 → 今天 → DutyWorkbenchCard → PassPlanView,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:90
 导航,导航,值班 → 今天 → DutyWorkbenchCard → 导航,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:185
-EmptyScheduleHint,子视图或组件,值班 → 今天 → EmptyScheduleHint,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,EmptyScheduleHint,TodayView.swift:823
-FavoritesCard,子视图或组件,值班 → 今天 → FavoritesCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,FavoritesCard,TodayView.swift:778
-MemberScheduleView,导航,值班 → 今天 → FavoritesCard → MemberScheduleView,继承入口条件,入口登记,静态登记，未上机验收,FavoritesCard,TodayView.swift:788
-ManagerHomeView,页面,值班 → 今天 → ManagerHomeView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,ManagerHomeView,TodayView.swift:933
-DayRosterView,导航,值班 → 今天 → ManagerHomeView → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1021
-MemberSearchSheet,面板,值班 → 今天 → ManagerHomeView → MemberSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1015
-导航,导航,值班 → 今天 → ManagerHomeView → 导航,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1052
+EmptyScheduleHint,子视图或组件,值班 → 今天 → EmptyScheduleHint,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,EmptyScheduleHint,TodayView.swift:844
+FavoritesCard,子视图或组件,值班 → 今天 → FavoritesCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,FavoritesCard,TodayView.swift:799
+MemberScheduleView,导航,值班 → 今天 → FavoritesCard → MemberScheduleView,继承入口条件,入口登记,静态登记，未上机验收,FavoritesCard,TodayView.swift:809
+ManagerHomeView,页面,值班 → 今天 → ManagerHomeView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,ManagerHomeView,TodayView.swift:954
+DayRosterView,导航,值班 → 今天 → ManagerHomeView → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1044
+MemberSearchSheet,面板,值班 → 今天 → ManagerHomeView → MemberSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1038
+导航,导航,值班 → 今天 → ManagerHomeView → 导航,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1075
 MemberSearchSheet,页面,值班 → 今天 → MemberSearchSheet,继承入口条件,可收起键盘，复用成员搜索,静态登记，未上机验收,MemberSearchSheet,MemberSearchView.swift:141
 MemberSearchSheet,面板,值班 → 今天 → MemberSearchSheet,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:160
-MonthKPIStrip,子视图或组件,值班 → 今天 → MonthKPIStrip,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:520
-DutyForecastView,导航,值班 → 今天 → MonthKPIStrip → DutyForecastView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:552
-RestTrendView,导航,值班 → 今天 → MonthKPIStrip → RestTrendView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:546
-WorkloadView,导航,值班 → 今天 → MonthKPIStrip → WorkloadView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:536
-WorkloadView,导航,值班 → 今天 → MonthKPIStrip → WorkloadView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:541
-NoticeChangeCard,子视图或组件,值班 → 今天 → NoticeChangeCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,NoticeChangeCard,TodayView.swift:700
-SiteNoticesView,导航,值班 → 今天 → NoticeChangeCard → SiteNoticesView,继承入口条件,入口登记,静态登记，未上机验收,NoticeChangeCard,TodayView.swift:707
+MonthKPIStrip,子视图或组件,值班 → 今天 → MonthKPIStrip,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:540
+DutyForecastView,导航,值班 → 今天 → MonthKPIStrip → DutyForecastView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:572
+RestTrendView,导航,值班 → 今天 → MonthKPIStrip → RestTrendView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:566
+WorkloadView,导航,值班 → 今天 → MonthKPIStrip → WorkloadView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:556
+WorkloadView,导航,值班 → 今天 → MonthKPIStrip → WorkloadView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:561
+NoticeChangeCard,子视图或组件,值班 → 今天 → NoticeChangeCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,NoticeChangeCard,TodayView.swift:721
+SiteNoticesView,导航,值班 → 今天 → NoticeChangeCard → SiteNoticesView,继承入口条件,入口登记,静态登记，未上机验收,NoticeChangeCard,TodayView.swift:728
 PassPlanView,导航,值班 → 今天 → PassPlanView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:138
-QuickActionDock,子视图或组件,值班 → 今天 → QuickActionDock,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,QuickActionDock,TodayView.swift:584
-导航,导航,值班 → 今天 → QuickActionDock → 导航,继承入口条件,入口登记,静态登记，未上机验收,QuickActionDock,TodayView.swift:604
-RecentChanges,子视图或组件,值班 → 今天 → RecentChanges,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,RecentChanges,TodayView.swift:748
-StaleSyncBanner,子视图或组件,值班 → 今天 → StaleSyncBanner,继承入口条件,仅盘点,静态登记，未上机验收,StaleSyncBanner,TodayView.swift:660
-DiagnosticsView,导航,值班 → 今天 → StaleSyncBanner → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,StaleSyncBanner,TodayView.swift:686
-SyncStatus,子视图或组件,值班 → 今天 → SyncStatus,继承入口条件,仅盘点,静态登记，未上机验收,SyncStatus,TodayView.swift:838
+QuickActionDock,子视图或组件,值班 → 今天 → QuickActionDock,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,QuickActionDock,TodayView.swift:604
+导航,导航,值班 → 今天 → QuickActionDock → 导航,继承入口条件,入口登记,静态登记，未上机验收,QuickActionDock,TodayView.swift:622
+RecentChanges,子视图或组件,值班 → 今天 → RecentChanges,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,RecentChanges,TodayView.swift:769
+StaleSyncBanner,子视图或组件,值班 → 今天 → StaleSyncBanner,继承入口条件,仅盘点,静态登记，未上机验收,StaleSyncBanner,TodayView.swift:681
+DiagnosticsView,导航,值班 → 今天 → StaleSyncBanner → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,StaleSyncBanner,TodayView.swift:707
+SyncStatus,子视图或组件,值班 → 今天 → SyncStatus,继承入口条件,仅盘点,静态登记，未上机验收,SyncStatus,TodayView.swift:859
 TaskChecklistCard,子视图或组件,值班 → 今天 → TaskChecklistCard,管理权限分支,键盘避让与大字添加,静态登记，未上机验收,TaskChecklistCard,MoreViews.swift:6
-TodayHero,子视图或组件,值班 → 今天 → TodayHero,继承入口条件,仅盘点,静态登记，未上机验收,TodayHero,TodayView.swift:235
+TodayHero,子视图或组件,值班 → 今天 → TodayHero,继承入口条件,仅盘点,静态登记，未上机验收,TodayHero,TodayView.swift:255
 TodayLayoutView,导航,值班 → 今天 → TodayLayoutView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:91
-UpcomingList,子视图或组件,值班 → 今天 → UpcomingList,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,UpcomingList,TodayView.swift:620
-—,展开面板,值班 → 今天 → UpcomingList → —,继承入口条件,入口登记,静态登记，未上机验收,UpcomingList,TodayView.swift:628
+UpcomingList,子视图或组件,值班 → 今天 → UpcomingList,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,UpcomingList,TodayView.swift:641
+—,展开面板,值班 → 今天 → UpcomingList → —,继承入口条件,入口登记,静态登记，未上机验收,UpcomingList,TodayView.swift:649
 WebLoginView,全屏,值班 → 今天 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:161
-WeekStrip,子视图或组件,值班 → 今天 → WeekStrip,继承入口条件,仅盘点,静态登记，未上机验收,WeekStrip,TodayView.swift:457
-WeeklyPlannerHomeCard,子视图或组件,值班 → 今天 → WeeklyPlannerHomeCard,继承入口条件,周报入口与看板说明更新,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:20
-WeeklyPlannerView,导航,值班 → 今天 → WeeklyPlannerHomeCard → WeeklyPlannerView,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:37
+WeekStrip,子视图或组件,值班 → 今天 → WeekStrip,继承入口条件,仅盘点,静态登记，未上机验收,WeekStrip,TodayView.swift:477
 WhoAmIView,导航,值班 → 今天 → WhoAmIView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:63
+WorkBuddy 记录,其他入口,值班 → 今天 → WorkBuddy 记录,管理权限分支、部门权限分支,原生看板、工作、例会、历史和管理，按当前会话读写,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:169
 WorkLogCard,子视图或组件,值班 → 今天 → WorkLogCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:7
 NoteSheet,面板,值班 → 今天 → WorkLogCard → NoteSheet,继承入口条件,入口登记,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:58
 RecorderSheet,面板,值班 → 今天 → WorkLogCard → RecorderSheet,继承入口条件,入口登记,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:57
 WorkLogView,导航,值班 → 今天 → WorkLogCard → WorkLogView,继承入口条件,入口登记,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:17
 camera,全屏,值班 → 今天 → WorkLogCard → camera,继承入口条件,入口登记,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:47
 WorkspaceHomeButton,子视图或组件,值班 → 今天 → WorkspaceHomeButton,继承入口条件,仅盘点,静态登记，未上机验收,WorkspaceHomeButton,Theme.swift:843
+部门周工作台,其他入口,值班 → 今天 → 周工作台快捷按钮,内外部角色分支,独立的部门服务会话，登录后复用原生六个模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:104
 我是谁,页面,值班 → 今天 → 我是谁,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WhoAmIView,SettingsView.swift:1343
+小游戏,其他入口,值班 → 今天 → 日期旁的游戏,继承入口条件,精简装饰标签，放大字体时改为纵向,静态登记，未上机验收,GamesHomeView,GamesHomeView.swift:14
 网页登录,页面,值班 → 今天 → 网页登录,继承入口条件,网址输入支持键盘前往，加载成功后才允许抓取或同步,静态登记，未上机验收,WebLoginView,WebLoginView.swift:6
 BrowserStatusNote,子视图或组件,值班 → 今天 → 网页登录 → BrowserStatusNote,继承入口条件,仅盘点,静态登记，未上机验收,BrowserStatusNote,WebLoginView.swift:181
 DutyBrowserPage,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage,继承入口条件,加载状态、失败重试、空白页与辅助功能提示,静态登记，未上机验收,DutyBrowserPage,WebLoginView.swift:141
 ImportView,面板,值班 → 今天 → 网页登录 → ImportView,继承入口条件,入口登记,静态登记，未上机验收,WebLoginView,WebLoginView.swift:112
-部门周报,其他入口,值班 → 今天 → 部门周工作台 → 打开部门周报,继承入口条件,使用系统浏览器，独立于 WorkBuddy 登录和排班凭据,静态登记，未上机验收,WeeklyReportBrowser,WeeklyPlannerView.swift:8
+部门周工作台,页面,值班 → 今天 → 部门周工作台,内外部角色分支,独立的部门服务会话，登录后复用原生六个模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:104
+DepartmentPlannerDemo,子视图或组件,值班 → 今天 → 部门周工作台 → DepartmentPlannerDemo,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentPlannerDemo,DepartmentPlannerView.swift:131
+部门周工作台卡片,页面,值班 → 今天 → 部门周工作台卡片,继承入口条件,部门周工作台直达原生页，WorkBuddy 记录单列,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:18
+DepartmentWeekSummary,子视图或组件,值班 → 今天 → 部门周工作台卡片 → DepartmentWeekSummary,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentWeekSummary,DepartmentPlannerView.swift:252
+WorkBuddy 本周摘要,展开面板,值班 → 今天 → 部门周工作台卡片 → WorkBuddy 本周摘要,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:59
+工作台原生看板,导航,值班 → 今天 → 部门周工作台卡片 → 工作台原生看板,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:45
+部门周工作台,导航,值班 → 今天 → 部门周工作台卡片 → 部门周工作台,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:24
 值班表,页面,值班 → 值班表,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DayRosterView,DayRosterView.swift:5
 Avatar,子视图或组件,值班 → 值班表 → Avatar,继承入口条件,仅盘点,静态登记，未上机验收,Avatar,Theme.swift:776
 GroupNoteView,子视图或组件,值班 → 值班表 → GroupNoteView,继承入口条件,仅盘点,静态登记，未上机验收,GroupNoteView,GroupNoteView.swift:6
@@ -769,7 +781,8 @@ Summary,子视图或组件,值班 → 全部功能 → FairnessView → Summary,
 分享文字,菜单,值班 → 全部功能 → FairnessView → 分享文字,继承入口条件,入口登记,静态登记，未上机验收,FairnessView,FairnessView.swift:117
 分享文字,分享,值班 → 全部功能 → FairnessView → 分享文字,继承入口条件,入口登记,静态登记，未上机验收,FairnessView,FairnessView.swift:118
 导出表格（Excel 能打开）,分享,值班 → 全部功能 → FairnessView → 导出表格（Excel 能打开）,继承入口条件,入口登记,静态登记，未上机验收,FairnessView,FairnessView.swift:120
-NextWorkSwapView,子视图或组件,值班 → 全部功能 → NextWorkSwapView,继承入口条件,仅盘点,静态登记，未上机验收,NextWorkSwapView,TodayView.swift:862
+NextWorkSwapView,子视图或组件,值班 → 全部功能 → NextWorkSwapView,继承入口条件,仅盘点,静态登记，未上机验收,NextWorkSwapView,TodayView.swift:883
+WorkBuddy 记录,功能目录,值班 → 全部功能 → WorkBuddy 记录,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:61
 WorkloadView,页面,值班 → 全部功能 → WorkloadView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WorkloadView,WorkloadView.swift:4
 0,导航目标,值班 → 全部功能 → WorkloadView → 0,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:87
 ConditionalSearchable,子视图或组件,值班 → 全部功能 → WorkloadView → ConditionalSearchable,继承入口条件,仅盘点,静态登记，未上机验收,ConditionalSearchable,WorkloadView.swift:316
@@ -793,13 +806,13 @@ YearStatsView,导航,值班 → 全部功能 → WorkloadView → YearStatsView,
 导出本月表格（Excel 能打开）,分享,值班 → 全部功能 → WorkloadView → 导出本月表格（Excel 能打开）,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:179
 没排班不算上班的人,页面,值班 → 全部功能 → WorkloadView → 没排班不算上班的人,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,RotationMembersView,WorkloadView.swift:445
 下次遥测,功能目录,值班 → 全部功能 → 下次遥测,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:38
-交接班报告,功能目录,值班 → 全部功能 → 交接班报告,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:64
-人员档案,功能目录,值班 → 全部功能 → 人员档案,管理权限分支、管理员,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:89
+交接班报告,功能目录,值班 → 全部功能 → 交接班报告,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:65
+人员档案,功能目录,值班 → 全部功能 → 人员档案,管理权限分支、管理员,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:90
 人员档案,页面,值班 → 全部功能 → 人员档案,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,PeopleProfilesView,SystemViews.swift:7
 PersonProfileView,导航,值班 → 全部功能 → 人员档案 → PersonProfileView,继承入口条件,入口登记,静态登记，未上机验收,PeopleProfilesView,SystemViews.swift:51
 PersonProfileView,页面,值班 → 全部功能 → 人员档案 → PersonProfileView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,PersonProfileView,SystemViews.swift:77
-今天页的卡片,功能目录,值班 → 全部功能 → 今天页的卡片,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:87
-今天页的卡片,页面,值班 → 全部功能 → 今天页的卡片,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,TodayLayoutView,TodayLayoutView.swift:50
+今天页的卡片,功能目录,值班 → 全部功能 → 今天页的卡片,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:88
+今天页的卡片,页面,值班 → 全部功能 → 今天页的卡片,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,TodayLayoutView,TodayLayoutView.swift:52
 全年统计,功能目录,值班 → 全部功能 → 全年统计,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:52
 全年统计,页面,值班 → 全部功能 → 全年统计,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,YearStatsView,ToolsViews.swift:692
 MultiYearStatsView,导航,值班 → 全部功能 → 全年统计 → MultiYearStatsView,继承入口条件,入口登记,静态登记，未上机验收,YearStatsView,ToolsViews.swift:710
@@ -808,9 +821,9 @@ YearSummaryView,导航,值班 → 全部功能 → 全年统计 → YearSummaryV
 历史 · 变更 · 词库,页面,值班 → 全部功能 → 历史 · 变更 · 词库,继承入口条件,大字使用菜单，限制列表可读宽度、收键盘,静态登记，未上机验收,PassPlanHistoryDiffView,PassPlanHistoryDiffView.swift:4
 历年统计,功能目录,值班 → 全部功能 → 历年统计,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:54
 历年统计,页面,值班 → 全部功能 → 历年统计,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,MultiYearStatsView,MultiYearStatsView.swift:5
-发数传计划,功能目录,值班 → 全部功能 → 发数传计划,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:61
+发数传计划,功能目录,值班 → 全部功能 → 发数传计划,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:62
 发数传计划,页面,值班 → 全部功能 → 发数传计划,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,PassPlanView,PassPlanView.swift:8
-CameraPicker,子视图或组件,值班 → 全部功能 → 发数传计划 → CameraPicker,继承入口条件,仅盘点,静态登记，未上机验收,CameraPicker,WorkLogView.swift:798
+CameraPicker,子视图或组件,值班 → 全部功能 → 发数传计划 → CameraPicker,继承入口条件,仅盘点,静态登记，未上机验收,CameraPicker,WorkLogView.swift:810
 DeepSeekPlanKeyView,面板,值班 → 全部功能 → 发数传计划 → DeepSeekPlanKeyView,继承入口条件,入口登记,静态登记，未上机验收,PassPlanView,PassPlanView.swift:2434
 DocumentScanner,子视图或组件,值班 → 全部功能 → 发数传计划 → DocumentScanner,继承入口条件,仅盘点,静态登记，未上机验收,DocumentScanner,DocumentScanner.swift:5
 LongPlanImagePreview,子视图或组件,值班 → 全部功能 → 发数传计划 → LongPlanImagePreview,继承入口条件,仅盘点,静态登记，未上机验收,LongPlanImagePreview,PassPlanComponents.swift:21
@@ -848,9 +861,9 @@ showingCamera,全屏,值班 → 全部功能 → 发数传计划 → showingCame
 标为已发（跳到下一家）,菜单,值班 → 全部功能 → 发数传计划 → 标为已发（跳到下一家）,继承入口条件,入口登记,静态登记，未上机验收,PassPlanView,PassPlanView.swift:1641
 确认对方已收到？,确认面板,值班 → 全部功能 → 发数传计划 → 确认对方已收到？,继承入口条件,入口登记,静态登记，未上机验收,PassPlanView,PassPlanView.swift:3353
 运营商对照表与发送顺序,展开面板,值班 → 全部功能 → 发数传计划 → 运营商对照表与发送顺序,继承入口条件,入口登记,静态登记，未上机验收,PassPlanView,PassPlanView.swift:2041
-各组工作内容,功能目录,值班 → 全部功能 → 各组工作内容,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:74
+各组工作内容,功能目录,值班 → 全部功能 → 各组工作内容,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:75
 均衡分析,功能目录,值班 → 全部功能 → 均衡分析,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:55
-备份与恢复,功能目录,值班 → 全部功能 → 备份与恢复,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:86
+备份与恢复,功能目录,值班 → 全部功能 → 备份与恢复,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:87
 备份与恢复,页面,值班 → 全部功能 → 备份与恢复,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,BackupView,BackupView.swift:5
 ReadOnlyNotice,子视图或组件,值班 → 全部功能 → 备份与恢复 → ReadOnlyNotice,管理权限分支,仅盘点,静态登记，未上机验收,ReadOnlyNotice,Theme.swift:1103
 showImporter,导入,值班 → 全部功能 → 备份与恢复 → showImporter,继承入口条件,入口登记,静态登记，未上机验收,BackupView,BackupView.swift:86
@@ -859,13 +872,13 @@ showImporter,导入,值班 → 全部功能 → 备份与恢复 → showImporter
 导入排班,页面,值班 → 全部功能 → 导入排班,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,ImportView,ImportView.swift:5
 ShiftLabel,子视图或组件,值班 → 全部功能 → 导入排班 → ShiftLabel,继承入口条件,仅盘点,静态登记，未上机验收,ShiftLabel,ShiftStyle.swift:88
 showingFilePicker,导入,值班 → 全部功能 → 导入排班 → showingFilePicker,继承入口条件,入口登记,静态登记，未上机验收,ImportView,ImportView.swift:101
-导入排班表,功能目录,值班 → 全部功能 → 导入排班表,管理权限分支、管理员,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:91
-导航,导航,值班 → 全部功能 → 导航,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:138
-小游戏,功能目录,值班 → 全部功能 → 小游戏,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:78
+导入排班表,功能目录,值班 → 全部功能 → 导入排班表,管理权限分支、管理员,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:92
+导航,导航,值班 → 全部功能 → 导航,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:139
+小游戏,功能目录,值班 → 全部功能 → 小游戏,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:79
 小游戏,其他入口,值班 → 全部功能 → 小游戏,继承入口条件,精简装饰标签，放大字体时改为纵向,静态登记，未上机验收,GamesHomeView,GamesHomeView.swift:14
-工作留痕,功能目录,值班 → 全部功能 → 工作留痕,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:63
+工作留痕,功能目录,值班 → 全部功能 → 工作留痕,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:64
 工作量,功能目录,值班 → 全部功能 → 工作量,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:51
-工作量规则,功能目录,值班 → 全部功能 → 工作量规则,管理权限分支、管理员,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:88
+工作量规则,功能目录,值班 → 全部功能 → 工作量规则,管理权限分支、管理员,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:89
 工作量规则,页面,值班 → 全部功能 → 工作量规则,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WorkloadRulesView,InsightViews.swift:84
 PeopleProfilesView,导航,值班 → 全部功能 → 工作量规则 → PeopleProfilesView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadRulesView,InsightViews.swift:161
 RotationMembersView,导航,值班 → 全部功能 → 工作量规则 → RotationMembersView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadRulesView,InsightViews.swift:166
@@ -899,8 +912,8 @@ ActivityView,面板,值班 → 全部功能 → 排班规律 → ActivityView,�
 搜索成员,功能目录,值班 → 全部功能 → 搜索成员,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:37
 搜索成员,页面,值班 → 全部功能 → 搜索成员,继承入口条件,扩大收藏和筛选触控区，支持收键盘,静态登记，未上机验收,MemberSearchView,MemberSearchView.swift:6
 MemberScheduleView,导航,值班 → 全部功能 → 搜索成员 → MemberScheduleView,继承入口条件,入口登记,静态登记，未上机验收,MemberSearchView,MemberSearchView.swift:89
-故障速记与知识库,功能目录,值班 → 全部功能 → 故障速记与知识库,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:73
-数传历史与词库,功能目录,值班 → 全部功能 → 数传历史与词库,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:62
+故障速记与知识库,功能目录,值班 → 全部功能 → 故障速记与知识库,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:74
+数传历史与词库,功能目录,值班 → 全部功能 → 数传历史与词库,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:63
 数据核对,功能目录,值班 → 全部功能 → 数据核对,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:56
 数据核对,页面,值班 → 全部功能 → 数据核对,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DataCheckView,InsightViews.swift:7
 DayRosterView,导航,值班 → 全部功能 → 数据核对 → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,DataCheckView,InsightViews.swift:68
@@ -914,15 +927,15 @@ MemberScheduleView,导航目标,值班 → 全部功能 → 本周全员 → Mem
 PeriodPager,子视图或组件,值班 → 全部功能 → 本周全员 → PeriodPager,继承入口条件,仅盘点,静态登记，未上机验收,PeriodPager,Theme.swift:1196
 StickyWeekMatrix,子视图或组件,值班 → 全部功能 → 本周全员 → StickyWeekMatrix,继承入口条件,仅盘点,静态登记，未上机验收,StickyWeekMatrix,MoreViews.swift:430
 WeekTableSnapshot,子视图或组件,值班 → 全部功能 → 本周全员 → WeekTableSnapshot,继承入口条件,仅盘点,静态登记，未上机验收,WeekTableSnapshot,MoreViews.swift:730
-法定节假日,功能目录,值班 → 全部功能 → 法定节假日,管理权限分支、管理员,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:90
+法定节假日,功能目录,值班 → 全部功能 → 法定节假日,管理权限分支、管理员,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:91
 法定节假日,页面,值班 → 全部功能 → 法定节假日,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,HolidaysView,ToolsViews.swift:1121
-网站公告,功能目录,值班 → 全部功能 → 网站公告,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:75
+网站公告,功能目录,值班 → 全部功能 → 网站公告,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:76
 自动同步设置,页面,值班 → 全部功能 → 自动同步设置,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,AutomationGuideView,MoreViews.swift:850
-自动同步设置向导,功能目录,值班 → 全部功能 → 自动同步设置向导,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:84
-自检与诊断,功能目录,值班 → 全部功能 → 自检与诊断,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:83
+自动同步设置向导,功能目录,值班 → 全部功能 → 自动同步设置向导,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:85
+自检与诊断,功能目录,值班 → 全部功能 → 自检与诊断,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:84
 节假日值班,功能目录,值班 → 全部功能 → 节假日值班,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:39
 节假日值班,页面,值班 → 全部功能 → 节假日值班,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,HolidayDutyView,MoreViews.swift:914
-规则说明,功能目录,值班 → 全部功能 → 规则说明,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:82
+规则说明,功能目录,值班 → 全部功能 → 规则说明,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:83
 规则说明,页面,值班 → 全部功能 → 规则说明,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,RulesExplainView,RulesExplainView.swift:4
 WorkloadRulesView,导航,值班 → 全部功能 → 规则说明 → WorkloadRulesView,继承入口条件,入口登记,静态登记，未上机验收,RulesExplainView,RulesExplainView.swift:36
 请假规划,功能目录,值班 → 全部功能 → 请假规划,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:47
@@ -936,10 +949,10 @@ TextEditor,面板,值班 → 全部功能 → 读到的页面 → TextEditor,继
 browsing,全屏,值班 → 全部功能 → 读到的页面 → browsing,继承入口条件,入口登记,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1103
 变更历史,页面,值班 → 全部功能 → 读到的页面 → 变更历史,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,GroupNotesHistoryView,SettingsView.swift:1134
 电脑版网页,页面,值班 → 全部功能 → 读到的页面 → 电脑版网页,继承入口条件,网页状态和导入反馈，键盘及失败重试,静态登记，未上机验收,DesktopNotesBrowser,DesktopNotesBrowser.swift:4
-身份,功能目录,值班 → 全部功能 → 身份,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:85
+身份,功能目录,值班 → 全部功能 → 身份,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:86
 身份,页面,值班 → 全部功能 → 身份,管理权限分支,复用列表或卡片样式,静态登记，未上机验收,RoleView,SettingsView.swift:1407
 部门周工作台,功能目录,值班 → 全部功能 → 部门周工作台,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:60
-部门周报,其他入口,值班 → 全部功能 → 部门周工作台 → 更多 → 打开部门周报,继承入口条件,使用系统浏览器，独立于 WorkBuddy 登录和排班凭据,静态登记，未上机验收,WeeklyReportBrowser,WeeklyPlannerView.swift:8
+部门周工作台,其他入口,值班 → 全部功能 → 部门周工作台,内外部角色分支,独立的部门服务会话，登录后复用原生六个模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:104
 地面站与运营商,页面,值班 → 发数传计划 → 地面站与运营商,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,PassPlanOperatorsView,PassPlanOperatorsView.swift:6
 添加或编辑地面站,页面,值班 → 发数传计划 → 地面站与运营商 → 添加或编辑,继承入口条件,固定保存与错误定位,静态登记，未上机验收,GroundStationRuleEditorView,PassPlanOperatorsView.swift:253
 AppSaveToolbarButton,子视图或组件,值班 → 发数传计划 → 地面站与运营商 → 添加或编辑 → AppSaveToolbarButton,继承入口条件,仅盘点,静态登记，未上机验收,AppSaveToolbarButton,WuMindDesignComponents.swift:260
@@ -951,6 +964,7 @@ AppSaveToolbarButton,子视图或组件,值班 → 发数传计划 → 地面站
 编辑地面站,页内状态,值班 → 发数传计划 → 地面站与运营商 → 添加或编辑 → 编辑地面站,继承入口条件,固定保存与错误定位,静态登记，未上机验收,GroundStationRuleEditorView,PassPlanOperatorsView.swift:253
 添加或编辑地面站,导航目标,值班 → 发数传计划 → 地面站与运营商 → 添加或编辑地面站,继承入口条件,入口登记,静态登记，未上机验收,PassPlanOperatorsView,PassPlanOperatorsView.swift:129
 读到 … 家运营商,确认面板,值班 → 发数传计划 → 地面站与运营商 → 读到 … 家运营商,继承入口条件,入口登记,静态登记，未上机验收,PassPlanOperatorsView,PassPlanOperatorsView.swift:139
+部门周工作台,其他入口,值班 → 工作留痕 → 详情 → 转为本周周报 → 部门周工作台,内外部角色分支,独立的部门服务会话，登录后复用原生六个模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:104
 排班日历,页面,值班 → 日历,管理权限分支,复用列表或卡片样式,静态登记，未上机验收,CalendarView,CalendarView.swift:5
 DayCell,子视图或组件,值班 → 日历 → DayCell,继承入口条件,仅盘点,静态登记，未上机验收,DayCell,CalendarView.swift:435
 DayEditor,面板,值班 → 日历 → DayEditor,管理权限分支,入口登记,静态登记，未上机验收,CalendarView,CalendarView.swift:239
@@ -964,6 +978,7 @@ jumping,面板,值班 → 日历 → jumping,管理权限分支,入口登记,静
 导出日历文件（给家人）,分享,值班 → 日历 → 导出日历文件（给家人）,管理权限分支,入口登记,静态登记，未上机验收,CalendarView,CalendarView.swift:220
 我的排班.ics,分享预览,值班 → 日历 → 我的排班.ics,管理权限分支,入口登记,静态登记，未上机验收,CalendarView,CalendarView.swift:221
 菜单,菜单,值班 → 日历 → 菜单,管理权限分支,入口登记,静态登记，未上机验收,CalendarView,CalendarView.swift:314
+部门周工作台,其他入口,值班 → 管理者 → 周工作台,内外部角色分支,独立的部门服务会话，登录后复用原生六个模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:104
 统计与洞察,页面,值班 → 统计,继承入口条件,统计分类随字号改为菜单,静态登记，未上机验收,StatsHubView,StatsHubView.swift:11
 0,导航目标,值班 → 统计 → 0,继承入口条件,入口登记,静态登记，未上机验收,StatsHubView,StatsHubView.swift:72
 全年统计,菜单,值班 → 统计 → 全年统计,继承入口条件,入口登记,静态登记，未上机验收,StatsHubView,StatsHubView.swift:103
@@ -983,13 +998,11 @@ focus,面板,值班 → 统计 → 近 30 天值班负担 → 排班复核 → f
 设置,页面,值班 → 设置,管理权限分支,入口文案与状态换行,静态登记，未上机验收,SettingsView,SettingsView.swift:5
 APIFieldsView,导航,值班 → 设置 → APIFieldsView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:331
 AllFeaturesView,导航,值班 → 设置 → AllFeaturesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:223
-AppErrorBannerCard,子视图或组件,值班 → 设置 → AppErrorBannerCard,继承入口条件,仅盘点,静态登记，未上机验收,AppErrorBannerCard,WuMindDesignComponents.swift:334
 AutomationGuideView,导航,值班 → 设置 → AutomationGuideView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:69
 BackupView,导航,值班 → 设置 → BackupView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:168
 DSSpinner,子视图或组件,值班 → 设置 → DSSpinner,继承入口条件,仅盘点,静态登记，未上机验收,DSSpinner,Theme.swift:583
 DiagnosticsView,导航,值班 → 设置 → DiagnosticsView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:234
 DraftTextField,子视图或组件,值班 → 设置 → DraftTextField,继承入口条件,仅盘点,静态登记，未上机验收,DraftTextField,Theme.swift:1246
-DutySecondaryBanner,子视图或组件,值班 → 设置 → DutySecondaryBanner,继承入口条件,仅盘点,静态登记，未上机验收,DutySecondaryBanner,Theme.swift:273
 ExternalAuthView,面板,值班 → 设置 → ExternalAuthView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:258
 GroupNotesView,导航,值班 → 设置 → GroupNotesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:151
 HolidaysView,导航,值班 → 设置 → HolidaysView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:320
@@ -1075,7 +1088,7 @@ WuMindProjectEditorSheet,面板,值班 → 设置 → 项目空间 → WuMindPro
 WuMindProjectEditorSheet,面板,值班 → 设置 → 项目空间 → WuMindProjectEditorSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindProjectsSheet,WuMindFlagshipHubViews.swift:696
 WuMindProjectEditorSheet,页面,值班 → 设置 → 项目空间 → WuMindProjectEditorSheet,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WuMindProjectEditorSheet,WuMindFlagshipHubViews.swift:704
 showingImporter,导入,值班 → 设置 → 项目空间 → WuMindProjectEditorSheet → showingImporter,继承入口条件,入口登记,静态登记，未上机验收,WuMindProjectEditorSheet,WuMindFlagshipHubViews.swift:826
-RootSheetContentView,页面,值班 → 通知或快捷入口,继承入口条件,通知及快捷入口弹窗可见拖动条、滑动收起键盘,静态登记，未上机验收,RootSheetContentView,ShiftApp.swift:1033
+RootSheetContentView,页面,值班 → 通知或快捷入口,继承入口条件,通知及快捷入口弹窗可见拖动条、滑动收起键盘,静态登记，未上机验收,RootSheetContentView,ShiftApp.swift:1040
 DutyForecastView,页面,值班 → 通知或快捷入口 → DutyForecastView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyForecastView,ToolsViews.swift:774
 MemberScheduleView,导航,值班 → 通知或快捷入口 → DutyForecastView → MemberScheduleView,继承入口条件,入口登记,静态登记，未上机验收,DutyForecastView,ToolsViews.swift:822
 MemberScheduleView,导航,值班 → 通知或快捷入口 → DutyForecastView → MemberScheduleView,继承入口条件,入口登记,静态登记，未上机验收,DutyForecastView,ToolsViews.swift:866
@@ -1103,7 +1116,7 @@ ConfirmButton,子视图或组件,值班 → 通知或快捷入口 → 全员换�
 取消,确认面板,值班 → 通知或快捷入口 → 全员换班记录 → ConfirmButton → 取消,继承入口条件,入口登记,静态登记，未上机验收,ConfirmButton,Theme.swift:1186
 工作留痕,页面,值班 → 通知或快捷入口 → 工作留痕,内外部角色分支,复用列表或卡片样式,静态登记，未上机验收,WorkLogView,WorkLogView.swift:77
 ActivityView,面板,值班 → 通知或快捷入口 → 工作留痕 → ActivityView,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:251
-ActivityView,子视图或组件,值班 → 通知或快捷入口 → 工作留痕 → ActivityView,继承入口条件,仅盘点,静态登记，未上机验收,ActivityView,WorkLogView.swift:836
+ActivityView,子视图或组件,值班 → 通知或快捷入口 → 工作留痕 → ActivityView,继承入口条件,仅盘点,静态登记，未上机验收,ActivityView,WorkLogView.swift:848
 IncidentKnowledgeView,导航,值班 → 通知或快捷入口 → 工作留痕 → IncidentKnowledgeView,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:257
 NoteSheet,面板,值班 → 通知或快捷入口 → 工作留痕 → NoteSheet,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:296
 RecorderSheet,面板,值班 → 通知或快捷入口 → 工作留痕 → RecorderSheet,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:295
@@ -1111,10 +1124,12 @@ TaskRecordRow,子视图或组件,值班 → 通知或快捷入口 → 工作留�
 展开面板,展开面板,值班 → 通知或快捷入口 → 工作留痕 → TaskRecordRow → 展开面板,继承入口条件,入口登记,静态登记，未上机验收,TaskRecordRow,WorkLogView.swift:327
 WorkLogDetailView,导航,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:122
 WorkLogDetailView,页面,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:414
-IncidentEditorSheet,面板,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → IncidentEditorSheet,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:557
-分享 / 存到别处,分享,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → 分享 / 存到别处,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:515
-分享文字,分享,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → 分享文字,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:517
-删除后找不回来,确认面板,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → 删除后找不回来,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:581
+IncidentEditorSheet,面板,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → IncidentEditorSheet,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:569
+分享 / 存到别处,分享,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → 分享 / 存到别处,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:528
+分享文字,分享,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → 分享文字,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:530
+删除后找不回来,确认面板,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → 删除后找不回来,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:593
+部门周工作台,菜单,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → 部门周工作台,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:532
+部门周工作台,导航目标,值班 → 通知或快捷入口 → 工作留痕 → WorkLogDetailView → 部门周工作台,继承入口条件,入口登记,静态登记，未上机验收,WorkLogDetailView,WorkLogView.swift:558
 WorkLogRow,子视图或组件,值班 → 通知或快捷入口 → 工作留痕 → WorkLogRow,继承入口条件,仅盘点,静态登记，未上机验收,WorkLogRow,WorkLogView.swift:373
 camera,全屏,值班 → 通知或快捷入口 → 工作留痕 → camera,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:288
 iPhone 不允许别的 App 录通话。用系统自带的通话录音（iOS 18.1 起）：,展开面板,值班 → 通知或快捷入口 → 工作留痕 → iPhone 不允许别的 App 录通话。用系统自带的通话录音（iOS 18.1 起）：,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:195
@@ -1123,8 +1138,8 @@ importing,导入,值班 → 通知或快捷入口 → 工作留痕 → importing
 全部,菜单,值班 → 通知或快捷入口 → 工作留痕 → 全部,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:263
 删除这 … 条记录？照片、录音会一起删掉，不能恢复。,确认面板,值班 → 通知或快捷入口 → 工作留痕 → 删除这 … 条记录？照片、录音会一起删掉，不能恢复。,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:241
 拍照,菜单,值班 → 通知或快捷入口 → 工作留痕 → 拍照,内外部角色分支,入口登记,静态登记，未上机验收,WorkLogView,WorkLogView.swift:274
-录音,页面,值班 → 通知或快捷入口 → 录音,继承入口条件,录音操作固定在安全区、保存失败重试和放弃确认,静态登记，未上机验收,RecorderSheet,WorkLogView.swift:612
-放弃这段录音？,确认面板,值班 → 通知或快捷入口 → 录音 → 放弃这段录音？,继承入口条件,入口登记,静态登记，未上机验收,RecorderSheet,WorkLogView.swift:702
+录音,页面,值班 → 通知或快捷入口 → 录音,继承入口条件,录音操作固定在安全区、保存失败重试和放弃确认,静态登记，未上机验收,RecorderSheet,WorkLogView.swift:624
+放弃这段录音？,确认面板,值班 → 通知或快捷入口 → 录音 → 放弃这段录音？,继承入口条件,入口登记,静态登记，未上机验收,RecorderSheet,WorkLogView.swift:714
 故障速记与知识库,页面,值班 → 通知或快捷入口 → 故障速记与知识库,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,IncidentKnowledgeView,IncidentKnowledgeView.swift:6
 IncidentEditorSheet,页面,值班 → 通知或快捷入口 → 故障速记与知识库 → IncidentEditorSheet,继承入口条件,键盘保存、复用相似条目结果，图片存储失败保留表单,静态登记，未上机验收,IncidentEditorSheet,IncidentKnowledgeView.swift:155
 IncidentEditorSheet,面板,值班 → 通知或快捷入口 → 故障速记与知识库 → IncidentEditorSheet,继承入口条件,入口登记,静态登记，未上机验收,IncidentKnowledgeView,IncidentKnowledgeView.swift:87
@@ -1136,74 +1151,77 @@ SyncNowButton,子视图或组件,值班 → 通知或快捷入口 → 网站公�
 自检与诊断,页面,值班 → 通知或快捷入口 → 自检与诊断,管理权限分支,复用列表或卡片样式,静态登记，未上机验收,DiagnosticsView,DiagnosticsView.swift:5
 WebLoginView,全屏,值班 → 通知或快捷入口 → 自检与诊断 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,DiagnosticsView,DiagnosticsView.swift:125
 分享原始记录（含调用栈）,分享,值班 → 通知或快捷入口 → 自检与诊断 → 分享原始记录（含调用栈）,管理权限分支,入口登记,静态登记，未上机验收,DiagnosticsView,DiagnosticsView.swift:188
-记一笔,页面,值班 → 通知或快捷入口 → 记一笔,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,NoteSheet,WorkLogView.swift:736
-部门周工作台,页面,值班 → 通知或快捷入口 → 部门周工作台,管理权限分支、部门权限分支,未登录直接打开周报，已登录从更多菜单进入,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:163
-WeeklyDashboardTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyDashboardTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:938
-0,菜单,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyDashboardTab → 0,继承入口条件,入口登记,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:1145
-WeeklyDepartmentTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyDepartmentTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyDepartmentTab,WeeklyPlannerView.swift:1755
-WeeklyMeetingTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2012
-ActivityView,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2204
-ActivityView,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2207
-WeeklyStatusBadge,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → WeeklyStatusBadge,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyStatusBadge,WeeklyPlannerSheets.swift:73
-例会基本信息与决议纪要,展开面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → 例会基本信息与决议纪要,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2081
-WeeklyMyWorksTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMyWorksTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyMyWorksTab,WeeklyPlannerView.swift:1614
-WeeklyWorkRowView,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMyWorksTab → WeeklyWorkRowView,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2344
-菜单,菜单,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMyWorksTab → WeeklyWorkRowView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2434
-WeeklyTagPill,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyTagPill,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyTagPill,WeeklyPlannerSheets.swift:90
-WeeklyWorkEditorSheet,页面,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyWorkEditorSheet,部门权限分支,保存防连点，进度选项换行,静态登记，未上机验收,WeeklyWorkEditorSheet,WeeklyPlannerSheets.swift:124
-WeeklyWorkEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyWorkEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:394
-WeeklyWorkLogImportSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyWorkLogImportSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:391
-WorkBuddyAuthSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:358
-WorkBuddyAuthSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:372
-WorkBuddyAuthSheet,页面,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet,继承入口条件,登录状态可滚动，键盘与主要操作布局调整,静态登记，未上机验收,WorkBuddyAuthSheet,WorkBuddyPlannerClient.swift:1611
-WebView,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet → WebView,继承入口条件,仅盘点,静态登记，未上机验收,WebView,WebLoginView.swift:355
-在浏览器中打开,菜单,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet → 在浏览器中打开,继承入口条件,入口登记,静态登记，未上机验收,WorkBuddyAuthSheet,WorkBuddyPlannerClient.swift:1649
-showingReport,面板,值班 → 通知或快捷入口 → 部门周工作台 → showingReport,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:348
-从工作留痕导入,页面,值班 → 通知或快捷入口 → 部门周工作台 → 从工作留痕导入,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyWorkLogImportSheet,WeeklyPlannerSheets.swift:410
-删除这条工作项？,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 删除这条工作项？,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:402
-历史与记录,页面,值班 → 通知或快捷入口 → 部门周工作台 → 历史与记录,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:5
-ActivityView,面板,值班 → 通知或快捷入口 → 部门周工作台 → 历史与记录 → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:143
-导出当前筛选（22 列 CSV）,菜单,值班 → 通知或快捷入口 → 部门周工作台 → 历史与记录 → 导出当前筛选（22 列 CSV）,部门权限分支,入口登记,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:157
-导出当前筛选（22 列 CSV）,菜单,值班 → 通知或快捷入口 → 部门周工作台 → 历史与记录 → 导出当前筛选（22 列 CSV）,部门权限分支,入口登记,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:83
-工作台连接与设置,页面,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置,继承入口条件,周报网址和 WorkBuddy 连接分开设置与恢复,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:510
-工作台连接与设置,面板,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:381
-showingReport,面板,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置 → showingReport,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:655
-退出部门周工作台登录？,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置 → 退出部门周工作台登录？,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:660
-立即刷新同步,菜单,值班 → 通知或快捷入口 → 部门周工作台 → 立即刷新同步,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:298
-组织与权限,页面,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限,管理权限分支、部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:419
-WeeklyGroupEditorSheet,页面,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyGroupEditorSheet,继承入口条件,工具栏与键盘保存，防重复提交,静态登记，未上机验收,WeeklyGroupEditorSheet,WeeklyPlannerAdminAndHistoryViews.swift:1148
-WeeklyGroupEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyGroupEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:795
-WeeklyGroupEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyGroupEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:798
-WeeklyMemberDetailSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyMemberDetailSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:801
-WeeklyMemberDetailSheet,页面,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyMemberDetailSheet,部门权限分支,姓名与操作换行,静态登记，未上机验收,WeeklyMemberDetailSheet,WeeklyPlannerAdminAndHistoryViews.swift:978
-WeeklyMemberEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyMemberEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:841
-WeeklyWorkEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyWorkEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:844
-WeeklyWorkEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyWorkEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:852
-删除分组「\(groupToDelete?.name ??,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → 删除分组「\(groupToDelete?.name ??,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:860
-移出成员「\(memberToDelete?.displayName ??,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → 移出成员「\(memberToDelete?.displayName ??,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:873
-编辑成员权限,页面,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → 编辑成员权限,继承入口条件,双保存、提交锁与成员多选反馈,静态登记，未上机验收,WeeklyMemberEditorSheet,WeeklyPlannerAdminAndHistoryViews.swift:1198
-退出部门周工作台登录？,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 退出部门周工作台登录？,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:415
-部门周报,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → 部门周报,继承入口条件,使用系统浏览器，独立于 WorkBuddy 登录和排班凭据,静态登记，未上机验收,WeeklyReportBrowser,WeeklyPlannerView.swift:8
-周报网址,其他入口,值班 → 部门周工作台 → 更多 → 工作台连接与设置 → 周报网址,继承入口条件,周报网址和 WorkBuddy 连接分开设置与恢复,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:510
+记一笔,页面,值班 → 通知或快捷入口 → 记一笔,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,NoteSheet,WorkLogView.swift:748
+工作台原生看板,页面,值班 → 部门周工作台 → 登录后,管理权限分支、部门权限分支,原生看板、工作、例会、历史和管理，按当前会话读写,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:169
+AppErrorBannerCard,子视图或组件,值班 → 部门周工作台 → 登录后 → AppErrorBannerCard,继承入口条件,仅盘点,静态登记，未上机验收,AppErrorBannerCard,WuMindDesignComponents.swift:334
+DutySecondaryBanner,子视图或组件,值班 → 部门周工作台 → 登录后 → DutySecondaryBanner,继承入口条件,仅盘点,静态登记，未上机验收,DutySecondaryBanner,Theme.swift:273
+WeeklyDashboardTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:942
+0,菜单,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab → 0,继承入口条件,入口登记,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:1149
+WeeklyDepartmentTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDepartmentTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyDepartmentTab,WeeklyPlannerView.swift:1759
+WeeklyMeetingTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2016
+ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2208
+ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2211
+WeeklyStatusBadge,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → WeeklyStatusBadge,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyStatusBadge,WeeklyPlannerSheets.swift:73
+例会基本信息与决议纪要,展开面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → 例会基本信息与决议纪要,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2085
+WeeklyMyWorksTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyMyWorksTab,WeeklyPlannerView.swift:1618
+WeeklyWorkRowView,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2348
+菜单,菜单,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2438
+WeeklyTagPill,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyTagPill,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyTagPill,WeeklyPlannerSheets.swift:90
+WeeklyWorkEditorSheet,页面,值班 → 部门周工作台 → 登录后 → WeeklyWorkEditorSheet,部门权限分支,保存防连点，进度选项换行,静态登记，未上机验收,WeeklyWorkEditorSheet,WeeklyPlannerSheets.swift:124
+WeeklyWorkEditorSheet,面板,值班 → 部门周工作台 → 登录后 → WeeklyWorkEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:404
+WeeklyWorkLogImportSheet,面板,值班 → 部门周工作台 → 登录后 → WeeklyWorkLogImportSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:401
+WorkBuddyAuthSheet,面板,值班 → 部门周工作台 → 登录后 → WorkBuddyAuthSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:368
+WorkBuddyAuthSheet,面板,值班 → 部门周工作台 → 登录后 → WorkBuddyAuthSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:382
+WorkBuddyAuthSheet,页面,值班 → 部门周工作台 → 登录后 → WorkBuddyAuthSheet,继承入口条件,登录状态可滚动，键盘与主要操作布局调整,静态登记，未上机验收,WorkBuddyAuthSheet,WorkBuddyPlannerClient.swift:1611
+WebView,子视图或组件,值班 → 部门周工作台 → 登录后 → WorkBuddyAuthSheet → WebView,继承入口条件,仅盘点,静态登记，未上机验收,WebView,WebLoginView.swift:355
+在浏览器中打开,菜单,值班 → 部门周工作台 → 登录后 → WorkBuddyAuthSheet → 在浏览器中打开,继承入口条件,入口登记,静态登记，未上机验收,WorkBuddyAuthSheet,WorkBuddyPlannerClient.swift:1649
+changingPassword,导航目标,值班 → 部门周工作台 → 登录后 → changingPassword,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:367
+从工作留痕导入,页面,值班 → 部门周工作台 → 登录后 → 从工作留痕导入,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyWorkLogImportSheet,WeeklyPlannerSheets.swift:410
+删除这条工作项？,确认面板,值班 → 部门周工作台 → 登录后 → 删除这条工作项？,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:412
+历史与记录,页面,值班 → 部门周工作台 → 登录后 → 历史与记录,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:5
+ActivityView,面板,值班 → 部门周工作台 → 登录后 → 历史与记录 → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:143
+导出当前筛选（22 列 CSV）,菜单,值班 → 部门周工作台 → 登录后 → 历史与记录 → 导出当前筛选（22 列 CSV）,部门权限分支,入口登记,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:157
+导出当前筛选（22 列 CSV）,菜单,值班 → 部门周工作台 → 登录后 → 历史与记录 → 导出当前筛选（22 列 CSV）,部门权限分支,入口登记,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:83
+工作台连接与设置,页面,值班 → 部门周工作台 → 登录后 → 工作台连接与设置,继承入口条件,周报网址和 WorkBuddy 连接分开设置与恢复,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:510
+工作台连接与设置,面板,值班 → 部门周工作台 → 登录后 → 工作台连接与设置,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:391
+showingReport,面板,值班 → 部门周工作台 → 登录后 → 工作台连接与设置 → showingReport,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:655
+退出部门周工作台登录？,确认面板,值班 → 部门周工作台 → 登录后 → 工作台连接与设置 → 退出部门周工作台登录？,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:660
+立即刷新同步,菜单,值班 → 部门周工作台 → 登录后 → 立即刷新同步,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:314
+组织与权限,页面,值班 → 部门周工作台 → 登录后 → 组织与权限,管理权限分支、部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:419
+WeeklyGroupEditorSheet,页面,值班 → 部门周工作台 → 登录后 → 组织与权限 → WeeklyGroupEditorSheet,继承入口条件,工具栏与键盘保存，防重复提交,静态登记，未上机验收,WeeklyGroupEditorSheet,WeeklyPlannerAdminAndHistoryViews.swift:1149
+WeeklyGroupEditorSheet,面板,值班 → 部门周工作台 → 登录后 → 组织与权限 → WeeklyGroupEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:796
+WeeklyGroupEditorSheet,面板,值班 → 部门周工作台 → 登录后 → 组织与权限 → WeeklyGroupEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:799
+WeeklyMemberDetailSheet,面板,值班 → 部门周工作台 → 登录后 → 组织与权限 → WeeklyMemberDetailSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:802
+WeeklyMemberDetailSheet,页面,值班 → 部门周工作台 → 登录后 → 组织与权限 → WeeklyMemberDetailSheet,部门权限分支,姓名与操作换行,静态登记，未上机验收,WeeklyMemberDetailSheet,WeeklyPlannerAdminAndHistoryViews.swift:979
+WeeklyMemberEditorSheet,面板,值班 → 部门周工作台 → 登录后 → 组织与权限 → WeeklyMemberEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:842
+WeeklyWorkEditorSheet,面板,值班 → 部门周工作台 → 登录后 → 组织与权限 → WeeklyWorkEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:845
+WeeklyWorkEditorSheet,面板,值班 → 部门周工作台 → 登录后 → 组织与权限 → WeeklyWorkEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:853
+删除分组「\(groupToDelete?.name ??,确认面板,值班 → 部门周工作台 → 登录后 → 组织与权限 → 删除分组「\(groupToDelete?.name ??,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:861
+移出成员「\(memberToDelete?.displayName ??,确认面板,值班 → 部门周工作台 → 登录后 → 组织与权限 → 移出成员「\(memberToDelete?.displayName ??,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:874
+编辑成员权限,页面,值班 → 部门周工作台 → 登录后 → 组织与权限 → 编辑成员权限,继承入口条件,双保存、提交锁与成员多选反馈,静态登记，未上机验收,WeeklyMemberEditorSheet,WeeklyPlannerAdminAndHistoryViews.swift:1199
+退出部门周工作台登录？,确认面板,值班 → 部门周工作台 → 登录后 → 退出部门周工作台登录？,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:425
+部门周工作台,导航目标,值班 → 部门周工作台 → 登录后 → 部门周工作台,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:366
+部门账号登录与改密,页面,值班 → 部门周工作台 → 登录或改密,继承入口条件,账号登录、可信网络确认、首次改密和失败提示,静态登记，未上机验收,SatOpsLoginForm,DepartmentPlannerView.swift:143
+部门周工作台,其他入口,值班 → 部门工作台通知,内外部角色分支,独立的部门服务会话，登录后复用原生六个模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:104
 工作区首页,页面,启动,内外部角色分支、管理权限分支,双入口与自适应布局,静态登记，未上机验收,WorkspaceLauncherHomeView,WorkspaceLauncherHomeView.swift:15
 AppBackground,子视图或组件,启动 → AppBackground,继承入口条件,仅盘点,静态登记，未上机验收,AppBackground,Theme.swift:188
 WuMind,页内状态,启动 → WuMind,内外部角色分支、管理权限分支,双入口与自适应布局,静态登记，未上机验收,WorkspaceLauncherHomeView,WorkspaceLauncherHomeView.swift:15
 值班,页内状态,启动 → 值班,内外部角色分支、管理权限分支,双入口与自适应布局,静态登记，未上机验收,WorkspaceLauncherHomeView,WorkspaceLauncherHomeView.swift:15
-RootView,页面,启动 → 工作区路由,内外部角色分支,工作区切换响应减少动态效果，底栏测量不再回写启动根视图,静态登记，未上机验收,RootView,ShiftApp.swift:276
-RootWorkspaceChromeModifier,子视图或组件,启动 → 工作区路由 → RootWorkspaceChromeModifier,指定主题,演示提示占用顶部安全区，避免挡住导航,静态登记，未上机验收,RootWorkspaceChromeModifier,ShiftApp.swift:899
+RootView,页面,启动 → 工作区路由,内外部角色分支,工作区切换响应减少动态效果，底栏测量不再回写启动根视图,静态登记，未上机验收,RootView,ShiftApp.swift:280
+RootWorkspaceChromeModifier,子视图或组件,启动 → 工作区路由 → RootWorkspaceChromeModifier,指定主题,演示提示占用顶部安全区，避免挡住导航,静态登记，未上机验收,RootWorkspaceChromeModifier,ShiftApp.swift:903
 ToastOverlay,子视图或组件,启动 → 工作区路由 → RootWorkspaceChromeModifier → ToastOverlay,继承入口条件,仅盘点,静态登记，未上机验收,ToastOverlay,Theme.swift:630
-RootWorkspaceHostView,子视图或组件,启动 → 工作区路由 → RootWorkspaceHostView,继承入口条件,仅盘点,静态登记，未上机验收,RootWorkspaceHostView,ShiftApp.swift:673
-RootWorkspaceLayersView,子视图或组件,启动 → 工作区路由 → RootWorkspaceLayersView,内外部角色分支,仅盘点,静态登记，未上机验收,RootWorkspaceLayersView,ShiftApp.swift:685
-RootWorkspaceNotificationEventsModifier,子视图或组件,启动 → 工作区路由 → RootWorkspaceNotificationEventsModifier,内外部角色分支,仅盘点,静态登记，未上机验收,RootWorkspaceNotificationEventsModifier,ShiftApp.swift:930
-RootWorkspacePresentationsModifier,子视图或组件,启动 → 工作区路由 → RootWorkspacePresentationsModifier,继承入口条件,仅盘点,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:992
-DayEditor,面板,启动 → 工作区路由 → RootWorkspacePresentationsModifier → DayEditor,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1004
+RootWorkspaceHostView,子视图或组件,启动 → 工作区路由 → RootWorkspaceHostView,继承入口条件,仅盘点,静态登记，未上机验收,RootWorkspaceHostView,ShiftApp.swift:677
+RootWorkspaceLayersView,子视图或组件,启动 → 工作区路由 → RootWorkspaceLayersView,内外部角色分支,仅盘点,静态登记，未上机验收,RootWorkspaceLayersView,ShiftApp.swift:689
+RootWorkspaceNotificationEventsModifier,子视图或组件,启动 → 工作区路由 → RootWorkspaceNotificationEventsModifier,内外部角色分支,仅盘点,静态登记，未上机验收,RootWorkspaceNotificationEventsModifier,ShiftApp.swift:934
+RootWorkspacePresentationsModifier,子视图或组件,启动 → 工作区路由 → RootWorkspacePresentationsModifier,继承入口条件,仅盘点,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:999
+DayEditor,面板,启动 → 工作区路由 → RootWorkspacePresentationsModifier → DayEditor,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1011
 OnboardingView,子视图或组件,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,OnboardingView,OnboardingView.swift:4
-OnboardingView,全屏,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1016
+OnboardingView,全屏,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1023
 ExternalAuthView,面板,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView → ExternalAuthView,继承入口条件,入口登记,静态登记，未上机验收,OnboardingView,OnboardingView.swift:84
 WebLoginView,全屏,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView → WebLoginView,继承入口条件,入口登记,静态登记，未上机验收,OnboardingView,OnboardingView.swift:83
-RootSheetContentView,面板,启动 → 工作区路由 → RootWorkspacePresentationsModifier → RootSheetContentView,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1005
-camera,全屏,启动 → 工作区路由 → RootWorkspacePresentationsModifier → camera,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1022
-RootWorkspaceRoutingAndLifecycleModifier,子视图或组件,启动 → 工作区路由 → RootWorkspaceRoutingAndLifecycleModifier,内外部角色分支,仅盘点,静态登记，未上机验收,RootWorkspaceRoutingAndLifecycleModifier,ShiftApp.swift:970
+RootSheetContentView,面板,启动 → 工作区路由 → RootWorkspacePresentationsModifier → RootSheetContentView,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1012
+camera,全屏,启动 → 工作区路由 → RootWorkspacePresentationsModifier → camera,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1029
+RootWorkspaceRoutingAndLifecycleModifier,子视图或组件,启动 → 工作区路由 → RootWorkspaceRoutingAndLifecycleModifier,内外部角色分支,仅盘点,静态登记，未上机验收,RootWorkspaceRoutingAndLifecycleModifier,ShiftApp.swift:974
 进入 WuMind,长按菜单,启动 → 进入 WuMind,内外部角色分支、管理权限分支,入口登记,静态登记，未上机验收,WorkspaceLauncherHomeView,WorkspaceLauncherHomeView.swift:77
 进入值班,长按菜单,启动 → 进入值班,内外部角色分支、管理权限分支,入口登记,静态登记，未上机验收,WorkspaceLauncherHomeView,WorkspaceLauncherHomeView.swift:71
 长按 WuMind → 游戏,页内状态,启动 → 长按 WuMind → 游戏,内外部角色分支、管理权限分支,双入口与自适应布局,静态登记，未上机验收,WorkspaceLauncherHomeView,WorkspaceLauncherHomeView.swift:15
@@ -1249,72 +1267,73 @@ WuMindWelcomeScenarioCard,子视图或组件,待核对父入口 → WuMindWelcom
 YongObsidianCardModifier,子视图或组件,待核对父入口 → YongObsidianCardModifier,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,YongObsidianCardModifier,WuMindStudioTheme.swift:305
 乱斗资源包导入,系统入口,打开 .arenapack → 乱斗资源包导入,内外部角色分支,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
 工作留痕或数传计划,系统入口,文件打开 → 工作留痕或数传计划,内外部角色分支,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
-全部功能,演示启动,演示启动 -demo -screen allFeatures,管理权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,AllFeaturesView,ShiftApp.swift:1192
-ArenaHomeView,演示启动,演示启动 -demo -screen arena,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaHomeView,ShiftApp.swift:1196
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaBall,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1216
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaBenchmark,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1207
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaBoss,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1218
-ArenaDiagnosticSuiteView,演示启动,演示启动 -demo -screen arenaDiagnostics,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaDiagnosticSuiteView,ShiftApp.swift:1206
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaHarborBenchmark,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1209
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaHeist,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1217
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaPlay,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1211
-ArenaHomeView,演示启动,演示启动 -demo -screen arenaRangerComparison,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaHomeView,ShiftApp.swift:1199
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaResult,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1222
-ArenaRoomView,演示启动,演示启动 -demo -screen arenaRoomReady,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaRoomView,ShiftApp.swift:1201
-ArenaRoomView,演示启动,演示启动 -demo -screen arenaRoomWaiting,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaRoomView,ShiftApp.swift:1201
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaSampleBenchmark,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1209
-ArenaSampleReview,演示启动,演示启动 -demo -screen arenaSampleMapReview,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaSampleReview,ShiftApp.swift:1205
-ArenaSampleReview,演示启动,演示启动 -demo -screen arenaSampleReview,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaSampleReview,ShiftApp.swift:1205
-ArenaSeasonSheet,演示启动,演示启动 -demo -screen arenaSeason,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaSeasonSheet,ShiftApp.swift:1226
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaShowdown,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1213
-ArenaStoryView,演示启动,演示启动 -demo -screen arenaStory,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaStoryView,ShiftApp.swift:1224
-ArenaStoryView,演示启动,演示启动 -demo -screen arenaTalk,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaStoryView,ShiftApp.swift:1225
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaVersus,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1220
-ArenaPlayView,演示启动,演示启动 -demo -screen arenaZone,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1214
-自动同步设置,演示启动,演示启动 -demo -screen automation,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,AutomationGuideView,ShiftApp.swift:1175
-备份与恢复,演示启动,演示启动 -demo -screen backup,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,BackupView,ShiftApp.swift:1176
-数据核对,演示启动,演示启动 -demo -screen check,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DataCheckView,ShiftApp.swift:1161
-DayEditor,演示启动,演示启动 -demo -screen day,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DayEditor,ShiftApp.swift:1179
-自检与诊断,演示启动,演示启动 -demo -screen diagnostics,管理权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DiagnosticsView,ShiftApp.swift:1177
-FairnessView,演示启动,演示启动 -demo -screen fairness,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,FairnessView,ShiftApp.swift:1154
-DutyForecastView,演示启动,演示启动 -demo -screen forecast,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DutyForecastView,ShiftApp.swift:1163
-小游戏,演示启动,演示启动 -demo -screen game,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,GamesHomeView,ShiftApp.swift:1193
-TileBoardView,演示启动,演示启动 -demo -screen gameBoard,指定主题、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,TileBoardView,ShiftApp.swift:1195
-小游戏,演示启动,演示启动 -demo -screen games,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,GamesHomeView,ShiftApp.swift:1193
-节假日值班,演示启动,演示启动 -demo -screen holidayduty,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,HolidayDutyView,ShiftApp.swift:1183
-法定节假日,演示启动,演示启动 -demo -screen holidays,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,HolidaysView,ShiftApp.swift:1171
-请假规划,演示启动,演示启动 -demo -screen leave,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,LeavePlannerView,ShiftApp.swift:1174
-换班账本,演示启动,演示启动 -demo -screen ledger,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,SwapLedgerView,ShiftApp.swift:1158
-ManagerHomeView,演示启动,演示启动 -demo -screen manager,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ManagerHomeView,ShiftApp.swift:1165
-部门周工作台,演示启动,演示启动 -demo -screen meeting,管理权限分支、部门权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WeeklyPlannerView,ShiftApp.swift:1184
-OnboardingView,演示启动,演示启动 -demo -screen onboarding,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,OnboardingView,ShiftApp.swift:1166
-发数传计划,演示启动,演示启动 -demo -screen passPlan,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,PassPlanView,ShiftApp.swift:1189
-地面站与运营商,演示启动,演示启动 -demo -screen passPlanOperators,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,PassPlanOperatorsView,ShiftApp.swift:1190
-排班规律,演示启动,演示启动 -demo -screen patterns,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,SchedulePatternsView,ShiftApp.swift:1170
-排班预演,演示启动,演示启动 -demo -screen preview,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RosterPreviewView,ShiftApp.swift:1155
-人员档案,演示启动,演示启动 -demo -screen profiles,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,PeopleProfilesView,ShiftApp.swift:1167
-RestTrendView,演示启动,演示启动 -demo -screen rest,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RestTrendView,ShiftApp.swift:1162
-身份,演示启动,演示启动 -demo -screen role,管理权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RoleView,ShiftApp.swift:1169
-值班表,演示启动,演示启动 -demo -screen roster,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DayRosterView,ShiftApp.swift:1180
-RosterLogView,演示启动,演示启动 -demo -screen rosterlog,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RosterLogView,ShiftApp.swift:1168
-工作量规则,演示启动,演示启动 -demo -screen rules,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WorkloadRulesView,ShiftApp.swift:1172
-规则说明,演示启动,演示启动 -demo -screen rulesExplain,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RulesExplainView,ShiftApp.swift:1191
-搜索成员,演示启动,演示启动 -demo -screen search,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,MemberSearchView,ShiftApp.swift:1178
-SiteView,演示启动,演示启动 -demo -screen site,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,SiteView,ShiftApp.swift:1181
-统计与洞察,演示启动,演示启动 -demo -screen statsHub,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,StatsHubView,ShiftApp.swift:1182
-年度总结,演示启动,演示启动 -demo -screen summary,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,YearSummaryView,ShiftApp.swift:1160
-找人换班,演示启动,演示启动 -demo -screen swap,内外部角色分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,SwapHelperView,ShiftApp.swift:1157
-全员换班记录,演示启动,演示启动 -demo -screen team,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,TeamChangesView,ShiftApp.swift:1173
-经典竞速,演示启动,演示启动 -demo -screen tiles,指定主题、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,TileGameHomeView,ShiftApp.swift:1194
-今天页的卡片,演示启动,演示启动 -demo -screen todayLayout,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,TodayLayoutView,ShiftApp.swift:1187
-本周全员,演示启动,演示启动 -demo -screen week,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WeekRosterView,ShiftApp.swift:1156
-部门周工作台,演示启动,演示启动 -demo -screen weeklyPlanner,管理权限分支、部门权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WeeklyPlannerView,ShiftApp.swift:1184
-组织与权限,演示启动,演示启动 -demo -screen weeklyPlannerAdmin,管理权限分支、部门权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WeeklyAdminView,ShiftApp.swift:1186
-历史与记录,演示启动,演示启动 -demo -screen weeklyPlannerHistory,部门权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WeeklyHistoryAndLogsView,ShiftApp.swift:1185
-工作留痕,演示启动,演示启动 -demo -screen worklog,内外部角色分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WorkLogView,ShiftApp.swift:1164
-商业计费管理,演示启动,演示启动 -demo -screen wumindAdminBilling,管理员、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WuMindAdminBillingView,ShiftApp.swift:1227
-全年统计,演示启动,演示启动 -demo -screen year,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,YearStatsView,ShiftApp.swift:1159
-历年统计,演示启动,演示启动 -demo -screen years,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,MultiYearStatsView,ShiftApp.swift:1188
+全部功能,演示启动,演示启动 -demo -screen allFeatures,管理权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,AllFeaturesView,ShiftApp.swift:1205
+ArenaHomeView,演示启动,演示启动 -demo -screen arena,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaHomeView,ShiftApp.swift:1209
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaBall,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1229
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaBenchmark,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1220
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaBoss,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1231
+ArenaDiagnosticSuiteView,演示启动,演示启动 -demo -screen arenaDiagnostics,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaDiagnosticSuiteView,ShiftApp.swift:1219
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaHarborBenchmark,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1222
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaHeist,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1230
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaPlay,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1224
+ArenaHomeView,演示启动,演示启动 -demo -screen arenaRangerComparison,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaHomeView,ShiftApp.swift:1212
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaResult,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1235
+ArenaRoomView,演示启动,演示启动 -demo -screen arenaRoomReady,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaRoomView,ShiftApp.swift:1214
+ArenaRoomView,演示启动,演示启动 -demo -screen arenaRoomWaiting,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaRoomView,ShiftApp.swift:1214
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaSampleBenchmark,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1222
+ArenaSampleReview,演示启动,演示启动 -demo -screen arenaSampleMapReview,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaSampleReview,ShiftApp.swift:1218
+ArenaSampleReview,演示启动,演示启动 -demo -screen arenaSampleReview,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaSampleReview,ShiftApp.swift:1218
+ArenaSeasonSheet,演示启动,演示启动 -demo -screen arenaSeason,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaSeasonSheet,ShiftApp.swift:1239
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaShowdown,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1226
+ArenaStoryView,演示启动,演示启动 -demo -screen arenaStory,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaStoryView,ShiftApp.swift:1237
+ArenaStoryView,演示启动,演示启动 -demo -screen arenaTalk,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaStoryView,ShiftApp.swift:1238
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaVersus,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1233
+ArenaPlayView,演示启动,演示启动 -demo -screen arenaZone,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ArenaPlayView,ShiftApp.swift:1227
+自动同步设置,演示启动,演示启动 -demo -screen automation,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,AutomationGuideView,ShiftApp.swift:1187
+备份与恢复,演示启动,演示启动 -demo -screen backup,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,BackupView,ShiftApp.swift:1188
+数据核对,演示启动,演示启动 -demo -screen check,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DataCheckView,ShiftApp.swift:1173
+DayEditor,演示启动,演示启动 -demo -screen day,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DayEditor,ShiftApp.swift:1191
+自检与诊断,演示启动,演示启动 -demo -screen diagnostics,管理权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DiagnosticsView,ShiftApp.swift:1189
+FairnessView,演示启动,演示启动 -demo -screen fairness,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,FairnessView,ShiftApp.swift:1166
+DutyForecastView,演示启动,演示启动 -demo -screen forecast,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DutyForecastView,ShiftApp.swift:1175
+小游戏,演示启动,演示启动 -demo -screen game,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,GamesHomeView,ShiftApp.swift:1206
+TileBoardView,演示启动,演示启动 -demo -screen gameBoard,指定主题、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,TileBoardView,ShiftApp.swift:1208
+小游戏,演示启动,演示启动 -demo -screen games,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,GamesHomeView,ShiftApp.swift:1206
+节假日值班,演示启动,演示启动 -demo -screen holidayduty,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,HolidayDutyView,ShiftApp.swift:1195
+法定节假日,演示启动,演示启动 -demo -screen holidays,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,HolidaysView,ShiftApp.swift:1183
+请假规划,演示启动,演示启动 -demo -screen leave,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,LeavePlannerView,ShiftApp.swift:1186
+换班账本,演示启动,演示启动 -demo -screen ledger,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,SwapLedgerView,ShiftApp.swift:1170
+ManagerHomeView,演示启动,演示启动 -demo -screen manager,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,ManagerHomeView,ShiftApp.swift:1177
+部门周工作台,演示启动,演示启动 -demo -screen meeting,内外部角色分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DepartmentPlannerView,ShiftApp.swift:1196
+OnboardingView,演示启动,演示启动 -demo -screen onboarding,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,OnboardingView,ShiftApp.swift:1178
+发数传计划,演示启动,演示启动 -demo -screen passPlan,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,PassPlanView,ShiftApp.swift:1202
+地面站与运营商,演示启动,演示启动 -demo -screen passPlanOperators,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,PassPlanOperatorsView,ShiftApp.swift:1203
+排班规律,演示启动,演示启动 -demo -screen patterns,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,SchedulePatternsView,ShiftApp.swift:1182
+排班预演,演示启动,演示启动 -demo -screen preview,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RosterPreviewView,ShiftApp.swift:1167
+人员档案,演示启动,演示启动 -demo -screen profiles,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,PeopleProfilesView,ShiftApp.swift:1179
+RestTrendView,演示启动,演示启动 -demo -screen rest,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RestTrendView,ShiftApp.swift:1174
+身份,演示启动,演示启动 -demo -screen role,管理权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RoleView,ShiftApp.swift:1181
+值班表,演示启动,演示启动 -demo -screen roster,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DayRosterView,ShiftApp.swift:1192
+RosterLogView,演示启动,演示启动 -demo -screen rosterlog,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RosterLogView,ShiftApp.swift:1180
+工作量规则,演示启动,演示启动 -demo -screen rules,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WorkloadRulesView,ShiftApp.swift:1184
+规则说明,演示启动,演示启动 -demo -screen rulesExplain,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,RulesExplainView,ShiftApp.swift:1204
+搜索成员,演示启动,演示启动 -demo -screen search,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,MemberSearchView,ShiftApp.swift:1190
+SiteView,演示启动,演示启动 -demo -screen site,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,SiteView,ShiftApp.swift:1193
+统计与洞察,演示启动,演示启动 -demo -screen statsHub,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,StatsHubView,ShiftApp.swift:1194
+年度总结,演示启动,演示启动 -demo -screen summary,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,YearSummaryView,ShiftApp.swift:1172
+找人换班,演示启动,演示启动 -demo -screen swap,内外部角色分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,SwapHelperView,ShiftApp.swift:1169
+全员换班记录,演示启动,演示启动 -demo -screen team,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,TeamChangesView,ShiftApp.swift:1185
+经典竞速,演示启动,演示启动 -demo -screen tiles,指定主题、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,TileGameHomeView,ShiftApp.swift:1207
+今天页的卡片,演示启动,演示启动 -demo -screen todayLayout,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,TodayLayoutView,ShiftApp.swift:1200
+本周全员,演示启动,演示启动 -demo -screen week,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WeekRosterView,ShiftApp.swift:1168
+部门周工作台,演示启动,演示启动 -demo -screen weeklyPlanner,内外部角色分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,DepartmentPlannerView,ShiftApp.swift:1196
+组织与权限,演示启动,演示启动 -demo -screen weeklyPlannerAdmin,管理权限分支、部门权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WeeklyAdminView,ShiftApp.swift:1199
+历史与记录,演示启动,演示启动 -demo -screen weeklyPlannerHistory,部门权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WeeklyHistoryAndLogsView,ShiftApp.swift:1198
+工作台原生看板,演示启动,演示启动 -demo -screen workBuddy,管理权限分支、部门权限分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WeeklyPlannerView,ShiftApp.swift:1197
+工作留痕,演示启动,演示启动 -demo -screen worklog,内外部角色分支、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WorkLogView,ShiftApp.swift:1176
+商业计费管理,演示启动,演示启动 -demo -screen wumindAdminBilling,管理员、仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,WuMindAdminBillingView,ShiftApp.swift:1240
+全年统计,演示启动,演示启动 -demo -screen year,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,YearStatsView,ShiftApp.swift:1171
+历年统计,演示启动,演示启动 -demo -screen years,仅演示参数,截图目录仅限显式演示启动,静态登记，未上机验收,MultiYearStatsView,ShiftApp.swift:1201
 通知目标,系统入口,通知中心 → 通知目标,内外部角色分支,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
 小游戏,其他入口,首页 → 长按 WuMind → 游戏,继承入口条件,精简装饰标签，放大字体时改为纵向,静态登记，未上机验收,GamesHomeView,GamesHomeView.swift:14
-RootGamesWorkspaceView,页面,首页 → 长按 WuMind → 游戏,继承入口条件,游戏入口使用紧凑导航栏，保留返回首页,静态登记，未上机验收,RootGamesWorkspaceView,ShiftApp.swift:888
+RootGamesWorkspaceView,页面,首页 → 长按 WuMind → 游戏,继承入口条件,游戏入口使用紧凑导航栏，保留返回首页,静态登记，未上机验收,RootGamesWorkspaceView,ShiftApp.swift:892

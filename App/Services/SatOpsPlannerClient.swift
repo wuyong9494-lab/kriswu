@@ -66,8 +66,17 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
         do {
             let result = try await request("POST", "/login", body: json(["username": name, "password": password]))
             guard session === fresh else { throw CancellationError() }
-            subject = try SatOpsPayload.userID(result)
-            passwordChangeRequired = try SatOpsPayload.mustChangePassword(result)
+            // Some versions only return a cookie and confirmation on POST.
+            // Resolve that same ephemeral session once, never repeat the login.
+            let details: Data
+            if result.isEmpty || (try? SatOpsPayload.userID(result)) == nil {
+                details = try await request("GET", "/session")
+                guard session === fresh else { throw CancellationError() }
+            } else {
+                details = result
+            }
+            subject = try SatOpsPayload.userID(details)
+            passwordChangeRequired = try SatOpsPayload.mustChangePassword(details)
             return passwordChangeRequired
         } catch {
             guard session === fresh else { throw CancellationError() }
@@ -264,7 +273,7 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
     private func request(_ method: String, _ path: String, body: Data? = nil) async throws -> Data {
         try Task.checkCancellation()
         guard let current = session else { throw WorkBuddyPlannerError.notSignedIn }
-        if path != "/login" {
+        if path != "/login" && path != "/session" {
             guard subject != nil else { throw WorkBuddyPlannerError.notSignedIn }
             if path != "/change-password" {
                 guard !passwordChangeRequired else { throw SatOpsPayloadError.passwordChangeRequired }

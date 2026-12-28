@@ -408,7 +408,7 @@ struct DiagnosticsView: View {
                 ? (otherReminders.plan.map(fmt) ?? "已开启，但系统未登记") : "关",
                 ok: s.passPlanReminder ? otherReminders.plan != nil : nil),
             Row(label: "未完成任务提醒", value: taskDeadlineValue, ok: taskDeadlineOK),
-            Row(label: "部门周工作台提醒", value: s.meetingMineReminder && hasPendingWeekly
+            Row(label: "WorkBuddy 工作提醒", value: s.meetingMineReminder && hasPendingWeekly
                 ? (otherReminders.meeting.map(fmt) ?? "已开启，但系统未登记") : "关或暂无待办",
                 ok: s.meetingMineReminder && hasPendingWeekly
                     ? otherReminders.meeting != nil : nil),

@@ -7,7 +7,7 @@ import XCTest
 
 /// All traffic, including any unexpected host or redirect, is intercepted.
 private final class SatOpsFixture: URLProtocol, @unchecked Sendable {
-    enum Mode { case normal, change, bootstrapChange, mismatched, wrongPasswordSubject, pending, denied, redirect, expired, html, stalled }
+    enum Mode { case normal, cookieOnly, change, bootstrapChange, mismatched, wrongPasswordSubject, pending, denied, redirect, expired, html, stalled }
 
     final class Script: @unchecked Sendable {
         private let lock = NSLock()
@@ -71,9 +71,12 @@ private final class SatOpsFixture: URLProtocol, @unchecked Sendable {
             XCTAssertTrue(request.value(forHTTPHeaderField: "Cookie") == nil)
             body = #"{"user":{"id":"u1","must_change_password":false}}"#
             headers["Set-Cookie"] = "session=" + UUID().uuidString + "; Path=/api; HttpOnly"
+            if mode == .cookieOnly { body = #"{"ok":true}"# }
             if mode == .change { body = #"{"user":{"id":"u1","must_change_password":true}}"# }
             if mode == .denied { status = 401; body = #"{"error":"untrusted-account-text"}"# }
             if mode == .redirect { status = 307; headers["Location"] = "https://example.invalid/" }
+        case "GET /api/session":
+            body = #"{"user":{"id":"u1","must_change_password":false}}"#
         case "GET /api/bootstrap":
             if mode == .stalled { return }
             let id = mode == .mismatched || mode == .wrongPasswordSubject ? "u2" : "u1"
@@ -112,6 +115,15 @@ final class SatOpsClientTests: XCTestCase {
 
     private func login() async throws -> Bool {
         try await api.signIn(username: "demo", password: password)
+    }
+
+    func testCookieOnlyResponseChecksSessionWithoutRepeatingLogin() async throws {
+        SatOpsFixture.script.reset(.cookieOnly)
+        let mustChange = try await login()
+        XCTAssertFalse(mustChange)
+        let snapshot = try await api.fetchSnapshot()
+        XCTAssertEqual(snapshot.currentUserID, "u1")
+        XCTAssertEqual(SatOpsFixture.script.paths, ["POST /api/login", "GET /api/session", "GET /api/bootstrap"])
     }
 
     func testNativeReadEditAndManagementRoutes() async throws {

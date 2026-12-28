@@ -420,6 +420,7 @@ struct WorkLogDetailView: View {
     @State private var transcribeError: String?
     @EnvironmentObject private var department: SatOpsAccount
     @State private var promotingToWeekly = false
+    @State private var showingDepartment = false
     @State private var showingIncidentSheet = false
     /// 识别出的文字，可以手动改（关掉页面时保存）
     @State private var transcriptDraft: String?
@@ -532,7 +533,7 @@ struct WorkLogDetailView: View {
                     if let workspace = department.workspace, workspace.weeklyPlannerMe?.approved == true {
                         Button("部门周工作台") { promote(to: workspace) }
                     } else {
-                        NavigationLink("登录部门周工作台") { DepartmentPlannerView() }
+                        Button(department.workspace == nil ? "登录部门周工作台" : "查看部门审批状态") { showingDepartment = true }
                     }
                     Button("WorkBuddy 记录") { promote(to: AppStore.shared.workBuddy) }
                 } label: {
@@ -554,6 +555,7 @@ struct WorkLogDetailView: View {
         }
         .appList()
         .hidesFloatingTabBar()
+        .navigationDestination(isPresented: $showingDepartment) { DepartmentPlannerView() }
         .navigationTitle(entry.kind.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
