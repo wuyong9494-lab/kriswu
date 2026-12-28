@@ -1,4 +1,5 @@
 """Read deployment metadata only. Never fetch a Worker URL, script, secret or D1 row."""
+from dataclasses import dataclass
 import os
 import re
 import sys
@@ -8,6 +9,17 @@ from wumind_testflight import RELEASE_HOST, testing_url, FlightError
 
 TEST = "wumind-bulling-gateway-test"
 LIVE = "wumind-billing-gateway"
+SEARCH = {"TAVILY_API_KEY", "BRAVE_SEARCH_API_KEY", "SERPER_API_KEY"}
+
+
+@dataclass(frozen=True, repr=False)
+class Target:
+    origin: str
+    account: str
+    database: str
+    version: str
+    bindings: frozenset
+
 
 
 def require(condition, message):
@@ -22,7 +34,7 @@ def identifier(raw):
         raise FlightError("Unrecognized D1 binding identifier.") from None
 
 
-def bound_database(api, account, worker):
+def active_version(api, account, worker):
     scripts = api.workers.scripts
     page = scripts.deployments.list(worker, account_id=account)
     deployments = page.result.deployments
@@ -30,14 +42,18 @@ def bound_database(api, account, worker):
     versions = deployments[0]["versions"]
     require(len(versions) == 1 and versions[0].get("percentage") == 100,
             "Worker deployment has ambiguous traffic routing.")
-    settings = scripts.script_and_version_settings.get(worker, account_id=account)
+    return versions[0].get("version_id")
+
+
+def bound_database(api, account, worker):
+    version = active_version(api, account, worker)
+    settings = api.workers.scripts.script_and_version_settings.get(worker, account_id=account)
     bindings = settings.bindings or []
     if worker == TEST:
         require(all(b.type in {"d1", "plain_text", "secret_text", "json"} for b in bindings),
                 "Additional test resource bindings require isolation review.")
         # Cloudflare exposes the name and type of secret bindings, never their values.
-        search_names = {"TAVILY_API_KEY", "BRAVE_SEARCH_API_KEY", "SERPER_API_KEY"}
-        search = [b for b in bindings if b.name in search_names]
+        search = [b for b in bindings if b.name in SEARCH]
         require(all(b.type == "secret_text" for b in search),
                 "Testing search credentials must use Worker Secrets.")
         print("Cloudflare check test search secret binding", "present" if search else "missing")
@@ -49,10 +65,10 @@ def bound_database(api, account, worker):
     # parameter. The database contents and query APIs are never used.
     db = api.d1.database.get(db_id, account_id=account)
     require(identifier(db.uuid) == db_id and db.name, "D1 binding does not match the account database.")
-    return db_id, db.name
+    return db_id, db.name, version, frozenset((b.name, b.type) for b in bindings) if worker == TEST else None
 
 
-def inspect(api, env):
+def isolated_target(api, env):
     account = env.get("CLOUDFLARE_ACCOUNT_ID")
     if not account:
         accounts = api.accounts.list()
@@ -73,8 +89,8 @@ def inspect(api, env):
             "Missing verified Cloudflare account subdomain.")
     candidate = "https://" + TEST + "." + domain + ".workers.dev"
     testing_url(dict(env, WUMIND_TEST_GATEWAY_URL=candidate))
-    test_id, test_name = bound_database(api, account, TEST)
-    prod_id, prod_name = bound_database(api, account, LIVE)
+    test_id, test_name, version, bindings = bound_database(api, account, TEST)
+    prod_id, prod_name, _, _ = bound_database(api, account, LIVE)
     require(test_id != prod_id and test_name.casefold() != prod_name.casefold(),
             "Testing D1 is shared with production.")
     # wrangler.toml is a sample (its database_id is a placeholder). Anchor the
@@ -88,7 +104,11 @@ def inspect(api, env):
     print("Cloudflare check independent D1 UUIDs and testing label confirmed.")
     configured = env.get("WUMIND_TEST_GATEWAY_URL", "")
     require(not configured or configured.rstrip("/") == candidate, "Configured testing URL differs from Cloudflare.")
-    return candidate
+    return Target(candidate, account, test_id, version, bindings)
+
+
+def inspect(api, env):
+    return isolated_target(api, env).origin
 
 
 def check_request(request):
@@ -97,6 +117,7 @@ def check_request(request):
         r"|workers/scripts"
         rf"|workers/scripts/{TEST}/subdomain"
         rf"|workers/scripts/(?:{LIVE}|{TEST})/(?:deployments|settings)"
+        rf"|workers/scripts/{TEST}/versions(?:/[a-f0-9-]{{36}})?"
         r"|d1/database/[a-f0-9-]{36}"
     )
     require(request.method == "GET" and request.url.scheme == "https"
@@ -106,6 +127,8 @@ def check_request(request):
             "Only Cloudflare account metadata GET requests are permitted.")
     path = request.url.path
     action = "D1 metadata" if "/d1/database/" in path else path.rstrip("/").split("/")[-1]
+    if "/versions/" in path:
+        action = "version metadata"
     role = "test" if TEST in path else "live reference" if LIVE in path else "account"
     print("Cloudflare check", role, action, flush=True)
 

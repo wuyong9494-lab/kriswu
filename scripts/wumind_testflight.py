@@ -59,16 +59,22 @@ def read_json(url):
         raise FlightError("Failed to read the test API. Verify deployment and public routes.") from None
 
 
-def check_gateway(env, fetch=read_json):
-    base = testing_url(env)
-    health = fetch(base + "/v1/health")
+def validate_health(health):
     if (health.get("service") != "wumind-billing-gateway" or health.get("ok") is not True
             or health.get("appleProductionIAPEnabled") is not False
             or type(health.get("projectBudgetVersion")) is not int or health["projectBudgetVersion"] != 1):
         raise FlightError("Test worker is missing project budgets or has unsafe payment settings.")
-    config = fetch(base + "/v1/public/config")
+
+
+def validate_config(config):
     if config.get("searchConfigured") is not True or config.get("appleIAPProductionEnabled") is not False:
         raise FlightError("Verify built-in search and test payment configuration on the test worker.")
+
+
+def check_gateway(env, fetch=read_json):
+    base = testing_url(env)
+    validate_health(fetch(base + "/v1/health"))
+    validate_config(fetch(base + "/v1/public/config"))
 
 
 def verify_test_worker(env, fetch=read_json):
