@@ -5,13 +5,14 @@ from pathlib import Path
 import plistlib
 import re
 import sys
+import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
 
 from validate_wumind_gateway_build import RELEASE_HOST, address
 
 BUNDLE = "com.kriswu.shiftreminder"
 VERSION = "1.2"
+TEST_ORIGIN = "https://wumind-bulling-gateway-test.wuyong9494.workers.dev"
 
 
 class FlightError(Exception):
@@ -41,13 +42,19 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def read_json(url):
     try:
-        with urllib.request.build_opener(NoRedirect).open(url, timeout=15) as reply:
+        request = urllib.request.Request(url, headers={
+            "Accept": "application/json", "User-Agent": "WuMind-Testing-Preflight/1.0",
+        })
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=15) as reply:
             if reply.getcode() != 200 or reply.headers.get_content_type() != "application/json":
                 raise FlightError("The test API did not return JSON.")
             result = json.loads(reply.read(2_000_001))
         if not isinstance(result, dict):
             raise FlightError("Invalid gateway response.")
         return result
+    except urllib.error.HTTPError as error:
+        endpoint = "health" if url.endswith("/v1/health") else "public config"
+        raise FlightError(f"Failed to read the test {endpoint} endpoint (HTTP {error.code}).") from None
     except (OSError, ValueError):
         raise FlightError("Failed to read the test API. Verify deployment and public routes.") from None
 
@@ -67,7 +74,7 @@ def check_gateway(env, fetch=read_json):
 def verify_test_worker(env, fetch=read_json):
     # Only contact the Worker previously identified as a test deployment. Do not guess a domain.
     base = testing_url(env)
-    if urlsplit(base).hostname.split(".")[0] != "wumind-bulling-gateway-test":
+    if base != TEST_ORIGIN:
         raise FlightError("The configured Worker needs independent confirmation before a network check.")
     check_gateway(env, fetch)
 

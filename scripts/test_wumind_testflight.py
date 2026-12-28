@@ -19,17 +19,36 @@ class TestArchivePreflight(unittest.TestCase):
     config = {"searchConfigured": True, "appleIAPProductionEnabled": False}
 
     def test_worker_check_never_guesses_a_domain_or_prints_the_url(self):
-        for url in ("", self.base, f"https://{flight.RELEASE_HOST}"):
+        for url in ("", self.base, f"https://{flight.RELEASE_HOST}",
+                    "https://wumind-bulling-gateway-test.fixture.edu", flight.TEST_ORIGIN + "/admin-api"):
             fetch = Mock()
             with self.subTest(url=url), self.assertRaises(flight.FlightError) as error:
                 flight.verify_test_worker(dict(self.env, WUMIND_TEST_GATEWAY_URL=url), fetch)
             if url:
                 self.assertNotIn(url, str(error.exception))
             fetch.assert_not_called()
-        fixture = "https://wumind-bulling-gateway-test.fixture.edu"
         fetch = Mock(side_effect=[self.health, self.config])
-        flight.verify_test_worker(dict(self.env, WUMIND_TEST_GATEWAY_URL=fixture), fetch)
+        flight.verify_test_worker(dict(self.env, WUMIND_TEST_GATEWAY_URL=flight.TEST_ORIGIN), fetch)
         self.assertEqual(fetch.call_count, 2)
+
+    def test_verified_origin_belongs_only_to_testing(self):
+        project = (flight.Path(__file__).resolve().parents[1] / "project.yml").read_text()
+        self.assertEqual(project.count(flight.TEST_ORIGIN), 1)
+        testing = project.split("        Testing:\n", 1)[1].split("        Release:\n", 1)[0]
+        self.assertIn(f'WUMIND_TEST_GATEWAY_URL: "{flight.TEST_ORIGIN}"', testing)
+
+    def test_probe_has_explicit_headers_and_only_reports_the_failure_stage_and_status(self):
+        url = flight.TEST_ORIGIN + "/v1/health"
+        with patch.object(flight.urllib.request, "build_opener") as build:
+            opener = build.return_value
+            opener.open.side_effect = flight.urllib.error.HTTPError(url, 404, "private detail", {}, None)
+            with self.assertRaises(flight.FlightError) as failure:
+                flight.read_json(url)
+            request = opener.open.call_args.args[0]
+            self.assertEqual(request.full_url, url)
+            self.assertEqual(request.get_header("Accept"), "application/json")
+            self.assertEqual(request.get_header("User-agent"), "WuMind-Testing-Preflight/1.0")
+            self.assertEqual(str(failure.exception), "Failed to read the test health endpoint (HTTP 404).")
 
     def test_only_an_independent_test_api_can_be_probed(self):
         self.assertEqual(flight.testing_url(self.env), self.base)

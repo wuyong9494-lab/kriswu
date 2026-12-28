@@ -1,7 +1,7 @@
 """Offline checks for Cloudflare routing and D1 isolation before any Worker request."""
 from types import SimpleNamespace as Record
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 from wumind_cloudflare_check import FlightError, TEST, LIVE, RELEASE_HOST, check_request, inspect, status_message
@@ -35,6 +35,19 @@ class CloudflareMetadataTests(unittest.TestCase):
         for bindings in ([self.prod], [self.test, self.prod], [], [self.test, Record(type="service")]):
             with self.subTest(count=len(bindings)), self.assertRaises(FlightError):
                 self.bindings = bindings
+                inspect(self.api, {})
+
+    def test_only_search_binding_presence_reported_and_plaintext_refused(self):
+        binding = Record(type="secret_text", name="BRAVE_SEARCH_API_KEY")
+        with patch("builtins.print") as report:
+            inspect(self.api, {})
+            report.assert_any_call("Cloudflare check test search secret binding", "missing")
+            self.bindings.append(binding)
+            inspect(self.api, {})
+            report.assert_any_call("Cloudflare check test search secret binding", "present")
+            self.assertNotIn(binding.name, str(report.call_args_list))
+            binding.type = "plain_text"
+            with self.assertRaises(FlightError):
                 inspect(self.api, {})
 
     def test_disabled_or_conflicting_route_never_reaches_d1(self):

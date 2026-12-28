@@ -35,6 +35,12 @@ def bound_database(api, account, worker):
     if worker == TEST:
         require(all(b.type in {"d1", "plain_text", "secret_text", "json"} for b in bindings),
                 "Additional test resource bindings require isolation review.")
+        # Cloudflare exposes the name and type of secret bindings, never their values.
+        search_names = {"TAVILY_API_KEY", "BRAVE_SEARCH_API_KEY", "SERPER_API_KEY"}
+        search = [b for b in bindings if b.name in search_names]
+        require(all(b.type == "secret_text" for b in search),
+                "Testing search credentials must use Worker Secrets.")
+        print("Cloudflare check test search secret binding", "present" if search else "missing")
     databases = [b for b in bindings if b.type == "d1"]
     require(len(databases) == 1 and databases[0].name == "DB", "Expected exactly one D1 binding named DB.")
     binding = databases[0]
