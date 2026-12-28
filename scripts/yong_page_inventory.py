@@ -50,6 +50,7 @@ ROUTES = {
     'DutyHoursView':'值班 → 部门周工作台 → 工时填报',
     'HoursPreview':'值班 → 部门周工作台 → 工时填报 → 导入上级原表',
     'HoursDetail':'值班 → 部门周工作台 → 工时填报 → 本机任务',
+    'HoursProjectSheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 已交成员 → 项目明细',
     'WeeklyPlannerHomeCard':'值班 → 今天 → 部门周工作台卡片',
     'SatOpsLoginForm':'值班 → 部门周工作台 → 登录或改密',
     'WeeklyReportBrowser':'值班 → WorkBuddy 记录 → 连接与设置 → 打开备用网址',
@@ -146,6 +147,7 @@ CHANGES = {
     'DutyHoursView':'本机分账号管理原表和填报任务',
     'HoursPreview':'含隐藏行，核对人数、月份、天数、截止时间和授权范围',
     'HoursDetail':'个人项目明细、退回、催报、延期、汇总、封存和原表导出',
+    'HoursProjectSheet':'按原表行号展示项目名称、项目编号和逐月天数',
     'SatOpsLoginForm':'账号登录、可信网络确认、首次改密和失败提示',
     'WeeklyPlannerView':'原生看板、工作、例会、历史和管理，按当前会话读写',
     'WeeklyReportBrowser':'仅手动预览备用网页，主工作台不使用浏览器',
@@ -199,7 +201,7 @@ CHANGES = {
 }
 # Mixed sheets/forms have more than one title in the same Swift type.
 LABELS = {
-    'DutyHoursView':'工时填报','HoursPreview':'核对填报任务','HoursDetail':'填报进度与汇总',
+    'HoursProjectSheet':'个人项目明细','DutyHoursView':'工时填报','HoursPreview':'核对填报任务','HoursDetail':'填报进度与汇总',
     'DepartmentPlannerView':'部门周工作台', 'WeeklyPlannerView':'工作台原生看板',
     'WeeklyPlannerHomeCard':'部门周工作台卡片', 'SatOpsLoginForm':'部门账号登录与改密',
     'WeeklyReportBrowser':'备用周报网页', 'WeeklyPlannerConnectionSheet':'工作台连接与设置',
@@ -324,7 +326,7 @@ def inventory():
         if re.search(r'\b(?:isLoggedIn|isSignedIn|hasSession|managedSessionToken)\b',body): flags.append('登录分支')
         if '.preferredColorScheme(' in body: flags.append('指定主题')
         if name.startswith('WuMindAdmin') or title in ('管理员后台','管理员工具'): flags.append('管理员')
-        if name in ('DutyHoursView','HoursPreview','HoursDetail'): flags.append('已批准部门账号及本人任务')
+        if name in ('DutyHoursView','HoursPreview','HoursDetail','HoursProjectSheet'): flags.append('已批准部门账号及本人任务')
         if 'WeeklyPermissions' in body: flags.append('部门权限分支')
         if src in feature_roles: flags.append('管理员' if feature_roles[src]=='admin' else '管理者及以上')
         if kind=='深链' and not path.startswith('shiftreminder://wumind/'): flags.append('内部身份')

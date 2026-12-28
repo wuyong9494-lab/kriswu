@@ -391,20 +391,7 @@ private struct HoursDetail: View {
             }
         }
         .sheet(item: $desk.breakdown) { detail in
-            NavigationStack {
-                List(detail.projects.indices, id: \.self) { row in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(detail.projects[row].title).font(.headline)
-                        Text(detail.projects[row].projectID).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        ForEach(detail.months.indices, id: \.self) { month in
-                            LabeledContent(detail.months[month].key, value: detail.values[row][month].formatted() + " 天")
-                        }
-                    }
-                }
-                .navigationTitle(detail.name + " · 项目明细")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { desk.breakdown = nil } } }
-            }
+            HoursProjectSheet(detail: detail)
         }
         .sheet(isPresented: $extending) {
             NavigationStack {
@@ -517,6 +504,34 @@ private struct HoursDetail: View {
                 }.buttonStyle(.borderless).disabled(desk.busy).frame(minHeight: 44)
             }
         }.padding(.vertical, 4)
+    }
+}
+
+private struct HoursProjectSheet: View {
+    let detail: HoursDesk.Breakdown
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(detail.projects.indices, id: \.self) { index in
+                projectRow(detail.projects[index], values: detail.values[index])
+            }
+            .navigationTitle(detail.name + " · 项目明细")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+        }
+    }
+
+    private func projectRow(_ project: DutyHoursWorkbook.Line, values: [Double]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(project.projectName).font(.headline)
+            Text(project.projectID).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            ForEach(detail.months.indices, id: \.self) { index in
+                LabeledContent(detail.months[index].key, value: values[index].formatted() + " 天")
+            }
+        }
     }
 }
 
