@@ -95,6 +95,10 @@
 
 ### 测试 Worker 更新包
 
+- 更新自动化只在独立开发分支手动运行。选择 `plan` 只检查。选择 `deploy` 使用独立的 `WUMIND_TEST_WORKER_DEPLOY_TOKEN`，没有这个凭据会停止。仅在管理员确认原令牌新增的编辑策略范围严格限定为测试实例后，才可明确选择 `deploy_scoped` 复用 `CLOUDFLARE_API_TOKEN`。不会自动切换凭据。检查结果中的部署令牌配置状态只代表独立令牌是否存在，不能证明权限范围。
+- 按 [Cloudflare 指定 Worker 授权说明](https://developers.cloudflare.com/changelog/post/2026-09-15-granular-worker-permissions/#create-a-scoped-api-token)，只授予 `Specified Workers → wumind-bulling-gateway-test → Individual Workers → Editor`。如果现有令牌没有该范围，保留只读权限，单独新建短期 Account API token。禁止将整个账户的 Workers Scripts 调成 Edit。保留已有核对用的 Workers Scripts Read 和 D1 Read。更新后撤销临时编辑权限。
+- 单独更新版本和预检都不会触发 Apple 作业。显式部署只允许向测试 Worker 的版本与部署端点发送写请求。遇到草稿、分流或绑定变化时停止。上线测试版本后健康检查失败，只有当前仍为本次新版本时才自动恢复旧版本。若缺搜索凭据，健康的新代码可保留，分发仍然阻塞。
+
 - 单文件模块从 `Services/WuMindGateway/src/testing.js` 打包。进入 `Services/WuMindGateway`，使用 esbuild 0.25.12 运行 `esbuild src/testing.js --bundle --platform=browser --format=esm --target=es2022 --legal-comments=none --charset=utf8 --outfile=/tmp/worker.js`。用 Node 24 运行 `TEST_WORKER_BUNDLE=/tmp/worker.js node --test test/testing-worker.test.mjs`。打包后 6 项检查通过，已计入 109 项测试的覆盖范围。
 - 单文件仅接受测试域名，关闭正式 Apple 内购。不会设置定时触发器。测试实例已有的定时器默认只清过期数据，如需执行会访问上游的云任务，须在测试实例明确设置 `WUMIND_TEST_SCHEDULES_ENABLED=true`。
 - 本地内存库实测，全表齐全且无版本标记时，首次健康请求数据库语句由 81 降到 25。模拟旧预算结构时执行 29 条，保留余额。空库和升级中断不会宣告预算就绪，重试可恢复。未在线上执行新版迁移。代码回滚不会撤回已新增的数据库结构。

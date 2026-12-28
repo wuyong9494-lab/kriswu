@@ -164,7 +164,7 @@ def main():
         require(sys.argv[1:] in (["deploy"], ["plan"]), "Expected plan or deploy.")
         plan = sys.argv[1] == "plan"
         if plan:
-            print("Testing deploy credential configured:", os.getenv("DEPLOY_CONFIGURED") == "true")
+            print("Testing dedicated deploy credential configured:", os.getenv("DEPLOY_CONFIGURED") == "true")
         module = module_bytes()
         with client(check_request) as reader:
             target = isolated_target(reader, os.environ)
