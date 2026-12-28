@@ -4,14 +4,15 @@ import unittest
 from unittest.mock import Mock
 from uuid import UUID
 
-from wumind_cloudflare_check import FlightError, TEST, LIVE, check_request, inspect, status_message
+from wumind_cloudflare_check import FlightError, TEST, LIVE, RELEASE_HOST, check_request, inspect, status_message
 
 
 class CloudflareMetadataTests(unittest.TestCase):
     def setUp(self):
         self.api = Mock()
         self.api.accounts.list.return_value = Record(result=[Record(id="a"*32)], result_info=Record(total_count=1))
-        self.api.workers.subdomains.get.return_value = Record(subdomain="offline")
+        self.domain = RELEASE_HOST.split(".")[1]
+        self.api.workers.subdomains.get.return_value = Record(subdomain=self.domain)
         self.scripts = self.api.workers.scripts
         self.scripts.list.return_value = Record(result=[Record(id=TEST), Record(id=LIVE)])
         self.scripts.subdomain.get.return_value = Record(enabled=True)
@@ -22,10 +23,10 @@ class CloudflareMetadataTests(unittest.TestCase):
         self.scripts.script_and_version_settings.get.side_effect = lambda script, **_: Record(
             bindings=self.bindings if script == TEST else [self.prod])
         self.api.d1.database.get.side_effect = lambda key, **_: Record(
-            uuid=key, name="wumind-billing-db" if key == self.prod.database_id else "separate")
+            uuid=key, name="production-db" if key == self.prod.database_id else "separate-test")
 
     def test_gets_only_a_verified_account_subdomain_and_independent_database(self):
-        self.assertEqual(inspect(self.api, {}), f"https://{TEST}.offline.workers.dev")
+        self.assertEqual(inspect(self.api, {}), f"https://{TEST}.{self.domain}.workers.dev")
         self.assertEqual(self.api.d1.database.get.call_count, 2)
         self.api.d1.database.query.assert_not_called()
         self.scripts.secrets.list.assert_not_called()
@@ -38,7 +39,7 @@ class CloudflareMetadataTests(unittest.TestCase):
 
     def test_disabled_or_conflicting_route_never_reaches_d1(self):
         with self.assertRaises(FlightError):
-            inspect(self.api, {"WUMIND_PRODUCTION_GATEWAY_URL": f"https://{TEST}.offline.workers.dev"})
+            inspect(self.api, {"WUMIND_PRODUCTION_GATEWAY_URL": f"https://{TEST}.{self.domain}.workers.dev"})
         self.scripts.subdomain.get.return_value.enabled = False
         with self.assertRaises(FlightError):
             inspect(self.api, {})
@@ -51,6 +52,19 @@ class CloudflareMetadataTests(unittest.TestCase):
             inspect(self.api, {})
         versions[0]["percentage"] = 100
         self.test.database_id = None
+        with self.assertRaises(FlightError):
+            inspect(self.api, {})
+
+    def test_distinct_ids_alone_do_not_establish_purpose(self):
+        for live, test in [("db-test", "other-test"), ("primary", "wumind-billing-db"),
+                           ("primary", "other"), ("db-test", "primary")]:
+            self.api.d1.database.get.side_effect = lambda key, **_: Record(
+                uuid=key, name=live if key == self.prod.database_id else test)
+            with self.subTest(live=live, test=test), self.assertRaises(FlightError):
+                inspect(self.api, {})
+
+    def test_namesake_workers_in_unrelated_account_are_rejected(self):
+        self.api.workers.subdomains.get.return_value.subdomain = "unrelated"
         with self.assertRaises(FlightError):
             inspect(self.api, {})
 

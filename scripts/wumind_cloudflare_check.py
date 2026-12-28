@@ -4,7 +4,7 @@ import re
 import sys
 from uuid import UUID
 
-from wumind_testflight import testing_url, FlightError
+from wumind_testflight import RELEASE_HOST, testing_url, FlightError
 
 TEST = "wumind-bulling-gateway-test"
 LIVE = "wumind-billing-gateway"
@@ -69,8 +69,17 @@ def inspect(api, env):
     testing_url(dict(env, WUMIND_TEST_GATEWAY_URL=candidate))
     test_id, test_name = bound_database(api, account, TEST)
     prod_id, prod_name = bound_database(api, account, LIVE)
-    require(prod_name == "wumind-billing-db", "Unexpected production D1. Verify the production reference.")
-    require(test_id != prod_id and test_name != prod_name, "Testing D1 is shared with production.")
+    require(test_id != prod_id and test_name.casefold() != prod_name.casefold(),
+            "Testing D1 is shared with production.")
+    # wrangler.toml is a sample (its database_id is a placeholder). Anchor the
+    # comparison to the deployed production script in the known account. Avoid
+    # treating any other account's similarly named Workers as the reference.
+    require(f"{LIVE}.{domain}.workers.dev" == RELEASE_HOST, "Unexpected production account subdomain.")
+    nonprod = re.compile(r"(?:^|[-_.])(test(?:ing)?|dev|sandbox|staging)(?:[-_.]|$)", re.I)
+    require(not nonprod.search(prod_name), "Unexpected production binding to a test-labelled database.")
+    require(nonprod.search(test_name) and test_name.casefold() != "wumind-billing-db",
+            "Testing D1 is distinct but not marked for testing. Verify its purpose.")
+    print("Cloudflare check independent D1 UUIDs and testing label confirmed.")
     configured = env.get("WUMIND_TEST_GATEWAY_URL", "")
     require(not configured or configured.rstrip("/") == candidate, "Configured testing URL differs from Cloudflare.")
     return candidate
