@@ -223,7 +223,7 @@ extension AppStore {
             }
         }
         updateWidget()
-        await scheduleMeetingReminder()
+        await workBuddy.scheduleMeetingReminder()
         await schedulePlanReminder()
         await scheduleUpcomingPassReminders()
         // TestFlight 版不需要 SideStore 续签提醒

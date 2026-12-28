@@ -15,12 +15,55 @@ struct WeeklyReportBrowser: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }
 
-// MARK: - 今天页「部门周工作台」升级卡片
-
 struct WeeklyPlannerHomeCard: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
+    @EnvironmentObject private var department: SatOpsAccount
 
     var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            NavigationLink { DepartmentPlannerView() } label: {
+                HStack(spacing: DS.Space.s) {
+                    IconBadge(icon: "rectangle.3.group.bubble", size: 40)
+                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                        Text("部门周工作台").font(DS.Font.headline).foregroundStyle(.primary)
+                        if let session = department.workspace {
+                            DepartmentWeekSummary(workspace: session)
+                        } else {
+                            Text("我的工作 · 部门看板 · 周例会")
+                                .font(DS.Font.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityIdentifier("weekly.report.home")
+            Divider()
+            NavigationLink { WeeklyPlannerView() } label: {
+                HStack {
+                    Label("WorkBuddy 记录", systemImage: "clock.arrow.circlepath")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption)
+                }
+                .font(DS.Font.callout)
+                .foregroundStyle(.secondary)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("weekly.workbuddy.home")
+            if store.prefersWeeklyPlannerCard {
+                DisclosureGroup("WorkBuddy 本周摘要") { workBuddySummary }
+                    .font(DS.Font.callout)
+            }
+        }
+        .card()
+    }
+
+    private var workBuddySummary: some View {
         let thisWeek = WeeklyWeek.weekKey(of: Date())
         let todayISO = WeeklyWeek.todayISO()
         let snap = store.weeklyPlanner.snapshot
@@ -34,104 +77,67 @@ struct WeeklyPlannerHomeCard: View {
             return Array(combined.prefix(3))
         }()
 
-        NavigationLink {
-            WeeklyPlannerView()
-        } label: {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                HStack {
-                    Label("部门周工作台", systemImage: "rectangle.3.group.bubble")
-                        .font(DS.Font.overline).kerning(0.6).foregroundStyle(.secondary)
-                    Spacer()
-                    Text(thisWeek)
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(DS.Palette.accent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(DS.Palette.accentSoft, in: Capsule())
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+        return VStack(alignment: .leading, spacing: DS.Space.xs) {
+            if weekWorks.isEmpty {
+                Text("本周暂无工作记录").font(DS.Font.callout).foregroundStyle(.secondary)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
+                    Text("\(kpi.planCompletionRate)%")
+                        .font(DS.Font.number)
+                        .foregroundStyle(kpi.planCompletionRate >= 80 ? DS.Palette.success : (kpi.planCompletionRate >= 50 ? DS.Palette.accent : DS.Palette.danger))
+                    Text("计划完成率")
+                        .font(DS.Font.headline)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                    Text("共 \(kpi.total) 项 · 延期 \(kpi.delayed)")
+                        .font(DS.Font.caption)
+                        .foregroundStyle(kpi.delayed > 0 ? DS.Palette.danger : .secondary)
                 }
 
-                if !store.isWeeklyPlannerSignedIn && weekWorks.isEmpty {
-                    Text("打开部门周报")
-                        .font(DS.Font.body)
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading)
-                    Text("查看本周工作、部门看板与周例会纪要")
-                        .font(DS.Font.caption)
-                        .foregroundStyle(.secondary)
-                } else if weekWorks.isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.xxs) {
-                        Text("0").font(DS.Font.number).foregroundStyle(DS.Palette.accent)
-                        Text("项本周工作").font(DS.Font.headline).foregroundStyle(.primary)
-                    }
-                    Text("点击进入工作台新增本周计划，或一键顺延上周未完成项")
-                        .font(DS.Font.caption)
-                        .foregroundStyle(.secondary)
-                } else {
+                // 4 项紧凑 KPI 速览条（与网页版总览 100% 同口径）
+                HStack(spacing: DS.Space.xs) {
+                    homeMiniMetric(label: "已完成", value: "\(kpi.done)", extra: "\(kpi.overallRate)%", color: DS.Palette.success)
+                    homeMiniMetric(label: "计划中", value: "\(kpi.planningCount)", extra: nil, color: DS.Palette.accent)
+                    homeMiniMetric(label: "应统计", value: "\(kpi.actualDoneCount)/\(kpi.dueCount)", extra: nil, color: .indigo)
+                    homeMiniMetric(label: "未来计划", value: "\(kpi.futurePlanCount)", extra: nil, color: .secondary)
+                }
+                .padding(.vertical, 4)
+
+                if !myPending.isEmpty {
+                    let myDelayed = myPending.filter { WeeklyPlannerAnalytics.isOverdue($0, todayISO: todayISO) }.count
+                    Label(
+                        myDelayed > 0 ? "我本周待推进 \(myPending.count) 项（含 \(myDelayed) 项超期/延期）" : "我本周待推进 \(myPending.count) 项",
+                        systemImage: "person.crop.circle.fill"
+                    )
+                    .font(DS.Font.caption.weight(.semibold))
+                    .foregroundStyle(myDelayed > 0 ? DS.Palette.danger : DS.Palette.accent)
+                }
+
+                ForEach(topItems) { item in
+                    let overdue = WeeklyPlannerAnalytics.isOverdue(item, todayISO: todayISO)
+                    let owner = item.ownerName ?? snap.profile(for: item.ownerID)?.displayName ?? ""
                     HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
-                        Text("\(kpi.planCompletionRate)%")
-                            .font(DS.Font.number)
-                            .foregroundStyle(kpi.planCompletionRate >= 80 ? DS.Palette.success : (kpi.planCompletionRate >= 50 ? DS.Palette.accent : DS.Palette.danger))
-                        Text("计划完成率")
-                            .font(DS.Font.headline)
-                            .foregroundStyle(.primary)
-                        Spacer(minLength: 0)
-                        Text("共 \(kpi.total) 项 · 延期 \(kpi.delayed)")
+                        Circle()
+                            .fill(overdue ? DS.Palette.danger : WeeklyPlannerStyle.color(for: item.status))
+                            .frame(width: 6, height: 6)
+                        Text(item.title)
                             .font(DS.Font.caption)
-                            .foregroundStyle(kpi.delayed > 0 ? DS.Palette.danger : .secondary)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("\(owner.isEmpty ? "" : "\(owner) · ")\(item.progress)%")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(overdue ? DS.Palette.danger : .secondary)
                     }
+                }
 
-                    // 4 项紧凑 KPI 速览条（与网页版总览 100% 同口径）
-                    HStack(spacing: DS.Space.xs) {
-                        homeMiniMetric(label: "已完成", value: "\(kpi.done)", extra: "\(kpi.overallRate)%", color: DS.Palette.success)
-                        homeMiniMetric(label: "计划中", value: "\(kpi.planningCount)", extra: nil, color: DS.Palette.accent)
-                        homeMiniMetric(label: "应统计", value: "\(kpi.actualDoneCount)/\(kpi.dueCount)", extra: nil, color: .indigo)
-                        homeMiniMetric(label: "未来计划", value: "\(kpi.futurePlanCount)", extra: nil, color: .secondary)
-                    }
-                    .padding(.vertical, 4)
-
-                    if !myPending.isEmpty {
-                        let myDelayed = myPending.filter { WeeklyPlannerAnalytics.isOverdue($0, todayISO: todayISO) }.count
-                        Label(
-                            myDelayed > 0 ? "我本周待推进 \(myPending.count) 项（含 \(myDelayed) 项超期/延期）" : "我本周待推进 \(myPending.count) 项",
-                            systemImage: "person.crop.circle.fill"
-                        )
-                        .font(DS.Font.caption.weight(.semibold))
-                        .foregroundStyle(myDelayed > 0 ? DS.Palette.danger : DS.Palette.accent)
-                    }
-
-                    ForEach(topItems) { item in
-                        let overdue = WeeklyPlannerAnalytics.isOverdue(item, todayISO: todayISO)
-                        let owner = item.ownerName ?? snap.profile(for: item.ownerID)?.displayName ?? ""
-                        HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
-                            Circle()
-                                .fill(overdue ? DS.Palette.danger : WeeklyPlannerStyle.color(for: item.status))
-                                .frame(width: 6, height: 6)
-                            Text(item.title)
-                                .font(DS.Font.caption)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("\(owner.isEmpty ? "" : "\(owner) · ")\(item.progress)%")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(overdue ? DS.Palette.danger : .secondary)
-                        }
-                    }
-
-                    if let sync = store.weeklyPlanner.lastSync {
-                        Text("截至 \(todayISO) · 同步于 \(sync.formatted(.dateTime.month().day().hour().minute()))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                if let sync = store.weeklyPlanner.lastSync {
+                    Text("截至 \(todayISO) · 同步于 \(sync.formatted(.dateTime.month().day().hour().minute()))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .card()
         }
-        .buttonStyle(PressableStyle())
     }
 
     private func homeMiniMetric(label: String, value: String, extra: String?, color: Color) -> some View {
@@ -202,7 +208,7 @@ struct WeeklyPlannerView: View {
         }
     }
 
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var activeTab: PlannerTab = .dashboard
@@ -214,7 +220,8 @@ struct WeeklyPlannerView: View {
     @State private var showingLogin = false
     @State private var forceClearLogin = false
     @State private var showingWebFallback = false
-    @State private var showingReport = false
+    @State private var showingDepartment = false
+    @State private var changingPassword = false
     @State private var showingConnection = false
     @State private var showingWorkLogImport = false
     @State private var editorContext: WorkEditorContext?
@@ -249,12 +256,20 @@ struct WeeklyPlannerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if store.weeklyPlannerNeedsRelogin && (store.isWeeklyPlannerSignedIn || !snap.works.isEmpty || !snap.profiles.isEmpty) {
+            if store.reloadNeeded {
+                AppErrorBannerCard(message: "修改已提交，列表尚未更新。请刷新核对，无需再次提交。", retryTitle: "刷新") {
+                    Task { await store.refreshWeeklyPlannerDetached() }
+                }
+                .padding(.horizontal, DS.Space.m)
+            }
+            if !store.isSatOps && store.weeklyPlannerNeedsRelogin && (store.isWeeklyPlannerSignedIn || !snap.works.isEmpty || !snap.profiles.isEmpty) {
                 reloginBanner
             }
 
             Group {
-                if !store.isWeeklyPlannerSignedIn && snap.works.isEmpty && snap.profiles.isEmpty {
+                if store.isSatOps && (!store.isWeeklyPlannerSignedIn || me == nil) {
+                    ProgressView()
+                } else if !store.isWeeklyPlannerSignedIn && snap.works.isEmpty && snap.profiles.isEmpty {
                     unauthenticatedView
                 } else if store.isWeeklyPlannerSignedIn && !AppStore.isDemo && store.weeklyPlanner.lastSync == nil && store.isSyncingWeeklyPlanner && snap.works.isEmpty && snap.profiles.isEmpty {
                     VStack(spacing: DS.Space.m) {
@@ -276,7 +291,7 @@ struct WeeklyPlannerView: View {
             }
         }
         .hidesFloatingTabBar()
-        .navigationTitle("部门周工作台")
+        .navigationTitle(store.isSatOps ? "部门周工作台" : "WorkBuddy 记录")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -293,6 +308,7 @@ struct WeeklyPlannerView: View {
                         Image(systemName: "plus")
                     }
                     .accessibilityLabel("新增本周工作")
+                    .accessibilityIdentifier("weekly.addWork")
                 }
 
                 Menu {
@@ -302,7 +318,7 @@ struct WeeklyPlannerView: View {
                         Label("立即刷新同步", systemImage: "arrow.clockwise")
                     }
 
-                    if store.isWeeklyPlannerSignedIn {
+                    if store.isWeeklyPlannerSignedIn && (me?.approved == true || !store.isSatOps) {
                         Button {
                             activeTab = .history
                         } label: {
@@ -327,17 +343,19 @@ struct WeeklyPlannerView: View {
 
                     Divider()
 
-                    Button {
-                        showingReport = true
-                    } label: {
-                        Label("打开部门周报", systemImage: "safari")
-                    }
-                    .accessibilityIdentifier("weekly.report.open")
-
-                    Button {
-                        showingConnection = true
-                    } label: {
-                        Label("工作台连接与设置", systemImage: "gearshape")
+                    if store.isSatOps {
+                        if !AppStore.isDemo {
+                            Button { changingPassword = true } label: { Label("修改密码", systemImage: "lock") }
+                            Button("退出部门账号", role: .destructive) { confirmingSignOut = true }
+                        }
+                    } else {
+                        Button { showingDepartment = true } label: {
+                            Label("部门周工作台", systemImage: "rectangle.3.group.bubble")
+                        }
+                        .accessibilityIdentifier("weekly.report.open")
+                        Button { showingConnection = true } label: {
+                            Label("工作台连接与设置", systemImage: "gearshape")
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -345,16 +363,8 @@ struct WeeklyPlannerView: View {
                 .accessibilityLabel("工作台更多选项")
             }
         }
-        .sheet(isPresented: $showingReport) {
-            if let url = store.weeklyPlanner.reportURL {
-                WeeklyReportBrowser(url: url)
-                    .ignoresSafeArea()
-            } else {
-                AppErrorBannerCard(message: "周报网址无效，请在工作台连接与设置中恢复默认网址。",
-                                   retryTitle: "关闭", onRetry: { showingReport = false })
-                    .padding()
-            }
-        }
+        .navigationDestination(isPresented: $showingDepartment) { DepartmentPlannerView() }
+        .navigationDestination(isPresented: $changingPassword) { SatOpsLoginForm() }
         .sheet(isPresented: $showingLogin) {
             WorkBuddyAuthSheet(
                 urlString: store.weeklyPlanner.nativeConnectionURL,
@@ -410,7 +420,7 @@ struct WeeklyPlannerView: View {
             }
             Button("取消", role: .cancel) { workToDelete = nil }
         } message: {
-            Text("删除「\(workToDelete?.title ?? "")」后会同步从 WorkBuddy 云端移除。")
+            Text("删除「\(workToDelete?.title ?? "")」后会同步从当前工作台移除。")
         }
         .confirmationDialog("退出部门周工作台登录？", isPresented: $confirmingSignOut, titleVisibility: .visible) {
             Button("确认退出", role: .destructive) {
@@ -431,28 +441,22 @@ struct WeeklyPlannerView: View {
         ScrollView {
             VStack(spacing: DS.Space.m) {
                 DutySecondaryBanner(
-                    title: "部门周报",
-                    subtitle: "查看本周工作、部门看板与周例会纪要。",
+                    title: "WorkBuddy 同步",
+                    subtitle: "登录后查看以往工作、周例会和历史记录。",
                     icon: "calendar"
                 )
-                AppPrimaryCTA(title: "打开部门周报", icon: "safari") {
-                    showingReport = true
+                AppPrimaryCTA(title: "登录 WorkBuddy", icon: "person.badge.key") {
+                    showingLogin = true
                 }
-                .accessibilityIdentifier("weekly.report.primary")
-                if let url = store.weeklyPlanner.reportURL, let host = url.host {
-                    Label(url.scheme?.lowercased() == "http" ? "\(host) · 连接未加密" : host,
-                          systemImage: url.scheme?.lowercased() == "http" ? "lock.open" : "lock")
-                        .font(DS.Font.caption)
-                        .foregroundStyle(.secondary)
-                }
-
+                .accessibilityIdentifier("weekly.workbuddy.login")
                 VStack(spacing: DS.Space.s) {
                     Button {
-                        showingLogin = true
+                        showingDepartment = true
                     } label: {
-                        Label("登录 WorkBuddy 同步", systemImage: "person.badge.key")
+                        Label("部门周工作台", systemImage: "rectangle.3.group.bubble")
                             .frame(maxWidth: .infinity)
                     }
+                    .accessibilityIdentifier("weekly.report.primary")
                     .buttonStyle(.bordered)
                     Button {
                         showingConnection = true
@@ -627,7 +631,7 @@ struct WeeklyPlannerView: View {
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                     )
-                Text("部门周工作台")
+                Text(store.isSatOps ? "部门周工作台" : "WorkBuddy")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.white)
             }
@@ -936,7 +940,7 @@ struct WeeklyPlannerView: View {
 // MARK: - Tab 1: 完成情况看板（100% 对齐 WorkBuddy 网页版：周次日期双向联动 + 5 张 KPI 卡 + 状态饼图 + 按周趋势 + 分组完成表 + 人员计划清单）
 
 private struct WeeklyDashboardTab: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @Binding var startWeekKey: String
@@ -1612,7 +1616,7 @@ private struct WeeklyDashboardTab: View {
 // MARK: - Tab 2: 我的工作（计划 / 任务分离 + 滑动快捷操作 + 顺延 + 留痕导入）
 
 private struct WeeklyMyWorksTab: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
 
     let weekKey: String
     let onAdd: (WeeklyItemType) -> Void
@@ -1753,7 +1757,7 @@ private struct WeeklyMyWorksTab: View {
 // MARK: - Tab 3: 部门工作（分组/人员/状态多维筛选 + RBAC 权限编辑与代为新增）
 
 private struct WeeklyDepartmentTab: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
 
     let weekKey: String
     @Binding var selectedGroupID: String
@@ -2010,7 +2014,7 @@ private struct WeeklyDepartmentTab: View {
 // MARK: - Tab 4: 周例会现场（会议信息 + 逐项例会备注 + 顺延下周 + 导出纪要）
 
 private struct WeeklyMeetingTab: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
 
     let weekKey: String
     let onEditWork: (WeeklyWork) -> Void

@@ -122,7 +122,7 @@ enum WeeklyCSVExporter {
 // MARK: - 新增 / 编辑工作项弹窗（完整对齐 WorkBuddy WorkForm）
 
 struct WeeklyWorkEditorSheet: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @Environment(\.dismiss) private var dismiss
 
     let editing: WeeklyWork?
@@ -408,7 +408,7 @@ struct WeeklyWorkEditorSheet: View {
 // MARK: - 从「工作留痕」一键导入本周工作项
 
 struct WeeklyWorkLogImportSheet: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var workLog = WorkLogStore.shared
 
@@ -508,7 +508,7 @@ struct WeeklyWorkLogImportSheet: View {
 // MARK: - 连接设置、账号与旧版金山文档入口
 
 struct WeeklyPlannerConnectionSheet: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @Environment(\.dismiss) private var dismiss
 
     let weekKey: String
@@ -550,10 +550,10 @@ struct WeeklyPlannerConnectionSheet: View {
                         }
                         showingReport = true
                     } label: {
-                        Label("打开部门周报", systemImage: "safari")
+                        Label("在浏览器中打开备用网址", systemImage: "safari")
                     }
                 } header: {
-                    Text("部门周报")
+                    Text("备用网页 · 不改变原生工作台连接")
                 } footer: {
                     if WeeklyPlannerEndpoint.reportURL(reportDraft)?.scheme?.lowercased() == "http" {
                         Text("此网址使用未加密的 HTTP。请在可信网络访问。")

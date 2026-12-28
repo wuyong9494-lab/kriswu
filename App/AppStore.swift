@@ -127,30 +127,12 @@ final class AppStore: ObservableObject {
             guard weeklyPlanner != oldValue else { return }
             saveSide(weeklyPlanner, to: Self.weeklyPlannerURL, blocked: weeklyPlannerBlocked)
             if weeklyPlanner.snapshot.works != oldValue.snapshot.works {
-                Task { await scheduleMeetingReminder() }
+                Task { await workBuddy.scheduleMeetingReminder() }
             }
         }
     }
-    /// 部门周工作台正在同步或写入云端
-    @Published var isSyncingWeeklyPlanner = false
-    /// 并发同步/写入计数，防止一个先结束的请求把正在运行的同步指示器误置为 false
-    var weeklyPlannerSyncCount: Int = 0
-    /// 单条工作项的递增变更序号，防止连点 +20% 与后台拉取乱序互相覆盖或误回滚
-    var weeklyWorkMutationSeq: [Int: Int] = [:]
-    /// 单条工作项在连续乐观更新前的最近服务端确认基线，确保连点离线全部失败时回滚到真实服务端值
-    var weeklyWorkBaseline: [Int: WeeklyWork] = [:]
-    /// 单条工作项的串行写入队列尾任务，保证连点 +20% 的 PATCH 严格按点击顺序落库
-    var weeklyWorkMutationTail: [Int: Task<Void, Never>] = [:]
-    /// 全局工作台写入代际：任意本地写入递增，丢弃早于本次写入发起的陈旧快照拉取
-    var weeklyMutationGeneration: Int = 0
-    /// WorkBuddy 会话已过期，需要重新登录
-    @Published var weeklyPlannerNeedsRelogin = false
-    /// WorkBuddy 是否存在可用本机登录态（由 Keychain 同步驱动，避免每次视图刷新同步读钥匙串）
-    @Published var weeklyPlannerSignedIn: Bool = WorkBuddySessionCredentials.loadFromKeychain()?.isUsable == true
-    /// WorkBuddy 会话代际：登录/登出时递增，彻底隔离旧的在途刷新请求覆盖新登录态
-    var weeklyPlannerSessionEpoch: Int = 0
-    /// 登录弹窗是否正处于打开态：防止从微信/短信切回前台时静默同步旧失效凭证抢占状态
-    var isWeeklyPlannerLoginPresented: Bool = false
+    lazy var workBuddy = WeeklyPlannerWorkspace(workBuddy: self)
+    lazy var department = SatOpsAccount(app: self)
     /// 同步记录、「排班有更新」、清单历史（单独存在 records.json）
     @Published var records = RecordsState() {
         didSet { if records != oldValue { saveSide(records, to: Self.recordsURL, blocked: recordsBlocked) } }

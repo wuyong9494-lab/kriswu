@@ -11,7 +11,7 @@ struct WeeklyHistoryAndLogsView: View {
     var embedded: Bool = false
     var onEditWork: ((WeeklyWork) -> Void)? = nil
 
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @State private var mode: Mode = .history
     @State private var selectedGroupID: String = ""
     @State private var selectedOwnerID: String = ""
@@ -423,7 +423,7 @@ struct WeeklyAdminView: View {
     var onAddWorkForMember: ((WeeklyProfile) -> Void)? = nil
     var onEditWork: ((WeeklyWork) -> Void)? = nil
 
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
 
     @State private var expandedGroupIDs: Set<String> = []
     @State private var editingGroup: WeeklyGroup?
@@ -438,6 +438,7 @@ struct WeeklyAdminView: View {
     private var snap: WeeklyPlannerSnapshot { store.weeklyPlanner.snapshot }
     private var me: WeeklyProfile? { store.weeklyPlannerMe }
     private var canManage: Bool { WeeklyPermissions.canManageSettings(me: me) }
+    private var canApprove: Bool { canManage && (!store.isSatOps || WeeklyPermissions.canRemoveMember(me: me)) }
     private var isPrivilegedOwner: Bool { WeeklyPermissions.isPrivilegedOwner(me) }
     private var currentWeekKey: String { WeeklyWeek.weekKey(of: Date()) }
 
@@ -529,7 +530,7 @@ struct WeeklyAdminView: View {
             }
 
             // 1. 待审批成员（管理员可见）
-            if canManage && !pendingMembers.isEmpty {
+            if canApprove && !pendingMembers.isEmpty {
                 Section {
                     ForEach(pendingMembers) { p in
                         HStack(spacing: DS.Space.s) {
@@ -765,7 +766,7 @@ struct WeeklyAdminView: View {
             }
 
             // 4. 已移出成员（管理员可见）
-            if canManage && !deletedMembers.isEmpty {
+            if canApprove && !deletedMembers.isEmpty {
                 Section("已移出成员（\(deletedMembers.count)）") {
                     ForEach(deletedMembers) { member in
                         HStack {
@@ -976,7 +977,7 @@ struct WeeklyAdminView: View {
 
 /// 成员详情与工作面板：从「组织」点击任意组内人员后弹出，展示该成员近期各周工作并支持直接编辑、代录与调整角色分组。
 private struct WeeklyMemberDetailSheet: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @Environment(\.dismiss) private var dismiss
 
     let member: WeeklyProfile
@@ -1146,7 +1147,7 @@ private struct WeeklyMemberDetailSheet: View {
 }
 
 private struct WeeklyGroupEditorSheet: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @Environment(\.dismiss) private var dismiss
 
     let group: WeeklyGroup?
@@ -1196,7 +1197,7 @@ private struct WeeklyGroupEditorSheet: View {
 }
 
 private struct WeeklyMemberEditorSheet: View {
-    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @Environment(\.dismiss) private var dismiss
 
     let member: WeeklyProfile

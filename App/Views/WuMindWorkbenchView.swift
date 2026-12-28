@@ -80,12 +80,11 @@ struct WuMindWorkbenchView: View {
             let columns = dynamicTypeSize.isAccessibilitySize || geometry.size.width < 340 ? 1 : (geometry.size.width >= 940 ? 3 : 2)
             let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
                               : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+            // Let the header scroll away when large type or the keyboard leaves little room.
+            let pinHeader = geometry.size.height >= 380 && !dynamicTypeSize.isAccessibilitySize
             ScrollView {
                 VStack(alignment: .leading, spacing: WuMindStudioTheme.Layout.space3) {
-                    WuMindWorkbenchHeaderRowView(
-                        onOpenGlobalSearch: { searchFocused = false; showingGlobalSearch = true },
-                        onOpenSettings: { searchFocused = false; onOpenSettings() }
-                    )
+                    if !pinHeader { header }
                     WuMindWorkbenchSearchBarView(toolQuery: $toolQuery, searchFocused: $searchFocused)
                     layout {
                         WuMindWorkbenchDirectoryView(
@@ -110,6 +109,16 @@ struct WuMindWorkbenchView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if pinHeader {
+                    header
+                        .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: 1080)
+                        .frame(maxWidth: .infinity)
+                        .background(WuMindStudioTheme.cinemaBG)
+                }
+            }
             .background(WuMindStudioTheme.cinemaBG)
             .refreshable { await worksStore.syncFromCloud() }
             .accessibilityIdentifier("wumind.workbench.scroll")
@@ -172,6 +181,15 @@ struct WuMindWorkbenchView: View {
         }
     }
 
+    private var header: some View {
+        WuMindWorkbenchHeaderRowView(
+            games: matchingGame == nil ? gamesShortcut : nil,
+            onDismissSearchFocus: { searchFocused = false },
+            onOpenGlobalSearch: { searchFocused = false; showingGlobalSearch = true },
+            onOpenSettings: { searchFocused = false; onOpenSettings() }
+        )
+    }
+
     private var recentActivity: some View {
         let running = worksStore.works.filter(\.isInProgress)
         return VStack(alignment: .leading, spacing: DS.Space.m) {
@@ -231,9 +249,10 @@ struct WuMindWorkbenchView: View {
     }
 
     private var matchedDirectoryEntries: [StudioEntry] {
-        searchTerm.isEmpty ? studioEntries : (studioEntries + managementEntries).filter {
-            ($0.title + " " + $0.subtitle + " " + $0.keywords).localizedCaseInsensitiveContains(searchTerm)
-        }
+        guard !searchTerm.isEmpty else { return studioEntries }
+        var matches = (studioEntries + managementEntries).filter { $0.matches(searchTerm) }
+        if let matchingGame { matches.insert(matchingGame, at: 0) }
+        return matches
     }
 
     fileprivate struct StudioEntry: Identifiable {
@@ -244,6 +263,22 @@ struct WuMindWorkbenchView: View {
         let tint: Color
         let keywords: String
         let action: () -> Void
+
+        func matches(_ term: String) -> Bool {
+            (title + " " + subtitle + " " + keywords).localizedCaseInsensitiveContains(term)
+        }
+    }
+
+    private var gamesShortcut: StudioEntry? {
+        guard let openGamesWorkspace else { return nil }
+        return .init(id: "wumind.quick.games", title: "游戏", subtitle: "", icon: "gamecontroller.fill",
+                     tint: WuMindStudioTheme.accent, keywords: "小游戏 休闲 勇者乱斗 星了个星 games", action: openGamesWorkspace)
+    }
+
+    // If the query matches, move the shortcut into the first result instead of showing it twice.
+    private var matchingGame: StudioEntry? {
+        guard !searchTerm.isEmpty, let gamesShortcut, gamesShortcut.matches(searchTerm) else { return nil }
+        return gamesShortcut
     }
 
     private var studioEntries: [StudioEntry] {
@@ -263,10 +298,6 @@ struct WuMindWorkbenchView: View {
                 entries.append(.init(id: "wumind.quick.web", title: "网页", subtitle: "", icon: "globe",
                                      tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "网页 前端 应用") { onOpenTool(.code) })
             }
-        }
-        if let openGamesWorkspace {
-            entries.append(.init(id: "wumind.quick.games", title: "游戏", subtitle: "", icon: "gamecontroller",
-                                 tint: WuMindStudioTheme.cinemaTextPrimary, keywords: "游戏 休闲", action: openGamesWorkspace))
         }
         return entries
     }
@@ -362,16 +393,59 @@ private struct WuMindWorkbenchLatestWorkRow: View {
 }
 
 private struct WuMindWorkbenchHeaderRowView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let games: WuMindWorkbenchView.StudioEntry?
+    let onDismissSearchFocus: () -> Void
     let onOpenGlobalSearch: () -> Void
     let onOpenSettings: () -> Void
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                heading
+                Spacer(minLength: 0)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                heading
+                actions
+            }
+        }
+    }
+
+    private var heading: some View {
+        Text("工作台")
+            .font(.title2.weight(.semibold))
+            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+            .fixedSize(horizontal: true, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var actions: some View {
         HStack(spacing: 4) {
-            Text("工作台")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
+            if let games {
+                Button {
+                    Haptics.tap()
+                    onDismissSearchFocus()
+                    games.action()
+                } label: {
+                    HStack(spacing: 6) {
+                        if !typeSize.isAccessibilitySize {
+                            Image(systemName: games.icon).accessibilityHidden(true)
+                        }
+                        Text(games.title)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(games.tint)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(games.tint.opacity(0.10), in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(games.id)
+            }
             Button(action: onOpenGlobalSearch) {
                 Image(systemName: "text.magnifyingglass")
                     .font(.system(size: 17, weight: .medium))

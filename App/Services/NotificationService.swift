@@ -156,7 +156,7 @@ enum NotificationService {
                                                     trigger: UNCalendarNotificationTrigger(dateMatching: c, repeats: false)))
     }
 
-    /// 下一个周一早上 9 点提醒我在新版「部门周工作台」里还有哪些待推进事项（单次触发，避免旧任务列表每周循环播报）。
+    /// 下一个周一早上 9 点提醒我在 WorkBuddy里还有哪些待推进事项（单次触发，避免旧任务列表每周循环播报）。
     static func scheduleMeetingReminder(_ titles: [String], fireDate: Date? = nil) async {
         let id = "meeting-mine"
         guard !titles.isEmpty else {
@@ -165,11 +165,11 @@ enum NotificationService {
         }
         let targetDate = fireDate ?? nextMondayMorning(after: Date())
         let content = UNMutableNotificationContent()
-        content.title = "📋 本周部门周工作台还有 \(titles.count) 项待推进"
+        content.title = "📋 WorkBuddy 本周还有 \(titles.count) 项待推进"
         content.body = titles.prefix(3).map { "· " + $0 }.joined(separator: "\n")
             + (titles.count > 3 ? "\n· 还有 \(titles.count - 3) 项" : "")
         content.sound = .default
-        content.userInfo = ["route": "weeklyPlanner"]
+        content.userInfo = ["route": "meetingMine"]
         var comps = Calendar.app.dateComponents([.year, .month, .day, .hour, .minute], from: targetDate)
         comps.calendar = Calendar(identifier: .gregorian)
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)

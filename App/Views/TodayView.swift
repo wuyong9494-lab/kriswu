@@ -84,7 +84,7 @@ struct TodayView: View {
                             }
                             NoticeChangeCard().staggered(2)
                             let hidden = Set(store.settings.hiddenTodayCards)
-                            ForEach(Array(store.settings.todayCards.filter { $0 != .games && !hidden.contains($0.rawValue) }.enumerated()),
+                            ForEach(Array(store.settings.todayCards.filter { !hidden.contains($0.rawValue) }.enumerated()),
                                     id: \.element) { i, card in
                                 todayCard(card, today: today).staggered(min(2 + i / 2, 7))
                             }
@@ -178,9 +178,8 @@ struct TodayView: View {
         case .stats:
             VStack(spacing: DS.Space.s) {
                 MonthKPIStrip(today: today)
-                QuickActionDock(today: today) { searching = true }
+                QuickActionDock(today: today)
             }
-        case .games: EmptyView()
         case .favorites: FavoritesCard(today: today)
         case .upcoming: UpcomingList(from: today.adding(days: 8), count: 14) { editing = $0 }
         case .syncStatus: SyncStatus()
@@ -190,6 +189,7 @@ struct TodayView: View {
 
 /// 顶部日期：问候小字（带姓名，如「下午好，吴庸」）→ 超大日号 → 月份和星期
 private struct DateHeader: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var store: AppStore
     let date: Date
 
@@ -203,8 +203,28 @@ private struct DateHeader: View {
     }
 
     var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.s))
+        layout {
+            dateBlock
+            if !store.settings.hiddenTodayCards.contains(TodayCard.gamesShortcutKey) {
+                NavigationLink { GamesHomeView().hidesFloatingTabBar() } label: {
+                    Label("游戏", systemImage: "gamecontroller")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, DS.Space.m)
+                        .frame(minHeight: 44)
+                        .background(DS.Palette.accentSoft, in: Capsule())
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityIdentifier("today.games")
+            }
+        }
+    }
+
+    private var dateBlock: some View {
         let day = DayKey(date: date, calendar: .app)
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             Text(greetingLine)
                 .font(DS.Font.overline)
                 .kerning(1.2)
@@ -580,40 +600,41 @@ private struct MonthKPIStrip: View {
     }
 }
 
-/// 精简单行高频快捷坞（保留各功能辨识度色标）
+/// 按可用宽度与字号排列常用功能。
 private struct QuickActionDock: View {
-    @EnvironmentObject private var store: AppStore
     let today: DayKey
-    let onSearch: () -> Void
+    @ScaledMetric(relativeTo: .caption2) private var itemWidth: CGFloat = 54
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack(spacing: DS.Space.xs) {
-                dockLink("找人换班", "arrow.triangle.2.circlepath", DS.Palette.accent) { NextWorkSwapView(today: today) }
-                dockLink("周工作台", "checklist.checked", DS.Palette.vivid[2]) { WeeklyPlannerView() }
-                dockLink("请假拼假", "calendar.badge.minus", DS.Palette.vivid[6]) { LeavePlannerView() }
-                dockLink("换班账本", "book.closed", DS.Palette.vivid[4]) { SwapLedgerView() }
-                dockLink("全部功能", "square.grid.2x2", DS.Palette.iconSecondary) { AllFeaturesView() }
-            }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: itemWidth), spacing: DS.Space.xs)], spacing: DS.Space.s) {
+            dockLink("找人换班", "arrow.triangle.2.circlepath", DS.Palette.accent) { NextWorkSwapView(today: today) }
+            dockLink("周工作台", "checklist.checked", DS.Palette.vivid[2]) { DepartmentPlannerView() }
+                .accessibilityIdentifier("weekly.report.shortcut")
+            dockLink("请假拼假", "calendar.badge.minus", DS.Palette.vivid[6]) { LeavePlannerView() }
+            dockLink("换班账本", "book.closed", DS.Palette.vivid[4]) { SwapLedgerView() }
+            dockLink("全部功能", "square.grid.2x2", DS.Palette.iconSecondary) { AllFeaturesView() }
         }
         .card(padding: DS.Space.s)
     }
 
     private func dockLink<D: View>(_ title: String, _ icon: String, _ color: Color,
                                    @ViewBuilder destination: @escaping () -> D) -> some View {
-        NavigationLink(destination: destination) {
-            VStack(spacing: 5) {
-                IconBadge(icon: icon, color: color, size: 36)
-                Text(title)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DS.Palette.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .frame(maxWidth: .infinity)
+        NavigationLink(destination: destination) { dockLabel(title, icon, color) }
+            .buttonStyle(PressableStyle())
+            .simultaneousGesture(TapGesture().onEnded { Haptics.tap() })
+    }
+
+    private func dockLabel(_ title: String, _ icon: String, _ color: Color) -> some View {
+        VStack(spacing: 5) {
+            IconBadge(icon: icon, color: color, size: 36)
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(DS.Palette.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .buttonStyle(PressableStyle())
-        .simultaneousGesture(TapGesture().onEnded { Haptics.tap() })
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
     }
 }
 
@@ -956,6 +977,8 @@ struct ManagerHomeView: View {
                     VStack(alignment: .leading, spacing: DS.Space.s) {
                         Text("查看").font(DS.Font.overline).kerning(0.6).foregroundStyle(.secondary)
                         LazyVGrid(columns: columns, spacing: DS.Space.s) {
+                            tile("周工作台", "checklist.checked") { DepartmentPlannerView() }
+                                .accessibilityIdentifier("weekly.report.manager")
                             tile("本周全员", "tablecells") { WeekRosterView() }
                             tile("按日查看", "calendar") { DayRosterView(day: today) }
                             tile("工作量", "chart.bar") { WorkloadView() }

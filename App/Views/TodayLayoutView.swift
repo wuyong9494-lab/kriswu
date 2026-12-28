@@ -2,7 +2,11 @@ import SwiftUI
 
 /// 今天页日期、今天的班、提醒横幅下面那些卡片
 enum TodayCard: String, CaseIterable, Identifiable {
-    case week, workLog, dutyInsight, tasks, changes, meeting, stats, games, favorites, upcoming, syncStatus
+    case week, workLog, dutyInsight, tasks, changes, meeting, stats, favorites, upcoming, syncStatus
+
+    // Older layouts stored "games" in both card order and hidden cards.
+    // Retain its visibility preference now that the shortcut sits by the date.
+    static let gamesShortcutKey = "games"
 
     var id: String { rawValue }
 
@@ -15,7 +19,6 @@ enum TodayCard: String, CaseIterable, Identifiable {
         case .changes: return "最近的排班变动"
         case .meeting: return "部门周工作台"
         case .stats: return "本月数字、常用功能"
-        case .games: return "小游戏"
         case .favorites: return "收藏的同事"
         case .upcoming: return "再往后两周"
         case .syncStatus: return "同步状态"
@@ -31,7 +34,6 @@ enum TodayCard: String, CaseIterable, Identifiable {
         case .changes: return "arrow.triangle.2.circlepath"
         case .meeting: return "rectangle.3.group.bubble"
         case .stats: return "chart.bar"
-        case .games: return "gamecontroller"
         case .favorites: return "star"
         case .upcoming: return "list.bullet"
         case .syncStatus: return "icloud"
@@ -52,11 +54,17 @@ struct TodayLayoutView: View {
     @State private var editMode: EditMode = .inactive
 
     private var cards: [TodayCard] {
-        store.settings.todayCards.filter { $0 != .games }
+        store.settings.todayCards
     }
 
     var body: some View {
         List {
+            Section("日期旁的快捷入口") {
+                Toggle(isOn: binding(TodayCard.gamesShortcutKey)) {
+                    Label("游戏", systemImage: "gamecontroller")
+                }
+                .accessibilityIdentifier("today.layout.games")
+            }
             Section {
                 ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
                     let shown = !store.settings.hiddenTodayCards.contains(card.rawValue)
@@ -88,7 +96,7 @@ struct TodayLayoutView: View {
                                 .disabled(index >= cards.count - 1)
                             }
                             .foregroundStyle(.secondary)
-                            Toggle("显示\(card.title)", isOn: binding(card))
+                            Toggle("显示\(card.title)", isOn: binding(card.rawValue))
                                 .labelsHidden()
                         }
                     }
@@ -97,7 +105,7 @@ struct TodayLayoutView: View {
                 .onMove { from, to in
                     var visible = cards.map(\.rawValue)
                     visible.move(fromOffsets: from, toOffset: to)
-                    store.settings.todayCardOrder = visible + [TodayCard.games.rawValue]
+                    store.settings.todayCardOrder = visible
                 }
             } header: {
                 Text("显示的卡片 \(cards.filter { !store.settings.hiddenTodayCards.contains($0.rawValue) }.count)/\(cards.count)")
@@ -141,14 +149,14 @@ struct TodayLayoutView: View {
         guard visible.indices.contains(target) else { return }
         withAnimation(DS.Motion.snappy) {
             visible.swapAt(i, target)
-            store.settings.todayCardOrder = visible + [TodayCard.games.rawValue]
+            store.settings.todayCardOrder = visible
         }
     }
 
-    private func binding(_ card: TodayCard) -> Binding<Bool> {
-        Binding(get: { !store.settings.hiddenTodayCards.contains(card.rawValue) }, set: { on in
-            var hidden = store.settings.hiddenTodayCards.filter { $0 != card.rawValue }
-            if !on { hidden.append(card.rawValue) }
+    private func binding(_ key: String) -> Binding<Bool> {
+        Binding(get: { !store.settings.hiddenTodayCards.contains(key) }, set: { on in
+            var hidden = store.settings.hiddenTodayCards.filter { $0 != key }
+            if !on { hidden.append(key) }
             store.settings.hiddenTodayCards = hidden
         })
     }

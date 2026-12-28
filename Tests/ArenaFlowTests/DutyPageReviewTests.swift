@@ -78,11 +78,101 @@ final class DutyPageReviewTests: XCTestCase {
         ])
     }
 
+    func testTodayGamesVisibleWithoutScrolling() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let games = app.buttons["today.games"]
+        XCTAssertTrue(games.waitForExistence(timeout: 8) && games.isHittable)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(games.frame))
+        games.tap()
+        XCTAssertTrue(app.navigationBars["小游戏"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["arena.enter"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["games.tiles"].exists)
+        XCTAssertFalse(app.buttons["app.tab.设置"].isHittable)
+    }
+
+    func testDepartmentReportFromTodayWithCachedWorkBuddy() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        for id in ["weekly.report.home", "weekly.report.shortcut"] {
+            let entry = app.buttons[id]
+            scrollToDutyControl(entry, in: app)
+            entry.tap()
+            checkReportDestinationAndClose(app)
+        }
+        let native = app.buttons["weekly.workbuddy.home"]
+        scrollToDutyControl(native, in: app)
+        native.tap()
+        XCTAssertTrue(app.navigationBars["WorkBuddy 记录"].waitForExistence(timeout: 8))
+    }
+
+    func testDepartmentReportFromSettingsDirectory() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let settings = app.buttons["app.tab.设置"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let all = app.buttons["settings.duty.directory"]
+        scrollToDutyControl(all, in: app)
+        all.tap()
+        XCTAssertTrue(app.navigationBars["全部功能"].waitForExistence(timeout: 8))
+        let entry = app.buttons["duty.feature.部门周工作台"]
+        scrollToDutyControl(entry, in: app)
+        entry.tap()
+        checkReportDestinationAndClose(app)
+        XCTAssertTrue(app.navigationBars["全部功能"].waitForExistence(timeout: 8))
+    }
+
+    func testDepartmentNativeSignInDoesNotAdoptWorkBuddySession() {
+        let app = launchDutyForEntryReview(login: true)
+        defer { app.terminate() }
+        let weekly = app.buttons["weekly.report.home"]
+        scrollToDutyControl(weekly, in: app)
+        weekly.tap()
+        XCTAssertTrue(app.textFields["department.username"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.secureTextFields["department.password"].exists)
+        XCTAssertTrue(app.buttons["department.submit"].exists)
+        XCTAssertFalse(app.buttons["department.submit"].isEnabled)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        XCTAssertFalse(app.buttons["weekly.addWork"].exists)
+    }
+
+    private func launchDutyForEntryReview(login: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-rails.testDomain", UUID().uuidString]
+        if login { app.launchArguments.append("-departmentLoginReview") }
+        app.launch()
+        let duty = app.buttons["workspace.home.onDuty"]
+        XCTAssertTrue(duty.waitForExistence(timeout: 12))
+        duty.tap()
+        XCTAssertTrue(app.buttons["today.toolbar.plan"].waitForExistence(timeout: 12))
+        return app
+    }
+
+    private func checkReportDestinationAndClose(_ app: XCUIApplication) {
+        let report = app.navigationBars["部门周工作台"]
+        XCTAssertTrue(report.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["weekly.addWork"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.navigationBars["WorkBuddy 记录"].exists)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        XCTAssertFalse(app.otherElements["weekly.report.browser"].exists)
+        let add = app.buttons["weekly.addWork"]
+        add.tap()
+        XCTAssertTrue(app.buttons["weekly.work.save"].waitForExistence(timeout: 6))
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(report.waitForExistence(timeout: 5))
+        let back = report.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: report)
+        wait(for: [closed], timeout: 5)
+    }
+
     func testStatisticsAndWorkPagesFromSettingsDirectory() {
         review([
             ("工作量", "工作量统计"), ("全年统计", "全年统计"), ("年度总结", "年度总结"),
             ("历年统计", "历年统计"), ("均衡分析", "工作量均衡"), ("数据核对", "数据核对"),
-            ("部门周工作台", "部门周工作台"),
+            ("WorkBuddy 记录", "WorkBuddy 记录"),
             ("发数传计划", "发数传计划"), ("工作留痕", "工作留痕"), ("各组工作内容", "各组工作内容"), ("网站公告", "网站公告")
         ])
     }

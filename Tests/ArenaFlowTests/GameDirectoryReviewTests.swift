@@ -67,8 +67,10 @@ final class GameDirectoryReviewTests: XCTestCase {
     }
 
     func testGamesShortcutFromWorkbench() {
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launchArguments = ["-demo", "-rails.testDomain", UUID().uuidString,
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         app.launch()
         defer { app.terminate() }
         let home = app.buttons["workspace.home.wumind"]
@@ -79,13 +81,48 @@ final class GameDirectoryReviewTests: XCTestCase {
         XCTAssertTrue(workbench.waitForExistence(timeout: 10))
         workbench.tap()
         let games = app.buttons["wumind.quick.games"]
-        reveal(games, in: app)
+        XCTAssertTrue(games.waitForExistence(timeout: 8))
+        XCTAssertTrue(games.isHittable, "大字模式的游戏入口应在首屏可见，不用滑动")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(games.frame))
+        XCTAssertGreaterThanOrEqual(games.frame.height, 44)
+        XCTAssertLessThanOrEqual(games.frame.maxY, app.textFields["wumind.workbench.search"].frame.minY)
         XCTAssertFalse(games.frame.intersects(workbench.frame))
         games.tap()
         XCTAssertTrue(app.navigationBars["小游戏"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["arena.enter"].exists)
         app.buttons["games.backToHome"].tap()
         XCTAssertTrue(home.waitForExistence(timeout: 8))
+    }
+
+    func testWorkbenchGameSearchOpensOnceAndDismissesKeyboard() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-rails.testDomain", UUID().uuidString]
+        app.launch()
+        defer { app.terminate() }
+        let home = app.buttons["workspace.home.wumind"]
+        XCTAssertTrue(home.waitForExistence(timeout: 12))
+        home.tap()
+        let workbench = app.buttons["wumind.tab.workbench"]
+        XCTAssertTrue(workbench.waitForExistence(timeout: 10))
+        workbench.tap()
+        let search = app.textFields["wumind.workbench.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        let games = app.buttons["wumind.quick.games"]
+        XCTAssertTrue(games.isHittable)
+        XCTAssertLessThanOrEqual(games.frame.maxY, search.frame.minY)
+        search.tap()
+        search.typeText("games")
+        XCTAssertTrue(games.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "wumind.quick.games").count, 1)
+        XCTAssertGreaterThanOrEqual(games.frame.minY, search.frame.maxY)
+        XCTAssertTrue(games.isHittable)
+        games.tap()
+        XCTAssertTrue(app.navigationBars["小游戏"].waitForExistence(timeout: 8))
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                              object: app.keyboards.firstMatch)
+        wait(for: [hidden], timeout: 4)
+        XCTAssertTrue(app.buttons["arena.enter"].exists)
     }
 
     private func openGames() -> XCUIApplication {

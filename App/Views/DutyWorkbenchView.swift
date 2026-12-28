@@ -535,7 +535,7 @@ struct DutyHandoffView: View {
     private func buildInstantWeChatBrief() -> String {
         let activeMemo = memo.normalized
         let tasks = store.taskRecord(on: window.day)
-        let openMeetings = store.myPendingWeeklyWorks().map(\.title)
+        let openMeetings = store.workBuddy.myPendingWeeklyWorks().map(\.title)
         let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store)
         let passSummary: String? = {
             if !store.passPlan.rows.isEmpty {

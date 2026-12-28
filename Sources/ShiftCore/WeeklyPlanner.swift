@@ -90,6 +90,9 @@ public struct WeeklyProfile: Codable, Equatable, Hashable, Identifiable, Sendabl
     public var role: WeeklyRole
     public var groupID: String?
     public var managedGroupIDs: [String]
+    /// SatOps permissions come entirely from the signed-in account and group assignments.
+    /// Older, independently stored WorkBuddy snapshots do not have this marker.
+    public internal(set) var usesServerRolesOnly = false
     public var active: Bool
     public var approved: Bool
     public var deleted: Bool
@@ -103,6 +106,7 @@ public struct WeeklyProfile: Codable, Equatable, Hashable, Identifiable, Sendabl
         case role
         case groupID = "group_id"
         case managedGroupIDs = "managed_group_ids"
+        case usesServerRolesOnly
         case active
         case approved
         case deleted
@@ -146,6 +150,7 @@ public struct WeeklyProfile: Codable, Equatable, Hashable, Identifiable, Sendabl
         } else {
             managedGroupIDs = []
         }
+        usesServerRolesOnly = try c.decodeIfPresent(Bool.self, forKey: .usesServerRolesOnly) ?? false
         active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? true
         approved = (try? c.decodeIfPresent(Bool.self, forKey: .approved)) ?? false
         deleted = (try? c.decodeIfPresent(Bool.self, forKey: .deleted)) ?? false
@@ -641,9 +646,15 @@ public enum WeeklyWeek {
 // MARK: - 角色权限判定（与 WorkBuddy data.ts / Admin.tsx 完全一致）
 
 public enum WeeklyPermissions {
-    /// 本应用拥有者（吴庸）在客户端始终拥有对全员工作内容与组织架构的完整修改权。
+    private static func eligible(_ profile: WeeklyProfile) -> Bool {
+        !profile.deleted && (!profile.usesServerRolesOnly ||
+            (profile.active && profile.approved && !profile.userID.isEmpty))
+    }
+
+    /// 兼容原 WorkBuddy 工作台的本机规则。SatOps 禁止按显示名提权。
     public static func isPrivilegedOwner(_ me: WeeklyProfile?) -> Bool {
-        guard let me, !me.deleted else { return false }
+        guard let me, eligible(me) else { return false }
+        guard !me.usesServerRolesOnly else { return false }
         let normalized = me.displayName
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: " ", with: "")
@@ -651,7 +662,7 @@ public enum WeeklyPermissions {
     }
 
     public static func canEditWork(me: WeeklyProfile?, work: WeeklyWork) -> Bool {
-        guard let me, !me.deleted else { return false }
+        guard let me, eligible(me) else { return false }
         if isPrivilegedOwner(me) { return true }
         if me.userID == work.ownerID { return true }
         if me.role == .admin || me.role == .chief { return true }
@@ -667,19 +678,19 @@ public enum WeeklyPermissions {
     }
 
     public static func canManageSettings(me: WeeklyProfile?) -> Bool {
-        guard let me, !me.deleted else { return false }
+        guard let me, eligible(me) else { return false }
         if isPrivilegedOwner(me) { return true }
         return me.role == .admin || me.role == .chief || me.role == .director
     }
 
     public static func canAddForOthers(me: WeeklyProfile?) -> Bool {
-        guard let me, !me.deleted else { return false }
+        guard let me, eligible(me) else { return false }
         if isPrivilegedOwner(me) { return true }
         return me.role == .admin || me.role == .chief || me.role == .director || me.role == .leader
     }
 
     public static func canRemoveMember(me: WeeklyProfile?) -> Bool {
-        guard let me, !me.deleted else { return false }
+        guard let me, eligible(me) else { return false }
         if isPrivilegedOwner(me) { return true }
         return me.role == .admin || me.role == .chief
     }

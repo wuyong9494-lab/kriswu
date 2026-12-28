@@ -13,6 +13,8 @@ struct ShiftApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .environmentObject(store.workBuddy)
+                .environmentObject(store.department)
                 .task {
                     guard !AppStore.isDemo else { return }
                     // 以前读错表留下的「同事名字当成我的班」先清掉
@@ -111,7 +113,7 @@ struct ShiftApp: App {
         await store.syncIfStale()
         await store.sendDueWeChatReminders()
         // 部门周工作台如已登录超过 10 分钟静默同步一次
-        await store.refreshWeeklyPlannerIfDue()
+        await store.workBuddy.refreshWeeklyPlannerIfDue()
         await store.rescheduleNotifications()
         store.autoBackupIfNeeded()
         store.flushSave(wait: false)
@@ -254,7 +256,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
             }
             return
         }
-        if let route = content.userInfo["route"] as? String {
+        if let original = content.userInfo["route"] as? String {
+            // Pending notifications scheduled before the new department backend.
+            let route = req.identifier == "meeting-mine" && original == "weeklyPlanner" ? "meetingMine" : original
             DispatchQueue.main.async {
                 AppDelegate.pendingRoute = route
                 NotificationCenter.default.post(name: .openRoute, object: nil)
@@ -985,7 +989,10 @@ private struct RootWorkspaceRoutingAndLifecycleModifier: ViewModifier {
             .onAppear(perform: onAppear)
             .onChange(of: scenePhase, perform: onScenePhaseChanged)
             .onChange(of: store.settings.wumindStandaloneMode, perform: onStandaloneModeChanged)
-            .onChange(of: account.isExternalRestricted, perform: onExternalRestrictedChanged)
+            .onChange(of: account.isExternalRestricted) { restricted in
+                if restricted { store.department.disconnect() }
+                onExternalRestrictedChanged(restricted)
+            }
     }
 }
 
@@ -1060,7 +1067,12 @@ private struct RootSheetContentView: View {
                 passPlanReading = nil
                 passPlanAutoScan = false
             }
-        case .meeting, .meetingMine, .weeklyPlanner:
+        case .meeting, .weeklyPlanner:
+            NavigationStack {
+                DepartmentPlannerView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+        case .meetingMine:
             NavigationStack {
                 WeeklyPlannerView(initialTab: .mine)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
@@ -1181,7 +1193,8 @@ enum ScreenCatalog {
         case "site": SiteView(isSelected: true)
         case "statsHub": StatsHubView()
         case "holidayduty": HolidayDutyView()
-        case "meeting", "weeklyPlanner": WeeklyPlannerView()
+        case "meeting", "weeklyPlanner": DepartmentPlannerView()
+        case "workBuddy": WeeklyPlannerView()
         case "weeklyPlannerHistory": WeeklyHistoryAndLogsView()
         case "weeklyPlannerAdmin": WeeklyAdminView()
         case "todayLayout": TodayLayoutView()
