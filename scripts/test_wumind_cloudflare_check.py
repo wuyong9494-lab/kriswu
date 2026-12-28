@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 from uuid import UUID
 
-from wumind_cloudflare_check import FlightError, TEST, check_request, inspect
+from wumind_cloudflare_check import FlightError, TEST, LIVE, check_request, inspect, status_message
 
 
 class CloudflareMetadataTests(unittest.TestCase):
@@ -13,6 +13,7 @@ class CloudflareMetadataTests(unittest.TestCase):
         self.api.accounts.list.return_value = Record(result=[Record(id="a"*32)], result_info=Record(total_count=1))
         self.api.workers.subdomains.get.return_value = Record(subdomain="offline")
         self.scripts = self.api.workers.scripts
+        self.scripts.list.return_value = Record(result=[Record(id=TEST), Record(id=LIVE)])
         self.scripts.subdomain.get.return_value = Record(enabled=True)
         self.scripts.deployments.list.return_value = Record(result=Record(deployments=[{"versions":[{"percentage":100}]}]))
         self.prod = Record(type="d1", name="DB", database_id=str(UUID(int=1)))
@@ -75,3 +76,17 @@ class CloudflareMetadataTests(unittest.TestCase):
         url.host = "dash.cloudflare.com"
         with self.assertRaises(FlightError):
             check_request(Record(method="GET", url=url))
+
+    def test_missing_worker_never_guesses_a_route(self):
+        self.scripts.list.return_value.result = [Record(id=LIVE), Record(id="private-other-worker")]
+        with self.assertRaises(FlightError) as caught:
+            inspect(self.api, {})
+        self.assertNotIn("private-other-worker", str(caught.exception))
+        self.scripts.subdomain.get.assert_not_called()
+
+    def test_status_reports_numeric_codes_only(self):
+        response = Mock()
+        response.json.return_value = {"errors": [{"code": 10001, "message": "private"}, {"code": "private"}]}
+        message = status_message(Record(response=response, status_code=400))
+        self.assertIn("10001", message)
+        self.assertNotIn("private", message)

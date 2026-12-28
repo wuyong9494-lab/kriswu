@@ -24,7 +24,7 @@ def identifier(raw):
 
 def bound_database(api, account, worker):
     scripts = api.workers.scripts
-    page = scripts.deployments.list(worker, account_id=account, per_page=1)
+    page = scripts.deployments.list(worker, account_id=account)
     deployments = page.result.deployments
     require(bool(deployments), "Missing active Worker deployment.")
     versions = deployments[0]["versions"]
@@ -39,7 +39,9 @@ def bound_database(api, account, worker):
     require(len(databases) == 1 and databases[0].name == "DB", "Expected exactly one D1 binding named DB.")
     binding = databases[0]
     db_id = identifier(getattr(binding, "database_id", None) or getattr(binding, "id", None))
-    db = api.d1.database.get(db_id, account_id=account, fields=["uuid", "name"])
+    # Ask for the database metadata object, without a version-dependent query
+    # parameter. The database contents and query APIs are never used.
+    db = api.d1.database.get(db_id, account_id=account)
     require(identifier(db.uuid) == db_id and db.name, "D1 binding does not match the account database.")
     return db_id, db.name
 
@@ -47,11 +49,17 @@ def bound_database(api, account, worker):
 def inspect(api, env):
     account = env.get("CLOUDFLARE_ACCOUNT_ID")
     if not account:
-        accounts = api.accounts.list(per_page=2)
+        accounts = api.accounts.list()
         require(len(accounts.result) == 1 and accounts.result_info.total_count == 1,
                 "Select one Cloudflare account with CLOUDFLARE_ACCOUNT_ID.")
         account = accounts.result[0].id
     require(re.fullmatch(r"[0-9a-f]{32}", account), "Invalid Cloudflare account ID.")
+    installed = {item.id for item in api.workers.scripts.list(account_id=account).result}
+    for worker in (TEST, LIVE):
+        if worker not in installed:
+            nearby = sorted(name for name in installed if isinstance(name, str)
+                            and re.fullmatch(r"wumind-b(?:i|u)lling-gateway(?:-test)?", name))
+            raise FlightError(f"Missing expected Worker {worker}. Known matching names: {', '.join(nearby) or 'none'}")
     route = api.workers.scripts.subdomain.get(TEST, account_id=account)
     require(route.enabled is True, "Testing workers.dev route is disabled. Confirm a custom domain separately.")
     domain = api.workers.subdomains.get(account_id=account).subdomain
@@ -71,6 +79,7 @@ def inspect(api, env):
 def check_request(request):
     resources = (
         r"workers/subdomain"
+        r"|workers/scripts"
         rf"|workers/scripts/{TEST}/subdomain"
         rf"|workers/scripts/(?:{LIVE}|{TEST})/(?:deployments|settings)"
         r"|d1/database/[a-f0-9-]{36}"
@@ -80,6 +89,22 @@ def check_request(request):
             and re.fullmatch(r"/client/v4/accounts(?:/[a-f0-9]{32}/(?:" + resources + r"))?/?",
                              request.url.path),
             "Only Cloudflare account metadata GET requests are permitted.")
+    path = request.url.path
+    action = "D1 metadata" if "/d1/database/" in path else path.rstrip("/").split("/")[-1]
+    role = "test" if TEST in path else "live reference" if LIVE in path else "account"
+    print("Cloudflare check", role, action, flush=True)
+
+
+def status_message(error):
+    # Never expose raw provider error messages or request headers in public logs.
+    codes = []
+    try:
+        for item in error.response.json().get("errors", []):
+            if type(item.get("code")) is int:
+                codes.append(str(item["code"]))
+    except (AttributeError, ValueError, TypeError):
+        pass
+    return f"Cloudflare metadata access failed (HTTP {error.status_code}, codes {','.join(codes) or 'unknown'})."
 
 
 def main():
@@ -94,10 +119,10 @@ def main():
     except FlightError as error:
         sys.exit(str(error))
     except APIStatusError as error:
-        sys.exit(f"Cloudflare metadata access failed (HTTP {error.status_code}).")
-    except Exception:
+        sys.exit(status_message(error))
+    except Exception as error:
         # SDK errors can include raw requests, metadata or credentials.
-        sys.exit("Cloudflare account or binding metadata could not be verified.")
+        sys.exit(f"Cloudflare account or binding metadata could not be verified ({type(error).__name__}).")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as output:
             print("origin=" + origin, file=output)
