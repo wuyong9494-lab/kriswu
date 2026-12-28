@@ -8,6 +8,10 @@ on:
       - '.github/releases/unity-uaal-ios.json'
   workflow_dispatch:
     inputs:
+      intel_runner:
+        description: 仅在常规 Mac 构建机排队超时后，改用 macOS 26 Intel 备用机
+        type: boolean
+        default: false
       worker_operation:
         description: 测试 Worker 专用。plan 只检查，deploy 使用独立部署令牌，deploy_scoped 仅限已给指定测试 Worker 编辑权限的原令牌。其他操作选 none
         type: choice
@@ -186,8 +190,8 @@ jobs:
       !cancelled() && (github.event_name == 'push' ||
       (!inputs.inspect_testing_worker && !inputs.check_gateway_only && inputs.publish_only_build == '' &&
       (!inputs.upload_testflight || (needs.test-gateway.result == 'success' && needs.test-gateway.outputs.origin != ''))))
-    runs-on: macos-26
-    timeout-minutes: 75
+    runs-on: ${{ inputs.intel_runner && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: ${{ inputs.intel_runner && 100 || 75 }}
     env:
       WUMIND_TEST_GATEWAY_URL: ${{ needs.test-gateway.outputs.origin }}
       HOMEBREW_NO_AUTO_UPDATE: 1
