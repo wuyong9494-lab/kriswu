@@ -10,18 +10,6 @@ const inflightUpgrades = new WeakMap();
 /** `config` row recording which additive-upgrade revision this D1 database already carries. */
 export const SCHEMA_VERSION_CONFIG_KEY = "schema_version";
 
-async function ensureColumn(db, table, column, definition) {
-  const info = await db.prepare(`PRAGMA table_info(${table})`).all();
-  const cols = new Set((info.results || []).map((r) => String(r.name || "").toLowerCase()));
-  if (cols.has(column.toLowerCase())) return;
-  try {
-    await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
-  } catch (err) {
-    const msg = String(err?.message || err || "").toLowerCase();
-    if (!msg.includes("duplicate column")) throw err;
-  }
-}
-
 /**
  * Cold-start fast path: every new Worker isolate used to replay 30+ sequential
  * `PRAGMA table_info` / `CREATE ... IF NOT EXISTS` D1 round-trips (~300-900 ms TTFB).
@@ -88,6 +76,24 @@ function fnv1a32(text) {
 }
 
 async function runAdditiveUpgrades(env) {
+  // Scope column snapshots to one attempt. A retry or a different D1 must
+  // always see the real schema, including any work completed before failure.
+  const columns = new Map();
+  async function ensureColumn(db, table, column, definition) {
+    if (!columns.has(table)) {
+      const info = await db.prepare(`PRAGMA table_info(${table})`).all();
+      columns.set(table, new Set((info.results || []).map(r => String(r.name).toLowerCase())));
+    }
+    const cols = columns.get(table);
+    if (cols.has(column.toLowerCase())) return;
+    try {
+      await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
+    } catch (err) {
+      if (!String(err?.message || err || "").toLowerCase().includes("duplicate column")) throw err;
+    }
+    cols.add(column.toLowerCase());
+  }
+
   // 1. Non-destructive additive columns on existing tables
   await ensureColumn(env.DB, "users", "reserved_micros", "INTEGER NOT NULL DEFAULT 0");
   await ensureColumn(env.DB, "users", "sandbox_reserved_micros", "INTEGER NOT NULL DEFAULT 0");
@@ -243,7 +249,13 @@ async function runAdditiveUpgrades(env) {
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_user_works_owner_idem ON user_works(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL`,
   ];
 
+  // Avoid replaying every CREATE statement on an existing installation.
+  // Keep IF NOT EXISTS for concurrent upgrades from other isolates.
+  const objects = await env.DB.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table','index','trigger')").all();
+  const installed = new Set((objects.results || []).map(r => r.type + ":" + r.name));
   for (const sql of ddls) {
+    const match = /^CREATE (?:UNIQUE )?(TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)\b/.exec(sql);
+    if (match && installed.has(match[1].toLowerCase() + ":" + match[2])) continue;
     await env.DB.prepare(sql).run();
   }
 
@@ -405,4 +417,4 @@ async function runAdditiveUpgrades(env) {
 }
 
 /** Auto-derived from the upgrade routine source (see `ensureSchemaUpgraded`). */
-export const CURRENT_SCHEMA_VERSION = `auto-${fnv1a32(runAdditiveUpgrades.toString() + ensureColumn.toString())}`;
+export const CURRENT_SCHEMA_VERSION = `auto-${fnv1a32(runAdditiveUpgrades.toString())}`;

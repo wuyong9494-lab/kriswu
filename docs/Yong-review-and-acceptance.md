@@ -38,8 +38,8 @@
 ## 本地验证
 
 - Swift 6.1 在 Linux 上执行 664 项相关测试，全部通过。复现命令为 `swift test --filter 'DeepSeekPlanReaderTests|ShareCompletionGateTests|PassPlan|WuMind|AIProvider|AIImage|AILiveProtocol|AISpeech|Duty'`。包含跨集素材复用、旧任务和费用隔离、裁切、空位、字幕、缺失文件和路径校验。此前较小的重叠测试集不重复计数。
-- Worker 在阻断外网的环境串行运行 `node --test --test-concurrency=1 test/*.test.mjs`，103 项通过，使用模拟上游和内存数据库。项目预算接口与迁移说明见 [网关文档第 7 节](../Services/WuMindGateway/README.md)。
-- 构建变量、独立测试环境、签名包信息、模拟 Apple 分发和模拟器结果解析共 30 项通过。复现命令为 `python3 -B -m unittest discover -s scripts -p 'test_*wumind*.py'`。工作流通过 actionlint 和内嵌脚本语法检查，未连接 App Store Connect。语音控制器离线测试 4 项通过，使用替代音频设备和 WebSocket，覆盖权限拒绝、就绪问候、三轮打断、迟到音频、静默超时、手动重连和释放。不能证明真实收发和硬件路由。
+- Worker 在阻断外网的环境串行运行 `node --test --test-concurrency=1 test/*.test.mjs`，109 项通过，使用模拟上游和内存数据库。项目预算接口与迁移说明见 [网关文档第 7 节](../Services/WuMindGateway/README.md)。
+- 构建变量、独立测试环境、签名包信息、模拟 Apple 分发和模拟器结果解析共 43 项通过。复现命令为 `python3 -B -m unittest discover -s scripts -p 'test_*wumind*.py'`。工作流通过 actionlint 和内嵌脚本语法检查，未连接 App Store Connect。语音控制器离线测试 4 项通过，使用替代音频设备和 WebSocket，覆盖权限拒绝、就绪问候、三轮打断、迟到音频、静默超时、手动重连和释放。不能证明真实收发和硬件路由。
 - 恢复演练使用实际恢复函数、模拟网络和媒体探测。跨账号或自有通道不恢复，首次查无回执，第二次查到排队，重启后查状态和下载，再点一次无请求。共 4 次 GET、0 次 POST、新增 1 个版本和 1 次费用记录。
 - 文件归档演练包含后台文件复制、写盘或索引失败、云端同时到达。另用替身检查过钥匙串组写失败、资产写入失败、角色补图中断、网络与身份改变。独立演练没有计入上述测试数量。
 - 变动的 112 个 Swift 文件通过语法解析。SwiftUI 无障碍静态规则、页面清单一致性和 Git 空白检查通过。项目以现有 XcodeGen 目录纳入新增源文件。
@@ -82,21 +82,28 @@
 ## 内外测准备工作
 
 - 旧工作流使用了正式环境的公开地址。不能据此确认它是当前正式 API，也不能拿来当测试网关。独立分支的分发工作流改为 `WuMindTesting` 和 `Testing`，推送发布清单或手动默认执行仅做未签名模拟器构建。需显式勾选才会上传并分发给现有内、外测组。推送独立开发分支不触发自动上传。
-- 发布前要求独立的公开测试地址。检查 `/v1/health`、`/v1/public/config` 提供预算接口、搜索配置和非正式支付状态。这些字段不能代替带来源的实际搜索和数据库写入验收。需管理员先确认专用测试实例和隔离的 D1，健康请求可能触发已有的数据库升级逻辑。
+- 发布前要求独立的公开测试地址。检查 `/v1/health`、`/v1/public/config` 提供预算接口、搜索配置和非正式支付状态。这些字段不能代替带来源的实际搜索和数据库写入验收。每次先通过 Cloudflare 元数据确认实例和 D1 隔离。新版健康请求可能触发测试库增量升级。
 - 每次新上传最多提交一次。原始归档需校验包名、版本、构建号、提交和测试网关。若返回不明确，只轮询原构建，不改组、不重传。查询时填写原构建号并保持上传关闭，或填 `inspect` 查看最近状态。只有已确认上传且保留原工作流回执的 Testing 包才可通过原构建号、运行编号和同一提交恢复分发。外测待审、已获批与测试可用分别报告。
-- [独立网关预检](https://github.com/wuyong9494-lab/kriswu/actions/runs/51930576033) 未取得通过校验的独立 WUMIND_TEST_GATEWAY_URL。检查在发出网关请求前停止，Apple 构建和分发步骤跳过。未签名、未上传 IPA，内测和外测均无分发回执。
 
 ### Cloudflare 只读核对
 
-- [连接检查](https://github.com/wuyong9494-lab/kriswu/actions/runs/52057358840) 在凭据可用性检查时停止。未取得线上 Worker 或 D1 信息。
-- 独立分支的 Actions 使用 Cloudflare 官方客户端。管理员可将仅限相关账户的只读身份配置在 Actions Secret `CLOUDFLARE_API_TOKEN` 中。需要 Workers Scripts Read 和 D1 Read。若无法列出账户或有多个账户，在 Actions Variables 填写非密钥的 `CLOUDFLARE_ACCOUNT_ID`。无需授予部署、编辑或数据库写入权限。
-- `inspect_testing_worker` 只检查公开子域是否启用、当前部署流量和两个 Worker 的 D1 元数据。只允许指定的 Cloudflare 管理 API 读请求，不查询业务行。分流、生产库不符、地址冲突、额外存储绑定或测试库与生产库共用时停止。自定义域名需另行核验。
-- `check_gateway_only` 在隔离核对成功后访问测试网关的健康及能力接口。正式付款须关闭，项目预算接口及联网配置须可用。上传时重新执行两步检查，使用本次通过核对的公开地址作为 Testing 构建变量。不会回写生产配置。只检查时不要勾选上传。
-- 本轮离线脚本测试共 36 项通过，另用官方 SDK 的模拟传输核对 9 个元数据请求及工作流 150 种条件组合。以上结果不证明真实部署已隔离。
+- [只读核对](https://github.com/wuyong9494-lab/kriswu/actions/runs/52208223107) 和 [复检](https://github.com/wuyong9494-lab/kriswu/actions/runs/52208781543) 确认测试 Worker 为 `wumind-bulling-gateway-test`，公开地址为 `https://wumind-bulling-gateway-test.wuyong9494.workers.dev`。测试与正式 Worker 各有单一全流量版本，绑定的 D1 名称和 UUID 均不同，测试库有独立测试标记。该结论限于当时查到的路由和资源绑定，没有查询业务行或验证第三方账户。
+- 只有 Xcode 的 Testing 配置预填该地址。Debug 保留手动配置，Release 仍需独立核验。Actions 每次核对实时绑定，通过后才将地址交给下游。未在全仓库变量填入默认测试域名。
+- 检查身份为 GitHub Actions Secret `CLOUDFLARE_API_TOKEN`，仅需 Workers Scripts Read 和 D1 Read。只检查域名、路由、流量、绑定元数据和测试搜索 Secret 是否存在。不会下载 Worker 脚本或查询业务数据。账户有歧义时用非密钥变量 `CLOUDFLARE_ACCOUNT_ID` 限定。
+- `inspect_testing_worker` 仅检查 Cloudflare 元数据。`check_gateway_only` 还会访问测试网关。复检时 `/v1/health` 返回 404，独立访问 `/health` 也返回 404。`/v1/public/config` 显示正式内购关闭，但未提供搜索就绪状态。未检测到支持的搜索 Secret。Apple 相关任务均跳过。不能仅凭公开配置断言已能联网。
+- 43 项脚本测试、官方 SDK 模拟的 10 次只读请求和 150 种工作流条件组合通过。最新 Testing 配置尚未重新签名构建。
+
+### 测试 Worker 更新包
+
+- 单文件模块从 `Services/WuMindGateway/src/testing.js` 打包。进入 `Services/WuMindGateway`，使用 esbuild 0.25.12 运行 `esbuild src/testing.js --bundle --platform=browser --format=esm --target=es2022 --legal-comments=none --charset=utf8 --outfile=/tmp/worker.js`。用 Node 24 运行 `TEST_WORKER_BUNDLE=/tmp/worker.js node --test test/testing-worker.test.mjs`。打包后 6 项检查通过，已计入 109 项测试的覆盖范围。
+- 单文件仅接受测试域名，关闭正式 Apple 内购。不会设置定时触发器。测试实例已有的定时器默认只清过期数据，如需执行会访问上游的云任务，须在测试实例明确设置 `WUMIND_TEST_SCHEDULES_ENABLED=true`。
+- 本地内存库实测，全表齐全且无版本标记时，首次健康请求数据库语句由 81 降到 25。模拟旧预算结构时执行 29 条，保留余额。空库和升级中断不会宣告预算就绪，重试可恢复。未在线上执行新版迁移。代码回滚不会撤回已新增的数据库结构。
+- 仓库默认 `wrangler.toml` 指向正式实例，不能用于测试部署。更新前在 Cloudflare 核对测试 Worker 名称、绑定与正在使用的版本，保留原有 DB、变量和 Secret。只替换该测试实例的入口模块。管理员在 Settings → Variables and Secrets 添加一种现有测试搜索凭据，类型选 Secret，使用 `TAVILY_API_KEY`、`BRAVE_SEARCH_API_KEY` 或 `SERPER_API_KEY`。不复制正式凭据。提交 Secret 也可能产生一次部署。
+- 更新后先做只读隔离核对和测试网关预检。健康检查必须返回预算版本 1、正式内购关闭，公开配置必须声明搜索就绪、正式内购关闭。两项都通过后，才允许用 Testing 归档并向已有内外测组分发。若异常，在该测试 Worker 的 Deployments 里恢复先前可用版本后重查。
 
 ## 真实验收阻塞
 
-- 现有 `wrangler.toml` 的名称为 `wumind-billing-gateway`。仓库没有足以确认 `wumind-bulling-gateway-test` 的有效 API 地址和当前绑定用途的证据。不能按名字推导域名，Cloudflare 编辑页不可当作接口。测试与正式构建变量分别为 `WUMIND_TEST_GATEWAY_URL` 和 `WUMIND_PRODUCTION_GATEWAY_URL`，未填入占位地址。需核实对应的公开 HTTPS 地址及其健康、能力响应。
-- 已使用 GitHub macOS 模拟器，尚无可连接的已登录测试手机或 iPad。需要独立测试 Worker、测试 D1 的迁移与定时清理、测试余额、后端已启用的联网和实时语音能力、个人服务商测试账号。只核对配置是否就绪，无需分享任何密钥。
-- 项目预算约束由新版内置请求和网关共同提供。旧客户端、自有通道、首次绑定时未同步的历史开销不在服务端保障范围。旧网关不支持新接口时会暂停短剧任务。语音回放正文结算 1 小时后不可再用，当前配置按 15 分钟调度清理。已结算且缓存缺失返回冲突，不自动重发。
+- 目前只有只读管理权限。测试实例需要更新代码并配置测试搜索 Secret；未修改线上绑定、未执行新版迁移。真实联网仍需登录并验证可打开的原文链接。
+- 已使用 GitHub macOS 模拟器，尚无可连接的已登录测试手机或 iPad。需要复核测试 D1 的迁移与定时清理、测试余额、后端已启用的联网和实时语音能力、个人服务商测试账号。只核对配置是否就绪，无需分享任何密钥。
+- 项目预算约束由新版内置请求和网关共同提供。旧客户端、自有通道、首次绑定时未同步的历史开销不在服务端保障范围。旧网关不支持新接口时会暂停短剧任务。语音回放正文结算 1 小时后不可再用，仓库定时配置按 15 分钟调度清理，线上测试实例的调度未核验。已结算且缓存缺失返回冲突，不自动重发。
 - 仍需实际验证系统钥匙串升级、文件保护、双设备一致性、弱网恢复、StoreKit 沙盒、编码播放及权限。正式域名和后端能力未核验。未发布、未上传 TestFlight。
