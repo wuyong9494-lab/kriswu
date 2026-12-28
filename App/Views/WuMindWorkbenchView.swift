@@ -82,46 +82,47 @@ struct WuMindWorkbenchView: View {
                               : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
             // Let the header scroll away when large type or the keyboard leaves little room.
             let pinHeader = geometry.size.height >= 380 && !dynamicTypeSize.isAccessibilitySize
-            ScrollView {
-                VStack(alignment: .leading, spacing: WuMindStudioTheme.Layout.space3) {
-                    if !pinHeader { header }
-                    WuMindWorkbenchSearchBarView(toolQuery: $toolQuery, searchFocused: $searchFocused)
-                    layout {
-                        WuMindWorkbenchDirectoryView(
-                            matches: matchedDirectoryEntries,
-                            columns: columns,
-                            toolIconSize: toolIconSize,
-                            dynamicTypeSize: dynamicTypeSize,
-                            elevatedSurface: WuMindStudioTheme.cinemaSurface,
-                            subtleBorder: WuMindStudioTheme.cinemaBorder,
-                            onDismissSearchFocus: { searchFocused = false }
-                        )
-                        if searchTerm.isEmpty {
-                            recentActivity
-                                .frame(width: wide ? 260 : nil)
-                        }
-                    }
-                }
-                .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
-                .padding(.top, 12)
-                .padding(.bottom, 28)
-                .frame(maxWidth: 1080)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            // Keep the toolbar outside the scroll view's accessibility container.
+            // In compact height the inline header remains reachable by scrolling.
+            VStack(spacing: 0) {
                 if pinHeader {
                     header
                         .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
                         .padding(.vertical, 8)
                         .frame(maxWidth: 1080)
                         .frame(maxWidth: .infinity)
-                        .background(WuMindStudioTheme.cinemaBG)
                 }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: WuMindStudioTheme.Layout.space3) {
+                        if !pinHeader { header }
+                        WuMindWorkbenchSearchBarView(toolQuery: $toolQuery, searchFocused: $searchFocused)
+                        layout {
+                            WuMindWorkbenchDirectoryView(
+                                matches: matchedDirectoryEntries,
+                                columns: columns,
+                                toolIconSize: toolIconSize,
+                                dynamicTypeSize: dynamicTypeSize,
+                                elevatedSurface: WuMindStudioTheme.cinemaSurface,
+                                subtleBorder: WuMindStudioTheme.cinemaBorder,
+                                onDismissSearchFocus: { searchFocused = false }
+                            )
+                            if searchTerm.isEmpty {
+                                recentActivity
+                                    .frame(width: wide ? 260 : nil)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
+                    .padding(.top, 12)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: 1080)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await worksStore.syncFromCloud() }
+                .accessibilityIdentifier("wumind.workbench.scroll")
             }
             .background(WuMindStudioTheme.cinemaBG)
-            .refreshable { await worksStore.syncFromCloud() }
-            .accessibilityIdentifier("wumind.workbench.scroll")
         }
         .sheet(isPresented: $showingGlobalSearch) {
             WuMindGlobalSearchSheet(

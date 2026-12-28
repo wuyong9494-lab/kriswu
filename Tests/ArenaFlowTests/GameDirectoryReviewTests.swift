@@ -109,11 +109,14 @@ final class GameDirectoryReviewTests: XCTestCase {
         let search = app.textFields["wumind.workbench.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 8))
         let games = app.buttons["wumind.quick.games"]
-        XCTAssertTrue(games.isHittable)
+        XCTAssertTrue(games.waitForExistence(timeout: 5) && games.isHittable)
         XCTAssertLessThanOrEqual(games.frame.maxY, search.frame.minY)
         search.tap()
         search.typeText("games")
-        XCTAssertTrue(games.waitForExistence(timeout: 5))
+        let result = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            games.exists && games.isHittable && games.frame.minY >= search.frame.maxY
+        }, object: games)
+        wait(for: [result], timeout: 6)
         XCTAssertEqual(app.buttons.matching(identifier: "wumind.quick.games").count, 1)
         XCTAssertGreaterThanOrEqual(games.frame.minY, search.frame.maxY)
         XCTAssertTrue(games.isHittable)

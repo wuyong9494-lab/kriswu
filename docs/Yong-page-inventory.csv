@@ -195,27 +195,27 @@ WuMindShortDramaAPISheet,面板,WuMind → 工作台 → WuMindShortDramaAPIShee
 全局检索,页面,WuMind → 工作台 → 全局检索,内外部角色分支,复用检索结果、键盘与空状态,静态登记，未上机验收,WuMindGlobalSearchSheet,WuMindGlobalSearchSheet.swift:113
 全部,页内状态,WuMind → 工作台 → 全部,继承入口条件,自适应工作台导航,静态登记，未上机验收,WuMindStudioHubView,WuMindStudioHubView.swift:5
 全部工具与任务,页面,WuMind → 工作台 → 全部,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
-WuMindGlobalSearchSheet,面板,WuMind → 工作台 → 全部 → WuMindGlobalSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:126
-WuMindWorkbenchActiveJobsStripView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActiveJobsStripView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchActiveJobsStripView,WuMindWorkbenchView.swift:509
-WuMindWorkbenchActivityPanelView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchActivityPanelView,WuMindWorkbenchView.swift:646
-WuMindWorkbenchExpandableRowView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchExpandableRowView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchExpandableRowView,WuMindWorkbenchView.swift:748
-WuMindWorkbenchPipelinesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchPipelinesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchPipelinesSectionView,WuMindWorkbenchView.swift:869
-WuMindWorkbenchRecipesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchRecipesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchRecipesSectionView,WuMindWorkbenchView.swift:780
-工作台任务,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务,继承入口条件,复用作品行，横向筛选,静态登记，未上机验收,WuMindWorkbenchTaskQueueSectionView,WuMindWorkbenchView.swift:919
+WuMindGlobalSearchSheet,面板,WuMind → 工作台 → 全部 → WuMindGlobalSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:127
+WuMindWorkbenchActiveJobsStripView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActiveJobsStripView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchActiveJobsStripView,WuMindWorkbenchView.swift:510
+WuMindWorkbenchActivityPanelView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchActivityPanelView,WuMindWorkbenchView.swift:647
+WuMindWorkbenchExpandableRowView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchExpandableRowView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchExpandableRowView,WuMindWorkbenchView.swift:749
+WuMindWorkbenchPipelinesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchPipelinesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchPipelinesSectionView,WuMindWorkbenchView.swift:870
+WuMindWorkbenchRecipesSectionView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → WuMindWorkbenchRecipesSectionView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchRecipesSectionView,WuMindWorkbenchView.swift:781
+工作台任务,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务,继承入口条件,复用作品行，横向筛选,静态登记，未上机验收,WuMindWorkbenchTaskQueueSectionView,WuMindWorkbenchView.swift:920
 作品行,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行,继承入口条件,详情、重试、查询独立操作，查询期间禁止连点,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:929
 查看详情,菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行 → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:965
 长按菜单,长按菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchActivityPanelView → 工作台任务 → 作品行 → 长按菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkListCardView,WuMindWorksView.swift:983
-WuMindWorkbenchDirectoryView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchDirectoryView,WuMindWorkbenchView.swift:569
-WuMindWorkbenchStudioGridView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView → WuMindWorkbenchStudioGridView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchStudioGridView,WuMindWorkbenchView.swift:597
-WuMindWorkbenchHeaderRowView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchHeaderRowView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchHeaderRowView,WuMindWorkbenchView.swift:395
-WuMindWorkbenchLatestWorkRow,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:321
-查看详情,菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:357
-查看详情,长按菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:380
-WuMindWorkbenchSearchBarView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchSearchBarView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchSearchBarView,WuMindWorkbenchView.swift:469
+WuMindWorkbenchDirectoryView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkbenchDirectoryView,WuMindWorkbenchView.swift:570
+WuMindWorkbenchStudioGridView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchDirectoryView → WuMindWorkbenchStudioGridView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchStudioGridView,WuMindWorkbenchView.swift:598
+WuMindWorkbenchHeaderRowView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchHeaderRowView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchHeaderRowView,WuMindWorkbenchView.swift:396
+WuMindWorkbenchLatestWorkRow,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:322
+查看详情,菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:358
+查看详情,长按菜单,WuMind → 工作台 → 全部 → WuMindWorkbenchLatestWorkRow → 查看详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchLatestWorkRow,WuMindWorkbenchView.swift:381
+WuMindWorkbenchSearchBarView,子视图或组件,WuMind → 工作台 → 全部 → WuMindWorkbenchSearchBarView,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindWorkbenchSearchBarView,WuMindWorkbenchView.swift:470
 任务记录,页内状态,WuMind → 工作台 → 全部 → 任务记录,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
-作品详情,面板,WuMind → 工作台 → 全部 → 作品详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:141
+作品详情,面板,WuMind → 工作台 → 全部 → 作品详情,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:142
 创作模板,页内状态,WuMind → 工作台 → 全部 → 创作模板,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
-删除此创作,确认面板,WuMind → 工作台 → 全部 → 删除此创作,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:160
+删除此创作,确认面板,WuMind → 工作台 → 全部 → 删除此创作,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:161
 搜索工具,页内状态,WuMind → 工作台 → 全部 → 搜索工具,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
 最近作品,页内状态,WuMind → 工作台 → 全部 → 最近作品,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
 空间与账户,页内状态,WuMind → 工作台 → 全部 → 空间与账户,继承入口条件,十项共用目录，恢复管理分组，游戏移到标题栏并支持搜索,静态登记，未上机验收,WuMindWorkbenchView,WuMindWorkbenchView.swift:21
