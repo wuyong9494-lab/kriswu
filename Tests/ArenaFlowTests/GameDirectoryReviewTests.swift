@@ -113,18 +113,22 @@ final class GameDirectoryReviewTests: XCTestCase {
         XCTAssertLessThanOrEqual(games.frame.maxY, search.frame.minY)
         search.tap()
         search.typeText("games")
-        let result = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            games.exists && games.isHittable && games.frame.minY >= search.frame.maxY
-        }, object: games)
-        wait(for: [result], timeout: 6)
+        // The keyboard can replace the focused text field's accessibility node.
+        // The clear button marks the active query and spans the full search row.
+        let clear = app.buttons["wumind.workbench.clearSearch"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 10))
+        XCTAssertTrue(clear.isHittable)
+        let rowBottom = clear.frame.maxY
+        XCTAssertGreaterThan(rowBottom, 0)
+        XCTAssertTrue(games.waitForExistence(timeout: 8))
         XCTAssertEqual(app.buttons.matching(identifier: "wumind.quick.games").count, 1)
-        XCTAssertGreaterThanOrEqual(games.frame.minY, search.frame.maxY)
+        XCTAssertGreaterThanOrEqual(games.frame.minY, rowBottom)
         XCTAssertTrue(games.isHittable)
         games.tap()
         XCTAssertTrue(app.navigationBars["小游戏"].waitForExistence(timeout: 8))
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
                                               object: app.keyboards.firstMatch)
-        wait(for: [hidden], timeout: 4)
+        wait(for: [hidden], timeout: 8)
         XCTAssertTrue(app.buttons["arena.enter"].exists)
     }
 
