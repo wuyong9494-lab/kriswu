@@ -1,6 +1,19 @@
 import Charts
+import SafariServices
 import SwiftUI
 import UIKit
+
+/// The department report has its own login. Do not use the WorkBuddy
+/// session observer, the roster login helper, or an authenticated URLRequest.
+struct WeeklyReportBrowser: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        SFSafariViewController(url: url)
+    }
+
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
 
 // MARK: - 今天页「部门周工作台」升级卡片
 
@@ -41,11 +54,11 @@ struct WeeklyPlannerHomeCard: View {
                 }
 
                 if !store.isWeeklyPlannerSignedIn && weekWorks.isEmpty {
-                    Text("连接 WorkBuddy 部门周工作台，同步本周计划看板、个人工作与周例会纪要")
+                    Text("打开部门周报")
                         .font(DS.Font.body)
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
-                    Text("支持多端双向实时同步 · 看板、个人工作与周例会一体化")
+                    Text("查看本周工作、部门看板与周例会纪要")
                         .font(DS.Font.caption)
                         .foregroundStyle(.secondary)
                 } else if weekWorks.isEmpty {
@@ -201,6 +214,7 @@ struct WeeklyPlannerView: View {
     @State private var showingLogin = false
     @State private var forceClearLogin = false
     @State private var showingWebFallback = false
+    @State private var showingReport = false
     @State private var showingConnection = false
     @State private var showingWorkLogImport = false
     @State private var editorContext: WorkEditorContext?
@@ -314,10 +328,11 @@ struct WeeklyPlannerView: View {
                     Divider()
 
                     Button {
-                        showingWebFallback = true
+                        showingReport = true
                     } label: {
-                        Label("打开网页版工作台", systemImage: "safari")
+                        Label("打开部门周报", systemImage: "safari")
                     }
+                    .accessibilityIdentifier("weekly.report.open")
 
                     Button {
                         showingConnection = true
@@ -330,9 +345,19 @@ struct WeeklyPlannerView: View {
                 .accessibilityLabel("工作台更多选项")
             }
         }
+        .sheet(isPresented: $showingReport) {
+            if let url = store.weeklyPlanner.reportURL {
+                WeeklyReportBrowser(url: url)
+                    .ignoresSafeArea()
+            } else {
+                AppErrorBannerCard(message: "周报网址无效，请在工作台连接与设置中恢复默认网址。",
+                                   retryTitle: "关闭", onRetry: { showingReport = false })
+                    .padding()
+            }
+        }
         .sheet(isPresented: $showingLogin) {
             WorkBuddyAuthSheet(
-                urlString: store.weeklyPlanner.plannerURL,
+                urlString: store.weeklyPlanner.nativeConnectionURL,
                 captureAndDismiss: true,
                 clearStaleSession: forceClearLogin || store.weeklyPlannerNeedsRelogin,
                 rejectedAccessToken: store.weeklyPlannerNeedsRelogin ? WorkBuddySessionCredentials.loadFromKeychain()?.accessToken : nil,
@@ -346,7 +371,7 @@ struct WeeklyPlannerView: View {
         }
         .sheet(isPresented: $showingWebFallback) {
             WorkBuddyAuthSheet(
-                urlString: store.weeklyPlanner.plannerURL,
+                urlString: store.weeklyPlanner.nativeConnectionURL,
                 captureAndDismiss: false,
                 onSignedIn: { creds in
                     await store.completeWeeklyPlannerSignIn(creds)
@@ -406,49 +431,42 @@ struct WeeklyPlannerView: View {
         ScrollView {
             VStack(spacing: DS.Space.m) {
                 DutySecondaryBanner(
-                    title: "部门周工作台 · WorkBuddy 双向同步",
-                    subtitle: "一次登录即可在值班 App 内原生使用完成情况看板、我的工作、部门工作总览、周例会现场、历史与记录以及组织与权限，数据与网页版实时互通。",
-                    icon: "rectangle.3.group.bubble.fill",
-                    color: DS.Palette.accent,
-                    badge: "网页级同口径"
+                    title: "部门周报",
+                    subtitle: "查看本周工作、部门看板与周例会纪要。",
+                    icon: "calendar"
                 )
-
-                VStack(alignment: .leading, spacing: DS.Space.s) {
-                    featureBullet(icon: "chart.bar.xaxis", title: "完成情况看板", detail: "起始/结束周与日期双向联动、5 张 KPI 卡、状态饼图、按周趋势、各分组与人员计划清单")
-                    featureBullet(icon: "checklist", title: "我的工作 & 留痕直转", detail: "左滑延期、右滑完成，值班工作留痕一键转为周报")
-                    featureBullet(icon: "person.3.fill", title: "部门总览 & 周例会现场", detail: "按组/人/类型/状态筛选、会议现场记备注、一键顺延未完成项与导出纪要")
-                    featureBullet(icon: "clock.arrow.circlepath", title: "历史与记录 · 组织架构", detail: "全量历史筛选与 22 列 CSV 导出，查看部门分组与角色权限")
+                AppPrimaryCTA(title: "打开部门周报", icon: "safari") {
+                    showingReport = true
                 }
-                .card()
-
-                AppPrimaryCTA(title: "登录 WorkBuddy 部门周工作台", icon: "person.badge.key.fill") {
-                    showingLogin = true
+                .accessibilityIdentifier("weekly.report.primary")
+                if let url = store.weeklyPlanner.reportURL, let host = url.host {
+                    Label(url.scheme?.lowercased() == "http" ? "\(host) · 连接未加密" : host,
+                          systemImage: url.scheme?.lowercased() == "http" ? "lock.open" : "lock")
+                        .font(DS.Font.caption)
+                        .foregroundStyle(.secondary)
                 }
 
-                HStack(spacing: DS.Space.s) {
+                VStack(spacing: DS.Space.s) {
+                    Button {
+                        showingLogin = true
+                    } label: {
+                        Label("登录 WorkBuddy 同步", systemImage: "person.badge.key")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
                     Button {
                         showingConnection = true
                     } label: {
                         Label("工作台地址与连接设置", systemImage: "gearshape")
-                            .font(DS.Font.callout)
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
                 }
+                .font(DS.Font.callout)
             }
             .padding(DS.Space.m)
+            .frame(maxWidth: DS.readableWidth)
+            .frame(maxWidth: .infinity)
         }
         .appBackground()
-    }
-
-    private func featureBullet(icon: String, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: DS.Space.s) {
-            IconBadge(icon: icon, size: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(DS.Font.callout)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-            }
-        }
     }
 
     // MARK: - 首次建档 / 待审批状态页

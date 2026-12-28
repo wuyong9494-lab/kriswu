@@ -635,7 +635,7 @@ final class AppStore: ObservableObject {
         s.lastSync = Date().addingTimeInterval(-600)
         s.lastSyncMessage = "同步成功：30 天，没有变动，这次读到 9 人有排班（全年累计 12 人）"
         records.yearArchives = Self.demoYearArchives(people: people, today: today)
-        weeklyPlanner = WeeklyPlannerState(plannerURL: WeeklyPlannerEndpoint.defaultURLString,
+        weeklyPlanner = WeeklyPlannerState(plannerURL: WeeklyPlannerEndpoint.workBuddyURLString,
                                            snapshot: WeeklyPlannerFormatter.demoSnapshot(),
                                            lastSync: Date().addingTimeInterval(-300),
                                            lastError: nil, pushedWeekKey: nil)

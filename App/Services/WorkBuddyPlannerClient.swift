@@ -36,7 +36,7 @@ struct WorkBuddySessionCredentials: Codable, Equatable, Sendable {
     }
 
     var isUsable: Bool {
-        !origin.isEmpty && !publishableKey.isEmpty && !accessToken.isEmpty
+        WeeklyPlannerEndpoint.workBuddyEndpoint(origin) != nil && !publishableKey.isEmpty && !accessToken.isEmpty
     }
 
     var needsRefresh: Bool {
@@ -1131,7 +1131,7 @@ final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDeleg
         if let rejectedAccessToken, !rejectedAccessToken.isEmpty {
             rejectedTokens.insert(rejectedAccessToken)
         }
-        guard let ep = WeeklyPlannerEndpoint.parse(urlString),
+        guard let ep = WeeklyPlannerEndpoint.workBuddyEndpoint(urlString),
               let url = URL(string: ep.shareURLString) else {
             statusText = "工作台链接无效，请返回检查地址"
             return
@@ -1194,6 +1194,12 @@ final class WorkBuddyWebAuthModel: NSObject, ObservableObject, WKNavigationDeleg
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else {
             decisionHandler(.allow)
+            return
+        }
+        if WeeklyPlannerEndpoint.isReportHost(url.host) {
+            statusText = "请返回部门周工作台，选择「打开部门周报」。"
+            isLoading = false
+            decisionHandler(.cancel)
             return
         }
         let scheme = (url.scheme ?? "").lowercased()

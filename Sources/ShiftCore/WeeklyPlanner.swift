@@ -450,7 +450,40 @@ public struct WeeklyPlannerEndpoint: Equatable, Sendable {
         return "\(origin)/?sharecode=\(sharecode)"
     }
 
-    public static let defaultURLString = "https://dept-weekly-planner.app.workbuddy.host/?sharecode=OJWQWVKKUT"
+    /// The department website and the optional WorkBuddy sync service have
+    /// independent sign-in flows. Never append a WorkBuddy share link here.
+    public static let defaultURLString = "http://satops.jl1.cn/"
+    public static let workBuddyURLString = "https://dept-weekly-planner.app.workbuddy.host/?sharecode=OJWQWVKKUT"
+
+    public static func isReportHost(_ host: String?) -> Bool {
+        host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "satops.jl1.cn"
+    }
+
+    /// Custom report pages use HTTPS. The supplied HTTP site is restricted to
+    /// its exact origin and root. Reject embedded credentials and share links.
+    public static func reportURL(_ raw: String? = nil) -> URL? {
+        let text = (raw ?? defaultURLString).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !text.contains("\\"),
+              let parts = URLComponents(string: text),
+              let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil else { return nil }
+        if parts.scheme?.lowercased() == "http" {
+            guard host.lowercased() == "satops.jl1.cn", parts.port == nil || parts.port == 80,
+                  parts.path.isEmpty || parts.path == "/" else { return nil }
+            return URL(string: defaultURLString)
+        }
+        guard parts.scheme?.lowercased() == "https" else { return nil }
+        return parts.url
+    }
+
+    /// Old installations store their native connection as plannerURL. A URL
+    /// pasted into the old field must not turn the report site into an auth host.
+    public static func workBuddyEndpoint(_ raw: String) -> WeeklyPlannerEndpoint? {
+        guard let host = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host,
+              !isReportHost(host) else { return nil }
+        return parse(raw)
+    }
 
     public static func parse(_ raw: String) -> WeeklyPlannerEndpoint? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

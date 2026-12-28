@@ -71,6 +71,10 @@ extension AppStore {
     // MARK: - 会话与链接配置
 
     func completeWeeklyPlannerSignIn(_ creds: WorkBuddySessionCredentials) async {
+        guard creds.isUsable else {
+            ToastCenter.shared.show("未能确认 WorkBuddy 登录，请重试", style: .error)
+            return
+        }
         weeklyPlannerSessionEpoch &+= 1
         weeklyMutationGeneration &+= 1
         weeklyWorkBaseline.removeAll()
@@ -96,7 +100,7 @@ extension AppStore {
         weeklyWorkBaseline.removeAll()
         weeklyWorkMutationSeq.removeAll()
         weeklyWorkMutationTail.removeAll()
-        let origin = WeeklyPlannerEndpoint.parse(weeklyPlanner.plannerURL)?.origin
+        let origin = WeeklyPlannerEndpoint.workBuddyEndpoint(weeklyPlanner.nativeConnectionURL)?.origin
         await WorkBuddyPlannerClient.shared.signOutRemoteBestEffort()
         _ = await WorkBuddyPlannerClient.shared.setCredentials(nil)
         if let origin {
@@ -111,9 +115,21 @@ extension AppStore {
     }
 
     @discardableResult
+    func updateWeeklyReportURL(_ raw: String) -> Bool {
+        guard let url = WeeklyPlannerEndpoint.reportURL(raw) else {
+            ToastCenter.shared.show("请使用默认周报网址，或不含账号和查询参数的 HTTPS 地址", style: .error)
+            return false
+        }
+        weeklyPlanner.reportURLOverride = url.absoluteString == WeeklyPlannerEndpoint.defaultURLString
+            ? nil : url.absoluteString
+        ToastCenter.shared.show("已保存周报网址", style: .success)
+        return true
+    }
+
+    @discardableResult
     func updateWeeklyPlannerURL(_ raw: String) -> Bool {
-        guard let parsed = WeeklyPlannerEndpoint.parse(raw) else {
-            ToastCenter.shared.show("链接格式不对，需要以 https:// 开头", style: .error)
+        guard let parsed = WeeklyPlannerEndpoint.workBuddyEndpoint(raw) else {
+            ToastCenter.shared.show("请填写 WorkBuddy 同步地址。周报网址请在上方设置", style: .error)
             return false
         }
         weeklyPlanner.plannerURL = parsed.shareURLString

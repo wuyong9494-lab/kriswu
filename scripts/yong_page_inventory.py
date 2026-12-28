@@ -131,6 +131,10 @@ CHANGES = {
     'WuMindGitHubSheet':'令牌保存反馈、未保存保护和长路径',
     'PassPlanRowEditor':'核对与键盘保存，手动修改计划标题',
     'IncidentEditorSheet':'键盘保存、复用相似条目结果，图片存储失败保留表单',
+    'WeeklyPlannerHomeCard':'周报入口与看板说明更新',
+    'WeeklyPlannerView':'未登录直接打开周报，已登录从更多菜单进入',
+    'WeeklyReportBrowser':'使用系统浏览器，独立于 WorkBuddy 登录和排班凭据',
+    'WeeklyPlannerConnectionSheet':'周报网址和 WorkBuddy 连接分开设置与恢复',
     'WeeklyWorkEditorSheet':'保存防连点，进度选项换行',
     'WeeklyGroupEditorSheet':'工具栏与键盘保存，防重复提交',
     'WeeklyMemberEditorSheet':'双保存、提交锁与成员多选反馈',
@@ -180,6 +184,7 @@ CHANGES = {
 }
 # Mixed sheets/forms have more than one title in the same Swift type.
 LABELS = {
+    'WeeklyReportBrowser':'部门周报', 'WeeklyPlannerConnectionSheet':'工作台连接与设置',
     'WorkspaceLauncherHomeView':'工作区首页', 'WuMindWorkspaceView':'聊天', 'WuMindProfileTabView':'我的',
     'WuMindAssetVaultView':'资产', 'WuMindStudioHubView':'工作台', 'WuMindWorkbenchView':'全部工具与任务',
     'WuMindWorksView':'作品库', 'WuMindWorkDetailSheet':'作品详情', 'SettingsView':'设置',
@@ -189,6 +194,9 @@ LABELS = {
     'WuMindWorkbenchTaskQueueSectionView':'工作台任务', 'WuMindWorkListCardView':'作品行',
 }
 EXTRA_ROUTES = [
+    ('部门周报','值班 → 今天 → 部门周工作台 → 打开部门周报', 'WeeklyReportBrowser'),
+    ('部门周报','值班 → 全部功能 → 部门周工作台 → 更多 → 打开部门周报', 'WeeklyReportBrowser'),
+    ('周报网址','值班 → 部门周工作台 → 更多 → 工作台连接与设置 → 周报网址', 'WeeklyPlannerConnectionSheet'),
     ('小游戏','首页 → 长按 WuMind → 游戏', 'GamesHomeView'),
     ('小游戏','值班 → 全部功能 → 小游戏', 'GamesHomeView'),
     ('小游戏','外部账户 → 游戏', 'GamesHomeView'),

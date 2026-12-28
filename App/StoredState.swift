@@ -2,7 +2,16 @@ import Foundation
 
 /// WorkBuddy「部门周工作台」本地状态与离线缓存（单独存在 weekly-planner.json）
 struct WeeklyPlannerState: Codable, Equatable, Sendable {
-    var plannerURL: String = WeeklyPlannerEndpoint.defaultURLString
+    // Keep the original persistence key exclusively for WorkBuddy sessions.
+    var plannerURL: String = WeeklyPlannerEndpoint.workBuddyURLString
+    var reportURLOverride: String?
+    var reportURL: URL? {
+        WeeklyPlannerEndpoint.reportURL(reportURLOverride)
+    }
+    var nativeConnectionURL: String {
+        WeeklyPlannerEndpoint.workBuddyEndpoint(plannerURL)?.shareURLString
+            ?? WeeklyPlannerEndpoint.workBuddyURLString
+    }
     var snapshot: WeeklyPlannerSnapshot = WeeklyPlannerSnapshot()
     var lastSync: Date?
     var lastError: String?

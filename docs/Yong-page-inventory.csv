@@ -726,8 +726,8 @@ UpcomingList,子视图或组件,值班 → 今天 → UpcomingList,继承入口�
 —,展开面板,值班 → 今天 → UpcomingList → —,继承入口条件,入口登记,静态登记，未上机验收,UpcomingList,TodayView.swift:628
 WebLoginView,全屏,值班 → 今天 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:161
 WeekStrip,子视图或组件,值班 → 今天 → WeekStrip,继承入口条件,仅盘点,静态登记，未上机验收,WeekStrip,TodayView.swift:457
-WeeklyPlannerHomeCard,子视图或组件,值班 → 今天 → WeeklyPlannerHomeCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:7
-WeeklyPlannerView,导航,值班 → 今天 → WeeklyPlannerHomeCard → WeeklyPlannerView,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:24
+WeeklyPlannerHomeCard,子视图或组件,值班 → 今天 → WeeklyPlannerHomeCard,继承入口条件,周报入口与看板说明更新,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:20
+WeeklyPlannerView,导航,值班 → 今天 → WeeklyPlannerHomeCard → WeeklyPlannerView,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:37
 WhoAmIView,导航,值班 → 今天 → WhoAmIView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:63
 WorkLogCard,子视图或组件,值班 → 今天 → WorkLogCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:7
 NoteSheet,面板,值班 → 今天 → WorkLogCard → NoteSheet,继承入口条件,入口登记,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:58
@@ -740,6 +740,7 @@ WorkspaceHomeButton,子视图或组件,值班 → 今天 → WorkspaceHomeButton
 BrowserStatusNote,子视图或组件,值班 → 今天 → 网页登录 → BrowserStatusNote,继承入口条件,仅盘点,静态登记，未上机验收,BrowserStatusNote,WebLoginView.swift:181
 DutyBrowserPage,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage,继承入口条件,加载状态、失败重试、空白页与辅助功能提示,静态登记，未上机验收,DutyBrowserPage,WebLoginView.swift:141
 ImportView,面板,值班 → 今天 → 网页登录 → ImportView,继承入口条件,入口登记,静态登记，未上机验收,WebLoginView,WebLoginView.swift:112
+部门周报,其他入口,值班 → 今天 → 部门周工作台 → 打开部门周报,继承入口条件,使用系统浏览器，独立于 WorkBuddy 登录和排班凭据,静态登记，未上机验收,WeeklyReportBrowser,WeeklyPlannerView.swift:8
 值班表,页面,值班 → 值班表,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DayRosterView,DayRosterView.swift:5
 Avatar,子视图或组件,值班 → 值班表 → Avatar,继承入口条件,仅盘点,静态登记，未上机验收,Avatar,Theme.swift:776
 GroupNoteView,子视图或组件,值班 → 值班表 → GroupNoteView,继承入口条件,仅盘点,静态登记，未上机验收,GroupNoteView,GroupNoteView.swift:6
@@ -938,6 +939,7 @@ browsing,全屏,值班 → 全部功能 → 读到的页面 → browsing,继承�
 身份,功能目录,值班 → 全部功能 → 身份,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:85
 身份,页面,值班 → 全部功能 → 身份,管理权限分支,复用列表或卡片样式,静态登记，未上机验收,RoleView,SettingsView.swift:1407
 部门周工作台,功能目录,值班 → 全部功能 → 部门周工作台,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:60
+部门周报,其他入口,值班 → 全部功能 → 部门周工作台 → 更多 → 打开部门周报,继承入口条件,使用系统浏览器，独立于 WorkBuddy 登录和排班凭据,静态登记，未上机验收,WeeklyReportBrowser,WeeklyPlannerView.swift:8
 地面站与运营商,页面,值班 → 发数传计划 → 地面站与运营商,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,PassPlanOperatorsView,PassPlanOperatorsView.swift:6
 添加或编辑地面站,页面,值班 → 发数传计划 → 地面站与运营商 → 添加或编辑,继承入口条件,固定保存与错误定位,静态登记，未上机验收,GroundStationRuleEditorView,PassPlanOperatorsView.swift:253
 AppSaveToolbarButton,子视图或组件,值班 → 发数传计划 → 地面站与运营商 → 添加或编辑 → AppSaveToolbarButton,继承入口条件,仅盘点,静态登记，未上机验收,AppSaveToolbarButton,WuMindDesignComponents.swift:260
@@ -1135,37 +1137,39 @@ SyncNowButton,子视图或组件,值班 → 通知或快捷入口 → 网站公�
 WebLoginView,全屏,值班 → 通知或快捷入口 → 自检与诊断 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,DiagnosticsView,DiagnosticsView.swift:125
 分享原始记录（含调用栈）,分享,值班 → 通知或快捷入口 → 自检与诊断 → 分享原始记录（含调用栈）,管理权限分支,入口登记,静态登记，未上机验收,DiagnosticsView,DiagnosticsView.swift:188
 记一笔,页面,值班 → 通知或快捷入口 → 记一笔,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,NoteSheet,WorkLogView.swift:736
-部门周工作台,页面,值班 → 通知或快捷入口 → 部门周工作台,管理权限分支、部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:150
-WeeklyDashboardTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyDashboardTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:920
-0,菜单,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyDashboardTab → 0,继承入口条件,入口登记,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:1127
-WeeklyDepartmentTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyDepartmentTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyDepartmentTab,WeeklyPlannerView.swift:1737
-WeeklyMeetingTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1994
-ActivityView,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2186
-ActivityView,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2189
+部门周工作台,页面,值班 → 通知或快捷入口 → 部门周工作台,管理权限分支、部门权限分支,未登录直接打开周报，已登录从更多菜单进入,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:163
+WeeklyDashboardTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyDashboardTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:938
+0,菜单,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyDashboardTab → 0,继承入口条件,入口登记,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:1145
+WeeklyDepartmentTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyDepartmentTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyDepartmentTab,WeeklyPlannerView.swift:1755
+WeeklyMeetingTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2012
+ActivityView,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2204
+ActivityView,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2207
 WeeklyStatusBadge,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → WeeklyStatusBadge,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyStatusBadge,WeeklyPlannerSheets.swift:73
-例会基本信息与决议纪要,展开面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → 例会基本信息与决议纪要,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2063
-WeeklyMyWorksTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMyWorksTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyMyWorksTab,WeeklyPlannerView.swift:1596
-WeeklyWorkRowView,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMyWorksTab → WeeklyWorkRowView,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2326
-菜单,菜单,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMyWorksTab → WeeklyWorkRowView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2416
-WeeklyPlannerConnectionSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyPlannerConnectionSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:356
+例会基本信息与决议纪要,展开面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMeetingTab → 例会基本信息与决议纪要,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2081
+WeeklyMyWorksTab,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMyWorksTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyMyWorksTab,WeeklyPlannerView.swift:1614
+WeeklyWorkRowView,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMyWorksTab → WeeklyWorkRowView,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2344
+菜单,菜单,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyMyWorksTab → WeeklyWorkRowView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2434
 WeeklyTagPill,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyTagPill,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyTagPill,WeeklyPlannerSheets.swift:90
 WeeklyWorkEditorSheet,页面,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyWorkEditorSheet,部门权限分支,保存防连点，进度选项换行,静态登记，未上机验收,WeeklyWorkEditorSheet,WeeklyPlannerSheets.swift:124
-WeeklyWorkEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyWorkEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:369
-WeeklyWorkLogImportSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyWorkLogImportSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:366
-WorkBuddyAuthSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:333
-WorkBuddyAuthSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:347
-WorkBuddyAuthSheet,页面,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet,继承入口条件,登录状态可滚动，键盘与主要操作布局调整,静态登记，未上机验收,WorkBuddyAuthSheet,WorkBuddyPlannerClient.swift:1605
+WeeklyWorkEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyWorkEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:394
+WeeklyWorkLogImportSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WeeklyWorkLogImportSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:391
+WorkBuddyAuthSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:358
+WorkBuddyAuthSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:372
+WorkBuddyAuthSheet,页面,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet,继承入口条件,登录状态可滚动，键盘与主要操作布局调整,静态登记，未上机验收,WorkBuddyAuthSheet,WorkBuddyPlannerClient.swift:1611
 WebView,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet → WebView,继承入口条件,仅盘点,静态登记，未上机验收,WebView,WebLoginView.swift:355
-在浏览器中打开,菜单,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet → 在浏览器中打开,继承入口条件,入口登记,静态登记，未上机验收,WorkBuddyAuthSheet,WorkBuddyPlannerClient.swift:1643
+在浏览器中打开,菜单,值班 → 通知或快捷入口 → 部门周工作台 → WorkBuddyAuthSheet → 在浏览器中打开,继承入口条件,入口登记,静态登记，未上机验收,WorkBuddyAuthSheet,WorkBuddyPlannerClient.swift:1649
+showingReport,面板,值班 → 通知或快捷入口 → 部门周工作台 → showingReport,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:348
 从工作留痕导入,页面,值班 → 通知或快捷入口 → 部门周工作台 → 从工作留痕导入,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyWorkLogImportSheet,WeeklyPlannerSheets.swift:410
-删除这条工作项？,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 删除这条工作项？,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:377
+删除这条工作项？,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 删除这条工作项？,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:402
 历史与记录,页面,值班 → 通知或快捷入口 → 部门周工作台 → 历史与记录,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:5
 ActivityView,面板,值班 → 通知或快捷入口 → 部门周工作台 → 历史与记录 → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:143
 导出当前筛选（22 列 CSV）,菜单,值班 → 通知或快捷入口 → 部门周工作台 → 历史与记录 → 导出当前筛选（22 列 CSV）,部门权限分支,入口登记,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:157
 导出当前筛选（22 列 CSV）,菜单,值班 → 通知或快捷入口 → 部门周工作台 → 历史与记录 → 导出当前筛选（22 列 CSV）,部门权限分支,入口登记,静态登记，未上机验收,WeeklyHistoryAndLogsView,WeeklyPlannerAdminAndHistoryViews.swift:83
-工作台连接与设置,页面,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:510
-退出部门周工作台登录？,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置 → 退出部门周工作台登录？,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:616
-立即刷新同步,菜单,值班 → 通知或快捷入口 → 部门周工作台 → 立即刷新同步,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:284
+工作台连接与设置,页面,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置,继承入口条件,周报网址和 WorkBuddy 连接分开设置与恢复,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:510
+工作台连接与设置,面板,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:381
+showingReport,面板,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置 → showingReport,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:655
+退出部门周工作台登录？,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 工作台连接与设置 → 退出部门周工作台登录？,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:660
+立即刷新同步,菜单,值班 → 通知或快捷入口 → 部门周工作台 → 立即刷新同步,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:298
 组织与权限,页面,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限,管理权限分支、部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:419
 WeeklyGroupEditorSheet,页面,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyGroupEditorSheet,继承入口条件,工具栏与键盘保存，防重复提交,静态登记，未上机验收,WeeklyGroupEditorSheet,WeeklyPlannerAdminAndHistoryViews.swift:1148
 WeeklyGroupEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → WeeklyGroupEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:795
@@ -1178,7 +1182,9 @@ WeeklyWorkEditorSheet,面板,值班 → 通知或快捷入口 → 部门周工�
 删除分组「\(groupToDelete?.name ??,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → 删除分组「\(groupToDelete?.name ??,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:860
 移出成员「\(memberToDelete?.displayName ??,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → 移出成员「\(memberToDelete?.displayName ??,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:873
 编辑成员权限,页面,值班 → 通知或快捷入口 → 部门周工作台 → 组织与权限 → 编辑成员权限,继承入口条件,双保存、提交锁与成员多选反馈,静态登记，未上机验收,WeeklyMemberEditorSheet,WeeklyPlannerAdminAndHistoryViews.swift:1198
-退出部门周工作台登录？,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 退出部门周工作台登录？,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:390
+退出部门周工作台登录？,确认面板,值班 → 通知或快捷入口 → 部门周工作台 → 退出部门周工作台登录？,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:415
+部门周报,子视图或组件,值班 → 通知或快捷入口 → 部门周工作台 → 部门周报,继承入口条件,使用系统浏览器，独立于 WorkBuddy 登录和排班凭据,静态登记，未上机验收,WeeklyReportBrowser,WeeklyPlannerView.swift:8
+周报网址,其他入口,值班 → 部门周工作台 → 更多 → 工作台连接与设置 → 周报网址,继承入口条件,周报网址和 WorkBuddy 连接分开设置与恢复,静态登记，未上机验收,WeeklyPlannerConnectionSheet,WeeklyPlannerSheets.swift:510
 工作区首页,页面,启动,内外部角色分支、管理权限分支,双入口与自适应布局,静态登记，未上机验收,WorkspaceLauncherHomeView,WorkspaceLauncherHomeView.swift:15
 AppBackground,子视图或组件,启动 → AppBackground,继承入口条件,仅盘点,静态登记，未上机验收,AppBackground,Theme.swift:188
 WuMind,页内状态,启动 → WuMind,内外部角色分支、管理权限分支,双入口与自适应布局,静态登记，未上机验收,WorkspaceLauncherHomeView,WorkspaceLauncherHomeView.swift:15

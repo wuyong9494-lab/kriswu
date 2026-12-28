@@ -516,13 +516,51 @@ struct WeeklyPlannerConnectionSheet: View {
     let onRequestWebFallback: () -> Void
 
     @State private var urlDraft = ""
+    @State private var reportDraft = ""
+    @State private var showingReport = false
     @State private var pushingWeChat = false
     @State private var confirmSignOut = false
 
     var body: some View {
         NavigationStack {
             List {
-                Section("WorkBuddy 工作台连接") {
+                Section {
+                    TextField("周报网址", text: $reportDraft)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("weekly.report.address")
+                    HStack {
+                        Button("保存网址") {
+                            if store.updateWeeklyReportURL(reportDraft) {
+                                reportDraft = store.weeklyPlanner.reportURL?.absoluteString ?? reportDraft
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("恢复默认") {
+                            reportDraft = WeeklyPlannerEndpoint.defaultURLString
+                            _ = store.updateWeeklyReportURL(reportDraft)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Button {
+                        guard WeeklyPlannerEndpoint.reportURL(reportDraft) != nil else {
+                            ToastCenter.shared.show("请先核对周报网址", style: .error)
+                            return
+                        }
+                        showingReport = true
+                    } label: {
+                        Label("打开部门周报", systemImage: "safari")
+                    }
+                } header: {
+                    Text("部门周报")
+                } footer: {
+                    if WeeklyPlannerEndpoint.reportURL(reportDraft)?.scheme?.lowercased() == "http" {
+                        Text("此网址使用未加密的 HTTP。请在可信网络访问。")
+                    }
+                }
+
+                Section("WorkBuddy 同步") {
                     LabeledContent("登录状态", value: store.isWeeklyPlannerSignedIn ? "已连接" : "未登录")
                     if let me = store.weeklyPlannerMe {
                         LabeledContent("当前账号", value: "\(me.displayName)（\(me.role.label)）")
@@ -551,15 +589,15 @@ struct WeeklyPlannerConnectionSheet: View {
                         }
                         .buttonStyle(.borderedProminent)
                         Button("恢复默认") {
-                            urlDraft = WeeklyPlannerEndpoint.defaultURLString
+                            urlDraft = WeeklyPlannerEndpoint.workBuddyURLString
                             _ = store.updateWeeklyPlannerURL(urlDraft)
                         }
                         .buttonStyle(.bordered)
                     }
                 } header: {
-                    Text("云端工作台地址")
+                    Text("WorkBuddy 同步地址")
                 } footer: {
-                    Text("默认已预填当前团队的 WorkBuddy 部门周工作台分享链接；若团队迁移新地址可在此直接替换。")
+                    Text("此地址只用于原生同步，周报网页单独登录。")
                 }
 
                 Section("快捷操作") {
@@ -575,7 +613,7 @@ struct WeeklyPlannerConnectionSheet: View {
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { onRequestWebFallback() }
                     } label: {
-                        Label("打开网页版工作台", systemImage: "safari")
+                        Label("打开 WorkBuddy 网页版", systemImage: "safari")
                     }
 
                     Button {
@@ -611,7 +649,13 @@ struct WeeklyPlannerConnectionSheet: View {
                 }
             }
             .onAppear {
-                urlDraft = store.weeklyPlanner.plannerURL
+                urlDraft = store.weeklyPlanner.nativeConnectionURL
+                reportDraft = store.weeklyPlanner.reportURL?.absoluteString ?? WeeklyPlannerEndpoint.defaultURLString
+            }
+            .sheet(isPresented: $showingReport) {
+                if let url = WeeklyPlannerEndpoint.reportURL(reportDraft) {
+                    WeeklyReportBrowser(url: url).ignoresSafeArea()
+                }
             }
             .confirmationDialog("退出部门周工作台登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("退出登录", role: .destructive) {

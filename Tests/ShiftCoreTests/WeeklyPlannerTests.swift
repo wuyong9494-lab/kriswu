@@ -28,6 +28,37 @@ final class WeeklyPlannerTests: XCTestCase {
         XCTAssertNil(WeeklyPlannerEndpoint.parse("not-a-url"))
     }
 
+    func testReportDefaultAndResetUseTheNewSiteWithoutSharingWorkBuddyState() throws {
+        let expected = "http://satops.jl1.cn/"
+        XCTAssertEqual(WeeklyPlannerEndpoint.defaultURLString, expected)
+        for value: String? in [nil, expected, " http://SATOPS.JL1.CN ", "http://satops.jl1.cn:80/"] {
+            let url = try XCTUnwrap(WeeklyPlannerEndpoint.reportURL(value))
+            XCTAssertEqual(url.absoluteString, expected)
+            XCTAssertNil(url.query)
+            XCTAssertNil(WeeklyPlannerEndpoint.workBuddyEndpoint(url.absoluteString))
+        }
+        XCTAssertNil(WeeklyPlannerEndpoint.reportURL(WeeklyPlannerEndpoint.workBuddyURLString))
+        XCTAssertNotNil(WeeklyPlannerEndpoint.workBuddyEndpoint(WeeklyPlannerEndpoint.workBuddyURLString))
+    }
+
+    func testReportCustomAddressValidationAndAuthIsolation() {
+        let custom = "https://department.example.org/weekly"
+        XCTAssertEqual(WeeklyPlannerEndpoint.reportURL(custom)?.absoluteString, custom)
+        for raw in ["http://satops.jl1.cn.evil.test/", "http://satops.jl1.cn:8090/",
+                    "https://user@department.example.org", "http://satops.jl1.cn/?sharecode=legacy",
+                    "http://satops.jl1.cn/other", "https://department.example.org/#session",
+                    "https://department.example.org/?key=value", "javascript:alert(1)", "", "file:///private"] {
+            XCTAssertNil(WeeklyPlannerEndpoint.reportURL(raw), raw)
+        }
+        for raw in ["http://satops.jl1.cn/?sharecode=legacy", "https://SATOPS.JL1.CN./login",
+                    "http://satops.jl1.cn:80"] {
+            XCTAssertNil(WeeklyPlannerEndpoint.workBuddyEndpoint(raw), raw)
+        }
+        let native = WeeklyPlannerEndpoint.workBuddyEndpoint("https://custom.example.org/?sharecode=custom")
+        XCTAssertEqual(native?.sharecode, "custom")
+        XCTAssertEqual(native?.origin, "https://custom.example.org")
+    }
+
     func testFlexibleJSONDecoding() throws {
         let json = """
         {
