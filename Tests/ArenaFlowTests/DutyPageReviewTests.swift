@@ -91,6 +91,27 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertFalse(app.buttons["app.tab.设置"].isHittable)
     }
 
+    func testDepartmentHoursDirectNativeEntry() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let entry = app.buttons["weekly.report.home"]
+        scrollToDutyControl(entry, in: app)
+        entry.tap()
+        let section = app.buttons.matching(NSPredicate(format: "label CONTAINS '工时填报'")).firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 12))
+        XCTAssertTrue(section.isHittable)
+        section.tap()
+        let importer = app.buttons["hours.import"]
+        XCTAssertTrue(importer.waitForExistence(timeout: 10))
+        XCTAssertFalse(importer.isEnabled, "演示身份不应上传原表或连接服务")
+        XCTAssertFalse(app.buttons["weekly.addWork"].exists)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "native-attendance-entry"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testDepartmentReportFromTodayWithCachedWorkBuddy() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
