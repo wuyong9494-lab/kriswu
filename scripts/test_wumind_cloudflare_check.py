@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID
 
-from wumind_cloudflare_check import FlightError, TEST, LIVE, RELEASE_HOST, check_request, inspect, search_state, search_providers, status_message
+from wumind_cloudflare_check import FlightError, TEST, LIVE, RELEASE_HOST, check_request, inspect, search_state, status_message
 
 
 class CloudflareMetadataTests(unittest.TestCase):
@@ -72,13 +72,6 @@ class CloudflareMetadataTests(unittest.TestCase):
         self.assertTrue(all("/" + TEST + "/versions/" in c.args[0] for c in self.api.get.call_args_list))
         self.scripts.secrets.list.assert_not_called()
         self.api.d1.database.query.assert_not_called()
-
-    def test_optional_report_only_contains_allowlisted_service_labels(self):
-        bindings = {("TAVILY_API_KEY", "secret_text"), ("BRAVE_SEARCH_API_KEY", "plain_text"),
-                    ("SERPER_API_KEY", "secret_text"), ("UNRELATED", "secret_text")}
-        self.assertEqual(search_providers(bindings), ["Tavily", "Serper"])
-        self.assertEqual(search_providers({("BRAVE_SEARCH_API_KEY", "secret_text")}), ["Brave Search"])
-        self.assertEqual(search_providers(set()), [])
 
     def test_search_typo_is_distinct_from_missing_or_non_secret(self):
         self.assertEqual(search_state([("BRAVE_API_KEY", "secret_text")]), "unrecognized search-related name")

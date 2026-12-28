@@ -1,19 +1,15 @@
 """Read deployment metadata only. Never fetch a Worker URL, script, secret or D1 row."""
 from dataclasses import dataclass
-import base64
-import json
 import os
 import re
-import subprocess
 import sys
-import tempfile
 from uuid import UUID
 
 from wumind_testflight import RELEASE_HOST, testing_url, FlightError
 
 TEST = "wumind-bulling-gateway-test"
 LIVE = "wumind-billing-gateway"
-SEARCH = {"TAVILY_API_KEY": "Tavily", "BRAVE_SEARCH_API_KEY": "Brave Search", "SERPER_API_KEY": "Serper"}
+SEARCH = {"TAVILY_API_KEY", "BRAVE_SEARCH_API_KEY", "SERPER_API_KEY"}
 
 
 @dataclass(frozen=True, repr=False)
@@ -54,33 +50,12 @@ def search_state(bindings):
     names = {name for name, kind in bindings if isinstance(name, str)}
     if any(name in SEARCH and kind == "secret_text" for name, kind in bindings):
         return "recognized"
-    if names & SEARCH.keys():
+    if names & SEARCH:
         return "unexpected binding type"
     if any(re.search(r"TAVILY|BRAVE|SERPER|SERPAPI|EXA_API|BING_SEARCH|SEARCH.*(KEY|TOKEN)", name, re.I)
            for name in names):
         return "unrecognized search-related name"
     return "absent"
-
-
-def search_providers(bindings):
-    # Return only constant vendor labels, never arbitrary Cloudflare data.
-    return [label for name, label in SEARCH.items() if (name, "secret_text") in bindings]
-
-
-def private_search_report(bindings, recipient):
-    # The Actions log is public. A one-time recipient can read the allowlisted
-    # provider labels without publishing them or sending any credential.
-    require(isinstance(recipient, str) and 300 <= len(recipient) <= 1024,
-            "Invalid search report recipient.")
-    labels = json.dumps(search_providers(bindings)).encode("ascii")
-    with tempfile.NamedTemporaryFile() as public:
-        public.write(base64.b64decode(recipient, validate=True))
-        public.flush()
-        result = subprocess.run(
-            ["/usr/bin/openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", public.name,
-             "-keyform", "DER", "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"],
-            input=labels, env={}, capture_output=True, timeout=5, check=True)
-    print("Search provider report (encrypted):", base64.b64encode(result.stdout).decode("ascii"))
 
 
 def audit_search_history(api, target):
@@ -172,14 +147,7 @@ def isolated_target(api, env):
     if env.get("INSPECT_SEARCH_BINDINGS") == "true":
         print("Cloudflare check test search metadata:", search_state(bindings))
         print("Cloudflare check reference search metadata:", search_state(prod_bindings))
-        recipient = ""
-        if env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and env.get("GITHUB_EVENT_PATH"):
-            with open(env["GITHUB_EVENT_PATH"], encoding="utf8") as event:
-                recipient = json.load(event).get("inputs", {}).get("search_report_recipient", "")
-        if recipient:
-            private_search_report(prod_bindings, recipient)
-        else:
-            audit_search_history(api, target)
+        audit_search_history(api, target)
     return target
 
 

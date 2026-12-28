@@ -17,10 +17,6 @@ on:
         description: 仅读取 Cloudflare 的 Worker、域名及 D1 绑定元数据，不调用应用或 Apple 接口
         type: boolean
         default: false
-      search_report_recipient:
-        description: 只读核对时可选。用一次性 RSA 公钥接收已识别的搜索服务商名称，不包含任何凭据
-        type: string
-        default: ''
       check_gateway_only:
         description: 只检查独立测试网关配置，不签名、不上传、不更改测试组
         type: boolean
