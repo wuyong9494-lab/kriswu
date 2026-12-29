@@ -13,7 +13,6 @@ struct ShiftApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
-                .environmentObject(store.workBuddy)
                 .environmentObject(store.department)
                 .task {
                     guard !AppStore.isDemo else { return }
@@ -112,8 +111,6 @@ struct ShiftApp: App {
         await store.refreshHolidaysIfNeeded()
         await store.syncIfStale()
         await store.sendDueWeChatReminders()
-        // 部门周工作台如已登录超过 10 分钟静默同步一次
-        await store.workBuddy.refreshWeeklyPlannerIfDue()
         await store.rescheduleNotifications()
         store.autoBackupIfNeeded()
         store.flushSave(wait: false)
@@ -129,6 +126,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        NotificationService.retireLegacyMeetingReminder()
         NotificationService.registerCategories()
         CrashLog.shared.start()
         WuMindMetricKitMonitor.shared.start()
@@ -187,7 +185,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
     // App 在前台时也显示横幅
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .list, .sound])
+        completionHandler(NotificationService.isLegacyMeetingReminder(notification.request) ? [] : [.banner, .list, .sound])
     }
 
     /// 点了通知：要打开的页面先记下（App 刚启动时界面可能还没出来），再通知界面去打开
@@ -197,6 +195,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         // 点了「全部已完成」：在后台勾掉并撤销二次提醒/延后提醒，不打开 App
         let req = response.notification.request
+        if NotificationService.isLegacyMeetingReminder(req) {
+            completionHandler()
+            return
+        }
         let content = req.content
         if response.actionIdentifier == NotificationService.tasksDoneAction,
            let route = content.userInfo["route"] as? String,
@@ -256,9 +258,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
             }
             return
         }
-        if let original = content.userInfo["route"] as? String {
-            // Pending notifications scheduled before the new department backend.
-            let route = req.identifier == "meeting-mine" && original == "weeklyPlanner" ? "meetingMine" : original
+        if let route = content.userInfo["route"] as? String {
             DispatchQueue.main.async {
                 AppDelegate.pendingRoute = route
                 NotificationCenter.default.post(name: .openRoute, object: nil)
@@ -304,7 +304,7 @@ struct RootView: View {
 
     enum RootSheet: String, Identifiable {
         case workLog, record, note, rosterLog, teamChanges, whatsNew, notices
-        case meeting, meetingMine, weeklyPlanner, passPlan
+        case meeting, weeklyPlanner, passPlan
         case site, forecast, restTrend, diagnostics, handoff, incidents
         var id: String { rawValue }
     }
@@ -369,6 +369,10 @@ struct RootView: View {
     /// 点通知进来：自动切入值班工作区并打开对应的详情页
     private func openPendingRoute() {
         guard let route = AppDelegate.pendingRoute else { return }
+        if route == "meetingMine" {
+            AppDelegate.pendingRoute = nil
+            return
+        }
         guard account.canOpenDeepLinkRoute(route) else {
             AppDelegate.pendingRoute = nil
             ToastCenter.shared.show("值班页面仅对内部人员开放。", style: .error)
@@ -990,7 +994,10 @@ private struct RootWorkspaceRoutingAndLifecycleModifier: ViewModifier {
             .onChange(of: scenePhase, perform: onScenePhaseChanged)
             .onChange(of: store.settings.wumindStandaloneMode, perform: onStandaloneModeChanged)
             .onChange(of: account.isExternalRestricted) { restricted in
-                if restricted { store.department.disconnect() }
+                if restricted {
+                    store.logout()
+                    store.department.disconnect()
+                }
                 onExternalRestrictedChanged(restricted)
             }
     }
@@ -1070,11 +1077,6 @@ private struct RootSheetContentView: View {
         case .meeting, .weeklyPlanner:
             NavigationStack {
                 DepartmentPlannerView()
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
-            }
-        case .meetingMine:
-            NavigationStack {
-                WeeklyPlannerView(initialTab: .mine)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
             }
         case .rosterLog, .teamChanges:
@@ -1194,9 +1196,10 @@ enum ScreenCatalog {
         case "statsHub": StatsHubView()
         case "holidayduty": HolidayDutyView()
         case "meeting", "weeklyPlanner": DepartmentPlannerView()
-        case "workBuddy": WeeklyPlannerView()
-        case "weeklyPlannerHistory": WeeklyHistoryAndLogsView()
-        case "weeklyPlannerAdmin": WeeklyAdminView()
+        case "weeklyPlannerHistory":
+            DepartmentPlannerDemo(app: AppStore.shared, initialTab: .history)
+        case "weeklyPlannerAdmin":
+            DepartmentPlannerDemo(app: AppStore.shared, initialTab: .organization)
         case "todayLayout": TodayLayoutView()
         case "years": MultiYearStatsView()
         case "passPlan": PassPlanView(reading: PassPlan.Reading(rows: PassPlanView.demoRows, layout: nil))

@@ -271,7 +271,7 @@ struct SettingsView: View {
 
     private var reminderStatusKey: String {
         let s = store.settings
-        return "\(scenePhase)-\(s.morningEnabled)-\(s.morning.hour):\(s.morning.minute)-\(s.eveningEnabled)-\(s.evening.hour):\(s.evening.minute)-\(s.taskDeadlineReminder)-\(s.taskDeadlineReminderTime.hour):\(s.taskDeadlineReminderTime.minute)-\(s.remindUnassigned)-\(s.weeklyPreview)-\(s.dutyLeadMinutes)-\(s.meetingMineReminder)-\(store.dataRevision)"
+        return "\(scenePhase)-\(s.morningEnabled)-\(s.morning.hour):\(s.morning.minute)-\(s.eveningEnabled)-\(s.evening.hour):\(s.evening.minute)-\(s.taskDeadlineReminder)-\(s.taskDeadlineReminderTime.hour):\(s.taskDeadlineReminderTime.minute)-\(s.remindUnassigned)-\(s.weeklyPreview)-\(s.dutyLeadMinutes)-\(store.dataRevision)"
     }
 
     private func openWuMindSheet(_ destination: WuMindDestination) {
@@ -641,7 +641,6 @@ struct SettingsView: View {
         Section("每周提醒") {
             Toggle("周日晚上预告下周安排", isOn: $store.settings.weeklyPreview)
             Toggle("每周一发一条我的一周小结", isOn: $store.settings.personalWeekly)
-            Toggle("周一早上提醒 WorkBuddy 待推进事项", isOn: $store.settings.meetingMineReminder)
         }
         Section {
             Toggle("到点语音播报", isOn: $store.settings.voiceEnabled)
@@ -766,7 +765,6 @@ struct SettingsView: View {
                 Toggle("每天的提醒也发到微信", isOn: $store.settings.weChatDaily)
                 Toggle("排班变动也发到微信", isOn: $store.settings.weChatChanges)
                 Toggle("同事的排班变动、网站公告也发到微信", isOn: $store.settings.weChatTeam)
-                Toggle("每周自动把 WorkBuddy 摘要发到微信", isOn: $store.settings.meetingWeChat)
                 // 月报、管理摘要里都是同事的名字：跟着上面这个开关
                 if store.settings.weChatTeam {
                     Toggle("每月 1 号发上个月的工作量月报", isOn: $store.settings.monthlyReport)

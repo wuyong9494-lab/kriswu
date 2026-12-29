@@ -11,13 +11,30 @@ from uuid import UUID
 
 from wumind_cloudflare_check import (SEARCH, TEST, active_version, check_request, identifier,
                                      isolated_target, require, status_message)
-from wumind_testflight import (FlightError, TEST_ORIGIN, verify_test_worker, read_json,
+from wumind_testflight import (ENROLLED_POLICY, GATEWAY_ADMIN_POLICY, FlightError, TEST_ORIGIN,
+                               verify_test_worker, verify_organizer_policy, read_json,
                                validate_health, validate_config)
 
 BUNDLE = Path(__file__).resolve().parents[1] / "Services/WuMindGateway/Testing-5dd01aa.txt"
-DIGEST = "608550e86cd21251ca660a0b56c85ae1efbf56a33c1a385b1f5f70c06c54b302"
+DIGEST = "b41cc1ae099d0c1420ffd14691ea669f03ec818838dee99275e7f5d350711118"
 API = "https://api.cloudflare.com/client/v4"
 TAG = "WuMind Testing " + DIGEST[:16]
+SELECTOR = "DUTY_HOURS_AUTH_MODE"
+SELECTOR_BINDING = (SELECTOR, "plain_text")
+
+
+def organizer_policy(target, allow_new_selector=False):
+    names = dict(target.bindings)
+    require(len(names) == len(target.bindings), "Duplicate test Worker bindings.")
+    if SELECTOR in names:
+        require(names[SELECTOR] == "plain_text", "Unexpected hours policy binding type.")
+    if "DUTY_HOURS_ADMIN_IDS" in names:
+        require(names["DUTY_HOURS_ADMIN_IDS"] == "secret_text",
+                "Hours organizers must be configured as a Secret.")
+        return ENROLLED_POLICY
+    require(names.get("ADMIN_SECRET") == "secret_text" and (SELECTOR in names or allow_new_selector),
+            "No verified hours organizers or authorized gateway administrator policy.")
+    return GATEWAY_ADMIN_POLICY
 
 
 def module_bytes():
@@ -63,6 +80,13 @@ def version_info(reader, target, expected):
     require(len(bindings) == len(target.bindings) == len({b["name"] for b in bindings})
             and frozenset((b["name"], b["type"]) for b in bindings) == target.bindings,
             "Test version binding mismatch.")
+    for binding in bindings:
+        if binding["name"] == SELECTOR:
+            # Cloudflare may return only binding names/types. Always enforce the
+            # actual effective policy via the public readiness check as well.
+            require(binding["type"] == "plain_text" and
+                    ("text" not in binding or binding["text"] == GATEWAY_ADMIN_POLICY),
+                    "Unknown hours policy selector.")
     db = [b for b in bindings if b["type"] == "d1"]
     require(len(db) == 1 and db[0]["name"] == "DB"
             and identifier(db[0].get("id") or db[0].get("database_id")) == target.database,
@@ -72,7 +96,7 @@ def version_info(reader, target, expected):
     return data["number"], runtime, (data.get("annotations") or {}).get("workers/message") == TAG
 
 
-def stage(writer, target, runtime, module):
+def stage(writer, target, runtime, module, *, add_selector=False):
     metadata = {
         "main_module": "worker.js",
         "annotations": {"workers/message": TAG},
@@ -80,6 +104,11 @@ def stage(writer, target, runtime, module):
         "compatibility_date": runtime.get("compatibility_date") or "2026-01-01",
         "compatibility_flags": runtime.get("compatibility_flags") or [],
     }
+    if add_selector:
+        require(SELECTOR_BINDING not in target.bindings and
+                organizer_policy(target, allow_new_selector=True) == GATEWAY_ADMIN_POLICY,
+                "Unexpected organizer selector addition.")
+        metadata["bindings"].append({"name": SELECTOR, "type": "plain_text", "text": GATEWAY_ADMIN_POLICY})
     if runtime.get("limits"):
         metadata["limits"] = runtime["limits"]
     result = writer.post(script_path(target.account) + "/versions", cast_to=dict[str, object],
@@ -95,30 +124,33 @@ def activate(writer, target, version):
                                               versions=[{"version_id": version_id(version), "percentage": 100}])
 
 
-def readiness(origin, fetch=read_json):
+def readiness(origin, fetch=read_json, expected=None):
     require(origin == TEST_ORIGIN, "Unverified test origin.")
     try:
-        verify_test_worker({"WUMIND_TEST_GATEWAY_URL": origin}, fetch)
+        verify_test_worker({"WUMIND_TEST_GATEWAY_URL": origin}, fetch, expected)
     except FlightError as exc:
         print("Testing preflight:", str(exc))
         return False
     return True
 
 
-def update(reader, writer, env, target, previous, module, fetch=read_json, sleep=time.sleep):
-    require(("DUTY_HOURS_ADMIN_IDS", "secret_text") in target.bindings,
-            "Enroll verified hours organizers on the isolated test Worker before deployment.")
+def update(reader, writer, env, target, previous, module, fetch=read_json, sleep=time.sleep,
+           *, allow_new_selector=False):
+    policy = organizer_policy(target, allow_new_selector)
+    add_selector = policy == GATEWAY_ADMIN_POLICY and SELECTOR_BINDING not in target.bindings
     number, runtime, already = previous
-    if already:
+    if already and not add_selector:
         print("Testing Worker already has the reviewed revision. Skipping upload.")
-        return readiness(target.origin, fetch)
+        return readiness(target.origin, fetch, policy)
     require(sha256(module).hexdigest() == DIGEST and target.origin == TEST_ORIGIN, "Unverified update.")
-    candidate = stage(writer, target, runtime, module)
+    candidate = stage(writer, target, runtime, module, add_selector=add_selector)
     require(candidate != target.version, "Unexpected duplicate test version.")
-    new_number, _, _ = version_info(reader, target, candidate)
+    bindings = target.bindings | {SELECTOR_BINDING} if add_selector else target.bindings
+    expected = replace(target, version=candidate, bindings=bindings)
+    new_number, _, _ = version_info(reader, expected, candidate)
     require(new_number == number + 1 and isolated_target(reader, env) == target,
             "Testing deployment changed while staging. No traffic switched.")
-    require(version_info(reader, target, candidate)[0] == new_number, "Staged version changed.")
+    require(version_info(reader, expected, candidate)[0] == new_number, "Staged version changed.")
     print("Testing candidate verified. Changing only the test Worker deployment.", flush=True)
     # Never retry an ambiguous POST. Confirm the active version before a probe or rollback.
     try:
@@ -126,7 +158,6 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
     except Exception:
         if active_version(reader, target.account, TEST) != candidate:
             raise FlightError("Deployment receipt uncertain. Check active version before retrying.") from None
-    expected = replace(target, version=candidate)
     search_bound = any(name in SEARCH for name, _ in target.bindings)
     try:
         require(isolated_target(reader, env) == expected, "Unexpected test resources after activation.")
@@ -135,13 +166,12 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
             try:
                 validate_health(fetch(target.origin + "/v1/health"))
                 config = fetch(target.origin + "/v1/public/config")
+                verify_organizer_policy(fetch, policy)
                 if (not search_bound and config.get("searchConfigured") is False
                         and config.get("appleIAPProductionEnabled") is False):
                     print("Testing code active. Search Secret required. Distribution blocked.")
                     return False
                 validate_config(config)
-                require(fetch(target.origin + "/v1/hours/ready").get("organizerPolicy") == "enrolled-v1",
-                        "Testing organizer policy not ready.")
                 print("Testing deployment and gateway checks passed.")
                 return True
             except FlightError:
@@ -177,7 +207,12 @@ def main():
             if plan:
                 print("Testing gateway admin binding configured:", ("ADMIN_SECRET", "secret_text") in target.bindings)
                 print("Testing organizer binding configured:", ("DUTY_HOURS_ADMIN_IDS", "secret_text") in target.bindings)
-                print("Testing gateway currently ready:", readiness(target.origin))
+                try:
+                    policy = organizer_policy(target)
+                except FlightError:
+                    print("Testing gateway currently ready: False (organizer policy not configured)")
+                else:
+                    print("Testing gateway currently ready:", readiness(target.origin, expected=policy))
                 return
             require(os.getenv("GITHUB_REPOSITORY") == "wuyong9494-lab/kriswu"
                     and os.getenv("GITHUB_REF") == "refs/heads/codex/yong-reliability-review"
@@ -186,7 +221,9 @@ def main():
             require(os.getenv("WUMIND_TEST_WORKER_DEPLOY_TOKEN"), "Testing deploy credential missing.")
             with client(lambda r: write_guard(r, target.account),
                         api_token=os.environ["WUMIND_TEST_WORKER_DEPLOY_TOKEN"]) as writer:
-                require(update(reader, writer, os.environ, target, previous, module),
+                # Only this explicit first-attempt deployment can introduce the
+                # public selector. Inherit the administrator secret itself.
+                require(update(reader, writer, os.environ, target, previous, module, allow_new_selector=True),
                         "Testing gateway not ready. Distribution remains disabled.")
     except FlightError as exc:
         sys.exit(str(exc))

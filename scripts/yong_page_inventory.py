@@ -47,15 +47,15 @@ ROUTES = {
     'TodayView':'值班 → 今天',
     'DepartmentPlannerView':'值班 → 今天 → 部门周工作台',
     'WeeklyPlannerView':'值班 → 部门周工作台 → 登录后',
+    'HoursAdminUnlock':'值班 → 部门周工作台 → 工时填报 → 重新验证管理员',
     'DutyHoursView':'值班 → 部门周工作台 → 工时填报',
     'HoursPreview':'值班 → 部门周工作台 → 工时填报 → 导入上级原表',
     'HoursDetail':'值班 → 部门周工作台 → 工时填报 → 本机任务',
     'HoursMemberSheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员',
-    'HoursSummarySheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 月份或汇总与原表',
+    'HoursSummarySheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 汇总与原表',
     'HoursProjectSheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细',
     'WeeklyPlannerHomeCard':'值班 → 今天 → 部门周工作台卡片',
     'SatOpsLoginForm':'值班 → 部门周工作台 → 登录或改密',
-    'WeeklyReportBrowser':'值班 → WorkBuddy 记录 → 连接与设置 → 打开备用网址',
     'CalendarView':'值班 → 日历',
     'StatsHubView':'值班 → 统计',
     'SettingsView':'值班 → 设置',
@@ -74,7 +74,7 @@ KINDS = {
 }
 # Independent layout states rendered without a sheet or navigation link.
 STATES = {
-    'DutyHoursView':['首次连接','本机任务','创建重试'],
+    'DutyHoursView':['历史月份','导入其他月份原表','首次连接','本机任务','创建重试'],
     'HoursProjectSheet':['已交','全部','新增项目','离职','需核对','原表预览'],
     'HoursMemberSheet':['项目明细','退回重填','核对通过','撤销核对','未交或已退回'],
     'HoursDetail':['汇总与原表','搜索名单','开始核对','提醒未交人员','查看填报表','导出 Excel','启用新项目与离职填报','已交','待交','已核对','需核对','分享群链接','分享邀请卡','复制群链接','分享催报通知','延长截止时间','按原表导出 Excel','生成 Excel'],
@@ -119,7 +119,6 @@ CHANGES = {
     'SiteWebContent':'网页控制栏与同步操作分开，未完成加载不能使用旧页',
     'DesktopNotesBrowser':'网页状态和导入反馈，键盘及失败重试',
     'SiteCodeFinderView':'加载和失败状态，网页有效后才开放查找',
-    'WorkBuddyAuthSheet':'登录状态可滚动，键盘与主要操作布局调整',
     'TileGameHomeView':'旅程入口直接可见，挑战码可键盘提交',
     'StarExpeditionHomeView':'大字号纵向排列操作',
     'StarCollectionView':'大字号重排图鉴和收藏操作',
@@ -146,18 +145,17 @@ CHANGES = {
     'WuMindGitHubSheet':'令牌保存反馈、未保存保护和长路径',
     'PassPlanRowEditor':'核对与键盘保存，手动修改计划标题',
     'IncidentEditorSheet':'键盘保存、复用相似条目结果，图片存储失败保留表单',
-    'WeeklyPlannerHomeCard':'部门周工作台直达原生页，WorkBuddy 记录单列',
-    'DepartmentPlannerView':'独立部门服务会话，登录后显示工时填报和现有工作模块',
-    'DutyHoursView':'本机分账号管理原表和填报任务',
+    'WeeklyPlannerHomeCard':'直接进入原生部门工作台，停用旧记录和推送入口',
+    'DepartmentPlannerView':'独立部门服务会话，按角色显示工时填报和现有工作模块',
+    'HoursAdminUnlock':'重启后重新验证值班管理员身份',
+    'DutyHoursView':'管理员授权通过后按本机账号和年月索引原表与任务',
     'HoursPreview':'核对本期原表、上期人员变化、截止时间和推荐范围',
     'HoursMemberSheet':'按成员查看出勤差异、项目、任职与本机核对，按提交版本退回',
     'HoursSummarySheet':'原表、状态、逐月汇总、离职和同步时间',
-    'HoursDetail':'人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核',
+    'HoursDetail':'按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核',
     'HoursProjectSheet':'按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览',
     'SatOpsLoginForm':'账号登录、可信网络确认、首次改密和失败提示',
     'WeeklyPlannerView':'原生看板、工作、例会、历史和管理，按当前会话读写',
-    'WeeklyReportBrowser':'仅手动预览备用网页，主工作台不使用浏览器',
-    'WeeklyPlannerConnectionSheet':'周报网址和 WorkBuddy 连接分开设置与恢复',
     'WeeklyWorkEditorSheet':'保存防连点，进度选项换行',
     'WeeklyGroupEditorSheet':'工具栏与键盘保存，防重复提交',
     'WeeklyMemberEditorSheet':'双保存、提交锁与成员多选反馈',
@@ -207,11 +205,10 @@ CHANGES = {
 }
 # Mixed sheets/forms have more than one title in the same Swift type.
 LABELS = {
-    'HoursMemberSheet':'成员填报','HoursSummarySheet':'汇总与原表',
+    'HoursAdminUnlock':'验证管理员', 'HoursMemberSheet':'成员填报','HoursSummarySheet':'汇总与原表',
     'HoursProjectSheet':'填报表和个人项目明细','DutyHoursView':'工时填报','HoursPreview':'核对填报任务','HoursDetail':'填报进度与汇总',
     'DepartmentPlannerView':'部门周工作台', 'WeeklyPlannerView':'工作台原生看板',
     'WeeklyPlannerHomeCard':'部门周工作台卡片', 'SatOpsLoginForm':'部门账号登录与改密',
-    'WeeklyReportBrowser':'备用周报网页', 'WeeklyPlannerConnectionSheet':'工作台连接与设置',
     'WorkspaceLauncherHomeView':'工作区首页', 'WuMindWorkspaceView':'聊天', 'WuMindProfileTabView':'我的',
     'WuMindAssetVaultView':'资产', 'WuMindStudioHubView':'工作台', 'WuMindWorkbenchView':'全部工具与任务',
     'WuMindWorksView':'作品库', 'WuMindWorkDetailSheet':'作品详情', 'SettingsView':'设置',
@@ -221,14 +218,14 @@ LABELS = {
     'WuMindWorkbenchTaskQueueSectionView':'工作台任务', 'WuMindWorkListCardView':'作品行',
 }
 EXTRA_ROUTES = [
+    ('微信试填汇总','Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总', 'HoursProjectSheet'),
+    ('导出模拟 Excel','Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总 → 导出模拟 Excel', 'HoursProjectSheet'),
+    ('分享试填链接','Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总 → 分享试填链接', 'HoursProjectSheet'),
     ('部门周工作台','值班 → 今天 → 周工作台快捷按钮', 'DepartmentPlannerView'),
     ('部门周工作台','值班 → 管理者 → 周工作台', 'DepartmentPlannerView'),
     ('部门周工作台','值班 → 全部功能 → 部门周工作台', 'DepartmentPlannerView'),
     ('部门周工作台','值班 → 工作留痕 → 详情 → 转为本周周报 → 部门周工作台', 'DepartmentPlannerView'),
     ('部门周工作台','值班 → 部门工作台通知', 'DepartmentPlannerView'),
-    ('WorkBuddy 记录','值班 → 今天 → WorkBuddy 记录', 'WeeklyPlannerView'),
-    ('WorkBuddy 记录','值班 → WorkBuddy 待办通知 → 我的工作', 'WeeklyPlannerView'),
-    ('备用网址','值班 → WorkBuddy 记录 → 更多 → 工作台连接与设置', 'WeeklyPlannerConnectionSheet'),
     ('小游戏','值班 → 今天 → 日期旁的游戏', 'GamesHomeView'),
     ('小游戏','WuMind → 工作台 → 搜索游戏或游戏名', 'GamesHomeView'),
     ('小游戏','首页 → 长按 WuMind → 游戏', 'GamesHomeView'),
@@ -312,7 +309,8 @@ def inventory():
                 title = (clean_text(label[1]) if label else None) or view or (binding[1] if binding else KINDS[kind])
             if parent(m.start()) in ('DutyHoursView','HoursDetail'):
                 for key,caption in [('desk.preview','核对填报任务'),('desk.breakdown','项目明细'),('desk.share','系统分享'),
-                                    ('$picking','导入上级原表'),('$extending','延长截止时间'),('decision?.rawValue','确认任务操作')]:
+                                    ('$pickingTrial','打开微信试填汇总（仅 Testing）'),('$picking','导入上级原表'),
+                                    ('$extending','延长截止时间'),('decision?.rawValue','确认任务操作')]:
                     if key in expr:
                         title=caption
                         break
@@ -338,7 +336,7 @@ def inventory():
         if re.search(r'\b(?:isLoggedIn|isSignedIn|hasSession|managedSessionToken)\b',body): flags.append('登录分支')
         if '.preferredColorScheme(' in body: flags.append('指定主题')
         if name.startswith('WuMindAdmin') or title in ('管理员后台','管理员工具'): flags.append('管理员')
-        if name in ('DutyHoursView','HoursPreview','HoursDetail','HoursMemberSheet','HoursSummarySheet','HoursProjectSheet'): flags.append('已批准部门账号及本人任务')
+        if name in ('HoursAdminUnlock','DutyHoursView','HoursPreview','HoursDetail','HoursMemberSheet','HoursSummarySheet','HoursProjectSheet'): flags.append('值班管理员及已批准部门账号，读取本人任务需服务授权')
         if 'WeeklyPermissions' in body: flags.append('部门权限分支')
         if src in feature_roles: flags.append('管理员' if feature_roles[src]=='admin' else '管理者及以上')
         if kind=='深链' and not path.startswith('shiftreminder://wumind/'): flags.append('内部身份')
@@ -356,7 +354,8 @@ def inventory():
     for name,kind,title,src in overlays:
         add(name,kind,title,src,paths.get(name,'待核对父入口 → '+name)+' → '+title,'入口登记')
     for title,via,name in EXTRA_ROUTES:
-        add(name,'其他入口',title,defs[name][1],via,CHANGES.get(name,'入口登记'))
+        change = '只读模拟快照，与原任务和历史隔离' if via.startswith('Testing →') else CHANGES.get(name,'入口登记')
+        add(name,'其他入口',title,defs[name][1],via,change)
     for name,view,loc in captures:
         title = defs.get(view,(view,))[0]
         add(view,'演示启动',title,loc,'演示启动 -demo -screen '+name,'截图目录仅限显式演示启动')
@@ -396,6 +395,12 @@ def check_routes(rows):
             or 'NavigationLink { DepartmentPlannerView() }' not in (views/'WeeklyPlannerView.swift').read_text()
             or '{ DepartmentPlannerView() }' not in (views/'AllFeaturesView.swift').read_text()):
         sys.exit('缺少常用工作台或游戏入口')
+    planner = (views/'WeeklyPlannerView.swift').read_text()
+    if not all(x in planner for x in ('app.role == .admin', 'store.hoursDepartmentID != nil',
+                                      'if canUseHours, let department', 'HoursAdminUnlock()')):
+        sys.exit('请复核工时管理的会话和角色限制')
+    if any(re.search(r'"[^"\n]*workbuddy', file.read_text(), re.I) for file in views.glob('*.swift')):
+        sys.exit('请复核旧工作台是否仍有可见入口')
     for filename in ('WuMindView', 'WuMindWorkspaceSections', 'WuMindWorkbenchView',
                      'WuMindProfileTabView', 'WuMindAssetVaultView', 'WuMindStudioHubView'):
         if '.preferredColorScheme(.dark)' in (views / (filename+'.swift')).read_text():

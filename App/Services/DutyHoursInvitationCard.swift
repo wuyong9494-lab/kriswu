@@ -13,10 +13,14 @@ enum DutyHoursInvitationCard {
               let qr = CIContext(options: [.cacheIntermediates: false]).createCGImage(output, from: output.extent)
         else { return nil }
 
-        // Keep every module on whole pixels and leave a white quiet zone on all sides.
-        let scale = 520 / qr.width
+        // The old 520px cap left <2 pixels per module in chat thumbnails.
+        // Reserve at least four white modules per edge, even if Core Image
+        // changes the symbol version or adds its own margin.
+        let scale = min(860 / qr.width, 976 / (qr.width + 8))
         guard scale >= 4 else { return nil }
         let side = CGFloat(qr.width * scale)
+        let code = CGRect(x: floor(540 - side / 2), y: floor(737 - side / 2),
+                          width: side, height: side)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -31,22 +35,27 @@ enum DutyHoursInvitationCard {
                                       locations: nil)!
             ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 995, y: 660),
                                    options: [.drawsAfterEndLocation])
+            ctx.saveGState()
+            ctx.translateBy(x: 211, y: -14)
+            ctx.scaleBy(x: 0.79, y: 0.79)
             drawOrbit(ctx, starlight: starlight)
-            label("部门工作台", at: 68, y: 62, width: 470, size: 42, color: starlight, weight: .medium)
-            label("工时填报", at: 64, y: 150, width: 660, size: 136, color: .white, weight: .bold)
-            label(task.invitationPeriod, at: 72, y: 339, width: 765, size: 58, color: .white, weight: .medium)
+            ctx.restoreGState()
+            label("工时填报", at: 57, y: 30, width: 675, size: 95, color: .white, weight: .bold)
+            label(task.invitationPeriod, at: 62, y: 161, width: 459, size: 52,
+                  color: .white, weight: .medium)
+            label(task.invitationDeadline + " 截止", at: 541, y: 169, width: 483, size: 44,
+                  color: .white, weight: .semibold, centered: true)
 
             UIColor.white.setFill()
-            UIBezierPath(roundedRect: CGRect(x: 44, y: 470, width: 992, height: 836), cornerRadius: 46).fill()
-            label(task.invitationDeadline + " 截止", at: 76, y: 510, width: 928, size: 55,
-                  color: ink, weight: .semibold, centered: true)
+            UIBezierPath(roundedRect: CGRect(x: 32, y: 242, width: 1016, height: 1076), cornerRadius: 46).fill()
             ctx.interpolationQuality = .none
-            UIImage(cgImage: qr).draw(in: CGRect(x: floor(540 - side / 2), y: floor(866 - side / 2),
-                                                width: side, height: side))
-            label("长按识别二维码填报", at: 70, y: 1150, width: 940, size: 50,
-                  color: accent, weight: .semibold, centered: true)
-            label("北京时间   ·   仅限部门内部使用", at: 70, y: 1228, width: 940, size: 32,
-                  color: color(0x59637d), weight: .regular, centered: true)
+            ctx.setShouldAntialias(false)
+            UIImage(cgImage: qr).draw(in: code)
+            ctx.setShouldAntialias(true)
+            label("长按识别填写", at: 61, y: 1239, width: 372, size: 46,
+                  color: accent, weight: .semibold)
+            label("北京时间  ·  仅限部门内部使用", at: 485, y: 1247, width: 534, size: 36,
+                  color: ink, weight: .medium, centered: true)
         }
     }
 

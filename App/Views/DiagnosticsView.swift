@@ -81,7 +81,7 @@ struct DiagnosticsView: View {
             } header: {
                 Text(summary(checks))
             } footer: {
-                Text("「全部检查一遍」会实测值班网站同步、WorkBuddy 同步连接和系统通知权限。遇到异常可直接点右侧按钮修复。")
+                Text("「全部检查一遍」会实测值班网站同步和系统通知权限。遇到异常可直接点右侧按钮修复。")
             }
             crashSection
             ForEach(sections) { section in
@@ -250,17 +250,6 @@ struct DiagnosticsView: View {
                           detail: store.roster.isEmpty ? "还没读到全员排班（找人换班、工作量要用）" : rosterSummary,
                           fix: store.canSync && store.roster.isEmpty ? .refreshDesktop : nil))
 
-        if !store.workBuddy.isWeeklyPlannerSignedIn {
-            list.append(Check(name: "WorkBuddy 同步", status: .off, detail: "未登录（在今天页的「WorkBuddy 记录」登录后即可同步）"))
-        } else {
-            let err = store.weeklyPlanner.lastError
-            let recent = store.weeklyPlanner.lastSync.map { Date().timeIntervalSince($0) < 3 * 86_400 } ?? false
-            let st: Check.Status = store.workBuddy.weeklyPlannerNeedsRelogin ? .fail : (err != nil ? .warn : (recent ? .ok : .warn))
-            let detail = err ?? (store.weeklyPlanner.lastSync.map {
-                "已连接（\(store.weeklyPlanner.snapshot.works.count) 条工作，更新于 \($0.formatted(.relative(presentation: .named)))）"
-            } ?? "已登录，等待首次同步")
-            list.append(Check(name: "WorkBuddy 同步", status: st, detail: detail))
-        }
         if s.weChatEnabled {
             let hasToken = !(Keychain.get(.pushPlusToken) ?? "").isEmpty
             let failed = s.weChatMessage?.contains("失败") == true
@@ -292,15 +281,6 @@ struct DiagnosticsView: View {
         let ok = await store.sync(full: false, userInitiated: true, source: "自检")
         tested["值班网站"] = Check(name: "值班网站", status: ok ? .ok : .fail,
                                     detail: (ok ? "刚才同步成功：" : "刚才同步失败：") + (store.settings.lastSyncMessage ?? ""))
-        if store.workBuddy.isWeeklyPlannerSignedIn {
-            checking = "WorkBuddy 同步"
-            let wbOK = await store.workBuddy.refreshWeeklyPlanner(silent: true)
-            tested["WorkBuddy 同步"] = Check(
-                name: "WorkBuddy 同步",
-                status: wbOK ? .ok : .fail,
-                detail: wbOK ? "刚才同步成功：共 \(store.weeklyPlanner.snapshot.works.count) 条工作" : (store.weeklyPlanner.lastError ?? "同步失败")
-            )
-        }
         checking = "提醒"
         let auth = await NotificationService.authorizationStatus()
         let allowed = [.authorized, .provisional, .ephemeral].contains(auth)
@@ -373,7 +353,6 @@ struct DiagnosticsView: View {
             default: return ("未询问", false)
             }
         }()
-        let hasPendingWeekly = !store.workBuddy.myPendingWeeklyWorks().isEmpty
         let todayKey = DayKey.today
         let todayPendingTasks = store.taskEntries(on: todayKey).filter { !store.isTaskDone($0, on: todayKey) }.count
         let todayTaskFire = todayKey.date(calendar: .app,
@@ -408,10 +387,6 @@ struct DiagnosticsView: View {
                 ? (otherReminders.plan.map(fmt) ?? "已开启，但系统未登记") : "关",
                 ok: s.passPlanReminder ? otherReminders.plan != nil : nil),
             Row(label: "未完成任务提醒", value: taskDeadlineValue, ok: taskDeadlineOK),
-            Row(label: "WorkBuddy 工作提醒", value: s.meetingMineReminder && hasPendingWeekly
-                ? (otherReminders.meeting.map(fmt) ?? "已开启，但系统未登记") : "关或暂无待办",
-                ok: s.meetingMineReminder && hasPendingWeekly
-                    ? otherReminders.meeting != nil : nil),
             Row(label: "语音播报", value: s.voiceEnabled ? "开" : "关", ok: nil),
             Row(label: "网站一般排班时间", value: PublishPattern.describe(s.publishTimes, calendar: .app) ?? "还在学（发现新排班 \(s.publishTimes.count) 次）",
                 ok: nil),

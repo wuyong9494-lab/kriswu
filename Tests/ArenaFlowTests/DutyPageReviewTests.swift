@@ -91,40 +91,41 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertFalse(app.buttons["app.tab.设置"].isHittable)
     }
 
-    func testDepartmentHoursDirectNativeEntry() {
+    func testDepartmentHoursHiddenInDemo() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
         let entry = app.buttons["weekly.report.home"]
         scrollToDutyControl(entry, in: app)
         entry.tap()
-        let section = app.buttons.matching(NSPredicate(format: "label CONTAINS '工时填报'")).firstMatch
-        XCTAssertTrue(section.waitForExistence(timeout: 12))
-        XCTAssertTrue(section.isHittable)
-        section.tap()
-        let importer = app.buttons["hours.import"]
-        XCTAssertTrue(importer.waitForExistence(timeout: 10))
-        XCTAssertFalse(importer.isEnabled, "演示身份不应上传原表或连接服务")
-        XCTAssertFalse(app.buttons["weekly.addWork"].exists)
+        XCTAssertTrue(app.buttons["weekly.addWork"].waitForExistence(timeout: 10))
+        let hours = NSPredicate(format: "label CONTAINS %@", "工时填报")
+        XCTAssertFalse(app.descendants(matching: .any).matching(hours).firstMatch.exists)
+        XCTAssertFalse(app.buttons["hours.import"].exists)
+        XCTAssertFalse(app.buttons["hours.history"].exists)
+        assertNoLegacyPlanner(app)
         XCTAssertFalse(app.webViews.firstMatch.exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "native-attendance-entry"
+        shot.name = "demo-attendance-hidden"
         shot.lifetime = .keepAlways
         add(shot)
     }
 
-    func testDepartmentReportFromTodayWithCachedWorkBuddy() {
+    func testDepartmentReportFromTodayWithoutLegacyPlanner() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
         for id in ["weekly.report.home", "weekly.report.shortcut"] {
             let entry = app.buttons[id]
             scrollToDutyControl(entry, in: app)
+            assertNoLegacyPlanner(app)
             entry.tap()
             checkReportDestinationAndClose(app)
         }
-        let native = app.buttons["weekly.workbuddy.home"]
-        scrollToDutyControl(native, in: app)
-        native.tap()
-        XCTAssertTrue(app.navigationBars["WorkBuddy 记录"].waitForExistence(timeout: 8))
+    }
+
+    private func assertNoLegacyPlanner(_ app: XCUIApplication) {
+        XCTAssertFalse(app.buttons["weekly.workbuddy.home"].exists)
+        let legacy = NSPredicate(format: "label CONTAINS[c] %@", "WorkBuddy")
+        XCTAssertFalse(app.descendants(matching: .any).matching(legacy).firstMatch.exists)
     }
 
     func testDepartmentReportFromSettingsDirectory() {
@@ -135,8 +136,10 @@ final class DutyPageReviewTests: XCTestCase {
         settings.tap()
         let all = app.buttons["settings.duty.directory"]
         scrollToDutyControl(all, in: app)
+        assertNoLegacyPlanner(app)
         all.tap()
         XCTAssertTrue(app.navigationBars["全部功能"].waitForExistence(timeout: 8))
+        assertNoLegacyPlanner(app)
         let entry = app.buttons["duty.feature.部门周工作台"]
         scrollToDutyControl(entry, in: app)
         entry.tap()
@@ -193,7 +196,6 @@ final class DutyPageReviewTests: XCTestCase {
         review([
             ("工作量", "工作量统计"), ("全年统计", "全年统计"), ("年度总结", "年度总结"),
             ("历年统计", "历年统计"), ("均衡分析", "工作量均衡"), ("数据核对", "数据核对"),
-            ("WorkBuddy 记录", "WorkBuddy 记录"),
             ("发数传计划", "发数传计划"), ("工作留痕", "工作留痕"), ("各组工作内容", "各组工作内容"), ("网站公告", "网站公告")
         ])
     }

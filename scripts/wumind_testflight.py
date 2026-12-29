@@ -13,6 +13,8 @@ from validate_wumind_gateway_build import RELEASE_HOST, address
 BUNDLE = "com.kriswu.shiftreminder"
 VERSION = "1.2"
 TEST_ORIGIN = "https://wumind-bulling-gateway-test.wuyong9494.workers.dev"
+ENROLLED_POLICY = "enrolled-v1"
+GATEWAY_ADMIN_POLICY = "gateway-admin-v1"
 
 
 class FlightError(Exception):
@@ -78,14 +80,39 @@ def check_gateway(env, fetch=read_json):
     validate_config(fetch(base + "/v1/public/config"))
 
 
-def verify_test_worker(env, fetch=read_json):
+def check_anonymous_access():
+    # No user tokens, credentials or automatic redirects, even on error.
+    url = TEST_ORIGIN + "/v1/hours/access"
+    request = urllib.request.Request(url, data=b"{}", method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json",
+        "User-Agent": "WuMind-Testing-Preflight/1.0",
+    })
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=15):
+            raise FlightError("Anonymous hours access was not rejected.")
+    except urllib.error.HTTPError as error:
+        error.close()
+        if error.code != 401 or error.geturl() != url:
+            raise FlightError("Unconfirmed anonymous hours rejection.") from None
+    except (OSError, ValueError):
+        raise FlightError("Cannot verify anonymous hours rejection.") from None
+
+
+def verify_organizer_policy(fetch=read_json, expected=None):
+    mode = fetch(TEST_ORIGIN + "/v1/hours/ready").get("organizerPolicy")
+    if mode not in (ENROLLED_POLICY, GATEWAY_ADMIN_POLICY) or (expected is not None and expected != mode):
+        raise FlightError("The test Worker has no matching active hours organizer policy.")
+    if mode == GATEWAY_ADMIN_POLICY:
+        check_anonymous_access()
+
+
+def verify_test_worker(env, fetch=read_json, expected=None):
     # Only contact the Worker previously identified as a test deployment. Do not guess a domain.
     base = testing_url(env)
     if base != TEST_ORIGIN:
         raise FlightError("The configured Worker needs independent confirmation before a network check.")
     check_gateway(env, fetch)
-    if fetch(base + "/v1/hours/ready").get("organizerPolicy") != "enrolled-v1":
-        raise FlightError("The test Worker has no active hours organizer policy.")
+    verify_organizer_policy(fetch, expected)
 
 
 def check_archive(env, path):

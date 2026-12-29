@@ -27,15 +27,51 @@ class TestArchivePreflight(unittest.TestCase):
             if url:
                 self.assertNotIn(url, str(error.exception))
             fetch.assert_not_called()
-        fetch = Mock(side_effect=[self.health, self.config])
-        flight.verify_test_worker(dict(self.env, WUMIND_TEST_GATEWAY_URL=flight.TEST_ORIGIN), fetch)
-        self.assertEqual(fetch.call_count, 2)
+        env = dict(self.env, WUMIND_TEST_GATEWAY_URL=flight.TEST_ORIGIN)
+        fetch = Mock(side_effect=[self.health, self.config, {"organizerPolicy": "enrolled-v1"}])
+        flight.verify_test_worker(env, fetch)
+        self.assertEqual(fetch.call_count, 3)
+        for invalid in [{}, {"organizerPolicy":"unavailable"}]:
+            with self.assertRaisesRegex(flight.FlightError, "organizer"):
+                flight.verify_test_worker(env, Mock(side_effect=[self.health, self.config, invalid]))
 
     def test_verified_origin_belongs_only_to_testing(self):
         project = (flight.Path(__file__).resolve().parents[1] / "project.yml").read_text()
         self.assertEqual(project.count(flight.TEST_ORIGIN), 1)
         testing = project.split("        Testing:\n", 1)[1].split("        Release:\n", 1)[0]
         self.assertIn(f'WUMIND_TEST_GATEWAY_URL: "{flight.TEST_ORIGIN}"', testing)
+
+    def test_gateway_admin_policy_requires_unauthenticated_401_without_redirect(self):
+        env = dict(self.env, WUMIND_TEST_GATEWAY_URL=flight.TEST_ORIGIN)
+        url = flight.TEST_ORIGIN + "/v1/hours/access"
+        def check(mode=flight.GATEWAY_ADMIN_POLICY, expected=None):
+            fetch = Mock(side_effect=[self.health, self.config, {"organizerPolicy": mode}])
+            flight.verify_test_worker(env, fetch, expected)
+        with patch.object(flight.urllib.request, "build_opener") as build:
+            opener = build.return_value
+            for denied in (403, 404, 302, 503):
+                opener.open.side_effect = flight.urllib.error.HTTPError(url, denied, "", {}, None)
+                with self.subTest(status=denied), self.assertRaises(flight.FlightError):
+                    check()
+            opener.open.side_effect = None
+            with self.assertRaises(flight.FlightError):
+                check()
+            opener.open.side_effect = flight.urllib.error.HTTPError(url + "/", 401, "", {}, None)
+            with self.assertRaises(flight.FlightError):
+                check()
+            opener.open.side_effect = flight.urllib.error.HTTPError(url, 401, "", {}, None)
+            check()
+            self.assertIs(build.call_args.args[0], flight.NoRedirect)
+            request = opener.open.call_args.args[0]
+            self.assertEqual((request.full_url, request.get_method(), request.data), (url, "POST", b"{}"))
+            self.assertFalse(request.has_header("Authorization"))
+            self.assertFalse(request.has_header("Cookie"))
+            build.reset_mock()
+            for mode, expected in (("unknown", None), (None, None), ("gateway-admin-v1", "enrolled-v1"),
+                                   ("enrolled-v1", "gateway-admin-v1")):
+                with self.subTest(policy=mode), self.assertRaisesRegex(flight.FlightError, "organizer"):
+                    check(mode, expected)
+            build.assert_not_called()
 
     def test_probe_has_explicit_headers_and_only_reports_the_failure_stage_and_status(self):
         url = flight.TEST_ORIGIN + "/v1/health"
@@ -49,6 +85,15 @@ class TestArchivePreflight(unittest.TestCase):
             self.assertEqual(request.get_header("Accept"), "application/json")
             self.assertEqual(request.get_header("User-agent"), "WuMind-Testing-Preflight/1.0")
             self.assertEqual(str(failure.exception), "Failed to read the test health endpoint (HTTP 404).")
+            with self.assertRaisesRegex(flight.FlightError, r"hours organizer policy endpoint \(HTTP 404\)"):
+                flight.read_json(flight.TEST_ORIGIN + "/v1/hours/ready")
+
+    def test_wechat_trial_is_only_compiled_in_testing(self):
+        project = (flight.Path(__file__).resolve().parents[1] / "project.yml").read_text()
+        self.assertEqual(project.count("HOURS_CLOUDBASE_TRIAL"), 1)
+        testing = project.split("        Testing:\n", 1)[1].split("        Release:\n", 1)[0]
+        self.assertIn("HOURS_CLOUDBASE_TRIAL", testing)
+        self.assertNotIn("app.tcloudbase.com", project)
 
     def test_only_an_independent_test_api_can_be_probed(self):
         self.assertEqual(flight.testing_url(self.env), self.base)

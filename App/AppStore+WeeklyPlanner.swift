@@ -1,40 +1,42 @@
 import Combine
 import Foundation
 
-/// Native weekly screens share the same operations. WorkBuddy retains its old
-/// persistent store. A SatOps login has separate in-memory data and edit queues.
+/// Only a department session can create a workspace. Its snapshot and edit
+/// queues are never restored from a previous user or a legacy backend.
 @MainActor
 final class WeeklyPlannerWorkspace: ObservableObject {
     unowned let app: AppStore
     let client: any WeeklyPlannerService
     var isSatOps: Bool { client is SatOpsPlannerClient }
     var settings: AppSettings { app.settings }
-    private var observation: AnyCancellable?
-    @Published private var departmentState: WeeklyPlannerState?
     @Published private(set) var reloadNeeded = false
-
-    var weeklyPlanner: WeeklyPlannerState {
-        get { isSatOps ? (departmentState ?? WeeklyPlannerState()) : app.weeklyPlanner }
-        set {
-            if isSatOps { departmentState = newValue }
-            else { app.weeklyPlanner = newValue }
-        }
-    }
-
-    init(workBuddy app: AppStore) {
-        self.app = app
-        client = WorkBuddyPlannerClient.shared
-        weeklyPlannerSignedIn = WorkBuddySessionCredentials.loadFromKeychain()?.isUsable == true
-        observation = app.$weeklyPlanner.dropFirst().sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
-    }
+    @Published var weeklyPlanner: WeeklyPlannerState
 
     init(app: AppStore, satOps: SatOpsPlannerClient, snapshot: WeeklyPlannerSnapshot) {
         self.app = app
         client = satOps
         weeklyPlannerSignedIn = true
-        departmentState = WeeklyPlannerState(snapshot: snapshot, lastSync: Date())
+        weeklyPlanner = WeeklyPlannerState(snapshot: snapshot, lastSync: Date())
+    }
+
+    // Only a complete department snapshot can refresh approval. A successful
+    // work edit also changes lastSync, but says nothing about membership.
+    private var membershipCheckedAt = Date()
+
+    func confirmHoursMembership() async -> Bool {
+        guard hoursDepartmentID != nil, app.dutyAdminLoginID != nil else { return false }
+        let age = Date().timeIntervalSince(membershipCheckedAt)
+        if age >= 0 && age < 600 { return true }
+        guard await refreshWeeklyPlanner(silent: true) else { return false }
+        return hoursDepartmentID != nil && app.dutyAdminLoginID != nil
+    }
+
+    var hoursDepartmentID: String? {
+        WeeklyPermissions.hoursDepartmentID(
+            appAdministrator: app.role == .admin,
+            internalAccount: !AppAccountManager.shared.isExternalRestricted, demo: AppStore.isDemo,
+            signedInToDepartment: isSatOps && weeklyPlannerSignedIn, needsLogin: weeklyPlannerNeedsRelogin,
+            profile: weeklyPlannerMe)
     }
 
     func invalidateDepartment() {
@@ -46,7 +48,7 @@ final class WeeklyPlannerWorkspace: ObservableObject {
         weeklyWorkMutationSeq.removeAll()
         weeklyWorkBaseline.removeAll()
         weeklyPlannerSignedIn = false
-        departmentState = WeeklyPlannerState()
+        weeklyPlanner = WeeklyPlannerState()
     }
 
     /// 部门周工作台正在同步或写入云端
@@ -61,19 +63,15 @@ final class WeeklyPlannerWorkspace: ObservableObject {
     var weeklyWorkMutationTail: [Int: Task<Void, Never>] = [:]
     /// 全局工作台写入代际：任意本地写入递增，丢弃早于本次写入发起的陈旧快照拉取
     var weeklyMutationGeneration: Int = 0
-    /// WorkBuddy 会话已过期，需要重新登录
     @Published var weeklyPlannerNeedsRelogin = false
-    /// WorkBuddy 是否存在可用本机登录态（由 Keychain 同步驱动，避免每次视图刷新同步读钥匙串）
     @Published var weeklyPlannerSignedIn: Bool
-    /// WorkBuddy 会话代际：登录/登出时递增，彻底隔离旧的在途刷新请求覆盖新登录态
+    /// Changed on sign-out to discard in-flight refreshes and writes.
     var weeklyPlannerSessionEpoch: Int = 0
-    /// 登录弹窗是否正处于打开态：防止从微信/短信切回前台时静默同步旧失效凭证抢占状态
-    var isWeeklyPlannerLoginPresented: Bool = false
 
 }
 
 extension WeeklyPlannerWorkspace {
-    /// 是否已登录 WorkBuddy 工作台（演示模式默认已登录）
+    /// 演示模式使用独立样本。
     var isWeeklyPlannerSignedIn: Bool {
         if AppStore.isDemo { return true }
         return weeklyPlannerSignedIn
@@ -84,27 +82,13 @@ extension WeeklyPlannerWorkspace {
         weeklyPlanner.snapshot.currentProfile
     }
 
-    /// 首页卡片是否优先展示部门周工作台（已登录、有本地缓存、或处于演示模式且尚未切到旧表）
-    var prefersWeeklyPlannerCard: Bool {
-        AppStore.isDemo || isWeeklyPlannerSignedIn || !weeklyPlanner.snapshot.works.isEmpty || !weeklyPlanner.snapshot.profiles.isEmpty
-    }
-
     /// 我的本周待推进工作（按延期/超期优先，再按进度升序）
     func myPendingWeeklyWorks(weekKey: String = WeeklyWeek.weekKey(of: Date()),
                               todayISO: String = WeeklyWeek.todayISO()) -> [WeeklyWork] {
         let snap = weeklyPlanner.snapshot
-        let weekWorks = snap.works.filter { $0.weekKey == weekKey && WeeklyPlannerAnalytics.isPending($0) }
-        let mine: [WeeklyWork]
-        if let me = snap.currentProfile {
-            mine = weekWorks.filter { $0.ownerID == me.userID }
-        } else if !settings.aliases.isEmpty {
-            let names = Set(settings.aliases.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-            mine = weekWorks.filter { w in
-                let owner = (w.ownerName ?? snap.profile(for: w.ownerID)?.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return names.contains(owner)
-            }
-        } else {
-            mine = []
+        guard let me = snap.currentProfile, me.approved, me.active, !me.deleted else { return [] }
+        let mine = snap.works.filter {
+            $0.ownerID == me.userID && $0.weekKey == weekKey && WeeklyPlannerAnalytics.isPending($0)
         }
         return mine.sorted { a, b in
             let ao = WeeklyPlannerAnalytics.isOverdue(a, todayISO: todayISO)
@@ -118,98 +102,8 @@ extension WeeklyPlannerWorkspace {
         }
     }
 
-    /// 下一个周一早上 9 点提醒我在「部门周工作台」待推进事项（单次触发，避免旧任务每周循环播报）
-    func scheduleMeetingReminder() async {
-        guard !isSatOps else { return }
-        guard settings.meetingMineReminder, !AppStore.isDemo else {
-            await NotificationService.scheduleMeetingReminder([])
-            return
-        }
-        let now = Date()
-        let nextMonday = NotificationService.nextMondayMorning(after: now)
-        let targetWeek = WeeklyWeek.weekKey(of: nextMonday)
-        let targetISO = WeeklyWeek.todayISO(nextMonday)
-        var pending = myPendingWeeklyWorks(weekKey: targetWeek, todayISO: targetISO)
-        if pending.isEmpty {
-            let currentWeek = WeeklyWeek.weekKey(of: now)
-            if currentWeek != targetWeek {
-                pending = myPendingWeeklyWorks(weekKey: currentWeek, todayISO: WeeklyWeek.todayISO(now))
-            }
-        }
-        await NotificationService.scheduleMeetingReminder(pending.map(\.title), fireDate: nextMonday)
-    }
-
-    // MARK: - 会话与链接配置
-
-    func completeWeeklyPlannerSignIn(_ creds: WorkBuddySessionCredentials) async {
-        guard !isSatOps, creds.isUsable else {
-            ToastCenter.shared.show("未能确认 WorkBuddy 登录，请重试", style: .error)
-            return
-        }
-        weeklyPlannerSessionEpoch &+= 1
-        weeklyMutationGeneration &+= 1
-        weeklyWorkBaseline.removeAll()
-        weeklyWorkMutationSeq.removeAll()
-        weeklyWorkMutationTail.removeAll()
-        let saved = await WorkBuddyPlannerClient.shared.setCredentials(creds)
-        weeklyPlannerSignedIn = creds.isUsable
-        weeklyPlannerNeedsRelogin = false
-        weeklyPlanner.lastError = nil
-        if !saved {
-            ToastCenter.shared.show("登录态已生效（本机钥匙串写入受限，下次冷启可能需要重新登录）", style: .info)
-        }
-        let targetURL = WeeklyPlannerEndpoint(origin: creds.origin, sharecode: creds.sharecode).shareURLString
-        if weeklyPlanner.plannerURL != targetURL {
-            weeklyPlanner.plannerURL = targetURL
-        }
-        _ = await refreshWeeklyPlanner(silent: false, force: true)
-    }
-
     func signOutWeeklyPlanner() async {
-        if isSatOps {
-            app.department.disconnect(self)
-            return
-        }
-        weeklyPlannerSessionEpoch &+= 1
-        weeklyMutationGeneration &+= 1
-        weeklyWorkBaseline.removeAll()
-        weeklyWorkMutationSeq.removeAll()
-        weeklyWorkMutationTail.removeAll()
-        let origin = WeeklyPlannerEndpoint.workBuddyEndpoint(weeklyPlanner.nativeConnectionURL)?.origin
-        await WorkBuddyPlannerClient.shared.signOutRemoteBestEffort()
-        _ = await WorkBuddyPlannerClient.shared.setCredentials(nil)
-        if let origin {
-            await WorkBuddyWebAuthModel.clearHostAuthStorage(origin: origin)
-        }
-        weeklyPlannerSignedIn = false
-        weeklyPlannerNeedsRelogin = false
-        weeklyPlanner.snapshot = WeeklyPlannerSnapshot()
-        weeklyPlanner.lastSync = nil
-        weeklyPlanner.lastError = nil
-        ToastCenter.shared.show("已退出部门周工作台登录", style: .info)
-    }
-
-    @discardableResult
-    func updateWeeklyReportURL(_ raw: String) -> Bool {
-        guard !isSatOps, let url = WeeklyPlannerEndpoint.reportURL(raw) else {
-            ToastCenter.shared.show("请使用默认周报网址，或不含账号和查询参数的 HTTPS 地址", style: .error)
-            return false
-        }
-        weeklyPlanner.reportURLOverride = url.absoluteString == WeeklyPlannerEndpoint.defaultURLString
-            ? nil : url.absoluteString
-        ToastCenter.shared.show("已保存周报网址", style: .success)
-        return true
-    }
-
-    @discardableResult
-    func updateWeeklyPlannerURL(_ raw: String) -> Bool {
-        guard !isSatOps, let parsed = WeeklyPlannerEndpoint.workBuddyEndpoint(raw) else {
-            ToastCenter.shared.show("请填写 WorkBuddy 同步地址。周报网址请在上方设置", style: .error)
-            return false
-        }
-        weeklyPlanner.plannerURL = parsed.shareURLString
-        ToastCenter.shared.show("已保存工作台地址", style: .success)
-        return true
+        app.department.disconnect(self)
     }
 
     // MARK: - 同步拉取
@@ -280,9 +174,6 @@ extension WeeklyPlannerWorkspace {
             }
             return true
         }
-        if !isSatOps, !weeklyPlannerSignedIn, WorkBuddySessionCredentials.loadFromKeychain()?.isUsable == true {
-            weeklyPlannerSignedIn = true
-        }
         guard isWeeklyPlannerSignedIn else {
             if !silent {
                 weeklyPlannerNeedsRelogin = true
@@ -301,7 +192,8 @@ extension WeeklyPlannerWorkspace {
             guard let mergedSnap = mergeWeeklySnapshot(snap, startEpoch: startEpoch, expectedGeneration: startGen) else { return false }
             var next = weeklyPlanner
             next.snapshot = mergedSnap
-            next.lastSync = Date()
+            membershipCheckedAt = Date()
+            next.lastSync = membershipCheckedAt
             next.lastError = nil
             weeklyPlanner = next
             reloadNeeded = false
@@ -310,7 +202,6 @@ extension WeeklyPlannerWorkspace {
                 Haptics.success()
                 ToastCenter.shared.show("已刷新同步（共 \(weeklyPlanner.snapshot.works.count) 项工作）", style: .success)
             }
-            if !isSatOps { await pushWeeklyPlannerToWeChatIfDue(force: false) }
             return true
         } catch is CancellationError {
             return false
@@ -345,7 +236,7 @@ extension WeeklyPlannerWorkspace {
 
     /// 回到前台时若超过 10 分钟未同步，静默刷新一次
     func refreshWeeklyPlannerIfDue() async {
-        guard !AppStore.isDemo, isWeeklyPlannerSignedIn, !weeklyPlannerNeedsRelogin, !isWeeklyPlannerLoginPresented else { return }
+        guard !AppStore.isDemo, isWeeklyPlannerSignedIn, !weeklyPlannerNeedsRelogin else { return }
         if let last = weeklyPlanner.lastSync, Date().timeIntervalSince(last) < 600 { return }
         _ = await refreshWeeklyPlanner(silent: true)
     }
@@ -1068,43 +959,6 @@ extension WeeklyPlannerWorkspace {
             createdBy: me.userID
         )
         return await saveWeeklyWork(editingID: nil, payload: payload)
-    }
-
-    // MARK: - 微信周报摘要推送
-
-    @discardableResult
-    func pushWeeklyPlannerToWeChatIfDue(force: Bool = false, weekKey: String? = nil) async -> Bool {
-        guard !isSatOps else { return false }
-        let targetWeek = weekKey ?? WeeklyWeek.weekKey(of: Date())
-        let snap = weeklyPlanner.snapshot
-        let weekWorks = snap.works.filter { $0.weekKey == targetWeek }
-        guard !weekWorks.isEmpty else {
-            if force { ToastCenter.shared.show("本周工作台暂无工作项可推送", style: .warning) }
-            return false
-        }
-        guard !AppStore.isDemo else {
-            if force { ToastCenter.shared.show("演示模式下不发送真实微信消息", style: .info) }
-            return false
-        }
-        guard settings.weChatEnabled else {
-            if force { ToastCenter.shared.show("请先在「设置 › 微信推送」开启并配置 Token", style: .warning) }
-            return false
-        }
-        if !force {
-            // 周工作台摘要含全员姓名与工作项，自动推送必须同时满足 weChatTeam 隐私开关
-            guard settings.meetingWeChat, settings.weChatTeam, weeklyPlanner.pushedWeekKey != targetWeek else { return false }
-        }
-        let prev = weeklyPlanner.pushedWeekKey
-        weeklyPlanner.pushedWeekKey = targetWeek
-        let digest = WeeklyPlannerFormatter.wechatDigest(snapshot: snap, weekKey: targetWeek, todayISO: WeeklyWeek.todayISO())
-        let sent = await app.pushToWeChat(title: "📋 部门周工作台摘要（\(targetWeek)）", content: digest, force: force)
-        if !sent {
-            weeklyPlanner.pushedWeekKey = prev
-            if force { ToastCenter.shared.show("微信推送失败，请检查 Token", style: .error) }
-        } else if force {
-            ToastCenter.shared.show("已将本周摘要推送到微信", style: .success)
-        }
-        return sent
     }
 
     // MARK: - Helpers

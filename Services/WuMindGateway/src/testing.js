@@ -18,6 +18,49 @@ function hoursOrganizers(env) {
   return new Set(ids);
 }
 
+// Only an explicit opt-in on the isolated Worker enables administrator proofs.
+// An existing roster (including an invalid or empty one) always takes precedence.
+function hoursPolicy(env, admins) {
+  if (Object.hasOwn(env, "DUTY_HOURS_ADMIN_IDS")) return admins ? "enrolled-v1" : "unavailable";
+  if (env.DUTY_HOURS_AUTH_MODE === "gateway-admin-v1" &&
+      typeof env.ADMIN_SECRET === "string" && env.ADMIN_SECRET.trim().length >= 16) return "gateway-admin-v1";
+  return "unavailable";
+}
+
+// The native client uses the credential already bound to this Testing origin.
+// Never accept a global admin header, an app-supplied role, or a proof copied
+// from a different user, request body or management operation.
+async function verifiedHoursRequest(request, env, url) {
+  const match = /^(\d{10})\.([0-9a-f]{64})$/.exec(request.headers.get("X-WuMind-Hours-Proof") || "");
+  if (!match || Math.abs(Math.floor(Date.now()/1000) - Number(match[1])) > 90 ||
+      url.search || !request.body || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "")) return null;
+  const cap = url.pathname === "/v1/hours/enhance" ? 2097152 : url.pathname === "/v1/hours/create" ? 1572864 : 65536;
+  const stream = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  while (true) {
+    const {done,value} = await stream.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > cap) { await stream.cancel(); return null; }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { body.set(chunk,offset); offset += chunk.byteLength; }
+  const utf8 = new TextEncoder();
+  const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
+      n => n.toString(16).padStart(2,"0")).join("");
+  const auth = request.headers.get("Authorization") || "";
+  const input = ["wumind-hours-v1", match[1], "POST", origin + url.pathname,
+    await digest(utf8.encode(auth)), await digest(body)].join("\n");
+  const key = await crypto.subtle.importKey("raw", utf8.encode(env.ADMIN_SECRET.trim()),
+    {name:"HMAC", hash:"SHA-256"}, false, ["verify"]);
+  const tag = Uint8Array.from(match[2].match(/../g), s => parseInt(s,16));
+  if (!await crypto.subtle.verify("HMAC", key, tag, utf8.encode(input))) return null;
+  return new Request(url.toString(), {method:"POST", headers:{"Content-Type":"application/json"}, body});
+}
+
 function hoursResult(body, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control":"private, no-store",
     "Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff" } });
@@ -55,8 +98,9 @@ export default {
         return handleDutyHours(request, env, null);
       }
       const admins = hoursOrganizers(env);
+      const policy = hoursPolicy(env, admins);
       if (path === "/v1/hours/ready" && request.method === "GET") {
-        return hoursResult({ organizerPolicy: admins ? "enrolled-v1" : "unavailable" });
+        return hoursResult({ organizerPolicy: policy });
       }
       if (request.method !== "POST") return hoursResult({ error:"请使用 POST。" },405);
       if (request.headers.has("Origin") && request.headers.get("Origin") !== origin) {
@@ -66,10 +110,15 @@ export default {
       try { user = await authenticateUser(request,env); }
       catch { return hoursResult({ error:"请稍后重新连接。" },503); }
       if (!user) return hoursResult({ error:"请重新登录。" },401);
-      if (!admins) return hoursResult({ error:"收表服务未配置，请联系管理员。" },503);
-      if (!admins.has(user.id) || user.registered_role === "externalUser" ||
+      if (policy === "unavailable") return hoursResult({ error:"收表服务未配置，请联系管理员。" },503);
+      if (!/^WM-[0-9]{6}$/.test(user.id) || (admins && !admins.has(user.id)) || user.registered_role === "externalUser" ||
           /^Bearer\s+wm_ext_/i.test(request.headers.get("Authorization") || "")) {
         return hoursResult({ error:"当前账号无收表权限。" },403);
+      }
+      if (policy === "gateway-admin-v1") {
+        try { request = await verifiedHoursRequest(request,env,url); }
+        catch { return hoursResult({ error:"暂时无法验证管理员身份。" },503); }
+        if (!request) return hoursResult({ error:"请核对当前测试网关的管理员授权和设备时间。" },403);
       }
       if (path === "/v1/hours/access") return hoursResult({ organizer:true });
       return handleDutyHours(request, env, user.id);

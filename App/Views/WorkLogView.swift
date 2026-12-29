@@ -431,8 +431,12 @@ struct WorkLogDetailView: View {
         var current = entry
         if let transcriptDraft { current.transcript = transcriptDraft }
         Task {
+            defer { promotingToWeekly = false }
+            guard department.approvedWorkspace === workspace else {
+                showingDepartment = true
+                return
+            }
             _ = await workspace.createWeeklyWorkFromWorkLog(current)
-            promotingToWeekly = false
         }
     }
 
@@ -530,12 +534,11 @@ struct WorkLogDetailView: View {
                     ShareLink(item: entry.note) { Label("分享文字", systemImage: "square.and.arrow.up") }
                 }
                 Menu {
-                    if let workspace = department.workspace, workspace.weeklyPlannerMe?.approved == true {
+                    if let workspace = department.approvedWorkspace {
                         Button("部门周工作台") { promote(to: workspace) }
                     } else {
                         Button(department.workspace == nil ? "登录部门周工作台" : "查看部门审批状态") { showingDepartment = true }
                     }
-                    Button("WorkBuddy 记录") { promote(to: AppStore.shared.workBuddy) }
                 } label: {
                     HStack {
                         Label(promotingToWeekly ? "正在转为本周周报…" : "转为本周周报", systemImage: "rectangle.3.group.bubble")

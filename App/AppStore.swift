@@ -121,17 +121,8 @@ final class AppStore: ObservableObject {
     /// 发数传计划：这次打开 App 读到的计划、哪几家已经发了（只在内存里，不存）
     @Published var passPlan = PassPlanSession()
 
-    /// WorkBuddy「部门周工作台」离线缓存与同步状态（单独存在 weekly-planner.json）
-    @Published var weeklyPlanner = WeeklyPlannerState() {
-        didSet {
-            guard weeklyPlanner != oldValue else { return }
-            saveSide(weeklyPlanner, to: Self.weeklyPlannerURL, blocked: weeklyPlannerBlocked)
-            if weeklyPlanner.snapshot.works != oldValue.snapshot.works {
-                Task { await workBuddy.scheduleMeetingReminder() }
-            }
-        }
-    }
-    lazy var workBuddy = WeeklyPlannerWorkspace(workBuddy: self)
+    // Keep the legacy weekly-planner.json and its account untouched on disk.
+    // Current department data belongs only to the signed-in in-memory workspace.
     lazy var department = SatOpsAccount(app: self)
     /// 同步记录、「排班有更新」、清单历史（单独存在 records.json）
     @Published var records = RecordsState() {
@@ -146,15 +137,10 @@ final class AppStore: ObservableObject {
         didSet { if passPlanAliases != oldValue { saveSide(passPlanAliases, to: Self.passPlanAliasesURL, blocked: passPlanAliasesBlocked) } }
     }
     /// 这几份文件在、却读不出来（手机还没解锁过）：这次不写，免得用空的盖掉
-    private var weeklyPlannerBlocked = false
     private var recordsBlocked = false
     private var passPlanHistoryBlocked = false
     private var passPlanAliasesBlocked = false
 
-    private static let weeklyPlannerURL: URL = {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("weekly-planner.json")
-    }()
     private static let recordsURL: URL = {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("records.json")
@@ -359,13 +345,9 @@ final class AppStore: ObservableObject {
             if let day = DayKey(string: k) { schedule[day] = v }
         }
         self.schedule = schedule
-        // 工作台、记录各存一份；以前在设置里的，第一次打开时搬过去
+        // 旧版设置中的记录在第一次打开时单独保存
         var migrationFailed = false
         let legacy = state?["settings"]
-        let loadedWeekly = Self.loadSide(WeeklyPlannerState.self, url: Self.weeklyPlannerURL, legacySettings: nil,
-                                         names: [:], defaults: WeeklyPlannerState(), migrationFailed: &migrationFailed)
-        weeklyPlanner = loadedWeekly.0
-        weeklyPlannerBlocked = loadedWeekly.blocked
         let loadedRecords = Self.loadSide(RecordsState.self, url: Self.recordsURL, legacySettings: legacy,
                                           names: LegacySettings.records, defaults: RecordsState(), migrationFailed: &migrationFailed)
         records = loadedRecords.0
@@ -425,7 +407,7 @@ final class AppStore: ObservableObject {
         }
         if Self.isDemo {
             loadDemoData()
-        } else if persistenceBlocked || rosterBlocked || sourcesBlocked || logBlocked || weeklyPlannerBlocked || recordsBlocked || passPlanHistoryBlocked || passPlanAliasesBlocked {
+        } else if persistenceBlocked || rosterBlocked || sourcesBlocked || logBlocked || recordsBlocked || passPlanHistoryBlocked || passPlanAliasesBlocked {
             // 手机重启后首次解锁前启动：监听解锁通知，一解锁立即重载所有受保护文件并重排提醒
             protectedDataObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.protectedDataDidBecomeAvailableNotification,
@@ -456,12 +438,6 @@ final class AppStore: ObservableObject {
             applyCustomHolidays()
         }
         var dummyFailed = false
-        if weeklyPlannerBlocked {
-            let loaded = Self.loadSide(WeeklyPlannerState.self, url: Self.weeklyPlannerURL, legacySettings: nil,
-                                       names: [:], defaults: WeeklyPlannerState(), migrationFailed: &dummyFailed)
-            weeklyPlannerBlocked = loaded.blocked
-            if !loaded.blocked { weeklyPlanner = loaded.0 }
-        }
         if recordsBlocked {
             let loaded = Self.loadSide(RecordsState.self, url: Self.recordsURL, legacySettings: nil,
                                        names: [:], defaults: RecordsState(), migrationFailed: &dummyFailed)
@@ -498,7 +474,7 @@ final class AppStore: ObservableObject {
             logBlocked = loaded.blocked
             if !loaded.blocked { rosterLog = loaded.0 }
         }
-        if !(persistenceBlocked || rosterBlocked || sourcesBlocked || logBlocked || weeklyPlannerBlocked || recordsBlocked || passPlanHistoryBlocked || passPlanAliasesBlocked),
+        if !(persistenceBlocked || rosterBlocked || sourcesBlocked || logBlocked || recordsBlocked || passPlanHistoryBlocked || passPlanAliasesBlocked),
            let obs = protectedDataObserver {
             NotificationCenter.default.removeObserver(obs)
             protectedDataObserver = nil
@@ -524,12 +500,16 @@ final class AppStore: ObservableObject {
         desktopFetch?()
         flushSave(wait: true)   // 先把还没写的真实数据存好，进了演示就不再写
         UserDefaults.standard.set(true, forKey: Self.demoKey)
+        roleAttempt = UUID()
+        dutyAdminLoginID = nil
         role = .admin
         loadDemoData()
     }
 
     /// 退出演示：从手机上重新读回真实数据
     func exitDemo() {
+        roleAttempt = UUID()
+        dutyAdminLoginID = nil
         isRestoringPersistedState = true
         defer { isRestoringPersistedState = false }
         // 读回的过程中还算演示（不往手机上写），全部换回真实数据后才关掉，免得把虚构数据存进去
@@ -540,10 +520,6 @@ final class AppStore: ObservableObject {
         schedule = restored
         covered = Set((state?["covered"] as? [String] ?? []).compactMap(DayKey.init(string:)))
         var migrationFailed = false
-        let loadedWeekly = Self.loadSide(WeeklyPlannerState.self, url: Self.weeklyPlannerURL, legacySettings: nil,
-                                         names: [:], defaults: WeeklyPlannerState(), migrationFailed: &migrationFailed)
-        weeklyPlannerBlocked = loadedWeekly.blocked
-        weeklyPlanner = loadedWeekly.0
         let loadedRecords = Self.loadSide(RecordsState.self, url: Self.recordsURL, legacySettings: state?["settings"],
                                           names: LegacySettings.records, defaults: RecordsState(), migrationFailed: &migrationFailed)
         recordsBlocked = loadedRecords.blocked
@@ -617,10 +593,6 @@ final class AppStore: ObservableObject {
         s.lastSync = Date().addingTimeInterval(-600)
         s.lastSyncMessage = "同步成功：30 天，没有变动，这次读到 9 人有排班（全年累计 12 人）"
         records.yearArchives = Self.demoYearArchives(people: people, today: today)
-        weeklyPlanner = WeeklyPlannerState(plannerURL: WeeklyPlannerEndpoint.workBuddyURLString,
-                                           snapshot: WeeklyPlannerFormatter.demoSnapshot(),
-                                           lastSync: Date().addingTimeInterval(-300),
-                                           lastError: nil, pushedWeekKey: nil)
         settings = s
         roster = r
         schedule = r[me] ?? [:]
@@ -907,9 +879,16 @@ final class AppStore: ObservableObject {
     /// 只有管理员能改排班数据（手动改班、工作量纠正、规则、节假日、各组内容、班次类型、导入、恢复备份）
     var canEdit: Bool { role == .admin }
 
+    // Restoring the last selected role from preferences must never unlock private workbooks.
+    @Published private(set) var dutyAdminLoginID: UUID?
+    private var roleAttempt = UUID()
+
     /// 以管理者或管理员身份登录；密码不对返回 false
     func login(password: String, as role: UserRole) async -> Bool {
-        guard await RoleAuth.verify(password, as: role) else { return false }
+        let attempt = UUID()
+        roleAttempt = attempt
+        guard await RoleAuth.verify(password, as: role), roleAttempt == attempt,
+              !Task.isCancelled else { return false }
         setRole(role)
         return true
     }
@@ -917,6 +896,8 @@ final class AppStore: ObservableObject {
     func logout() { setRole(.user) }
 
     private func setRole(_ r: UserRole) {
+        roleAttempt = UUID()
+        dutyAdminLoginID = r == .admin && !Self.isDemo ? UUID() : nil
         let wasManager = role == .manager
         role = r
         UserDefaults.standard.set(r.rawValue, forKey: "userRole")

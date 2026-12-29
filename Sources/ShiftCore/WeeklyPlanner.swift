@@ -646,6 +646,17 @@ public enum WeeklyWeek {
 // MARK: - 角色权限判定（与 WorkBuddy data.ts / Admin.tsx 完全一致）
 
 public enum WeeklyPermissions {
+    /// The app administrator and the signed-in department member are separate identities.
+    /// Department leaders, display names and local/demo profiles grant no hours access.
+    public static func hoursDepartmentID(appAdministrator: Bool, internalAccount: Bool, demo: Bool,
+                                         signedInToDepartment: Bool, needsLogin: Bool,
+                                         profile: WeeklyProfile?) -> String? {
+        guard appAdministrator, internalAccount, !demo, signedInToDepartment, !needsLogin,
+              let profile, profile.usesServerRolesOnly, profile.active, profile.approved, !profile.deleted,
+              !profile.userID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return profile.userID
+    }
+
     private static func eligible(_ profile: WeeklyProfile) -> Bool {
         !profile.deleted && (!profile.usesServerRolesOnly ||
             (profile.active && profile.approved && !profile.userID.isEmpty))

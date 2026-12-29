@@ -97,11 +97,13 @@ enum WuMindDutyBridge {
             return "当前数传计划共 \(session.rows.count) 条、分成 \(groups.count) 家，已发送/确认 \(sent) 家。"
         }()
 
-        let openMeetings: [String] = {
-            let wbSnap = store.weeklyPlanner.snapshot
+        let openMeetings: [String]? = {
+            guard let session = store.department.approvedWorkspace, !session.reloadNeeded,
+                  session.weeklyPlanner.lastError == nil else { return nil }
+            let snapshot = session.weeklyPlanner.snapshot
             let thisWeek = WeeklyWeek.weekKey(of: now)
             let todayISO = WeeklyWeek.todayISO(now)
-            let active = wbSnap.works
+            let active = snapshot.works
                 .filter { $0.weekKey == thisWeek && WeeklyPlannerAnalytics.isPending($0) }
                 .sorted { a, b in
                     let ao = WeeklyPlannerAnalytics.isOverdue(a, todayISO: todayISO)
@@ -109,9 +111,9 @@ enum WuMindDutyBridge {
                     if ao != bo { return ao }
                     return a.progress < b.progress
                 }
-            return active.prefix(8).map { w in
-                let group = wbSnap.groupName(for: w.groupID ?? wbSnap.profile(for: w.ownerID)?.groupID) ?? "未分组"
-                let owner = w.ownerName ?? wbSnap.profile(for: w.ownerID)?.displayName ?? "未知"
+            return active.map { w in
+                let group = snapshot.groupName(for: w.groupID ?? snapshot.profile(for: w.ownerID)?.groupID) ?? "未分组"
+                let owner = w.ownerName ?? snapshot.profile(for: w.ownerID)?.displayName ?? "未知"
                 return "[\(group)] \(w.title)（\(owner) · \(w.status.label) \(w.progress)%）"
             }
         }()

@@ -141,9 +141,19 @@ enum DutyHoursFiles {
     static func export(_ item: DutyHoursCollection, scope: String, kind: DutyHoursCollection.ExportKind) throws -> URL {
         let workbook = try readOriginal(item, scope: scope)
         let output = try item.exportWorkbook(workbook, kind: kind)
+        return try temporaryExport(output, name: item.deliveryName)
+    }
+
+    #if HOURS_CLOUDBASE_TRIAL
+    static func exportTrial(_ trial: DutyHoursTrialReport) throws -> URL {
+        try temporaryExport(trial.export(), name: "模拟试填_\(trial.snapshot.count)人共39人.xlsx")
+    }
+    #endif
+
+    private static func temporaryExport(_ output: Data, name: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DutyHours-" + randomID(), isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent(item.deliveryName)
+        let url = dir.appendingPathComponent(name)
         do {
             try output.write(to: url, options: [.atomic, .completeFileProtection])
             guard try Data(contentsOf: url, options: .mappedIfSafe) == output else { throw HoursError.local }
@@ -167,11 +177,17 @@ struct DutyHoursConnection: Sendable {
     let scope: String
     private let session: UUID
     private let token: String
+    private let stillAuthorized: @MainActor @Sendable () -> Bool
 
     @MainActor
-    init(department: String) throws {
-        guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted, !department.isEmpty else {
-            throw HoursError.account
+    init(department: String, workspace: WeeklyPlannerWorkspace) throws {
+        guard let login = workspace.app.dutyAdminLoginID,
+              workspace.hoursDepartmentID == department else { throw HoursError.permission }
+        let epoch = workspace.weeklyPlannerSessionEpoch
+        stillAuthorized = { [weak workspace] in
+            guard let workspace else { return false }
+            return workspace.app.dutyAdminLoginID == login && workspace.weeklyPlannerSessionEpoch == epoch
+                && workspace.hoursDepartmentID == department
         }
         let store = WuMindStore.shared
         guard let base = WuMindGatewayConfiguration.bundledAddress(), base.hasPrefix("https://"),
@@ -186,6 +202,7 @@ struct DutyHoursConnection: Sendable {
 
     @MainActor
     func validate() throws {
+        guard stillAuthorized() else { throw HoursError.permission }
         guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
               WuMindStore.shared.managedSessionID == session,
               WuMindStore.shared.gatewayBaseURL == origin else { throw HoursError.account }
@@ -332,6 +349,73 @@ struct DutyHoursConnection: Sendable {
         case "enhance": request.httpBody = try enhancement(item, rollover: rollover)
         default: request.httpBody = try encoder.encode(command)
         }
+        let bytes: Data
+        do {
+            bytes = try await send(request, action: action)
+        } catch RequestFailure.missing {
+            // A never-confirmed create may have failed before reaching the server.
+            if action == "delete", item.status == nil { return item }
+            throw Problem(errorDescription: "没有找到该任务，请核对创建账号和工时服务版本。")
+        }
+        if action == "delete" {
+            guard (try? JSONDecoder().decode([String: Bool].self, from: bytes))?["ok"] == true else {
+                throw HoursError.network
+            }
+            return item
+        }
+        let next = try decoded(bytes, for: item)
+        if action == "enhance" && !next.enhanced { throw HoursError.upgrade }
+        return next
+    }
+
+    /// Confirm the organizer grant before opening any local history or workbook.
+    func verifyAccess() async throws {
+        guard let url = URL(string: origin + "/v1/hours/access") else { throw HoursError.server }
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        let bytes = try await send(request, action: "access")
+        guard (try? JSONDecoder().decode([String: Bool].self, from: bytes))?["organizer"] == true else {
+            throw HoursError.permission
+        }
+    }
+
+    private enum RequestFailure: Error { case missing }
+
+    #if HOURS_CLOUDBASE_TRIAL
+    // Bind each request to this installation's Testing gateway. Do not attach
+    // a general-purpose administrator header or look up a legacy unbound key.
+    @MainActor
+    private func authorizedRequest(_ request: URLRequest, action: String) throws -> URLRequest {
+        try validate()
+        guard origin == WuMindGatewayConfiguration.bundledAddress(),
+              request.httpMethod == "POST", request.url?.absoluteString == origin + "/v1/hours/" + action,
+              ["access", "create", "enhance", "status", "close", "return", "delete", "extend"].contains(action),
+              let authorization = request.value(forHTTPHeaderField: "Authorization"),
+              authorization == "Bearer " + token, let body = request.httpBody else { throw HoursError.server }
+        // Named organizers use just their authenticated WuMind session.
+        guard let credential = Keychain.wuMindGatewayAdminSecret(for: origin)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !credential.isEmpty else { return request }
+        let epoch = String(Int(Date().timeIntervalSince1970))
+        let input = ["wumind-hours-v1", epoch, "POST", origin + "/v1/hours/" + action,
+                     DutyHoursFiles.hash(Data(authorization.utf8)), DutyHoursFiles.hash(body)].joined(separator: "\n")
+        let key = SymmetricKey(data: Data(credential.utf8))
+        let signature = HMAC<SHA256>.authenticationCode(for: Data(input.utf8), using: key)
+        let proof = signature.map { String(format: "%02x", $0) }.joined()
+        var signed = request
+        signed.setValue(epoch + "." + proof, forHTTPHeaderField: "X-WuMind-Hours-Proof")
+        return signed
+    }
+    #endif
+
+    private func send(_ request: URLRequest, action: String) async throws -> Data {
+        #if HOURS_CLOUDBASE_TRIAL
+        let request = try await authorizedRequest(request, action: action)
+        #endif
+        try await validate()
+        guard let url = request.url else { throw HoursError.server }
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpShouldSetCookies = false
@@ -344,9 +428,11 @@ struct DutyHoursConnection: Sendable {
         switch http.statusCode {
         case 200...299: break
         case 400 where action == "extend": throw HoursError.deadline
-        case 401, 403: throw HoursError.account
-        case 404 where action == "delete" && item.status == nil: return item
-        case 404: throw Problem(errorDescription: "没有找到该任务，请核对创建账号和工时服务版本。")
+        case 401: throw HoursError.account
+        case 403: throw HoursError.permission
+        case 404 where action == "access": throw HoursError.server
+        case 503 where action == "access": throw HoursError.server
+        case 404: throw RequestFailure.missing
         case 409: throw Problem(errorDescription: "任务状态已变化，请刷新后再操作。")
         case 410: throw Problem(errorDescription: "填报链接已截止或已过期，请刷新查看本机记录。")
         case 413: throw HoursError.limit
@@ -354,14 +440,6 @@ struct DutyHoursConnection: Sendable {
         case 429: throw Problem(errorDescription: "操作频繁，请稍后再试。")
         default: throw HoursError.network
         }
-        if action == "delete" {
-            guard (try? JSONDecoder().decode([String: Bool].self, from: bytes))?["ok"] == true else {
-                throw HoursError.network
-            }
-            return item
-        }
-        let next = try decoded(bytes, for: item)
-        if action == "enhance" && !next.enhanced { throw HoursError.upgrade }
-        return next
+        return bytes
     }
 }

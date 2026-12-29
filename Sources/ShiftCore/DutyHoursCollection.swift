@@ -77,6 +77,7 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         case badFile = "请使用上级下发的空白 .xlsx 文件，大小不要超过 8 MB。"
         case limit = "超出填报范围，请按部门分表。每份最多 200 人、3000 行，每人 200 行。"
         case account = "请先在 WuMind 登录本机内置通道，再用原部门账号打开。"
+        case permission = "请核对值班管理员身份和部门审批。若已通过，请在 WuMind「网关与诊断」检查当前测试网关的管理凭据，并开启系统自动时间。"
         case server = "当前版本未连接工时填报服务，请联系管理员。"
         case local = "本机原表或凭据不可用，请解锁设备并检查剩余空间。"
         case network = "暂时无法确认结果，请检查网络并刷新。重试创建会沿用同一任务。"
@@ -324,6 +325,25 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         return Double(amount) / 100
     }
 
+    /// Month selection is a projection of the existing workbook. Never sort
+    /// its columns or split a single submitted response into separate tasks.
+    func monthIndex(_ key: String?) -> Int? {
+        guard let key else { return nil }
+        return months.firstIndex { $0.key == key }
+    }
+
+    func displayedColumns(for key: String?) -> [Int] {
+        if key == nil { return Array(months.indices) }
+        guard let index = monthIndex(key) else { return [] }
+        return [index]
+    }
+
+    /// Preserve the distinction between a submitted zero and a missing value.
+    func reportedDays(for person: Participant, in key: String) -> Double? {
+        guard let index = monthIndex(key), let item = submission(person), item.accepted else { return nil }
+        return Double(item.hundredths(index)) / 100
+    }
+
     mutating func index(_ workbook: DutyHoursWorkbook) throws {
         let groups = Dictionary(grouping: workbook.lines, by: \.employeeID)
         guard workbook.months == months, groups.count == participants.count,
@@ -548,5 +568,35 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
             }
         }
         return result
+    }
+}
+
+/// A local, read-only index of one signed-in organizer's existing records.
+/// Two files covering the same month are different collections, even if they
+/// have the same name. Never combine totals, approvals or export snapshots.
+struct DutyHoursHistory {
+    private let tasksByMonth: [String: [DutyHoursCollection]]
+    let years: [String]
+    let keys: [String]
+
+    init(_ tasks: [DutyHoursCollection]) {
+        var index: [String: [DutyHoursCollection]] = [:]
+        for task in tasks.sorted(by: { $0.created == $1.created ? $0.id < $1.id : $0.created > $1.created }) {
+            for month in task.months {
+                index[month.key, default: []].append(task)
+            }
+        }
+        tasksByMonth = index
+        let periods = index.keys.sorted(by: >)
+        keys = periods
+        years = Set(periods.map { String($0.prefix(4)) }).sorted(by: >)
+    }
+
+    func months(in year: String) -> [String] {
+        keys.filter { $0.hasPrefix(year + "-") }
+    }
+
+    func tasks(in month: String) -> [DutyHoursCollection] {
+        tasksByMonth[month] ?? []
     }
 }

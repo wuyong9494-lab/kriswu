@@ -14,6 +14,15 @@ final class SatOpsAccount: ObservableObject {
 
     init(app: AppStore) { self.app = app }
 
+    /// Cross-screen lookups must never fall back to a stored planner or a name match.
+    var approvedWorkspace: WeeklyPlannerWorkspace? {
+        guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
+              let workspace, workspace.isSatOps, workspace.weeklyPlannerSignedIn, !workspace.weeklyPlannerNeedsRelogin,
+              let me = workspace.weeklyPlannerMe, me.usesServerRolesOnly, me.approved, me.active, !me.deleted
+        else { return nil }
+        return workspace
+    }
+
     func login(username: String, password: String, trustedNetwork: Bool) async {
         let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trustedNetwork, !name.isEmpty, !password.isEmpty, !busy, workspace == nil,
@@ -128,15 +137,17 @@ struct DepartmentPlannerView: View {
 
 /// The simulator uses the native tabs with a local sample only. It cannot
 /// sign in, post to SatOps, or change the saved WorkBuddy account.
-private struct DepartmentPlannerDemo: View {
+struct DepartmentPlannerDemo: View {
+    let initialTab: WeeklyPlannerView.PlannerTab
     @StateObject private var workspace: WeeklyPlannerWorkspace
-    init(app: AppStore) {
+    init(app: AppStore, initialTab: WeeklyPlannerView.PlannerTab = .dashboard) {
+        self.initialTab = initialTab
         _workspace = StateObject(wrappedValue: WeeklyPlannerWorkspace(
             app: app, satOps: SatOpsPlannerClient(), snapshot: WeeklyPlannerFormatter.demoSnapshot()
         ))
     }
     var body: some View {
-        WeeklyPlannerView().environmentObject(workspace)
+        WeeklyPlannerView(initialTab: initialTab).environmentObject(workspace)
     }
 }
 

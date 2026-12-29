@@ -156,33 +156,16 @@ enum NotificationService {
                                                     trigger: UNCalendarNotificationTrigger(dateMatching: c, repeats: false)))
     }
 
-    /// 下一个周一早上 9 点提醒我在 WorkBuddy里还有哪些待推进事项（单次触发，避免旧任务列表每周循环播报）。
-    static func scheduleMeetingReminder(_ titles: [String], fireDate: Date? = nil) async {
-        let id = "meeting-mine"
-        guard !titles.isEmpty else {
-            center.removePendingNotificationRequests(withIdentifiers: [id])
-            return
-        }
-        let targetDate = fireDate ?? nextMondayMorning(after: Date())
-        let content = UNMutableNotificationContent()
-        content.title = "📋 WorkBuddy 本周还有 \(titles.count) 项待推进"
-        content.body = titles.prefix(3).map { "· " + $0 }.joined(separator: "\n")
-            + (titles.count > 3 ? "\n· 还有 \(titles.count - 3) 项" : "")
-        content.sound = .default
-        content.userInfo = ["route": "meetingMine"]
-        var comps = Calendar.app.dateComponents([.year, .month, .day, .hour, .minute], from: targetDate)
-        comps.calendar = Calendar(identifier: .gregorian)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+    /// Also remove reminders already delivered by an older installation.
+    /// No permission prompt is necessary to remove this one retired notification.
+    static func retireLegacyMeetingReminder() {
+        let ids = ["meeting-mine"]
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
     }
 
-    /// 计算下一个（或今天 9 点前的）周一 09:00
-    static func nextMondayMorning(after now: Date, calendar: Calendar = .app) -> Date {
-        let target = DateComponents(hour: 9, minute: 0, weekday: 2)
-        if let next = calendar.nextDate(after: now, matching: target, matchingPolicy: .nextTime) {
-            return next
-        }
-        return now.addingTimeInterval(7 * 86_400)
+    static func isLegacyMeetingReminder(_ request: UNNotificationRequest) -> Bool {
+        request.identifier == "meeting-mine" || (request.content.userInfo["route"] as? String) == "meetingMine"
     }
 
     /// 每天到点提醒发数传计划：登记未来 7 天滚动提醒（今天已发则跳过今天），避免数天未开 App 漏提醒
@@ -388,18 +371,16 @@ enum NotificationService {
             .map { (date: $0.0, title: $0.1) }
     }
 
-    /// 诊断页明确区分排班、数传计划、周会与每日任务提醒，避免只数 shift- 而漏报。
-    static func otherReminderDates() async -> (plan: Date?, meeting: Date?, taskDeadline: Date?) {
+    /// 诊断页明确区分排班、数传计划与每日任务提醒，避免只数 shift- 而漏报。
+    static func otherReminderDates() async -> (plan: Date?, taskDeadline: Date?) {
         let requests = await center.pendingNotificationRequests()
         let nextPlan = requests.filter { $0.identifier == "pass-plan" || $0.identifier.hasPrefix("pass-plan-") }
             .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
             .min()
-        let nextMeeting = requests.first(where: { $0.identifier == "meeting-mine" })
-            .flatMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
         let nextTaskDeadline = requests.filter { $0.identifier.hasPrefix("task-deadline-") && !$0.identifier.hasPrefix("task-deadline-followup-") }
             .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
             .min()
-        return (plan: nextPlan, meeting: nextMeeting, taskDeadline: nextTaskDeadline)
+        return (plan: nextPlan, taskDeadline: nextTaskDeadline)
     }
 
     static let tasksCategory = "shift-tasks"

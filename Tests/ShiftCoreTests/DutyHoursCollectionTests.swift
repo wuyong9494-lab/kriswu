@@ -20,6 +20,75 @@ final class DutyHoursCollectionTests: XCTestCase {
             .init(ref: "b", version: 1, submittedAt: 1, returned: false, values: [[21, 22]]), a])
     }
 
+    func testHistorySelectsActualPeriodsAndKeepsOverlappingWorkbooksSeparate() throws {
+        let baseline = fixture()
+        func make(_ id: String, _ months: [String], created: TimeInterval, days: [Double]) throws -> TaskFile {
+            let columns = months.map { DutyHoursWorkbook.Month(key: $0, days: 23) }
+            var file = TaskFile(invitation: .init(id: id, months: columns, deadline: 500, members: []),
+                                participants: [.init(id: "a", name: "甲", employeeID: "0011", rows: [4])],
+                                created: Date(timeIntervalSince1970: created), digest: id, originalName: baseline.originalName)
+            try file.receive(.init(id: id, deadline: 500, closed: id == "older", members: [received(1, [days])]))
+            return try JSONDecoder().decode(TaskFile.self, from: JSONEncoder().encode(file)).restored()
+        }
+        let older = try make("older", ["2027-01", "2026-11"], created: 10, days: [7, 15])
+        let newer = try make("newer", ["2026-11", "2027-02"], created: 20, days: [18, 2])
+        let history = DutyHoursHistory([older, newer])
+        XCTAssertEqual(history.years, ["2027", "2026"])
+        XCTAssertEqual(history.months(in: "2027"), ["2027-02", "2027-01"])
+        XCTAssertEqual(history.months(in: "2026"), ["2026-11"])
+        XCTAssertTrue(history.tasks(in: "2026-12").isEmpty)
+        let tasks = history.tasks(in: "2026-11")
+        XCTAssertEqual(tasks.map(\.id), ["newer", "older"])
+        XCTAssertEqual(try tasks.map { try $0.total(XCTUnwrap($0.monthIndex("2026-11"))) }, [18, 15])
+        XCTAssertEqual(tasks.map(\.exportKind), [.cached, .full])
+        XCTAssertEqual(older.displayedColumns(for: "2026-11"), [1])
+        XCTAssertEqual(older.displayedColumns(for: nil), [0, 1])
+        XCTAssertEqual(older.displayedColumns(for: "2027-02"), [])
+        XCTAssertEqual(try older.mappedValues(), [4: [7, 15]])
+        XCTAssertTrue(DutyHoursHistory([]).years.isEmpty)
+    }
+
+    func testTwelveMonthHistoryDoesNotMutateTheTypedWorkbookOrderOrSubmission() throws {
+        let keys = (1...12).map { String(format: "2026-%02d", $0) }
+        let columns = keys.map { DutyHoursWorkbook.Month(key: $0, days: 23) }
+        let invitation = TaskFile.Invitation(id: "demo", months: columns, deadline: 500, members: [])
+        let person = TaskFile.Participant(id: "a", name: "测试", employeeID: "0001", rows: [8])
+        var yearly = TaskFile(invitation: invitation, participants: [person], created: Date(),
+                              digest: "sample", originalName: "sample.xlsx")
+        let values = (1...12).map { Double($0) + 0.25 }
+        try yearly.receive(.init(id: yearly.id, deadline: 500, closed: true,
+                                 members: [received(1, [values])]))
+        let history = DutyHoursHistory([try yearly.restored()])
+        XCTAssertEqual(history.months(in: "2026"), Array(keys.reversed()))
+        for (index, key) in keys.enumerated() {
+            let task = try XCTUnwrap(history.tasks(in: key).first)
+            XCTAssertEqual(task.displayedColumns(for: key), [index])
+            XCTAssertEqual(task.reportedDays(for: person, in: key), values[index])
+            XCTAssertEqual(task.count, 1)
+            XCTAssertEqual(try task.mappedValues(), [8: values])
+            XCTAssertEqual(task.lastSync, yearly.lastSync)
+        }
+        XCTAssertTrue(DutyHoursHistory([]).tasks(in: keys[0]).isEmpty)
+    }
+
+    func testMonthlyRosterPreservesZeroAndExcludesUnsubmittedOrReturnedRows() throws {
+        var file = fixture()
+        let a = file.participants[0], b = file.participants[1]
+        XCTAssertNil(file.reportedDays(for: a, in: "2026-12"))
+        try file.receive(snapshot(received(1, [[0, 1.25], [0, 2.10]])))
+        XCTAssertEqual(file.reportedDays(for: a, in: "2026-11"), 0)
+        XCTAssertEqual(file.reportedDays(for: a, in: "2026-12"), 3.35)
+        XCTAssertEqual(file.reportedDays(for: b, in: "2026-12"), 22)
+        XCTAssertNil(file.reportedDays(for: a, in: "2026-10"))
+        try file.receive(snapshot(received(2, returned: true)))
+        XCTAssertNil(file.reportedDays(for: a, in: "2026-11"))
+        var unreadable = received(3)
+        unreadable.unreadable = true
+        try file.receive(snapshot(unreadable))
+        XCTAssertNil(file.reportedDays(for: a, in: "2026-12"))
+        XCTAssertEqual(file.total(1), 22)
+    }
+
     func testGroupInvitationHasOnlyPeriodBeijingDeadlineAndOriginalLink() throws {
         var file = fixture()
         try file.receive(snapshot(received(), deadline: 1_799_110_860))

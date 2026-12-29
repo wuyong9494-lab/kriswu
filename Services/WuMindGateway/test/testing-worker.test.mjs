@@ -218,3 +218,65 @@ test("Only the test Worker handles hours, with owner auth and no billing calls",
   assert.deepEqual(summary.members[0].values,[[22]]);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ledger").get().n,0);
 });
+
+test("Testing requires explicit administrator mode, a live internal identity and an exact signed hours request", async t => {
+  const {createHash,createHmac,randomBytes}=await import("node:crypto");
+  const {sqlite,env}=fixture(t);
+  const key=randomBytes(32).toString("hex");
+  env.ADMIN_SECRET=key;
+  const sha=data=>createHash("sha256").update(data).digest("hex");
+  const enroll=slot=>{
+    const session=crypto.randomUUID();
+    sqlite.prepare("INSERT INTO users(id,token_hash,registered_role) VALUES(?,?,?)")
+      .run("WM-00000"+slot,sha(session),slot===3?"externalUser":"admin");
+    return "Bearer "+session;
+  };
+  const first=enroll(1), second=enroll(2), external=enroll(3);
+  const base=origin+"/v1/hours/";
+  const now=Math.floor(Date.now()/1000);
+  const sign=(action="access",body="{}",user=first,stamp=now)=>{
+    const input=["wumind-hours-v1",stamp,"POST",base+action,sha(user),sha(body)].join("\n");
+    return stamp+"."+createHmac("sha256",key).update(input).digest("hex");
+  };
+  const send=(action="access",body="{}",user=first,proof=sign(action,body,user),extra={})=>{
+    const headers={"Content-Type":"application/json","Authorization":user,"X-WuMind-Hours-Proof":proof,...extra};
+    return worker.fetch(new Request(base+action,{method:"POST",headers,body}),env);
+  };
+  const ready=async()=> (await (await call(env,"/v1/hours/ready")).json()).organizerPolicy;
+  assert.equal(await ready(),"unavailable");
+  assert.equal((await send()).status,503);
+  env.DUTY_HOURS_AUTH_MODE="gateway-admin-v1";
+  assert.equal(await ready(),"gateway-admin-v1");
+  assert.equal((await send("access","{}","")).status,401);
+  assert.equal((await send("access","{}",first,"",{"X-WuMind-Admin-Secret":key})).status,403);
+  assert.equal((await send("access","{}",first,sign("access","{}",first,now-120))).status,403);
+  assert.equal((await send("access","{}",first,sign("access","{}",first,now+120))).status,403);
+  assert.equal((await send("access","{}",second,sign())).status,403);
+  assert.equal((await send("access","{}",external)).status,403);
+  assert.equal((await send("status","{}",first,sign())).status,403);
+  assert.equal((await send("access",'{"role":"admin"}',first,sign())).status,403);
+  assert.equal((await send("access","{}",first,sign(),{Origin:"https://example.invalid"})).status,403);
+  assert.equal((await send("access","a".repeat(65537))).status,403);
+  assert.deepEqual(await (await send()).json(),{organizer:true});
+  const id="c".repeat(32);
+  const invite={id,deadline:now+3600,months:[{key:"2026-09",days:22}],
+    members:[{ref:"b".repeat(32),proof:"a".repeat(64),box:Buffer.alloc(36).toString("base64"),count:1}]};
+  assert.equal((await send("create",JSON.stringify(invite))).status,200);
+  const status=JSON.stringify({id});
+  assert.equal((await send("status",status)).status,200);
+  assert.equal((await send("status",status,second)).status,404);
+  assert.equal((await send("delete",status,first,sign("status",status))).status,403);
+  env.DUTY_HOURS_ADMIN_IDS="WM-000002";
+  assert.equal(await ready(),"enrolled-v1");
+  assert.equal((await send()).status,403);
+  env.DUTY_HOURS_ADMIN_IDS="";
+  assert.equal(await ready(),"unavailable");
+  assert.equal((await send()).status,503);
+  delete env.DUTY_HOURS_ADMIN_IDS;
+  env.ADMIN_SECRET=crypto.randomUUID();
+  assert.equal((await send()).status,403);
+  delete env.ADMIN_SECRET;
+  assert.equal(await ready(),"unavailable");
+  assert.equal((await send()).status,503);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ledger").get().n,0);
+});

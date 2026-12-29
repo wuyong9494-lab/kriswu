@@ -53,7 +53,8 @@ class DeploymentTests(unittest.TestCase):
                 deploy.version_info(self.reader, self.target, self.new)
         self.activate.assert_not_called()
 
-    def run_update(self, active=None, current=None, previous=(9, {}, False), origin=None, module=None):
+    def run_update(self, active=None, current=None, previous=(9, {}, False), origin=None, module=None,
+                   allow_new_selector=False):
         after = replace(self.target, version=self.new)
         def fetch(url):
             self.assertTrue(url.startswith(deploy.TEST_ORIGIN + "/v1/"))
@@ -63,7 +64,78 @@ class DeploymentTests(unittest.TestCase):
         with patch.object(deploy, "isolated_target", side_effect=current or [self.target, after]), \
              patch.object(deploy, "active_version", side_effect=active or [self.new, self.old]):
             return deploy.update(self.reader, self.writer, {}, origin or self.target, previous,
-                                 module or deploy.module_bytes(), fetch=fetch, sleep=lambda _: None)
+                                 module or deploy.module_bytes(), fetch=fetch, sleep=lambda _: None,
+                                 allow_new_selector=allow_new_selector)
+
+    def gateway_admin(self, existing=False):
+        self.bindings[1]["name"] = "ADMIN_SECRET"
+        self.target = replace(self.target, bindings=frozenset((b["name"], b["type"]) for b in self.bindings))
+        selector = {"type": "plain_text", "name": "DUTY_HOURS_AUTH_MODE", "text": "gateway-admin-v1"}
+        self.bindings.append(selector)
+        after = replace(self.target, version=self.new, bindings=self.target.bindings | {deploy.SELECTOR_BINDING})
+        if existing:
+            self.target = replace(self.target, bindings=after.bindings)
+        self.policy = {"organizerPolicy": "gateway-admin-v1"}
+        return [self.target, after]
+
+    def test_selector_only_added_on_explicit_deployment_with_secret(self):
+        current = self.gateway_admin()
+        with self.assertRaises(FlightError):
+            self.run_update()
+        for wrong in (("DUTY_HOURS_ADMIN_IDS","plain_text"), ("DUTY_HOURS_AUTH_MODE","secret_text")):
+            with self.assertRaises(FlightError):
+                self.run_update(origin=replace(self.target, bindings=self.target.bindings | {wrong}),
+                                allow_new_selector=True)
+        with self.assertRaises(FlightError):
+            self.run_update(origin=replace(self.target, bindings=frozenset({("ADMIN_SECRET", "plain_text")})),
+                            allow_new_selector=True)
+        self.writer.post.assert_not_called()
+        with patch("wumind_testflight.check_anonymous_access") as probe:
+            self.assertTrue(self.run_update(current=current, allow_new_selector=True))
+            probe.assert_called_once_with()
+        metadata = json.loads(self.writer.post.call_args.kwargs["files"]["metadata"][1])
+        self.assertEqual(metadata["bindings"], [
+            {"type":"inherit", "name":name} for name in ["ADMIN_SECRET", "DB", "TEST_SETTING"]
+        ] + [self.bindings[-1]])
+
+    def test_existing_selector_is_inherited_and_roster_has_priority(self):
+        current = self.gateway_admin(existing=True)
+        with patch("wumind_testflight.check_anonymous_access") as probe:
+            self.assertTrue(self.run_update(current=current, allow_new_selector=True))
+            probe.assert_called_once_with()
+        metadata = json.loads(self.writer.post.call_args.kwargs["files"]["metadata"][1])
+        self.assertTrue(all(binding["type"] == "inherit" for binding in metadata["bindings"]))
+        roster = self.target.bindings | {("DUTY_HOURS_ADMIN_IDS","secret_text")}
+        self.assertEqual(deploy.organizer_policy(replace(self.target, bindings=roster), True), "enrolled-v1")
+        self.assertFalse(self.run_update(origin=replace(self.target, bindings=roster), previous=(9, {}, True)))
+
+    def test_staged_selector_must_be_exact(self):
+        current = self.gateway_admin()
+        for change in ({"text": "unknown"}, {"type": "secret_text"}, {"name": "OTHER"}):
+            with patch.dict(self.bindings[-1], change), self.assertRaises(FlightError):
+                self.run_update(current=current, allow_new_selector=True)
+        self.bindings.pop()
+        with self.assertRaises(FlightError):
+            self.run_update(current=current, allow_new_selector=True)
+        self.activate.assert_not_called()
+
+    def test_unexpected_selector_or_anonymous_grant_rolls_back(self):
+        current = self.gateway_admin()
+        for mode in ("enrolled-v1", "gateway-admin-v1"):
+            self.policy = {"organizerPolicy": mode}
+            self.activate.reset_mock()
+            with patch("wumind_testflight.check_anonymous_access", side_effect=FlightError("grant")) as probe, \
+                 self.assertRaisesRegex(FlightError, "restored"):
+                self.run_update(current=current, allow_new_selector=True)
+            self.assertEqual(probe.call_count, 3 if mode == "gateway-admin-v1" else 0)
+            self.assertEqual([c.kwargs["versions"][0]["version_id"] for c in self.activate.call_args_list],
+                             [self.new, self.old])
+
+    def test_missing_selector_after_switch_rolls_back(self):
+        self.gateway_admin()
+        with self.assertRaisesRegex(FlightError, "restored"):
+            self.run_update(allow_new_selector=True)
+        self.assertEqual(self.activate.call_count, 2)
 
     def test_no_writes_for_already_reviewed_invalid_bundle_or_origin(self):
         self.assertTrue(self.run_update(previous=(9, {}, True)))

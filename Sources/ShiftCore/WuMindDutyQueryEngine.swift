@@ -162,7 +162,8 @@ public enum WuMindDutyQueryEngine {
         public let workloadSummary: String?
         public let nextTelemetrySummary: String?
         public let passPlanSummary: String?
-        public let meetingOpenSummaries: [String]
+        /// nil means there is no verified session or current snapshot. Only [] confirms no items.
+        public let meetingOpenSummaries: [String]?
         public let siteNotices: [String]
         public let groupNotes: [String: String]
         public let workLogTodayCount: Int
@@ -192,7 +193,7 @@ public enum WuMindDutyQueryEngine {
             workloadSummary: String? = nil,
             nextTelemetrySummary: String? = nil,
             passPlanSummary: String? = nil,
-            meetingOpenSummaries: [String] = [],
+            meetingOpenSummaries: [String]? = nil,
             siteNotices: [String] = [],
             groupNotes: [String: String] = [:],
             workLogTodayCount: Int = 0
@@ -596,26 +597,36 @@ public enum WuMindDutyQueryEngine {
                 sections.append(sec)
 
             case .meeting:
-                let status: QueryStatus = snapshot.meetingOpenSummaries.isEmpty ? .checkedEmpty : .confirmed
-                let call = DutyToolCallRecord(
+                let issues = snapshot.meetingOpenSummaries ?? []
+                let status: QueryStatus
+                let headline: String
+                if snapshot.meetingOpenSummaries == nil {
+                    status = .unauthorizedOrUnconnected
+                    headline = "周会记录未确认，请登录部门周工作台，确认账号已获批准并刷新。"
+                } else if issues.isEmpty {
+                    status = .checkedEmpty
+                    headline = "已查部门周工作台，本周没有待推进的工作。"
+                } else {
+                    status = .confirmed
+                    headline = "部门周工作台本周有 \(issues.count) 项待推进工作。"
+                }
+                toolCalls.append(DutyToolCallRecord(
                     toolName: "duty_meeting_issues_lookup",
                     arguments: ["date": dateStr],
-                    sourceName: "App 周会问题追踪",
+                    sourceName: "部门周工作台",
                     status: status,
-                    returnedCount: snapshot.meetingOpenSummaries.count,
-                    summary: status == .confirmed ? "共 \(snapshot.meetingOpenSummaries.count) 条未解决周会问题" : "当前无未解决周会问题"
-                )
-                let sec = DutyAnswerSection(
+                    returnedCount: issues.count,
+                    summary: headline
+                ))
+                sections.append(DutyAnswerSection(
                     topic: .meeting,
-                    title: "周会未解决问题",
+                    title: "周会待推进工作",
                     dateLabel: dateStr,
                     status: status,
-                    sourceLabel: "App 周会问题追踪",
-                    headline: status == .confirmed ? "当前挂起 \(snapshot.meetingOpenSummaries.count) 项未解决周会问题" : "已查周会记录，当前确无未解决问题",
-                    details: Array(snapshot.meetingOpenSummaries.prefix(8))
-                )
-                toolCalls.append(call)
-                sections.append(sec)
+                    sourceLabel: "部门周工作台",
+                    headline: headline,
+                    details: Array(issues.prefix(8))
+                ))
 
             case .noticesAndGroupNotes:
                 let hasAny = !snapshot.siteNotices.isEmpty || !snapshot.groupNotes.isEmpty

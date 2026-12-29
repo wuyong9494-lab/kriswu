@@ -311,6 +311,29 @@ final class WuMindDutyQueryEngineTests: XCTestCase {
         }
     }
 
+    func testMeetingRequiresVerifiedSnapshotBeforeReportingEmpty() {
+        func query(_ summaries: [String]?) -> WuMindDutyQueryEngine.DutyAnswerSection? {
+            let snapshot = WuMindDutyQueryEngine.DutyDataSnapshot(
+                rosterSource: .available(sourceName: "测试排班"),
+                leaveAuthoritySource: .unavailable(reason: "未接入"),
+                tripAuthoritySource: .unavailable(reason: "未接入"),
+                meetingOpenSummaries: summaries
+            )
+            return WuMindDutyQueryEngine.execute(
+                prompt: "本周有哪些周会问题", snapshot: snapshot,
+                now: shanghaiDate(), activeModelLabel: "本地"
+            )?.section(for: .meeting)
+        }
+        let missing = query(nil)
+        XCTAssertEqual(missing?.status, .unauthorizedOrUnconnected)
+        XCTAssertTrue(missing?.headline.contains("登录部门周工作台") == true)
+        XCTAssertEqual(query([])?.status, .checkedEmpty)
+        let populated = query((1...10).map { "示例工作 \($0)" })
+        XCTAssertEqual(populated?.status, .confirmed)
+        XCTAssertTrue(populated?.headline.contains("10 项") == true)
+        XCTAssertEqual(populated?.details.count, 8)
+    }
+
     /// 11. Broader Duty App questions (workload, forecast, pass-plan, meetings, notices, work log) all work.
     func testAllDutyAppDomainsCovered() {
         let snap = WuMindDutyQueryEngine.DutyDataSnapshot(
