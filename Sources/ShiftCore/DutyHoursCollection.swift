@@ -112,12 +112,52 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         lastSync = Date()
     }
 
-    func mappedValues() throws -> [Int: [Double]] {
-        guard complete else { throw Failure.unfinished }
+    enum ExportKind { case progress, full, cached }
+
+    var exportKind: ExportKind {
+        if expired && status?.closed != true { return .cached }
+        return complete ? .full : .progress
+    }
+
+    var exportName: String {
+        let url = URL(fileURLWithPath: originalName)
+        if exportKind == .full { return url.lastPathComponent }
+        let label = exportKind == .cached ? "本机记录" : "进度"
+        let suffix = "_\(label)_\(count)人共\(participants.count)人.xlsx"
+        var stem = url.deletingPathExtension().lastPathComponent
+        while stem.utf8.count + suffix.utf8.count > 255 && !stem.isEmpty { stem.removeLast() }
+        return stem + suffix
+    }
+
+    /// Check the whole roster against the original, even for blank rows.
+    /// Only the accepted submissions can contribute values to a progress file.
+    func exportWorkbook(_ workbook: DutyHoursWorkbook, kind: ExportKind) throws -> Data {
+        guard let status, workbook.months == months, kind == exportKind else { throw Failure.mismatch }
+        let groups = Dictionary(grouping: workbook.lines, by: \.employeeID)
+        guard groups.count == participants.count,
+              Set(participants.map(\.employeeID)).count == participants.count,
+              Set(participants.map(\.id)).count == participants.count,
+              invitation.members.count == participants.count else { throw Failure.mismatch }
+        for (person, entry) in zip(participants, invitation.members) {
+            guard person.id == entry.ref, person.rows.count == entry.count,
+                  let lines = groups[person.employeeID], lines.first?.name == person.name,
+                  lines.map(\.row) == person.rows else { throw Failure.mismatch }
+        }
+        // A task decoded from disk must pass the same checks as a live response.
+        var verified = self
+        try verified.receive(status)
+        return try workbook.export(values: verified.mappedValues(allowPartial: kind != .full))
+    }
+
+    func mappedValues(allowPartial: Bool = false) throws -> [Int: [Double]] {
+        guard status != nil, complete || allowPartial else { throw Failure.unfinished }
         var result: [Int: [Double]] = [:]
         for person in participants {
-            guard let item = submission(person), item.accepted, let values = item.values,
-                  values.count == person.rows.count else { throw Failure.mismatch }
+            guard let item = submission(person) else { throw Failure.mismatch }
+            if allowPartial && !item.accepted { continue }
+            guard item.accepted, let values = item.values, values.count == person.rows.count else {
+                throw Failure.mismatch
+            }
             for (row, fields) in zip(person.rows, values) {
                 guard result.updateValue(fields, forKey: row) == nil else { throw Failure.mismatch }
             }

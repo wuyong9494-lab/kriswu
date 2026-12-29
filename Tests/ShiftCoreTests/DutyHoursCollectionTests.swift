@@ -46,6 +46,18 @@ final class DutyHoursCollectionTests: XCTestCase {
         XCTAssertEqual(file.total(0), 42)
     }
 
+    func testExpiredUnsealedExportNeverHasFinalFilename() throws {
+        var file = fixture()
+        try file.receive(snapshot(received(0, nil)))
+        XCTAssertEqual(file.exportKind, .cached)
+        XCTAssertEqual(file.exportName, "sample_本机记录_1人共2人.xlsx")
+        try file.receive(snapshot(received()))
+        XCTAssertEqual(file.exportName, "sample_本机记录_2人共2人.xlsx")
+        try file.receive(snapshot(received(), closed: true))
+        XCTAssertEqual(file.exportKind, .full)
+        XCTAssertEqual(file.exportName, file.originalName)
+    }
+
     func testInvalidSnapshotsNeverReplaceVerifiedResults() throws {
         var file = fixture()
         try file.receive(snapshot(received()))

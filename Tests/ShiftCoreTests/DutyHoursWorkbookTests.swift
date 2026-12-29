@@ -62,6 +62,46 @@ final class DutyHoursWorkbookTests: XCTestCase {
         XCTAssertTrue(String(decoding: untouched, as: UTF8.self).contains(#"<c r="J4" s="21"/>"#))
     }
 
+    func testTaskExportsPartialThenFullWithoutChangingCollection() throws {
+        typealias File = DutyHoursCollection
+        let original = archive(sample)
+        let book = try Book(data: original)
+        let deadline = Int(Date().timeIntervalSince1970) + 86400
+        func task(_ rows: [Int] = [4, 8]) -> File {
+            let invitation = File.Invitation(id: "demo", months: book.months, deadline: deadline, members: [
+                .init(ref: "a", proof: "", box: "", count: 2), .init(ref: "b", proof: "", box: "", count: 1)
+            ])
+            return File(invitation: invitation, participants: [
+                .init(id: "a", name: "同名测试", employeeID: "0010", rows: rows),
+                .init(id: "b", name: "同名测试", employeeID: "0020", rows: [5])
+            ], created: Date(), digest: "demo", originalName: "部门.xlsx")
+        }
+        let pending = File.Submission(ref: "a", version: 0, submittedAt: 0, returned: false, values: nil)
+        let accepted = File.Submission(ref: "b", version: 1, submittedAt: 1, returned: false, values: [[21, 23]])
+        let partial = File.Status(id: "demo", deadline: deadline, closed: false, members: [accepted, pending])
+        var file = task()
+        XCTAssertThrowsError(try file.exportWorkbook(book, kind: .progress))
+        try file.receive(partial)
+        XCTAssertEqual(file.exportName, "部门_进度_1人共2人.xlsx")
+        XCTAssertThrowsError(try file.exportWorkbook(book, kind: .full))
+        let progress = try file.exportWorkbook(book, kind: .progress)
+        XCTAssertEqual(progress, try book.export(values: [5: [21, 23]]))
+        XCTAssertFalse(file.closed)
+        var misplaced = task([8, 4])
+        try misplaced.receive(partial)
+        XCTAssertThrowsError(try misplaced.exportWorkbook(book, kind: .progress))
+
+        let returned = File.Submission(ref: "b", version: 2, submittedAt: 0, returned: true, values: [[21, 23]])
+        try file.receive(.init(id: "demo", deadline: deadline, closed: false, members: [pending, returned]))
+        XCTAssertEqual(try file.exportWorkbook(book, kind: .progress), original)
+        let a = File.Submission(ref: "a", version: 1, submittedAt: 3, returned: false, values: [[0, 1], [21, 22]])
+        let b = File.Submission(ref: "b", version: 3, submittedAt: 3, returned: false, values: [[20, 23]])
+        try file.receive(.init(id: "demo", deadline: deadline, closed: false, members: [a, b]))
+        XCTAssertEqual(file.exportName, "部门.xlsx")
+        XCTAssertEqual(try file.exportWorkbook(book, kind: .full),
+                       try book.export(values: [4: [0, 1], 5: [20, 23], 8: [21, 22]]))
+    }
+
     func testRejectUnknownRowsInvalidMonthsAndDays() throws {
         let book = try Book(data: archive(sample))
         for invalid: [Int:[Double]] in [[0:[1,2]], [6:[1,2]], [4:[1]], [4:[1,2,3]], [4:[32,0]],

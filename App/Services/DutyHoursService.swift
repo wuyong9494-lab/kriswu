@@ -128,16 +128,19 @@ enum DutyHoursFiles {
         return try DutyHoursWorkbook(data: data)
     }
 
-    static func export(_ item: DutyHoursCollection, scope: String) throws -> URL {
+    static func export(_ item: DutyHoursCollection, scope: String, kind: DutyHoursCollection.ExportKind) throws -> URL {
         let workbook = try readOriginal(item, scope: scope)
-        let values = try item.mappedValues()
-        guard Set(workbook.lines.map(\.row)) == Set(values.keys) else { throw HoursError.mismatch }
-        let output = try workbook.export(values: values)
+        let output = try item.exportWorkbook(workbook, kind: kind)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DutyHours-" + randomID(), isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent(URL(fileURLWithPath: item.originalName).lastPathComponent)
-        try output.write(to: url, options: [.atomic, .completeFileProtection])
-        return url
+        let url = dir.appendingPathComponent(item.exportName)
+        do {
+            try output.write(to: url, options: [.atomic, .completeFileProtection])
+            return url
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw HoursError.local
+        }
     }
 }
 

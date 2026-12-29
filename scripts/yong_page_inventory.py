@@ -73,7 +73,7 @@ KINDS = {
 # Independent layout states rendered without a sheet or navigation link.
 STATES = {
     'DutyHoursView':['首次连接','本机任务','创建重试'],
-    'HoursDetail':['待提交','需核对','分享填报链接','复制群链接','项目明细','退回重填','延长截止时间','按原表导出 Excel'],
+    'HoursDetail':['待提交','需核对','分享填报链接','复制群链接','项目明细','退回重填','延长截止时间','按原表导出 Excel','生成 Excel'],
     'WuMindShortDramaView': ['剧本', '角色场景', '分镜', '剪辑', '成片'],
     'WuMindPPTStudioView':['新建演示文稿', '当前页预览', '大纲', '本页编辑', '导出与分享'],
     'WuMindSpatial3DStudioView':['场景视口','创作','已选对象','交付文件','场景层级'],
@@ -146,7 +146,7 @@ CHANGES = {
     'DepartmentPlannerView':'独立部门服务会话，登录后显示工时填报和现有工作模块',
     'DutyHoursView':'本机分账号管理原表和填报任务',
     'HoursPreview':'含隐藏行，核对人数、月份、天数、截止时间和授权范围',
-    'HoursDetail':'个人项目明细、退回、催报、延期、汇总、封存和原表导出',
+    'HoursDetail':'个人项目明细、退回、催报、延期、汇总、封存、进度及完整原表导出',
     'HoursProjectSheet':'按原表行号展示项目名称、项目编号和逐月天数',
     'SatOpsLoginForm':'账号登录、可信网络确认、首次改密和失败提示',
     'WeeklyPlannerView':'原生看板、工作、例会、历史和管理，按当前会话读写',

@@ -92,8 +92,9 @@ private final class HoursDesk: ObservableObject {
         } catch { busy = false; handle(error) }
     }
 
-    func perform(_ action: String, ref: String? = nil, extensionDate: Date? = nil) async {
-        guard !busy, let original = active, let client = connection else { return }
+    @discardableResult
+    func perform(_ action: String, ref: String? = nil, extensionDate: Date? = nil) async -> Bool {
+        guard !busy, let original = active, let client = connection else { return false }
         busy = true
         defer { busy = false }
         do {
@@ -104,29 +105,32 @@ private final class HoursDesk: ObservableObject {
                 try DutyHoursFiles.remove(original, scope: client.scope)
                 tasks.removeAll { $0.id == original.id }
                 activeID = nil
-                return
+                return true
             }
-            var item = original
-            // Always read back before export unless the retention period has
-            // ended. Only a saved, final closed response is usable offline.
-            if action != "export" || original.status?.closed != true {
-                item = try await client.update(original, action: action == "export" ? "status" : action, ref: ref, extensionDate: extensionDate)
-                try client.validate()
-                try DutyHoursFiles.save(item, scope: client.scope)
-                guard let index = tasks.firstIndex(where: { $0.id == item.id }) else { return }
-                tasks[index] = item
-            }
-            if action == "export" {
-                let snapshot = item
-                let file = try await Task.detached(priority: .userInitiated) {
-                    try DutyHoursFiles.export(snapshot, scope: client.scope)
-                }.value
-                exportDirectory = file.deletingLastPathComponent()
-                try client.validate()
-                guard activeID == item.id else { cleanup(); return }
-                share = Share(content: file)
-            }
-        } catch { handle(error) }
+            let item = try await client.update(original, action: action, ref: ref, extensionDate: extensionDate)
+            try client.validate()
+            try DutyHoursFiles.save(item, scope: client.scope)
+            guard let index = tasks.firstIndex(where: { $0.id == item.id }) else { return false }
+            tasks[index] = item
+            return true
+        } catch { handle(error); return false }
+    }
+
+    func export(_ snapshot: Item) async {
+        guard !busy, let client = connection, activeID == snapshot.id else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try client.validate()
+            let kind = snapshot.exportKind
+            let file = try await Task.detached(priority: .userInitiated) {
+                try DutyHoursFiles.export(snapshot, scope: client.scope, kind: kind)
+            }.value
+            exportDirectory = file.deletingLastPathComponent()
+            try client.validate()
+            guard activeID == snapshot.id, connection?.scope == client.scope else { cleanup(); return }
+            share = Share(content: file)
+        } catch { cleanup(); handle(error) }
     }
 
     func showBreakdown(_ person: Item.Participant) async {
@@ -325,6 +329,9 @@ private struct HoursDetail: View {
                     Spacer()
                     if desk.busy { ProgressView() }
                     Menu {
+                        if task.status != nil {
+                            Button("按原表导出 Excel") { prepareExport() }
+                        }
                         if task.status != nil && !task.expired {
                             Button("刷新汇总") { Task { await desk.perform("status") } }
                             if !task.closed {
@@ -362,7 +369,7 @@ private struct HoursDetail: View {
                 } else if task.expired {
                     Text("在线保存期已结束，当前仅显示本机最后一次汇总。")
                 } else {
-                    Text("下拉刷新。请在收齐后点右上角「结束收集」保存最终汇总，截止 30 天后清理在线记录。")
+                    Text("导出不会结束收集。收齐后可在菜单中结束收集，截止 30 天后清理在线记录。")
                 }
             }
             if task.status != nil {
@@ -417,7 +424,7 @@ private struct HoursDetail: View {
             case .close:
                 Button("确认结束", role: .destructive) { Task { await desk.perform("close") } }
             case .export:
-                Button("生成 Excel") { Task { await desk.perform("export") } }
+                Button("生成 Excel") { Task { await desk.export(task) } }
             case .sendBack:
                 Button("确认退回", role: .destructive) {
                     if let selected { Task { await desk.perform("return", ref: selected.id) } }
@@ -429,7 +436,7 @@ private struct HoursDetail: View {
             case .archive: Text("删除后群链接失效，本机原表和在线填报记录无法恢复。")
             case .close: Text("结束后所有成员都无法再修改，请先核对差异。")
             case .sendBack: Text("请通知\(selected?.name ?? "该成员")重新填写。重填前不计入汇总。")
-            case .export: Text("有 \(task.exceptions.count) 人与核对天数不同。将按实际提交导出，不调整填报值。原表的筛选会保留，查看全员请在 Excel 里清除筛选。")
+            case .export: Text(exportMessage)
             }
         }
     }
@@ -458,20 +465,39 @@ private struct HoursDetail: View {
         }.padding(.vertical, 4)
     }
 
+    private func prepareExport() {
+        Task {
+            // Confirm the exact snapshot that will be written. A failed refresh
+            // never silently falls back to an older local copy.
+            if !task.expired && task.status?.closed != true {
+                guard await desk.perform("status") else { return }
+            }
+            guard desk.activeID == task.id else { return }
+            decision = .export
+        }
+    }
+
+    private var exportMessage: String {
+        var message = "已交 \(task.count)/\(task.participants.count) 人。"
+        if task.exportKind == .cached {
+            let time = task.lastSync?.formatted(date: .abbreviated, time: .shortened) ?? "时间未知"
+            message += "在线记录已过期，仅导出本机记录（\(time)），可能缺少后续提交。"
+        }
+        if !task.complete { message += "未交、已退回的工时留空。" }
+        if !task.exceptions.isEmpty { message += "\(task.exceptions.count) 人需核对，保留实际填报值。" }
+        message += "原表筛选会保留，查看全员请清除筛选。可在分享面板选「存储到文件」。"
+        return message
+    }
+
     private var actions: some View {
         VStack(spacing: 10) {
+            Button { prepareExport() } label: {
+                Label("按原表导出 Excel", systemImage: "tablecells").frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.bordered).accessibilityIdentifier("hours.export")
             if !task.closed {
                 Button { desk.invite(task) } label: {
                     Label("分享填报链接", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 44)
                 }.buttonStyle(.borderedProminent)
-            }
-            if task.complete && (!task.expired || task.status?.closed == true) {
-                Button { decision = .export } label: {
-                    Label("按原表导出 Excel", systemImage: "tablecells").frame(maxWidth: .infinity, minHeight: 44)
-                }.buttonStyle(.bordered)
-            } else if task.closed && !task.complete {
-                Text("还有 \(task.pending.count) 人未交齐，暂不能生成完整报表。")
-                    .font(.subheadline).foregroundStyle(.secondary)
             }
         }.disabled(desk.busy)
     }
