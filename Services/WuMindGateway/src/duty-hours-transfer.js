@@ -73,9 +73,10 @@ async function snapshot(db,task,owner) {
 
 async function deliver(id,bytes,sign) {
   const {grant,digest}=await sign(id,bytes);
-  const response=await fetch(target,{method:"POST",body:bytes,redirect:"error",signal:AbortSignal.timeout(18000),
+  const response=await fetch(target,{method:"POST",body:bytes,redirect:"manual",signal:AbortSignal.timeout(18000),
     headers:{"Content-Type":"application/json","X-Hours-Grant":grant,"Cache-Control":"no-store"}});
-  requireState(response.headers.get("X-Hours-Result")==="collection-v1");
+  if (response.status>=300 && response.status<400 ||
+      response.headers.get("X-Hours-Result")!=="collection-v1") throw new Error("HTTP "+response.status);
   return {response,digest};
 }
 
@@ -84,7 +85,7 @@ async function deliver(id,bytes,sign) {
 export async function checkReceiver(sign) {
   const id=crypto.randomUUID().replaceAll("-","");
   const {response}=await deliver(id,utf8.encode(JSON.stringify({id,snapshot:null})),sign);
-  await response.body?.cancel();
+  await response.arrayBuffer();
   requireState(response.status===400);
 }
 

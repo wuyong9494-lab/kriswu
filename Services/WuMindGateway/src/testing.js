@@ -188,7 +188,7 @@ async function moveRequest(request,env,userID) {
 async function transferJob(request, env) {
   const denied=()=>hoursResult({error:"Unavailable"},403);
   if (request.method!=="POST" || request.headers.has("Origin") || !request.body ||
-      new URL(request.url).search || Date.now()>=1798551649000) return denied();
+      new URL(request.url).search || Date.now()>=1798551776000) return denied();
   let phase="request";
   try {
     const bytes=await readHoursBody(request,256);
@@ -222,7 +222,14 @@ async function transferJob(request, env) {
     if (preview) {
       phase="probe";
       try { await checkReceiver(transferSigner(env,await wxOwner(user))); summary.reachable=true; }
-      catch {summary.reachable=false;}
+      catch(e) {
+        summary.reachable=false;
+        if (/^HTTP [0-9]{3}$/.test(e?.message)) summary.problem=Number(e.message.slice(-3));
+        else if (e?.name==="TypeError") summary.problem=900;
+        else if (e?.name==="TimeoutError") summary.problem=901;
+        else if (e?.name==="NotSupportedError") summary.problem=902;
+        else summary.problem=903;
+      }
     } else {
       phase="migration";
       const item=rows.find(r=>r.state!=="done");

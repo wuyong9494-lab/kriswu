@@ -41,7 +41,7 @@ async function fixture(t){
     assert.equal(target.pathname,"/collect/manage/transfer");
     assert.ok(target.host.endsWith(".ap-shanghai.app.tcloudbase.com"));
     assert.equal(target.protocol,"https:");
-    assert.equal(options.redirect,"error");
+    assert.equal(options.redirect,"manual");
     assert.equal(new Headers(options.headers).has("Authorization"),false);
     if(state.block)throw Error("offline");
     const body=new TextDecoder().decode(options.body);
