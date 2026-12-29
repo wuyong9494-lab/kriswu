@@ -5,7 +5,7 @@ import UIKit
 // The host deliberately has no accounts, Worker client, signing, or production storage.
 // Compile the actual task screen and system ActivityView against one offline response.
 typealias Item = DutyHoursCollection
-private let arguments = ProcessInfo.processInfo.arguments
+let arguments = ProcessInfo.processInfo.arguments
 private let server = "https://mobile-example-employee-operations-0123456789.example.invalid"
 enum DS { enum Palette { static let accent = Color.indigo } }
 enum AppStore { static var isDemo: Bool { false } }
@@ -43,7 +43,8 @@ struct DutyHoursConnection {
     let scope = "sandbox"
     init(department: String) throws {}
     func validate() throws {}
-    func update(_ item: Item, action: String, ref: String? = nil, extensionDate: Date? = nil) async throws -> Item {
+    func update(_ item: Item, action: String, ref: String? = nil, extensionDate: Date? = nil,
+                rollover: DutyHoursRollover? = nil) async throws -> Item {
         guard action == "status" else { throw Item.Failure.network }
         var result = item
         if let status = item.status { try result.receive(status) }
@@ -56,19 +57,17 @@ enum DutyHoursFiles {
     static func remove(_ t:Item, scope:String) throws { throw Item.Failure.local }
     static func save(_ t:Item, scope:String) throws {}
     static func prepare(_ source:DutyHoursImport, deadline:Date, scope:String) throws -> Item { throw Item.Failure.local }
-    static func readOriginal(_ t:Item, scope:String) throws -> DutyHoursWorkbook { throw Item.Failure.local }
-    static func export(_ t:Item, scope:String, kind:Item.ExportKind) throws -> URL { throw Item.Failure.local }
-    static func load(_ scope:String) throws -> [Item] {
-        let deadline = arguments.contains("--sample") ? 1799110860 : Int(Date().timeIntervalSince1970) + 86400
-        let months = [DutyHoursWorkbook.Month(key:"2026-11",days:21),.init(key:"2026-12",days:23)]
-        let invitation = Item.Invitation(id:id,months:months,deadline:deadline,members:[])
-        let roster = (1...39).map { Item.Participant(id:String($0),name:"示例成员\($0)",employeeID:String(format:"%04d",$0),rows:[$0+3]) }
-        var task = Item(invitation:invitation,participants:roster,created:Date(),digest:"demo",originalName:"示例部门.xlsx")
-        let rows: [Item.Submission] = roster.enumerated().map { i, p in
-            Item.Submission(ref:p.id,version:1,submittedAt:i==0 ? 1 : 0,returned:false,values:i==0 ? [[21,23]] : nil)
-        }
-        try task.receive(.init(id:id,deadline:deadline,closed:arguments.contains("--closed"),members:rows))
-        return [task]
+    static func readOriginal(_ t:Item, scope:String) throws -> DutyHoursWorkbook { try SampleRoster.template() }
+    static func export(_ t:Item, scope:String, kind:Item.ExportKind) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let file = dir.appendingPathComponent(t.deliveryName)
+        let data = try t.exportWorkbook(SampleRoster.template(), kind: kind)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try data.write(to: file)
+        return file
+    }
+    static func load(_ scope:String) throws -> (items: [Item], unavailable: Int) {
+        ([try SampleRoster.task(sample: arguments.contains("--sample"), closed: arguments.contains("--closed"))], 0)
     }
 }
 
@@ -77,7 +76,7 @@ enum DutyHoursFiles {
     var body: some Scene {
         WindowGroup {
             if arguments.contains("--sample"),
-               let item = try? DutyHoursFiles.load("sandbox")[0],
+               let item = try? DutyHoursFiles.load("sandbox").items[0],
                let picture = DutyHoursInvitationCard.render(item, address: server + "/hours/" + DutyHoursFiles.id + "#" + Keychain.fragment) {
                 Image(uiImage: picture).resizable().aspectRatio(contentMode: .fit).accessibilityLabel("模拟邀请卡").accessibilityIdentifier("local.poster")
             } else {
@@ -88,7 +87,47 @@ enum DutyHoursFiles {
             }
             .frame(maxWidth: arguments.contains("--narrow") ? 320 : .infinity)
             .environment(\.dynamicTypeSize, arguments.contains("--large") ? .accessibility1 : .large)
-            .preferredColorScheme(arguments.contains("--dark") ? .dark : .light)
+            .preferredColorScheme(arguments.contains("--dark") ? .dark : arguments.contains("--light") ? .light : nil)
+            }
+        }
+    }
+}
+#endif
+
+#if HOURS_HARNESS && targetEnvironment(simulator)
+/// Observe UIKit presenting the real controller. Do not query every child of
+/// the system share extension from XCTest or force any activity to run.
+@MainActor
+enum PresentedActivity {
+    static func observe(_ controller: UIActivityViewController, items: [Any]) {
+        guard let nonce = ProcessInfo.processInfo.environment["HOURS_SHARE_CHECK"],
+              items.count == 1, let payload = items.first as? SharePayload else { return }
+        let actual: String
+        if let text = payload.item as? String {
+            let address = server + "/hours/" + DutyHoursFiles.id + "#" + Keychain.fragment
+            guard text.components(separatedBy: "\n").last == address, text.contains("工时填报"),
+                  !text.contains("示例部门"), !text.contains("示例成员") else { return }
+            actual = "text"
+        } else if let image = payload.item as? UIImage,
+                  let cg = image.cgImage, cg.width >= 900, cg.height >= 1100 {
+            actual = "card"
+        } else { return }
+        Task { @MainActor [weak controller] in
+            for _ in 0..<110 {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard let controller else { return }
+                guard let view = controller.viewIfLoaded,
+                      let window = view.window, !window.isHidden, !view.isHidden, view.alpha > 0.9,
+                      window.windowScene?.activationState == .foregroundActive,
+                      !controller.isBeingDismissed, !controller.isBeingPresented,
+                      controller.transitionCoordinator == nil else { continue }
+                let visible = window.bounds.intersection(view.convert(view.bounds, to: window))
+                guard visible.width > 150, visible.height > 120 else { continue }
+                // The ephemeral name encodes only the activity type. No data
+                // from the payload, URL or employee records leaves the app.
+                let name = CFNotificationName(rawValue: "\(nonce).\(actual)" as CFString)
+                CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), name, nil, nil, true)
+                return
             }
         }
     }

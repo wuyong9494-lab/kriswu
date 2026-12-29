@@ -14,9 +14,11 @@ targets:
     platform: iOS
     sources:
       - path: App/Views/DutyHoursView.swift
+      - path: App/Views/DutyHoursStyle.swift
       - path: App/Services/DutyHoursInvitationCard.swift
       - path: App/DutyHoursMark.png
       - path: Sources/ShiftCore/DutyHoursCollection.swift
+      - path: Sources/ShiftCore/DutyHoursRollover.swift
       - path: Sources/ShiftCore/DutyHoursWorkbook.swift
       - path: Sources/ShiftCore/SpreadsheetReader.swift
       - path: Tests/HoursSimulator

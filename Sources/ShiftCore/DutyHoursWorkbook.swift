@@ -58,10 +58,13 @@ public struct DutyHoursWorkbook: Sendable {
     public let months: [Month]
     public let lines: [Line]
     public let catalog: [Project]
+    /// Only unambiguous raw catalog entries may be matched across months.
+    let recommendationCatalog: [Project]
     public static let maximumFileSize = 8 * 1024 * 1024
 
     public enum Failure: LocalizedError, Equatable, Sendable {
         case file, layout, months, row(Int), filled(String), values, employment, project
+        case delivery, deliveryCell(String)
         public var errorDescription: String? {
             switch self {
             case .file: return "请选用完整、未加密且不超过 8 MB 的 .xlsx 原表。"
@@ -72,6 +75,8 @@ public struct DutyHoursWorkbook: Sendable {
             case .values: return "填报行、月份或天数与原表不符，请刷新核对。"
             case .employment: return "请核对入职和离职日期。同一员工的离职日期须一致，原表已有的离职日期不可改写。"
             case .project: return "请核对新增项目的编号、名称和起止时间。同一员工不能重复添加相同项目。"
+            case .delivery: return "导出文件未通过原表校验，已停止分享。请刷新后重新导出，仍失败请检查原表能否正常打开。"
+            case let .deliveryCell(cell): return "导出后核对发现 \(cell) 与填报记录不一致，已停止分享。请核对该行明细后重新导出。"
             }
         }
     }
@@ -152,11 +157,17 @@ public struct DutyHoursWorkbook: Sendable {
         self.hiddenRows = xml.hiddenRows
         self.lastRow = xml.row
         self.departments = rows.compactMapValues { $0[0] }
-        self.catalog = try Self.readCatalog(archive, shared: xml.strings)
+        var duplicates = Set<String>()
+        let catalog = try Self.readCatalog(archive, shared: xml.strings, duplicates: &duplicates)
+        self.catalog = catalog
+        self.recommendationCatalog = duplicates.isEmpty ? catalog : catalog.filter {
+            !duplicates.contains($0.code.precomposedStringWithCompatibilityMapping.uppercased())
+        }
         slots = try Self.locations(in: sheet, lines: lines, count: months.count)
     }
 
-    private static func readCatalog(_ archive: AttendanceArchive, shared: [String]) throws -> [Project] {
+    private static func readCatalog(_ archive: AttendanceArchive, shared: [String],
+                                    duplicates: inout Set<String>) throws -> [Project] {
         let path = "xl/worksheets/sheet2.xml"
         guard archive.entries[path] != nil else { return [] }
         let xml = AttendanceXML()
@@ -165,12 +176,14 @@ public struct DutyHoursWorkbook: Sendable {
         try xml.read(archive.xml(path))
         let rows = xml.rows
         guard rows[1]?[0] == "项目编号", rows[1]?[1] == "项目名称" else { return [] }
-        var seen = Set<String>()
+        var listed = Set<String>(), selected = Set<String>()
         return rows.keys.sorted().compactMap { r in
-            guard r > 1, let cells = rows[r], let code = cells[0], let title = cells[1],
-                  !code.isEmpty, !title.isEmpty else { return nil }
+            guard r > 1, let cells = rows[r], let code = cells[0], !code.isEmpty else { return nil }
+            let key = code.precomposedStringWithCompatibilityMapping.uppercased()
+            if !listed.insert(key).inserted { duplicates.insert(key) }
+            guard let title = cells[1], !title.isEmpty else { return nil }
             let start = civilDate(cells[7]), end = civilDate(cells[8])
-            guard end.isEmpty || start <= end, seen.insert(code.precomposedStringWithCompatibilityMapping.uppercased()).inserted else { return nil }
+            guard end.isEmpty || start <= end, selected.insert(key).inserted else { return nil }
             return Project(code: code, title: title, start: start, end: end)
         }
     }
@@ -179,6 +192,21 @@ public struct DutyHoursWorkbook: Sendable {
     /// their original blank styles. Zero in a submitted row is an explicit zero.
     public func export(values: [Int: [Double]], departures: [Int: String] = [:],
                        additions: [Addition] = []) throws -> Data {
+        let plan = try prepareExport(values: values, departures: departures, additions: additions)
+        let data = plan.parts.isEmpty ? Data(archive.original) : archive.replacing(plan.parts)
+        try verifyExport(data, against: plan)
+        return data
+    }
+
+    struct ExportPlan {
+        let parts: [String: Data]
+        let values: [Int: [Double]]
+        let departures: [String: String]
+        let additions: [Addition]
+    }
+
+    func prepareExport(values: [Int: [Double]], departures: [Int: String] = [:],
+                       additions: [Addition] = []) throws -> ExportPlan {
         let rows = Dictionary(uniqueKeysWithValues: lines.map { ($0.row, $0) })
         func valid(_ days: [Double]) -> Bool {
             days.count == months.count && days.allSatisfy {
@@ -188,7 +216,9 @@ public struct DutyHoursWorkbook: Sendable {
         for (row, days) in values {
             guard rows[row] != nil, valid(days) else { throw Failure.values }
         }
-        if values.isEmpty && departures.isEmpty && additions.isEmpty { return Data(archive.original) }
+        if values.isEmpty && departures.isEmpty && additions.isEmpty {
+            return ExportPlan(parts: [:], values: [:], departures: [:], additions: [])
+        }
         // A departure belongs to the employee, even when their projects are scattered.
         var exits: [String: String] = [:]
         for (row, date) in departures {
@@ -243,7 +273,77 @@ public struct DutyHoursWorkbook: Sendable {
             if expanded != workbook { replacements[path] = Data(expanded.utf8) }
         }
         replacements[AttendanceArchive.worksheet] = Data(out.utf8)
-        return archive.replacing(replacements)
+        return ExportPlan(parts: replacements, values: values, departures: exits, additions: additions)
+    }
+
+    /// Reopen the *finished ZIP*. Check values by row address independently of
+    /// the writer, then check the exact XML patches and all untouched ZIP parts.
+    func verifyExport(_ data: Data, against plan: ExportPlan) throws {
+        do {
+            let file = try AttendanceArchive(data, generated: true)
+            let xml = AttendanceXML()
+            xml.isExport = true
+            if file.hasStrings { try xml.read(file.xml("xl/sharedStrings.xml")) }
+            let main = try file.xml(AttendanceArchive.worksheet)
+            try xml.read(main)
+            guard xml.row == lastRow + plan.additions.count else { throw Failure.delivery }
+
+            func checkDays(_ days: [Double]?, at row: Int) throws {
+                for month in months.indices {
+                    let col = month + 9
+                    let address = "\(Self.letters[col])\(row)"
+                    let cell = xml.rows[row]?[col]
+                    if let days {
+                        guard days.indices.contains(month), let cell, let value = Double(cell),
+                              value == (days[month] * 100).rounded() / 100,
+                              !xml.nonNumeric.contains(address) else { throw Failure.deliveryCell(address) }
+                    } else if cell != nil {
+                        throw Failure.deliveryCell(address)
+                    }
+                }
+            }
+
+            func checkDate(_ expected: String, at row: Int, column: Int) throws {
+                let raw = xml.rows[row]?[column]
+                guard expected.isEmpty ? raw == nil : Self.civilDate(raw) == expected else {
+                    throw Failure.deliveryCell("\(Self.letters[column])\(row)")
+                }
+            }
+
+            for line in lines {
+                try checkDays(plan.values[line.row], at: line.row)
+                try checkDate(plan.departures[line.employeeID] ?? line.departure, at: line.row, column: 8)
+            }
+            let source = Dictionary(uniqueKeysWithValues: lines.map { ($0.row, $0) })
+            for (offset, extra) in plan.additions.enumerated() {
+                let row = lastRow + offset + 1
+                guard let line = source[extra.sourceRow],
+                      (xml.styles[row] ?? [:]) == (styles[line.row] ?? [:]).filter({ $0.key < 9 + months.count }),
+                      xml.hiddenRows.contains(row) == hiddenRows.contains(line.row) else { throw Failure.delivery }
+                let p = extra.project
+                let text = [departments[line.row] ?? "", line.name, line.employeeID, p.code, p.title]
+                for (column, value) in text.enumerated() where (xml.rows[row]?[column] ?? "") != Self.excelText(value) {
+                    throw Failure.deliveryCell("\(Self.letters[column])\(row)")
+                }
+                try checkDate(p.start, at: row, column: 5)
+                if p.end.isEmpty {
+                    guard xml.rows[row]?[6] == "进行中" else { throw Failure.deliveryCell("G\(row)") }
+                } else {
+                    try checkDate(p.end, at: row, column: 6)
+                }
+                try checkDate(line.joined, at: row, column: 7)
+                try checkDate(plan.departures[line.employeeID] ?? line.departure, at: row, column: 8)
+                try checkDays(extra.values, at: row)
+            }
+            // Includes original formulae, frozen panes, filter criteria and
+            // style attributes. No reserialization of unedited fragments.
+            if let planned = plan.parts[AttendanceArchive.worksheet],
+               !main.utf8.elementsEqual(planned) { throw Failure.delivery }
+            try file.checkParts(from: archive, changes: plan.parts)
+        } catch let error as Failure {
+            if case .deliveryCell = error { throw error }
+            throw Failure.delivery
+        } catch { throw Failure.delivery }
     }
 
     /// Append after the last physical row. All original Excel row numbers, styles,
@@ -276,8 +376,12 @@ public struct DutyHoursWorkbook: Sendable {
         return tag + "<v>\(number)</v></c>"
     }
 
+    private static func excelText(_ value: String) -> String {
+        value.replacingOccurrences(of: #"_(?=x[0-9a-fA-F]{4}_)"#, with: "_x005F_", options: .regularExpression)
+    }
+
     private static func textCell(_ tag: String, value: String) -> String {
-        let escaped = value.replacingOccurrences(of: #"_(?=x[0-9a-fA-F]{4}_)"#, with: "_x005F_", options: .regularExpression)
+        let escaped = excelText(value)
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
@@ -301,7 +405,9 @@ public struct DutyHoursWorkbook: Sendable {
         let prefix = workbook
             ? #"<definedName\b(?=[^>]*\blocalSheetId=['"]0['"])(?=[^>]*\bname=['"]_xlnm\.(?:_FilterDatabase|Print_Area)['"])[^>]*>[^<]+!\$[A-Z]+\$\d+:\$[A-Z]+\$"#
             : #"<(?:dimension|autoFilter|sortState|sortCondition)\b[^>]*?\bref=['"][A-Z]+\d+:[A-Z]+"#
-        let pattern = try NSRegularExpression(pattern: prefix + "(\(lastRow))(?=[\"'<])")
+        // A workbook may have style-only rows below the end of its data filter.
+        let end = lines.last?.row ?? lastRow
+        let pattern = try NSRegularExpression(pattern: prefix + "(\(end)|\(lastRow))(?=[\"'<])")
         let updated = NSMutableString(string: xml)
         for token in pattern.matches(in: xml, range: NSRange(location: 0, length: updated.length)).reversed() {
             updated.replaceCharacters(in: token.range(at: 1), with: String(lastRow + count))
@@ -441,7 +547,9 @@ private final class AttendanceXML: NSObject, XMLParserDelegate {
     var captureStyles = true
     var styles: [Int: [Int: Int]] = [:]
     var hiddenRows = Set<Int>()
-    private var value = "", type = ""
+    var isExport = false
+    var nonNumeric = Set<String>()
+    private var value = "", type = "", address = ""
     private(set) var row = 0
     private var column = -1
     private var inCell = false, inString = false, reading = false, phonetics = false, formula = false
@@ -465,7 +573,7 @@ private final class AttendanceXML: NSObject, XMLParserDelegate {
         case "si": inString = true; value = ""
         case "rPh": phonetics = true
         case "row":
-            guard let n = Int(attributes["r"] ?? ""), n > row, n <= 50_000 else {
+            guard let n = Int(attributes["r"] ?? ""), n > row, n <= (isExport ? 54_000 : 50_000) else {
                 failure = .layout
                 return parser.abortParsing()
             }
@@ -480,6 +588,7 @@ private final class AttendanceXML: NSObject, XMLParserDelegate {
                 return parser.abortParsing()
             }
             inCell = true
+            self.address = address
             column = Int(letter) - 65
             if captureStyles, let style = attributes["s"].flatMap(Int.init), style >= 0 {
                 styles[row, default: [:]][column] = style
@@ -496,7 +605,7 @@ private final class AttendanceXML: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         guard reading, inCell || inString else { return }
         value += string
-        if value.utf8.count > 8192 { parser.abortParsing() }
+        if value.utf8.count > (isExport ? 16_384 : 8192) { parser.abortParsing() }
     }
 
     func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
@@ -515,7 +624,10 @@ private final class AttendanceXML: NSObject, XMLParserDelegate {
                 value = strings[index]
             }
             decodedBytes += value.utf8.count
-            guard decodedBytes <= 12 * 1024 * 1024 else { return parser.abortParsing() }
+            guard decodedBytes <= (isExport ? 24 : 12) * 1024 * 1024 else { return parser.abortParsing() }
+            if isExport && column >= 9 && (formula || (!type.isEmpty && type != "n")) {
+                nonNumeric.insert(address)
+            }
             let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty || formula { rows[row, default: [:]][column] = text }
         default: break
@@ -538,8 +650,11 @@ private struct AttendanceArchive: Sendable {
         let payload: Range<Int>
     }
 
-    init(_ data: Data) throws {
-        guard (22...DutyHoursWorkbook.maximumFileSize).contains(data.count) else { throw AttendanceError.file }
+    init(_ data: Data, generated: Bool = false) throws {
+        // Replaced XML is stored uncompressed; a valid output can exceed the
+        // 8 MB *import* limit even when its template was only a few MB.
+        let fileLimit = generated ? 40 * 1024 * 1024 : DutyHoursWorkbook.maximumFileSize
+        guard (22...fileLimit).contains(data.count) else { throw AttendanceError.file }
         let b = [UInt8](data)
         func u16(_ n: Int) -> Int { Int(b[n]) | Int(b[n + 1]) << 8 }
         func u32(_ n: Int) -> Int { u16(n) | u16(n + 2) << 16 }
@@ -557,7 +672,7 @@ private struct AttendanceArchive: Sendable {
             let local = u32(offset + 42), size = u32(offset + 24), method = u16(offset + 10)
             let flags = u16(offset + 8)
             total += size
-            guard total <= 32 * 1024 * 1024, size <= 8 * 1024 * 1024, nameEnd <= end,
+            guard total <= (generated ? 56 : 32) * 1024 * 1024, size <= (generated ? 20 : 8) * 1024 * 1024, nameEnd <= end,
                   flags & 1 == 0, method == 0 || method == 8,
                   local + 30 + nameLength <= directory, u32(local) == 0x04034b50,
                   u16(local + 8) == method, u16(local + 6) == flags, u16(local + 26) == nameLength,
@@ -569,6 +684,10 @@ private struct AttendanceArchive: Sendable {
             let start = local + 30 + nameLength + u16(local + 28)
             let stop = start + u32(offset + 20)
             guard stop <= directory, method != 0 || stop - start == size else { throw AttendanceError.file }
+            if generated && flags & 8 == 0 {
+                guard u32(local + 14) == u32(offset + 16), u32(local + 18) == u32(offset + 20),
+                      u32(local + 22) == size else { throw AttendanceError.delivery }
+            }
             entries[name] = Entry(record: offset, local: local, method: method, size: size,
                                   crc: u32(offset + 16), payload: start..<stop)
             offset = nameEnd + u16(offset + 30) + u16(offset + 32)
@@ -586,14 +705,33 @@ private struct AttendanceArchive: Sendable {
         self.end = end
     }
 
-    func xml(_ name: String) throws -> String {
+    private func contents(_ name: String) throws -> Data {
         guard let entry = entries[name] else { throw AttendanceError.file }
         let raw = Array(original[entry.payload])
         guard let data = entry.method == 0 ? Data(raw) : XLSXReader.inflate(raw, size: entry.size),
-              data.count == entry.size, Self.checksum(data) == entry.crc,
-              let text = String(data: data, encoding: .utf8), !text.contains("<!"), !text.utf8.contains(0)
+              data.count == entry.size, Self.checksum(data) == entry.crc else { throw AttendanceError.file }
+        return data
+    }
+
+    func xml(_ name: String) throws -> String {
+        guard let text = String(data: try contents(name), encoding: .utf8), !text.contains("<!"), !text.utf8.contains(0)
         else { throw AttendanceError.file }
         return text
+    }
+
+    func checkParts(from template: Self, changes: [String: Data]) throws {
+        guard entries.keys == template.entries.keys else { throw AttendanceError.delivery }
+        for (name, source) in template.entries {
+            if let changed = changes[name] {
+                // The main sheet was already reopened, parsed and compared.
+                if name != Self.worksheet, try contents(name) != changed { throw AttendanceError.delivery }
+                continue
+            }
+            guard let entry = entries[name], entry.size == source.size, entry.method == source.method,
+                  entry.crc == source.crc, original[entry.payload].elementsEqual(template.original[source.payload])
+            else { throw AttendanceError.delivery }
+            if name != Self.worksheet && name != "xl/sharedStrings.xml" { _ = try contents(name) }
+        }
     }
 
     func replacing(_ changes: [String: Data]) -> Data {

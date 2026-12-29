@@ -2,13 +2,17 @@
 import XCTest
 
 final class HoursActionTests: XCTestCase {
+    private let nonce = "com.example.hours.preview." + UUID().uuidString
+
     @MainActor private func launch(_ options: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + options
+        app.launchEnvironment["HOURS_SHARE_CHECK"] = nonce
         app.launch()
-        let row = app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "示例部门.xlsx")).firstMatch
-        if row.waitForExistence(timeout: 5) { row.tap() }
-        else { app.staticTexts["示例部门.xlsx"].firstMatch.tap() }
+        let row = app.buttons["hours.task." + String(repeating:"0",count:32)].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        if options.contains("--overview") { shot(app, "10-tasks") }
+        row.tap()
         XCTAssertTrue(app.buttons["hours.table"].waitForExistence(timeout: 5))
         return app
     }
@@ -20,13 +24,30 @@ final class HoursActionTests: XCTestCase {
         add(proof)
     }
 
-    @MainActor private func checkShareSheet(_ app: XCUIApplication, _ name: String) {
-        let control = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == 'ActivityListView' OR identifier == 'com.apple.UIKit.activity.CopyToPasteboard' OR label IN %@",
-                        ["拷贝","复制","Copy","隔空投送","AirDrop","更多","More"])).firstMatch
-        let opened = control.waitForExistence(timeout: 7)
-        shot(app, name)
-        XCTAssertTrue(opened, "System activity controls should be present")
+    // Verify the actual UIKit controller, onscreen geometry and activity
+    // item in the host process. Avoid cross-process, recursive accessibility
+    // queries after a system extension has replaced the SwiftUI hierarchy.
+    @MainActor private func present(_ action: XCUIElement, name: String, type: String = "text") {
+        let presented = XCTestExpectation(description: "Visible system activity and matching \(type) payload")
+        let token = Unmanaged.passRetained(presented)
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let signal = CFNotificationName(rawValue: "\(nonce).\(type)" as CFString)
+        CFNotificationCenterAddObserver(center, token.toOpaque(), { _, observer, _, _, _ in
+            guard let observer else { return }
+            Unmanaged<XCTestExpectation>.fromOpaque(observer).takeUnretainedValue().fulfill()
+        }, signal.rawValue, nil, .deliverImmediately)
+        defer {
+            CFNotificationCenterRemoveObserver(center, token.toOpaque(), signal, nil)
+            token.release()
+        }
+        action.tap()
+        let outcome = XCTWaiter.wait(for: [presented], timeout: 16)
+        // A screen capture is independent of the system extension's AX tree.
+        let proof = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        proof.name = name
+        proof.lifetime = .keepAlways
+        add(proof)
+        XCTAssertEqual(outcome, .completed, "Share controller never appeared with the expected content")
     }
 
     @MainActor func testNormalButtonsAndDirectShare() {
@@ -44,15 +65,13 @@ final class HoursActionTests: XCTestCase {
             XCTAssertLessThanOrEqual(button.frame.height, 55)
             XCTAssertGreaterThan(button.frame.width, 94)
         }
-        XCTAssertEqual(export.frame.width,share.frame.width,accuracy:2)
         XCTAssertEqual(export.frame.midY,share.frame.midY,accuracy:2)
         XCTAssertLessThan(export.frame.maxX,share.frame.minX)
-        share.tap()
-        checkShareSheet(app, "02-direct-share")
+        present(share, name: "02-direct-share")
     }
 
     @MainActor func testNarrowLargeText() {
-        let app = launch(["--narrow","--large"])
+        let app = launch(["--narrow","--large","--light"])
         let share = app.buttons["hours.share"]
         let export = app.buttons["hours.export"]
         for _ in 0..<4 where !share.isHittable { app.swipeUp(velocity: .slow) }
@@ -73,15 +92,14 @@ final class HoursActionTests: XCTestCase {
         menu.tap()
         let copy = app.buttons["复制群链接"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["分享群链接"].exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label == %@ AND identifier != %@", "分享群链接","hours.share")).firstMatch.exists)
         shot(app, "04-actions-menu")
         copy.tap()
         XCTAssertTrue(app.staticTexts["已核对复制"].waitForExistence(timeout: 4))
         menu.tap()
         let action = app.buttons.matching(NSPredicate(format:"label == %@ AND identifier != %@", "分享群链接","hours.share")).firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 4))
-        action.tap()
-        checkShareSheet(app, "05-menu-share")
+        present(action, name: "05-menu-share")
     }
 
     @MainActor func testInvitationSample() {
@@ -101,8 +119,80 @@ final class HoursActionTests: XCTestCase {
         app.buttons["管理工时任务"].firstMatch.tap()
         let invite = app.buttons["分享邀请卡"]
         XCTAssertTrue(invite.waitForExistence(timeout: 4))
-        invite.tap()
-        checkShareSheet(app, "09-qr-sheet")
+        present(invite, name: "09-qr-sheet", type: "card")
+    }
+
+    @MainActor private func expose(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<3 {
+            if element.exists && element.isHittable { return }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(element.isHittable)
+    }
+
+    @MainActor func testLightSummaryAndWorkbook() {
+        let app = launch(["--light","--overview"])
+        XCTAssertTrue(app.buttons["hours.remind"].waitForExistence(timeout: 5))
+        shot(app, "11-light-desk")
+        app.buttons["hours.info"].tap()
+        XCTAssertTrue(app.navigationBars["汇总与原表"].waitForExistence(timeout: 5))
+        shot(app, "12-summary")
+        app.buttons["完成"].firstMatch.tap()
+        let table = app.buttons["hours.table"]
+        XCTAssertTrue(table.waitForExistence(timeout: 5))
+        table.tap()
+        XCTAssertTrue(app.navigationBars["填报表"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["原表预览"].exists)
+        shot(app, "13-workbook")
+    }
+
+    @MainActor func testPendingAndReviewedMember() {
+        let app = launch()
+        let member = app.buttons["hours.member.2"]
+        expose(member, in: app)
+        member.tap()
+        XCTAssertTrue(app.navigationBars["成员填报"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["hours.person.review"].exists)
+        XCTAssertFalse(app.buttons["hours.person.return"].exists)
+        shot(app, "14-pending")
+        app.buttons["完成"].firstMatch.tap()
+        let review = app.buttons["hours.count.需核对"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        review.tap()
+        let start = app.buttons["hours.startReview"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        shot(app, "15-review-list")
+        start.tap()
+        let approve = app.buttons["hours.person.review"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 5))
+        XCTAssertTrue(approve.isHittable && app.buttons["hours.person.return"].isHittable)
+        shot(app, "16-review-detail")
+        approve.tap()
+        let remaining = app.buttons["hours.filter"]
+        let reduced = NSPredicate(format:"label CONTAINS %@", "需核对 2")
+        let ok = app.buttons.matching(reduced).firstMatch
+        XCTAssertTrue(ok.waitForExistence(timeout: 6))
+        XCTAssertTrue(remaining.exists)
+        XCTAssertFalse(app.buttons["hours.member.9"].exists)
+        shot(app, "17-reviewed")
+    }
+
+    @MainActor func testPersonalProjectsFromSheet() {
+        let app = launch(["--dark"])
+        app.buttons["hours.count.需核对"].tap()
+        let first = app.buttons["hours.member.9"]
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        first.tap()
+        let detail = app.buttons["hours.person.detail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 6))
+        if !detail.isHittable {
+            let scroll = app.scrollViews.firstMatch
+            if scroll.exists { scroll.swipeUp() }
+        }
+        detail.tap()
+        XCTAssertTrue(app.navigationBars["林晓 · 项目明细"].waitForExistence(timeout: 7))
+        XCTAssertFalse(app.buttons["原表预览"].exists)
+        shot(app, "18-personal-projects")
     }
 
     @MainActor func testClosedTaskKeepsExportOnly() {

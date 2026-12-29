@@ -165,7 +165,11 @@ jobs:
           python3 -B scripts/yong_page_inventory.py --check
           python3 scripts/lint_swiftui_accessibility.py App/Views
           if [[ "$SUITE" == "hours" ]]; then
-            sed -n '/^struct ActivityView:/,$p' App/Views/WorkLogView.swift >> Tests/HoursSimulator/Host.swift
+            # Add an observer to the simulator copy only. Keep the real UIKit
+            # initializer, payload and presentation route.
+            sed -n '/^struct ActivityView:/,$p' App/Views/WorkLogView.swift |
+              sed 's/^        UIActivityViewController(activityItems: items, applicationActivities: nil)$/        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil); PresentedActivity.observe(controller, items:items); return controller/' >> Tests/HoursSimulator/Host.swift
+            grep -q 'PresentedActivity.observe(controller' Tests/HoursSimulator/Host.swift
             printf "import UIKit\nimport UniformTypeIdentifiers\nimport LinkPresentation\n" > Tests/HoursSimulator/Payload.swift
             sed -n '/^final class SharePayload:/,$p' App/Services/ActivityShare.swift >> Tests/HoursSimulator/Payload.swift
             xcodegen generate --spec hours-simulator.yml
@@ -183,7 +187,13 @@ jobs:
           case "$SUITE" in
             hours)
               project=HoursSimulator.xcodeproj
-              tests=(HoursActionTests)
+              tests=()
+              while IFS= read -r name; do
+                [[ "$name" =~ ^[[:space:]]*$ ]] && continue
+                [[ "$name" =~ ^HoursActionTests(/test[A-Za-z_0-9]+)?$ ]] || exit 2
+                tests+=("$name")
+              done <<< "$SELECTED_TESTS"
+              if (( ${#tests[@]} == 0 )); then tests=(HoursActionTests); fi
               ;;
             release)
               tests=(DeepSeekChatNavigationTests/testWorkspaceLauncherHomeColdStartRoundTripAndDraftPreservation
@@ -374,6 +384,31 @@ jobs:
           if [ -d wumind-layout.xcresult ]; then
             xcrun xcresulttool export attachments --path wumind-layout.xcresult --output-path wumind-layout-proof/screens
           fi
+          if [[ "$SUITE" == hours && -f wumind-layout-proof/screens/manifest.json ]]; then
+            python3 -I - <<'PY'
+          from pathlib import Path
+          import json, re, shutil
+          dest = Path("hours-shots")
+          dest.mkdir(exist_ok=True)
+          source = Path("wumind-layout-proof/screens")
+          for test in json.loads((source / "manifest.json").read_text()):
+              for entry in test.get("attachments", []):
+                  caption = entry.get("suggestedHumanReadableName", "")
+                  m = re.match(r"^([0-9]{2})-([a-z0-9-]+)", caption or "")
+                  if not m:
+                      continue
+                  f = source / Path(entry["exportedFileName"]).name
+                  if f.suffix.lower() == ".png" and f.stat().st_size < 6400000:
+                      shutil.copyfile(f, dest / (m.group(1) + "-" + m.group(2) + ".png"))
+          print("Named hours screenshots", len(list(dest.glob("*.png"))))
+          PY
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.suite == 'hours'
+        with:
+          name: hours-shots-${{ matrix.device }}
+          path: hours-shots/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
