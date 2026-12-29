@@ -28,7 +28,12 @@ test("Testing rejects a foreign origin before accessing any bindings, and reject
 
 test("hours cover is a cacheable static PNG with no DB access and no foreign origins", async () => {
   const env = { get DB() { throw new Error("unexpected database access"); } };
-  const path = "/hours/cover-v1.png";
+  const path = "/hours/cover-v2.png";
+  const old = await call(env, "/hours/cover-v1.png");
+  assert.equal(old.status, 200);
+  const previous = Buffer.from(await old.arrayBuffer());
+  assert.equal(previous.readUInt32BE(16), 320);
+  const { readFileSync } = await import("node:fs");
   for (const method of ["GET","HEAD"]) {
     const foreign = await worker.fetch(new Request("https://example.invalid" + path, {method}), env);
     assert.equal(foreign.status,421);
@@ -43,6 +48,8 @@ test("hours cover is a cacheable static PNG with no DB access and no foreign ori
       assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
       assert.equal(bytes.readUInt32BE(16),320);
       assert.equal(bytes.readUInt32BE(20),320);
+      assert.deepEqual(bytes, readFileSync(new URL("../../../App/DutyHoursMark.png", import.meta.url)));
+      assert.notDeepEqual(bytes, previous);
     }
   }
   assert.equal((await worker.fetch(new Request(origin + path,{method:"POST"}),env)).status,405);
@@ -62,7 +69,7 @@ test("hours previews are generic and ignore forwarding headers, task IDs and que
     const html = await response.text();
     if (method === "HEAD") assert.equal(html,"");
     else {
-      assert.ok(html.includes('property="og:image" content="' + origin + '/hours/cover-v1.png"'));
+      assert.ok(html.includes('property="og:image" content="' + origin + '/hours/cover-v2.png"'));
       assert.ok(!html.includes(id));
       assert.doesNotMatch(html,/example\.invalid|sample-query|og:url|rel="canonical"/);
     }

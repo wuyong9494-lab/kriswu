@@ -50,6 +50,8 @@ ROUTES = {
     'DutyHoursView':'值班 → 部门周工作台 → 工时填报',
     'HoursPreview':'值班 → 部门周工作台 → 工时填报 → 导入上级原表',
     'HoursDetail':'值班 → 部门周工作台 → 工时填报 → 本机任务',
+    'HoursMemberSheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员',
+    'HoursSummarySheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 月份或汇总与原表',
     'HoursProjectSheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细',
     'WeeklyPlannerHomeCard':'值班 → 今天 → 部门周工作台卡片',
     'SatOpsLoginForm':'值班 → 部门周工作台 → 登录或改密',
@@ -74,7 +76,8 @@ KINDS = {
 STATES = {
     'DutyHoursView':['首次连接','本机任务','创建重试'],
     'HoursProjectSheet':['已交','全部','新增项目','离职','需核对','原表预览'],
-    'HoursDetail':['查看填报表','导出 Excel','启用新项目与离职填报','已交','待交','已核对','需核对','核对通过','撤销核对','分享群链接','分享邀请卡','复制群链接','分享催报通知','项目明细','退回重填','延长截止时间','按原表导出 Excel','生成 Excel'],
+    'HoursMemberSheet':['项目明细','退回重填','核对通过','撤销核对','未交或已退回'],
+    'HoursDetail':['汇总与原表','搜索名单','开始核对','提醒未交人员','查看填报表','导出 Excel','启用新项目与离职填报','已交','待交','已核对','需核对','分享群链接','分享邀请卡','复制群链接','分享催报通知','延长截止时间','按原表导出 Excel','生成 Excel'],
     'WuMindShortDramaView': ['剧本', '角色场景', '分镜', '剪辑', '成片'],
     'WuMindPPTStudioView':['新建演示文稿', '当前页预览', '大纲', '本页编辑', '导出与分享'],
     'WuMindSpatial3DStudioView':['场景视口','创作','已选对象','交付文件','场景层级'],
@@ -147,6 +150,8 @@ CHANGES = {
     'DepartmentPlannerView':'独立部门服务会话，登录后显示工时填报和现有工作模块',
     'DutyHoursView':'本机分账号管理原表和填报任务',
     'HoursPreview':'核对本期原表、上期人员变化、截止时间和推荐范围',
+    'HoursMemberSheet':'按成员查看出勤差异、项目、任职与本机核对，按提交版本退回',
+    'HoursSummarySheet':'原表、状态、逐月汇总、离职和同步时间',
     'HoursDetail':'人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核',
     'HoursProjectSheet':'按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览',
     'SatOpsLoginForm':'账号登录、可信网络确认、首次改密和失败提示',
@@ -202,6 +207,7 @@ CHANGES = {
 }
 # Mixed sheets/forms have more than one title in the same Swift type.
 LABELS = {
+    'HoursMemberSheet':'成员填报','HoursSummarySheet':'汇总与原表',
     'HoursProjectSheet':'填报表和个人项目明细','DutyHoursView':'工时填报','HoursPreview':'核对填报任务','HoursDetail':'填报进度与汇总',
     'DepartmentPlannerView':'部门周工作台', 'WeeklyPlannerView':'工作台原生看板',
     'WeeklyPlannerHomeCard':'部门周工作台卡片', 'SatOpsLoginForm':'部门账号登录与改密',
@@ -310,6 +316,11 @@ def inventory():
                     if key in expr:
                         title=caption
                         break
+            if parent(m.start()) == 'HoursDetail' and kind == 'Menu':
+                if 'Filter.allCases' in expr:
+                    title = '筛选名单'
+                elif 'desk.showTable' in expr:
+                    title = '管理工时任务'
             overlays.append((parent(m.start()),KINDS[kind],title,source(m.start())))
     paths = {k:v for k,v in ROUTES.items() if k in defs}
     q = collections.deque(paths)
@@ -327,7 +338,7 @@ def inventory():
         if re.search(r'\b(?:isLoggedIn|isSignedIn|hasSession|managedSessionToken)\b',body): flags.append('登录分支')
         if '.preferredColorScheme(' in body: flags.append('指定主题')
         if name.startswith('WuMindAdmin') or title in ('管理员后台','管理员工具'): flags.append('管理员')
-        if name in ('DutyHoursView','HoursPreview','HoursDetail','HoursProjectSheet'): flags.append('已批准部门账号及本人任务')
+        if name in ('DutyHoursView','HoursPreview','HoursDetail','HoursMemberSheet','HoursSummarySheet','HoursProjectSheet'): flags.append('已批准部门账号及本人任务')
         if 'WeeklyPermissions' in body: flags.append('部门权限分支')
         if src in feature_roles: flags.append('管理员' if feature_roles[src]=='admin' else '管理者及以上')
         if kind=='深链' and not path.startswith('shiftreminder://wumind/'): flags.append('内部身份')

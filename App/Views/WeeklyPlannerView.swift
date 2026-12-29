@@ -609,9 +609,9 @@ struct WeeklyPlannerView: View {
                     }
                     .padding(.horizontal, DS.Space.m)
                     .padding(.vertical, DS.Space.xs)
-                    .background(DS.Palette.cardSurface)
+                    .background(activeTab == .hours ? HoursInk.sky : DS.Palette.cardSurface)
 
-                    Divider()
+                    if activeTab != .hours { Divider() }
 
                     activeTabContent
                 }
@@ -621,6 +621,10 @@ struct WeeklyPlannerView: View {
     }
 
     private var ipadSidebar: some View {
+        let hours = activeTab == .hours
+        let sidebarText = hours ? HoursInk.text : Color.white
+        let sidebarAccent = hours ? HoursInk.action : DS.Palette.accent
+        let selectedText = hours ? HoursInk.onAction : Color.white
         let sections: [(title: String, tabs: [PlannerTab])] = [
             ("概览", store.isSatOps ? [.dashboard, .hours] : [.dashboard]),
             ("工作", [.mine, .department, .meeting]),
@@ -629,16 +633,16 @@ struct WeeklyPlannerView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(DS.Palette.accent)
+                    .fill(sidebarAccent)
                     .frame(width: 34, height: 34)
                     .overlay(
                         Image(systemName: "square.grid.2x2.fill")
                             .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(selectedText)
                     )
                 Text(store.isSatOps ? "部门周工作台" : "WorkBuddy")
                     .font(.headline.weight(.bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(sidebarText)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 18)
@@ -649,7 +653,7 @@ struct WeeklyPlannerView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(sec.title)
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.white.opacity(0.45))
+                                .foregroundStyle(sidebarText.opacity(hours ? 0.72 : 0.45))
                                 .padding(.horizontal, 14)
                                 .padding(.bottom, 2)
                             ForEach(sec.tabs) { tab in
@@ -674,12 +678,12 @@ struct WeeklyPlannerView: View {
                                                 .foregroundStyle(.black)
                                         }
                                     }
-                                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.76))
+                                    .foregroundStyle(selected ? selectedText : sidebarText.opacity(0.76))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
                                     .background(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(selected ? DS.Palette.accent : Color.clear)
+                                            .fill(selected ? sidebarAccent : Color.clear)
                                     )
                                     .contentShape(Rectangle())
                                 }
@@ -694,24 +698,24 @@ struct WeeklyPlannerView: View {
             Spacer(minLength: 8)
 
             VStack(alignment: .leading, spacing: 10) {
-                Divider().overlay(Color.white.opacity(0.12))
+                Divider().overlay(sidebarText.opacity(0.12))
                 if let me {
                     HStack(spacing: 10) {
                         Circle()
-                            .fill(DS.Palette.accent)
+                            .fill(sidebarAccent)
                             .frame(width: 32, height: 32)
                             .overlay(
                                 Text(String(me.displayName.prefix(1)))
                                     .font(.caption.weight(.bold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(selectedText)
                             )
                         VStack(alignment: .leading, spacing: 1) {
                             Text(me.displayName)
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(sidebarText)
                             Text(me.role.label)
                                 .font(.caption2)
-                                .foregroundStyle(Color.white.opacity(0.60))
+                                .foregroundStyle(sidebarText.opacity(0.60))
                         }
                         Spacer()
                     }
@@ -722,17 +726,17 @@ struct WeeklyPlannerView: View {
                     } label: {
                         Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.white.opacity(0.78))
+                            .foregroundStyle(sidebarText.opacity(0.78))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(sidebarText.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(14)
         }
-        .background(Color(red: 0.08, green: 0.10, blue: 0.16))
+        .background(hours ? HoursInk.wash : Color(red: 0.08, green: 0.10, blue: 0.16))
     }
 
     private var ipadContentHeader: some View {
@@ -768,7 +772,42 @@ struct WeeklyPlannerView: View {
         .background(DS.Palette.cardSurface)
     }
 
-    private var compactTabStrip: some View {
+    @ViewBuilder private var compactTabStrip: some View {
+        if activeTab == .hours && store.isSatOps {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 18) {
+                    ForEach(PlannerTab.allCases) { tab in
+                        Button {
+                            Haptics.tap()
+                            activeTab = tab
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(tab.rawValue)
+                                    .font(.subheadline.weight(tab == .hours ? .bold : .regular))
+                                if tab == .organization && pendingApprovalCount > 0 && WeeklyPermissions.canManageSettings(me: me) {
+                                    Text(String(pendingApprovalCount)).font(.caption.bold())
+                                        .foregroundStyle(HoursInk.warning)
+                                }
+                            }
+                            .foregroundStyle(tab == .hours ? HoursInk.text : HoursInk.muted)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                if tab == .hours {
+                                    Capsule().fill(HoursInk.accent).frame(width: 24, height: 3)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(tab == .hours ? .isSelected : [])
+                    }
+                }
+            }
+        } else {
+            standardTabStrip
+        }
+    }
+
+    private var standardTabStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
                 ForEach(PlannerTab.allCases.filter { store.isSatOps || $0 != .hours }) { tab in

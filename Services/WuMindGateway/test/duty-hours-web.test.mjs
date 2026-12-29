@@ -10,7 +10,7 @@ const random = () => randomBytes(16).toString("hex");
 const id = random(), secret = random() + random();
 const path = "/hours/" + id;
 const origin = "https://hours.invalid";
-const cover = origin + "/hours/cover-v1.png";
+const cover = origin + "/hours/cover-v2.png";
 
 test("the landing page only references its static cover and has fresh CSP nonces, no cache or referrer", async () => {
   const response = dutyHoursPage(origin);
@@ -88,8 +88,21 @@ test("only the proof and scoped device token accompany a form request; leading z
 
 // Optional full integration. No real identities, credentials or network.
 // HOURS_CHROMIUM=/usr/bin/chromium node --test test/duty-hours-web.test.mjs
-test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS_CHROMIUM, timeout: 45000 }, async t => {
-  const { chromium } = createRequire(import.meta.url)("playwright");
+// Set HOURS_WEBKIT to Playwright's WebKit executable for the same flow on WebKit.
+// HOURS_CHROMIUM=/usr/bin/chromium node --test --test-name-pattern=Android test/duty-hours-web.test.mjs
+const employeeEngine = process.env.HOURS_WEBKIT ? "webkit" : "chromium";
+const executablePath = process.env.HOURS_WEBKIT || process.env.HOURS_CHROMIUM;
+test("mobile employee workflow against in-memory D1 · " + employeeEngine,
+    { skip: !executablePath, timeout: 90000 }, t => employeeWorkflow(t,employeeEngine,executablePath));
+for (const profile of ["Chrome","WeChat"]) {
+  test("Android touch emulation · " + profile + " · in-memory D1",
+    { skip: !process.env.HOURS_CHROMIUM, timeout: 45000 },
+    t => employeeWorkflow(t,"chromium",process.env.HOURS_CHROMIUM,profile));
+}
+
+async function employeeWorkflow(t,engine,executablePath,android) {
+  const playwright = createRequire(import.meta.url)("playwright");
+  const browserType = playwright[engine];
   const { DatabaseSync } = await import("node:sqlite");
   const { makeEnv } = await import("./media-fixture.mjs");
   const { handleDutyHours } = await import("../src/duty-hours.js");
@@ -123,12 +136,25 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await manage("create", {deadline:Math.floor(Date.now()/1000)+3600, members:[
     {ref,proof,box,count:7},{ref:secondRef,proof:secondProof,box:seal(secondKey,single),count:1}],
     months:[{key:"2026-11",days:21},{key:"2026-12",days:23}]});
-  const browser = await chromium.launch({executablePath:process.env.HOURS_CHROMIUM});
+  const browser = await browserType.launch({executablePath});
   t.after(() => browser.close());
-  const page = await browser.newPage({viewport:{width:360,height:780}, isMobile:true, hasTouch:true});
+  const wechat = android === "WeChat";
+  const pixel = playwright.devices["Pixel 7"];
+  const page = await browser.newPage(android ? {
+    ...pixel, locale:"zh-CN", reducedMotion:"reduce", colorScheme:wechat ? "dark" : "light",
+    userAgent: wechat
+      ? pixel.userAgent.replace(") AppleWebKit","; wv) AppleWebKit").replace("Chrome/","Version/4.0 Chrome/") +
+        " MicroMessenger/8.0.49 Language/zh_CN"
+      : pixel.userAgent,
+    viewport:wechat ? {width:360,height:732} : pixel.viewport,
+  } : {viewport:{width:360,height:780}, isMobile:true, hasTouch:true});
   page.setDefaultTimeout(4000);
   const problems = [];
   page.on("pageerror", e=>problems.push(e.message));
+  await page.addInitScript(() => {
+    window.violations = [];
+    document.addEventListener("securitypolicyviolation",e=>window.violations.push(e.effectiveDirective));
+  });
   let submissions = 0, drop = false, offline = false;
   await page.route("**/*", async route => {
     const req = route.request();
@@ -164,6 +190,21 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   };
   const stored = () => page.waitForSelector('#draftBox[aria-busy="false"]:visible');
   const draftCount = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("yong.hours.edit.")).length);
+  if (android) {
+    const catalog = projects.map(p=>({...p,start:"2026-01-01",end:""}));
+    const infoBox = seal(key,{joined:"2025-01-01",departure:"",projects:catalog});
+    const catalogBox = seal(createHash("sha256").update("catalog:" + secret).digest(),catalog);
+    await manage("enhance",{format:2,catalogBox,members:[{ref,infoBox},
+      {ref:secondRef,infoBox:seal(secondKey,{joined:"",departure:"",projects:single})}]});
+    await androidEmployee({page,wechat,fits,stored,draftCount});
+    assert.equal(submissions,1);
+    const member = (await manage("status",{format:2})).members.find(m=>m.ref===ref);
+    assert.equal(member.addedCount,1);
+    assert.deepEqual(member.values[0],[20.75,0]);
+    assert.deepEqual(member.values.at(-1),[0.25,0]);
+    assert.deepEqual(problems,[]);
+    return;
+  }
   await page.goto(origin + path + "#" + secret);
   assert.deepEqual(await page.locator(".brand img").evaluate(img => [img.naturalWidth,img.naturalHeight]),[320,320]);
   await fits();
@@ -171,13 +212,60 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.waitForSelector("#edit");
   await fits();
   assert.equal(await page.locator("#entries img").count(),0);
-  const fields = page.locator("#entries input");
-  await fields.first().fill("1.125");
-  assert.ok(await page.isDisabled("#review"));
-  await fields.first().fill("1.25");
-  await page.locator("#entries button").nth(1).click();
-  assert.equal(await fields.nth(1).inputValue(),"19.75");
+  const fields = page.locator("#entries .project");
+  const edit = async (row,value) => {
+    await row.click();
+    await page.fill("#amount",value);
+    await page.click("#finishDay");
+  };
+  const amount = row => row.locator(".value b").textContent();
+  const initialColor = await page.locator("#review").evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.emulateMedia({colorScheme:"dark"});
+  assert.notEqual(await page.locator("#review").evaluate(el => getComputedStyle(el).backgroundColor),initialColor);
+  await fits();
+  await page.emulateMedia({colorScheme:"light"});
+  // The last row can scroll above the opaque, safe-area aware action dock.
+  assert.equal(await page.locator(".dock").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
+  await fields.last().evaluate(el=>el.scrollIntoView({block:"center"}));
+  assert.ok(await fields.last().evaluate(el=>el.getBoundingClientRect().bottom <= document.querySelector(".dock").getBoundingClientRect().top));
+  await fields.last().tap();
+  assert.match(await page.innerText("#dayTitle"),/项目 6/);
+  assert.ok(await page.locator("#valueLine label").evaluate(el=>{
+    const field = el.querySelector("input");
+    return field.getBoundingClientRect().right + 7 <= el.querySelector("span").getBoundingClientRect().left;
+  }));
+  await page.click("#cancelDay");
+  await fields.first().click();
+  await page.fill("#amount","1.125");
+  assert.ok(await page.isDisabled("#finishDay"));
+  assert.ok(await page.isDisabled("#nextDay"));
+  assert.match(await page.innerText("#balance"),/两位小数/);
+  await page.fill("#amount","");
+  for (const key of ["1",".","2","5"]) await page.locator("#digits").getByText(key,{exact:true}).tap();
+  assert.equal(await page.inputValue("#amount"),"1.25");
+  await page.emulateMedia({colorScheme:"dark"});
+  await fits();
+  assert.ok(await page.isVisible("#daySheet"));
+  assert.equal(await page.inputValue("#amount"),"1.25");
+  await page.emulateMedia({colorScheme:"light"});
+  await page.click("#nextDay");
+  assert.match(await page.innerText("#dayTitle"),/项目二/);
+  assert.equal(await page.inputValue("#amount"),"");
+  await page.click("#fillAmount");
+  assert.equal(await page.inputValue("#amount"),"19.75");
+  await page.click("#finishDay");
+  await page.click("#undo");
+  assert.equal(await amount(fields.nth(1)),"—");
+  await page.locator("#entries .fill").nth(1).click();
+  assert.equal(await amount(fields.nth(1)),"19.75");
   assert.match(await page.locator("#months small").first().innerText(),/已分配完/);
+  assert.equal(await page.innerText("#dialTotal"),"21");
+  await fields.nth(1).click();
+  await page.fill("#amount","31");
+  assert.ok(await page.isDisabled("#finishDay"));
+  await page.keyboard.press("Escape");
+  assert.equal(await amount(fields.nth(1)),"19.75");
+  assert.ok(await page.isHidden("#daySheet"));
   assert.match(await page.locator("#months small").last().innerText(),/还差 23 天/);
   await stored();
   assert.equal(await draftCount(),1);
@@ -186,25 +274,32 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await open("另一人","0040");
   await page.waitForSelector("#edit");
   assert.equal(await fields.count(),1);
-  assert.equal(await fields.first().inputValue(),"");
+  assert.equal(await page.innerText("#dialTotal"),"0");
+  assert.ok(await page.isHidden("#undo"));
+  assert.equal(await page.textContent("#dayTitle"),"");
+  assert.equal(await amount(fields.first()),"—");
   assert.ok(await page.isHidden("#draftBox"));
   await page.click("#exit");
   await open();
   await page.waitForSelector("#edit");
   assert.match(await page.innerText("#draftStatus"),/已恢复/);
-  assert.equal(await fields.nth(1).inputValue(),"19.75");
+  assert.equal(await amount(fields.nth(1)),"19.75");
   await page.click("#next");
   assert.equal(await page.locator("#months button").nth(1).getAttribute("aria-pressed"),"true");
   await page.click("#recentOnly");
-  assert.equal(await page.locator("#entries input:visible").count(),2);
-  assert.deepEqual(await page.locator("#entries input:visible").evaluateAll(fields=>fields.map(f=>f.value)),["",""]);
+  assert.equal(await page.locator("#entries .project:visible").count(),2);
+  assert.deepEqual(await page.locator("#entries .project:visible").evaluateAll(fields=>fields.map(f=>f.querySelector(".value b").textContent)),["—","—"]);
   await page.click("#recentOnly");
+  await page.click("#searchToggle");
   await page.fill("#filter","P003");
-  await page.locator("#entries button:visible").click();
+  await page.locator("#entries .project:visible").click();
+  assert.ok(await page.isHidden("#nextDay"));
+  await page.click("#cancelDay");
+  await page.locator("#entries .fill:visible").click();
   await page.fill("#filter","");
-  assert.equal(await fields.nth(3).inputValue(),"23");
+  assert.equal(await amount(fields.nth(3)),"23");
   await page.click("#enteredOnly");
-  assert.equal(await page.locator("#entries input:visible").count(),1);
+  assert.equal(await page.locator("#entries .project:visible").count(),1);
   await page.click("#enteredOnly");
   await page.click("#review");
   assert.ok(await page.isHidden("#agreement"));
@@ -233,12 +328,12 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await open();
   await page.waitForSelector("#edit");
   assert.match(await page.innerText("#editorTitle"),/退回/);
-  assert.equal(await fields.first().inputValue(),"");
+  assert.equal(await amount(fields.first()),"—");
   await page.emulateMedia({colorScheme:"dark"});
   await page.setViewportSize({width:320,height:620});
   await page.evaluate(() => document.documentElement.style.fontSize = "22px");
   await fits();
-  await fields.first().fill(".25");
+  await edit(fields.first(),".25");
   await page.click("#review");
   await fits();
   assert.ok(await page.isDisabled("#send"));
@@ -269,7 +364,7 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   // Upgrade while an employee is editing the previous submission. Verify
   // the 409 unlocks into the new editor and preserves the unsent draft.
   await page.click("#modify");
-  await fields.first().fill("0.5");
+  await edit(fields.first(),"0.5");
   await page.click("#review");
   await page.check("#confirm");
   await manage("enhance",{format:2,catalogBox,members:[{ref,infoBox},
@@ -279,15 +374,16 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   assert.ok(await page.isDisabled("#send"));
   await page.click("#reload");
   await page.waitForSelector("#addProject");
-  assert.equal(await fields.first().inputValue(),"0.5");
+  assert.equal(await amount(fields.first()),"0.5");
   assert.equal((await manage("status",{format:2})).members.find(m=>m.ref===ref).values[0][0],0.25);
   await page.click("#recentOnly");
   assert.equal(await page.locator("#suggestions button").count(),1);
-  assert.equal(await page.locator("#entries input:visible").count(),1);
+  assert.equal(await page.locator("#entries .project:visible").count(),1);
   assert.match(await page.innerText("#suggestions"),/P010/);
   await page.click("#suggestions button");
-  assert.equal(await fields.last().inputValue(),"");
-  await page.locator("#entries .remove").last().click();
+  assert.equal(await page.inputValue("#amount"),"");
+  assert.ok(await page.isVisible("#removeProject"));
+  await page.click("#removeProject");
   assert.equal(await fields.count(),7);
   assert.equal(await page.innerText("#joined"),"2024-02-11");
   assert.match(await page.innerText("#employmentState"),/在职/);
@@ -298,10 +394,12 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   assert.match(await page.innerText("#status"),/不得早于/);
   await page.fill("#departure","2026-11-23");
   await page.click("#next");
-  await fields.first().fill("5");
-  await page.click("#review");
-  assert.match(await page.innerText("#status"),/不在任职期间/);
-  await fields.first().fill("");
+  await fields.first().click();
+  await page.fill("#amount","5");
+  assert.ok(await page.isDisabled("#finishDay"));
+  assert.match(await page.innerText("#balance"),/不在任职期间/);
+  await page.click("#cancelDay");
+  await page.click("#openMonths");
   await page.locator("#months button").first().click();
   await page.click("#addProject");
   await fits();
@@ -311,9 +409,11 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   assert.ok(await page.locator("#results button").first().isDisabled());
   await page.fill("#catalogSearch","目录末项");
   await page.locator("#results button").click();
+  assert.match(await page.innerText("#dayInfo"),/项目期外/);
+  await page.click("#cancelDay");
   await page.click("#review");
   assert.match(await page.innerText("#status"),/至少一个月/);
-  await fields.last().fill("1.5");
+  await edit(fields.last(),"1.5");
   await page.click("#addProject");
   await page.fill("#catalogSearch","p1201");
   assert.ok(await page.locator("#results button").isDisabled());
@@ -330,20 +430,22 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   assert.match(await page.innerText("#customWarning"),/不能早于/);
   await page.fill("#customEnd","");
   await page.click("#addCustom");
-  await fields.last().fill("2");
+  await page.fill("#amount","2");
+  await page.click("#finishDay");
   await stored();
   assert.ok(await page.evaluate(([fragment,proof])=>{
     const storage=JSON.stringify(localStorage);
     return !storage.includes(fragment) && !storage.includes(proof) &&
       !/测试人员|项目|123-test|2026-11|2024-02/.test(storage);
   }, [secret,proof]));
+  assert.deepEqual(await page.evaluate(()=>window.violations),[]);
   await page.reload();
   await open();
   await page.waitForSelector("#edit");
   assert.match(await page.innerText("#draftStatus"),/已恢复/);
   assert.equal(await page.inputValue("#departure"),"2026-11-23");
-  assert.equal(await fields.last().inputValue(),"2");
-  assert.equal(await fields.first().inputValue(),"0.5");
+  assert.equal(await amount(fields.last()),"2");
+  assert.equal(await amount(fields.first()),"0.5");
   assert.equal(submissions,3);
   await page.click("#review");
   await fits();
@@ -372,7 +474,8 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   assert.match(await page.innerText("#details"),/手填项目/);
   await page.click("#modify");
   page.once("dialog", dialog => dialog.accept());
-  await page.locator("#entries .remove").last().click();
+  await fields.last().click();
+  await page.click("#removeProject");
   assert.equal(await fields.count(),8);
   await page.click("#changeDeparture");
   assert.ok(await page.isHidden("#departure"));
@@ -387,14 +490,14 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   assert.equal(await page.inputValue("#departure"),"");
   assert.equal(await draftCount(),0);
   assert.ok(await page.isVisible("#returned"));
-  await fields.first().fill("2");
+  await edit(fields.first(),"2");
   await stored();
   page.once("dialog", dialog => dialog.accept());
   await page.click("#discardDraft");
   assert.equal(await draftCount(),0);
-  assert.equal(await fields.first().inputValue(),"");
+  assert.equal(await amount(fields.first()),"—");
   // An organizer's seal must survive request cleanup and checkbox events.
-  await fields.first().fill("1");
+  await edit(fields.first(),"1");
   await page.click("#review");
   await page.check("#confirm");
   await manage("close",{format:2});
@@ -407,5 +510,110 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.locator("#send").evaluate(button => button.click());
   assert.equal(submissions,5);
   assert.equal(await draftCount(),0);
+  assert.deepEqual(await page.evaluate(()=>window.violations),[]);
   assert.deepEqual(problems,[]);
-});
+}
+
+// Chromium touch emulation, not a physical Android or WeChat run. Exercise both
+// WebView resize behaviours and a partial dialog implementation (no showModal).
+async function androidEmployee({page,wechat,fits,stored,draftCount}) {
+  if (wechat) await page.addInitScript(()=> {
+    Object.defineProperty(HTMLDialogElement.prototype,"showModal",{value:undefined});
+  });
+  const viewport = page.viewportSize();
+  const ime = await page.context().newCDPSession(page);
+  const chinese = async (selector,text) => {
+    await page.tap(selector);
+    await ime.send("Input.imeSetComposition",{text,selectionStart:text.length,selectionEnd:text.length});
+    await ime.send("Input.insertText",{text});
+    assert.equal(await page.inputValue(selector),text);
+  };
+  const open = async () => {
+    await chinese("#name","测试人员");
+    await page.fill("#employee","0012");
+    await page.tap("#open");
+    await page.waitForSelector("#edit");
+  };
+  const tapDigit = text => page.locator("#digits").getByText(text,{exact:true}).tap();
+  const first = page.locator("#entries .project").first();
+  // Newer browsers shrink the visual viewport, older Android WebViews may
+  // resize the entire layout. In both modes the task stays editable.
+  const keyboard = async shown => {
+    if (wechat) {
+      await page.setViewportSize(shown ? {width:viewport.width,height:396} : viewport);
+    } else {
+      await page.evaluate(open => {
+        const vp = window.visualViewport;
+        if (open) Object.defineProperty(vp,"height",{value:414,configurable:true});
+        else delete vp.height;
+        vp.dispatchEvent(new Event("resize"));
+      },shown);
+    }
+    await fits();
+    assert.equal(await page.isVisible("#digits"),wechat || !shown);
+    assert.ok(await page.locator("#finishDay").evaluate(b=>{
+      const {top,bottom}=b.getBoundingClientRect();
+      return top >= 0 && bottom <= window.visualViewport.height + window.visualViewport.offsetTop + 1;
+    }));
+  };
+  await page.goto(origin + path + "#" + secret);
+  assert.ok(await page.evaluate(()=>navigator.maxTouchPoints > 0 && /Android/.test(navigator.userAgent)));
+  await open();
+  await first.tap();
+  assert.equal(await page.locator("#daySheet").evaluate(d=>d.classList.contains("fallback")),wechat);
+  await tapDigit("8");
+  await keyboard(true);
+  await keyboard(false);
+  assert.equal(await page.inputValue("#amount"),"8");
+  await page.tap("#cancelDay");
+  assert.ok(await page.locator("main").evaluate(el=>!el.inert && !el.hasAttribute("aria-hidden")));
+
+  await page.tap("#changeDeparture");
+  await page.fill("#departure","2026-11-23");
+  await page.tap("#addProject");
+  await page.tap("#showCustom");
+  await page.fill("#customCode","001-test");
+  await chinese("#customTitle","测控链路联调");
+  await page.tap("#addCustom");
+  await page.waitForSelector("#amount");
+  await tapDigit(".");
+  await tapDigit("2");
+  await tapDigit("5");
+  await page.tap("#finishDay");
+  await page.locator("#entries .fill").first().tap();
+  await stored();
+  assert.equal(await page.innerText("#dialTotal"),"21");
+  assert.equal(await draftCount(),1);
+  assert.deepEqual(await page.evaluate(()=>window.violations),[]);
+  await page.reload();
+  await open();
+  assert.match(await page.innerText("#draftStatus"),/已恢复/);
+  assert.equal(await page.inputValue("#departure"),"2026-11-23");
+  assert.match(await page.locator("#entries .project").last().innerText(),/测控链路联调/);
+
+  // Actual same-document browser back while a value has not been committed.
+  await first.tap();
+  const depth = await page.evaluate(()=>history.length);
+  await page.tap("#nextDay");
+  assert.equal(await page.evaluate(()=>history.length),depth);
+  assert.ok(await page.evaluate(()=>JSON.stringify(history.state)==='{"hoursSheet":true}'));
+  await tapDigit("9");
+  await page.goBack();
+  await page.waitForSelector("#daySheet",{state:"hidden"});
+  assert.ok(page.url() === origin + path + "#" + secret, "Back must not leave the invitation");
+  assert.ok(await page.isVisible("#edit"));
+  assert.equal(await first.locator(".value b").textContent(),"20.75");
+  assert.equal(await page.locator("#entries .project").nth(1).locator(".value b").textContent(),"—");
+  assert.ok(await page.locator("main").evaluate(el=>!el.inert && !el.hasAttribute("aria-hidden")));
+  await page.tap("#next");
+  assert.match(await page.innerText("#totals"),/不在任职期/);
+  await page.tap("#review");
+  assert.match(await page.innerText("#reason"),/手填/);
+  await page.tap("#confirm");
+  await page.tap("#send");
+  await page.waitForSelector("#done");
+  assert.match(await page.innerText("#employmentReview"),/2026-11-23/);
+  assert.match(await page.innerText("#details"),/测控链路联调/);
+  assert.equal(await draftCount(),0);
+  assert.deepEqual(await page.evaluate(()=>window.violations),[]);
+}

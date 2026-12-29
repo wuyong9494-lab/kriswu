@@ -24,15 +24,15 @@ enum DutyHoursInvitationCard {
         let size = CGSize(width: 1080, height: 1350)
         return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
             let ctx = renderer.cgContext
-            let teal = color(0x006a60), ink = color(0x083a40)
-            let mint = color(0x9cf2d5)
+            let accent = color(0x4052d9), ink = color(0x141932)
+            let starlight = color(0xc6d6ff)
             let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                      colors: [color(0x0a3444).cgColor, color(0x007869).cgColor] as CFArray,
+                                      colors: [color(0x101b40).cgColor, color(0x464ed4).cgColor] as CFArray,
                                       locations: nil)!
             ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 995, y: 660),
                                    options: [.drawsAfterEndLocation])
-            drawOrbit(ctx, mint: mint)
-            label("部门工作台", at: 68, y: 62, width: 470, size: 42, color: mint, weight: .medium)
+            drawOrbit(ctx, starlight: starlight)
+            label("部门工作台", at: 68, y: 62, width: 470, size: 42, color: starlight, weight: .medium)
             label("工时填报", at: 64, y: 150, width: 660, size: 136, color: .white, weight: .bold)
             label(task.invitationPeriod, at: 72, y: 339, width: 765, size: 58, color: .white, weight: .medium)
 
@@ -44,9 +44,9 @@ enum DutyHoursInvitationCard {
             UIImage(cgImage: qr).draw(in: CGRect(x: floor(540 - side / 2), y: floor(866 - side / 2),
                                                 width: side, height: side))
             label("长按识别二维码填报", at: 70, y: 1150, width: 940, size: 50,
-                  color: teal, weight: .semibold, centered: true)
+                  color: accent, weight: .semibold, centered: true)
             label("北京时间   ·   仅限部门内部使用", at: 70, y: 1228, width: 940, size: 32,
-                  color: color(0x526b72), weight: .regular, centered: true)
+                  color: color(0x59637d), weight: .regular, centered: true)
         }
     }
 
@@ -67,13 +67,13 @@ enum DutyHoursInvitationCard {
                 blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
 
-    private static func drawOrbit(_ ctx: CGContext, mint: UIColor) {
+    private static func drawOrbit(_ ctx: CGContext, starlight: UIColor) {
         ctx.saveGState()
         ctx.translateBy(x: 960, y: 400)
         ctx.rotate(by: -.pi / 3)
         for (i, radius) in [CGFloat(515), 444, 376].enumerated() {
             let h = radius * 0.46
-            ctx.setStrokeColor(mint.withAlphaComponent(i == 1 ? 0.6 : 0.23).cgColor)
+            ctx.setStrokeColor(starlight.withAlphaComponent(i == 1 ? 0.6 : 0.23).cgColor)
             ctx.setLineWidth(i == 1 ? 3 : 2)
             ctx.strokeEllipse(in: CGRect(x: -radius, y: -h, width: 2 * radius, height: 2 * h))
         }
@@ -83,7 +83,7 @@ enum DutyHoursInvitationCard {
         ctx.fillEllipse(in: CGRect(x: 850, y: 103, width: 115, height: 115))
         ctx.setFillColor(UIColor.white.cgColor)
         ctx.fillEllipse(in: CGRect(x: 737, y: 296, width: 20, height: 20))
-        ctx.setFillColor(mint.cgColor)
+        ctx.setFillColor(starlight.cgColor)
         ctx.fillEllipse(in: CGRect(x: 660, y: 83, width: 11, height: 11))
     }
 }

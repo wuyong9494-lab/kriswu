@@ -326,72 +326,98 @@ struct DutyHoursView: View {
     @State private var picking = false
     @State private var pickerSession: UUID?
 
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var index: some View {
+        List {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("工时填报", systemImage: "calendar.badge.clock")
+                    .font(.title2.bold())
+                if desk.tasks.isEmpty {
+                    Text("选择上级发来的空白 Excel，核对后分享给同事。")
+                        .foregroundStyle(HoursInk.muted)
+                } else {
+                    Text("本机任务 · \(desk.tasks.count) 份").foregroundStyle(HoursInk.muted)
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 24).padding(.bottom, 32)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HoursOrbit(progress: 0))
+            .hoursRow(0)
+
+            if desk.busy {
+                ProgressView("正在核对原表…").hoursRow(20, vertical: 12)
+            } else if !desk.loaded {
+                Button("连接填报服务") {
+                    Task {
+                        do {
+                            let store = WuMindStore.shared
+                            guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
+                                  store.gatewayBaseURL == WuMindGatewayConfiguration.bundledAddress()
+                            else { throw DutyHoursCollection.Failure.server }
+                            if store.managedAccountID.isEmpty {
+                                _ = try await store.ensureManagedAccount(displayName: "部门填报人")
+                            }
+                            await desk.load(department)
+                        } catch { desk.handle(error) }
+                    }
+                }
+                .buttonStyle(HoursPrimary()).hoursRow(20, vertical: 8)
+                HoursNotice(text: "复用本机 WuMind 内置账号。首次连接可创建填报身份，不调用模型。")
+                    .hoursRow(20, vertical: 8)
+            }
+            ForEach(desk.tasks) { task in
+                Button { desk.activeID = task.id } label: {
+                    HStack(spacing: 16) {
+                        if !textSize.isAccessibilitySize {
+                            HoursRing(sent: task.count, total: task.participants.count, compact: true)
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(task.invitationPeriod + "工时填报").font(.headline)
+                            Text(task.originalName).font(.caption).foregroundStyle(HoursInk.muted)
+                            Text(task.status == nil ? "创建未确认 · 查看详情" :
+                                 "\(task.collectionState)　\(task.count)/\(task.participants.count) 人已交")
+                                .font(.subheadline).foregroundStyle(HoursInk.accent)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote).foregroundStyle(HoursInk.muted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 13).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("hours.task.\(task.id)")
+            }
+            HoursNotice(text: AppStore.isDemo ? "演示模式仅展示入口，不上传表格。" :
+                            "仅本机保留原表。完成收集及导出前请勿卸载或换设备。", icon: "lock")
+                .hoursRow(20, vertical: 14)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button {
+                pickerSession = desk.session
+                picking = true
+            } label: {
+                Label("导入上级原表", systemImage: "square.and.arrow.down")
+            }
+            .buttonStyle(HoursPrimary())
+            .disabled(!desk.loaded || desk.busy || AppStore.isDemo)
+            .accessibilityIdentifier("hours.import")
+            .hoursDock()
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let task = desk.active {
                 HoursDetail(desk: desk, task: task).id(task.id)
             } else {
-                List {
-                    Section {
-                        Button {
-                            pickerSession = desk.session
-                            picking = true
-                        } label: {
-                            Label("导入上级原表", systemImage: "square.and.arrow.down")
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!desk.loaded || desk.busy || AppStore.isDemo)
-                        .accessibilityIdentifier("hours.import")
-                        if desk.busy { ProgressView("正在核对原表…") }
-                        if !desk.loaded {
-                            Button("连接填报服务") {
-                                Task {
-                                    do {
-                                        let store = WuMindStore.shared
-                                        guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
-                                              store.gatewayBaseURL == WuMindGatewayConfiguration.bundledAddress()
-                                        else { throw DutyHoursCollection.Failure.server }
-                                        if store.managedAccountID.isEmpty {
-                                            _ = try await store.ensureManagedAccount(displayName: "部门填报人")
-                                        }
-                                        await desk.load(department)
-                                    } catch { desk.handle(error) }
-                                }
-                            }
-                            Text("复用本机 WuMind 内置账号。首次连接可创建填报身份，不调用模型。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    } header: {
-                        Text("工时填报").font(.title3.bold()).foregroundStyle(.primary)
-                    } footer: {
-                        Text(AppStore.isDemo ? "演示模式仅展示入口，不上传表格。" : "选择空白 .xlsx 原表，核对月份和人员后生成微信群链接。仅本机保留原表，请勿卸载。")
-                    }
-                    if !desk.tasks.isEmpty {
-                        Section("本机任务") {
-                            ForEach(desk.tasks) { task in
-                                Button {
-                                    desk.activeID = task.id
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(task.invitationPeriod + "工时填报").font(.headline)
-                                            Text(task.originalName).font(.caption).foregroundStyle(.secondary)
-                                            Text(task.status == nil ? "未确认创建 · 点此重试" :
-                                                 "\(task.closed ? "已截止" : "收集中")  ·  \(task.count)/\(task.participants.count) 人已交")
-                                                .font(.subheadline).foregroundStyle(DS.Palette.accent)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
+                index
             }
         }
+        .tint(HoursInk.accent)
+        .foregroundStyle(HoursInk.text)
+        .background(HoursInk.paper)
         .task { await desk.load(department) }
         .onReceive(NotificationCenter.default.publisher(for: .hoursAccountChanged)) { _ in
             pickerSession = nil
@@ -420,38 +446,54 @@ struct DutyHoursView: View {
     }
 }
 
+private extension DutyHoursCollection {
+    var collectionState: String {
+        if expired && status?.closed != true { return "本机记录" }
+        if status?.closed == true { return "已封存" }
+        return closed ? "已截止" : "收集中"
+    }
+
+    var completionRatio: Double { Double(count) / Double(max(participants.count, 1)) }
+}
+
 private struct HoursPreview: View {
     @ObservedObject var desk: HoursDesk
     let source: DutyHoursImport
     @State private var consent = false
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Text(source.name).font(.headline)
-                    LabeledContent("员工人数", value: String(source.people))
-                    LabeledContent("项目行数（含隐藏行）", value: String(source.workbook.lines.count))
-                    LabeledContent("可选项目", value: "\(source.workbook.catalog.count) 项")
-                    if let changes = desk.changes {
-                        LabeledContent("对比上期封存表", value: "新增 \(changes.added) · 移出 \(changes.removed) · 变化 \(changes.changed)")
-                        Text("仅向本人推荐上月用过且本期仍有效的目录项目，不带入天数。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    LabeledContent("原表已填离职", value: "\(Set(source.workbook.lines.filter { !$0.departure.isEmpty }.map(\.employeeID)).count) 人")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Label(source.name, systemImage: "doc.text").font(.headline)
+                    Text("\(source.people) 人　·　\(source.workbook.lines.count) 行（含隐藏行）")
+                        .font(.title3.bold()).monospacedDigit()
                     ForEach(source.workbook.months, id: \.key) { month in
                         LabeledContent(month.key, value: "核对 \(month.days) 天")
                     }
-                } header: { Text("原表内容") }
-                Section {
+                    Divider()
+                    LabeledContent("可选项目", value: "\(source.workbook.catalog.count) 项")
+                    LabeledContent("原表已填离职", value: "\(Set(source.workbook.lines.filter { !$0.departure.isEmpty }.map(\.employeeID)).count) 人")
+                    if let changes = desk.changes {
+                        Text("对比上期封存表").font(.headline)
+                        Text("新增 \(changes.added) · 移出 \(changes.removed) · 变化 \(changes.changed)")
+                        HoursNotice(text: "仅向本人推荐上月用过且本期仍有效的目录项目，不带入天数。")
+                    }
+                    Divider()
                     DatePicker("截止时间", selection: $desk.deadline,
                                in: Date()...Date().addingTimeInterval(179 * 86400))
+                    HoursNotice(text: "填报人可搜索项目清单、补充新项目和离职时间。原表、姓名和工号留在本机，项目和任职信息加密传输。持群链接并通过姓名、工号核对的人可查看清单及本人信息。仅限内部分享，截止 30 天后清理在线记录。", icon: "lock")
                     Toggle("已获授权使用测试服务收集此表", isOn: $consent)
-                } footer: {
-                    Text("填报人可搜索项目清单、补充新项目和离职时间。原表、姓名和工号留在本机，项目和任职信息加密传输。持群链接并通过姓名、工号核对的人可查看清单及本人信息。仅限内部分享，截止 30 天后清理。")
+                        .tint(HoursInk.action)
                 }
-                Button { Task { await desk.create() } } label: {
-                    Text("创建填报链接").frame(maxWidth: .infinity, minHeight: 44)
-                }.buttonStyle(.borderedProminent).disabled(!consent || desk.busy)
+                .padding(20).frame(maxWidth: 680)
+            }
+            .frame(maxWidth: .infinity)
+            .background(alignment: .top) { HoursOrbit(progress: 0).frame(height: 126) }
+            .background(HoursInk.paper)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button("创建填报链接") { Task { await desk.create() } }
+                    .buttonStyle(HoursPrimary()).disabled(!consent || desk.busy).hoursDock()
             }
             .navigationTitle("核对填报任务")
             .navigationBarTitleDisplayMode(.inline)
@@ -459,6 +501,7 @@ private struct HoursPreview: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { desk.preview = nil } }
             }
         }
+        .tint(HoursInk.accent)
     }
 }
 
@@ -467,7 +510,19 @@ private struct HoursDetail: View {
     let task: DutyHoursCollection
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var filter = Filter.all
+    @State private var filter: Filter
+    @State private var searching = false
+    @State private var narrow = false
+    @State private var showingInfo = false
+    @State private var profile: DutyHoursCollection.Participant?
+    @State private var followUp: HoursMemberAction?
+
+    init(desk: HoursDesk, task: DutyHoursCollection) {
+        self.desk = desk
+        self.task = task
+        _filter = State(initialValue: !task.pending.isEmpty ? .pending : task.exceptions.isEmpty ? .all : .review)
+    }
+
     @State private var jump = UUID()
     @State private var exportSnapshot: DutyHoursCollection?
     @State private var selectedVersion: Int?
@@ -502,7 +557,13 @@ private struct HoursDetail: View {
 
     var body: some View {
         ScrollViewReader { scroll in
-            content.onChange(of: jump) { _ in
+            content.background {
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { narrow = geo.size.width < 365 }
+                        .onChange(of: geo.size.width) { narrow = $0 < 365 }
+                }
+            }.onChange(of: jump) { _ in
                 scroll.scrollTo("hours.roster", anchor: .top)
             }
         }
@@ -514,91 +575,265 @@ private struct HoursDetail: View {
         jump = UUID()
     }
 
-    private var rosterPicker: some View {
-        Picker("筛选", selection: $filter) {
-            ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+    private var compactActions: Bool { textSize >= .xLarge }
+
+    @ViewBuilder private var manage: some View {
+        Menu {
+            if task.status != nil {
+                Button("查看填报表") { Task { await desk.showTable() } }
+                Button("按原表导出 Excel") { prepareExport() }
+                Button("汇总与原表") { showingInfo = true }
+            }
+            if task.status != nil && !task.expired {
+                Button("刷新汇总") { Task { await desk.perform("status") } }
+                if !task.closed {
+                    Section {
+                        Button("分享群链接") { desk.invite(task, .share) }
+                        Button("分享邀请卡") { desk.invite(task, .card) }
+                        Button("复制群链接") { desk.invite(task, .copy) }
+                        if !task.pending.isEmpty {
+                            Button("分享催报通知") { Task { await desk.remind(task) } }
+                        }
+                    }
+                }
+                if task.status?.closed != true {
+                    Button("延长截止时间") {
+                        extensionDate = max(Date(), task.deadline).addingTimeInterval(86400)
+                        extending = true
+                    }
+                    if task.complete {
+                        Button("结束收集") {
+                            if task.readyForDelivery { decision = .close }
+                            else { select(.review); desk.problem = "先核对异常，结束后无法退回重填。" }
+                        }
+                    }
+                }
+            }
+            Button("删除任务", role: .destructive) { decision = .archive }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title3).frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("管理工时任务")
+    }
+
+    private var hero: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button { desk.leaveDetail(); desk.activeID = nil } label: {
+                    Label("全部任务", systemImage: "chevron.left").font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                }
+                Spacer()
+                if desk.busy { ProgressView() }
+                manage
+            }
+            .buttonStyle(.borderless).disabled(desk.busy)
+            .padding(.horizontal, 18)
+            let axis = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
+                AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+            axis {
+                Button { showingInfo = true } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 5) {
+                            Text(task.invitationPeriod + "工时").font(.headline)
+                            Image(systemName: "chevron.down").font(.caption.bold())
+                        }
+                        if task.status == nil {
+                            Text("创建未确认").font(.title2.bold())
+                        } else if task.closed || task.complete {
+                            Text(task.closed ? task.collectionState : "已收齐").font(.largeTitle.bold())
+                        } else {
+                            (Text("还差 ") + Text(String(task.pending.count)).foregroundColor(HoursInk.accent) + Text(" 人"))
+                                .font(.largeTitle.bold()).monospacedDigit()
+                        }
+                        Label(task.invitationDeadline + " 截止", systemImage: "clock")
+                            .font(.footnote).foregroundStyle(HoursInk.muted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }.accessibilityIdentifier("hours.info")
+                if task.status != nil {
+                    Button { select(.sent) } label: {
+                        if textSize.isAccessibilitySize {
+                            Text("已交 \(task.count) / \(task.participants.count) 人").font(.headline)
+                        } else {
+                            HoursRing(sent: task.count, total: task.participants.count)
+                        }
+                    }
+                    .accessibilityIdentifier("hours.count.已交")
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 22).padding(.vertical, 6).padding(.bottom, 46)
+        }
+        .background(HoursOrbit(progress: task.completionRatio))
+    }
+
+    private func taskButton(_ title: String, _ symbol: String, _ id: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).foregroundStyle(HoursInk.accent).accessibilityHidden(true)
+                Text(title)
+            }
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 2)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("hours." + id)
+    }
+
+    private var actions: some View {
+        VStack(spacing: 7) {
+            let stacked = compactActions || narrow
+            let layout = stacked ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                taskButton("查看填报表", "tablecells", "table") { Task { await desk.showTable() } }
+                if !stacked { Divider().frame(height: 18) }
+                taskButton("导出 Excel", "square.and.arrow.down", "export") { prepareExport() }
+                if !task.closed {
+                    if !stacked { Divider().frame(height: 18) }
+                    taskButton("分享群链接", "square.and.arrow.up", "share") { desk.invite(task, .share) }
+                }
+            }
+            .padding(.vertical, 4).padding(.horizontal, 3)
+            .background(HoursInk.bar, in: RoundedRectangle(cornerRadius: 19))
+            .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(HoursInk.accent.opacity(0.12)))
+            .shadow(color: Color.black.opacity(0.055), radius: 7, y: 4)
+            if !task.enhanced && !task.closed {
+                Button("启用新项目与离职填报") { decision = .enhance }
+                    .buttonStyle(.borderless).frame(minHeight: 44)
+            }
+            if task.expired && task.status?.closed != true {
+                HoursNotice(text: "在线保存期已结束，仅显示本机最后一次汇总。")
+            }
+        }
+        .padding(.horizontal, 14).padding(.bottom, 8).disabled(desk.busy)
+    }
+
+    private func filterCount(_ value: Filter) -> Int {
+        switch value {
+        case .all: return task.participants.count
+        case .pending: return task.pending.count
+        case .review: return task.exceptions.count
+        case .sent: return task.count
+        case .checked: return task.checked.count
+        }
+    }
+
+    private var rosterBar: some View {
+        VStack(spacing: 4) {
+            let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) :
+                AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                Menu {
+                    ForEach(Filter.allCases, id: \.self) { value in
+                        Button("\(value.rawValue) \(filterCount(value))") { select(value) }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("\(filter.rawValue) \(filterCount(filter))").font(.title3.bold())
+                        Image(systemName: "chevron.down").font(.footnote.bold())
+                    }
+                    .foregroundStyle(HoursInk.text)
+                    .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("hours.filter")
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    let other: Filter = filter == .review ? .pending : .review
+                    Button("\(other.rawValue) \(filterCount(other))") { select(other) }
+                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                        .accessibilityIdentifier("hours.count." + other.rawValue)
+                    Button {
+                        searching.toggle()
+                        if !searching { search = "" }
+                    } label: {
+                        Image(systemName: searching ? "xmark" : "magnifyingglass")
+                            .frame(width: 44, height: 44)
+                            .foregroundStyle(HoursInk.text).background(HoursInk.wash, in: Circle())
+                    }
+                    .accessibilityLabel(searching ? "收起搜索" : "搜索名单")
+                }
+            }
+            .buttonStyle(.borderless)
+            if searching {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(HoursInk.muted)
+                    TextField("姓名或工号", text: $search).autocorrectionDisabled()
+                        .submitLabel(.search)
+                    if !search.isEmpty {
+                        Button("清除") { search = "" }.buttonStyle(.borderless)
+                    }
+                }
+                .padding(.horizontal, 12).frame(minHeight: 46)
+                .background(HoursInk.wash, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder private var dock: some View {
+        if !searching && task.status != nil {
+            if filter == .review, let first = people.first {
+                Button { profile = first } label: { Label("开始核对", systemImage: "arrow.right") }
+                    .buttonStyle(HoursPrimary()).accessibilityIdentifier("hours.startReview").hoursDock()
+            } else if !task.closed && !task.pending.isEmpty {
+                Button { Task { await desk.remind(task) } } label: {
+                    Label("提醒 \(task.pending.count) 位同事", systemImage: "bell")
+                }
+                .buttonStyle(HoursPrimary()).accessibilityIdentifier("hours.remind").hoursDock()
+            } else if !task.exceptions.isEmpty {
+                Button("查看需核对") { select(.review) }.buttonStyle(HoursPrimary()).hoursDock()
+            } else if task.readyForDelivery && !task.closed {
+                Button("结束收集") { decision = .close }.buttonStyle(HoursPrimary()).hoursDock()
+            }
         }
     }
 
     private var content: some View {
         List {
-            Section {
-                HStack {
-                    Button { desk.leaveDetail(); desk.activeID = nil } label: { Label("全部任务", systemImage: "chevron.left") }
-                    Spacer()
-                    if desk.busy { ProgressView() }
-                    Menu {
-                        if task.status != nil {
-                            Button("查看填报表") { Task { await desk.showTable() } }
-                            Button("按原表导出 Excel") { prepareExport() }
-                        }
-                        if task.status != nil && !task.expired {
-                            Button("刷新汇总") { Task { await desk.perform("status") } }
-                            if !task.closed {
-                                Button("分享群链接") { desk.invite(task, .share) }
-                                Button("分享邀请卡") { desk.invite(task, .card) }
-                                Button("复制群链接") { desk.invite(task, .copy) }
-                            }
-                            if !task.closed && !task.pending.isEmpty {
-                                Button("分享催报通知") { Task { await desk.remind(task) } }
-                            }
-                            if task.status?.closed != true {
-                                Button("延长截止时间") {
-                                    extensionDate = max(Date(), task.deadline).addingTimeInterval(86400)
-                                    extending = true
-                                }
-                            }
-                            if task.status?.closed != true && task.complete {
-                                Button("结束收集") {
-                                    if task.readyForDelivery { decision = .close }
-                                    else { select(.review); desk.problem = "先核对异常，结束后无法退回重填。" }
-                                }
-                            }
-                        }
-                        Button("删除任务", role: .destructive) { decision = .archive }
-                    } label: { Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44) }
-                    .accessibilityLabel("管理工时任务")
-                }
-                .buttonStyle(.borderless)
-                .disabled(desk.busy)
-                summary
+            VStack(spacing: 0) {
+                hero
                 if task.status == nil {
+                    HoursNotice(text: "创建结果未确认，原表已保留。重试会使用同一任务编号。")
                     Button("重试创建链接") { Task { await desk.perform("create") } }
-                        .disabled(desk.busy || task.expired)
+                        .buttonStyle(HoursPrimary()).disabled(desk.busy || task.expired).padding()
                 } else {
                     actions
                 }
-            } footer: {
-                if task.status == nil {
-                    Text("创建结果未确认，原表已保留。重试会使用同一任务编号。")
-                } else if task.expired {
-                    Text("在线保存期已结束，当前仅显示本机最后一次汇总。")
-                } else {
-                    Text("导出不会结束收集。收齐后可在菜单中结束收集，截止 30 天后清理在线记录。")
+            }
+            .hoursRow(0)
+
+            if task.status != nil {
+                rosterBar.id("hours.roster").hoursRow()
+                if people.isEmpty {
+                    VStack(spacing: 8) {
+                        Text(search.isEmpty ? "此名单暂时为空" : "没有符合条件的成员")
+                            .foregroundStyle(HoursInk.muted)
+                        Button("查看全部") { select(.all) }.buttonStyle(.borderless)
+                    }
+                    .frame(maxWidth: .infinity).hoursRow(18, vertical: 16)
+                }
+                ForEach(people) { person in
+                    participant(person)
+                        .hoursRow()
                 }
             }
-            if task.status != nil {
-                Section {
-                    ViewThatFits(in: .horizontal) {
-                        if textSize < .xLarge {
-                            rosterPicker.pickerStyle(.segmented).frame(minWidth: 282)
-                        }
-                        HStack {
-                            Text("查看名单")
-                            Spacer()
-                            rosterPicker.pickerStyle(.menu)
-                        }
-                    }.id("hours.roster")
-                    HStack {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("姓名或工号", text: $search).autocorrectionDisabled()
-                        if !search.isEmpty {
-                            Button("清除") { search = "" }.buttonStyle(.borderless)
-                        }
-                    }
-                    if people.isEmpty { Text("没有符合条件的成员").foregroundStyle(.secondary) }
-                    ForEach(people) { person in participant(person) }
-                }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) { dock.disabled(desk.busy) }
+        .sheet(isPresented: $showingInfo) {
+            HoursSummarySheet(task: task)
+        }
+        .sheet(item: $profile, onDismiss: finishProfile) { person in
+            HoursMemberSheet(task: task, person: person) { action in
+                followUp = action
+                profile = nil
             }
         }
         .refreshable {
@@ -609,7 +844,7 @@ private struct HoursDetail: View {
             while !Task.isCancelled {
                 if let item = desk.active, item.id == task.id, item.status?.closed != true,
                    Date().timeIntervalSince(item.lastSync ?? .distantPast) >= 25,
-                   desk.share == nil, desk.problem == nil, desk.table == nil, decision == nil, !extending {
+                   desk.share == nil, desk.problem == nil, desk.table == nil, decision == nil, !extending, profile == nil, !showingInfo {
                     await desk.perform("status")
                 }
                 if desk.active?.closed == true { return }
@@ -621,14 +856,27 @@ private struct HoursDetail: View {
         }
         .sheet(isPresented: $extending) {
             NavigationStack {
-                Form {
+                ScrollView {
+                  VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(task.invitationPeriod + "工时", systemImage: "calendar.badge.clock").font(.headline)
+                        Text("原截止时间 " + task.invitationDeadline + "（北京时间）")
+                            .font(.footnote).foregroundStyle(HoursInk.muted)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                     .padding(.bottom, 36)
+                     .background { HoursOrbit(progress: task.completionRatio).padding(.horizontal, -20).padding(.top, -20) }
                     DatePicker("新截止时间", selection: $extensionDate,
                                in: max(Date(), task.deadline)...)
                     Button("确认延期") {
                         extending = false
                         Task { await desk.perform("extend", extensionDate: extensionDate) }
-                    }.disabled(extensionDate <= task.deadline || extensionDate.timeIntervalSinceNow >= 180 * 86400)
+                    }.buttonStyle(HoursPrimary())
+                     .disabled(extensionDate <= task.deadline || extensionDate.timeIntervalSinceNow >= 180 * 86400)
+                    HoursNotice(text: "延期后可继续使用原链接。邀请卡上的时间不会自动更新，请重新分享。")
+                  }.padding(20)
                 }
+                .frame(maxWidth: .infinity)
+                .background(HoursInk.paper)
                 .navigationTitle("延长截止时间")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { extending = false } } }
@@ -667,68 +915,12 @@ private struct HoursDetail: View {
                 Text("已交数据和链接不变。启用后通过姓名、工号核对的填报人可搜索原表项目清单，查看本人任职时间并补填。有匹配的上期封存表时，会向本人推荐仍有效的项目编号。请确认已获授权，提醒大家重新打开原链接。")
             case .archive: Text("删除后群链接失效，本机原表和在线填报记录无法恢复。")
             case .close: Text("结束后所有成员都无法再修改，请先核对差异。")
-            case .sendBack: Text("请通知\(selected?.name ?? "该成员")重新填写。重填前不计入汇总。")
+            case .sendBack:
+                let removed = selected.flatMap { task.submission($0) }?.accepted == true ? 1 : 0
+                Text("请通知\(selected?.name ?? "该成员")重新填写全部 \(task.months.count) 个月。退回后已交 \(task.count - removed) 人，待交 \(task.pending.count + removed) 人，旧记录不计入汇总。")
             case .export: Text(exportMessage)
             }
         }
-    }
-
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(task.invitationPeriod + "工时填报").font(.headline)
-            Text(task.originalName).font(.caption).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline) {
-                Button { select(.sent) } label: {
-                    Text("\(task.count) / \(task.participants.count)").font(.title2.bold().monospacedDigit()) +
-                    Text(" 人已交").font(.subheadline)
-                }
-                .buttonStyle(.plain)
-                .disabled(task.status == nil)
-                .accessibilityHint("查看已交人员")
-                Spacer()
-                Text(task.status?.closed == true ? "已封存" : task.closed ? "已截止" : "收集中").font(.subheadline.bold())
-            }
-            ProgressView(value: Double(task.count), total: Double(max(1, task.participants.count)))
-                .tint(DS.Palette.accent)
-            if task.status != nil {
-                let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
-                layout {
-                    metric("已核对", task.checked.count, .checked)
-                    metric("待交", task.pending.count, .pending)
-                    metric("需核对", task.exceptions.count, .review)
-                }
-            }
-            if task.enhanced {
-                Text("新增 \(task.additionCount) 项  ·  离职 \(task.participants.filter { !task.departure($0).isEmpty }.count) 人")
-                    .font(.subheadline)
-            }
-            ForEach(task.months.indices, id: \.self) { index in
-                LabeledContent(task.months[index].key + " 合计", value: task.total(index).formatted() + " 天")
-            }
-            Text("截止 \(task.invitationDeadline) · 北京时间").font(.caption)
-            if let updated = task.lastSync {
-                Text("更新于 \(updated.formatted(date: .abbreviated, time: .standard))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }.padding(.vertical, 4)
-    }
-
-    private func metric(_ label: String, _ count: Int, _ value: Filter) -> some View {
-        Button { select(value) } label: {
-            HStack(spacing: 4) {
-                Text(label)
-                Text(String(count)).monospacedDigit().bold()
-                Image(systemName: "chevron.right").font(.caption2)
-            }
-            .font(.subheadline)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(DS.Palette.accent)
-            .background(DS.Palette.accent.opacity(filter == value ? 0.16 : 0.06), in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(label) \(count) 人")
-        .accessibilityIdentifier("hours.count." + value.rawValue)
     }
 
     private func prepareExport() {
@@ -762,95 +954,216 @@ private struct HoursDetail: View {
         return message
     }
 
-    private var actions: some View {
-        let layout = textSize >= .xLarge ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
-        return VStack(spacing: 8) {
-            Button { Task { await desk.showTable() } } label: {
-                Label("查看填报表", systemImage: "tablecells").frame(maxWidth: .infinity, minHeight: 44)
-            }.buttonStyle(.borderedProminent).accessibilityIdentifier("hours.table")
-            layout {
-                taskButton("导出 Excel", icon: "square.and.arrow.down") { prepareExport() }
-                    .accessibilityIdentifier("hours.export")
-                if !task.closed {
-                    taskButton("分享群链接", icon: "square.and.arrow.up") { desk.invite(task, .share) }
-                        .accessibilityIdentifier("hours.share")
-                }
-            }
-            if !task.enhanced && !task.closed {
-                Button("启用新项目与离职填报") { decision = .enhance }
-                    .buttonStyle(.borderless).frame(minHeight: 44)
-            }
-        }.disabled(desk.busy)
-    }
-
-    private func taskButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: icon).imageScale(.small).accessibilityHidden(true)
-                Text(title).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(DS.Palette.accent)
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(DS.Palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(Rectangle())
+    private func finishProfile() {
+        guard let followUp else { return }
+        self.followUp = nil
+        guard desk.activeID == task.id else { return }
+        switch followUp {
+        case .detail(let person):
+            Task { await desk.showTable(person) }
+        case .review(let person, let version, let approved):
+            Task { await desk.review(person, version: version, approved: approved) }
+        case .sendBack(let person, let version):
+            selected = person
+            selectedVersion = version
+            decision = .sendBack
         }
-        .buttonStyle(.plain)
     }
 
-    @ViewBuilder private func participant(_ person: DutyHoursCollection.Participant) -> some View {
+    private func participant(_ person: DutyHoursCollection.Participant) -> some View {
         let submission = task.submission(person)
         let review = task.needsReview(person)
-        let reasons = task.reviewReasons(person)
+        let reason = review ? task.reviewReasons(person).first : nil
         let approved = task.isReviewed(person)
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(person.name).font(.headline)
-                Text(person.employeeID).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Spacer()
-                if submission?.returned == true { Text("已退回").foregroundStyle(.orange) }
-                else if review { Text("需核对").foregroundStyle(.orange) }
-                else if approved { Text("已核对").foregroundStyle(.green) }
-                else if submission?.accepted == true { Text("已提交").foregroundStyle(.green) }
-                else { Text("未提交").foregroundStyle(.secondary) }
+        return Button { profile = person } label: {
+            HStack(spacing: 13) {
+                if !textSize.isAccessibilitySize { HoursAvatar(name: person.name) }
+                VStack(alignment: .leading, spacing: 3) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(person.name).font(.headline)
+                            Text(person.employeeID).font(.footnote.monospacedDigit()).foregroundStyle(HoursInk.muted)
+                        }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading) {
+                            Text(person.name).font(.headline)
+                            Text(person.employeeID).font(.footnote.monospacedDigit()).foregroundStyle(HoursInk.muted)
+                        }
+                    }
+                    if let reason {
+                        Text(reason).foregroundStyle(HoursInk.warning).lineLimit(2)
+                    } else if submission?.returned == true {
+                        Text("已退回，待重填").foregroundStyle(HoursInk.warning)
+                    } else if submission?.accepted == true {
+                        Text(approved ? "本机已核对" : "已提交").foregroundStyle(HoursInk.success)
+                    } else if filter != .pending {
+                        Text("未提交").foregroundStyle(HoursInk.muted)
+                    }
+                }.font(.footnote)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(HoursInk.muted)
             }
-            if !task.departure(person).isEmpty {
-                Text("离职时间 \(task.departure(person))").font(.subheadline)
+            .frame(minHeight: 52).padding(.vertical, 9)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(HoursInk.muted.opacity(0.22)).frame(height: 0.5)
+                    .padding(.leading, textSize.isAccessibilitySize ? 0 : 55)
             }
-            if let submission, submission.accepted {
-                if !submission.additions.isEmpty {
-                    Text("新增 \(submission.additions.count) 个项目").font(.subheadline).foregroundStyle(.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(desk.busy)
+        .accessibilityIdentifier("hours.member." + person.id)
+    }
+}
+
+private enum HoursMemberAction {
+    typealias Person = DutyHoursCollection.Participant
+    case detail(Person), review(Person, Int, Bool), sendBack(Person, Int)
+}
+
+private struct HoursMemberSheet: View {
+    let task: DutyHoursCollection
+    let person: DutyHoursCollection.Participant
+    let finish: (HoursMemberAction) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var submitted: DutyHoursCollection.Submission? { task.submission(person) }
+
+    // Project navigation stays above the list of monthly totals
+    // and away from the return confirmation in the bottom action bar.
+    private var memberHeader: some View {
+        let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) :
+            AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            HStack(spacing: 12) {
+                HoursAvatar(name: person.name)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(person.name).font(.title2.bold())
+                    Text("工号 " + person.employeeID).font(.subheadline.monospacedDigit())
                 }
-                if !reasons.isEmpty {
-                    Text(reasons.joined(separator: "\n")).font(.subheadline)
-                        .foregroundStyle(approved ? Color.secondary : Color.orange)
-                }
-                if let date = task.reviewedAt(person) {
-                    Text("本机核对于 " + date.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                ForEach(task.months.indices, id: \.self) { i in
-                    let actual = Double(submission.hundredths(i)) / 100
-                    let month = task.months[i]
-                    LabeledContent(month.key, value: "\(actual.formatted()) / \(month.days) 天").font(.subheadline)
-                }
-            } else if submission?.unreadable == true {
-                Text("日期或项目无法核对，未计入汇总，请退回重填。").font(.subheadline).foregroundStyle(.orange)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Button { finish(.detail(person)) } label: {
+                Label("项目明细", systemImage: "list.bullet.rectangle")
+                    .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
             }
-            let row = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
-            row {
-                Button("项目明细") { Task { await desk.showTable(person) } }
-                if let submission, submission.accepted, !reasons.isEmpty {
-                    Button(approved ? "撤销核对" : "核对通过") {
-                        Task { await desk.review(person, version: submission.version, approved: !approved) }
+            .accessibilityIdentifier("hours.person.detail")
+        }
+        .padding(.bottom, 32)
+        .background { HoursOrbit(progress: task.completionRatio).padding(.horizontal, -20).padding(.top, -20) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 15) {
+                    memberHeader
+                    if !task.departure(person).isEmpty {
+                        LabeledContent("离职时间", value: task.departure(person))
+                    }
+                    if let submitted, submitted.accepted {
+                        if !submitted.additions.isEmpty {
+                            LabeledContent("新增项目", value: "\(submitted.additions.count) 项")
+                        }
+                        let reasons = task.reviewReasons(person)
+                        if !reasons.isEmpty {
+                            HoursNotice(text: reasons.joined(separator: "\n"), icon: "exclamationmark.circle")
+                        }
+                        if let date = task.reviewedAt(person) {
+                            Text("本机核对于 " + date.formatted(date: .abbreviated, time: .shortened))
+                                .font(.footnote).foregroundStyle(HoursInk.success)
+                        }
+                        Text("实填 / 原表").font(.headline)
+                        ForEach(task.months.indices, id: \.self) { i in
+                            let actual = Double(submitted.hundredths(i)) / 100
+                            let month = task.months[i]
+                            LabeledContent(month.key, value: "\(actual.formatted()) / \(month.days) 天")
+                                .monospacedDigit()
+                        }
+                    } else if submitted?.unreadable == true {
+                        HoursNotice(text: "日期或项目无法核对，未计入汇总，请退回重填。")
+                    } else {
+                        HoursNotice(text: submitted?.returned == true ? "已退回，请通知本人重新填写。" : "还未提交工时。")
                     }
                 }
-                if !task.closed, let submission, !submission.returned, submission.submittedAt > 0 {
-                    Button("退回重填") { selected = person; selectedVersion = submission.version; decision = .sendBack }
-                }
-            }.buttonStyle(.borderless).disabled(desk.busy).frame(minHeight: 44)
-        }.padding(.vertical, 4)
+                .padding(20).frame(maxWidth: 680)
+            }
+            .frame(maxWidth: .infinity)
+            .background(HoursInk.paper)
+            .safeAreaInset(edge: .bottom, spacing: 0) { reviewActions }
+            .navigationTitle("成员填报").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+        .tint(HoursInk.accent)
+        .presentationDetents(textSize.isAccessibilitySize || submitted != nil ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder private var reviewActions: some View {
+        if let submitted {
+            let canReturn = !task.closed && !submitted.returned && submitted.submittedAt > 0
+            let canReview = submitted.accepted && !task.reviewReasons(person).isEmpty
+            if canReturn || canReview {
+                let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 16))
+                layout {
+                    if canReturn {
+                        Button("退回重填") { finish(.sendBack(person, submitted.version)) }
+                            .frame(minWidth: 92, minHeight: 44)
+                            .accessibilityIdentifier("hours.person.return")
+                    }
+                    if canReview {
+                        let approved = task.isReviewed(person)
+                        Button(approved ? "撤销核对" : "核对通过") {
+                            finish(.review(person, submitted.version, !approved))
+                        }
+                        .buttonStyle(HoursPrimary())
+                        .accessibilityIdentifier("hours.person.review")
+                    }
+                }.hoursDock()
+            }
+        }
+    }
+}
+
+private struct HoursSummarySheet: View {
+    let task: DutyHoursCollection
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label(task.originalName, systemImage: "doc.text").font(.headline)
+                        LabeledContent(task.collectionState, value: "\(task.count) / \(task.participants.count) 人已交")
+                    }
+                    .padding(.bottom, 36)
+                    .background { HoursOrbit(progress: task.completionRatio).padding(.horizontal, -20).padding(.top, -20) }
+                    Divider()
+                    LabeledContent("已核对（含无异常）", value: "\(task.checked.count) 人")
+                    LabeledContent("待交", value: "\(task.pending.count) 人")
+                    LabeledContent("需核对", value: "\(task.exceptions.count) 人")
+                    if task.status?.members.contains(where: { $0.unreadable == true }) == true {
+                        HoursNotice(text: "无法读取的记录同时计入待交和需核对，不计入有效工时。")
+                    }
+                    if task.enhanced {
+                        LabeledContent("新增项目", value: "\(task.additionCount) 项")
+                        LabeledContent("离职", value: "\(task.participants.filter { !task.departure($0).isEmpty }.count) 人")
+                    }
+                    Divider()
+                    ForEach(task.months.indices, id: \.self) { i in
+                        LabeledContent(task.months[i].key + " 合计", value: "\(task.total(i).formatted()) 天")
+                    }
+                    LabeledContent("截止（北京时间）", value: task.invitationDeadline)
+                    if let updated = task.lastSync {
+                        LabeledContent("最近同步", value: updated.formatted(date: .abbreviated, time: .standard))
+                    }
+                    HoursNotice(text: "导出不会结束收集。收齐并核对后可结束收集，截止 30 天后清理在线记录。")
+                }.padding(20).frame(maxWidth: 680)
+            }
+            .frame(maxWidth: .infinity)
+            .background(HoursInk.paper)
+            .navigationTitle("汇总与原表").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }.tint(HoursInk.accent)
     }
 }
 
@@ -870,7 +1183,7 @@ private struct HoursProjectSheet: View {
     }
 
     private var task: DutyHoursCollection { report.snapshot }
-    private var showColumns: Bool { task.months.count <= 2 && textSize <= .xLarge }
+    private var showColumns: Bool { task.months.count <= 2 && textSize < .xLarge }
     @ScaledMetric(relativeTo: .caption) private var columnWidth: CGFloat = 62
     private var rows: [Row] {
         let key = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -890,8 +1203,11 @@ private struct HoursProjectSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 controls
+                    .padding(.bottom, 38)
+                    .background(HoursOrbit(progress: task.completionRatio))
                 results(rows)
             }
+            .background(HoursInk.paper)
             .navigationTitle(report.person.map { $0.name + " · 项目明细" } ?? "填报表")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -904,6 +1220,7 @@ private struct HoursProjectSheet: View {
                 if report.person != nil || task.count == 0 { viewMode = .all }
             }
         }
+    .tint(HoursInk.accent)
     }
 
     private var controls: some View {
@@ -956,7 +1273,7 @@ private struct HoursProjectSheet: View {
                     }
                 }
                 Section {
-                    ForEach(visible) { row in projectRow(row) }
+                    ForEach(visible) { row in projectRow(row).listRowBackground(HoursInk.paper) }
                 } header: {
                     HStack(spacing: 8) {
                         Text("\(people) 人 · \(visible.count) 行").font(.subheadline.bold())
@@ -969,23 +1286,30 @@ private struct HoursProjectSheet: View {
                         }
                     }
                 }
-            }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
+            }
+            .listStyle(.plain).scrollDismissesKeyboard(.interactively)
+            .scrollContentBackground(.hidden)
         }
     }
 
     private func projectRow(_ row: Row) -> some View {
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
+        let layout = textSize >= .xLarge ? AnyLayout(VStackLayout(alignment: .leading)) :
             AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(row.person.name).font(.headline)
-                Text(row.person.employeeID).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Spacer()
-                Text(row.state).font(.caption.bold()).foregroundStyle(row.review ? Color.orange : Color.secondary)
+        return VStack(alignment: .leading, spacing: 7) {
+            layout {
+                HStack {
+                    HoursAvatar(name: row.person.name)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.person.name).font(.headline)
+                        Text(row.person.employeeID).font(.caption.monospacedDigit()).foregroundStyle(HoursInk.muted)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Text(row.state).font(.caption.bold()).foregroundStyle(row.review ? HoursInk.warning : HoursInk.muted)
             }
             layout {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text((row.added ? "新增 · " : "") + row.project.title).font(.subheadline)
+                    Text((row.added ? "新增 · " : "") + row.project.title)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(row.added ? HoursInk.accent : HoursInk.text)
                     Text(row.project.code).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 monthValues(row).monospacedDigit().layoutPriority(1)
@@ -1008,7 +1332,7 @@ private struct HoursProjectSheet: View {
                 let value = row.days.map { $0[i].formatted() + " 天" } ?? "—"
                 HStack(spacing: 6) {
                     if !showColumns { Text(task.months[i].key).font(.caption).foregroundStyle(.secondary) }
-                    Text(value).font(.subheadline.bold())
+                    Text(value).font(.subheadline.bold()).foregroundStyle(row.days == nil ? HoursInk.muted : HoursInk.text)
                 }
                 .frame(width: showColumns ? columnWidth : nil, alignment: .trailing)
                 .accessibilityElement(children: .ignore)

@@ -1153,60 +1153,74 @@ WebLoginView,全屏,值班 → 通知或快捷入口 → 自检与诊断 → Web
 记一笔,页面,值班 → 通知或快捷入口 → 记一笔,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,NoteSheet,WorkLogView.swift:748
 工时填报,页面,值班 → 部门周工作台 → 工时填报,内外部角色分支、已批准部门账号及本人任务,本机分账号管理原表和填报任务,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:323
 ActivityView,子视图或组件,值班 → 部门周工作台 → 工时填报 → ActivityView,继承入口条件,仅盘点,静态登记，未上机验收,ActivityView,WorkLogView.swift:848
+HoursNotice,子视图或组件,值班 → 部门周工作台 → 工时填报 → HoursNotice,继承入口条件,仅盘点,静态登记，未上机验收,HoursNotice,DutyHoursStyle.swift:176
+HoursOrbit,子视图或组件,值班 → 部门周工作台 → 工时填报 → HoursOrbit,继承入口条件,仅盘点,静态登记，未上机验收,HoursOrbit,DutyHoursStyle.swift:64
+HoursRing,子视图或组件,值班 → 部门周工作台 → 工时填报 → HoursRing,继承入口条件,仅盘点,静态登记，未上机验收,HoursRing,DutyHoursStyle.swift:129
 创建重试,页内状态,值班 → 部门周工作台 → 工时填报 → 创建重试,内外部角色分支、已批准部门账号及本人任务,本机分账号管理原表和填报任务,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:323
-导入上级原表,导入,值班 → 部门周工作台 → 工时填报 → 导入上级原表,内外部角色分支、已批准部门账号及本人任务,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:401
-核对填报任务,页面,值班 → 部门周工作台 → 工时填报 → 导入上级原表,已批准部门账号及本人任务,核对本期原表、上期人员变化、截止时间和推荐范围,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:423
-工时填报,警告框,值班 → 部门周工作台 → 工时填报 → 工时填报,内外部角色分支、已批准部门账号及本人任务,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:416
+导入上级原表,导入,值班 → 部门周工作台 → 工时填报 → 导入上级原表,内外部角色分支、已批准部门账号及本人任务,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:427
+核对填报任务,页面,值班 → 部门周工作台 → 工时填报 → 导入上级原表,已批准部门账号及本人任务,核对本期原表、上期人员变化、截止时间和推荐范围,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:459
+工时填报,警告框,值班 → 部门周工作台 → 工时填报 → 工时填报,内外部角色分支、已批准部门账号及本人任务,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:442
 本机任务,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务,内外部角色分支、已批准部门账号及本人任务,本机分账号管理原表和填报任务,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:323
-填报进度与汇总,页面,值班 → 部门周工作台 → 工时填报 → 本机任务,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-分享催报通知,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享催报通知,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-分享群链接,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享群链接,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-分享邀请卡,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享邀请卡,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-启用新项目与离职填报,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 启用新项目与离职填报,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-填报表和个人项目明细,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 填报表和个人项目明细,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:619
-复制群链接,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 复制群链接,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-导出 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 导出 Excel,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-已交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 已交,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-已核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 已核对,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-延长截止时间,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 延长截止时间,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-延长截止时间,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 延长截止时间,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:622
-待交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 待交,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-按原表导出 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 按原表导出 Excel,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-撤销核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 撤销核对,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-查看填报表,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-查看填报表,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:530
-填报表和个人项目明细,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:857
-preview,快速预览,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → preview,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:902
-全部,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 全部,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:857
-原表预览,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 原表预览,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:857
-已交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 已交,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:857
-按项目编号汇总,展开面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 按项目编号汇总,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:942
-新增项目,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 新增项目,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:857
-离职,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 离职,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:857
-需核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 需核对,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:857
-核对通过,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 核对通过,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-生成 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 生成 Excel,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-确认任务操作,确认面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 确认任务操作,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:637
-退回重填,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 退回重填,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-需核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 需核对,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-项目明细,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 项目明细,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:465
-核对填报任务,面板,值班 → 部门周工作台 → 工时填报 → 核对填报任务,内外部角色分支、已批准部门账号及本人任务,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:412
-系统分享,面板,值班 → 部门周工作台 → 工时填报 → 系统分享,内外部角色分支、已批准部门账号及本人任务,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:415
+填报进度与汇总,页面,值班 → 部门周工作台 → 工时填报 → 本机任务,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+HoursAvatar,子视图或组件,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursAvatar,继承入口条件,仅盘点,静态登记，未上机验收,HoursAvatar,DutyHoursStyle.swift:164
+分享催报通知,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享催报通知,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+分享群链接,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享群链接,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+分享邀请卡,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享邀请卡,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+成员填报,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员,已批准部门账号及本人任务,按成员查看出勤差异、项目、任职与本机核对，按提交版本退回,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:1022
+撤销核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 撤销核对,已批准部门账号及本人任务,按成员查看出勤差异、项目、任职与本机核对，按提交版本退回,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:1022
+未交或已退回,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 未交或已退回,已批准部门账号及本人任务,按成员查看出勤差异、项目、任职与本机核对，按提交版本退回,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:1022
+核对通过,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 核对通过,已批准部门账号及本人任务,按成员查看出勤差异、项目、任职与本机核对，按提交版本退回,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:1022
+退回重填,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 退回重填,已批准部门账号及本人任务,按成员查看出勤差异、项目、任职与本机核对，按提交版本退回,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:1022
+项目明细,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 项目明细,已批准部门账号及本人任务,按成员查看出勤差异、项目、任职与本机核对，按提交版本退回,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:1022
+启用新项目与离职填报,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 启用新项目与离职填报,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+填报表和个人项目明细,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 填报表和个人项目明细,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:854
+复制群链接,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 复制群链接,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+导出 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 导出 Excel,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+已交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 已交,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+已核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 已核对,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+延长截止时间,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 延长截止时间,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+延长截止时间,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 延长截止时间,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:857
+开始核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 开始核对,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+待交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 待交,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+成员填报,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 成员填报,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:833
+按原表导出 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 按原表导出 Excel,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+提醒未交人员,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 提醒未交人员,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+搜索名单,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 搜索名单,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+汇总与原表,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 月份或汇总与原表,已批准部门账号及本人任务,原表、状态、逐月汇总、离职和同步时间,静态登记，未上机验收,HoursSummarySheet,DutyHoursView.swift:1126
+查看填报表,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+填报表和个人项目明细,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:1170
+preview,快速预览,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → preview,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:1218
+全部,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 全部,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:1170
+原表预览,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 原表预览,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:1170
+已交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 已交,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:1170
+按项目编号汇总,展开面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 按项目编号汇总,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:1259
+新增项目,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 新增项目,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:1170
+离职,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 离职,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:1170
+需核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 需核对,已批准部门账号及本人任务,按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:1170
+汇总与原表,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 汇总与原表,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+汇总与原表,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 汇总与原表,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:830
+生成 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 生成 Excel,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+确认任务操作,确认面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 确认任务操作,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:885
+筛选名单,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → 筛选名单,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:731
+管理工时任务,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → 管理工时任务,已批准部门账号及本人任务,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:581
+需核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 需核对,已批准部门账号及本人任务,人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:508
+核对填报任务,面板,值班 → 部门周工作台 → 工时填报 → 核对填报任务,内外部角色分支、已批准部门账号及本人任务,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:438
+系统分享,面板,值班 → 部门周工作台 → 工时填报 → 系统分享,内外部角色分支、已批准部门账号及本人任务,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:441
 首次连接,页内状态,值班 → 部门周工作台 → 工时填报 → 首次连接,内外部角色分支、已批准部门账号及本人任务,本机分账号管理原表和填报任务,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:323
 工作台原生看板,页面,值班 → 部门周工作台 → 登录后,管理权限分支、部门权限分支,原生看板、工作、例会、历史和管理，按当前会话读写,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:169
 AppErrorBannerCard,子视图或组件,值班 → 部门周工作台 → 登录后 → AppErrorBannerCard,继承入口条件,仅盘点,静态登记，未上机验收,AppErrorBannerCard,WuMindDesignComponents.swift:334
 DutySecondaryBanner,子视图或组件,值班 → 部门周工作台 → 登录后 → DutySecondaryBanner,继承入口条件,仅盘点,静态登记，未上机验收,DutySecondaryBanner,Theme.swift:273
-WeeklyDashboardTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:951
-0,菜单,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab → 0,继承入口条件,入口登记,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:1158
-WeeklyDepartmentTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDepartmentTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyDepartmentTab,WeeklyPlannerView.swift:1768
-WeeklyMeetingTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2025
-ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2217
-ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2220
+WeeklyDashboardTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:990
+0,菜单,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab → 0,继承入口条件,入口登记,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:1197
+WeeklyDepartmentTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDepartmentTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyDepartmentTab,WeeklyPlannerView.swift:1807
+WeeklyMeetingTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2064
+ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2256
+ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2259
 WeeklyStatusBadge,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → WeeklyStatusBadge,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyStatusBadge,WeeklyPlannerSheets.swift:73
-例会基本信息与决议纪要,展开面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → 例会基本信息与决议纪要,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2094
-WeeklyMyWorksTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyMyWorksTab,WeeklyPlannerView.swift:1627
-WeeklyWorkRowView,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2357
-菜单,菜单,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2447
+例会基本信息与决议纪要,展开面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → 例会基本信息与决议纪要,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:2133
+WeeklyMyWorksTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyMyWorksTab,WeeklyPlannerView.swift:1666
+WeeklyWorkRowView,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2396
+菜单,菜单,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2486
 WeeklyTagPill,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyTagPill,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyTagPill,WeeklyPlannerSheets.swift:90
 WeeklyWorkEditorSheet,页面,值班 → 部门周工作台 → 登录后 → WeeklyWorkEditorSheet,部门权限分支,保存防连点，进度选项换行,静态登记，未上机验收,WeeklyWorkEditorSheet,WeeklyPlannerSheets.swift:124
 WeeklyWorkEditorSheet,面板,值班 → 部门周工作台 → 登录后 → WeeklyWorkEditorSheet,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:407
