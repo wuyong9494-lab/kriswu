@@ -1,14 +1,28 @@
 // Employee view served by the test Worker. The invite fragment never belongs
 // in requests, analytics, log messages or persistent browser storage.
-export function dutyHoursPage() {
+export const dutyHoursCoverPath = "/hours/cover-v1.png";
+
+export function dutyHoursPage(origin, head = false) {
   const nonce = crypto.randomUUID().replaceAll("-", "");
-  return new Response(`<!doctype html>
+  // Only the Worker's fixed origin is used. The page URL would contain a task ID.
+  const cover = new URL(dutyHoursCoverPath, origin).href;
+  return new Response(head ? null : `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>工时填报 · Yong</title>
+<title>部门工时填报</title>
+<meta name="description" content="核对姓名和工号，按项目填写出勤天数。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="部门工作台">
+<meta property="og:title" content="部门工时填报">
+<meta property="og:description" content="核对姓名和工号，按项目填写出勤天数。">
+<meta property="og:image" content="${cover}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="320">
+<meta property="og:image:height" content="320">
+<link rel="icon" type="image/png" sizes="320x320" href="${cover}">
 <style nonce="${nonce}">
 :root {
   --bg:#f2f5f9; --surface:#fff; --ink:#142740; --muted:#53667a; --line:#d6e0ea;
@@ -44,6 +58,7 @@ h2 {font-size:1.2rem; line-height:1.4;}
 h2:focus {outline:none;}
 .row {display:flex; flex-wrap:wrap; gap:.5rem; justify-content:space-between; align-items:center;}
 .brand {display:flex; align-items:center; gap:.6rem; color:var(--accent); font-weight:700; font-size:1rem;}
+.brand img {border-radius:8px;}
 .card {background:var(--surface); border:1px solid var(--line); border-radius:1.1rem; padding:1rem; margin-top:.9rem;}
 #login {max-width:29rem; margin:clamp(1.25rem,7vh,4rem) auto 0;}
 #login .card {margin:1.5rem 0 1rem; padding:clamp(1rem,5vw,1.6rem);}
@@ -122,9 +137,7 @@ html {scroll-padding-bottom:9rem;}
 <body>
 <main>
 <header class="row">
- <div class="brand"><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true" fill="none">
-  <rect width="32" height="32" rx="9" fill="var(--action)"/><path d="M9 12h14M12 7v4m8-4v4M9 9h14v15H9zM13 18l2 2 4-4" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
- </svg>Yong · 部门工作台</div>
+ <div class="brand"><img src="${cover}" width="31" height="31" alt="">Yong · 部门工作台</div>
  <button id="exit" hidden>切换人员</button>
 </header>
 <noscript>请启用 JavaScript 后重新打开填报链接。</noscript>
@@ -216,7 +229,7 @@ html {scroll-padding-bottom:9rem;}
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
-    "Content-Security-Policy": "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'",
+    "Content-Security-Policy": "default-src 'none'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'",
   } });
 }
 
@@ -232,6 +245,7 @@ const employeeClient = String.raw`
   const label = m => m.key.replace("-", "年") + "月";
   const stamp = seconds => new Date((seconds + 28800) * 1000).toISOString().slice(0,16).replace("T", " ");
   let auth, record, projects, inputs, month, pending = false, dirty = false;
+  let submissionState = "ready";
   let personKey, info, catalog, catalogCodes, originalCount, shown;
   const canonical = code => code.trim().normalize("NFKC").toUpperCase();
   const period = p => p.start && p.end ? p.start + " 至 " + p.end :
@@ -371,17 +385,26 @@ const employeeClient = String.raw`
     }
   }
 
+  // An HTTP request can finish before we know whether the write succeeded.
+  function reviewControls() {
+    const locked = pending || submissionState !== "ready";
+    $("back").disabled = $("confirm").disabled = locked;
+    $("send").disabled = locked || (!$("agreement").hidden && !$("confirm").checked);
+    $("send").textContent = pending ? "正在核对…" : submissionState === "closed" ? "已结束" :
+      submissionState === "verify" ? "请先核对状态" : "确认提交";
+  }
+
   function busy(value) {
     pending = value;
-    for (const item of ["open","exit","send","back","reload","confirm","name","employee"]) $(item).disabled = value;
+    for (const item of ["open","exit","reload","name","employee"]) $(item).disabled = value;
     $("open").textContent = value ? "正在核对…" : "查看我的项目";
-    $("send").textContent = value ? "正在核对…" : "确认提交";
-    $("send").disabled = pending || (!$("agreement").hidden && !$("confirm").checked);
+    reviewControls();
   }
 
   function sessionReset() {
     if (pending || (dirty && !window.confirm("切换后将清除未提交的填写内容，继续吗？"))) return;
     auth = record = projects = inputs = personKey = info = catalog = catalogCodes = null;
+    submissionState = "ready";
     $("departure").value = "";
     $("catalogSearch").value = "";
     $("custom").reset();
@@ -399,6 +422,7 @@ const employeeClient = String.raw`
   }
 
   function populate(data, decoded) {
+    submissionState = "ready";
     record = data;
     info = decoded.employment;
     catalog = decoded.list;
@@ -760,7 +784,7 @@ const employeeClient = String.raw`
     $("agreement").hidden = !warnings.length;
     $("reason").textContent = warnings.join("") + "我已核对，确认按实际出勤提交。";
     $("confirm").checked = false;
-    $("send").disabled = warnings.length > 0;
+    reviewControls();
     if (saved) {
       $("receipt").textContent = stamp(record.submittedAt) + "（北京时间）已计入部门汇总。";
       $("done").querySelector("h2").focus();
@@ -772,7 +796,7 @@ const employeeClient = String.raw`
 
   // A timeout may occur after a successful write. Re-read only; never replay a POST automatically.
   async function reconcile() {
-    if (pending) return;
+    if (pending || submissionState !== "verify") return;
     busy(true);
     try {
       const data = await request("form", auth);
@@ -789,16 +813,20 @@ const employeeClient = String.raw`
         showEditor();
         alertUser("已启用新增项目和离职填报，原有输入已保留。请核对后提交。");
       } else if (data.version === record.version && data.returned === record.returned && !!data.infoBox === !!info) {
+        submissionState = "ready";
         alertUser("尚未收到本次提交，已保留填写内容。核对后可再次提交。");
       } else if (window.confirm("服务器记录已有变化。要载入最新记录并替换本页填写内容吗？")) {
         populate(data,decoded);
       }
-    } catch (error) { alertUser(error.message, true); }
+    } catch (error) {
+      if (error.status === 410) submissionState = "closed";
+      alertUser(error.message, submissionState === "verify");
+    }
     finally { busy(false); }
   }
 
   async function submit() {
-    if (pending || $("send").disabled || $("check").hidden || $("reviewPane").hidden) return;
+    if (pending || submissionState !== "ready" || $("send").disabled || $("check").hidden || $("reviewPane").hidden) return;
     alertUser();
     busy(true);
     try {
@@ -811,7 +839,9 @@ const employeeClient = String.raw`
       populate(data,await decode(data,personKey));
     } catch (error) {
       const uncertain = !error.status || error.status >= 500;
-      alertUser(uncertain ? "提交结果未确认，请先核对提交状态。" : error.message, uncertain || error.status === 409);
+      if (error.status === 410) submissionState = "closed";
+      else if (uncertain || error.status === 409) submissionState = "verify";
+      alertUser(uncertain ? "提交结果未确认，请先核对提交状态。" : error.message, submissionState === "verify");
     } finally { busy(false); }
   }
 
@@ -861,7 +891,7 @@ const employeeClient = String.raw`
   }
   $("review").onclick = () => showReview(false);
   $("modify").onclick = $("back").onclick = showEditor;
-  $("confirm").onchange = () => { $("send").disabled = pending || !$("confirm").checked; };
+  $("confirm").onchange = reviewControls;
   $("send").onclick = submit;
   $("reload").onclick = reconcile;
   window.addEventListener("beforeunload", event => {

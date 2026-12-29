@@ -9,23 +9,33 @@ const script = html => html.match(/<script nonce="[^"]+">([\s\S]+?)<\/script>/)[
 const random = () => randomBytes(16).toString("hex");
 const id = random(), secret = random() + random();
 const path = "/hours/" + id;
+const origin = "https://hours.invalid";
+const cover = origin + "/hours/cover-v1.png";
 
-test("the landing page is self-contained and has fresh CSP nonces, no cache or referrer", async () => {
-  const response = dutyHoursPage();
+test("the landing page only references its static cover and has fresh CSP nonces, no cache or referrer", async () => {
+  const response = dutyHoursPage(origin);
   const html = await response.text();
   const csp = response.headers.get("content-security-policy");
-  assert.notEqual(csp, dutyHoursPage().headers.get("content-security-policy"));
+  assert.notEqual(csp, dutyHoursPage(origin).headers.get("content-security-policy"));
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /form-action 'none'/);
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /connect-src 'self'/);
+  assert.match(csp, /img-src 'self';/);
   assert.match(response.headers.get("cache-control"), /no-store/);
   assert.equal(response.headers.get("referrer-policy"), "no-referrer");
   for (const type of ["style", "script"]) {
     const nonce = html.match(new RegExp('<' + type + ' nonce="(\\w+)">'))[1];
     assert.ok(csp.includes(type + "-src 'nonce-" + nonce + "'"));
   }
-  assert.doesNotMatch(html, /innerHTML|outerHTML|document\.write|sendBeacon|https?:\/\//);
+  assert.doesNotMatch(html, /innerHTML|outerHTML|document\.write|sendBeacon|og:url|rel="canonical"/);
+  assert.deepEqual(html.match(/https?:\/\/[^"\s]+/g), [cover,cover,cover]);
+  assert.match(html, /property="og:title" content="部门工时填报"/);
+  assert.match(html, /property="og:description" content="核对姓名和工号，按项目填写出勤天数。"/);
+  assert.match(html, /property="og:image:width" content="320"/);
+  assert.match(html, /property="og:image:height" content="320"/);
+  assert.ok(html.includes('property="og:image" content="' + cover + '"'));
+  assert.ok(html.includes('rel="icon" type="image/png" sizes="320x320" href="' + cover + '"'));
   assert.match(html, /viewport-fit=cover/);
 });
 
@@ -49,7 +59,7 @@ function boot(client, hash) {
 }
 
 test("stripped links stop before collecting identity, with recovery instructions", async () => {
-  const client = script(await dutyHoursPage().text());
+  const client = script(await dutyHoursPage(origin).text());
   for (const fragment of ["", "#", "#" + secret.slice(1), "#" + secret + "?fake"]) {
     const { elements, storage, sent } = boot(client, fragment);
     assert.equal(elements.login.hidden, true);
@@ -59,7 +69,7 @@ test("stripped links stop before collecting identity, with recovery instructions
 });
 
 test("only the proof and scoped device token accompany a form request; leading zeros survive", async () => {
-  const { elements, getElementById: $, storage, sent } = boot(script(await dutyHoursPage().text()), "#" + secret);
+  const { elements, getElementById: $, storage, sent } = boot(script(await dutyHoursPage(origin).text()), "#" + secret);
   $("name").value = " 测试人员 ";
   $("employee").value = " 0012 ";
   const open = () => elements.identity.onsubmit({preventDefault() {}});
@@ -86,7 +96,7 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   const { DB } = makeEnv(sqlite);
-  const origin = "https://hours.invalid";
+  const { coverPNG } = await import("../src/duty-hours-cover.js");
   const owner = random(), ref = random();
   async function manage(action, params) {
     const r = await handleDutyHours(new Request(origin + "/v1/hours/" + action, {
@@ -111,14 +121,19 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   page.setDefaultTimeout(4000);
   const problems = [];
   page.on("pageerror", e=>problems.push(e.message));
-  let submissions = 0, drop = false;
+  let submissions = 0, drop = false, offline = false;
   await page.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
     let response;
     if (url.origin !== origin) return route.abort();
-    if (url.pathname === path) response = dutyHoursPage();
+    if (url.pathname === path) response = dutyHoursPage(origin);
+    else if (url.href === cover) {
+      if (await req.headerValue("referer")) problems.push("Unexpected image referrer");
+      response = new Response(Buffer.from(coverPNG,"base64"), {headers:{"Content-Type":"image/png"}});
+    }
     else if (["/v1/hours/form","/v1/hours/submit"].includes(url.pathname)) {
+      if (offline) return route.abort();
       const headers = await req.allHeaders();
       if (headers.origin !== origin || (headers.referer && headers.referer !== origin + "/")) problems.push("Unexpected request origin or referrer");
       response = await handleDutyHours(new Request(url, {
@@ -131,7 +146,7 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
         if (drop) return route.abort();
       }
     } else return route.abort();
-    await route.fulfill({status:response.status,body:await response.text(),headers:Object.fromEntries(response.headers)});
+    await route.fulfill({status:response.status,body:Buffer.from(await response.arrayBuffer()),headers:Object.fromEntries(response.headers)});
   });
   const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const open = async () => {
@@ -140,6 +155,7 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
     await page.click("#open");
   };
   await page.goto(origin + path + "#" + secret);
+  assert.deepEqual(await page.locator(".brand img").evaluate(img => [img.naturalWidth,img.naturalHeight]),[320,320]);
   await fits();
   await open();
   await page.waitForSelector("#edit");
@@ -159,6 +175,20 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   assert.equal(await fields.nth(3).inputValue(),"23");
   await page.click("#review");
   assert.ok(await page.isHidden("#agreement"));
+  // Neither the submit nor the first verification reaches the service.
+  offline = true;
+  await page.click("#send");
+  await page.waitForSelector("#reload:enabled");
+  assert.ok(await page.isDisabled("#send"));
+  assert.ok(await page.isDisabled("#back"));
+  await page.click("#reload");
+  await page.waitForFunction(() => document.querySelector("#status").textContent.includes("网络中断"));
+  assert.ok(await page.isDisabled("#send"));
+  offline = false;
+  await page.click("#reload");
+  await page.waitForSelector("#send:enabled");
+  assert.match(await page.innerText("#status"),/已保留填写内容/);
+  assert.equal(submissions,0);
   await page.click("#send");
   await page.waitForSelector("#done");
   assert.equal(submissions,1);
@@ -181,7 +211,11 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.check("#confirm");
   drop = true;
   await page.click("#send");
-  await page.waitForSelector("#reload");
+  await page.waitForSelector("#reload:enabled");
+  assert.ok(await page.isDisabled("#send"));
+  assert.ok(await page.isDisabled("#confirm"));
+  await page.locator("#send").evaluate(button => button.click());
+  assert.equal(submissions,2);
   page.once("dialog", dialog => dialog.accept());
   await page.click("#reload");
   await page.waitForSelector("#done");
@@ -202,12 +236,20 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   const infoBox = seal(key,{joined:"2024-02-11",departure:"",
     projects:projects.map(p=>({...p,start:"2025-03-01",end:""}))});
   const catalogBox = seal(createHash("sha256").update("catalog:" + secret).digest(), catalog);
-  await manage("enhance",{format:2,catalogBox,members:[{ref,infoBox}]});
-  await page.click("#exit");
-  await open();
-  await page.waitForSelector("#done");
+  // Upgrade while an employee is editing the previous submission. Verify
+  // the 409 unlocks into the new editor and preserves the unsent draft.
   await page.click("#modify");
-  assert.equal(await fields.first().inputValue(),"0.25");
+  await fields.first().fill("0.5");
+  await page.click("#review");
+  await page.check("#confirm");
+  await manage("enhance",{format:2,catalogBox,members:[{ref,infoBox}]});
+  await page.click("#send");
+  await page.waitForSelector("#reload:enabled");
+  assert.ok(await page.isDisabled("#send"));
+  await page.click("#reload");
+  await page.waitForSelector("#addProject");
+  assert.equal(await fields.first().inputValue(),"0.5");
+  assert.equal((await manage("status",{format:2})).members[0].values[0][0],0.25);
   assert.equal(await page.innerText("#joined"),"2024-02-11");
   assert.match(await page.innerText("#employmentState"),/在职/);
   await fits();
@@ -257,7 +299,7 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.check("#confirm");
   await page.click("#send");
   await page.waitForSelector("#done");
-  assert.equal(submissions,3);
+  assert.equal(submissions,4);
   const enhanced = (await manage("status",{format:2})).members[0];
   assert.equal(enhanced.addedCount,2);
   assert.deepEqual(enhanced.values.slice(7),[[1.5,0],[2,0]]);
@@ -287,5 +329,18 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.waitForSelector("#edit");
   assert.equal(await fields.count(),7);
   assert.equal(await page.inputValue("#departure"),"");
+  // An organizer's seal must survive request cleanup and checkbox events.
+  await fields.first().fill("1");
+  await page.click("#review");
+  await page.check("#confirm");
+  await manage("close",{format:2});
+  await page.click("#send");
+  await page.waitForFunction(() => document.querySelector("#send").textContent === "已结束");
+  await page.dispatchEvent("#confirm","change");
+  assert.ok(await page.isDisabled("#send"));
+  assert.ok(await page.isHidden("#reload"));
+  assert.match(await page.innerText("#status"),/已结束/);
+  await page.locator("#send").evaluate(button => button.click());
+  assert.equal(submissions,5);
   assert.deepEqual(problems,[]);
 });

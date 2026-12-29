@@ -2,7 +2,8 @@
 // bundled. The production Wrangler entry continues to use src/index.js.
 import gateway, { authenticateUser } from "./index.js";
 import { handleDutyHours, pruneDutyHours } from "./duty-hours.js";
-import { dutyHoursPage } from "./duty-hours-web.js";
+import { dutyHoursCoverPath, dutyHoursPage } from "./duty-hours-web.js";
+import { coverPNG } from "./duty-hours-cover.js";
 import { ensureSchemaUpgraded } from "./schema-upgrade.js";
 import { pruneExpiredOperationalRows } from "./observability.js";
 
@@ -10,15 +11,31 @@ const origin = "https://wumind-bulling-gateway-test.wuyong9494.workers.dev";
 
 export default {
   async fetch(request, env, ctx) {
-    if (new URL(request.url).origin !== origin) {
+    const url = new URL(request.url);
+    if (url.origin !== origin) {
       return Response.json({ error: "Testing origin required" }, { status: 421 });
+    }
+    const path = url.pathname;
+    const head = request.method === "HEAD";
+    if (path === dutyHoursCoverPath) {
+      if (!head && request.method !== "GET") {
+        return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+      }
+      const image = head ? null : Uint8Array.from(atob(coverPNG), c => c.charCodeAt(0));
+      return new Response(image, { headers: {
+        "Content-Type": "image/png",
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      } });
     }
     if (!env.DB) {
       return Response.json({ error: "Testing database unavailable" }, { status: 503 });
     }
     // No production route, user prompt, AI provider or billing call on this path.
-    const path = new URL(request.url).pathname;
-    if (request.method === "GET" && /^\/hours\/[a-f0-9]{32}$/.test(path)) return dutyHoursPage();
+    if ((request.method === "GET" || head) && /^\/hours\/[a-f0-9]{32}$/.test(path)) {
+      return dutyHoursPage(origin, head);
+    }
     if (path.startsWith("/v1/hours/")) {
       let owner = null;
       if (path !== "/v1/hours/form" && path !== "/v1/hours/submit") {

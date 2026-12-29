@@ -26,6 +26,49 @@ test("Testing rejects a foreign origin before accessing any bindings, and reject
   assert.equal((await call({}, "/v1/health")).status, 503);
 });
 
+test("hours cover is a cacheable static PNG with no DB access and no foreign origins", async () => {
+  const env = { get DB() { throw new Error("unexpected database access"); } };
+  const path = "/hours/cover-v1.png";
+  for (const method of ["GET","HEAD"]) {
+    const foreign = await worker.fetch(new Request("https://example.invalid" + path, {method}), env);
+    assert.equal(foreign.status,421);
+    const response = await worker.fetch(new Request(origin + path,{method}), env);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get("content-type"),"image/png");
+    assert.equal(response.headers.get("x-content-type-options"),"nosniff");
+    assert.match(response.headers.get("cache-control"),/public, max-age=[1-9]/);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (method === "HEAD") assert.equal(bytes.length,0);
+    else {
+      assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+      assert.equal(bytes.readUInt32BE(16),320);
+      assert.equal(bytes.readUInt32BE(20),320);
+    }
+  }
+  assert.equal((await worker.fetch(new Request(origin + path,{method:"POST"}),env)).status,405);
+});
+
+test("hours previews are generic and ignore forwarding headers, task IDs and query strings", async () => {
+  const env = { DB: { prepare() { throw new Error("unexpected database query"); } } };
+  const id = "d".repeat(32);
+  const headers = { "X-Forwarded-Host":"example.invalid", "X-Forwarded-Proto":"http" };
+  for (const method of ["GET","HEAD"]) {
+    const url = origin + "/hours/" + id + "?from=sample-query";
+    const response = await worker.fetch(new Request(url,{method,headers}),env);
+    assert.equal(response.status,200);
+    assert.match(response.headers.get("content-type"),/text\/html/);
+    assert.equal(response.headers.get("referrer-policy"),"no-referrer");
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    const html = await response.text();
+    if (method === "HEAD") assert.equal(html,"");
+    else {
+      assert.ok(html.includes('property="og:image" content="' + origin + '/hours/cover-v1.png"'));
+      assert.ok(!html.includes(id));
+      assert.doesNotMatch(html,/example\.invalid|sample-query|og:url|rel="canonical"/);
+    }
+  }
+});
+
 test("Testing enforces nonproduction IAP and reports actual search readiness without upstream calls", async t => {
   const { env } = fixture(t);
   const health = await (await call(env, "/v1/health")).json();

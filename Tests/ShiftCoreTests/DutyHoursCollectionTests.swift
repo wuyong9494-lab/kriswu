@@ -20,6 +20,35 @@ final class DutyHoursCollectionTests: XCTestCase {
             .init(ref: "b", version: 1, submittedAt: 1, returned: false, values: [[21, 22]]), a])
     }
 
+    func testGroupInvitationHasOnlyPeriodBeijingDeadlineAndOriginalLink() throws {
+        var file = fixture()
+        try file.receive(snapshot(received(), deadline: 1_799_110_860))
+        let address = "https://hours.example.invalid/hours/test#synthetic"
+        let message = file.invitationMessage(address: address, reminder: false)
+        XCTAssertEqual(message.components(separatedBy: "\n"),
+                       ["2026年11–12月工时填报", "1月5日 09:01 截止", address])
+        let reminder = file.invitationMessage(address: address, reminder: true)
+        XCTAssertTrue(reminder.hasSuffix("\n" + address))
+        XCTAssertTrue(reminder.contains("未交或已退回"))
+        for content in [message, reminder] {
+            XCTAssertFalse(content.contains("同名"))
+            XCTAssertFalse(content.contains(file.originalName))
+            XCTAssertFalse(content.contains("0011"))
+        }
+    }
+
+    func testSharePeriodsDoNotImplyUnrequestedMonths() {
+        func period(_ keys: [String]) -> String {
+            let months = keys.map { DutyHoursWorkbook.Month(key: $0, days: 21) }
+            return TaskFile(invitation: .init(id: "test", months: months, deadline: 500, members: []),
+                            participants: [], created: Date(), digest: "", originalName: "").invitationPeriod
+        }
+        XCTAssertEqual(period(["2026-02"]), "2026年2月")
+        XCTAssertEqual(period(["2026-03", "2026-01"]), "2026年1、3月")
+        XCTAssertEqual(period(["2026-12", "2027-01"]), "2026.12、2027.01")
+        XCTAssertEqual(period((1...12).map { String(format: "2026-%02d", $0) }), "2026年1–12月")
+    }
+
     func testRoundTripKeepsOriginalRowOrderAndReviewFlags() throws {
         var file = fixture()
         try file.receive(snapshot(received()))

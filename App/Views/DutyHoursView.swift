@@ -21,6 +21,9 @@ private final class HoursDesk: ObservableObject {
         let person: Item.Participant?
         let rows: [Item.TableRow]
     }
+    // A file picker and a detached import can both outlive the current login.
+    private(set) var session = UUID()
+    private var presentation = UUID()
     private var connection: DutyHoursConnection?
     private var exportDirectory: URL?
     struct Share: Identifiable {
@@ -36,34 +39,40 @@ private final class HoursDesk: ObservableObject {
     }
 
     func load(_ department: String) async {
+        let loading = UUID()
+        session = loading
+        presentation = UUID()
         tasks = []
         activeID = nil
         table = nil
         preview = nil
         share = nil
+        cleanup()
         connection = nil
         loaded = false
         guard !AppStore.isDemo else { loaded = true; return }
         do {
             let client = try DutyHoursConnection(department: department)
             let saved = try await Task.detached { try DutyHoursFiles.load(client.scope) }.value
+            guard session == loading else { return }
             try Task.checkCancellation()
             try client.validate()
             connection = client
             tasks = saved
             loaded = true
             problem = nil
-        } catch { handle(error) }
+        } catch { if session == loading { handle(error) } }
     }
 
     func inspect(_ url: URL) async {
-        guard !busy else { return }
+        guard !busy, let client = connection else { return }
+        let importing = session
         busy = true
         defer { busy = false }
         do {
             let parsed = try await Task.detached(priority: .userInitiated) { try DutyHoursImport(url: url) }.value
-            guard let connection else { throw Item.Failure.account }
-            try connection.validate()
+            guard session == importing else { return }
+            try client.validate()
             if let prior = tasks.first(where: { !$0.closed && $0.digest == parsed.digest }) {
                 activeID = prior.id
                 problem = "已打开同一原表的进行中任务，无需重复创建。"
@@ -71,12 +80,13 @@ private final class HoursDesk: ObservableObject {
             }
             deadline = Date().addingTimeInterval(7 * 86400)
             preview = parsed
-        } catch { handle(error) }
+        } catch { if session == importing { handle(error) } }
     }
 
     func create() async {
         guard !busy, let source = preview, let client = connection else { return }
         let date = deadline
+        let creating = session
         preview = nil
         busy = true
         do {
@@ -84,12 +94,16 @@ private final class HoursDesk: ObservableObject {
             let task = try await Task.detached(priority: .userInitiated) {
                 try DutyHoursFiles.prepare(source, deadline: date, scope: client.scope)
             }.value
+            guard session == creating else { busy = false; return }
             try client.validate()
             tasks.insert(task, at: 0)
             activeID = task.id
             busy = false
             await perform("create")
-        } catch { busy = false; handle(error) }
+        } catch {
+            busy = false
+            if session == creating { handle(error) }
+        }
     }
 
     @discardableResult
@@ -125,7 +139,13 @@ private final class HoursDesk: ObservableObject {
         } catch { handle(error); return false }
     }
 
+    func leaveDetail() {
+        presentation = UUID()
+        if share == nil && table == nil { cleanup() }
+    }
+
     func export(_ snapshot: Item) async {
+        let started = presentation
         guard !busy, let client = connection, activeID == snapshot.id else { return }
         busy = true
         defer { busy = false }
@@ -135,11 +155,15 @@ private final class HoursDesk: ObservableObject {
             let file = try await Task.detached(priority: .userInitiated) {
                 try DutyHoursFiles.export(snapshot, scope: client.scope, kind: kind)
             }.value
+            guard started == presentation, !Task.isCancelled else {
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+                return
+            }
             exportDirectory = file.deletingLastPathComponent()
             try client.validate()
             guard activeID == snapshot.id, connection?.scope == client.scope else { cleanup(); return }
             share = Share(content: file)
-        } catch { cleanup(); handle(error) }
+        } catch { if started == presentation { cleanup(); handle(error) } }
     }
 
     func showTable(_ person: Item.Participant? = nil) async {
@@ -195,13 +219,18 @@ private final class HoursDesk: ObservableObject {
         exportDirectory = nil
     }
 
-    enum LinkAction { case share, copy, remind }
+    enum LinkAction { case share, copy, remind, card }
 
     func invite(_ task: Item, _ action: LinkAction) {
-        guard !busy, activeID == task.id, let client = connection, !task.closed, task.status != nil else { return }
+        guard !busy, activeID == task.id, let client = connection, task.status != nil else { return }
+        guard !task.closed else {
+            problem = task.status?.closed == true ? "收集已结束，无法分享。" : "已到截止时间。请先延长截止时间，再分享。"
+            return
+        }
         do {
             try client.validate()
-            guard let secret = Keychain.connectorToken(for: DutyHoursFiles.keyID(client.scope, task.id)), !secret.isEmpty else {
+            guard let secret = Keychain.connectorToken(for: DutyHoursFiles.keyID(client.scope, task.id)),
+                  secret.utf8.count == 64, secret.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
                 throw Item.Failure.local
             }
             let address = client.origin + "/hours/" + task.id + "#" + secret
@@ -210,11 +239,17 @@ private final class HoursDesk: ObservableObject {
                 UIPasteboard.general.setItems([[UTType.plainText.identifier: address]],
                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(180)])
                 ToastCenter.shared.show("链接已复制，3 分钟内可粘贴", style: .success)
+            case .card:
+                guard let image = DutyHoursInvitationCard.render(task, address: address) else {
+                    problem = "邀请卡生成失败，请用「分享群链接」发送原链接。"
+                    return
+                }
+                share = Share(content: SharePayload(image, title: "工时填报邀请卡", preview: image))
             case .share, .remind:
-                let header = action == .remind ? "请尚未提交或已退回的同事及时填报" : "请大家按项目填写出勤天数"
-                let extra = task.enhanced ? "缺项目请点「添加项目」，离职人员请核对离职时间。" : ""
-                // Keep the complete link, including its fragment, in one text item for WeChat.
-                share = Share(content: "\(task.title)\n\(header)，截止 \(task.deadline.formatted(date: .abbreviated, time: .shortened))。请在微信中输入本人姓名和工号。\(extra)链接请勿外传。\n\(address)")
+                let text = task.invitationMessage(address: address, reminder: action == .remind)
+                // A single plain-text item preserves the link for WeChat. No URL preview fetch.
+                share = Share(content: SharePayload(text, title: task.invitationPeriod + "工时填报",
+                                                    preview: UIImage(named: "DutyHoursMark")))
             }
         } catch { handle(error) }
     }
@@ -224,6 +259,7 @@ struct DutyHoursView: View {
     let department: String
     @StateObject private var desk = HoursDesk()
     @State private var picking = false
+    @State private var pickerSession: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -232,7 +268,10 @@ struct DutyHoursView: View {
             } else {
                 List {
                     Section {
-                        Button { picking = true } label: {
+                        Button {
+                            pickerSession = desk.session
+                            picking = true
+                        } label: {
                             Label("导入上级原表", systemImage: "square.and.arrow.down")
                                 .frame(maxWidth: .infinity, minHeight: 44)
                         }
@@ -290,11 +329,18 @@ struct DutyHoursView: View {
         }
         .task { await desk.load(department) }
         .onReceive(NotificationCenter.default.publisher(for: .hoursAccountChanged)) { _ in
+            pickerSession = nil
+            picking = false
             Task { await desk.load(department) }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "xlsx") ?? .spreadsheet]) { result in
+            guard let pickerSession, pickerSession == desk.session else { return }
             switch result {
-            case .success(let url): Task { await desk.inspect(url) }
+            case .success(let url):
+                Task {
+                    guard pickerSession == desk.session else { return }
+                    await desk.inspect(url)
+                }
             case .failure: desk.problem = "无法打开原表，请先下载到「文件」再选择。"
             }
         }
@@ -305,7 +351,7 @@ struct DutyHoursView: View {
         .alert("工时填报", isPresented: Binding(get: { desk.problem != nil }, set: { if !$0 { desk.problem = nil } })) {
             Button("知道了", role: .cancel) {}
         } message: { Text(desk.problem ?? "") }
-        .onDisappear { if desk.share == nil { desk.cleanup() } }
+        .onDisappear { desk.leaveDetail() }
     }
 }
 
@@ -382,7 +428,7 @@ private struct HoursDetail: View {
         List {
             Section {
                 HStack {
-                    Button { desk.activeID = nil } label: { Label("全部任务", systemImage: "chevron.left") }
+                    Button { desk.leaveDetail(); desk.activeID = nil } label: { Label("全部任务", systemImage: "chevron.left") }
                     Spacer()
                     if desk.busy { ProgressView() }
                     Menu {
@@ -394,6 +440,7 @@ private struct HoursDetail: View {
                             Button("刷新汇总") { Task { await desk.perform("status") } }
                             if !task.closed {
                                 Button("分享群链接") { desk.invite(task, .share) }
+                                Button("分享邀请卡") { desk.invite(task, .card) }
                                 Button("复制群链接") { desk.invite(task, .copy) }
                             }
                             if !task.closed && !task.pending.isEmpty {
@@ -451,7 +498,7 @@ private struct HoursDetail: View {
         .refreshable {
             if task.status != nil && !task.expired { await desk.perform("status") }
         }
-        .task(id: "\(phase)-\(task.status != nil)") {
+        .task(id: "\(phase)-\(task.status != nil)-\(task.deadline.timeIntervalSince1970)") {
             guard phase == .active, task.status != nil, !task.expired, task.status?.closed != true else { return }
             while !Task.isCancelled {
                 if let item = desk.active, item.id == task.id, item.status?.closed != true,
