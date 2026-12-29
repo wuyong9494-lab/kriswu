@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.local.hours">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
+        android:usesCleartextTraffic="true" android:allowBackup="false" android:enableOnBackInvokedCallback="false">
+        <activity android:name=".Hours" android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>

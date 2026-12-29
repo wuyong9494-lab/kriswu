@@ -3,7 +3,7 @@
 import gateway, { authenticateUser } from "./index.js";
 import { handleDutyHours, pruneDutyHours } from "./duty-hours.js";
 import { dutyHoursCoverPath, dutyHoursPage } from "./duty-hours-web.js";
-import { coverPNG } from "./duty-hours-cover.js";
+import { coverPNG, legacyCoverPNG } from "./duty-hours-cover.js";
 import { ensureSchemaUpgraded } from "./schema-upgrade.js";
 import { pruneExpiredOperationalRows } from "./observability.js";
 
@@ -17,11 +17,11 @@ export default {
     }
     const path = url.pathname;
     const head = request.method === "HEAD";
-    if (path === dutyHoursCoverPath) {
+    if (path === dutyHoursCoverPath || path === "/hours/cover-v1.png") {
       if (!head && request.method !== "GET") {
         return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
       }
-      const image = head ? null : Uint8Array.from(atob(coverPNG), c => c.charCodeAt(0));
+      const image = head ? null : Uint8Array.from(atob(path === dutyHoursCoverPath ? coverPNG : legacyCoverPNG), c => c.charCodeAt(0));
       return new Response(image, { headers: {
         "Content-Type": "image/png",
         "Cache-Control": "public, max-age=31536000, immutable",
