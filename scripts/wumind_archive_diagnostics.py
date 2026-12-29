@@ -33,6 +33,12 @@ REASONS = {
     "capability": "entitlement|support the|capabilit",
     "signing": "code ?sign|codesign|signing for",
     "network": "timed out|network connection|internet connection|could not resolve",
+    "missing archive team": r"no team|no teamid|team id(?:entifier)? (?:not|is missing)|requires a team",
+    "archive signing state": r"unsigned|not signed|must be signed|not code.signed|ad.hoc sign|signing style",
+    "distribution identity": r"apple distribution|iphone distribution|ios distribution|distribution certificate",
+    "development identity": r"apple development|iphone developer|ios development|development certificate",
+    "cloud signing": r"cloud.managed|cloud signing|cloud.signing",
+    "export metadata": r"not an ios|not a valid archive|malformed archive|generic xcode archive|exportoptions",
     "build phase": "phasescriptexecution|script phase",
 }
 
@@ -45,7 +51,7 @@ def categories(lines):
         for label, pattern in REASONS.items():
             if re.search(pattern, line, re.I):
                 result.add(label)
-        source = re.search(r"/(DutyHours(?:Collection|Workbook|Service|View|Style|InvitationCard)|WeeklyPlannerView|WuMindStore)\.swift:(\d{1,6}):(\d{1,5}): error:", line)
+        source = re.search(r"/(DutyHours(?:Collection|Workbook|Service|View|Style|InvitationCard|TrialReport)|WeeklyPlanner(?:View|Sheets)?|WuMindStore|AppStore(?:\+(?:Reminders|WeeklyPlanner))?|NotificationService|WuMindDutyBridge|ShiftApp|(?:AllFeatures|DepartmentPlanner|Diagnostics|DutyWorkbench|Settings|WorkLog)View)\.swift:(\d{1,6}):(\d{1,5}): error:", line)
         if source:
             result.add("{} line {} column {}".format(*source.groups()))
     return sorted(result) or ["unclassified Xcode failure"]

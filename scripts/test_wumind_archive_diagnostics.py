@@ -22,3 +22,9 @@ class ArchiveDiagnosticsTests(unittest.TestCase):
     def test_ui_diagnostic_is_location_only(self):
         line = "/private/Example/DutyHoursStyle.swift:45:7: error: synthetic sensitive input"
         self.assertEqual(categories([line]), ["DutyHoursStyle line 45 column 7"])
+
+    def test_distribution_diagnostics_only_emit_controlled_labels(self):
+        line = "error: No signing certificate Apple Distribution for private-example-team"
+        self.assertEqual(categories([line]), ["certificate", "distribution identity", "signer missing"])
+        self.assertEqual(categories(["/secret/AppStore+WeeklyPlanner.swift:33:4: error: private-input"]),
+                         ["AppStore+WeeklyPlanner line 33 column 4"])
