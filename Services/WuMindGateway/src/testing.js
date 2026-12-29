@@ -1,7 +1,7 @@
 // Dashboard entry for the isolated Testing Worker only. No credentials are
 // bundled. The production Wrangler entry continues to use src/index.js.
 import gateway, { authenticateUser } from "./index.js";
-import { transferNotice, movedPage, relocate, checkReceiver } from "./duty-hours-transfer.js";
+import { transferNotice, movedPage, relocate } from "./duty-hours-transfer.js";
 import { handleDutyHours, pruneDutyHours } from "./duty-hours.js";
 import { dutyHoursCoverPath, dutyHoursPage } from "./duty-hours-web.js";
 import { coverPNG, legacyCoverPNG } from "./duty-hours-cover.js";
@@ -182,65 +182,6 @@ async function moveRequest(request,env,userID) {
   } catch {return hoursResult({error:"迁移尚未核对完成。原记录保留，请稍后重试。"},503);}
 }
 
-// Short-lived, exact-request commitments for this one Testing cutover. No
-// account, token or stored content appears in code, results or request URLs.
-// This handler is removed with the migration job, before App distribution.
-async function transferJob(request, env) {
-  const denied=()=>hoursResult({error:"Unavailable"},403);
-  if (request.method!=="POST" || request.headers.has("Origin") || !request.body ||
-      new URL(request.url).search || Date.now()>=1798551776000) return denied();
-  let phase="request";
-  try {
-    const bytes=await readHoursBody(request,256);
-    if (!bytes) return denied();
-    const fingerprint=await sha256Hex(bytes);
-    const preview=fingerprint==="66ef07f64d1e73d41e5f61e33d5d11cd03a30abd0c1de2171ecb09121e526c32";
-    if (!preview && fingerprint!=="38b68419617743fe652647b640bf30473daa55940290222621ce8cb7f5f437d8") return denied();
-    const {user}=JSON.parse(new TextDecoder().decode(bytes));
-    const enrolled=hoursOrganizers(env);
-    if (enrolled?.size!==1 || !enrolled.has(user)) return denied();
-    const db=env.DB;
-    phase="policy";
-    const profile=await db.prepare("SELECT registered_role FROM users WHERE id=?").bind(user).first();
-    if (!profile || profile.registered_role==="externalUser") return denied();
-    phase="inventory";
-    const has=async name=>!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").bind(name).first();
-    if (!await has("duty_hours_tasks")) return hoursResult({total:0});
-    const states=await has("duty_hours_transfer");
-    const rows=(await db.prepare(`SELECT t.id,t.deadline,${states?"f.state":"NULL"} AS state,
-      COUNT(m.ref) AS members,SUM(CASE WHEN m.submitted>0 THEN 1 ELSE 0 END) AS submitted,
-      SUM(CASE WHEN m.returned=1 THEN 1 ELSE 0 END) AS returned
-      FROM duty_hours_tasks t JOIN duty_hours_members m ON m.task=t.id
-      ${states?"LEFT JOIN duty_hours_transfer f ON f.task=t.id":""}
-      WHERE t.owner=? AND t.signature IS NOT NULL AND t.deadline>unixepoch()-2592000
-      GROUP BY t.id ORDER BY t.id LIMIT 25`).bind(user).all()).results;
-    const total=rows.length;
-    if (total>24) return denied();
-    const summary={total,complete:rows.filter(r=>r.state==="done").length};
-    for (const k of ["members","submitted","returned"]) summary[k]=rows.reduce((sum,r)=>sum+r[k],0);
-    if (!total || total===summary.complete) return hoursResult(summary);
-    if (preview) {
-      phase="probe";
-      try { await checkReceiver(transferSigner(env,await wxOwner(user))); summary.reachable=true; }
-      catch(e) {
-        summary.reachable=false;
-        if (/^HTTP [0-9]{3}$/.test(e?.message)) summary.problem=Number(e.message.slice(-3));
-        else if (e?.name==="TypeError") summary.problem=900;
-        else if (e?.name==="TimeoutError") summary.problem=901;
-        else if (e?.name==="NotSupportedError") summary.problem=902;
-        else summary.problem=903;
-      }
-    } else {
-      phase="migration";
-      const item=rows.find(r=>r.state!=="done");
-      const result=await moveTask(env,user,item.id);
-      if(result.migrated)summary.complete++;
-      else summary.problem=result.status;
-    }
-    return hoursResult(summary);
-  } catch {return hoursResult({phase},503);}
-}
-
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -278,7 +219,6 @@ export default {
       }
       return dutyHoursPage(origin, head);
     }
-    if (path === "/v1/hours/test-transfer-job") return transferJob(request,env);
     if (path.startsWith("/v1/hours/")) {
       if (path === "/v1/hours/form" || path === "/v1/hours/submit") {
         return handleDutyHours(request, env, null, transferNotice);
