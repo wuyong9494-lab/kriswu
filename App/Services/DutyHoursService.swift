@@ -98,14 +98,23 @@ enum DutyHoursFiles {
         return url
     }
 
-    static func load(_ scope: String) throws -> [DutyHoursCollection] {
+    static func load(_ scope: String) throws -> (items: [DutyHoursCollection], unavailable: Int) {
         let names = try FileManager.default.contentsOfDirectory(at: directory(scope), includingPropertiesForKeys: nil)
-        return try names.filter { $0.pathExtension == "json" }.map { url -> DutyHoursCollection in
-            let item = try JSONDecoder().decode(DutyHoursCollection.self, from: Data(contentsOf: url))
-            guard item.id + ".json" == url.lastPathComponent, item.id.count == 32, item.id.allSatisfy(\.isHexDigit)
-            else { throw HoursError.local }
-            return item
-        }.sorted { $0.created > $1.created }
+        var items: [DutyHoursCollection] = []
+        var unavailable = 0
+        for url in names where url.pathExtension == "json" {
+            do {
+                let item = try JSONDecoder().decode(DutyHoursCollection.self, from: Data(contentsOf: url))
+                guard item.id + ".json" == url.lastPathComponent, item.id.count == 32,
+                      item.id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+                else { throw HoursError.local }
+                items.append(try item.restored())
+            } catch {
+                // Keep originals untouched. A single damaged record must not hide the others.
+                unavailable += 1
+            }
+        }
+        return (items.sorted { $0.created > $1.created }, unavailable)
     }
 
     static func save(_ item: DutyHoursCollection, scope: String) throws {
@@ -134,9 +143,10 @@ enum DutyHoursFiles {
         let output = try item.exportWorkbook(workbook, kind: kind)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DutyHours-" + randomID(), isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent(item.exportName)
+        let url = dir.appendingPathComponent(item.deliveryName)
         do {
             try output.write(to: url, options: [.atomic, .completeFileProtection])
+            guard try Data(contentsOf: url, options: .mappedIfSafe) == output else { throw HoursError.local }
             return url
         } catch {
             try? FileManager.default.removeItem(at: dir)
@@ -187,6 +197,7 @@ struct DutyHoursConnection: Sendable {
         let ref: String?
         let version: Int?
         let deadline: Int?
+        let versions: [String: Int]?
     }
     struct Problem: LocalizedError { let errorDescription: String? }
 
@@ -203,7 +214,14 @@ struct DutyHoursConnection: Sendable {
         return SymmetricKey(data: SHA256.hash(data: Data(("key:" + suffix).utf8)))
     }
 
-    private func enhancement(_ item: DutyHoursCollection) throws -> Data {
+    private struct MemberProjects: Encodable {
+        let joined: String
+        let departure: String
+        let projects: [DutyHoursCollection.Project]
+        let recentProjectCodes: [String]?
+    }
+
+    private func enhancement(_ item: DutyHoursCollection, rollover: DutyHoursRollover?) throws -> Data {
         guard let secret = Keychain.connectorToken(for: DutyHoursFiles.keyID(scope, item.id)) else {
             throw HoursError.local
         }
@@ -221,14 +239,22 @@ struct DutyHoursConnection: Sendable {
         }
         let catalogKey = SymmetricKey(data: SHA256.hash(data: Data(("catalog:" + secret).utf8)))
         let catalog = try seal(book.catalog, key: catalogKey, limit: 1_048_576)
-        let members = try item.participants.map { person -> Enhancement.Entry in
-            guard let profile = indexed.profiles?[person.id] else { throw HoursError.mismatch }
-            let info = try seal(profile, key: memberKey(person, secret: secret), limit: 262_144)
-            return .init(ref: person.id, infoBox: info)
+        let suggestions = rollover?.suggestions(for: indexed, catalog: book.recommendationCatalog) ?? [:]
+        func makePayload(_ useHistory: Bool) throws -> Data {
+            let members = try item.participants.map { person -> Enhancement.Entry in
+                guard let profile = indexed.profiles?[person.id] else { throw HoursError.mismatch }
+                let content = MemberProjects(joined: profile.joined, departure: profile.departure,
+                                             projects: profile.projects, recentProjectCodes: useHistory ? suggestions[person.id] : nil)
+                let info = try seal(content, key: memberKey(person, secret: secret), limit: 262_144)
+                return .init(ref: person.id, infoBox: info)
+            }
+            let payload = try encoder.encode(Enhancement(id: item.id, catalogBox: catalog, members: members))
+            guard payload.count <= 2_097_152 else { throw HoursError.limit }
+            return payload
         }
-        let payload = try encoder.encode(Enhancement(id: item.id, catalogBox: catalog, members: members))
-        guard payload.count <= 2_097_152 else { throw HoursError.limit }
-        return payload
+        // Recommendations must never prevent a valid template from being used.
+        do { return try makePayload(!suggestions.isEmpty) }
+        catch HoursError.limit where !suggestions.isEmpty { return try makePayload(false) }
     }
 
     private func decoded(_ bytes: Data, for item: DutyHoursCollection) throws -> DutyHoursCollection {
@@ -280,7 +306,8 @@ struct DutyHoursConnection: Sendable {
         return next
     }
 
-    func update(_ item: DutyHoursCollection, action: String, ref: String? = nil, extensionDate: Date? = nil) async throws -> DutyHoursCollection {
+    func update(_ item: DutyHoursCollection, action: String, ref: String? = nil, extensionDate: Date? = nil,
+                rollover: DutyHoursRollover? = nil) async throws -> DutyHoursCollection {
         try await validate()
         guard let url = URL(string: origin + "/v1/hours/" + action) else { throw HoursError.server }
         var request = URLRequest(url: url, timeoutInterval: 30)
@@ -289,14 +316,20 @@ struct DutyHoursConnection: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        var versions: [String: Int]?
+        if action == "close" {
+            guard item.readyForDelivery, let status = item.status else { throw HoursError.unfinished }
+            versions = Dictionary(status.members.map { ($0.ref, $0.version) }, uniquingKeysWith: { first, _ in first })
+        }
         let command = Action(id: item.id, ref: ref, version: item.status?.members.first { $0.ref == ref }?.version,
-                             deadline: extensionDate.map { Int($0.timeIntervalSince1970) })
+                             deadline: action == "close" ? item.status?.deadline : extensionDate.map { Int($0.timeIntervalSince1970) },
+                             versions: versions)
         switch action {
         case "create":
             var invitation = item.invitation
             invitation.format = 2
             request.httpBody = try encoder.encode(invitation)
-        case "enhance": request.httpBody = try enhancement(item)
+        case "enhance": request.httpBody = try enhancement(item, rollover: rollover)
         default: request.httpBody = try encoder.encode(command)
         }
         let config = URLSessionConfiguration.ephemeral

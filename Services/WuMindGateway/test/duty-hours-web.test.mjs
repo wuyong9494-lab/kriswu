@@ -97,7 +97,7 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   t.after(() => sqlite.close());
   const { DB } = makeEnv(sqlite);
   const { coverPNG } = await import("../src/duty-hours-cover.js");
-  const owner = random(), ref = random();
+  const owner = random(), ref = random(), secondRef = random();
   async function manage(action, params) {
     const r = await handleDutyHours(new Request(origin + "/v1/hours/" + action, {
       method:"POST",body:JSON.stringify({id,...params}),headers:{"Content-Type":"application/json"}
@@ -105,15 +105,23 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
     assert.equal(r.status, 200);
     return r.json();
   }
+  const seal = (key, value) => {
+    const nonce = randomBytes(12);
+    const c = createCipheriv("aes-256-gcm",key,nonce);
+    return Buffer.concat([nonce,c.update(JSON.stringify(value)),c.final(),c.getAuthTag()]).toString("base64");
+  };
   const suffix = secret + ":测试人员:0012";
   const proof = createHash("sha256").update("proof:" + suffix).digest("hex");
   const key = createHash("sha256").update("key:" + suffix).digest();
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm",key,iv);
   const projects = Array.from({length:7},(_,i) => ({code:"P00" + i,title:"测试项目 " + i}));
   projects[1].title = "<img src=x>项目二";
-  const box = Buffer.concat([iv,cipher.update(JSON.stringify(projects)),cipher.final(),cipher.getAuthTag()]).toString("base64");
-  await manage("create", {deadline:Math.floor(Date.now()/1000)+3600, members:[{ref,proof,box,count:7}],
+  const box = seal(key,projects);
+  const second = secret + ":另一人:0040";
+  const secondKey = createHash("sha256").update("key:" + second).digest();
+  const secondProof = createHash("sha256").update("proof:" + second).digest("hex");
+  const single = [{code:"OTHER",title:"第二人的项目",start:"",end:""}];
+  await manage("create", {deadline:Math.floor(Date.now()/1000)+3600, members:[
+    {ref,proof,box,count:7},{ref:secondRef,proof:secondProof,box:seal(secondKey,single),count:1}],
     months:[{key:"2026-11",days:21},{key:"2026-12",days:23}]});
   const browser = await chromium.launch({executablePath:process.env.HOURS_CHROMIUM});
   t.after(() => browser.close());
@@ -149,11 +157,13 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
     await route.fulfill({status:response.status,body:Buffer.from(await response.arrayBuffer()),headers:Object.fromEntries(response.headers)});
   });
   const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  const open = async () => {
-    await page.fill("#name","测试人员");
-    await page.fill("#employee","0012");
+  const open = async (name = "测试人员", number = "0012") => {
+    await page.fill("#name",name);
+    await page.fill("#employee",number);
     await page.click("#open");
   };
+  const stored = () => page.waitForSelector('#draftBox[aria-busy="false"]:visible');
+  const draftCount = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("yong.hours.edit.")).length);
   await page.goto(origin + path + "#" + secret);
   assert.deepEqual(await page.locator(".brand img").evaluate(img => [img.naturalWidth,img.naturalHeight]),[320,320]);
   await fits();
@@ -167,12 +177,35 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await fields.first().fill("1.25");
   await page.locator("#entries button").nth(1).click();
   assert.equal(await fields.nth(1).inputValue(),"19.75");
+  assert.match(await page.locator("#months small").first().innerText(),/已分配完/);
+  assert.match(await page.locator("#months small").last().innerText(),/还差 23 天/);
+  await stored();
+  assert.equal(await draftCount(),1);
+  page.once("dialog",dialog=>dialog.accept());
+  await page.click("#exit");
+  await open("另一人","0040");
+  await page.waitForSelector("#edit");
+  assert.equal(await fields.count(),1);
+  assert.equal(await fields.first().inputValue(),"");
+  assert.ok(await page.isHidden("#draftBox"));
+  await page.click("#exit");
+  await open();
+  await page.waitForSelector("#edit");
+  assert.match(await page.innerText("#draftStatus"),/已恢复/);
+  assert.equal(await fields.nth(1).inputValue(),"19.75");
   await page.click("#next");
   assert.equal(await page.locator("#months button").nth(1).getAttribute("aria-pressed"),"true");
+  await page.click("#recentOnly");
+  assert.equal(await page.locator("#entries input:visible").count(),2);
+  assert.deepEqual(await page.locator("#entries input:visible").evaluateAll(fields=>fields.map(f=>f.value)),["",""]);
+  await page.click("#recentOnly");
   await page.fill("#filter","P003");
   await page.locator("#entries button:visible").click();
   await page.fill("#filter","");
   assert.equal(await fields.nth(3).inputValue(),"23");
+  await page.click("#enteredOnly");
+  assert.equal(await page.locator("#entries input:visible").count(),1);
+  await page.click("#enteredOnly");
   await page.click("#review");
   assert.ok(await page.isHidden("#agreement"));
   // Neither the submit nor the first verification reaches the service.
@@ -192,7 +225,8 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.click("#send");
   await page.waitForSelector("#done");
   assert.equal(submissions,1);
-  const member = (await manage("status")).members[0];
+  assert.equal(await draftCount(),0);
+  const member = (await manage("status")).members.find(m=>m.ref===ref);
   assert.deepEqual(member.values.slice(0,4), [[1.25,0],[19.75,0],[0,0],[0,23]]);
   await manage("return",{ref,version:member.version});
   await page.click("#exit");
@@ -224,16 +258,12 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   // Upgrade a running task. The link and the existing (pre-upgrade) values survive.
   drop = false;
   assert.equal(await page.isHidden("#addProject"),true);
-  const seal = (key, value) => {
-    const nonce = randomBytes(12);
-    const c = createCipheriv("aes-256-gcm",key,nonce);
-    return Buffer.concat([nonce,c.update(JSON.stringify(value)),c.final(),c.getAuthTag()]).toString("base64");
-  };
   const catalog = Array.from({length:1202},(_,i) =>
     ({code:"P" + String(i).padStart(3,"0"),title:"目录项目 " + i,start:"2026-01-01",end:""}));
   catalog.at(-1).title = "目录末项";
   catalog.at(-1).end = "2026-09-30";
   const infoBox = seal(key,{joined:"2024-02-11",departure:"",
+    recentProjectCodes:["p000","P010","p010","NOT-IN-THIS-TASK"],
     projects:projects.map(p=>({...p,start:"2025-03-01",end:""}))});
   const catalogBox = seal(createHash("sha256").update("catalog:" + secret).digest(), catalog);
   // Upgrade while an employee is editing the previous submission. Verify
@@ -242,14 +272,23 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await fields.first().fill("0.5");
   await page.click("#review");
   await page.check("#confirm");
-  await manage("enhance",{format:2,catalogBox,members:[{ref,infoBox}]});
+  await manage("enhance",{format:2,catalogBox,members:[{ref,infoBox},
+    {ref:secondRef,infoBox:seal(secondKey,{joined:"",departure:"",projects:single})}]});
   await page.click("#send");
   await page.waitForSelector("#reload:enabled");
   assert.ok(await page.isDisabled("#send"));
   await page.click("#reload");
   await page.waitForSelector("#addProject");
   assert.equal(await fields.first().inputValue(),"0.5");
-  assert.equal((await manage("status",{format:2})).members[0].values[0][0],0.25);
+  assert.equal((await manage("status",{format:2})).members.find(m=>m.ref===ref).values[0][0],0.25);
+  await page.click("#recentOnly");
+  assert.equal(await page.locator("#suggestions button").count(),1);
+  assert.equal(await page.locator("#entries input:visible").count(),1);
+  assert.match(await page.innerText("#suggestions"),/P010/);
+  await page.click("#suggestions button");
+  assert.equal(await fields.last().inputValue(),"");
+  await page.locator("#entries .remove").last().click();
+  assert.equal(await fields.count(),7);
   assert.equal(await page.innerText("#joined"),"2024-02-11");
   assert.match(await page.innerText("#employmentState"),/在职/);
   await fits();
@@ -292,6 +331,20 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.fill("#customEnd","");
   await page.click("#addCustom");
   await fields.last().fill("2");
+  await stored();
+  assert.ok(await page.evaluate(([fragment,proof])=>{
+    const storage=JSON.stringify(localStorage);
+    return !storage.includes(fragment) && !storage.includes(proof) &&
+      !/测试人员|项目|123-test|2026-11|2024-02/.test(storage);
+  }, [secret,proof]));
+  await page.reload();
+  await open();
+  await page.waitForSelector("#edit");
+  assert.match(await page.innerText("#draftStatus"),/已恢复/);
+  assert.equal(await page.inputValue("#departure"),"2026-11-23");
+  assert.equal(await fields.last().inputValue(),"2");
+  assert.equal(await fields.first().inputValue(),"0.5");
+  assert.equal(submissions,3);
   await page.click("#review");
   await fits();
   assert.match(await page.innerText("#reason"),/项目期外/);
@@ -300,7 +353,8 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.click("#send");
   await page.waitForSelector("#done");
   assert.equal(submissions,4);
-  const enhanced = (await manage("status",{format:2})).members[0];
+  assert.equal(await draftCount(),0);
+  const enhanced = (await manage("status",{format:2})).members.find(m=>m.ref===ref);
   assert.equal(enhanced.addedCount,2);
   assert.deepEqual(enhanced.values.slice(7),[[1.5,0],[2,0]]);
   const data = Buffer.from(enhanced.extrasBox,"base64");
@@ -322,6 +376,8 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   assert.equal(await fields.count(),8);
   await page.click("#changeDeparture");
   assert.ok(await page.isHidden("#departure"));
+  await stored();
+  assert.equal(await draftCount(),1);
   await manage("return",{format:2,ref,version:enhanced.version});
   page.once("dialog", dialog => dialog.accept());
   await page.click("#exit");
@@ -329,6 +385,14 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.waitForSelector("#edit");
   assert.equal(await fields.count(),7);
   assert.equal(await page.inputValue("#departure"),"");
+  assert.equal(await draftCount(),0);
+  assert.ok(await page.isVisible("#returned"));
+  await fields.first().fill("2");
+  await stored();
+  page.once("dialog", dialog => dialog.accept());
+  await page.click("#discardDraft");
+  assert.equal(await draftCount(),0);
+  assert.equal(await fields.first().inputValue(),"");
   // An organizer's seal must survive request cleanup and checkbox events.
   await fields.first().fill("1");
   await page.click("#review");
@@ -342,5 +406,6 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   assert.match(await page.innerText("#status"),/已结束/);
   await page.locator("#send").evaluate(button => button.click());
   assert.equal(submissions,5);
+  assert.equal(await draftCount(),0);
   assert.deepEqual(problems,[]);
 });

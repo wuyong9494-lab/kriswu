@@ -258,9 +258,25 @@ async function manage(db, owner, action, body) {
     return { ok: true };
   }
   if (action === "close") {
-    const closed = await db.prepare(`UPDATE duty_hours_tasks SET closed=1 WHERE id=? AND owner=?${compatible}`)
-      .bind(id, owner).run();
-    if (!closed.meta.changes) fail(404, missing);
+    // Keep old clients compatible. For a reviewed snapshot, check every member
+    // in the SAME write so a last-second change cannot be sealed unnoticed.
+    const checked = body.versions !== undefined;
+    let predicate = "", params = [];
+    if (checked) {
+      const versions = body.versions;
+      if (!versions || Array.isArray(versions) || typeof versions !== "object" ||
+          !positive(Object.keys(versions).length, 200) ||
+          !Object.entries(versions).every(([ref,v]) => isID(ref) && positive(v,Number.MAX_SAFE_INTEGER)) ||
+          !positive(body.deadline,Number.MAX_SAFE_INTEGER)) invalid();
+      predicate = ` AND deadline=? AND signature IS NOT NULL AND
+        (SELECT COUNT(*) FROM duty_hours_members WHERE task=?)=? AND NOT EXISTS
+        (SELECT 1 FROM duty_hours_members m LEFT JOIN json_each(?) v ON v.key=m.ref
+         WHERE m.task=? AND (v.value IS NULL OR v.value<>m.version OR m.returned<>0 OR m.submitted=0))`;
+      params = [body.deadline, id, Object.keys(versions).length, JSON.stringify(versions), id];
+    }
+    const closed = await db.prepare(`UPDATE duty_hours_tasks SET closed=1 WHERE id=? AND owner=?${compatible}${predicate}`)
+      .bind(id, owner, ...params).run();
+    if (!closed.meta.changes) fail(checked ? 409 : 404, checked ? conflict : missing);
   } else if (action === "extend") {
     // Leave the creation signature unchanged. Retrying the original invitation
     // cannot shorten a deadline or undo an organizer's manual seal.

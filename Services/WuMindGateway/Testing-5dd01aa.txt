@@ -15076,8 +15076,19 @@ async function manage(db, owner, action, body) {
     return { ok: true };
   }
   if (action === "close") {
-    const closed = await db.prepare(`UPDATE duty_hours_tasks SET closed=1 WHERE id=? AND owner=?${compatible}`).bind(id, owner).run();
-    if (!closed.meta.changes) fail(404, missing);
+    const checked = body.versions !== void 0;
+    let predicate = "", params = [];
+    if (checked) {
+      const versions = body.versions;
+      if (!versions || Array.isArray(versions) || typeof versions !== "object" || !positive(Object.keys(versions).length, 200) || !Object.entries(versions).every(([ref2, v]) => isID(ref2) && positive(v, Number.MAX_SAFE_INTEGER)) || !positive(body.deadline, Number.MAX_SAFE_INTEGER)) invalid2();
+      predicate = ` AND deadline=? AND signature IS NOT NULL AND
+        (SELECT COUNT(*) FROM duty_hours_members WHERE task=?)=? AND NOT EXISTS
+        (SELECT 1 FROM duty_hours_members m LEFT JOIN json_each(?) v ON v.key=m.ref
+         WHERE m.task=? AND (v.value IS NULL OR v.value<>m.version OR m.returned<>0 OR m.submitted=0))`;
+      params = [body.deadline, id, Object.keys(versions).length, JSON.stringify(versions), id];
+    }
+    const closed = await db.prepare(`UPDATE duty_hours_tasks SET closed=1 WHERE id=? AND owner=?${compatible}${predicate}`).bind(id, owner, ...params).run();
+    if (!closed.meta.changes) fail(checked ? 409 : 404, checked ? conflict : missing);
   } else if (action === "extend") {
     validateDeadline(body.deadline, time());
     const updated = await db.prepare(`UPDATE duty_hours_tasks SET deadline=?
@@ -15226,14 +15237,14 @@ function dutyHoursPage(origin2, head = false) {
 <link rel="icon" type="image/png" sizes="320x320" href="${cover}">
 <style nonce="${nonce}">
 :root {
-  --bg:#f2f5f9; --surface:#fff; --ink:#142740; --muted:#53667a; --line:#d6e0ea;
+  --bg:#f4f7f5; --surface:#fff; --ink:#123537; --muted:#516869; --line:#d5e1dc;
   --accent:#006859; --soft:#ddf3ec; --positive:#006859; --action:#006859;
   --warn:#943e13; --notice:#fff1df; --focus:#1b69cf;
   font:100%/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
   background:var(--bg); color:var(--ink); font-variant-numeric:tabular-nums;
 }
 @media(prefers-color-scheme:dark){
-  :root { --bg:#10161f; --surface:#1b2531; --ink:#f3f8ff; --muted:#b6c4d5; --line:#405266;
+  :root { --bg:#101919; --surface:#192727; --ink:#f1fcfa; --muted:#b2c8c6; --line:#3a5250;
     --accent:#73e4cd; --soft:#1a3939; --positive:#88e6c7; --action:#067664;
     --warn:#ffd2ac; --notice:#462a22; --focus:#99cdff; }
 }
@@ -15268,18 +15279,39 @@ h2:focus {outline:none;}
 #privacy {max-width:29rem; margin:.8rem auto; font-size:.83rem; color:var(--muted);}
 #privacy strong {color:var(--ink);}
 .alert {margin:.8rem 0; padding:.85rem; color:var(--warn); background:var(--notice); border-radius:.8rem;}
-#who {font-weight:600;}
-#meta {margin:.2rem 0 .85rem;}
-#months {display:flex; gap:.55rem; overflow:auto; padding:.4rem 4px; margin:0 -4px; scroll-padding-inline:4px;}
-#months button {background:var(--surface); color:var(--muted); text-align:left; border:1px solid var(--line); padding:.65rem .8rem; flex:1 0 8.1rem;}
-#months button[aria-pressed=true] {background:var(--soft); border-color:var(--accent); color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent);}
-#months span {display:block; font-size:.86rem; margin-top:.25rem; font-weight:500;}
-#employment {margin:0 0 1.1rem; padding:.85rem 1rem;}
-#employment .row + .row {margin-top:.55rem; padding-top:.55rem; border-top:1px solid var(--line);}
-#employment button {background:var(--soft); padding:.45rem .9rem;}
-#employment label {font-weight:600;}
+#who {font-size:1.4rem;}
+#meta {font-size:.83rem; margin:.2rem 0 .85rem;}
+#editorTitle {font-size:1rem;}
+#months {display:flex; gap:.55rem; overflow:auto; padding:.35rem 4px; margin:0 -4px; scroll-padding-inline:4px;}
+#months button {display:flex; flex-direction:column; align-items:stretch; background:var(--surface);
+  text-align:left; border:1px solid var(--line); padding:.75rem; border-radius:1rem; flex:1 0 8.4rem;}
+#months button:only-child {max-width:none;}
+#months button[aria-pressed=true] {background:#075d54; border-color:#075d54; color:#fff;}
+#months span {font-size:.92rem; margin-top:.35rem; font-weight:500;}
+#months small {font-size:.82rem; color:var(--accent); font-weight:600;}
+#months i {display:block; height:5px; margin:.55rem 0 .45rem; border-radius:4px; background:var(--line); overflow:hidden;}
+#months i::after {content:""; display:block; height:100%; width:var(--ratio); background:var(--accent);}
+#months [aria-pressed=true] small {color:#bafce3;}
+#months [aria-pressed=true] i {background:#ffffff3d;}
+#months [aria-pressed=true] i::after {background:#a1f1d3;}
+#months [aria-pressed=true] .problem {color:#ffe5b0;}
+#employment {margin:.35rem 0; padding:.4rem .75rem;}
+#employment button {padding:.4rem 0;}
+#employment label {font-size:.86rem; color:var(--muted);}
+#employmentState {color:var(--ink);}
+#employment>div {flex:1 1 9rem;}
 #departure {margin-top:.55rem;}
 #periodHint {margin-top:.55rem;}
+#returned {margin-bottom:.8rem;}
+#draftBox {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.3rem; color:var(--accent);}
+#draftBox button {font-size:.85rem; padding:.25rem 0;}
+#draftBox.failed {color:var(--warn);}
+#filters {display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.6rem;}
+#filters button {flex:1 0 auto; max-width:100%; padding:.45rem .7rem; font-size:.9rem; border:1px solid var(--line); background:var(--surface);}
+#filters [aria-pressed=true] {border-color:var(--accent); background:var(--soft);}
+#suggestions button {display:flex; gap:.8rem; align-items:center; justify-content:space-between;
+  width:100%; margin-top:.5rem; border:1px dashed var(--accent); background:var(--soft); text-align:left;}
+#suggestions span:first-child {flex:1; font-size:.9rem; color:var(--ink);}
 #projectActions {display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.75rem;}
 #projectActions input {flex:1 1 9rem;}
 #addProject {background:var(--soft); flex:1 1 auto; min-height:48px;}
@@ -15308,14 +15340,14 @@ input[type=date]::-webkit-date-and-time-value {text-align:left;}
 #employmentReview {margin:.7rem 0;}
 #picker input {scroll-margin-block:6rem;}
 
-#hint,#nothing {margin-top:.7rem;}
+#hint,#nothing {margin-top:.6rem; font-size:.85rem;}
 #entries .card {margin-top:.65rem;}
 #entries .title {font-weight:600; margin:.25rem 0 .7rem;}
 #entries .line {display:flex; flex-wrap:wrap; gap:.55rem; align-items:center;}
-#entries .line input {flex:1 1 6rem; font-weight:600;}
+#entries .line input {flex:1 1 4rem; font-weight:600;}
 #entries .line button {font-size:.9rem; background:var(--soft); flex:0 1 auto;}
 #entries input {scroll-margin-block:6rem 12rem;}
-#totals {font-size:.9rem; font-weight:600; color:var(--accent); flex:1 1 11rem;}
+#totals {font-size:.91rem; font-weight:600; color:var(--accent); flex:1 1 11rem;}
 .dock .row {min-height:44px; padding-bottom:.2rem;}
 #next {padding-inline:0; font-size:.9rem;}
 #totals.problem,#months .problem {color:var(--warn);}
@@ -15328,6 +15360,11 @@ input[type=date]::-webkit-date-and-time-value {text-align:left;}
 #reviewPane .actions {display:grid; grid-template-columns:1fr 2fr; gap:.6rem; margin-top:.8rem;}
 #done {text-align:center; padding:1.35rem .75rem;}
 #done h2 {color:var(--positive); font-size:1.55rem;}
+#done h2::before {display:block; content:"✓"; line-height:2.5rem; width:2.5rem; border-radius:50%;
+  margin:0 auto .5rem; color:var(--accent); background:var(--soft);}
+#details .summary {border:0; margin:0; padding:0; align-items:center;}
+#details .summary h2 {flex:1 1 10rem; font-size:1.05rem;}
+#details .summary button {padding-inline:0; font-size:.9rem;}
 #done p {margin:.5rem 0;}
 @media(max-height:540px),(max-width:20rem) { .dock {position:static;} }
 body.typing .dock {position:static;}
@@ -15338,13 +15375,13 @@ html {scroll-padding-bottom:9rem;}
 <body>
 <main>
 <header class="row">
- <div class="brand"><img src="${cover}" width="31" height="31" alt="">Yong · 部门工作台</div>
+ <div class="brand"><img src="${cover}" width="31" height="31" alt="">部门工作台</div>
  <button id="exit" hidden>切换人员</button>
 </header>
 <noscript>请启用 JavaScript 后重新打开填报链接。</noscript>
 <section id="login">
  <h1>工时填报</h1>
- <p>核对身份后填写各月出勤。缺少项目可点「添加项目」，已离职请填写离职时间。</p>
+ <p>用本人姓名和工号查看项目，按月填写实际出勤天数。</p>
  <form id="identity" class="card" method="post" autocomplete="off">
   <label>姓名<input id="name" required maxlength="80" placeholder="请输入姓名" enterkeyhint="next"></label>
   <label>员工编号<input id="employee" required maxlength="80" autocapitalize="off" spellcheck="false" placeholder="请输入完整工号，保留开头的 0" enterkeyhint="go"></label>
@@ -15353,33 +15390,40 @@ html {scroll-padding-bottom:9rem;}
 </section>
 <div id="status" class="alert" role="alert" tabindex="-1" hidden></div>
 <button id="reload" class="secondary" hidden>重新核对提交状态</button>
-<p id="privacy"><strong>仅供部门内部使用。</strong>请妥善保管链接，勿转发给无关人员。提交后请用同一设备和浏览器修改，换机请联系负责人退回。</p>
+<p id="privacy"><strong>仅供部门内部使用。</strong>请用个人设备，勿转发链接。本机草稿加密保存，7 天内且截止前可恢复。提交后用原浏览器修改，换机请联系负责人退回。</p>
 <section id="task" hidden>
  <h1 id="who"></h1>
  <p id="meta"></p>
+ <p class="alert" id="returned" hidden>原记录已退回，暂不计入汇总。请核对全部月份后重新提交。</p>
  <section id="edit" hidden>
-  <div class="card" id="employment" hidden>
-   <div class="row"><span>入职时间</span><span id="joined"></span></div>
-   <div class="row">
-    <label for="departure">离职时间</label>
-    <span class="sub" id="employmentState"></span>
-    <button id="changeDeparture" aria-controls="departure">填写</button>
-   </div>
-   <input type="date" id="departure" hidden autocomplete="off" max="2099-12-31">
-  </div>
   <h2 id="editorTitle" tabindex="-1">分配出勤天数</h2>
   <div id="months" role="group" aria-label="选择填报月份"></div>
+  <div class="card row" id="employment" hidden>
+   <div>
+    <span class="sub">入职时间　<span id="joined"></span></span><br>
+    <label for="departure">离职时间　</label><span class="sub" id="employmentState"></span>
+   </div>
+   <button id="changeDeparture" aria-controls="departure">填写</button>
+   <input type="date" id="departure" hidden autocomplete="off" max="2099-12-31">
+  </div>
   <p id="periodHint" role="status" hidden></p>
+  <div id="draftBox" class="sub" hidden><span id="draftStatus" role="status"></span><button id="discardDraft">放弃草稿</button></div>
   <div id="projectActions">
    <input type="search" id="filter" hidden aria-label="筛选我的项目" placeholder="搜索我的项目" autocomplete="off">
    <button id="addProject" hidden>＋ 添加项目</button>
   </div>
+  <div id="filters" hidden>
+   <button id="recentOnly" aria-pressed="false">常用项目</button>
+   <button id="enteredOnly" aria-pressed="false">只看已填</button>
+  </div>
+  <div id="suggestions" hidden></div>
   <p id="legacy" hidden>如需新增项目或填写离职时间，请发起人在原任务点「启用新项目与离职填报」，然后重新打开原链接。</p>
   <p id="hint">空白按 0 天计算，点「填余」分配当月剩余天数。</p>
   <div id="entries"></div>
   <p id="nothing" hidden>没有匹配的项目，试试其他关键词。</p>
   <div class="dock">
    <div class="row"><div id="totals" aria-live="polite"></div><button id="next" hidden>下一月 ›</button></div>
+   <button id="locate" hidden>定位有误的项目</button>
    <button id="review" class="primary">核对全部月份</button>
   </div>
  </section>
@@ -15447,6 +15491,8 @@ var employeeClient = String.raw`
   let auth, record, projects, inputs, month, pending = false, dirty = false;
   let submissionState = "ready";
   let personKey, info, catalog, catalogCodes, originalCount, shown;
+  let cache, recentCodes = new Set(), suggested = [], previousLabel = "";
+  let recentOnly = false, enteredOnly = false;
   const canonical = code => code.trim().normalize("NFKC").toUpperCase();
   const period = p => p.start && p.end ? p.start + " 至 " + p.end :
     p.start ? p.start + " 起 · 进行中" : p.end ? "截至 " + p.end : "";
@@ -15507,15 +15553,120 @@ var employeeClient = String.raw`
     }
   }
 
-  async function sealExtras() {
-    const additions = projects.slice(originalCount);
-    const payload = JSON.stringify({departure:departure(),additions});
+  async function seal(value, key) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const bytes = await crypto.subtle.encrypt({name:"AES-GCM",iv}, personKey, new TextEncoder().encode(payload));
+    const bytes = await crypto.subtle.encrypt({name:"AES-GCM",iv}, key, new TextEncoder().encode(JSON.stringify(value)));
     const packed = new Uint8Array(12 + bytes.byteLength);
     packed.set(iv);
     packed.set(new Uint8Array(bytes),12);
-    return {addedCount:additions.length, extrasBox:btoa(String.fromCharCode(...packed))};
+    let binary = "";
+    for (let i = 0; i < packed.length; i += 8192) binary += String.fromCharCode(...packed.subarray(i,i+8192));
+    return btoa(binary);
+  }
+
+  async function sealExtras() {
+    const additions = projects.slice(originalCount);
+    return {addedCount:additions.length, extrasBox:await seal({departure:departure(),additions}, personKey)};
+  }
+
+  // Encrypt only edited fields. Never persist the roster, invite, verifier, or catalogue.
+  // Both keys are derived after /form authorizes this person on this device.
+  const draftPrefix = "yong.hours.edit.";
+  async function localDraft(suffix, device) {
+    const scope = id + ":" + device + ":" + suffix;
+    return {
+      slot: draftPrefix + hex(await digest("slot:" + scope)),
+      key: await importKey("draft:" + scope), revision:0, saved:false, seen:null
+    };
+  }
+
+  function pruneDrafts() {
+    try {
+      for (let i=localStorage.length-1; i>=0; i--) {
+        const slot = localStorage.key(i);
+        if (!slot || !slot.startsWith(draftPrefix)) continue;
+        const until = Number((localStorage.getItem(slot) || "").split(".",1)[0]);
+        if (!Number.isSafeInteger(until) || until <= Date.now()) localStorage.removeItem(slot);
+      }
+    } catch { /* The identity step gives a clear message when storage is disabled. */ }
+  }
+
+  function draftNotice(message, failed = false) {
+    $("draftBox").hidden = !message;
+    $("draftBox").setAttribute("aria-busy","false");
+    $("draftBox").classList.toggle("failed", failed);
+    $("draftStatus").textContent = message || "";
+  }
+
+  function clearDraft() {
+    if (!cache) return;
+    cache.revision++;
+    cache.saved = false;
+    try {
+      if (cache.seen && localStorage.getItem(cache.slot) === cache.seen) {
+        localStorage.removeItem(cache.slot);
+        cache.seen = null;
+      }
+    } catch { /* A different server version also invalidates any remaining draft. */ }
+    draftNotice();
+  }
+
+  async function changed() {
+    dirty = true;
+    const local = cache;
+    if (!local) return;
+    const revision = ++local.revision;
+    local.saved = false;
+    $("draftBox").setAttribute("aria-busy","true");
+    const until = Math.min(record.deadline * 1000, Date.now() + 7*86400000);
+    try {
+      const box = await seal({until, version:record.version, returned:record.returned,
+        months:record.months.map(m => m.key), month, inputs,
+        additions:projects.slice(originalCount), date:$("departure").value,
+        dateOpen:!$("departure").hidden}, local.key);
+      if (local !== cache || revision !== local.revision) return;
+      if (until <= Date.now()) return draftNotice("已到截止时间，请联系负责人。", true);
+      // Never overwrite edits made in another tab.
+      if (localStorage.getItem(local.slot) !== local.seen) {
+        return draftNotice("另一页面的草稿已变化，本页未保存。请核对后再提交。", true);
+      }
+      const value = until + "." + box;
+      localStorage.setItem(local.slot,value);
+      local.seen = value;
+      local.saved = true;
+      draftNotice("草稿已加密保存在本机 · 未提交");
+    } catch {
+      if (local === cache && revision === local.revision) draftNotice("本机保存失败，请勿关闭页面。", true);
+    }
+  }
+
+  // Called only after fresh authenticated server data. A newer submission or
+  // return always wins. Never replay an abandoned POST on restore.
+  async function readDraft(data, decoded) {
+    try {
+      cache.seen = localStorage.getItem(cache.slot);
+      if (!cache.seen) return;
+      const [expiry, box] = cache.seen.split(".");
+      const value = await unlock(box, cache.key);
+      if (value.until === Number(expiry) && value.until > Date.now() &&
+          value.version === data.version && data.returned === value.returned &&
+          Array.isArray(value.months) && value.months.length === data.months.length &&
+          value.months.every((m,j) => m === data.months[j].key) &&
+          Number.isInteger(value.month) && value.month >= 0 && value.month < data.months.length &&
+          Array.isArray(value.additions) && value.additions.length <= 20 &&
+          value.additions.every(projectValid) && validDate(value.date) &&
+          (decoded.employment || (!value.date && !value.additions.length)) &&
+          Array.isArray(value.inputs) && value.inputs.length === decoded.original + value.additions.length &&
+          value.inputs.every(row => Array.isArray(row) && row.length === data.months.length &&
+            row.every(s => typeof s === "string" && s.length <= 16))) return value;
+    } catch { /* Discard an expired, corrupt, or unrelated local draft. */ }
+    clearDraft();
+  }
+
+  function discardDraft() {
+    if (pending || !dirty || !window.confirm("放弃本机草稿？已提交的记录不受影响。")) return;
+    clearDraft();
+    populate(record,cache.baseline);
   }
 
   async function decode(data, key) {
@@ -15589,6 +15740,7 @@ var employeeClient = String.raw`
   function reviewControls() {
     const locked = pending || submissionState !== "ready";
     $("back").disabled = $("confirm").disabled = locked;
+    for (const edit of $("details").querySelectorAll?.("button") || []) edit.disabled = locked;
     $("send").disabled = locked || (!$("agreement").hidden && !$("confirm").checked);
     $("send").textContent = pending ? "正在核对…" : submissionState === "closed" ? "已结束" :
       submissionState === "verify" ? "请先核对状态" : "确认提交";
@@ -15602,8 +15754,15 @@ var employeeClient = String.raw`
   }
 
   function sessionReset() {
-    if (pending || (dirty && !window.confirm("切换后将清除未提交的填写内容，继续吗？"))) return;
+    if (pending || (dirty && !window.confirm(cache && cache.saved ?
+        "本机草稿已加密保存。再次核对本人身份后可恢复。确认切换？" :
+        "草稿未保存，切换后可能丢失本次修改。确认切换？"))) return;
     auth = record = projects = inputs = personKey = info = catalog = catalogCodes = null;
+    cache = null;
+    recentCodes.clear();
+    suggested = [];
+    previousLabel = "";
+    draftNotice();
     submissionState = "ready";
     $("departure").value = "";
     $("catalogSearch").value = "";
@@ -15614,40 +15773,51 @@ var employeeClient = String.raw`
     $("identity").reset();
     $("filter").value = "";
     $("who").textContent = $("meta").textContent = $("receipt").textContent = $("reason").textContent = $("totals").textContent = "";
-    for (const id of ["months","entries","details"]) $(id).replaceChildren();
+    for (const id of ["months","entries","details","suggestions","recentOnly","enteredOnly"]) $(id).replaceChildren();
     $("exit").hidden = $("task").hidden = true;
     $("login").hidden = $("privacy").hidden = false;
     alertUser();
     window.scrollTo(0,0);
   }
 
-  function populate(data, decoded) {
+  function populate(data, decoded, draft) {
     submissionState = "ready";
+    if (!draft) clearDraft();
+    cache.baseline = decoded;
     record = data;
     info = decoded.employment;
     catalog = decoded.list;
     catalogCodes = new Set(catalog.map(p => canonical(p.code)));
+    // Ignore ambiguous catalogue identifiers. History supplies codes, never
+    // names, dates or amounts. All suggestions come from this task's list.
+    cache.catalogue = new Map();
+    for (const p of catalog) {
+      const code = canonical(p.code);
+      cache.catalogue.set(code, cache.catalogue.has(code) ? null : p);
+    }
     originalCount = decoded.original;
-    projects = decoded.all;
-    $("departure").value = decoded.date;
+    projects = draft ? decoded.all.slice(0,originalCount).concat(draft.additions) : decoded.all.slice();
+    $("departure").value = draft ? draft.date : decoded.date;
     $("departure").removeAttribute("aria-invalid");
     if (info) {
       $("departure").min = info.joined || "1900-01-01";
       $("joined").textContent = info.joined || "原表未录入";
-      displayDeparture(!!decoded.date && !info.departure);
+      displayDeparture((draft ? draft.dateOpen : !!decoded.date) && !info.departure);
     }
     $("employment").hidden = $("addProject").hidden = !info;
     $("legacy").hidden = !!info;
     $("picker").hidden = true;
-    inputs = projects.map((_,i) => data.months.map((_,j) =>
+    inputs = draft ? draft.inputs : projects.map((_,i) => data.months.map((_,j) =>
       data.values && data.values[i][j] !== 0 ? String(data.values[i][j]) : ""));
-    month = 0;
-    dirty = false;
+    month = draft ? draft.month : 0;
+    dirty = cache.saved = !!draft;
+    if (draft) draftNotice(data.submittedAt ? "已恢复修改草稿 · 尚未更新原提交" : "已恢复本机草稿 · 未提交");
+    $("returned").hidden = !data.returned;
     updateMeta();
     $("login").hidden = $("privacy").hidden = true;
     $("task").hidden = $("exit").hidden = false;
     $("filter").value = "";
-    if (record.submittedAt && !record.returned) showReview(true);
+    if (!draft && record.submittedAt && !record.returned) showReview(true);
     else showEditor();
   }
 
@@ -15664,11 +15834,13 @@ var employeeClient = String.raw`
       const data = await request("form", identity);
       const key = await importKey("key:" + suffix);
       const decoded = await decode(data,key);
+      cache = await localDraft(suffix,identity.device);
+      const draft = await readDraft(data, decoded);
       personKey = key;
       auth = identity;
       $("who").textContent = name + "的工时";
       $("identity").reset();
-      populate(data,decoded);
+      populate(data,decoded,draft);
     } catch (error) { alertUser(error.message); }
     finally { busy(false); }
   }
@@ -15678,7 +15850,7 @@ var employeeClient = String.raw`
   const projectLabel = p => p.code + " · " + p.title;
   function updateMeta() {
     $("meta").textContent = projects.length + " 个项目 · 截止 " + stamp(record.deadline) + "（北京时间）";
-    $("filter").hidden = projects.length < 6;
+    $("filter").hidden = projects.length < 3;
     if ($("filter").hidden) $("filter").value = "";
   }
 
@@ -15694,7 +15866,7 @@ var employeeClient = String.raw`
 
   function markDeparture() {
     const date = $("departure");
-    dirty = true;
+    changed();
     const invalid = !date.hidden && (!date.value || !date.validity.valid);
     date.setAttribute("aria-invalid", String(invalid));
     alertUser();
@@ -15726,7 +15898,8 @@ var employeeClient = String.raw`
     const q = canonical($("catalogSearch").value);
     const active = new Set(projects.map(p => canonical(p.code)));
     const matches = catalog.filter(p => !q || canonical(p.code).includes(q) || canonical(p.title).includes(q));
-    const rank = p => canonical(p.code) === q ? -1 : Number(active.has(canonical(p.code)));
+    const rank = p => canonical(p.code) === q ? -2 : active.has(canonical(p.code)) ? 1 :
+      recentCodes.has(canonical(p.code)) ? -1 : 0;
     matches.sort((a,b) => rank(a) - rank(b));
     if (!more) {
       $("results").replaceChildren();
@@ -15740,7 +15913,7 @@ var employeeClient = String.raw`
       desc.append(node("span",p.code,"sub"), node("b",p.title));
       if (period(p)) desc.append(node("span",period(p),"sub"));
       button.disabled = active.has(canonical(p.code));
-      button.append(desc,node("span",button.disabled ? "已添加" : "选择"));
+      button.append(desc,node("span",button.disabled ? "已添加" : recentCodes.has(canonical(p.code)) ? "常用" : "选择"));
       button.onclick = () => addProject(p);
       $("results").append(button);
     }
@@ -15748,11 +15921,13 @@ var employeeClient = String.raw`
     $("moreResults").hidden = shown >= matches.length;
   }
 
-  function addProject(p) {
-    if ($("picker").hidden || projects.some(row => canonical(row.code) === canonical(p.code))) return;
+  function addProject(p, fromHistory = false) {
+    if (pending || (fromHistory ? !recentOnly || !suggested.includes(p) : $("picker").hidden) ||
+        projects.some(row => canonical(row.code) === canonical(p.code))) return;
+    if (projects.length - originalCount >= 20) return alertUser("每人最多添加 20 个项目。如需更多，请联系负责人。");
     projects.push(p);
     inputs.push(record.months.map(() => ""));
-    dirty = true;
+    changed();
     $("filter").value = "";
     showEditor();
     focusEntry(projects.length - 1);
@@ -15789,7 +15964,7 @@ var employeeClient = String.raw`
         !window.confirm("移除项目将清除它在全部月份的天数，确定移除吗？"))) return;
     projects.splice(i,1);
     inputs.splice(i,1);
-    dirty = true;
+    changed();
     alertUser();
     updateMeta();
     selectMonth(month);
@@ -15806,9 +15981,16 @@ var employeeClient = String.raw`
       "本月不在任职期间，出勤请留空或填 0 天。";
     sums.forEach((value,j) => {
       const tab = $("months").children[j];
-      const info = tab.querySelector("span");
-      info.textContent = Number.isFinite(value) ? days(value) + " / " + record.months[j].days + " 天" : "请核对输入";
-      info.classList.toggle("problem", value !== target(j));
+      const gap = target(j) - value, invalidValue = !Number.isFinite(value) || value > 3100;
+      const outsidePeriod = absent(record.months[j].key);
+      const detail = tab.querySelector("small");
+      tab.querySelector("span").textContent = Number.isFinite(value) ? days(value) + " / " + record.months[j].days + " 天" : "请核对输入";
+      detail.textContent = invalidValue ? "请核对" :
+        outsidePeriod ? value ? "请清空出勤" : "不在任职期" :
+        gap === 0 ? "已分配完" : (gap > 0 ? "还差 " : "多填 ") + days(Math.abs(gap)) + " 天";
+      detail.classList.toggle("problem", invalidValue || (outsidePeriod ? value > 0 : gap < 0));
+      const ratio = !Number.isFinite(value) ? 0 : target(j) ? Math.min(1,value / target(j)) : 1;
+      tab.querySelector("i").style.setProperty("--ratio",ratio * 100 + "%");
       tab.setAttribute("aria-pressed", String(month === j));
     });
     for (let i = 0; i < projects.length; i++) {
@@ -15819,8 +16001,9 @@ var employeeClient = String.raw`
       item.querySelector("input").setAttribute("aria-invalid", String(!Number.isFinite(value) || !!(off && value > 0)));
       action.hidden = !!off;
       action.disabled = !(remaining >= 0 && remaining !== value);
-      action.textContent = delta === 0 ? "已分完" : remaining >= 0 ?
-        (value > 0 ? "填至 " : "填余 ") + days(remaining) + " 天" : "填余";
+      const title = delta === 0 ? "已分完" : remaining >= 0 ?
+        (delta < 0 ? "减至 " : value > 0 ? "填至 " : "填余 ") + days(remaining) + " 天" : "填余";
+      if (action.textContent !== title) action.textContent = title;
     }
     $("totals").classList.toggle("problem", invalid >= 0 || delta < 0);
     $("totals").textContent = invalid >= 0 ? label(record.months[invalid]) +
@@ -15831,21 +16014,82 @@ var employeeClient = String.raw`
     else if (off && invalid < 0) $("totals").textContent = label(record.months[month]) +
       (sum ? " · 任职期外请填 0 天" : " · 不在任职期");
     $("review").disabled = invalid >= 0;
+    $("locate").hidden = invalid < 0;
+    $("locate").onclick = () => {
+      $("filter").value = "";
+      selectMonth(invalid);
+      const bad = inputs.findIndex(row => !Number.isFinite(units(row[invalid])));
+      focusEntry(bad >= 0 ? bad : inputs.findIndex(row => units(row[invalid]) > 0));
+    };
+    $("enteredOnly").textContent = "已填 " + inputs.filter(row => row[month].trim()).length + " 项";
+  }
+
+  function prepareShortcuts() {
+    enteredOnly = recentOnly = false;
+    const key = record.months[month].key;
+    let prior = -1;
+    record.months.forEach((m,i) => {
+      if (m.key < key && (prior < 0 || m.key > record.months[prior].key)) prior = i;
+    });
+    // Match within this form by row. Across tasks the organizer must have
+    // explicitly provided a per-person list inside the authenticated infoBox.
+    recentCodes = new Set();
+    suggested = [];
+    if (prior >= 0) {
+      inputs.forEach((row,i) => {
+        if (units(row[prior]) > 0) recentCodes.add(canonical(projects[i].code));
+      });
+    }
+    previousLabel = recentCodes.size ? Number(record.months[prior].key.slice(-2)) + " 月项目" : "常用项目";
+    if (!recentCodes.size && info && Array.isArray(info.recentProjectCodes)) {
+      const active = new Set(projects.map(p => canonical(p.code)));
+      for (const raw of info.recentProjectCodes) {
+        if (typeof raw !== "string") continue;
+        const code = canonical(raw), p = cache.catalogue.get(code);
+        if (!p || recentCodes.has(code)) continue;
+        recentCodes.add(code);
+        if (!active.has(code)) suggested.push(p);
+      }
+    }
+    $("filters").hidden = !recentCodes.size && projects.length < 3;
+    $("recentOnly").hidden = !recentCodes.size;
+    $("recentOnly").textContent = previousLabel + " · " + recentCodes.size + " 项";
+    $("suggestions").replaceChildren();
+    for (const p of suggested) {
+      const choice = node("button");
+      choice.append(node("span",projectLabel(p)),node("span","＋ 添加"));
+      choice.onclick = () => addProject(p,true);
+      $("suggestions").append(choice);
+    }
   }
 
   function filterProjects() {
-    const q = $("filter").value.trim().toLowerCase();
+    const q = canonical($("filter").value);
+    $("recentOnly").setAttribute("aria-pressed",String(recentOnly));
+    $("enteredOnly").setAttribute("aria-pressed",String(enteredOnly));
     let count = 0;
     projects.forEach((p,i) => {
-      const visible = projectLabel(p).toLowerCase().includes(q);
+      const visible = canonical(projectLabel(p)).includes(q) &&
+        (!recentOnly || recentCodes.has(canonical(p.code))) && (!enteredOnly || !!inputs[i][month].trim());
       $("entries").children[i].hidden = !visible;
       if (visible) count++;
     });
+    $("suggestions").hidden = !recentOnly || !suggested.length;
+    if (recentOnly) suggested.forEach((p,i) => {
+      const visible = canonical(projectLabel(p)).includes(q);
+      $("suggestions").children[i].hidden = !visible;
+      if (visible) count++;
+    });
+    $("hint").textContent = recentOnly ? "只沿用项目，天数按本月实际出勤填写。" :
+      "空白按 0 天计算，点「填余」分配当月剩余天数。";
+    $("nothing").textContent = enteredOnly && !q ? "本月还没有填写记录，再点一次「已填」查看全部。" :
+      "没有匹配项目，请检查关键词或筛选条件。";
     $("nothing").hidden = count > 0;
   }
 
   function selectMonth(index) {
     month = index;
+    prepareShortcuts();
     $("next").hidden = index + 1 >= record.months.length;
     $("entries").replaceChildren();
     projects.forEach((p,i) => {
@@ -15855,12 +16099,14 @@ var employeeClient = String.raw`
       const field = node("input");
       field.inputMode = "decimal";
       field.autocomplete = "off";
+      field.maxLength = 16;
+      field.enterKeyHint = "done";
       field.value = inputs[i][month];
       field.placeholder = "0";
       field.setAttribute("aria-label", label(record.months[month]) + " " + projectLabel(p) + " 出勤天数");
       field.oninput = () => {
         inputs[i][index] = field.value;
-        dirty = true;
+        changed();
         calculate();
       };
       const fill = node("button");
@@ -15899,12 +16145,15 @@ var employeeClient = String.raw`
     $("edit").hidden = false;
     updateMeta();
     $("reviewPane").hidden = true;
-    $("editorTitle").textContent = record.returned ? "已退回，请重新填写全部月份" : "分配出勤天数";
+    $("editorTitle").textContent = record.returned ? "退回重填" : "按月分配天数";
     $("months").replaceChildren();
     record.months.forEach((m,index) => {
       const tab = node("button",label(m));
-      tab.append(node("span"));
-      tab.onclick = () => selectMonth(index);
+      tab.append(node("span"),node("i"),node("small"));
+      tab.onclick = () => {
+        selectMonth(index);
+        tab.scrollIntoView({inline:"nearest",block:"nearest"});
+      };
       $("months").append(tab);
     });
     selectMonth(month);
@@ -15931,6 +16180,7 @@ var employeeClient = String.raw`
     for (let i = originalCount; i < projects.length; i++) {
       if (!inputs[i].some(v => units(v) > 0)) {
         $("filter").value = "";
+        enteredOnly = recentOnly = false;
         filterProjects();
         const field = $("entries").children[i].querySelector("input");
         field.setAttribute("aria-invalid","true");
@@ -15958,9 +16208,22 @@ var employeeClient = String.raw`
     record.months.forEach((m,index) => {
       const sum = total(index);
       const card = node("section", null, "card");
-      card.append(node("h2", label(m) + " · " + days(sum) + "\u00a0天"));
+      const summary = node("div",null,"row summary");
+      summary.append(node("h2", label(m) + " · " + days(sum) + "\u00a0天"));
+      if (!saved) {
+        const amend = node("button","修改本月");
+        amend.setAttribute("aria-label","修改 " + label(m));
+        amend.onclick = () => {
+          if (pending || submissionState !== "ready") return;
+          month = index;
+          $("filter").value = "";
+          showEditor();
+        };
+        summary.append(amend);
+      }
+      card.append(summary);
       const count = inputs.filter(v => units(v[index]) > 0).length;
-      card.append(node("p", "核对天数 " + m.days + " 天 · " + count + " 个项目有出勤，其余按 0 天计算"));
+      card.append(node("p", "原表 " + m.days + " 天 · " + count + " 项有出勤 · 其余为 0 天"));
       if (sum !== target(index)) deviations.push(label(m));
       projects.forEach((p,i) => {
         const n = units(inputs[i][index]);
@@ -15986,7 +16249,8 @@ var employeeClient = String.raw`
     $("confirm").checked = false;
     reviewControls();
     if (saved) {
-      $("receipt").textContent = stamp(record.submittedAt) + "（北京时间）已计入部门汇总。";
+      $("receipt").textContent = record.months.length + " 个月的工时已计入部门汇总。";
+      $("receipt").append(node("br"), node("span",stamp(record.submittedAt) + "（北京时间）","sub"));
       $("done").querySelector("h2").focus();
     } else {
       $("reviewTitle").focus();
@@ -16009,7 +16273,7 @@ var employeeClient = String.raw`
         populate(data,decoded);
         inputs = draft;
         month = index;
-        dirty = true;
+        changed();
         showEditor();
         alertUser("已启用新增项目和离职填报，原有输入已保留。请核对后提交。");
       } else if (data.version === record.version && data.returned === record.returned && !!data.infoBox === !!info) {
@@ -16019,7 +16283,10 @@ var employeeClient = String.raw`
         populate(data,decoded);
       }
     } catch (error) {
-      if (error.status === 410) submissionState = "closed";
+      if (error.status === 410) {
+        submissionState = "closed";
+        clearDraft();
+      }
       alertUser(error.message, submissionState === "verify");
     }
     finally { busy(false); }
@@ -16039,7 +16306,10 @@ var employeeClient = String.raw`
       populate(data,await decode(data,personKey));
     } catch (error) {
       const uncertain = !error.status || error.status >= 500;
-      if (error.status === 410) submissionState = "closed";
+      if (error.status === 410) {
+        submissionState = "closed";
+        clearDraft();
+      }
       else if (uncertain || error.status === 409) submissionState = "verify";
       alertUser(uncertain ? "提交结果未确认，请先核对提交状态。" : error.message, submissionState === "verify");
     } finally { busy(false); }
@@ -16055,6 +16325,7 @@ var employeeClient = String.raw`
     alertUser("当前浏览器不支持安全填报，请更新微信，或复制完整链接到系统浏览器打开。");
     return;
   }
+  pruneDrafts();
   $("identity").onsubmit = openForm;
   $("open").disabled = false;
   $("exit").onclick = sessionReset;
@@ -16067,6 +16338,19 @@ var employeeClient = String.raw`
     tab.scrollIntoView({inline:"nearest",block:"start"});
   };
   $("filter").oninput = filterProjects;
+  $("discardDraft").onclick = discardDraft;
+  $("recentOnly").onclick = () => {
+    enteredOnly = false;
+    recentOnly = !recentOnly;
+    $("filter").value = "";
+    filterProjects();
+  };
+  $("enteredOnly").onclick = () => {
+    recentOnly = false;
+    enteredOnly = !enteredOnly;
+    $("filter").value = "";
+    filterProjects();
+  };
   $("changeDeparture").onclick = () => {
     if (originalDeparture()) return;
     const show = $("departure").hidden;
@@ -16095,7 +16379,7 @@ var employeeClient = String.raw`
   $("send").onclick = submit;
   $("reload").onclick = reconcile;
   window.addEventListener("beforeunload", event => {
-    if (dirty && !pending) {
+    if (dirty && !pending && !cache?.saved && submissionState !== "closed") {
       event.preventDefault();
       event.returnValue = "";
     }

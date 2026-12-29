@@ -60,6 +60,167 @@ final class DutyHoursCollectionTests: XCTestCase {
         XCTAssertEqual(try recovered.mappedValues(), [4: [0.1, 0], 7: [21, 22], 31: [20.9, 23]])
     }
 
+    func testReviewPreservesValuesAndSurvivesReorderUntilWithdrawn() throws {
+        var file = fixture()
+        let person = file.participants[1]
+        var report = snapshot(received(), deadline: Int(Date().timeIntervalSince1970) + 3_600)
+        try file.receive(report)
+        XCTAssertEqual(file.checked.map(\.id), ["a"])
+        XCTAssertEqual(file.reviewReasons(person), ["2026-12 实填 22 天，原表 23 天"])
+        XCTAssertFalse(file.readyForDelivery)
+        let before = file
+        try file.setReviewed(true, for: person, version: 1)
+        XCTAssertEqual(try file.mappedValues(), try before.mappedValues())
+        XCTAssertEqual(file.reviewReasons(person), before.reviewReasons(person))
+        XCTAssertTrue(file.readyForDelivery)
+        XCTAssertEqual(file.checked.count, 2)
+        XCTAssertTrue(file.exceptions.isEmpty)
+        XCTAssertFalse(file.matchesForExport(before))
+        XCTAssertTrue(file.changedParticipants(since: before).isEmpty)
+        let time = try XCTUnwrap(file.reviewedAt(person))
+        let saved = try JSONDecoder().decode(TaskFile.self, from: JSONEncoder().encode(file))
+        report.members.reverse()
+        try file.receive(report)
+        XCTAssertTrue(file.matchesForExport(saved))
+        XCTAssertEqual(file.reviewedAt(person), time)
+        try file.setReviewed(false, for: person, version: 1)
+        XCTAssertTrue(file.needsReview(person))
+        XCTAssertTrue(file.matchesForExport(before))
+        XCTAssertFalse(file.matchesForExport(saved))
+    }
+
+    func testStaleUnsubmittedReturnedAndUnreadableRowsCannotBeApproved() throws {
+        var file = fixture()
+        let person = file.participants[0]
+        try file.receive(snapshot(received(0, nil)))
+        XCTAssertThrowsError(try file.setReviewed(true, for: person, version: 0))
+        try file.receive(snapshot(received(1, [[19.75, 23], [0, 0]])))
+        XCTAssertEqual(file.reviewReasons(person), ["2026-11 实填 19.75 天，原表 21 天"])
+        try file.setReviewed(true, for: person, version: 1)
+        XCTAssertThrowsError(try file.setReviewed(false, for: person, version: 0))
+        XCTAssertTrue(file.isReviewed(person))
+        let verified = file
+        try file.receive(snapshot(received(2, returned: true)))
+        XCTAssertFalse(file.isReviewed(person))
+        XCTAssertEqual(file.changedParticipants(since: verified).map(\.id), ["a"])
+        XCTAssertThrowsError(try file.setReviewed(true, for: person, version: 2))
+        var bad = received(3)
+        bad.unreadable = true
+        try file.receive(snapshot(bad))
+        XCTAssertTrue(file.needsReview(person))
+        XCTAssertThrowsError(try file.setReviewed(true, for: person, version: 3))
+        XCTAssertFalse(file.readyForDelivery)
+        try file.receive(snapshot(received(4, [[19.75, 23], [0, 0]])))
+        XCTAssertThrowsError(try file.setReviewed(true, for: person, version: 1))
+        XCTAssertTrue(file.needsReview(person))
+    }
+
+    func testRefreshInvalidatesChangedVersionAndChangedContentEvenWithSameTotal() throws {
+        var file = fixture()
+        let person = file.participants[0], other = file.participants[1]
+        try file.receive(snapshot(received(1, [[20, 5], [0, 18]])))
+        try file.setReviewed(true, for: other, version: 1)
+        try file.setReviewed(true, for: person, version: 1)
+        let approved = file
+        XCTAssertFalse(file.readyForDelivery, "An unsealed expired snapshot is still a cached export.")
+        try file.receive(snapshot(received(1, [[20, 4], [0, 19]])))
+        XCTAssertFalse(file.isReviewed(person))
+        XCTAssertTrue(file.isReviewed(other))
+        XCTAssertFalse(file.matchesForExport(approved))
+        try file.setReviewed(true, for: person, version: 1)
+        let updated = file
+        try file.receive(snapshot(received(2, [[20, 4], [0, 19]])))
+        XCTAssertFalse(file.isReviewed(person))
+        XCTAssertTrue(file.isReviewed(other))
+        XCTAssertEqual(file.changedParticipants(since: updated).map(\.id), ["a"])
+        var enhanced = try XCTUnwrap(file.status)
+        enhanced.enhanced = true
+        try file.receive(enhanced)
+        XCTAssertFalse(file.isReviewed(other))
+        let original = file
+        try file.receive(.init(id: file.id, deadline: 900, closed: false, members: enhanced.members, enhanced: true))
+        XCTAssertFalse(file.matchesForExport(original))
+        XCTAssertTrue(file.changedParticipants(since: original).isEmpty)
+    }
+
+    func testNewProjectsAndDateAreGroupedByPersonAndConflictsReopenReview() throws {
+        var file = fixture()
+        let person = file.participants[0]
+        var a = received(1, [[10, 10], [3, 8], [8, 5]])
+        let project = TaskFile.Project(code: "P01", title: "联调", start: "", end: "")
+        a.addedCount = 1
+        a.changes = .init(departure: "2026-12-20", additions: [project])
+        a.reviewNotes = ["新增离职日期", "手填项目 P01"]
+        try file.receive(snapshot(a))
+        XCTAssertEqual(file.reviewReasons(person), ["新增离职日期 2026-12-20", "手填项目 P01 · 联调"])
+        try file.setReviewed(true, for: person, version: 1)
+        var b = TaskFile.Submission(ref: "b", version: 2, submittedAt: 3, returned: false,
+                                    values: [[15, 21], [5, 2], [1, 0]], addedCount: 2)
+        b.changes = .init(departure: "", additions: [
+            .init(code: "ｐ０１", title: "测试", start: "", end: ""),
+            .init(code: "P02", title: "联调", start: "", end: "")
+        ])
+        try file.receive(.init(id: file.id, deadline: 500, closed: false, members: [a, b]))
+        XCTAssertEqual(file.exceptions.map(\.id), ["a", "b"])
+        XCTAssertFalse(file.isReviewed(person))
+        let reasons = file.reviewReasons(person)
+        XCTAssertTrue(reasons.contains { $0.contains("同名异号") })
+        XCTAssertTrue(reasons.contains { $0.contains("同号异名") })
+        XCTAssertTrue(file.reviewReasons(file.participants[1]).contains("新增项目 P02 · 联调"))
+        XCTAssertEqual(file.additionCount, 3)
+        let groups = file.additionGroups
+        XCTAssertEqual(groups.map(\.id), ["P01", "P02"])
+        XCTAssertEqual(groups.first?.code, "P01")
+        XCTAssertEqual(groups.first?.participants.map(\.id), ["a", "b"])
+        XCTAssertEqual(groups.first?.titles, ["联调", "测试"].sorted())
+        XCTAssertTrue(groups.allSatisfy(\.hasConflict))
+        XCTAssertEqual(file.total(0), 42)
+        try file.setReviewed(true, for: person, version: 1)
+        let returned = TaskFile.Submission(ref: "b", version: 3, submittedAt: 0, returned: true,
+                                           values: b.values, addedCount: 2)
+        try file.receive(.init(id: file.id, deadline: 500, closed: false, members: [a, returned]))
+        XCTAssertEqual(file.exceptions.map(\.id), ["a"])
+        XCTAssertFalse(file.reviewReasons(person).contains { $0.contains("同号异名") })
+        XCTAssertEqual(file.additionGroups.map(\.hasConflict), [false])
+        XCTAssertEqual(file.additionGroups.first?.participants.map(\.id), ["a"])
+    }
+
+    func testOlderSavedTaskDefaultsToNoManualReview() throws {
+        var file = fixture()
+        try file.receive(snapshot(received()))
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(file)) as? [String: Any])
+        document.removeValue(forKey: "reviewMarks")
+        document.removeValue(forKey: "projectWarnings")
+        let restored = try JSONDecoder().decode(TaskFile.self, from: JSONSerialization.data(withJSONObject: document)).restored()
+        XCTAssertEqual(restored.checked.map(\.id), ["a"])
+        XCTAssertEqual(restored.exceptions.map(\.id), ["b"])
+        XCTAssertNil(restored.reviewedAt(restored.participants[1]))
+        XCTAssertEqual(try restored.mappedValues(), try file.mappedValues())
+        XCTAssertEqual(restored.lastSync, file.lastSync)
+    }
+
+    func testRestoreRejectsCorruptedRowsBeforeAnyUIReadsThem() throws {
+        var file = fixture()
+        XCTAssertNil(try file.restored().lastSync)
+        try file.receive(snapshot(received()))
+        try file.setReviewed(true, for: file.participants[1], version: 1)
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(file)) as? [String: Any])
+        var status = try XCTUnwrap(document["status"] as? [String: Any])
+        var rows = try XCTUnwrap(status["members"] as? [[String: Any]])
+        for bad in [[[21.0]], [[1.0e20, 23.0]], [[0.1, 16], [0, 7]]] {
+            rows[0]["values"] = bad
+            status["members"] = rows
+            document["status"] = status
+            let data = try JSONSerialization.data(withJSONObject: document)
+            let decoded = try JSONDecoder().decode(TaskFile.self, from: data)
+            XCTAssertThrowsError(try decoded.restored())
+        }
+        let validData = try JSONEncoder().encode(file)
+        let valid = try JSONDecoder().decode(TaskFile.self, from: validData).restored()
+        XCTAssertEqual(valid.lastSync, file.lastSync)
+        XCTAssertTrue(valid.matchesForExport(file))
+    }
+
     func testReturnAndResubmitReplaceInsteadOfAccumulating() throws {
         var file = fixture()
         try file.receive(snapshot(received(0, nil)))

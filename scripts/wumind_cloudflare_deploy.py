@@ -15,7 +15,7 @@ from wumind_testflight import (FlightError, TEST_ORIGIN, verify_test_worker, rea
                                validate_health, validate_config)
 
 BUNDLE = Path(__file__).resolve().parents[1] / "Services/WuMindGateway/Testing-5dd01aa.txt"
-DIGEST = "585347a7f3879140f6900807e8b0d3a4d26180000fa30f3b6e6c5e7504b69b89"
+DIGEST = "d84fd909a075093e8a75578d976851f21fa2089ec44bf41cadb752d57fe06fce"
 API = "https://api.cloudflare.com/client/v4"
 TAG = "WuMind Testing " + DIGEST[:16]
 

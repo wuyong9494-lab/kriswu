@@ -109,6 +109,72 @@ final class DutyHoursWorkbookTests: XCTestCase {
         }
     }
 
+    func testRolloverUsesOneSealedAdjacentMonthAndOnlyMatchingActiveProjects() throws {
+        typealias File = DutyHoursCollection
+        let old = try Book(data: archive(datedSheet))
+        let nextSheet = datedSheet.replacingOccurrences(of: "46327", with: "2027-01-01")
+            .replacingOccurrences(of: "46357", with: "2027-02-01")
+        let next = try Book(data: archive(nextSheet))
+        func task(_ book: Book, _ id: String, closed: Bool? = nil) throws -> File {
+            let groups = Dictionary(grouping: book.lines, by: \.employeeID)
+            let people = try [4, 5].map { row -> File.Participant in
+                let first = try XCTUnwrap(book.lines.first { $0.row == row })
+                let rows = try XCTUnwrap(groups[first.employeeID]).map(\.row)
+                return .init(id: id + "\(row)", name: first.name, employeeID: first.employeeID, rows: rows)
+            }
+            let deadline = closed == false ? 1 : Int(Date().timeIntervalSince1970)
+            let entries = people.map { File.Invitation.Entry(ref: $0.id, proof: "", box: "", count: $0.rows.count) }
+            var file = File(invitation: .init(id: id, months: book.months, deadline: deadline, members: entries),
+                            participants: people, created: Date(), digest: "test", originalName: "虚构.xlsx")
+            try file.index(book)
+            if let closed {
+                // Same name, different employee IDs. The first employee stopped
+                // working on P0 after November. Only December is eligible.
+                try file.receive(.init(id: id, deadline: deadline, closed: closed, members: [
+                    .init(ref: id + "4", version: 1, submittedAt: 1, returned: false, values: [[21, 0], [0, 23]]),
+                    .init(ref: id + "5", version: 1, submittedAt: 1, returned: false, values: [[21, 23]])
+                ]))
+            }
+            return file
+        }
+        let sealed = try task(old, "prior", closed: true)
+        let expired = try task(old, "expired", closed: false)
+        let current = try task(next, "new")
+        XCTAssertNil(DutyHoursRollover([expired], before: next.months))
+        XCTAssertNil(DutyHoursRollover([sealed], before: [.init(key: "2027-02", days: 20)]))
+        let duplicate = try task(old, "other", closed: true)
+        XCTAssertNil(DutyHoursRollover([sealed, duplicate], before: next.months))
+        let history = try XCTUnwrap(DutyHoursRollover([sealed, expired], before: next.months))
+        let p0 = Book.Project(code: "P0", title: "项目 & 甲", start: "", end: "")
+        let p1 = Book.Project(code: "P1", title: "项目乙", start: "2027-01-01", end: "2027-01-31")
+        XCTAssertEqual(history.suggestions(for: current, catalog: [p0, p1]), ["new4": ["P1"], "new5": ["P0"]])
+        for other in [Book.Project(code: "P1", title: "项目乙", start: "", end: "2026-12-31"),
+                      .init(code: "P1", title: "项目乙", start: "2027-03-01", end: ""),
+                      .init(code: "P1", title: "编号相同但名称已改", start: "", end: "")] {
+            XCTAssertEqual(history.suggestions(for: current, catalog: [p0, other]), ["new5": ["P0"]])
+        }
+        XCTAssertTrue(history.suggestions(for: current, catalog: [p1, p1]).isEmpty)
+        for revised in [
+            nextSheet.replacingOccurrences(of: #"<c r="B4" t="s"><v>5"#, with: #"<c r="B4" t="s"><v>11"#)
+                .replacingOccurrences(of: #"<c r="B8" t="s"><v>5"#, with: #"<c r="B8" t="s"><v>11"#),
+            nextSheet.replacingOccurrences(of: #"<v>6</v>"#, with: #"<v>7</v>"#),
+            nextSheet.replacingOccurrences(of: "45292", with: "45293").replacingOccurrences(of: "2024/1/1", with: "2024/1/2")
+        ] {
+            let changed = try task(Book(data: archive(revised)), "new")
+            XCTAssertEqual(history.suggestions(for: changed, catalog: [p0, p1]), ["new5": ["P0"]])
+        }
+    }
+
+    func testRolloverExcludesDuplicateRawCatalogCodesBeforeDeduplication() throws {
+        let extra = #"<row r="6"><c r="A6" t="inlineStr"><is><t>ｐ０</t></is></c><c r="B6" t="s"><v>8</v></c></row>"#
+        let source = catalog.replacingOccurrences(of: "</sheetData>", with: extra + "</sheetData>")
+        let book = try Book(data: archive(datedSheet, catalog: source))
+        XCTAssertEqual(book.catalog.map(\.code), ["0010", "P0"])
+        XCTAssertTrue(book.recommendationCatalog.isEmpty)
+        let one = try Book(data: archive(datedSheet, catalog: catalog))
+        XCTAssertEqual(one.recommendationCatalog.map(\.code), ["P0"])
+    }
+
     func testExportOnlyChangesAssignedCellsAndKeepsSheetXML() throws {
         let data = archive(sample)
         let book = try Book(data: data)
@@ -231,6 +297,77 @@ final class DutyHoursWorkbookTests: XCTestCase {
         for invalid: [Int:[Double]] in [[0:[1,2]], [6:[1,2]], [4:[1]], [4:[1,2,3]], [4:[32,0]],
                                        [4:[.nan,0]], [4:[.infinity,0]], [4:[-1,0]], [4:[1.002,0]]] {
             XCTAssertThrowsError(try book.export(values: invalid))
+        }
+    }
+
+    func testDeliveryRejectsRepackedChangesEvenWithValidChecksums() throws {
+        let original = datedSheet.replacingOccurrences(of: "<sheetData>", with:
+            #"<sheetViews><sheetView><pane state="frozen" topLeftCell="J4"/></sheetView></sheetViews><sheetData>"#)
+        let book = try Book(data: archive(original, catalog: catalog))
+        let values = [4: [0.0, 2.75], 8: [4.0, 0.0]]
+        let exits = [4: "2026-12-31"]
+        let project = Book.Project(code: "P9", title: "测试 & _x001B_ <项目>", start: "2026-11-12", end: "")
+        let extras = [Book.Addition(sourceRow: 4, project: project, values: [1.25, 0])]
+        let plan = try book.prepareExport(values: values, departures: exits, additions: extras)
+        let output = try book.export(values: values, departures: exits, additions: extras)
+        let sheet = String(decoding: try XCTUnwrap(XLSXReader.unzip(output, wanted: { $0 == main })?[main]), as: UTF8.self)
+        XCTAssertTrue(sheet.contains("_x005F_x001B_"))
+        XCTAssertNoThrow(try book.verifyExport(output, against: plan))
+        func rejected(_ old: String, _ new: String, _ failure: Book.Failure = .delivery,
+                      file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(sheet.contains(old), file: file, line: line)
+            let changed = archive(sheet.replacingOccurrences(of: old, with: new), catalog: catalog)
+            XCTAssertThrowsError(try book.verifyExport(changed, against: plan), file: file, line: line) {
+                XCTAssertEqual($0 as? Book.Failure, failure, file: file, line: line)
+            }
+        }
+        // A missing zero is not equivalent to a missing submission.
+        rejected(#"r="J4" s="21"><v>0</v>"#, #"r="J4" s="21">"#, .deliveryCell("J4"))
+        rejected(#"<c r="L5">"#, #"<c r="J5"><v>0</v></c><c r="L5">"#, .deliveryCell("J5"))
+        rejected("<v>2.75</v>", "<v>2.57</v>", .deliveryCell("K4"))
+        rejected("<v>2.75</v>", "<f>1+1.75</f><v>2.75</v>", .deliveryCell("K4"))
+        rejected(#"r="I8" t="d"><v>2026-12-31"#, #"r="I8" t="d"><v>2026-12-30"#, .deliveryCell("I8"))
+        rejected("<t>P9</t>", "<t>P8</t>", .deliveryCell("D9"))
+        rejected("<v>1.25</v>", "<v>2.25</v>", .deliveryCell("J9"))
+        rejected("SUM(J5:K5)", "SUM(J4:K4)")
+        rejected(#"state="frozen""#, #"state="split""#)
+        rejected("A3:K9", "A3:K8")
+        rejected(#"r="J4" s="21""#, #"r="J4" s="22""#)
+        rejected(#"r="9" hidden="1""#, #"r="9" hidden="0""#)
+        for changed in [archive(sheet, catalog: catalog.replacingOccurrences(of: "待立项", with: "已立项")),
+                        archive(sheet, catalog: catalog, workbook: "<workbook></workbook>"),
+                        Data(output.dropLast())] {
+            XCTAssertThrowsError(try book.verifyExport(changed, against: plan)) {
+                XCTAssertEqual($0 as? Book.Failure, .delivery)
+            }
+        }
+    }
+
+    func testExtendedFilterIncludesAppendedRowsAfterStyledBlankTail() throws {
+        let sheet = datedSheet.replacingOccurrences(of: "</sheetData>", with:
+            #"<row r="10"><c r="J10" s="21"/></row></sheetData>"#)
+        let workbook = #"<workbook><definedNames><definedName localSheetId="0" name="_xlnm.Print_Area">Sheet1!$A$1:$K$8</definedName></definedNames></workbook>"#
+        let book = try Book(data: archive(sheet, workbook: workbook))
+        let extra = Book.Addition(sourceRow: 4, project: .init(code: "P9", title: "项目", start: "", end: ""), values: [1, 0])
+        let output = try book.export(values: [:], additions: [extra])
+        let parts = try XCTUnwrap(XLSXReader.unzip(output, wanted: { _ in true }))
+        let result = String(decoding: try XCTUnwrap(parts[main]), as: UTF8.self)
+        XCTAssertTrue(result.contains(#"<dimension ref="A1:L11"/>"#))
+        XCTAssertTrue(result.contains(#"<autoFilter ref="A3:K11"/>"#))
+        XCTAssertTrue(result.contains(#"<c r="J10" s="21"/>"#))
+        XCTAssertTrue(result.contains(#"<c r="J11" s="21"><v>1</v>"#))
+        let expanded = String(decoding: try XCTUnwrap(parts["xl/workbook.xml"]), as: UTF8.self)
+        XCTAssertTrue(expanded.contains("Sheet1!$A$1:$K$11"))
+    }
+
+    func testDeliveryRejectsUnopenedCorruptStylePartEvenForEmptyProgress() throws {
+        var data = archive(sample)
+        data[try XCTUnwrap(data.range(of: Data("<styleSheet/>".utf8))).lowerBound + 1] = 83
+        let book = try Book(data: data)
+        for values in [[:], [8: [1.0, 2.0]]] {
+            XCTAssertThrowsError(try book.export(values: values)) {
+                XCTAssertEqual($0 as? Book.Failure, .delivery)
+            }
         }
     }
 

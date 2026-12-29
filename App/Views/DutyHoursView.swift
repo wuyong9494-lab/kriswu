@@ -8,6 +8,7 @@ private final class HoursDesk: ObservableObject {
     typealias Item = DutyHoursCollection
     @Published var tasks: [Item] = []
     @Published var activeID: String?
+    @Published var changes: DutyHoursRollover.Differences?
     @Published var preview: DutyHoursImport?
     @Published var deadline = Date().addingTimeInterval(7 * 86400)
     @Published var busy = false
@@ -46,6 +47,7 @@ private final class HoursDesk: ObservableObject {
         activeID = nil
         table = nil
         preview = nil
+        changes = nil
         share = nil
         cleanup()
         connection = nil
@@ -58,9 +60,9 @@ private final class HoursDesk: ObservableObject {
             try Task.checkCancellation()
             try client.validate()
             connection = client
-            tasks = saved
+            tasks = saved.items
             loaded = true
-            problem = nil
+            problem = saved.unavailable > 0 ? "有 \(saved.unavailable) 份本机任务暂时无法读取，原文件已保留。请解锁后重新打开，勿重复建表。" : nil
         } catch { if session == loading { handle(error) } }
     }
 
@@ -79,6 +81,7 @@ private final class HoursDesk: ObservableObject {
                 return
             }
             deadline = Date().addingTimeInterval(7 * 86400)
+            changes = DutyHoursRollover(tasks, before: parsed.workbook.months)?.compare(parsed.workbook)
             preview = parsed
         } catch { if session == importing { handle(error) } }
     }
@@ -107,8 +110,16 @@ private final class HoursDesk: ObservableObject {
     }
 
     @discardableResult
-    func perform(_ action: String, ref: String? = nil, extensionDate: Date? = nil) async -> Bool {
+    func perform(_ action: String, ref: String? = nil, extensionDate: Date? = nil,
+                 expectedVersion: Int? = nil) async -> Bool {
         guard !busy, let original = active, let client = connection else { return false }
+        if let expectedVersion, original.status?.members.first(where: { $0.ref == ref })?.version != expectedVersion {
+            problem = "该成员已重新提交，请核对最新记录。"
+            return false
+        }
+        let started = session
+        let history = action == "create" || action == "enhance"
+            ? DutyHoursRollover(tasks, before: original.months) : nil
         busy = true
         defer { busy = false }
         do {
@@ -116,12 +127,14 @@ private final class HoursDesk: ObservableObject {
             if action == "delete" {
                 if !original.expired { _ = try await client.update(original, action: action) }
                 try client.validate()
+                guard session == started else { return false }
                 try DutyHoursFiles.remove(original, scope: client.scope)
                 tasks.removeAll { $0.id == original.id }
                 activeID = nil
                 return true
             }
-            let item = try await client.update(original, action: action, ref: ref, extensionDate: extensionDate)
+            let item = try await client.update(original, action: action, ref: ref, extensionDate: extensionDate, rollover: history)
+            guard session == started else { return false }
             try client.validate()
             try DutyHoursFiles.save(item, scope: client.scope)
             guard let index = tasks.firstIndex(where: { $0.id == item.id }) else { return false }
@@ -129,14 +142,37 @@ private final class HoursDesk: ObservableObject {
             // New imports include consent for the catalog. Older invitations
             // stay unchanged until the organizer enables it from the task.
             if action == "create", original.invitation.format == 2, !item.enhanced, !item.closed {
-                let enabled = try await client.update(item, action: "enhance")
+                let enabled = try await client.update(item, action: "enhance", rollover: history)
+                guard session == started else { return false }
                 try client.validate()
                 guard let updated = tasks.firstIndex(where: { $0.id == enabled.id }) else { return false }
                 try DutyHoursFiles.save(enabled, scope: client.scope)
                 tasks[updated] = enabled
             }
             return true
-        } catch { handle(error); return false }
+        } catch {
+            if session == started { handle(error) }
+            return false
+        }
+    }
+
+    func review(_ person: Item.Participant, version: Int, approved: Bool) async {
+        guard !busy, var item = active, let client = connection,
+              let index = tasks.firstIndex(where: { $0.id == item.id }) else { return }
+        let started = session
+        busy = true
+        defer { busy = false }
+        do {
+            try client.validate()
+            try item.setReviewed(approved, for: person, version: version)
+            let updated = item
+            try await Task.detached(priority: .userInitiated) {
+                try DutyHoursFiles.save(updated, scope: client.scope)
+            }.value
+            guard session == started else { return }
+            try client.validate()
+            tasks[index] = updated
+        } catch { if session == started { handle(error) } }
     }
 
     func leaveDetail() {
@@ -147,6 +183,10 @@ private final class HoursDesk: ObservableObject {
     func export(_ snapshot: Item) async {
         let started = presentation
         guard !busy, let client = connection, activeID == snapshot.id else { return }
+        guard active?.matchesForExport(snapshot) == true else {
+            problem = "汇总有变化，请重新查看后导出。"
+            return
+        }
         busy = true
         defer { busy = false }
         do {
@@ -162,6 +202,23 @@ private final class HoursDesk: ObservableObject {
             exportDirectory = file.deletingLastPathComponent()
             try client.validate()
             guard activeID == snapshot.id, connection?.scope == client.scope else { cleanup(); return }
+            // An open task may change while Excel is being generated. Never
+            // offer its previous version as the current delivery.
+            if kind != .cached, snapshot.status?.closed != true {
+                let fresh = try await client.update(snapshot, action: "status")
+                guard started == presentation, activeID == snapshot.id, !Task.isCancelled else { cleanup(); return }
+                try client.validate()
+                try DutyHoursFiles.save(fresh, scope: client.scope)
+                if let index = tasks.firstIndex(where: { $0.id == fresh.id }) { tasks[index] = fresh }
+                guard fresh.matchesForExport(snapshot), fresh.exportKind == kind else {
+                    cleanup()
+                    let changed = fresh.changedParticipants(since: snapshot)
+                    let who = changed.prefix(3).map(\.name).joined(separator: "、")
+                    let reason = who.isEmpty ? "任务状态已变化" : "\(who)等 \(changed.count) 人有更新"
+                    problem = "导出时" + reason + "，已刷新汇总。请核对后重新导出。"
+                    return
+                }
+            }
             share = Share(content: file)
         } catch { if started == presentation { cleanup(); handle(error) } }
     }
@@ -221,6 +278,13 @@ private final class HoursDesk: ObservableObject {
 
     enum LinkAction { case share, copy, remind, card }
 
+    func remind(_ task: Item) async {
+        guard activeID == task.id, await perform("status"),
+              let latest = active, latest.id == task.id else { return }
+        guard !latest.pending.isEmpty else { problem = "已收齐，无需再催报。"; return }
+        invite(latest, .remind)
+    }
+
     func invite(_ task: Item, _ action: LinkAction) {
         guard !busy, activeID == task.id, let client = connection, task.status != nil else { return }
         guard !task.closed else {
@@ -246,7 +310,8 @@ private final class HoursDesk: ObservableObject {
                 }
                 share = Share(content: SharePayload(image, title: "工时填报邀请卡", preview: image))
             case .share, .remind:
-                let text = task.invitationMessage(address: address, reminder: action == .remind)
+                let message = task.invitationMessage(address: address, reminder: action == .remind)
+                let text = action == .remind ? "待交 \(task.pending.count) 人 · " + message : message
                 // A single plain-text item preserves the link for WeChat. No URL preview fetch.
                 share = Share(content: SharePayload(text, title: task.invitationPeriod + "工时填报",
                                                     preview: UIImage(named: "DutyHoursMark")))
@@ -310,7 +375,7 @@ struct DutyHoursView: View {
                                 } label: {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 6) {
-                                            Text(task.title).font(.headline)
+                                            Text(task.invitationPeriod + "工时填报").font(.headline)
                                             Text(task.originalName).font(.caption).foregroundStyle(.secondary)
                                             Text(task.status == nil ? "未确认创建 · 点此重试" :
                                                  "\(task.closed ? "已截止" : "收集中")  ·  \(task.count)/\(task.participants.count) 人已交")
@@ -367,6 +432,11 @@ private struct HoursPreview: View {
                     LabeledContent("员工人数", value: String(source.people))
                     LabeledContent("项目行数（含隐藏行）", value: String(source.workbook.lines.count))
                     LabeledContent("可选项目", value: "\(source.workbook.catalog.count) 项")
+                    if let changes = desk.changes {
+                        LabeledContent("对比上期封存表", value: "新增 \(changes.added) · 移出 \(changes.removed) · 变化 \(changes.changed)")
+                        Text("仅向本人推荐上月用过且本期仍有效的目录项目，不带入天数。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     LabeledContent("原表已填离职", value: "\(Set(source.workbook.lines.filter { !$0.departure.isEmpty }.map(\.employeeID)).count) 人")
                     ForEach(source.workbook.months, id: \.key) { month in
                         LabeledContent(month.key, value: "核对 \(month.days) 天")
@@ -398,13 +468,18 @@ private struct HoursDetail: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var filter = Filter.all
+    @State private var jump = UUID()
+    @State private var exportSnapshot: DutyHoursCollection?
+    @State private var selectedVersion: Int?
     @State private var search = ""
     @State private var decision: Decision?
     @State private var extending = false
     @State private var extensionDate = Date()
     @State private var selected: DutyHoursCollection.Participant?
 
-    private enum Filter: String, CaseIterable { case all = "全部", sent = "已交", pending = "待提交", review = "需核对" }
+    private enum Filter: String, CaseIterable {
+        case all = "全部", sent = "已交", checked = "已核对", pending = "待交", review = "需核对"
+    }
     private enum Decision: String, Identifiable {
         case close = "结束收集", archive = "删除任务", export = "按原表导出", sendBack = "退回重填"
         case enhance = "启用新项目与离职填报"
@@ -415,6 +490,7 @@ private struct HoursDetail: View {
         switch filter {
         case .all: candidates = task.participants
         case .sent: candidates = task.participants.filter { task.submission($0)?.accepted == true }
+        case .checked: candidates = task.checked
         case .pending: candidates = task.pending
         case .review: candidates = task.exceptions
         }
@@ -425,6 +501,26 @@ private struct HoursDetail: View {
     }
 
     var body: some View {
+        ScrollViewReader { scroll in
+            content.onChange(of: jump) { _ in
+                scroll.scrollTo("hours.roster", anchor: .top)
+            }
+        }
+    }
+
+    private func select(_ value: Filter) {
+        search = ""
+        filter = value
+        jump = UUID()
+    }
+
+    private var rosterPicker: some View {
+        Picker("筛选", selection: $filter) {
+            ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+    }
+
+    private var content: some View {
         List {
             Section {
                 HStack {
@@ -444,7 +540,7 @@ private struct HoursDetail: View {
                                 Button("复制群链接") { desk.invite(task, .copy) }
                             }
                             if !task.closed && !task.pending.isEmpty {
-                                Button("分享催报通知") { desk.invite(task, .remind) }
+                                Button("分享催报通知") { Task { await desk.remind(task) } }
                             }
                             if task.status?.closed != true {
                                 Button("延长截止时间") {
@@ -453,7 +549,10 @@ private struct HoursDetail: View {
                                 }
                             }
                             if task.status?.closed != true && task.complete {
-                                Button("结束收集") { decision = .close }
+                                Button("结束收集") {
+                                    if task.readyForDelivery { decision = .close }
+                                    else { select(.review); desk.problem = "先核对异常，结束后无法退回重填。" }
+                                }
                             }
                         }
                         Button("删除任务", role: .destructive) { decision = .archive }
@@ -480,9 +579,16 @@ private struct HoursDetail: View {
             }
             if task.status != nil {
                 Section {
-                    Picker("筛选", selection: $filter) {
-                        ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
+                    ViewThatFits(in: .horizontal) {
+                        if textSize < .xLarge {
+                            rosterPicker.pickerStyle(.segmented).frame(minWidth: 282)
+                        }
+                        HStack {
+                            Text("查看名单")
+                            Spacer()
+                            rosterPicker.pickerStyle(.menu)
+                        }
+                    }.id("hours.roster")
                     HStack {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField("姓名或工号", text: $search).autocorrectionDisabled()
@@ -539,17 +645,26 @@ private struct HoursDetail: View {
             case .close:
                 Button("确认结束", role: .destructive) { Task { await desk.perform("close") } }
             case .export:
-                Button("生成 Excel") { Task { await desk.export(task) } }
+                Button("生成 Excel") {
+                    if let exportSnapshot { Task { await desk.export(exportSnapshot) } }
+                }
+                if !task.exceptions.isEmpty { Button("先看需核对") { select(.review) } }
+                if !task.pending.isEmpty { Button("查看待交名单") { select(.pending) } }
             case .sendBack:
                 Button("确认退回", role: .destructive) {
-                    if let selected { Task { await desk.perform("return", ref: selected.id) } }
+                    guard let selected, let selectedVersion,
+                          desk.active?.submission(selected)?.version == selectedVersion else {
+                        desk.problem = "提交已变化，请重新核对后退回。"
+                        return
+                    }
+                    Task { await desk.perform("return", ref: selected.id, expectedVersion: selectedVersion) }
                 }
             }
             Button("取消", role: .cancel) {}
         } message: { choice in
             switch choice {
             case .enhance:
-                Text("已交数据和链接不变。启用后通过姓名、工号核对的填报人可搜索原表项目清单，查看本人任职时间并补填。请确认已获授权，提醒大家重新打开原链接。")
+                Text("已交数据和链接不变。启用后通过姓名、工号核对的填报人可搜索原表项目清单，查看本人任职时间并补填。有匹配的上期封存表时，会向本人推荐仍有效的项目编号。请确认已获授权，提醒大家重新打开原链接。")
             case .archive: Text("删除后群链接失效，本机原表和在线填报记录无法恢复。")
             case .close: Text("结束后所有成员都无法再修改，请先核对差异。")
             case .sendBack: Text("请通知\(selected?.name ?? "该成员")重新填写。重填前不计入汇总。")
@@ -560,17 +675,29 @@ private struct HoursDetail: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(task.title).font(.headline)
+            Text(task.invitationPeriod + "工时填报").font(.headline)
             Text(task.originalName).font(.caption).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline) {
-                Text("\(task.count) / \(task.participants.count)").font(.title2.bold().monospacedDigit())
-                Text("人已交").foregroundStyle(.secondary)
+                Button { select(.sent) } label: {
+                    Text("\(task.count) / \(task.participants.count)").font(.title2.bold().monospacedDigit()) +
+                    Text(" 人已交").font(.subheadline)
+                }
+                .buttonStyle(.plain)
+                .disabled(task.status == nil)
+                .accessibilityHint("查看已交人员")
                 Spacer()
-                Text(task.closed ? "已截止" : "收集中").font(.subheadline.bold())
+                Text(task.status?.closed == true ? "已封存" : task.closed ? "已截止" : "收集中").font(.subheadline.bold())
             }
             ProgressView(value: Double(task.count), total: Double(max(1, task.participants.count)))
                 .tint(DS.Palette.accent)
-            Text("待提交 \(task.pending.count) 人  ·  需核对 \(task.exceptions.count) 人").font(.subheadline)
+            if task.status != nil {
+                let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+                layout {
+                    metric("已核对", task.checked.count, .checked)
+                    metric("待交", task.pending.count, .pending)
+                    metric("需核对", task.exceptions.count, .review)
+                }
+            }
             if task.enhanced {
                 Text("新增 \(task.additionCount) 项  ·  离职 \(task.participants.filter { !task.departure($0).isEmpty }.count) 人")
                     .font(.subheadline)
@@ -578,12 +705,30 @@ private struct HoursDetail: View {
             ForEach(task.months.indices, id: \.self) { index in
                 LabeledContent(task.months[index].key + " 合计", value: task.total(index).formatted() + " 天")
             }
-            Text("截止 \(task.deadline.formatted(date: .abbreviated, time: .shortened))").font(.caption)
+            Text("截止 \(task.invitationDeadline) · 北京时间").font(.caption)
             if let updated = task.lastSync {
                 Text("更新于 \(updated.formatted(date: .abbreviated, time: .standard))")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.padding(.vertical, 4)
+    }
+
+    private func metric(_ label: String, _ count: Int, _ value: Filter) -> some View {
+        Button { select(value) } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                Text(String(count)).monospacedDigit().bold()
+                Image(systemName: "chevron.right").font(.caption2)
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(DS.Palette.accent)
+            .background(DS.Palette.accent.opacity(filter == value ? 0.16 : 0.06), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label) \(count) 人")
+        .accessibilityIdentifier("hours.count." + value.rawValue)
     }
 
     private func prepareExport() {
@@ -593,13 +738,18 @@ private struct HoursDetail: View {
             if !task.expired && task.status?.closed != true {
                 guard await desk.perform("status") else { return }
             }
-            guard desk.activeID == task.id else { return }
+            guard let latest = desk.active, latest.id == task.id else { return }
+            exportSnapshot = latest
             decision = .export
         }
     }
 
     private var exportMessage: String {
-        var message = "已交 \(task.count)/\(task.participants.count) 人。"
+        guard let task = exportSnapshot else { return "请重新打开汇总。" }
+        let label = task.readyForDelivery ? "交付副本" : (task.exportKind == .cached ? "本机记录" : task.complete ? "待核对表" : "进度表")
+        var message = label + " · 已交 \(task.count)/\(task.participants.count) 人，待交 \(task.pending.count) 人。\n"
+        message += task.months.indices.map { task.months[$0].key + " 合计 " + task.total($0).formatted() + " 天" }
+            .joined(separator: "\n") + "\n"
         if task.exportKind == .cached {
             let time = task.lastSync?.formatted(date: .abbreviated, time: .shortened) ?? "时间未知"
             message += "在线记录已过期，仅导出本机记录（\(time)），可能缺少后续提交。"
@@ -607,7 +757,8 @@ private struct HoursDetail: View {
         if !task.complete { message += "未交、退回或无法读取的工时留空。" }
         if task.additionCount > 0 { message += "表尾追加 \(task.additionCount) 行新项目。" }
         if !task.exceptions.isEmpty { message += "\(task.exceptions.count) 人需核对。" }
-        message += "原表筛选会保留，查看全员请清除筛选。可在分享面板选「存储到文件」。"
+        message += "导出后会回读原表格式与数值。原筛选将保留，查看全员请清除筛选。"
+        if task.status?.closed != true && !task.expired { message += "导出不结束收集。" }
         return message
     }
 
@@ -651,6 +802,8 @@ private struct HoursDetail: View {
     @ViewBuilder private func participant(_ person: DutyHoursCollection.Participant) -> some View {
         let submission = task.submission(person)
         let review = task.needsReview(person)
+        let reasons = task.reviewReasons(person)
+        let approved = task.isReviewed(person)
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text(person.name).font(.headline)
@@ -658,6 +811,7 @@ private struct HoursDetail: View {
                 Spacer()
                 if submission?.returned == true { Text("已退回").foregroundStyle(.orange) }
                 else if review { Text("需核对").foregroundStyle(.orange) }
+                else if approved { Text("已核对").foregroundStyle(.green) }
                 else if submission?.accepted == true { Text("已提交").foregroundStyle(.green) }
                 else { Text("未提交").foregroundStyle(.secondary) }
             }
@@ -668,8 +822,13 @@ private struct HoursDetail: View {
                 if !submission.additions.isEmpty {
                     Text("新增 \(submission.additions.count) 个项目").font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let notes = submission.reviewNotes, !notes.isEmpty {
-                    Text(notes.joined(separator: " · ")).font(.subheadline).foregroundStyle(.orange)
+                if !reasons.isEmpty {
+                    Text(reasons.joined(separator: "\n")).font(.subheadline)
+                        .foregroundStyle(approved ? Color.secondary : Color.orange)
+                }
+                if let date = task.reviewedAt(person) {
+                    Text("本机核对于 " + date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(task.months.indices, id: \.self) { i in
                     let actual = Double(submission.hundredths(i)) / 100
@@ -679,11 +838,16 @@ private struct HoursDetail: View {
             } else if submission?.unreadable == true {
                 Text("日期或项目无法核对，未计入汇总，请退回重填。").font(.subheadline).foregroundStyle(.orange)
             }
-            HStack {
+            let row = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
+            row {
                 Button("项目明细") { Task { await desk.showTable(person) } }
-                Spacer()
+                if let submission, submission.accepted, !reasons.isEmpty {
+                    Button(approved ? "撤销核对" : "核对通过") {
+                        Task { await desk.review(person, version: submission.version, approved: !approved) }
+                    }
+                }
                 if !task.closed, let submission, !submission.returned, submission.submittedAt > 0 {
-                    Button("退回重填") { selected = person; decision = .sendBack }
+                    Button("退回重填") { selected = person; selectedVersion = submission.version; decision = .sendBack }
                 }
             }.buttonStyle(.borderless).disabled(desk.busy).frame(minHeight: 44)
         }.padding(.vertical, 4)
@@ -773,6 +937,24 @@ private struct HoursProjectSheet: View {
         } else {
             let people = Set(visible.map { $0.person.id }).count
             List {
+                if viewMode == .new, report.person == nil, query.isEmpty {
+                    Section {
+                        DisclosureGroup("按项目编号汇总") {
+                            ForEach(task.additionGroups) { group in
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(group.code + " · " + group.titles.joined(separator: " / ")).font(.headline)
+                                    if group.hasConflict {
+                                        Text("编号或名称有差异，请比对原表").foregroundStyle(.orange)
+                                    }
+                                    Text(group.participants.map(\.name).joined(separator: "、"))
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                    Button("查看相关行") { query = group.code }
+                                        .buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                    }
+                }
                 Section {
                     ForEach(visible) { row in projectRow(row) }
                 } header: {

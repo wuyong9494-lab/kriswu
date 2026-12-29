@@ -372,3 +372,23 @@ test("a failed member metadata insert rolls back the whole enhancement and can b
   assert.equal((await send("enhance", extension(data))).enhanced, true);
   assert.deepEqual((await send("form", auth)).values, original.values);
 });
+
+test("seal only the exact reviewed roster, deadline and revisions in one write", async t => {
+  const {send, data, id, submit} = fixture(t);
+  const [a,b] = data.members;
+  await send("create",data);
+  await send("submit",submit);
+  const versions = {[a.ref]:1, [b.ref]:1};
+  const check = {id, format:2, versions, deadline:data.deadline};
+  await send("close",check,409);
+  await send("submit",{...submit, proof:b.proof, device:random(), values:[[21,23]]});
+  await send("close",{...check, versions:{[b.ref]:1}},409);
+  await send("close",{...check, deadline:data.deadline+1},409);
+  await send("submit",{...submit,version:1});
+  await send("close",check,409);
+  assert.equal((await send("status",{id})).closed,false);
+  const latest = {...check, versions:{...versions,[a.ref]:2}};
+  assert.equal((await send("close",latest)).closed,true);
+  assert.equal((await send("close",latest)).closed,true);
+  await send("submit",{...submit,version:2},410);
+});
