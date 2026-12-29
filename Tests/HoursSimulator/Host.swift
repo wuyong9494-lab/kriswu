@@ -6,7 +6,7 @@ import UIKit
 // Compile the actual task screen and system ActivityView against one offline response.
 typealias Item = DutyHoursCollection
 private let arguments = ProcessInfo.processInfo.arguments
-private let server = "https://hours.example.invalid"
+private let server = "https://mobile-example-employee-operations-0123456789.example.invalid"
 enum DS { enum Palette { static let accent = Color.indigo } }
 enum AppStore { static var isDemo: Bool { false } }
 struct AppAccountManager { static let shared = Self(); let isExternalRestricted = false }
@@ -18,7 +18,7 @@ struct WuMindStore {
     func ensureManagedAccount(displayName: String) async throws {}
 }
 enum Keychain {
-    static let fragment = UUID().uuidString
+    static let fragment = String(repeating: "0123456789abcdef", count: 4)
     static func connectorToken(for id: String) -> String? {
         arguments.contains("--missing") ? nil : fragment
     }
@@ -59,7 +59,7 @@ enum DutyHoursFiles {
     static func readOriginal(_ t:Item, scope:String) throws -> DutyHoursWorkbook { throw Item.Failure.local }
     static func export(_ t:Item, scope:String, kind:Item.ExportKind) throws -> URL { throw Item.Failure.local }
     static func load(_ scope:String) throws -> [Item] {
-        let deadline = Int(Date().timeIntervalSince1970) + 86400
+        let deadline = arguments.contains("--sample") ? 1799110860 : Int(Date().timeIntervalSince1970) + 86400
         let months = [DutyHoursWorkbook.Month(key:"2026-11",days:21),.init(key:"2026-12",days:23)]
         let invitation = Item.Invitation(id:id,months:months,deadline:deadline,members:[])
         let roster = (1...39).map { Item.Participant(id:String($0),name:"示例成员\($0)",employeeID:String(format:"%04d",$0),rows:[$0+3]) }
@@ -76,6 +76,11 @@ enum DutyHoursFiles {
     @StateObject private var notice = ToastCenter.shared
     var body: some Scene {
         WindowGroup {
+            if arguments.contains("--sample"),
+               let item = try? DutyHoursFiles.load("sandbox")[0],
+               let picture = DutyHoursInvitationCard.render(item, address: server + "/hours/" + DutyHoursFiles.id + "#" + Keychain.fragment) {
+                Image(uiImage: picture).resizable().aspectRatio(contentMode: .fit).accessibilityIdentifier("local.poster")
+            } else {
             VStack(spacing: 0) {
                 Text(notice.copied ? "已核对复制" : "部门周工作台").font(.headline).frame(height:44)
                 Text("工时填报").frame(height:38)
@@ -84,6 +89,7 @@ enum DutyHoursFiles {
             .frame(maxWidth: arguments.contains("--narrow") ? 320 : .infinity)
             .environment(\.dynamicTypeSize, arguments.contains("--large") ? .accessibility1 : .large)
             .preferredColorScheme(arguments.contains("--dark") ? .dark : .light)
+            }
         }
     }
 }

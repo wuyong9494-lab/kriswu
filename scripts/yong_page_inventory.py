@@ -147,7 +147,7 @@ CHANGES = {
     'DepartmentPlannerView':'独立部门服务会话，登录后显示工时填报和现有工作模块',
     'DutyHoursView':'本机分账号管理原表和填报任务',
     'HoursPreview':'含隐藏行，核对人数、月份、天数、截止时间和授权范围',
-    'HoursDetail':'个人项目明细、退回、催报、延期、汇总、封存、进度及完整原表导出',
+    'HoursDetail':'群链接、二维码邀请卡、个人项目明细、退回、催报、延期、汇总、封存、进度及完整原表导出',
     'HoursProjectSheet':'按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览',
     'SatOpsLoginForm':'账号登录、可信网络确认、首次改密和失败提示',
     'WeeklyPlannerView':'原生看板、工作、例会、历史和管理，按当前会话读写',

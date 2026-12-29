@@ -152,6 +152,8 @@ jobs:
           python3 scripts/lint_swiftui_accessibility.py App/Views
           if [[ "$SUITE" == "hours" ]]; then
             sed -n '/^struct ActivityView:/,$p' App/Views/WorkLogView.swift >> Tests/HoursSimulator/Host.swift
+            printf "import UIKit\nimport UniformTypeIdentifiers\nimport LinkPresentation\n" > Tests/HoursSimulator/Payload.swift
+            sed -n '/^final class SharePayload:/,$p' App/Services/ActivityShare.swift >> Tests/HoursSimulator/Payload.swift
             xcodegen generate --spec hours-simulator.yml
           else
             xcodegen generate

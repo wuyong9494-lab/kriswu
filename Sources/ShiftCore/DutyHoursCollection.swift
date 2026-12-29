@@ -100,6 +100,39 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     var exceptions: [Participant] { participants.filter { needsReview($0) } }
     var enhanced: Bool { status?.enhanced == true }
     var additionCount: Int { status?.members.reduce(0) { $0 + $1.additions.count } ?? 0 }
+
+    /// Only the reporting period and Beijing deadline belong in a group preview.
+    /// Keep the original address (including the fragment) on its own final line.
+    var invitationPeriod: String {
+        let keys = months.map(\.key).sorted()
+        guard let first = keys.first, let last = keys.last else { return "" }
+        let year = first.prefix(4)
+        let numbers = keys.compactMap { Int($0.suffix(2)) }
+        guard let start = numbers.first, let end = numbers.last,
+              numbers.count == keys.count, last.prefix(4) == year else {
+            return "共 \(keys.count) 个月"
+        }
+        if numbers.count == 1 { return "\(year)年\(start)月" }
+        if end - start + 1 == numbers.count { return "\(year)年\(start)–\(end)月" }
+        if numbers.count <= 3 { return "\(year)年" + numbers.map(String.init).joined(separator: "、") + "月" }
+        return "\(year)年 · 共 \(keys.count) 个月"
+    }
+
+    var invitationDeadline: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter.string(from: deadline)
+    }
+
+    func invitationMessage(address: String, reminder: Bool) -> String {
+        let heading = invitationPeriod + "工时填报"
+        let detail = reminder ? "未交或已退回，请于\(invitationDeadline)前提交" : "\(invitationDeadline) 截止"
+        return "\(heading)\n\(detail)\n\(address)"
+    }
+
     func departure(_ person: Participant) -> String {
         if let item = submission(person), item.accepted, let date = item.changes?.departure, !date.isEmpty {
             return date

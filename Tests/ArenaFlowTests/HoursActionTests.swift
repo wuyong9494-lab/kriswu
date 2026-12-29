@@ -84,6 +84,27 @@ final class HoursActionTests: XCTestCase {
         checkShareSheet(app, "05-menu-share")
     }
 
+    @MainActor func testInvitationSample() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "--sample"]
+        app.launch()
+        let card = app.images["local.poster"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        let image = XCTAttachment(screenshot: card.screenshot())
+        image.name = "08-qr-card"
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    @MainActor func testInvitationAction() {
+        let app = launch()
+        app.buttons["管理工时任务"].firstMatch.tap()
+        let invite = app.buttons["分享邀请卡"]
+        XCTAssertTrue(invite.waitForExistence(timeout: 4))
+        invite.tap()
+        checkShareSheet(app, "09-qr-sheet")
+    }
+
     @MainActor func testClosedTaskKeepsExportOnly() {
         let app = launch(["--closed"])
         XCTAssertTrue(app.buttons["hours.export"].exists)

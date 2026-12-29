@@ -195,13 +195,18 @@ private final class HoursDesk: ObservableObject {
         exportDirectory = nil
     }
 
-    enum LinkAction { case share, copy, remind }
+    enum LinkAction { case share, copy, remind, card }
 
     func invite(_ task: Item, _ action: LinkAction) {
-        guard !busy, activeID == task.id, let client = connection, !task.closed, task.status != nil else { return }
+        guard !busy, activeID == task.id, let client = connection, task.status != nil else { return }
+        guard !task.closed else {
+            problem = task.status?.closed == true ? "收集已结束，无法分享。" : "已到截止时间。请先延长截止时间，再分享。"
+            return
+        }
         do {
             try client.validate()
-            guard let secret = Keychain.connectorToken(for: DutyHoursFiles.keyID(client.scope, task.id)), !secret.isEmpty else {
+            guard let secret = Keychain.connectorToken(for: DutyHoursFiles.keyID(client.scope, task.id)),
+                  secret.utf8.count == 64, secret.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
                 throw Item.Failure.local
             }
             let address = client.origin + "/hours/" + task.id + "#" + secret
@@ -210,11 +215,17 @@ private final class HoursDesk: ObservableObject {
                 UIPasteboard.general.setItems([[UTType.plainText.identifier: address]],
                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(180)])
                 ToastCenter.shared.show("链接已复制，3 分钟内可粘贴", style: .success)
+            case .card:
+                guard let image = DutyHoursInvitationCard.render(task, address: address) else {
+                    problem = "邀请卡生成失败，请用「分享群链接」发送原链接。"
+                    return
+                }
+                share = Share(content: SharePayload(image, title: "工时填报邀请卡", preview: image))
             case .share, .remind:
-                let header = action == .remind ? "请尚未提交或已退回的同事及时填报" : "请大家按项目填写出勤天数"
-                let extra = task.enhanced ? "缺项目请点「添加项目」，离职人员请核对离职时间。" : ""
-                // Keep the complete link, including its fragment, in one text item for WeChat.
-                share = Share(content: "\(task.title)\n\(header)，截止 \(task.deadline.formatted(date: .abbreviated, time: .shortened))。请在微信中输入本人姓名和工号。\(extra)链接请勿外传。\n\(address)")
+                let text = task.invitationMessage(address: address, reminder: action == .remind)
+                // A single plain-text item preserves the link for WeChat. No URL preview fetch.
+                share = Share(content: SharePayload(text, title: task.invitationPeriod + "工时填报",
+                                                    preview: UIImage(named: "DutyHoursMark")))
             }
         } catch { handle(error) }
     }
@@ -394,6 +405,7 @@ private struct HoursDetail: View {
                             Button("刷新汇总") { Task { await desk.perform("status") } }
                             if !task.closed {
                                 Button("分享群链接") { desk.invite(task, .share) }
+                                Button("分享邀请卡") { desk.invite(task, .card) }
                                 Button("复制群链接") { desk.invite(task, .copy) }
                             }
                             if !task.closed && !task.pending.isEmpty {
@@ -451,7 +463,7 @@ private struct HoursDetail: View {
         .refreshable {
             if task.status != nil && !task.expired { await desk.perform("status") }
         }
-        .task(id: "\(phase)-\(task.status != nil)") {
+        .task(id: "\(phase)-\(task.status != nil)-\(task.deadline.timeIntervalSince1970)") {
             guard phase == .active, task.status != nil, !task.expired, task.status?.closed != true else { return }
             while !Task.isCancelled {
                 if let item = desk.active, item.id == task.id, item.status?.closed != true,
