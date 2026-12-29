@@ -88,6 +88,20 @@ jobs:
               for name in ["device.txt", "SiteTests.md", "ArenaFlowTests.md", "wumind-layout.log", "wumind-acceptance.log"]:
                   if (device / name).is_file():
                       shutil.copyfile(device / name, dest / name)
+              if device.name.endswith("-hours"):
+                  # Only named attachments in the offline harness. Keep the
+                  # invite lossless for testing the QR after downsampling.
+                  import json, re
+                  manifest = device / "screens/manifest.json"
+                  for test in json.loads(manifest.read_text()):
+                      for entry in test.get("attachments", []):
+                          label = entry.get("suggestedHumanReadableName") or ""
+                          if not re.match(r"^0[1-9]-",label):
+                              continue
+                          src = manifest.parent / Path(entry["exportedFileName"]).name
+                          if src.suffix.lower() == ".png" and src.stat().st_size < 6400000:
+                              shutil.copyfile(src,dest / ("phone-" + label[1] + ".png"))
+                  continue
               if not shutil.which("convert"):
                   continue
               for file in (device / "screens").rglob("*"):
