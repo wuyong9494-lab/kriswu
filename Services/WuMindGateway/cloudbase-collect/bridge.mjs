@@ -16,7 +16,61 @@ const cover = "/collect/cover-v2.png";
 const authFields = ["id","proof","device"];
 const submitFields = [...authFields,"values","confirm","version","addedCount","extrasBox"];
 
-// Adapt only the fixed paths of the reviewed employee page. Preserve its CSP nonce,
+// Runs only in the CloudBase employee page, after the platform's own warning.
+// The confirmation page navigates to its exact path without the invitation
+// fragment. Do not try other tasks, search history, or send the fragment to us.
+function resumeAfterConsent(task, parse, accept) {
+  const here = location.href.split("#")[0];
+  const matches = url => typeof url === "string" && url.split("#")[0] === here;
+  if (!task || (location.hash && location.hash !== "#wechat_redirect") ||
+      window.top !== window || (document.referrer && !matches(document.referrer))) return;
+
+  let waiting = false;
+  const receive = () => {
+    if (!matches(location.href)) return;
+    const part = parse(location.hash);
+    if (!part) return;
+    window.removeEventListener("hashchange",receive);
+    accept(part);
+  };
+  // Some embedded browsers restore the fragment just after the page loads.
+  window.addEventListener("hashchange",receive);
+  try {
+    const nav = window.navigation;
+    if (nav && typeof nav.entries === "function") {
+      const current = nav.currentEntry;
+      if (!current || current.index < 1 || !matches(current.url)) return;
+      const previous = nav.entries()[current.index - 1];
+      if (!previous || previous.index !== current.index - 1 || !matches(previous.url)) return;
+      const part = parse(new URL(previous.url).hash);
+      if (!part) return;
+      // Keep reload working with the original client-only fragment. No new
+      // history entry, credentials in history.state, query, cookie or storage.
+      try { history.replaceState(history.state,"","#" + part); } catch {}
+      window.removeEventListener("hashchange",receive);
+      accept(part);
+      return;
+    }
+
+    // Older mobile WebViews lack Navigation API. Only traverse the immediately
+    // preceding entry for a fresh, same-URL, self-referred confirmation visit.
+    // No traversal on a bare external link, a reload, a popup or a return visit.
+    const timing = performance.getEntriesByType("navigation")[0];
+    const fresh = timing ? timing.type === "navigate" : performance.navigation?.type === 0;
+    if (!fresh || !matches(document.referrer) || window.opener ||
+        !/MicroMessenger|iPhone|iPad|Android/i.test(navigator.userAgent) ||
+        history.length < 2 || history.state !== null) return;
+    const key = "yong.hours.confirm." + task;
+    const now = Date.now();
+    if (Number(sessionStorage.getItem(key)) > now) return;
+    sessionStorage.setItem(key,String(now + 60000));
+    history.back();
+    waiting = true;
+  } catch { /* Blocked APIs leave manual recovery available. */ }
+  return waiting;
+}
+
+// Adapt the fixed routes and confirmation flow of the reviewed employee page. Preserve its CSP nonce,
 // fragment handling, same-origin requests, validation, encrypted drafts and receipts.
 export async function formPage(origin) {
   const template = dutyHoursPage(origin);
@@ -26,12 +80,29 @@ export async function formPage(origin) {
     ['"/hours/" + id','"/collect/" + id'],
     ['fetch("/v1/hours/" + route','fetch("/collect/" + route'],
     ["仅供部门内部使用。","测试环境 · 请使用模拟信息。"],
-    ["从群消息恢复邀请","请再打开一次邀请"],
+    ["从群消息恢复邀请","恢复填报邀请"],
     ["请向发起人索要「分享群链接」的文字消息，复制整条消息或完整网址，粘贴到下方。",
-     "首次确认访问后，请返回微信，再点一次原链接或重新识别原二维码。也可以将群里的完整填报链接粘贴到下方。"]
+     "当前浏览器没有保留完整邀请。请从群聊复制发起人的填报链接，粘贴到下方。"],
+    ['    $("restore").hidden = false;\n    alertUser("填报链接不完整，请从群里复制完整链接。");',
+     `    const showRecovery = () => {
+      if (secret) return;
+      $("opening").hidden = true;
+      $("restore").hidden = false;
+    };
+    const waiting = (${resumeAfterConsent.toString()})(id, invitationPart, part => {
+      if (secret || pending) return;
+      secret = part;
+      $("opening").hidden = true;
+      $("inviteText").value = "";
+      enableInvitation();
+    });
+    if (waiting && !secret) {
+      $("opening").hidden = false;
+      window.setTimeout(showRecovery, 2200);
+    } else showRecovery();`]
   ]) {
     if (html.split(old).length!==2) throw new Error("Employee template changed");
-    html=html.replace(old,replacement);
+    html=html.replace(old,()=>replacement);
   }
   html=html.replaceAll(origin+dutyHoursCoverPath,origin+cover);
   if (html.includes("workers.dev") || html.includes("/hours/")) throw new Error("Unexpected upstream path");
