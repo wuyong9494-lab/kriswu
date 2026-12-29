@@ -15,7 +15,7 @@ from wumind_testflight import (FlightError, TEST_ORIGIN, verify_test_worker, rea
                                validate_health, validate_config)
 
 BUNDLE = Path(__file__).resolve().parents[1] / "Services/WuMindGateway/Testing-5dd01aa.txt"
-DIGEST = "3bd3390cb7418f40d9fd19f800aeafd966265552d9ea0e50b6181726e690dd56"
+DIGEST = "608550e86cd21251ca660a0b56c85ae1efbf56a33c1a385b1f5f70c06c54b302"
 API = "https://api.cloudflare.com/client/v4"
 TAG = "WuMind Testing " + DIGEST[:16]
 
@@ -106,6 +106,8 @@ def readiness(origin, fetch=read_json):
 
 
 def update(reader, writer, env, target, previous, module, fetch=read_json, sleep=time.sleep):
+    require(("DUTY_HOURS_ADMIN_IDS", "secret_text") in target.bindings,
+            "Enroll verified hours organizers on the isolated test Worker before deployment.")
     number, runtime, already = previous
     if already:
         print("Testing Worker already has the reviewed revision. Skipping upload.")
@@ -138,6 +140,8 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
                     print("Testing code active. Search Secret required. Distribution blocked.")
                     return False
                 validate_config(config)
+                require(fetch(target.origin + "/v1/hours/ready").get("organizerPolicy") == "enrolled-v1",
+                        "Testing organizer policy not ready.")
                 print("Testing deployment and gateway checks passed.")
                 return True
             except FlightError:
@@ -171,6 +175,7 @@ def main():
             previous = version_info(reader, target, target.version)
             print("Testing version, bindings, module and independent D1 verified.")
             if plan:
+                print("Testing organizer binding configured:", ("DUTY_HOURS_ADMIN_IDS", "secret_text") in target.bindings)
                 print("Testing gateway currently ready:", readiness(target.origin))
                 return
             require(os.getenv("GITHUB_REPOSITORY") == "wuyong9494-lab/kriswu"

@@ -53,7 +53,8 @@ def read_json(url):
             raise FlightError("Invalid gateway response.")
         return result
     except urllib.error.HTTPError as error:
-        endpoint = "health" if url.endswith("/v1/health") else "public config"
+        endpoint = ("health" if url.endswith("/v1/health") else
+                    "hours organizer policy" if url.endswith("/v1/hours/ready") else "public config")
         raise FlightError(f"Failed to read the test {endpoint} endpoint (HTTP {error.code}).") from None
     except (OSError, ValueError):
         raise FlightError("Failed to read the test API. Verify deployment and public routes.") from None
@@ -83,6 +84,8 @@ def verify_test_worker(env, fetch=read_json):
     if base != TEST_ORIGIN:
         raise FlightError("The configured Worker needs independent confirmation before a network check.")
     check_gateway(env, fetch)
+    if fetch(base + "/v1/hours/ready").get("organizerPolicy") != "enrolled-v1":
+        raise FlightError("The test Worker has no active hours organizer policy.")
 
 
 def check_archive(env, path):

@@ -60,7 +60,7 @@ test("hours previews are generic and ignore forwarding headers, task IDs and que
   const id = "d".repeat(32);
   const headers = { "X-Forwarded-Host":"example.invalid", "X-Forwarded-Proto":"http" };
   for (const method of ["GET","HEAD"]) {
-    const url = origin + "/hours/" + id + "?from=sample-query";
+    const url = origin + "/hours/" + id + (method === "GET" ? "/" : "") + "?from=sample-query";
     const response = await worker.fetch(new Request(url,{method,headers}),env);
     assert.equal(response.status,200);
     assert.match(response.headers.get("content-type"),/text\/html/);
@@ -179,16 +179,41 @@ test("Only the test Worker handles hours, with owner auth and no billing calls",
   }), env);
   const token = crypto.randomUUID();
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-  sqlite.prepare("INSERT INTO users(id,token_hash) VALUES(?,?)").run("organizer", Buffer.from(hash).toString("hex"));
+  sqlite.prepare("INSERT INTO users(id,token_hash) VALUES(?,?)").run("WM-000001", Buffer.from(hash).toString("hex"));
   const proof = "a".repeat(64);
   const invite = {id,deadline: Math.floor(Date.now()/1000)+600,months:[{key:"2026-09",days:22}],
     members:[{ref:"b".repeat(32),proof,box:Buffer.alloc(36).toString("base64"),count:1}]};
   assert.equal((await api("create",invite,null)).status,401);
+  assert.equal((await api("create",invite,token)).status,503);
+  const ready = async () => (await call(env,"/v1/hours/ready")).json();
+  assert.deepEqual(await ready(),{organizerPolicy:"unavailable"});
+  for (const invalid of ["","*","WM-000001,*","wm-000001","WM-000001,"]) {
+    env.DUTY_HOURS_ADMIN_IDS = invalid;
+    assert.equal((await api("access",{},token)).status,503);
+  }
+  env.DUTY_HOURS_ADMIN_IDS = "WM-000002";
+  sqlite.prepare("UPDATE users SET registered_role='admin' WHERE id=?").run("WM-000001");
+  for (const action of ["access","create","enhance","status","close","return","delete","extend"]) {
+    assert.equal((await api(action,{...invite,role:"admin"},token)).status,403);
+  }
+  env.DUTY_HOURS_ADMIN_IDS = "WM-000001, WM-000002";
+  assert.deepEqual(await ready(),{organizerPolicy:"enrolled-v1"});
+  sqlite.prepare("UPDATE users SET registered_role='externalUser' WHERE id=?").run("WM-000001");
+  assert.equal((await api("access",{},token)).status,403);
+  sqlite.prepare("UPDATE users SET registered_role='user' WHERE id=?").run("WM-000001");
+  assert.deepEqual(await (await api("access",{},token)).json(),{organizer:true});
   assert.equal((await api("create",invite,token)).status,200);
+  delete env.DUTY_HOURS_ADMIN_IDS; // Pausing collection management must not break employee links.
   const employee = {id,proof,device:"1".repeat(32)};
   assert.equal((await api("form",employee)).status,200);
   assert.equal((await api("submit",{...employee,values:[[22]],version:0,confirm:false})).status,200);
   assert.equal((await api("status",{id})).status,401);
+  assert.equal((await api("status",{id},token)).status,503);
+  env.DUTY_HOURS_ADMIN_IDS = "WM-000001,WM-000002";
+  const second = crypto.randomUUID();
+  const secondHash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(second));
+  sqlite.prepare("INSERT INTO users(id,token_hash) VALUES(?,?)").run("WM-000002", Buffer.from(secondHash).toString("hex"));
+  assert.equal((await api("status",{id},second)).status,404);
   const summary = await (await api("status",{id},token)).json();
   assert.deepEqual(summary.members[0].values,[[22]]);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ledger").get().n,0);

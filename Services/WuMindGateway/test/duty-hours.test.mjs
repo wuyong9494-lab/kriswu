@@ -94,7 +94,8 @@ test("one concurrent submit wins, stale and wrong-browser writes fail; return ke
   const race = await Promise.all([send("submit", submit, null), send("submit", submit, null)]);
   assert.deepEqual(race.sort(), [200, 409]);
   const other = { ...auth, device: random() };
-  await send("form", other, 423);
+  const changedBrowser = await send("form", other, 423);
+  assert.match(changedBrowser.error,/首次提交时的微信或浏览器/);
   await send("submit", { ...submit, ...other, version: 1 }, 423);
   const restored = await send("form", auth);
   assert.equal(restored.version, 1);

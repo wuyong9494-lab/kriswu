@@ -360,7 +360,7 @@ async function employee(db, request, action, body) {
         ON CONFLICT(bucket) DO UPDATE SET hits=hits+1 WHERE hits<60`).bind(bucket, rate.expires)));
     fail(403, "信息不匹配，请核对姓名、员工编号和填报链接。");
   }
-  if (row.device && row.device !== binding) fail(423, "已在其他设备提交，请用原设备修改，或联系发起人退回。");
+  if (row.device && row.device !== binding) fail(423, "这份工时已经提交，无需重复填写。查看或修改请用首次提交时的微信或浏览器。无法使用原浏览器时，请联系发起人核对后退回。");
   const months = JSON.parse(row.months);
   const result = { months, deadline: row.deadline, box: row.box };
   const enhanced = !!row.catalogBox;

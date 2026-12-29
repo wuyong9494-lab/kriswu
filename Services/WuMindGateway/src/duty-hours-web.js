@@ -88,12 +88,17 @@ h2:focus {outline:none;}
 .brand img {border-radius:9px;}
 #exit {padding-inline:0; font-size:.9rem;}
 .card {background:var(--surface); border-radius:21px; padding:1rem; margin-top:1rem;}
-#login {max-width:29rem; margin:clamp(18px,5vh,48px) auto 0;}
+#login,#restore,#opening {max-width:29rem; margin:clamp(18px,5vh,48px) auto 0;}
 #login .intro {position:relative; isolation:isolate; overflow:hidden; border-radius:24px; padding:1.25rem 1.25rem 3.2rem; background:var(--sky);}
 #login .intro p {color:var(--ink);}
 #login form {margin:1.55rem 0 .6rem;}
 #login label {display:block; margin-bottom:1.2rem; font-weight:600;}
 #login input {margin-top:.45rem; font-weight:400;}
+#restore h1 {font-size:1.45rem;}
+#restore textarea {display:block; width:100%; resize:vertical; border:1px solid var(--edge); border-radius:15px;
+  font:inherit; font-size:max(1rem,16px); background:var(--bg); color:var(--ink); padding:.75rem; margin:.9rem 0;
+  -webkit-text-security:disc;}
+#restore p {margin-top:.8rem;}
 #privacy {max-width:29rem; margin:1rem auto; font-size:.84rem; color:var(--muted);}
 #privacy strong {color:var(--ink);}
 .alert {margin:.8rem 0; padding:.85rem; color:var(--warn); background:var(--notice); border-radius:15px;}
@@ -133,6 +138,13 @@ h2:focus {outline:none;}
   background:radial-gradient(ellipse 75% 40% at 55% 105%,var(--ray),transparent),
     radial-gradient(1px 1px at 11% 83%,var(--star),transparent) 0 0/71px 66px,
     radial-gradient(1px 1px at 47% 14%,var(--star),transparent) 0 0/56px 45px;}
+.monthStrip {display:flex; gap:.4rem; overflow-x:auto; padding:.3rem 0 .4rem; max-width:100%; min-width:0;
+  scroll-padding-inline:.4rem; overscroll-behavior-x:contain; scrollbar-width:thin;}
+.monthStrip button {flex:1 0 auto; min-width:5.6rem; padding:.43rem .74rem; color:var(--muted);
+  border-radius:14px; background:var(--soft); border:1px solid transparent; line-height:1.3;}
+.monthStrip button[aria-pressed=true] {background:var(--accent); color:var(--bg);}
+.monthStrip small {display:block; margin-top:.18rem; font-size:.8rem; font-weight:500;}
+.monthStrip button:focus-visible {outline-offset:-3px;}
 #months {display:grid; gap:.6rem; padding:.3rem 0; grid-template-columns:repeat(auto-fit,minmax(min(8.4rem,100%),1fr));}
 #months button {text-align:left; border:1px solid var(--line); padding:.65rem .75rem; display:grid; color:var(--ink); font-size:.92rem;}
 #months button[aria-pressed=true] {border-color:var(--accent); background:var(--soft);}
@@ -268,11 +280,29 @@ body.typing .dock {position:static;}
 <body>
 <main>
 <header class="row">
- <div class="brand"><img src="${cover}" width="31" height="31" alt="">部门工作台</div>
+ <div class="brand"><img decoding="async" loading="lazy" src="${cover}" width="31" height="31" alt="">部门工作台</div>
  <button id="exit" hidden>切换人员</button>
 </header>
-<noscript>请启用 JavaScript 后重新打开填报链接。</noscript>
-<section id="login">
+<section id="opening" role="status">
+ <h1>工时填报</h1>
+ <p id="openingMessage">正在打开填报表…</p>
+ <button id="retryOpening" type="button" class="secondary" hidden>重新加载</button>
+ <noscript>请启用 JavaScript，或在系统浏览器中打开群内完整链接。</noscript>
+</section>
+<script id="openingGuard" nonce="${nonce}">
+(function () {
+  var opening = document.getElementById("opening");
+  var retry = document.getElementById("retryOpening");
+  retry.onclick = function () { location.reload(); };
+  window.setTimeout(function () {
+    if (opening.hidden) return;
+    document.getElementById("openingMessage").textContent =
+      "填报页未加载完成。请检查网络后重试，或点微信右上角「…」在浏览器中打开。已提交请用原浏览器查看。";
+    retry.hidden = false;
+  }, 8000);
+})();
+</script>
+<section id="login" hidden>
  <div class="intro"><h1>工时填报</h1>
   <p>核对本人信息后，按项目填写出勤天数。</p>
   ${horizon()}
@@ -284,8 +314,15 @@ body.typing .dock {position:static;}
  </form>
 </section>
 <div id="status" class="alert" role="alert" tabindex="-1" hidden></div>
+<section id="restore" hidden>
+ <h1>从群消息恢复邀请</h1>
+ <p>请向发起人索要「分享群链接」的文字消息，复制整条消息或完整网址，粘贴到下方。</p>
+ <textarea id="inviteText" aria-label="本次填报的完整链接" rows="3" maxlength="2048" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="粘贴完整链接或分享消息"></textarea>
+ <button id="restoreLink" class="primary" type="button">打开本次填报</button>
+ <p>仅在本机核对链接，不上传粘贴内容。请勿向群外转发。</p>
+</section>
 <button id="reload" class="secondary" hidden>重新核对提交状态</button>
-<p id="privacy"><strong>仅供部门内部使用。</strong>请用个人设备，勿转发链接。本机草稿加密保存，7 天内且截止前可恢复。提交后用原浏览器修改，换机请联系负责人退回。</p>
+<p id="privacy" hidden><strong>仅供部门内部使用。</strong>请用个人设备，勿转发链接。本机草稿加密保存，7 天内且截止前可恢复。提交后用原浏览器修改，换机请联系负责人退回。</p>
 <section id="task" hidden>
  <div class="row"><h1 id="who"></h1><button id="employmentJump" hidden>离职时间</button></div>
  <p id="meta"></p>
@@ -311,6 +348,7 @@ body.typing .dock {position:static;}
    </div>
    ${horizon(true)}
   </div>
+  <div id="monthStrip" class="monthStrip" role="group" aria-label="切换填报月份" hidden></div>
   <div id="months" role="group" aria-label="选择填报月份" hidden></div>
   <div id="projectActions">
    <h2 id="editorTitle" tabindex="-1">我的项目</h2>
@@ -376,6 +414,7 @@ body.typing .dock {position:static;}
   </div>
   <h2 id="reviewTitle" tabindex="-1">核对出勤天数</h2>
   <p id="employmentReview" hidden></p>
+  <div id="reviewMonths" class="monthStrip" role="group" aria-label="按月查看明细" hidden></div>
   <div id="details"></div>
   <div id="check">
    <label id="agreement" class="alert" hidden><input type="checkbox" id="confirm"><span id="reason"></span></label>
@@ -415,7 +454,25 @@ const employeeClient = String.raw`
 (function () {
   const $ = id => document.getElementById(id);
   const id = (location.pathname.match(/^\/hours\/([0-9a-f]{32})\/?$/) || [])[1];
-  const secret = location.hash.slice(1);
+  // Preserve the entire invitation in the fragment. Only known forwarding
+  // markers may follow the exact value. Never recover it from query parameters.
+  function invitationPart(hash) {
+    const match = /^#([a-f0-9]{64})(?:[?&](?:from=(?:groupmessage|singlemessage|timeline)(?:&isappinstalled=[01])?|isappinstalled=[01]))?(?:#wechat_redirect)?$/.exec(hash);
+    return match ? match[1] : "";
+  }
+
+  function fromMessage(text) {
+    const links = text.trim().split(/\r?\n/).map(line => line.trim()).filter(line => /^https:\/\//i.test(line));
+    if (links.length !== 1) return "";
+    try {
+      const link = new URL(links[0]);
+      if (link.origin !== location.origin || link.username || link.password ||
+          link.pathname.replace(/\/$/, "") !== "/hours/" + id) return "";
+      return invitationPart(link.hash);
+    } catch { return ""; }
+  }
+
+  let secret = invitationPart(location.hash);
   const digest = text => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   const hex = data => Array.from(new Uint8Array(data), v => v.toString(16).padStart(2, "0")).join("");
   const days = hundredths => String(hundredths / 100);
@@ -714,7 +771,7 @@ const employeeClient = String.raw`
     $("dialArc").setAttribute("stroke-dasharray","0 365");
     $("beacon").setAttribute("transform","translate(20 42)");
     $("who").textContent = $("meta").textContent = $("receipt").textContent = $("reason").textContent = $("totals").textContent = "";
-    for (const id of ["months","entries","details","suggestions","recentOnly","enteredOnly"]) $(id).replaceChildren();
+    for (const id of ["months","monthStrip","reviewMonths","entries","details","suggestions","recentOnly","enteredOnly"]) $(id).replaceChildren();
     $("exit").hidden = $("task").hidden = true;
     $("login").hidden = $("privacy").hidden = false;
     alertUser();
@@ -765,7 +822,7 @@ const employeeClient = String.raw`
 
   async function openForm(event) {
     event.preventDefault();
-    if (pending || $("open").disabled || auth) return;
+    if (!secret || pending || $("open").disabled || auth) return;
     const name = $("name").value.trim(), number = $("employee").value.trim();
     if (!name || !number) return alertUser("请填写本人姓名和完整员工编号。");
     alertUser();
@@ -1112,6 +1169,10 @@ const employeeClient = String.raw`
       const ratio = !Number.isFinite(value) ? 0 : target(j) ? Math.min(1,value / target(j)) : 1;
       tab.querySelector("i").style.setProperty("--ratio",ratio * 100 + "%");
       tab.setAttribute("aria-pressed", String(month === j));
+      const shortcut = $("monthStrip").children[j];
+      shortcut.setAttribute("aria-pressed",String(month === j));
+      shortcut.querySelector("small").textContent = invalidValue || outsidePeriod ? detail.textContent :
+        days(value) + " / " + record.months[j].days + " 天";
     });
     const valueValid = Number.isFinite(sum);
     $("dialTotal").textContent = valueValid ? days(sum) : "—";
@@ -1254,6 +1315,12 @@ const employeeClient = String.raw`
     $("next").hidden = index + 1 >= record.months.length;
     $("monthLabel").textContent = label(record.months[index]) + "工时";
     $("months").hidden = true;
+    $("monthStrip").hidden = record.months.length === 1;
+    const strip = $("monthStrip"), selected = strip.children[index];
+    if (selected && !strip.hidden) {
+      const bounds = strip.getBoundingClientRect(), current = selected.getBoundingClientRect();
+      strip.scrollLeft += (current.left + current.right - bounds.left - bounds.right) / 2;
+    }
     $("openMonths").setAttribute("aria-expanded","false");
     $("openMonths").disabled = record.months.length === 1;
     $("openMonths").querySelector("svg").style.display = record.months.length === 1 ? "none" : "";
@@ -1281,6 +1348,11 @@ const employeeClient = String.raw`
     filterProjects();
   }
 
+  function shortMonth(m) {
+    return record.months.some(other => other.key.slice(0,4) !== m.key.slice(0,4))
+      ? label(m) : Number(m.key.slice(5)) + "月";
+  }
+
   function showEditor() {
     alertUser();
     $("picker").hidden = true;
@@ -1291,10 +1363,16 @@ const employeeClient = String.raw`
     $("meta").hidden = true;
     $("employmentJump").hidden = !info;
     $("months").replaceChildren();
+    $("monthStrip").replaceChildren();
     record.months.forEach((m,index) => {
       const tab = node("button",label(m));
       tab.append(node("span"),node("i"),node("small"));
-      tab.onclick = () => {
+      const shortcut = node("button",shortMonth(m));
+      shortcut.append(node("small"));
+      $("monthStrip").append(shortcut);
+      shortcut.onclick = tab.onclick = () => {
+        if (index === month && !$("monthStrip").hidden) return;
+        $("filter").value = "";
         selectMonth(index);
         $("openMonths").focus({preventScroll:true});
         $("hero").scrollIntoView({block:"nearest"});
@@ -1344,6 +1422,8 @@ const employeeClient = String.raw`
     $("meta").hidden = false;
     $("employmentJump").hidden = true;
     $("details").replaceChildren();
+    $("reviewMonths").replaceChildren();
+    $("reviewMonths").hidden = record.months.length < 2;
     $("done").hidden = !saved;
     $("check").hidden = $("reviewTitle").hidden = saved;
     $("employmentReview").hidden = !info;
@@ -1356,7 +1436,16 @@ const employeeClient = String.raw`
       const sum = total(index);
       const card = node("section", null, "card");
       const summary = node("div",null,"row summary");
-      summary.append(node("h2", label(m) + " · " + days(sum) + "\u00a0天"));
+      const heading = node("h2",label(m) + " · " + days(sum) + "\u00a0天");
+      heading.tabIndex = -1;
+      summary.append(heading);
+      const shortcut = node("button",shortMonth(m));
+      shortcut.append(node("small",days(sum) + " 天"));
+      shortcut.onclick = () => {
+        heading.focus({preventScroll:true});
+        card.scrollIntoView({block:"start"});
+      };
+      $("reviewMonths").append(shortcut);
       if (!saved) {
         const amend = node("button","修改本月");
         amend.setAttribute("aria-label","修改 " + label(m));
@@ -1462,19 +1551,40 @@ const employeeClient = String.raw`
     } finally { busy(false); }
   }
 
-  if (!id || !/^[a-f0-9]{64}$/.test(secret)) {
-    $("login").hidden = true;
-    alertUser("填报链接不完整。请复制群消息中的完整链接（含 # 和后面的内容），在浏览器中打开，或请负责人重新分享。");
+  function enableInvitation() {
+    $("restore").hidden = true;
+    $("login").hidden = $("privacy").hidden = false;
+    alertUser();
+    pruneDrafts();
+    $("identity").onsubmit = openForm;
+    $("open").disabled = false;
+  }
+  if (!id || !window.crypto || !crypto.subtle || !window.TextEncoder || !window.AbortController) {
+    $("login").hidden = $("privacy").hidden = true;
+    $("opening").hidden = true;
+    alertUser(!id ? "无法识别填报任务，请重新打开群里的完整链接。" :
+      "当前浏览器不支持安全填报，请更新微信，或复制完整链接到系统浏览器打开。");
     return;
   }
-  if (!window.crypto || !crypto.subtle || !window.TextEncoder || !window.AbortController) {
-    $("login").hidden = true;
-    alertUser("当前浏览器不支持安全填报，请更新微信，或复制完整链接到系统浏览器打开。");
-    return;
+  $("opening").hidden = true;
+  if (secret) {
+    enableInvitation();
+  } else {
+    $("login").hidden = $("privacy").hidden = true;
+    $("restore").hidden = false;
+    alertUser("填报链接不完整，请从群里复制完整链接。");
+    const field = $("inviteText");
+    $("restoreLink").onclick = () => {
+      if (secret || pending) return;
+      const part = fromMessage(field.value);
+      field.value = "";
+      if (!part) return alertUser("没有找到本次任务的完整链接。请核对月份，保留 # 和后面的全部内容。");
+      secret = part;
+      enableInvitation();
+      $("name").focus();
+    };
+    window.addEventListener("pagehide", () => { field.value = ""; });
   }
-  pruneDrafts();
-  $("identity").onsubmit = openForm;
-  $("open").disabled = false;
   $("exit").onclick = sessionReset;
   $("next").onclick = () => {
     if (month + 1 >= record.months.length) return;
@@ -1485,6 +1595,12 @@ const employeeClient = String.raw`
   };
   $("openMonths").onclick = () => {
     $("months").hidden = !$("months").hidden;
+    $("monthStrip").hidden = !$("months").hidden;
+    if ($("months").hidden) {
+      const strip = $("monthStrip"), selected = strip.children[month];
+      const a = strip.getBoundingClientRect(), b = selected.getBoundingClientRect();
+      strip.scrollLeft += (b.left + b.right - a.left - a.right) / 2;
+    }
     $("openMonths").setAttribute("aria-expanded",String(!$("months").hidden));
   };
   $("employmentJump").onclick = () => {

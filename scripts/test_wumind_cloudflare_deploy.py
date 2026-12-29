@@ -15,12 +15,13 @@ class DeploymentTests(unittest.TestCase):
         self.account = "a" * 32
         self.db, self.old, self.new, self.other = [str(UUID(int=x)) for x in (1, 2, 3, 4)]
         self.target = Target(deploy.TEST_ORIGIN, self.account, self.db, self.old,
-                             frozenset({("DB", "d1"), ("TEST_SETTING", "plain_text")}))
+                             frozenset({("DB", "d1"), ("DUTY_HOURS_ADMIN_IDS", "secret_text"), ("TEST_SETTING", "plain_text")}))
         self.reader, self.writer = Mock(), Mock()
         self.versions = self.reader.workers.scripts.versions
         self.versions.list.return_value.result.items = [Record(id=self.new)]
         self.writer.post.return_value = {"result": {"id": self.new}}
         self.bindings = [{"type": "d1", "name": "DB", "id": self.db},
+                         {"type": "secret_text", "name": "DUTY_HOURS_ADMIN_IDS"},
                          {"type": "plain_text", "name": "TEST_SETTING"}]
         self.reader.get.return_value = {"result": {"id": self.new, "number": 10,
                                                   "resources": {"bindings": self.bindings}}}
@@ -28,6 +29,7 @@ class DeploymentTests(unittest.TestCase):
         self.health = {"service": "wumind-billing-gateway", "ok": True,
                        "projectBudgetVersion": 1, "appleProductionIAPEnabled": False}
         self.config = {"appleIAPProductionEnabled": False, "searchConfigured": True}
+        self.policy = {"organizerPolicy": "enrolled-v1"}
 
     def test_only_two_pinned_write_urls(self):
         path = deploy.API + deploy.script_path(self.account)
@@ -55,6 +57,8 @@ class DeploymentTests(unittest.TestCase):
         after = replace(self.target, version=self.new)
         def fetch(url):
             self.assertTrue(url.startswith(deploy.TEST_ORIGIN + "/v1/"))
+            if url.endswith("/hours/ready"):
+                return self.policy
             return self.health if url.endswith("/health") else self.config
         with patch.object(deploy, "isolated_target", side_effect=current or [self.target, after]), \
              patch.object(deploy, "active_version", side_effect=active or [self.new, self.old]):
@@ -69,6 +73,13 @@ class DeploymentTests(unittest.TestCase):
             self.run_update(origin=replace(self.target, origin="https://unrelated.example"))
         self.assertEqual(self.writer.mock_calls, [])
 
+    def test_no_deploy_until_organizers_enrolled(self):
+        for other in [set(), {("DUTY_HOURS_ADMIN_IDS", "plain_text")}]:
+            bindings = frozenset({("DB", "d1")} | other)
+            with self.assertRaisesRegex(FlightError, "organizers"):
+                self.run_update(origin=replace(self.target, bindings=bindings))
+            self.writer.post.assert_not_called()
+
     def test_stages_only_inherited_bindings_and_one_deployment(self):
         self.assertTrue(self.run_update())
         args = self.writer.post.call_args
@@ -76,6 +87,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(args.kwargs["options"]["params"], {"bindings_inherit": "strict"})
         metadata = json.loads(args.kwargs["files"]["metadata"][1])
         self.assertEqual(metadata["bindings"], [{"type": "inherit", "name": "DB"},
+                                               {"type": "inherit", "name": "DUTY_HOURS_ADMIN_IDS"},
                                                {"type": "inherit", "name": "TEST_SETTING"}])
         self.activate.assert_called_once_with(TEST, account_id=self.account, strategy="percentage",
                                               versions=[{"version_id": self.new, "percentage": 100}])
@@ -92,6 +104,13 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(self.run_update())
         self.assertFalse(self.config["searchConfigured"])
         self.assertEqual(self.activate.call_count, 1)
+
+    def test_unavailable_organizer_policy_rolls_back(self):
+        self.policy = {"organizerPolicy": "unavailable"}
+        with self.assertRaisesRegex(FlightError, "restored"):
+            self.run_update()
+        self.assertEqual([args.kwargs["versions"][0]["version_id"] for args in self.activate.call_args_list],
+                         [self.new, self.old])
 
     def test_unhealthy_rolls_back_only_if_our_version_is_still_active(self):
         self.health["projectBudgetVersion"] = None

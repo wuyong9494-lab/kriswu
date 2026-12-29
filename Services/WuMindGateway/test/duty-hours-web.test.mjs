@@ -46,7 +46,7 @@ function boot(client, hash) {
   };
   const storage = new Map(), sent = [];
   runInNewContext(client, {
-    document: { getElementById }, location: { pathname: path, hash },
+    document: { getElementById }, location: { origin, pathname: path, hash }, URL,
     crypto, TextEncoder, AbortController, clearTimeout, setTimeout,
     window: { crypto, TextEncoder, AbortController, addEventListener() {} },
     localStorage: { getItem:k => storage.get(k), setItem:(k,v) => storage.set(k,v) },
@@ -58,6 +58,27 @@ function boot(client, hash) {
   return { getElementById, elements, storage, sent };
 }
 
+test("an interrupted download offers retry before the main client can start", async () => {
+  const html = await dutyHoursPage(origin).text();
+  const early = html.match(/<script id="openingGuard" nonce="([^"]+)">([\s\S]+?)<\/script>/);
+  assert.ok(early && html.includes('<script nonce="' + early[1] + '">'));
+  assert.ok(html.indexOf(early[0]) < html.indexOf('id="identity"'));
+  for (const ready of [true,false]) {
+    let timer, reloads = 0;
+    const el = {opening:{hidden:false},retryOpening:{hidden:true},openingMessage:{}};
+    runInNewContext(early[2], {document:{getElementById:id=>el[id]},
+      window:{setTimeout:f=>{timer=f;}}, location:{reload:()=>{reloads++;}}});
+    el.opening.hidden = ready;
+    timer();
+    assert.equal(el.retryOpening.hidden, ready);
+    if (!ready) {
+      assert.match(el.openingMessage.textContent,/检查网络/);
+      el.retryOpening.onclick();
+      assert.equal(reloads,1);
+    }
+  }
+});
+
 test("stripped links stop before collecting identity, with recovery instructions", async () => {
   const client = script(await dutyHoursPage(origin).text());
   for (const fragment of ["", "#", "#" + secret.slice(1), "#" + secret + "?fake"]) {
@@ -66,6 +87,49 @@ test("stripped links stop before collecting identity, with recovery instructions
     assert.match(elements.status.textContent, /完整链接/);
     assert.equal(sent.length + storage.size, 0);
   }
+});
+
+test("only complete invitations with known WeChat suffixes reach the identity step", async () => {
+  const client = script(await dutyHoursPage(origin).text());
+  const valid = ["?from=groupmessage", "&from=timeline&isappinstalled=1",
+    "?from=singlemessage&isappinstalled=0#wechat_redirect", "#wechat_redirect"];
+  for (const suffix of valid) {
+    const { elements, storage, sent } = boot(client, "#" + secret + suffix);
+    assert.equal(elements.login.hidden,false);
+    assert.equal(elements.open.disabled,false);
+    assert.equal(sent.length + storage.size,0);
+  }
+  for (const suffix of ["0","?from=unknown","&from=groupmessage&next=x","#wechat_redirect1"]) {
+    const { elements } = boot(client,"#" + secret + suffix);
+    assert.equal(elements.login.hidden,true);
+  }
+});
+
+test("recovery accepts the same exact task only, never uploads the pasted message", async () => {
+  const client = script(await dutyHoursPage(origin).text());
+  const { elements, storage, sent, getElementById:$ } = boot(client, "");
+  assert.equal(elements.restore.hidden,false);
+  const full = origin + path + "#" + secret;
+  for (const invalid of ["",secret,origin + path + "?invite=" + secret,full.slice(0,-1),
+    full.replace(id,random()),full.replace(origin,"https://unrelated.invalid"),
+    full.replace("https://","https://name@"),full + "\n" + full]) {
+    $("inviteText").value = invalid;
+    $("restoreLink").onclick();
+    assert.equal(elements.login.hidden,true);
+    assert.equal($("inviteText").value,"");
+  }
+  $("inviteText").value = "测试工时填报\n请按时提交\n" + full + "?from=groupmessage";
+  $("restoreLink").onclick();
+  assert.equal(elements.restore.hidden,true);
+  assert.equal(elements.login.hidden,false);
+  assert.equal($("inviteText").value,"");
+  assert.equal(sent.length + storage.size,0);
+  $("name").value = "测试人员";
+  $("employee").value = "0012";
+  await elements.identity.onsubmit({preventDefault() {}});
+  assert.equal(sent.length,1);
+  assert.ok(!JSON.stringify([sent,[...storage]]).includes(secret));
+  assert.ok(sent[0].body.proof === createHash("sha256").update("proof:" + secret + ":测试人员:0012").digest("hex"));
 });
 
 test("only the proof and scoped device token accompany a form request; leading zeros survive", async () => {
@@ -100,7 +164,13 @@ for (const profile of ["Chrome","WeChat"]) {
     t => employeeWorkflow(t,"chromium",process.env.HOURS_CHROMIUM,profile));
 }
 
-async function employeeWorkflow(t,engine,executablePath,android) {
+for (const count of [1,12]) {
+  test("Month navigation · " + count + " columns · " + employeeEngine,
+    { skip: !executablePath, timeout: 25000 },
+    t => employeeWorkflow(t,employeeEngine,executablePath,null,count));
+}
+
+async function employeeWorkflow(t,engine,executablePath,android,monthCount) {
   const playwright = createRequire(import.meta.url)("playwright");
   const browserType = playwright[engine];
   const { DatabaseSync } = await import("node:sqlite");
@@ -135,7 +205,9 @@ async function employeeWorkflow(t,engine,executablePath,android) {
   const single = [{code:"OTHER",title:"第二人的项目",start:"",end:""}];
   await manage("create", {deadline:Math.floor(Date.now()/1000)+3600, members:[
     {ref,proof,box,count:7},{ref:secondRef,proof:secondProof,box:seal(secondKey,single),count:1}],
-    months:[{key:"2026-11",days:21},{key:"2026-12",days:23}]});
+    months:monthCount ? Array.from({length:monthCount},(_,i) => ({
+      key:new Date(Date.UTC(2026,10+i,1)).toISOString().slice(0,7),days:21
+    })) : [{key:"2026-11",days:21},{key:"2026-12",days:23}]});
   const browser = await browserType.launch({executablePath});
   t.after(() => browser.close());
   const wechat = android === "WeChat";
@@ -205,13 +277,56 @@ async function employeeWorkflow(t,engine,executablePath,android) {
     assert.deepEqual(problems,[]);
     return;
   }
-  await page.goto(origin + path + "#" + secret);
+  if (monthCount === 1) {
+    await page.goto(origin + path + "?from=groupmessage");
+    assert.ok(await page.isHidden("#login"));
+    await page.fill("#inviteText","本月工时\n" + origin + path + "#" + secret);
+    await page.tap("#restoreLink");
+    assert.equal(await page.inputValue("#inviteText"),"");
+    assert.ok(await page.isHidden("#restore"));
+    assert.equal(await page.evaluate(() => location.hash),"");
+  } else {
+    await page.goto(origin + path + "#" + secret + (monthCount === 12 ? "?from=groupmessage&isappinstalled=0" : ""));
+  }
+  await page.waitForFunction(() => document.querySelector(".brand img").naturalWidth > 0);
+  assert.ok(await page.isHidden("#opening"));
   assert.deepEqual(await page.locator(".brand img").evaluate(img => [img.naturalWidth,img.naturalHeight]),[320,320]);
   await fits();
   await open();
   await page.waitForSelector("#edit");
   await fits();
   assert.equal(await page.locator("#entries img").count(),0);
+  const tabs = page.locator("#monthStrip button");
+  if (monthCount) {
+    assert.equal(await tabs.count(),monthCount);
+    assert.equal(await page.isDisabled("#openMonths"),monthCount === 1);
+    assert.equal(await page.isVisible("#monthStrip"),monthCount > 1);
+    if (monthCount > 1) {
+      assert.match(await tabs.first().innerText(),/2026年11月/);
+      await page.click("#searchToggle");
+      await page.fill("#filter","P003");
+      await page.tap("#openMonths");
+      await page.tap("#months button:last-child");
+      assert.equal(await page.inputValue("#filter"),"");
+      assert.match(await page.innerText("#monthLabel"),/2027年10月/);
+      assert.equal(await tabs.last().getAttribute("aria-pressed"),"true");
+      assert.ok(await tabs.last().evaluate(el => el.getBoundingClientRect().right <= innerWidth + 1));
+      await fits();
+      await tabs.first().tap();
+      assert.match(await page.innerText("#monthLabel"),/2026年11月/);
+    }
+    assert.equal(submissions,0);
+    assert.deepEqual(problems,[]);
+    return;
+  }
+  assert.equal(await tabs.count(),2);
+  assert.ok(await tabs.first().isVisible());
+  assert.equal(await tabs.first().getAttribute("aria-pressed"),"true");
+  await tabs.last().tap();
+  assert.match(await page.innerText("#monthLabel"),/2026年12月/);
+  await tabs.first().tap();
+  assert.equal(await page.innerText("#dialTotal"),"0");
+  assert.equal(submissions,0);
   const fields = page.locator("#entries .project");
   const edit = async (row,value) => {
     await row.click();
@@ -319,6 +434,12 @@ async function employeeWorkflow(t,engine,executablePath,android) {
   assert.equal(submissions,0);
   await page.click("#send");
   await page.waitForSelector("#done");
+  const reviewTabs = page.locator("#reviewMonths button");
+  assert.equal(await reviewTabs.count(),2);
+  const submittedBeforeJump = submissions;
+  await reviewTabs.last().tap();
+  assert.match(await page.evaluate(()=>document.activeElement.textContent),/2026年12月/);
+  assert.equal(submissions,submittedBeforeJump);
   assert.equal(submissions,1);
   assert.equal(await draftCount(),0);
   const member = (await manage("status")).members.find(m=>m.ref===ref);
@@ -559,6 +680,9 @@ async function androidEmployee({page,wechat,fits,stored,draftCount}) {
   await page.goto(origin + path + "#" + secret);
   assert.ok(await page.evaluate(()=>navigator.maxTouchPoints > 0 && /Android/.test(navigator.userAgent)));
   await open();
+  await page.tap("#monthStrip button:last-child");
+  assert.match(await page.innerText("#monthLabel"),/2026年12月/);
+  await page.tap("#monthStrip button:first-child");
   await first.tap();
   assert.equal(await page.locator("#daySheet").evaluate(d=>d.classList.contains("fallback")),wechat);
   await tapDigit("8");
