@@ -195,23 +195,27 @@ private final class HoursDesk: ObservableObject {
         exportDirectory = nil
     }
 
-    func invite(_ task: Item, remind: Bool = false, copy: Bool = false) {
-        guard !busy, let client = connection, !task.closed, task.status != nil else { return }
+    enum LinkAction { case share, copy, remind }
+
+    func invite(_ task: Item, _ action: LinkAction) {
+        guard !busy, activeID == task.id, let client = connection, !task.closed, task.status != nil else { return }
         do {
             try client.validate()
-            guard let secret = Keychain.connectorToken(for: DutyHoursFiles.keyID(client.scope, task.id)) else {
+            guard let secret = Keychain.connectorToken(for: DutyHoursFiles.keyID(client.scope, task.id)), !secret.isEmpty else {
                 throw Item.Failure.local
             }
             let address = client.origin + "/hours/" + task.id + "#" + secret
-            if copy {
+            switch action {
+            case .copy:
                 UIPasteboard.general.setItems([[UTType.plainText.identifier: address]],
                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(180)])
                 ToastCenter.shared.show("链接已复制，3 分钟内可粘贴", style: .success)
-                return
+            case .share, .remind:
+                let header = action == .remind ? "请尚未提交或已退回的同事及时填报" : "请大家按项目填写出勤天数"
+                let extra = task.enhanced ? "缺项目请点「添加项目」，离职人员请核对离职时间。" : ""
+                // Keep the complete link, including its fragment, in one text item for WeChat.
+                share = Share(content: "\(task.title)\n\(header)，截止 \(task.deadline.formatted(date: .abbreviated, time: .shortened))。请在微信中输入本人姓名和工号。\(extra)链接请勿外传。\n\(address)")
             }
-            let header = remind ? "请尚未提交或已退回的同事及时填报" : "请大家按项目填写出勤天数"
-            let extra = task.enhanced ? "缺项目请点「添加项目」，离职人员请核对离职时间。" : ""
-            share = Share(content: "\(task.title)\n\(header)，截止 \(task.deadline.formatted(date: .abbreviated, time: .shortened))。请在微信中输入本人姓名和工号。\(extra)链接请勿外传。\n\(address)")
         } catch { handle(error) }
     }
 }
@@ -346,6 +350,7 @@ private struct HoursDetail: View {
     @ObservedObject var desk: HoursDesk
     let task: DutyHoursCollection
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var filter = Filter.all
     @State private var search = ""
     @State private var decision: Decision?
@@ -388,10 +393,11 @@ private struct HoursDetail: View {
                         if task.status != nil && !task.expired {
                             Button("刷新汇总") { Task { await desk.perform("status") } }
                             if !task.closed {
-                                Button("复制群链接") { desk.invite(task, copy: true) }
+                                Button("分享群链接") { desk.invite(task, .share) }
+                                Button("复制群链接") { desk.invite(task, .copy) }
                             }
                             if !task.closed && !task.pending.isEmpty {
-                                Button("分享催报通知") { desk.invite(task, remind: true) }
+                                Button("分享催报通知") { desk.invite(task, .remind) }
                             }
                             if task.status?.closed != true {
                                 Button("延长截止时间") {
@@ -559,13 +565,18 @@ private struct HoursDetail: View {
     }
 
     private var actions: some View {
-        VStack(spacing: 10) {
+        let layout = textSize >= .xLarge ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+        return VStack(spacing: 8) {
             Button { Task { await desk.showTable() } } label: {
                 Label("查看填报表", systemImage: "tablecells").frame(maxWidth: .infinity, minHeight: 44)
             }.buttonStyle(.borderedProminent).accessibilityIdentifier("hours.table")
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { fileActions.fixedSize(horizontal: true, vertical: false) }
-                VStack(spacing: 8) { fileActions }
+            layout {
+                taskButton("导出 Excel", icon: "square.and.arrow.down") { prepareExport() }
+                    .accessibilityIdentifier("hours.export")
+                if !task.closed {
+                    taskButton("分享群链接", icon: "square.and.arrow.up") { desk.invite(task, .share) }
+                        .accessibilityIdentifier("hours.share")
+                }
             }
             if !task.enhanced && !task.closed {
                 Button("启用新项目与离职填报") { decision = .enhance }
@@ -574,15 +585,20 @@ private struct HoursDetail: View {
         }.disabled(desk.busy)
     }
 
-    @ViewBuilder private var fileActions: some View {
-        Button { prepareExport() } label: {
-            Label("导出 Excel", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity, minHeight: 40)
-        }.buttonStyle(.bordered).accessibilityIdentifier("hours.export")
-        if !task.closed {
-            Button { desk.invite(task) } label: {
-                Label("分享填报链接", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 40)
-            }.buttonStyle(.bordered)
+    private func taskButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).imageScale(.small).accessibilityHidden(true)
+                Text(title).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(DS.Palette.accent)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(DS.Palette.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder private func participant(_ person: DutyHoursCollection.Participant) -> some View {
