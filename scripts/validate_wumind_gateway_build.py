@@ -34,6 +34,9 @@ def validate(env):
     config = env.get("CONFIGURATION")
     if config not in {"Debug", "Testing", "Release"}:
         raise ValueError()
+    if config != "Testing" and (env.get("DUTY_HOURS_WECHAT_URL", "").strip() or
+                                 "HOURS_CLOUDBASE_TRIAL" in env.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split()):
+        raise ValueError()
     release = config == "Release"
     active_key = "WUMIND_PRODUCTION_GATEWAY_URL" if release else "WUMIND_TEST_GATEWAY_URL"
     other_key = "WUMIND_TEST_GATEWAY_URL" if release else "WUMIND_PRODUCTION_GATEWAY_URL"

@@ -3,6 +3,41 @@ import CryptoKit
 
 private typealias HoursError = DutyHoursCollection.Failure
 
+#if HOURS_CLOUDBASE_TRIAL
+private enum DutyHoursWeChat {
+    static let deadlineLimit = Date(timeIntervalSince1970: 1_811_520_000) // 2027-05-29 00:00 Asia/Shanghai
+    static var invalidDeadline: DutyHoursConnection.Problem {
+        .init(errorDescription: "请选择未来 180 天内的截止时间。微信体验环境最晚可选北京时间 2027 年 5 月 28 日 23:59。")
+    }
+
+    static func base() throws -> String {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "DutyHoursWeChatURL") as? String,
+              value == "https://causal-kiwi-d1gnar819bb5e9a9b-1302433079.ap-shanghai.app.tcloudbase.com/collect"
+        else { throw DutyHoursConnection.Problem(errorDescription: "微信填报地址未配置，请联系管理员检查测试包。") }
+        return value
+    }
+
+    struct Authorization: Encodable {
+        let action: String
+        let id: String
+        let digest: String
+    }
+
+    struct Ticket: Decodable {
+        let grant: String
+        var valid: Bool {
+            guard grant.utf8.count <= 1024 else { return false }
+            let parts = grant.split(separator: ".", omittingEmptySubsequences: false)
+            return parts.count == 2 && parts.allSatisfy { part in
+                !part.isEmpty && part.utf8.allSatisfy {
+                    (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
+                }
+            }
+        }
+    }
+}
+#endif
+
 struct DutyHoursImport: Sendable {
     let workbook: DutyHoursWorkbook
     let file: Data
@@ -33,6 +68,14 @@ struct DutyHoursImport: Sendable {
 }
 
 enum DutyHoursFiles {
+    static func deadlines(from start: Date, weChat: Bool) -> ClosedRange<Date> {
+        var end = Date().addingTimeInterval(179 * 86400)
+        #if HOURS_CLOUDBASE_TRIAL
+        if weChat { end = min(end, DutyHoursWeChat.deadlineLimit.addingTimeInterval(-60)) }
+        #endif
+        return start...max(start, end)
+    }
+
     static func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -41,6 +84,13 @@ enum DutyHoursFiles {
     }
 
     static func prepare(_ source: DutyHoursImport, deadline: Date, scope: String) throws -> DutyHoursCollection {
+        #if HOURS_CLOUDBASE_TRIAL
+        guard deadline < DutyHoursWeChat.deadlineLimit else { throw DutyHoursWeChat.invalidDeadline }
+        _ = try DutyHoursWeChat.base()
+        let useWeChat: Bool? = true
+        #else
+        let useWeChat: Bool? = nil
+        #endif
         guard deadline.timeIntervalSinceNow > 0, deadline.timeIntervalSinceNow < 180 * 86400 else {
             throw HoursError.deadline
         }
@@ -67,7 +117,7 @@ enum DutyHoursFiles {
                                                         deadline: Int(deadline.timeIntervalSince1970), members: members)
         guard try JSONEncoder().encode(invitation).count <= 1_500_000 else { throw HoursError.limit }
         var item = DutyHoursCollection(invitation: invitation, participants: people, created: Date(),
-                                      digest: source.digest, originalName: source.name)
+                                      digest: source.digest, originalName: source.name, useWeChat: useWeChat)
         try item.index(source.workbook)
         let folder = try directory(scope)
         let original = folder.appendingPathComponent(id + ".xlsx")
@@ -105,6 +155,10 @@ enum DutyHoursFiles {
         for url in names where url.pathExtension == "json" {
             do {
                 let item = try JSONDecoder().decode(DutyHoursCollection.self, from: Data(contentsOf: url))
+                #if !HOURS_CLOUDBASE_TRIAL
+                // Keep test records on disk. Never open or reroute them in a release build.
+                guard item.useWeChat != true else { throw HoursError.local }
+                #endif
                 guard item.id + ".json" == url.lastPathComponent, item.id.count == 32,
                       item.id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
                 else { throw HoursError.local }
@@ -208,6 +262,22 @@ struct DutyHoursConnection: Sendable {
               WuMindStore.shared.gatewayBaseURL == origin else { throw HoursError.account }
     }
 
+    @MainActor
+    func invitationAddress(_ item: DutyHoursCollection, secret: String) throws -> String {
+        try validate()
+        func isHex(_ value: String, count: Int) -> Bool {
+            value.utf8.count == count && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }
+        guard isHex(item.id, count: 32), isHex(secret, count: 64) else { throw HoursError.local }
+        let path = "/" + item.id + "#" + secret
+        guard item.useWeChat == true else { return origin + "/hours" + path }
+        #if HOURS_CLOUDBASE_TRIAL
+        return try DutyHoursWeChat.base() + path
+        #else
+        throw HoursError.server
+        #endif
+    }
+
     private struct Action: Encodable {
         let format = 2
         let id: String
@@ -295,7 +365,7 @@ struct DutyHoursConnection: Sendable {
             guard !row.returned, let text = row.extrasBox else { continue }
             guard let person = item.participants.first(where: { $0.id == row.ref }) else { throw HoursError.mismatch }
             if let old = item.submission(person), old.version == row.version, old.extrasBox == text,
-               old.values == row.values, old.addedCount == row.addedCount, !old.returned {
+               old.values == row.values, old.addedCount == row.addedCount, !old.returned, old.unreadable != true {
                 row.changes = old.changes
                 row.reviewNotes = old.reviewNotes
                 row.unreadable = old.unreadable
@@ -323,14 +393,28 @@ struct DutyHoursConnection: Sendable {
         return next
     }
 
-    func update(_ item: DutyHoursCollection, action: String, ref: String? = nil, extensionDate: Date? = nil,
-                rollover: DutyHoursRollover? = nil) async throws -> DutyHoursCollection {
-        try await validate()
+    private func gatewayRequest(_ action: String, body: Data, timeout: TimeInterval = 30) throws -> URLRequest {
         guard let url = URL(string: origin + "/v1/hours/" + action) else { throw HoursError.server }
-        var request = URLRequest(url: url, timeoutInterval: 30)
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        return request
+    }
+
+    func update(_ item: DutyHoursCollection, action: String, ref: String? = nil, extensionDate: Date? = nil,
+                rollover: DutyHoursRollover? = nil) async throws -> DutyHoursCollection {
+        try await validate()
+        guard ["create", "enhance", "status", "close", "return", "delete", "extend"].contains(action)
+        else { throw HoursError.server }
+        #if HOURS_CLOUDBASE_TRIAL
+        if item.useWeChat == true && action == "extend" {
+            guard let date = extensionDate, date < DutyHoursWeChat.deadlineLimit else { throw DutyHoursWeChat.invalidDeadline }
+        }
+        #else
+        guard item.useWeChat != true else { throw HoursError.server }
+        #endif
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var versions: [String: Int]?
@@ -341,17 +425,26 @@ struct DutyHoursConnection: Sendable {
         let command = Action(id: item.id, ref: ref, version: item.status?.members.first { $0.ref == ref }?.version,
                              deadline: action == "close" ? item.status?.deadline : extensionDate.map { Int($0.timeIntervalSince1970) },
                              versions: versions)
+        let body: Data
         switch action {
         case "create":
             var invitation = item.invitation
             invitation.format = 2
-            request.httpBody = try encoder.encode(invitation)
-        case "enhance": request.httpBody = try enhancement(item, rollover: rollover)
-        default: request.httpBody = try encoder.encode(command)
+            body = try encoder.encode(invitation)
+        case "enhance": body = try enhancement(item, rollover: rollover)
+        default: body = try encoder.encode(command)
         }
         let bytes: Data
         do {
-            bytes = try await send(request, action: action)
+            if item.useWeChat == true {
+                #if HOURS_CLOUDBASE_TRIAL
+                bytes = try await collect(action: action, id: item.id, body: body)
+                #else
+                throw HoursError.server
+                #endif
+            } else {
+                bytes = try await send(gatewayRequest(action, body: body), action: action)
+            }
         } catch RequestFailure.missing {
             // A never-confirmed create may have failed before reaching the server.
             if action == "delete", item.status == nil { return item }
@@ -370,12 +463,7 @@ struct DutyHoursConnection: Sendable {
 
     /// Confirm the organizer grant before opening any local history or workbook.
     func verifyAccess() async throws {
-        guard let url = URL(string: origin + "/v1/hours/access") else { throw HoursError.server }
-        var request = URLRequest(url: url, timeoutInterval: 12)
-        request.httpMethod = "POST"
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data("{}".utf8)
+        let request = try gatewayRequest("access", body: Data("{}".utf8), timeout: 12)
         let bytes = try await send(request, action: "access")
         guard (try? JSONDecoder().decode([String: Bool].self, from: bytes))?["organizer"] == true else {
             throw HoursError.permission
@@ -385,6 +473,28 @@ struct DutyHoursConnection: Sendable {
     private enum RequestFailure: Error { case missing }
 
     #if HOURS_CLOUDBASE_TRIAL
+    /// Bind the grant to these exact bytes. In particular, never encrypt or
+    /// encode a second copy of an enhancement after requesting its grant.
+    private func collect(action: String, id: String, body: Data) async throws -> Data {
+        let base = try DutyHoursWeChat.base()
+        guard let url = URL(string: base + "/manage/" + action) else { throw HoursError.server }
+        let payload = DutyHoursWeChat.Authorization(action: action, id: id, digest: DutyHoursFiles.hash(body))
+        let proof = try gatewayRequest("wx-grant", body: JSONEncoder().encode(payload), timeout: 12)
+        let response = try await send(proof, action: "wx-grant")
+        guard response.count <= 2048, let ticket = try? JSONDecoder().decode(DutyHoursWeChat.Ticket.self, from: response),
+              ticket.valid else { throw Problem(errorDescription: "无法验证微信收表授权，请重新刷新任务。") }
+
+        // Construct a separate request. Never forward gateway headers, credentials
+        // or cookies, follow a redirect or retry a write via a different service.
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.httpShouldHandleCookies = false
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(ticket.grant, forHTTPHeaderField: "X-Hours-Grant")
+        request.httpBody = body
+        return try await transport(request, action: action, collecting: true)
+    }
+
     // Bind each request to this installation's Testing gateway. Do not attach
     // a general-purpose administrator header or look up a legacy unbound key.
     @MainActor
@@ -392,9 +502,10 @@ struct DutyHoursConnection: Sendable {
         try validate()
         guard origin == WuMindGatewayConfiguration.bundledAddress(),
               request.httpMethod == "POST", request.url?.absoluteString == origin + "/v1/hours/" + action,
-              ["access", "create", "enhance", "status", "close", "return", "delete", "extend"].contains(action),
+              ["access", "wx-grant", "create", "enhance", "status", "close", "return", "delete", "extend"].contains(action),
               let authorization = request.value(forHTTPHeaderField: "Authorization"),
               authorization == "Bearer " + token, let body = request.httpBody else { throw HoursError.server }
+        if action == "wx-grant" { return request }
         // Named organizers use just their authenticated WuMind session.
         guard let credential = Keychain.wuMindGatewayAdminSecret(for: origin)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !credential.isEmpty else { return request }
@@ -414,10 +525,16 @@ struct DutyHoursConnection: Sendable {
         #if HOURS_CLOUDBASE_TRIAL
         let request = try await authorizedRequest(request, action: action)
         #endif
+        return try await transport(request, action: action, collecting: false)
+    }
+
+    private func transport(_ request: URLRequest, action: String, collecting: Bool) async throws -> Data {
         try await validate()
+        try Task.checkCancellation()
         guard let url = request.url else { throw HoursError.server }
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
+        config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
         let client = URLSession(configuration: config, delegate: DutyHoursNoRedirect(), delegateQueue: nil)
@@ -425,6 +542,23 @@ struct DutyHoursConnection: Sendable {
         let (bytes, raw) = try await client.data(for: request)
         try await validate()
         guard let http = raw as? HTTPURLResponse, http.url == url else { throw HoursError.network }
+        #if HOURS_CLOUDBASE_TRIAL
+        if collecting {
+            if http.statusCode == 401 || http.statusCode == 403 {
+                throw Problem(errorDescription: "微信收表授权失效，请刷新任务后重试。")
+            }
+            // An upstream 404 or HTML warning is not confirmation that an
+            // unacknowledged task can safely be removed from this device.
+            guard http.value(forHTTPHeaderField: "X-Hours-Result") == "collection-v1" else {
+                throw Problem(errorDescription: "暂时无法确认微信收表结果，请稍后刷新原任务。")
+            }
+            if http.statusCode == 400 && (action == "create" || action == "extend") {
+                throw DutyHoursWeChat.invalidDeadline
+            }
+        } else if action == "wx-grant" && (http.statusCode == 404 || http.statusCode == 503) {
+            throw Problem(errorDescription: "微信收表授权服务未就绪，请联系管理员。")
+        }
+        #endif
         switch http.statusCode {
         case 200...299: break
         case 400 where action == "extend": throw HoursError.deadline

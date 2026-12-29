@@ -99,6 +99,9 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     private(set) var catalogCount: Int?
     private(set) var reviewMarks: [String: ReviewMark]?
     private(set) var projectWarnings: [String: [String]]?
+    /// Persist the collecting service alongside the encrypted creation payload.
+    /// An absent flag belongs to the original gateway, even after an upgrade.
+    private(set) var useWeChat: Bool?
 
     var id: String { invitation.id }
     var deadline: Date { Date(timeIntervalSince1970: TimeInterval(status?.deadline ?? invitation.deadline)) }
@@ -160,6 +163,12 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     func submission(_ person: Participant) -> Submission? {
         status?.members.first { $0.ref == person.id }
     }
+    // Historical overages remain visible for correction. They must not be
+    // approved as valid just because a previous client allowed them.
+    func exceedsLimit(_ item: Submission) -> Bool {
+        item.accepted && months.indices.contains { item.hundredths($0) > months[$0].days * 100 }
+    }
+
     func needsReview(_ person: Participant) -> Bool {
         guard let item = submission(person), !item.returned else { return false }
         if item.unreadable == true { return true }
@@ -198,7 +207,9 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         }
         for (i, month) in months.enumerated() {
             let actual = item.hundredths(i)
-            if actual != month.days * 100 {
+            if actual > month.days * 100 {
+                reasons.insert("\(month.key) 超出 \(month.days) 天上限，请退回修改", at: 0)
+            } else if actual != month.days * 100 {
                 let days = actual % 100 == 0 ? String(actual / 100) : String(Double(actual) / 100)
                 reasons.append("\(month.key) 实填 \(days) 天，原表 \(month.days) 天")
             }
@@ -208,7 +219,7 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
 
     func reviewedAt(_ person: Participant) -> Date? {
         guard let mark = reviewMarks?[person.id], let item = submission(person), item.accepted,
-              mark.version == item.version, mark.submittedAt == item.submittedAt else { return nil }
+              !exceedsLimit(item), mark.version == item.version, mark.submittedAt == item.submittedAt else { return nil }
         return mark.date
     }
 
@@ -218,6 +229,7 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         guard participants.contains(person), let item = submission(person), item.accepted, version > 0,
               version == item.version, !reviewReasons(person).isEmpty else { throw Failure.staleReview }
         if approved {
+            guard !exceedsLimit(item) else { throw Failure.staleReview }
             if isReviewed(person) { return }
             if reviewMarks == nil { reviewMarks = [:] }
             reviewMarks?[person.id] = ReviewMark(version: version, submittedAt: item.submittedAt, date: Date())
@@ -228,7 +240,8 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     }
 
     func changedParticipants(since previous: Self) -> [Participant] {
-        guard id == previous.id, digest == previous.digest, months == previous.months else { return participants }
+        guard id == previous.id, digest == previous.digest, months == previous.months,
+              (useWeChat == true) == (previous.useWeChat == true) else { return participants }
         return participants.filter { person in
             !previous.participants.contains(person) || submission(person) != previous.submission(person)
         }
@@ -389,15 +402,14 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         var notes: [String] = []
         if !change.departure.isEmpty && profile.departure.isEmpty { notes.append("新增离职日期") }
         var codes = Set(profile.projects.map { Self.codeKey($0.code) })
-        for (index, project) in change.additions.enumerated() {
+        for project in change.additions {
             let key = Self.codeKey(project.code)
             guard !key.isEmpty, codes.insert(key).inserted,
                   !project.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   project.code.count <= 64, project.title.count <= 120,
                   (project.code + project.title).rangeOfCharacter(from: .controlCharacters) == nil,
                   Self.validDate(project.start), Self.validDate(project.end),
-                  project.end.isEmpty || project.start <= project.end,
-                  values[profile.projects.count + index].contains(where: { $0 > 0 }) else { throw Failure.mismatch }
+                  project.end.isEmpty || project.start <= project.end else { throw Failure.mismatch }
             if let canonical = catalog[key] {
                 guard canonical == project else { throw Failure.mismatch }
             } else {
@@ -473,7 +485,7 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
 
     var exportKind: ExportKind {
         if expired && status?.closed != true { return .cached }
-        return complete ? .full : .progress
+        return complete && status?.members.contains(where: exceedsLimit) == false ? .full : .progress
     }
 
     var exportName: String {

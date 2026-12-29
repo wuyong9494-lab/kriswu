@@ -38,7 +38,9 @@ class TestArchivePreflight(unittest.TestCase):
     def test_verified_origin_belongs_only_to_testing(self):
         project = (flight.Path(__file__).resolve().parents[1] / "project.yml").read_text()
         self.assertEqual(project.count(flight.TEST_ORIGIN), 1)
+        self.assertEqual(project.count(flight.WECHAT_URL), 1)
         testing = project.split("        Testing:\n", 1)[1].split("        Release:\n", 1)[0]
+        self.assertIn(f'DUTY_HOURS_WECHAT_URL: "{flight.WECHAT_URL}"', testing)
         self.assertIn(f'WUMIND_TEST_GATEWAY_URL: "{flight.TEST_ORIGIN}"', testing)
 
     def test_gateway_admin_policy_requires_unauthenticated_401_without_redirect(self):
@@ -93,7 +95,8 @@ class TestArchivePreflight(unittest.TestCase):
         self.assertEqual(project.count("HOURS_CLOUDBASE_TRIAL"), 1)
         testing = project.split("        Testing:\n", 1)[1].split("        Release:\n", 1)[0]
         self.assertIn("HOURS_CLOUDBASE_TRIAL", testing)
-        self.assertNotIn("app.tcloudbase.com", project)
+        self.assertNotIn("app.tcloudbase.com", project.replace(testing, ""))
+        self.assertIn(flight.WECHAT_URL, testing)
 
     def test_only_an_independent_test_api_can_be_probed(self):
         self.assertEqual(flight.testing_url(self.env), self.base)
@@ -143,6 +146,12 @@ class TestArchivePreflight(unittest.TestCase):
                 flight.check_archive(env, "Memory.app/Info.plist")
 
         check(info)
+        testing = dict(self.env, WUMIND_TEST_GATEWAY_URL=flight.TEST_ORIGIN)
+        actual = dict(info, WuMindGatewayURL=flight.TEST_ORIGIN)
+        check(dict(actual, DutyHoursWeChatURL=flight.WECHAT_URL), testing)
+        for invalid in ("", flight.WECHAT_URL+"/", flight.TEST_ORIGIN):
+            with self.assertRaises(flight.FlightError):
+                check(dict(actual, DutyHoursWeChatURL=invalid), testing)
         pinned = dict(self.env, GITHUB_SHA="a" * 40)
         check(dict(info, ArenaCommitSHA=pinned["GITHUB_SHA"]), pinned)
         for plist in (info, dict(info, ArenaCommitSHA="b" * 40)):

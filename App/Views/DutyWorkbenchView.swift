@@ -11,6 +11,7 @@ struct DutyWorkbenchCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var notificationStatus: UNAuthorizationStatus?
     let now: Date
+    let active: DutyWorkbench.Window?
 
     private func telemetryNames(on day: DayKey) -> String? {
         let names = store.dayRoster(day)
@@ -19,44 +20,46 @@ struct DutyWorkbenchCard: View {
         return names.isEmpty ? nil : names.joined(separator: "、")
     }
 
+    // 当前班与上一班只查今天和昨天。仅在确实要显示「下次接班」时筛选未来已发布的排班。
+    private func nextWindow(today: DayKey) -> DutyWorkbench.Window? {
+        let known = store.mySchedule.filter { day, _ in
+            day >= today && (day == today || store.schedule[day] != nil || store.publishedDays.contains(day))
+        }
+        return DutyWorkbench.next(atOrAfter: now, schedule: known, matcher: store.matcher,
+                                  handover: store.settings.dutyStart, calendar: .app)
+    }
+
     var body: some View {
         let today = DayKey(date: now, calendar: .app)
-        let knownSchedule = store.mySchedule.filter { day, _ in
-            day <= today || store.schedule[day] != nil || store.publishedDays.contains(day)
-        }
-        let active = DutyWorkbench.current(now: now, schedule: knownSchedule, matcher: store.matcher,
-                                           handover: store.settings.dutyStart, calendar: .app)
-        let previous = DutyWorkbench.window(on: today.adding(days: -1), schedule: knownSchedule,
-                                             matcher: store.matcher, handover: store.settings.dutyStart, calendar: .app)
+        let handoff = active ?? DutyWorkbench.window(on: today.adding(days: -1), schedule: store.mySchedule,
+                                                       matcher: store.matcher, handover: store.settings.dutyStart,
+                                                       calendar: .app)
             .flatMap { $0.end <= now ? $0 : nil }
-        let next = DutyWorkbench.next(atOrAfter: active?.end ?? now, schedule: knownSchedule,
-                                      matcher: store.matcher, handover: store.settings.dutyStart, calendar: .app)
         let taskDay = active?.day ?? today
         let tasks = store.liveTaskRecord(on: taskDay)
-        let handoff = active ?? previous
         let canPrepareHandoff = handoff.map(allPlanRecipientsConfirmed) ?? false
         let todayTelemetry = telemetryNames(on: today)
         let tomorrowTelemetry = telemetryNames(on: today.adding(days: 1))
 
         VStack(alignment: .leading, spacing: DS.Space.s) {
-            // Compact telemetry & next-handover info bar (replaces redundant separate cards)
             if todayTelemetry != nil || tomorrowTelemetry != nil {
-                HStack(spacing: DS.Space.xs) {
-                    Image(systemName: "antenna.radiowaves.left.and.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(DS.Palette.accent)
-                    Text("遥测").font(.caption).foregroundStyle(DS.Palette.textSecondary)
-                    Text(todayTelemetry ?? "—")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(DS.Palette.accent.blended(with: DS.Palette.textPrimary, 0.35))
-                    if let tomorrowTelemetry {
-                        Text("· 明日").font(.caption).foregroundStyle(DS.Palette.textSecondary)
-                        Text(tomorrowTelemetry).font(.subheadline.weight(.medium)).foregroundStyle(DS.Palette.textSecondary)
+                AppActionRow {
+                    Label {
+                        Text("遥测  \(todayTelemetry ?? "—")")
+                            .font(DS.Font.headline)
+                            .foregroundStyle(DS.Palette.textPrimary)
+                    } icon: {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .foregroundStyle(DS.Palette.accent)
                     }
-                    Spacer(minLength: 0)
+                    if let tomorrowTelemetry {
+                        Text("明日  \(tomorrowTelemetry)")
+                            .font(DS.Font.callout)
+                            .foregroundStyle(DS.Palette.textSecondary)
+                    }
                 }
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
             }
 
             if let active {
@@ -64,13 +67,13 @@ struct DutyWorkbenchCard: View {
                            value: "\(dutyStamp(active.start)) – \(dutyStamp(active.end))")
             } else if let first = tasks?.todo.first {
                 compactRow(icon: "list.bullet.rectangle", title: "待办", value: first, iconColor: DS.Palette.warning)
-            } else if let next {
+            } else if let next = nextWindow(today: today) {
                 compactRow(icon: "clock", title: "下次接班",
                            value: "\(dutyStamp(next.start)) · \(next.label)")
             }
 
             // Primary + secondary quick action pills on one clean row (stacks on accessibility text sizes)
-            let actionLayout = typeSize.isAccessibilitySize
+            let actionLayout = typeSize >= .xxLarge
                 ? AnyLayout(VStackLayout(spacing: DS.Space.xs))
                 : AnyLayout(HStackLayout(spacing: DS.Space.xs))
             actionLayout {
@@ -107,7 +110,7 @@ struct DutyWorkbenchCard: View {
                         Label("交班卡", systemImage: "list.clipboard")
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
-                            .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
+                            .frame(maxWidth: typeSize >= .xxLarge ? .infinity : nil, minHeight: 44)
                             .background(DS.Palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 1))
                             .foregroundStyle(DS.Palette.textPrimary)
@@ -121,7 +124,7 @@ struct DutyWorkbenchCard: View {
                         Label("值班表", systemImage: "tablecells")
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
-                            .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
+                            .frame(maxWidth: typeSize >= .xxLarge ? .infinity : nil, minHeight: 44)
                             .background(DS.Palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 1))
                             .foregroundStyle(DS.Palette.textPrimary)
@@ -138,9 +141,6 @@ struct DutyWorkbenchCard: View {
             }
             if notificationStatus == .denied {
                 workLink("系统通知已关闭 · 查看诊断", "bell.slash") { DiagnosticsView() }
-            }
-            if store.syncLooksBroken {
-                workLink("排班同步可能过期 · 查看诊断", "exclamationmark.arrow.triangle.2.circlepath") { DiagnosticsView() }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -166,15 +166,22 @@ struct DutyWorkbenchCard: View {
     }
 
     private func compactRow(icon: String, title: String, value: String, iconColor: Color = DS.Palette.accent) -> some View {
-        HStack(spacing: DS.Space.xs) {
-            Image(systemName: icon)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(iconColor)
-            Text(title).font(.caption).foregroundStyle(DS.Palette.textSecondary)
-            Text(value).font(.subheadline.weight(.medium))
+        let row = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xxs))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: DS.Space.xs))
+        return row {
+            Label {
+                Text(title).foregroundStyle(DS.Palette.textSecondary)
+            } icon: {
+                Image(systemName: icon).foregroundStyle(iconColor)
+            }
+            .font(DS.Font.caption)
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+            Text(value)
+                .font(DS.Font.callout)
                 .foregroundStyle(DS.Palette.textPrimary)
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-            Spacer(minLength: 0)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }

@@ -78,6 +78,29 @@ final class DutyPageReviewTests: XCTestCase {
         ])
     }
 
+    func testTodayAtLargeTypeKeepsPrimaryActionsAndMetricsReachable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-screen", "today", "-rails.testDomain", UUID().uuidString,
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["today.toolbar.plan"].waitForExistence(timeout: 15))
+        for id in ["today.games", "today.shift.current", "today.shift.tomorrow", "weekly.report.home",
+                   "today.metrics.work", "today.metrics.duty", "today.metrics.rest", "today.metrics.next"] {
+            let button = app.buttons[id]
+            scrollToDutyControl(button, in: app)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, id)
+            XCTAssertGreaterThanOrEqual(button.frame.minX, app.frame.minX, id)
+            XCTAssertLessThanOrEqual(button.frame.maxX, app.frame.maxX, id)
+        }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "today-accessibility-metrics"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["today.metrics.next"].tap()
+        XCTAssertTrue(app.navigationBars["遥测轮转雷达"].waitForExistence(timeout: 8))
+    }
+
     func testTodayGamesVisibleWithoutScrolling() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }

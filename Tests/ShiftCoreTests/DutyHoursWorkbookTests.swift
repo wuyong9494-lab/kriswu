@@ -88,6 +88,21 @@ final class DutyHoursWorkbookTests: XCTestCase {
         XCTAssertFalse(sheet.contains(#"r="I5""#))
     }
 
+    func testAllZeroNewProjectExportsNumericZerosWithoutFillingMissingPeople() throws {
+        let book = try Book(data: archive(datedSheet))
+        let extra = Book.Project(code: "Demo", title: "项目", start: "", end: "")
+        let output = try book.export(values: [4: [0, 0], 8: [21, 23]],
+                                     additions: [.init(sourceRow: 4, project: extra, values: [0, 0])])
+        let parts = try XCTUnwrap(XLSXReader.unzip(output, wanted: { _ in true }))
+        let sheet = String(decoding: try XCTUnwrap(parts[main]), as: UTF8.self)
+        for cell in [#"<c r="J4" s="21">"#, #"<c r="K4" t="n" s="23">"#,
+                     #"<c r="J9" s="21">"#, #"<c r="K9" s="23">"#] {
+            XCTAssertTrue(sheet.contains(cell + "<v>0</v></c>"), cell)
+        }
+        XCTAssertFalse(sheet.contains(#"<c r="J5""#))
+        XCTAssertFalse(sheet.contains(#"<c r="K5""#))
+    }
+
     func testInvalidDepartureOrProjectCannotCorruptWorkbook() throws {
         let book = try Book(data: archive(datedSheet))
         for exits in [[4: "2023-12-31"], [4: "2026-02-29"], [4: "invalid"], [9: "2026-11-15"],

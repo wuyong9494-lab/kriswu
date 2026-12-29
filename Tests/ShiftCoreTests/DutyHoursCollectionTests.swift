@@ -20,6 +20,20 @@ final class DutyHoursCollectionTests: XCTestCase {
             .init(ref: "b", version: 1, submittedAt: 1, returned: false, values: [[21, 22]]), a])
     }
 
+    func testHistoricalOverageCanBeCorrectedButNotClearedByApproval() throws {
+        var file = fixture()
+        let person = file.participants[0]
+        let deadline = Int(Date().timeIntervalSince1970) + 3600
+        try file.receive(snapshot(received(1, [[21,23],[0,1]]), deadline: deadline))
+        XCTAssertTrue(file.needsReview(person))
+        XCTAssertTrue(file.reviewReasons(person).contains { $0.contains("退回") })
+        XCTAssertThrowsError(try file.setReviewed(true, for: person, version: 1))
+        XCTAssertEqual(file.exportKind, .progress)
+        try file.receive(snapshot(received(2, [[21,23],[0,0]]), deadline: deadline))
+        XCTAssertFalse(file.needsReview(person))
+        XCTAssertEqual(file.exportKind, .full)
+    }
+
     func testHistorySelectsActualPeriodsAndKeepsOverlappingWorkbooksSeparate() throws {
         let baseline = fixture()
         func make(_ id: String, _ months: [String], created: TimeInterval, days: [Double]) throws -> TaskFile {

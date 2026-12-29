@@ -124,7 +124,12 @@ private final class HoursDesk: ObservableObject {
                 problem = "已打开同一原表的进行中任务，无需重复创建。"
                 return
             }
-            deadline = Date().addingTimeInterval(7 * 86400)
+            let dates = DutyHoursFiles.deadlines(from: Date(), weChat: true)
+            guard dates.upperBound > dates.lowerBound else {
+                problem = "微信试填已停止新建任务，请联系管理员。"
+                return
+            }
+            deadline = min(dates.upperBound, Date().addingTimeInterval(7 * 86400))
             changes = DutyHoursRollover(tasks, before: parsed.workbook.months)?.compare(parsed.workbook)
             preview = parsed
         } catch { if session == importing { handle(error) } }
@@ -388,7 +393,7 @@ private final class HoursDesk: ObservableObject {
                   secret.utf8.count == 64, secret.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
                 throw Item.Failure.local
             }
-            let address = client.origin + "/hours/" + task.id + "#" + secret
+            let address = try client.invitationAddress(task, secret: secret)
             switch action {
             case .copy:
                 UIPasteboard.general.setItems([[UTType.plainText.identifier: address]],
@@ -402,7 +407,8 @@ private final class HoursDesk: ObservableObject {
                 share = Share(content: SharePayload(image, title: "工时填报邀请卡", preview: image))
             case .share, .remind:
                 let message = task.invitationMessage(address: address, reminder: action == .remind)
-                let text = action == .remind ? "待交 \(task.pending.count) 人 · " + message : message
+                let guidance = task.useWeChat == true ? "微信试填 · 仅用模拟数据。首次确认访问后，如提示恢复邀请，请返回群聊再点一次原链接。\n" : ""
+                let text = guidance + (action == .remind ? "待交 \(task.pending.count) 人 · " + message : message)
                 // A single plain-text item preserves the link for WeChat. No URL preview fetch.
                 share = Share(content: SharePayload(text, title: task.invitationPeriod + "工时填报",
                                                     preview: UIImage(named: "DutyHoursMark")))
@@ -543,8 +549,12 @@ struct DutyHoursView: View {
         if let key = valid ?? archive.keys.first {
             let year = String(key.prefix(4))
             let matches = archive.tasks(in: key)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
+            let summary = DutyHoursHistorySummary(archive, year: year)
+            VStack(alignment: .leading, spacing: 8) {
+                let vertical = textSize.isAccessibilitySize
+                let layout = vertical ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
+                    AnyLayout(HStackLayout(spacing: 8))
+                layout {
                     Menu {
                         ForEach(archive.years, id: \.self) { value in
                             Button(value + " 年") { historyMonth = archive.months(in: value).first }
@@ -556,16 +566,16 @@ struct DutyHoursView: View {
                         }.frame(minHeight: 44)
                     }
                     .accessibilityIdentifier("hours.history.year")
-                    Spacer()
-                    Text("\(matches.count) 份原表").font(.subheadline).foregroundStyle(HoursInk.muted)
+                    if !vertical { Spacer(minLength: 0) }
+                    if let amount = summary.reportedHundredths {
+                        Text("已报 " + (Double(amount) / 100).formatted() + " 人天")
+                            .font(.headline).monospacedDigit()
+                            .multilineTextAlignment(vertical ? .leading : .trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("hours.history.total")
+                    }
                 }
-                HoursMonthStrip(keys: archive.months(in: year), selected: key, includesAll: false) {
-                    historyMonth = $0
-                }
-                if matches.count > 1 {
-                    Text("同月多份原表分别显示，点开一份查看明细。")
-                        .font(.footnote).foregroundStyle(HoursInk.muted)
-                }
+                HoursHistoryOverview(summary: summary, selected: key) { historyMonth = $0 }
             }
             .buttonStyle(.borderless)
             .hoursRow(20, vertical: 6)
@@ -718,6 +728,89 @@ private extension DutyHoursCollection {
     var completionRatio: Double { Double(count) / Double(max(participants.count, 1)) }
 }
 
+private struct HoursHistoryOverview: View {
+    let summary: DutyHoursHistorySummary
+    let selected: String
+    let select: (String) -> Void
+
+    private var basis: String {
+        var caption = summary.reportedMonths > 0
+            ? "本机快照 · 汇总 \(summary.reportedMonths) 个月的提交"
+            : "本机快照 · 暂无可汇总数据"
+        let multiple = summary.months.contains { month in
+            if case .multiple = month.state { return true }
+            return false
+        }
+        let unsynced = summary.months.contains { $0.state == .unsynced }
+        if multiple || unsynced {
+            let reasons = [multiple ? "同月多表" : nil, unsynced ? "未刷新" : nil].compactMap { $0 }
+            caption += "。\(reasons.joined(separator: "、"))的月份不计入。"
+        }
+        return caption
+    }
+
+    private func item(_ month: DutyHoursHistorySummary.Month) -> some View {
+        let chosen = selected == month.id
+        let title = String(Int(month.id.suffix(2)) ?? 0) + "月"
+        let detail: String
+        let value: String
+        switch month.state {
+        case .multiple(let count):
+            detail = "\(count) 份原表"
+            value = "分开查看"
+        case .unsynced:
+            detail = "未刷新"
+            value = "暂无快照"
+        case let .snapshot(sent, people, amount):
+            detail = "已交 \(sent)/\(people)"
+            value = sent == 0 ? "暂无提交" : (Double(amount) / 100).formatted() + " 人天"
+        }
+        return Button { select(month.id) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
+                    AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    Text(title).font(.footnote.bold())
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(chosen ? HoursInk.onAction : HoursInk.muted)
+                }
+                Text(value).font(.subheadline.weight(.semibold))
+            }
+            .monospacedDigit()
+            .fixedSize()
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .foregroundStyle(chosen ? HoursInk.onAction : HoursInk.text)
+            .background(chosen ? HoursInk.action : HoursInk.wash, in: RoundedRectangle(cornerRadius: 14))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityLabel(String(month.id.prefix(4)) + "年" + title)
+        .accessibilityValue(detail + "，" + value)
+        .accessibilityIdentifier("hours.month." + month.id)
+        .id(month.id)
+    }
+
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        Text(basis)
+            .font(.footnote)
+            .foregroundStyle(HoursInk.muted)
+            .fixedSize(horizontal: false, vertical: true)
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(summary.months) { month in item(month) }
+                }
+            }
+            .onAppear { reader.scrollTo(selected, anchor: .center) }
+            .onChange(of: selected) { key in reader.scrollTo(key, anchor: .center) }
+        }
+    }
+}
+
 private struct HoursMonthStrip: View {
     let keys: [String]
     let selected: String?
@@ -798,7 +891,10 @@ private struct HoursPreview: View {
                     }
                     Divider()
                     DatePicker("截止时间", selection: $desk.deadline,
-                               in: Date()...Date().addingTimeInterval(179 * 86400))
+                               in: DutyHoursFiles.deadlines(from: Date(), weChat: true))
+                    #if HOURS_CLOUDBASE_TRIAL
+                    HoursNotice(text: "微信试填 · 仅用模拟表格。新任务通过腾讯云体验环境收集，旧任务继续使用原链接。", icon: "message")
+                    #endif
                     HoursNotice(text: "填报人可搜索项目清单、补充新项目和离职时间。原表、姓名和工号留在本机，项目和任职信息加密传输。持群链接并通过姓名、工号核对的人可查看清单及本人信息。仅限内部分享，截止 30 天后清理在线记录。", icon: "lock")
                     Toggle("已获授权使用测试服务收集此表", isOn: $consent)
                         .tint(HoursInk.action)
@@ -924,7 +1020,12 @@ private struct HoursDetail: View {
                 }
                 if task.status?.closed != true {
                     Button("延长截止时间") {
-                        extensionDate = max(Date(), task.deadline).addingTimeInterval(86400)
+                        let dates = DutyHoursFiles.deadlines(from: max(Date(), task.deadline), weChat: task.useWeChat == true)
+                        guard dates.upperBound > dates.lowerBound else {
+                            desk.problem = "已达当前测试服务可选的最晚截止时间。"
+                            return
+                        }
+                        extensionDate = min(dates.upperBound, dates.lowerBound.addingTimeInterval(86400))
                         extending = true
                     }
                     if task.complete {
@@ -1040,6 +1141,10 @@ private struct HoursDetail: View {
             .background(HoursInk.bar, in: RoundedRectangle(cornerRadius: 19))
             .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(HoursInk.accent.opacity(0.12)))
             .shadow(color: Color.black.opacity(0.055), radius: 7, y: 4)
+            if task.useWeChat == true, !task.closed, let recent = task.lastSync {
+                Label("微信收表 · " + recent.formatted(date: .omitted, time: .standard) + " 更新", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.footnote).foregroundStyle(HoursInk.muted)
+            }
             if !task.enhanced && !task.closed {
                 Button("启用新项目与离职填报") { decision = .enhance }
                     .buttonStyle(.borderless).frame(minHeight: 44)
@@ -1217,12 +1322,12 @@ private struct HoursDetail: View {
             guard phase == .active, task.status != nil, !task.expired, task.status?.closed != true else { return }
             while !Task.isCancelled {
                 if let item = desk.active, item.id == task.id, item.status?.closed != true,
-                   Date().timeIntervalSince(item.lastSync ?? .distantPast) >= 25,
+                   Date().timeIntervalSince(item.lastSync ?? .distantPast) >= (item.useWeChat == true ? 12 : 25),
                    desk.share == nil, desk.problem == nil, desk.table == nil, decision == nil, !extending, profile == nil, !showingInfo {
                     await desk.perform("status")
                 }
                 if desk.active?.closed == true { return }
-                do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: task.useWeChat == true ? 15_000_000_000 : 60_000_000_000) } catch { return }
             }
         }
         .sheet(item: $desk.table, onDismiss: { desk.cleanup() }) { report in
@@ -1240,12 +1345,12 @@ private struct HoursDetail: View {
                      .padding(.bottom, 36)
                      .background { HoursOrbit(progress: task.completionRatio).padding(.horizontal, -20).padding(.top, -20) }
                     DatePicker("新截止时间", selection: $extensionDate,
-                               in: max(Date(), task.deadline)...)
+                               in: DutyHoursFiles.deadlines(from: max(Date(), task.deadline), weChat: task.useWeChat == true))
                     Button("确认延期") {
                         extending = false
                         Task { await desk.perform("extend", extensionDate: extensionDate) }
                     }.buttonStyle(HoursPrimary())
-                     .disabled(extensionDate <= task.deadline || extensionDate.timeIntervalSinceNow >= 180 * 86400)
+                     .disabled(extensionDate <= max(Date(), task.deadline) || extensionDate.timeIntervalSinceNow >= 180 * 86400)
                     HoursNotice(text: "延期后可继续使用原链接。邀请卡上的时间不会自动更新，请重新分享。")
                   }.padding(20)
                 }
@@ -1482,7 +1587,7 @@ private struct HoursMemberSheet: View {
     @ViewBuilder private var reviewActions: some View {
         if let submitted {
             let canReturn = !task.closed && !submitted.returned && submitted.submittedAt > 0
-            let canReview = submitted.accepted && !task.reviewReasons(person).isEmpty
+            let canReview = submitted.accepted && !task.exceedsLimit(submitted) && !task.reviewReasons(person).isEmpty
             if canReturn || canReview {
                 let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 16))
                 layout {
