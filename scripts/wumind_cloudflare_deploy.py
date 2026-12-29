@@ -175,6 +175,7 @@ def main():
             previous = version_info(reader, target, target.version)
             print("Testing version, bindings, module and independent D1 verified.")
             if plan:
+                print("Testing gateway admin binding configured:", ("ADMIN_SECRET", "secret_text") in target.bindings)
                 print("Testing organizer binding configured:", ("DUTY_HOURS_ADMIN_IDS", "secret_text") in target.bindings)
                 print("Testing gateway currently ready:", readiness(target.origin))
                 return
