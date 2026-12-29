@@ -79,7 +79,7 @@ enum DutyHoursFiles {
             if arguments.contains("--sample"),
                let item = try? DutyHoursFiles.load("sandbox")[0],
                let picture = DutyHoursInvitationCard.render(item, address: server + "/hours/" + DutyHoursFiles.id + "#" + Keychain.fragment) {
-                Image(uiImage: picture).resizable().aspectRatio(contentMode: .fit).accessibilityIdentifier("local.poster")
+                Image(uiImage: picture).resizable().aspectRatio(contentMode: .fit).accessibilityLabel("模拟邀请卡").accessibilityIdentifier("local.poster")
             } else {
             VStack(spacing: 0) {
                 Text(notice.copied ? "已核对复制" : "部门周工作台").font(.headline).frame(height:44)

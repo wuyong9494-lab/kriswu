@@ -109,8 +109,12 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         let year = first.prefix(4)
         let numbers = keys.compactMap { Int($0.suffix(2)) }
         guard let start = numbers.first, let end = numbers.last,
-              numbers.count == keys.count, last.prefix(4) == year else {
-            return "共 \(keys.count) 个月"
+              numbers.count == keys.count else { return "" }
+        if last.prefix(4) != year {
+            if keys.count == 2 {
+                return "\(year).\(first.suffix(2))、\(last.prefix(4)).\(last.suffix(2))"
+            }
+            return "跨年 · 共 \(keys.count) 个月"
         }
         if numbers.count == 1 { return "\(year)年\(start)月" }
         if end - start + 1 == numbers.count { return "\(year)年\(start)–\(end)月" }

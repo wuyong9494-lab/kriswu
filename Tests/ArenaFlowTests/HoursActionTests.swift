@@ -88,7 +88,7 @@ final class HoursActionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "--sample"]
         app.launch()
-        let card = app.images["local.poster"]
+        let card = app.descendants(matching: .any)["local.poster"]
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         let image = XCTAttachment(screenshot: card.screenshot())
         image.name = "08-qr-card"
