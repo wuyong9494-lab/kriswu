@@ -276,26 +276,40 @@ jobs:
           trap 'rm -f "$ASC_KEY_PATH" "$RUNNER_TEMP/archive.log" "$RUNNER_TEMP/upload.log"' EXIT
           printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH"
           unset ASC_KEY_P8
-          xcodebuild archive -jobs 2 \
-            -project ShiftReminder.xcodeproj \
-            -scheme WuMindTesting \
-            -configuration Testing \
-            WUMIND_TEST_GATEWAY_URL="$WUMIND_TEST_GATEWAY_URL" \
-            -destination 'generic/platform=iOS' \
-            -archivePath build/ShiftReminder.xcarchive \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CODE_SIGN_STYLE=Automatic \
-            DEFAULT_SITE_URL="$SITE_URL" \
-            MARKETING_VERSION="1.2" \
-            CURRENT_PROJECT_VERSION="$TARGET_BUILD" > "$RUNNER_TEMP/archive.log" 2>&1 || {
+          archive_testing() {
+            xcodebuild archive -jobs 2 \
+              -project ShiftReminder.xcodeproj \
+              -scheme WuMindTesting \
+              -configuration Testing \
+              WUMIND_TEST_GATEWAY_URL="$WUMIND_TEST_GATEWAY_URL" \
+              -destination 'generic/platform=iOS' \
+              -archivePath build/ShiftReminder.xcarchive \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$ASC_KEY_PATH" \
+              -authenticationKeyID "$ASC_KEY_ID" \
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+              DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+              CODE_SIGN_STYLE=Automatic \
+              DEFAULT_SITE_URL="$SITE_URL" \
+              MARKETING_VERSION="1.2" \
+              CURRENT_PROJECT_VERSION="$TARGET_BUILD" > "$RUNNER_TEMP/archive.log" 2>&1
+          }
+          if ! archive_testing; then
+            python3 -I -B -S scripts/wumind_archive_diagnostics.py "$RUNNER_TEMP/archive.log"
+            # Reuse this runner's current signing identity only for a stale
+            # automatic profile. Neither export nor upload is retried.
+            if ! python3 -I -B -S scripts/wumind_archive_diagnostics.py "$RUNNER_TEMP/archive.log" --profile-mismatch; then
+              echo "::error::Archive failed before export or upload."
+              exit 1
+            fi
+            echo "Testing profile has not included the current signing certificate yet. Checking once on the same runner."
+            sleep 30
+            if ! archive_testing; then
               python3 -I -B -S scripts/wumind_archive_diagnostics.py "$RUNNER_TEMP/archive.log"
               echo "::error::Archive failed before export or upload."
               exit 1
-            }
+            fi
+          fi
 
           python3 - <<'PY'
           import os, plistlib

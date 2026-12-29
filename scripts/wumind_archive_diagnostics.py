@@ -23,6 +23,12 @@ REASONS = {
     "developer portal": "developer portal|communication with apple|apple services|couldn.t communicate",
     "developer access": "not authorized|credentials|access forbidden|authentication failed|permission denied",
     "certificate": "certificate|identity found|signing identities",
+    "signer not in profile": r"provisioning profile .*?(?:doesn.t|does not) include (?:the )?signing certificate",
+    "certificate quota": r"(?:maximum|limit|too many|already has).{0,100}certificates?|certificates?.{0,100}(?:limit|maximum)",
+    "certificate creation": r"(?:failed|unable|cannot|couldn.t) to (?:create|generate) (?:an? )?.{0,30}certificate",
+    "signer missing": r"no signing certificate|no valid signing identities|private key.*(?:missing|not found)|missing private key",
+    "profile unavailable": r"no profiles for|couldn.t find .{0,40}provisioning profiles|no valid provisioning profile",
+    "validity": r"(?:expired|revoked|not yet valid)",
     "provisioning": "provisioning|no profiles|profile for|requires a development team",
     "capability": "entitlement|support the|capabilit",
     "signing": "code ?sign|codesign|signing for",
@@ -39,12 +45,29 @@ def categories(lines):
         for label, pattern in REASONS.items():
             if re.search(pattern, line, re.I):
                 result.add(label)
-        source = re.search(r"/(DutyHours(?:Collection|Workbook|Service|View)|WeeklyPlannerView|WuMindStore)\.swift:(\d{1,6}):(\d{1,5}): error:", line)
+        source = re.search(r"/(DutyHours(?:Collection|Workbook|Service|View|Style|InvitationCard)|WeeklyPlannerView|WuMindStore)\.swift:(\d{1,6}):(\d{1,5}): error:", line)
         if source:
             result.add("{} line {} column {}".format(*source.groups()))
     return sorted(result) or ["unclassified Xcode failure"]
 
 
+def only_profile_mismatch(lines):
+    # A newly issued development identity may not be in the automatic
+    # profile yet. Only this specific pre-export error is retryable.
+    mismatch = False
+    for line in lines:
+        if not re.search(r"error:|failed with|fatal error|signal [0-9]+|stack dump", line, re.I):
+            continue
+        if not re.search(REASONS["signer not in profile"], line, re.I):
+            return False
+        if set(categories([line])) - {"signer not in profile", "provisioning", "certificate", "signing"}:
+            return False
+        mismatch = True
+    return mismatch
+
+
 if __name__ == "__main__":
     with Path(sys.argv[1]).open(errors="replace") as build:
+        if sys.argv[2:] == ["--profile-mismatch"]:
+            sys.exit(0 if only_profile_mismatch(build) else 1)
         print("Testing archive diagnostics - " + ", ".join(categories(build)[:16]))
