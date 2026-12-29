@@ -50,7 +50,7 @@ ROUTES = {
     'DutyHoursView':'值班 → 部门周工作台 → 工时填报',
     'HoursPreview':'值班 → 部门周工作台 → 工时填报 → 导入上级原表',
     'HoursDetail':'值班 → 部门周工作台 → 工时填报 → 本机任务',
-    'HoursProjectSheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 已交成员 → 项目明细',
+    'HoursProjectSheet':'值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细',
     'WeeklyPlannerHomeCard':'值班 → 今天 → 部门周工作台卡片',
     'SatOpsLoginForm':'值班 → 部门周工作台 → 登录或改密',
     'WeeklyReportBrowser':'值班 → WorkBuddy 记录 → 连接与设置 → 打开备用网址',
@@ -73,7 +73,8 @@ KINDS = {
 # Independent layout states rendered without a sheet or navigation link.
 STATES = {
     'DutyHoursView':['首次连接','本机任务','创建重试'],
-    'HoursDetail':['待提交','需核对','分享填报链接','复制群链接','项目明细','退回重填','延长截止时间','按原表导出 Excel','生成 Excel'],
+    'HoursProjectSheet':['已交','全部','新增项目','离职','需核对','原表预览'],
+    'HoursDetail':['查看填报表','导出 Excel','启用新项目与离职填报','已交','待提交','需核对','分享填报链接','复制群链接','项目明细','退回重填','延长截止时间','按原表导出 Excel','生成 Excel'],
     'WuMindShortDramaView': ['剧本', '角色场景', '分镜', '剪辑', '成片'],
     'WuMindPPTStudioView':['新建演示文稿', '当前页预览', '大纲', '本页编辑', '导出与分享'],
     'WuMindSpatial3DStudioView':['场景视口','创作','已选对象','交付文件','场景层级'],
@@ -147,7 +148,7 @@ CHANGES = {
     'DutyHoursView':'本机分账号管理原表和填报任务',
     'HoursPreview':'含隐藏行，核对人数、月份、天数、截止时间和授权范围',
     'HoursDetail':'个人项目明细、退回、催报、延期、汇总、封存、进度及完整原表导出',
-    'HoursProjectSheet':'按原表行号展示项目名称、项目编号和逐月天数',
+    'HoursProjectSheet':'按姓名、工号或项目查表，核对离职、新增行、逐月天数和 Excel 预览',
     'SatOpsLoginForm':'账号登录、可信网络确认、首次改密和失败提示',
     'WeeklyPlannerView':'原生看板、工作、例会、历史和管理，按当前会话读写',
     'WeeklyReportBrowser':'仅手动预览备用网页，主工作台不使用浏览器',
@@ -201,7 +202,7 @@ CHANGES = {
 }
 # Mixed sheets/forms have more than one title in the same Swift type.
 LABELS = {
-    'HoursProjectSheet':'个人项目明细','DutyHoursView':'工时填报','HoursPreview':'核对填报任务','HoursDetail':'填报进度与汇总',
+    'HoursProjectSheet':'填报表和个人项目明细','DutyHoursView':'工时填报','HoursPreview':'核对填报任务','HoursDetail':'填报进度与汇总',
     'DepartmentPlannerView':'部门周工作台', 'WeeklyPlannerView':'工作台原生看板',
     'WeeklyPlannerHomeCard':'部门周工作台卡片', 'SatOpsLoginForm':'部门账号登录与改密',
     'WeeklyReportBrowser':'备用周报网页', 'WeeklyPlannerConnectionSheet':'工作台连接与设置',

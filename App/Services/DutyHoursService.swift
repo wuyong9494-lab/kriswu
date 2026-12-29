@@ -66,8 +66,9 @@ enum DutyHoursFiles {
         let invitation = DutyHoursCollection.Invitation(id: id, months: source.workbook.months,
                                                         deadline: Int(deadline.timeIntervalSince1970), members: members)
         guard try JSONEncoder().encode(invitation).count <= 1_500_000 else { throw HoursError.limit }
-        let item = DutyHoursCollection(invitation: invitation, participants: people, created: Date(),
-                                       digest: source.digest, originalName: source.name)
+        var item = DutyHoursCollection(invitation: invitation, participants: people, created: Date(),
+                                      digest: source.digest, originalName: source.name)
+        try item.index(source.workbook)
         let folder = try directory(scope)
         let original = folder.appendingPathComponent(id + ".xlsx")
         // Persist the exact encrypted create payload first. A lost HTTP response
@@ -181,12 +182,103 @@ struct DutyHoursConnection: Sendable {
     }
 
     private struct Action: Encodable {
+        let format = 2
         let id: String
         let ref: String?
         let version: Int?
         let deadline: Int?
     }
     struct Problem: LocalizedError { let errorDescription: String? }
+
+    private struct Enhancement: Encodable {
+        struct Entry: Encodable { let ref: String; let infoBox: String }
+        let format = 2
+        let id: String
+        let catalogBox: String
+        let members: [Entry]
+    }
+
+    private func memberKey(_ person: DutyHoursCollection.Participant, secret: String) -> SymmetricKey {
+        let suffix = [secret, person.name, person.employeeID].joined(separator: ":")
+        return SymmetricKey(data: SHA256.hash(data: Data(("key:" + suffix).utf8)))
+    }
+
+    private func enhancement(_ item: DutyHoursCollection) throws -> Data {
+        guard let secret = Keychain.connectorToken(for: DutyHoursFiles.keyID(scope, item.id)) else {
+            throw HoursError.local
+        }
+        let book = try DutyHoursFiles.readOriginal(item, scope: scope)
+        var indexed = item
+        try indexed.index(book)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        func seal<T: Encodable>(_ value: T, key: SymmetricKey, limit: Int) throws -> String {
+            let data = try encoder.encode(value)
+            guard let bytes = try AES.GCM.seal(data, using: key).combined else { throw HoursError.local }
+            let text = bytes.base64EncodedString()
+            guard text.utf8.count <= limit else { throw HoursError.limit }
+            return text
+        }
+        let catalogKey = SymmetricKey(data: SHA256.hash(data: Data(("catalog:" + secret).utf8)))
+        let catalog = try seal(book.catalog, key: catalogKey, limit: 1_048_576)
+        let members = try item.participants.map { person -> Enhancement.Entry in
+            guard let profile = indexed.profiles?[person.id] else { throw HoursError.mismatch }
+            let info = try seal(profile, key: memberKey(person, secret: secret), limit: 262_144)
+            return .init(ref: person.id, infoBox: info)
+        }
+        let payload = try encoder.encode(Enhancement(id: item.id, catalogBox: catalog, members: members))
+        guard payload.count <= 2_097_152 else { throw HoursError.limit }
+        return payload
+    }
+
+    private func decoded(_ bytes: Data, for item: DutyHoursCollection) throws -> DutyHoursCollection {
+        let decoder = JSONDecoder()
+        var report = try decoder.decode(DutyHoursCollection.Status.self, from: bytes)
+        var next = item
+        var book: DutyHoursWorkbook?
+        if next.profiles == nil {
+            let original = try DutyHoursFiles.readOriginal(item, scope: scope)
+            try next.index(original)
+            book = original
+        }
+        var catalog: [String: DutyHoursCollection.Project]?
+        var savedSecret: String?
+        for index in report.members.indices {
+            var row = report.members[index]
+            row.changes = nil
+            row.reviewNotes = nil
+            row.unreadable = nil
+            defer { report.members[index] = row }
+            guard !row.returned, let text = row.extrasBox else { continue }
+            guard let person = item.participants.first(where: { $0.id == row.ref }) else { throw HoursError.mismatch }
+            if let old = item.submission(person), old.version == row.version, old.extrasBox == text,
+               old.values == row.values, old.addedCount == row.addedCount, !old.returned {
+                row.changes = old.changes
+                row.reviewNotes = old.reviewNotes
+                row.unreadable = old.unreadable
+                continue
+            }
+            if savedSecret == nil { savedSecret = Keychain.connectorToken(for: DutyHoursFiles.keyID(scope, item.id)) }
+            guard let secret = savedSecret else { throw HoursError.local }
+            if catalog == nil && (row.addedCount ?? 0) > 0 {
+                let original = try book ?? DutyHoursFiles.readOriginal(item, scope: scope)
+                catalog = DutyHoursCollection.lookup(original.catalog)
+            }
+            do {
+                guard let data = Data(base64Encoded: text) else { throw HoursError.mismatch }
+                let box = try AES.GCM.SealedBox(combined: data)
+                let plain = try AES.GCM.open(box, using: memberKey(person, secret: secret))
+                row.changes = try decoder.decode(DutyHoursCollection.Changes.self, from: plain)
+                row.reviewNotes = try next.review(row, catalog: catalog ?? [:])
+            } catch {
+                // One damaged submission must not hide the rest of the department.
+                row.changes = nil
+                row.unreadable = true
+            }
+        }
+        try next.receive(report)
+        return next
+    }
 
     func update(_ item: DutyHoursCollection, action: String, ref: String? = nil, extensionDate: Date? = nil) async throws -> DutyHoursCollection {
         try await validate()
@@ -199,7 +291,14 @@ struct DutyHoursConnection: Sendable {
         encoder.outputFormatting = [.sortedKeys]
         let command = Action(id: item.id, ref: ref, version: item.status?.members.first { $0.ref == ref }?.version,
                              deadline: extensionDate.map { Int($0.timeIntervalSince1970) })
-        request.httpBody = try action == "create" ? encoder.encode(item.invitation) : encoder.encode(command)
+        switch action {
+        case "create":
+            var invitation = item.invitation
+            invitation.format = 2
+            request.httpBody = try encoder.encode(invitation)
+        case "enhance": request.httpBody = try enhancement(item)
+        default: request.httpBody = try encoder.encode(command)
+        }
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpShouldSetCookies = false
@@ -217,6 +316,8 @@ struct DutyHoursConnection: Sendable {
         case 404: throw Problem(errorDescription: "没有找到该任务，请核对创建账号和工时服务版本。")
         case 409: throw Problem(errorDescription: "任务状态已变化，请刷新后再操作。")
         case 410: throw Problem(errorDescription: "填报链接已截止或已过期，请刷新查看本机记录。")
+        case 413: throw HoursError.limit
+        case 426: throw Problem(errorDescription: "填报表已升级，请更新 App 后重新打开原任务。")
         case 429: throw Problem(errorDescription: "操作频繁，请稍后再试。")
         default: throw HoursError.network
         }
@@ -226,8 +327,8 @@ struct DutyHoursConnection: Sendable {
             }
             return item
         }
-        var next = item
-        try next.receive(JSONDecoder().decode(DutyHoursCollection.Status.self, from: bytes))
+        let next = try decoded(bytes, for: item)
+        if action == "enhance" && !next.enhanced { throw HoursError.upgrade }
         return next
     }
 }

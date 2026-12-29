@@ -229,3 +229,146 @@ test("invalid create, invalid browser origin, excessive body and internal errors
   env.DB.prepare = () => { throw new Error(auth.proof); };
   await send("create", data, 503);
 });
+
+function extension(data) {
+  return { id: data.id, format: 2, catalogBox: row().box,
+    members: data.members.map(({ ref }) => ({ ref, infoBox: row().box })) };
+}
+
+test("in-place upgrade preserves originals, earlier submissions and browser lock; repeated encryption never overwrites", async t => {
+  const { sqlite, env, owner, id, send, data, auth, submit, first } = fixture(t);
+  const before = await send("create", data);
+  assert.equal(before.enhanced, false);
+  const previous = await send("submit", submit);
+  // Recreate the pre-upgrade D1 layout and a cold Worker binding.
+  sqlite.exec("DROP TABLE duty_hours_info; DROP TABLE duty_hours_catalog");
+  env.DB = makeEnv(sqlite).DB;
+  const meta = extension(data);
+  await send("enhance", meta, 401, null);
+  await send("enhance", meta, 404, random());
+  for (const members of [[], meta.members.slice(1), [meta.members[0], meta.members[0]],
+    [meta.members[0], { ...meta.members[1], ref: random() }],
+    [meta.members[0], { ...meta.members[1], infoBox: "invalid" }]]) {
+    await send("enhance", { ...meta, members }, 400);
+  }
+  assert.equal((await send("status", { id })).enhanced, false);
+  const report = await send("enhance", { ...meta, members: [...meta.members].reverse() });
+  assert.equal(report.enhanced, true);
+  assert.equal(report.members.find(m => m.ref === first.ref).version, 1);
+  assert.ok(!JSON.stringify(report).includes(meta.catalogBox));
+  assert.deepEqual(await send("enhance", extension(data)), report);
+  assert.deepEqual(await send("create", { ...data, format: 2 }), report);
+  const restored = await send("form", auth);
+  assert.deepEqual(restored, { ...previous, catalogBox: meta.catalogBox, infoBox: meta.members[0].infoBox });
+  await send("form", { ...auth, device: random() }, 423);
+  const second = await send("form", { ...auth, proof: data.members[1].proof });
+  assert.equal(second.infoBox, meta.members[1].infoBox);
+  assert.ok(!JSON.stringify(second).includes(restored.infoBox));
+  await send("status", { id, format: 2 }, 404, random());
+  await send("delete", { id, format: 2 }, 404, random());
+  await send("enhance", meta, 403, owner, { Origin: "https://other.invalid" });
+  await send("submit", { ...submit, version: 1 }, 409);
+  assert.deepEqual(await send("form", auth), restored);
+});
+
+test("addons, dates and month totals commit together, cannot be silently lost, and return clears browser access", async t => {
+  const { id, send, data, first, auth, submit } = fixture(t);
+  const query = { id, format: 2 };
+  const enhanced = { ...submit, addedCount: 1, extrasBox: row().box, values: [[1, 3], [18, 20], [2, 0]] };
+  await send("create", data);
+  await send("submit", enhanced, 409);
+  await send("enhance", extension(data));
+  await send("submit", submit, 409);
+  for (const invalid of [{ addedCount: 0 }, { addedCount: -1 }, { addedCount: 21 }, { addedCount: 0.5 },
+    { extrasBox: "plain" }, { extrasBox: "x".repeat(65540) }, { values: [[1, 3], [20, 20], [0, 0]] },
+    { values: [[1, 3], [18, 20], [13, 0]] }]) {
+    await send("submit", { ...enhanced, ...invalid }, 400);
+  }
+  await send("submit", { ...enhanced, values: [[1, 3], [18, 20], [1, 0]] }, 422);
+  const race = await Promise.all([send("submit", enhanced, null), send("submit", enhanced, null)]);
+  assert.deepEqual(race.sort(), [200, 409]);
+  const after = await send("form", auth);
+  assert.equal(after.addedCount, 1);
+  assert.equal(after.extrasBox, enhanced.extrasBox);
+  assert.deepEqual(after.values, enhanced.values);
+  for (const action of ["status", "close", "delete", "return", "extend"]) {
+    await send(action, { id, version: 1, ref: first.ref }, 426);
+  }
+  const report = await send("status", query);
+  const submitted = report.members.find(m => m.ref === first.ref);
+  assert.equal(submitted.extrasBox, enhanced.extrasBox);
+  assert.equal(submitted.addedCount, 1);
+  assert.deepEqual(submitted.values, enhanced.values);
+  await send("return", { ...query, ref: first.ref, version: 2 }, 409);
+  const back = await send("return", { ...query, ref: first.ref, version: 1 });
+  assert.deepEqual(back.members.find(m => m.ref === first.ref), { ...submitted, returned: true, version: 2 });
+  const other = { ...auth, device: random() };
+  for (const identity of [auth, other]) {
+    const blank = await send("form", identity);
+    assert.equal(blank.values, null);
+    assert.equal(blank.returned, true);
+    assert.ok(!("extrasBox" in blank) && !("addedCount" in blank));
+  }
+  const corrected = await send("submit", { ...submit, ...other, version: 2, extrasBox: row().box, addedCount: 0 });
+  assert.equal(corrected.version, 3);
+  assert.equal(corrected.addedCount, 0);
+  assert.notEqual(corrected.extrasBox, after.extrasBox);
+  const closed = await send("close", query);
+  assert.equal(closed.closed, true);
+  assert.deepEqual(await send("enhance", extension(data)), closed);
+  await send("form", other, 410);
+});
+
+test("catalogue lifetime tracks task revocation, retention and deadline, including after concurrent initialization", async t => {
+  for (const mode of ["delete", "expire", "closed"]) {
+    const { sqlite, env, id, send, data, auth } = fixture(t);
+    await send("create", data);
+    const query = { id, format: 2 };
+    const a = extension(data), b = extension(data);
+    if (mode === "closed") {
+      await send("close", query);
+      await send("enhance", a, 409);
+    } else {
+      await Promise.all([send("enhance", a), send("enhance", b)]);
+      const form = await send("form", auth);
+      assert.ok([a,b].some(m => m.catalogBox === form.catalogBox && m.members[0].infoBox === form.infoBox));
+      if (mode === "delete") {
+        await send("delete", query);
+        await send("create", data, 409);
+      } else {
+        sqlite.prepare("UPDATE duty_hours_tasks SET deadline=?").run(now() - 30 * 86400);
+        await pruneDutyHours(env);
+      }
+      await send("enhance", a, 404);
+    }
+    for (const table of ["info", "catalog"]) {
+      assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM duty_hours_" + table).get().n, 0);
+    }
+  }
+});
+
+test("enhancement checks size caps and supports a large catalogue without repeating it in owner responses", async t => {
+  const { send, data, auth } = fixture(t);
+  await send("create", data);
+  const meta = extension(data);
+  await send("enhance", { ...meta, catalogBox: "x".repeat(1048580) }, 400);
+  await send("enhance", { ...meta, ignored: "x".repeat(2097152) }, 413);
+  const catalogBox = "a".repeat(1048576);
+  const report = await send("enhance", { ...meta, catalogBox });
+  assert.ok(JSON.stringify(report).length < 1024);
+  assert.equal((await send("form", auth)).catalogBox.length, catalogBox.length);
+});
+
+test("a failed member metadata insert rolls back the whole enhancement and can be retried", async t => {
+  const { send, sqlite, data, submit, auth, id } = fixture(t);
+  await send("create", data);
+  const original = await send("submit", submit);
+  sqlite.exec(`CREATE TRIGGER reject_metadata BEFORE INSERT ON duty_hours_info
+    BEGIN SELECT RAISE(ABORT, 'test transaction rollback'); END`);
+  await send("enhance", extension(data), 503);
+  assert.equal((await send("status", { id })).enhanced, false);
+  assert.deepEqual(await send("form", auth), original);
+  sqlite.exec("DROP TRIGGER reject_metadata");
+  assert.equal((await send("enhance", extension(data))).enhanced, true);
+  assert.deepEqual((await send("form", auth)).values, original.values);
+});

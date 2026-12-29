@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { dutyHoursPage } from "../src/duty-hours-web.js";
 
@@ -125,6 +125,8 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
         method:req.method(),headers,body:req.postData(),
       }), {DB}, null);
       if (url.pathname.endsWith("/submit")) {
+        const submitted = req.postData();
+        if (/2026-11|手填项目|目录末项|123-test/.test(submitted)) problems.push("Plaintext extras");
         submissions++;
         if (drop) return route.abort();
       }
@@ -184,5 +186,106 @@ test("mobile employee workflow against in-memory D1", { skip: !process.env.HOURS
   await page.click("#reload");
   await page.waitForSelector("#done");
   assert.equal(submissions,2);
+
+  // Upgrade a running task. The link and the existing (pre-upgrade) values survive.
+  drop = false;
+  assert.equal(await page.isHidden("#addProject"),true);
+  const seal = (key, value) => {
+    const nonce = randomBytes(12);
+    const c = createCipheriv("aes-256-gcm",key,nonce);
+    return Buffer.concat([nonce,c.update(JSON.stringify(value)),c.final(),c.getAuthTag()]).toString("base64");
+  };
+  const catalog = Array.from({length:1202},(_,i) =>
+    ({code:"P" + String(i).padStart(3,"0"),title:"目录项目 " + i,start:"2026-01-01",end:""}));
+  catalog.at(-1).title = "目录末项";
+  catalog.at(-1).end = "2026-09-30";
+  const infoBox = seal(key,{joined:"2024-02-11",departure:"",
+    projects:projects.map(p=>({...p,start:"2025-03-01",end:""}))});
+  const catalogBox = seal(createHash("sha256").update("catalog:" + secret).digest(), catalog);
+  await manage("enhance",{format:2,catalogBox,members:[{ref,infoBox}]});
+  await page.click("#exit");
+  await open();
+  await page.waitForSelector("#done");
+  await page.click("#modify");
+  assert.equal(await fields.first().inputValue(),"0.25");
+  assert.equal(await page.innerText("#joined"),"2024-02-11");
+  assert.match(await page.innerText("#employmentState"),/在职/);
+  await fits();
+  await page.click("#changeDeparture");
+  await page.fill("#departure","2024-01-01");
+  await page.click("#review");
+  assert.match(await page.innerText("#status"),/不得早于/);
+  await page.fill("#departure","2026-11-23");
+  await page.click("#next");
+  await fields.first().fill("5");
+  await page.click("#review");
+  assert.match(await page.innerText("#status"),/不在任职期间/);
+  await fields.first().fill("");
+  await page.locator("#months button").first().click();
+  await page.click("#addProject");
+  await fits();
+  assert.equal(await page.locator("#results button").count(),20);
+  assert.ok(await page.locator("#results button").first().isEnabled());
+  await page.fill("#catalogSearch","P000");
+  assert.ok(await page.locator("#results button").first().isDisabled());
+  await page.fill("#catalogSearch","目录末项");
+  await page.locator("#results button").click();
+  await page.click("#review");
+  assert.match(await page.innerText("#status"),/至少一个月/);
+  await fields.last().fill("1.5");
+  await page.click("#addProject");
+  await page.fill("#catalogSearch","p1201");
+  assert.ok(await page.locator("#results button").isDisabled());
+  await page.click("#showCustom");
+  await fits();
+  await page.fill("#customCode","p000");
+  await page.fill("#customTitle","手填项目");
+  await page.click("#addCustom");
+  assert.match(await page.innerText("#customWarning"),/已有相同编号/);
+  await page.fill("#customCode","123-test");
+  await page.fill("#customStart","2026-11-05");
+  await page.fill("#customEnd","2026-11-04");
+  await page.click("#addCustom");
+  assert.match(await page.innerText("#customWarning"),/不能早于/);
+  await page.fill("#customEnd","");
+  await page.click("#addCustom");
+  await fields.last().fill("2");
+  await page.click("#review");
+  await fits();
+  assert.match(await page.innerText("#reason"),/项目期外/);
+  assert.match(await page.innerText("#reason"),/手填/);
+  await page.check("#confirm");
+  await page.click("#send");
+  await page.waitForSelector("#done");
+  assert.equal(submissions,3);
+  const enhanced = (await manage("status",{format:2})).members[0];
+  assert.equal(enhanced.addedCount,2);
+  assert.deepEqual(enhanced.values.slice(7),[[1.5,0],[2,0]]);
+  const data = Buffer.from(enhanced.extrasBox,"base64");
+  const d = createDecipheriv("aes-256-gcm",key,data.subarray(0,12));
+  d.setAuthTag(data.subarray(-16));
+  assert.deepEqual(JSON.parse(Buffer.concat([d.update(data.subarray(12,-16)),d.final()])),{
+    departure:"2026-11-23",additions:[catalog.at(-1),{code:"123-test",title:"手填项目",start:"2026-11-05",end:""}],
+  });
+  await page.click("#exit");
+  assert.equal(await page.inputValue("#departure"),"");
+  assert.equal(await page.innerText("#results"),"");
+  await open();
+  await page.waitForSelector("#done");
+  assert.match(await page.innerText("#employmentReview"),/2026-11-23/);
+  assert.match(await page.innerText("#details"),/手填项目/);
+  await page.click("#modify");
+  page.once("dialog", dialog => dialog.accept());
+  await page.locator("#entries .remove").last().click();
+  assert.equal(await fields.count(),8);
+  await page.click("#changeDeparture");
+  assert.ok(await page.isHidden("#departure"));
+  await manage("return",{format:2,ref,version:enhanced.version});
+  page.once("dialog", dialog => dialog.accept());
+  await page.click("#exit");
+  await open();
+  await page.waitForSelector("#edit");
+  assert.equal(await fields.count(),7);
+  assert.equal(await page.inputValue("#departure"),"");
   assert.deepEqual(problems,[]);
 });

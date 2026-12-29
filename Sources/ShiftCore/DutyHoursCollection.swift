@@ -14,6 +14,7 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         let months: [DutyHoursWorkbook.Month]
         let deadline: Int
         let members: [Entry]
+        var format: Int? = 2
     }
 
     struct Participant: Codable, Identifiable, Sendable {
@@ -23,13 +24,33 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         let rows: [Int]
     }
 
+    typealias Project = DutyHoursWorkbook.Project
+
+    struct Profile: Codable, Sendable {
+        let joined: String
+        let departure: String
+        let projects: [Project]
+    }
+
+    struct Changes: Codable, Sendable {
+        let departure: String
+        let additions: [Project]
+    }
+
     struct Submission: Codable, Sendable {
         let ref: String
         let version: Int
         let submittedAt: Int
         let returned: Bool
         let values: [[Double]]?
-        var accepted: Bool { !returned && submittedAt > 0 && values != nil }
+        var addedCount: Int?
+        var extrasBox: String?
+        // Derived on the organizer's device. Never accepted from the network.
+        var changes: Changes?
+        var reviewNotes: [String]?
+        var unreadable: Bool?
+        var accepted: Bool { !returned && submittedAt > 0 && values != nil && unreadable != true }
+        var additions: [Project] { accepted ? (changes?.additions ?? []) : [] }
         func hundredths(_ month: Int) -> Int {
             (values ?? []).reduce(0) { $0 + Int(($1[month] * 100).rounded()) }
         }
@@ -39,7 +60,8 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         let id: String
         let deadline: Int
         let closed: Bool
-        let members: [Submission]
+        var members: [Submission]
+        var enhanced: Bool?
     }
 
     enum Failure: String, LocalizedError {
@@ -52,6 +74,7 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         case network = "暂时无法确认结果，请检查网络并刷新。重试创建会沿用同一任务。"
         case unfinished = "仍有未填报或退回的成员，请先催报。"
         case deadline = "请选择未来 180 天内的截止时间。"
+        case upgrade = "项目清单尚未启用，请刷新后在原任务中重试。原链接和已交数据不变。"
         var errorDescription: String? { rawValue }
     }
 
@@ -62,6 +85,8 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     let originalName: String
     private(set) var status: Status?
     private(set) var lastSync: Date?
+    private(set) var profiles: [String: Profile]?
+    private(set) var catalogCount: Int?
 
     var id: String { invitation.id }
     var deadline: Date { Date(timeIntervalSince1970: TimeInterval(status?.deadline ?? invitation.deadline)) }
@@ -73,16 +98,102 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     var complete: Bool { !participants.isEmpty && count == participants.count }
     var pending: [Participant] { participants.filter { submission($0)?.accepted != true } }
     var exceptions: [Participant] { participants.filter { needsReview($0) } }
+    var enhanced: Bool { status?.enhanced == true }
+    var additionCount: Int { status?.members.reduce(0) { $0 + $1.additions.count } ?? 0 }
+    func departure(_ person: Participant) -> String {
+        if let item = submission(person), item.accepted, let date = item.changes?.departure, !date.isEmpty {
+            return date
+        }
+        return profiles?[person.id]?.departure ?? ""
+    }
     func submission(_ person: Participant) -> Submission? {
         status?.members.first { $0.ref == person.id }
     }
     func needsReview(_ person: Participant) -> Bool {
-        guard let item = submission(person), item.accepted else { return false }
-        return months.indices.contains { item.hundredths($0) != months[$0].days * 100 }
+        guard let item = submission(person), !item.returned else { return false }
+        if item.unreadable == true { return true }
+        guard item.accepted else { return false }
+        return item.reviewNotes?.isEmpty == false ||
+            months.indices.contains { item.hundredths($0) != months[$0].days * 100 }
     }
     func total(_ month: Int) -> Double {
         let amount = status?.members.filter(\.accepted).reduce(0) { $0 + $1.hundredths(month) } ?? 0
         return Double(amount) / 100
+    }
+
+    mutating func index(_ workbook: DutyHoursWorkbook) throws {
+        let groups = Dictionary(grouping: workbook.lines, by: \.employeeID)
+        guard workbook.months == months, groups.count == participants.count,
+              Set(participants.map(\.employeeID)).count == participants.count,
+              Set(participants.map(\.id)).count == participants.count,
+              invitation.members.count == participants.count else { throw Failure.mismatch }
+        var indexed = [String: Profile]()
+        for (person, entry) in zip(participants, invitation.members) {
+            guard person.id == entry.ref, person.rows.count == entry.count,
+                  let lines = groups[person.employeeID], let first = lines.first,
+                  first.name == person.name, lines.map(\.row) == person.rows else { throw Failure.mismatch }
+            let projects = lines.map { Project(code: $0.projectID, title: $0.projectName, start: $0.start, end: $0.end) }
+            indexed[person.id] = Profile(joined: first.joined, departure: first.departure, projects: projects)
+        }
+        profiles = indexed
+        catalogCount = workbook.catalog.count
+    }
+
+    static func codeKey(_ code: String) -> String {
+        code.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCompatibilityMapping.uppercased()
+    }
+
+    private static func validDate(_ text: String) -> Bool {
+        if text.isEmpty { return true }
+        let parts = text.split(separator: "-")
+        guard parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+              (1900...2099).contains(y), (1...12).contains(m), (1...31).contains(d),
+              text == String(format: "%04d-%02d-%02d", y, m, d) else { return false }
+        return DateComponents(year: y, month: m, day: d).isValidDate(in: Calendar(identifier: .gregorian))
+    }
+
+    /// Never trust the browser's project names, row order or dates just because
+    /// the numeric totals were accepted. Compare with the original on device.
+    func review(_ item: Submission, catalog: [String: Project]) throws -> [String] {
+        guard let profile = profiles?[item.ref], let change = item.changes, let values = item.values,
+              change.additions.count == item.addedCount, change.additions.count <= 20,
+              profile.projects.count + change.additions.count == values.count,
+              values.allSatisfy({ $0.count == months.count }),
+              Self.validDate(change.departure),
+              profile.departure.isEmpty || profile.departure == change.departure,
+              change.departure.isEmpty || change.departure >= profile.joined else { throw Failure.mismatch }
+        var notes: [String] = []
+        if !change.departure.isEmpty && profile.departure.isEmpty { notes.append("新增离职日期") }
+        var codes = Set(profile.projects.map { Self.codeKey($0.code) })
+        for (index, project) in change.additions.enumerated() {
+            let key = Self.codeKey(project.code)
+            guard !key.isEmpty, codes.insert(key).inserted,
+                  !project.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  project.code.count <= 64, project.title.count <= 120,
+                  (project.code + project.title).rangeOfCharacter(from: .controlCharacters) == nil,
+                  Self.validDate(project.start), Self.validDate(project.end),
+                  project.end.isEmpty || project.start <= project.end,
+                  values[profile.projects.count + index].contains(where: { $0 > 0 }) else { throw Failure.mismatch }
+            if let canonical = catalog[key] {
+                guard canonical == project else { throw Failure.mismatch }
+            } else {
+                notes.append("手填项目 \(project.code)")
+            }
+        }
+        let projects = profile.projects + change.additions
+        for (index, row) in values.enumerated() {
+            let project = projects[index]
+            for month in months.indices where row[month] > 0 {
+                let key = months[month].key
+                guard key >= String(profile.joined.prefix(7)),
+                      change.departure.isEmpty || key <= String(change.departure.prefix(7))
+                else { throw Failure.mismatch }
+                if key < String(project.start.prefix(7)) || (!project.end.isEmpty && key > String(project.end.prefix(7))) {
+                    notes.append("\(key) 超出项目 \(project.code) 周期")
+                }
+            }
+        }
+        return notes
     }
 
     /// Reject partial, stale or misaligned reports as a unit. Never sum two
@@ -91,16 +202,21 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         guard incoming.id == id, incoming.deadline >= (status?.deadline ?? invitation.deadline),
               incoming.members.count == participants.count,
               Set(incoming.members.map(\.ref)) == Set(participants.map(\.id)),
-              status?.closed != true || incoming.closed else { throw Failure.mismatch }
+              status?.closed != true || incoming.closed,
+              !enhanced || incoming.enhanced == true else { throw Failure.mismatch }
         for member in participants {
             guard let item = incoming.members.first(where: { $0.ref == member.id }),
                   item.version >= (submission(member)?.version ?? 0), item.submittedAt >= 0
             else { throw Failure.mismatch }
+            let extra = item.addedCount ?? 0
+            guard (0...20).contains(extra) else { throw Failure.mismatch }
             guard let values = item.values else {
-                guard item.submittedAt == 0, !item.returned else { throw Failure.mismatch }
+                guard item.submittedAt == 0, !item.returned, extra == 0, item.extrasBox == nil else { throw Failure.mismatch }
                 continue
             }
-            guard values.count == member.rows.count, item.submittedAt > 0 || item.returned,
+            guard values.count == member.rows.count + extra, item.submittedAt > 0 || item.returned,
+                  item.returned || item.unreadable == true ||
+                    (item.changes?.additions.count ?? 0) == extra && (item.extrasBox == nil || item.changes != nil),
                   values.allSatisfy({ row in
                       row.count == months.count && row.allSatisfy {
                           $0.isFinite && (0...31).contains($0) && abs(($0 * 100).rounded() - $0 * 100) < 0.000001
@@ -133,20 +249,68 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     /// Only the accepted submissions can contribute values to a progress file.
     func exportWorkbook(_ workbook: DutyHoursWorkbook, kind: ExportKind) throws -> Data {
         guard let status, workbook.months == months, kind == exportKind else { throw Failure.mismatch }
-        let groups = Dictionary(grouping: workbook.lines, by: \.employeeID)
-        guard groups.count == participants.count,
-              Set(participants.map(\.employeeID)).count == participants.count,
-              Set(participants.map(\.id)).count == participants.count,
-              invitation.members.count == participants.count else { throw Failure.mismatch }
-        for (person, entry) in zip(participants, invitation.members) {
-            guard person.id == entry.ref, person.rows.count == entry.count,
-                  let lines = groups[person.employeeID], lines.first?.name == person.name,
-                  lines.map(\.row) == person.rows else { throw Failure.mismatch }
-        }
         // A task decoded from disk must pass the same checks as a live response.
         var verified = self
+        try verified.index(workbook)
         try verified.receive(status)
-        return try workbook.export(values: verified.mappedValues(allowPartial: kind != .full))
+        let catalog = Self.lookup(workbook.catalog)
+        var departures: [Int: String] = [:]
+        var additions: [DutyHoursWorkbook.Addition] = []
+        for person in participants {
+            guard let item = verified.submission(person), item.accepted, let change = item.changes,
+                  let source = person.rows.first, let values = item.values else { continue }
+            _ = try verified.review(item, catalog: catalog)
+            if !change.departure.isEmpty && verified.profiles?[person.id]?.departure == "" {
+                for row in person.rows { departures[row] = change.departure }
+            }
+            for (index, project) in change.additions.enumerated() {
+                additions.append(.init(sourceRow: source, project: project, values: values[person.rows.count + index]))
+            }
+        }
+        return try workbook.export(values: verified.mappedValues(allowPartial: kind != .full),
+                                   departures: departures, additions: additions)
+    }
+
+    static func lookup(_ projects: [Project]) -> [String: Project] {
+        Dictionary(projects.map { (codeKey($0.code), $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    struct TableRow: Identifiable, Sendable {
+        let id: String
+        let person: Participant
+        let joined: String
+        let departure: String
+        let project: Project
+        let added: Bool
+        let days: [Double]?
+        let review: Bool
+        let state: String
+
+        func matches(_ query: String) -> Bool {
+            query.isEmpty || [person.name, person.employeeID, project.code, project.title].contains {
+                $0.localizedStandardContains(query)
+            }
+        }
+    }
+
+    // Independent of Excel visibility flags. A hidden source row can still be
+    // the only project the employee spent time on.
+    func tableRows() throws -> [TableRow] {
+        var result: [TableRow] = []
+        for person in participants {
+            guard let profile = profiles?[person.id], let item = submission(person) else { throw Failure.mismatch }
+            let projects = profile.projects + item.additions
+            guard !item.accepted || item.values?.count == projects.count else { throw Failure.mismatch }
+            let review = needsReview(person)
+            let state = item.returned ? "已退回" : review ? "需核对" : item.accepted ? "已交" : "未交"
+            let exit = departure(person)
+            for (index, project) in projects.enumerated() {
+                result.append(.init(id: person.id + "-" + String(index), person: person, joined: profile.joined,
+                                    departure: exit, project: project, added: index >= profile.projects.count,
+                                    days: item.accepted ? item.values?[index] : nil, review: review, state: state))
+            }
+        }
+        return result
     }
 
     func mappedValues(allowPartial: Bool = false) throws -> [Int: [Double]] {
@@ -155,7 +319,7 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         for person in participants {
             guard let item = submission(person) else { throw Failure.mismatch }
             if allowPartial && !item.accepted { continue }
-            guard item.accepted, let values = item.values, values.count == person.rows.count else {
+            guard item.accepted, let values = item.values, values.count == person.rows.count + item.additions.count else {
                 throw Failure.mismatch
             }
             for (row, fields) in zip(person.rows, values) {
