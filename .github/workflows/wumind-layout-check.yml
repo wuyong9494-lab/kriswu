@@ -150,7 +150,12 @@ jobs:
           python3 -B -m unittest discover -s scripts -p 'test_*wumind*.py'
           python3 -B scripts/yong_page_inventory.py --check
           python3 scripts/lint_swiftui_accessibility.py App/Views
-          xcodegen generate
+          if [[ "$SUITE" == "hours" ]]; then
+            sed -n '/^struct ActivityView:/,$p' App/Views/WorkLogView.swift >> Tests/HoursSimulator/Host.swift
+            xcodegen generate --spec hours-simulator.yml
+          else
+            xcodegen generate
+          fi
       - name: Run focused WuMind recovery, editing and chat checks
         run: |
           set -euo pipefail
@@ -158,7 +163,12 @@ jobs:
             SELECTED_TESTS="$FLAGSHIP_TARGETS"
             if [[ "$TARGETED_PUSH" == true ]]; then SELECTED_TESTS="$TARGETED_TESTS"; fi
           fi
+          project=ShiftReminder.xcodeproj
           case "$SUITE" in
+            hours)
+              project=HoursSimulator.xcodeproj
+              tests=(HoursActionTests)
+              ;;
             release)
               tests=(DeepSeekChatNavigationTests/testWorkspaceLauncherHomeColdStartRoundTripAndDraftPreservation
                      DeepSeekChatNavigationTests/testGroundStationAddSaveWithKeyboardOpenAndReEdit
@@ -321,7 +331,7 @@ jobs:
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           status=0
-          xcodebuild test -project ShiftReminder.xcodeproj -scheme ArenaFlow \
+          xcodebuild test -project "$project" -scheme ArenaFlow \
             -destination "id=$DEVICE" -parallel-testing-enabled NO \
             "${selectors[@]}" -resultBundlePath wumind-layout.xcresult "${signing[@]}" \
             | tee wumind-layout.log | tail -n 100 || status=$?

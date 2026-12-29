@@ -1,0 +1,45 @@
+name: HoursSimulator
+options:
+  deploymentTarget:
+    iOS: "16.2"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HOURS_HARNESS"
+targets:
+  HoursSimulator:
+    type: application
+    platform: iOS
+    sources:
+      - path: App/Views/DutyHoursView.swift
+      - path: Sources/ShiftCore/DutyHoursCollection.swift
+      - path: Sources/ShiftCore/DutyHoursWorkbook.swift
+      - path: Sources/ShiftCore/SpreadsheetReader.swift
+      - path: Tests/HoursSimulator
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.hours.localtest
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  ArenaFlowTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/ArenaFlowTests/HoursActionTests.swift
+    dependencies:
+      - target: HoursSimulator
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.hours.localtest.tests
+        TEST_TARGET_NAME: HoursSimulator
+schemes:
+  ArenaFlow:
+    build:
+      targets:
+        HoursSimulator: all
+        ArenaFlowTests: [test]
+    test:
+      targets:
+        - ArenaFlowTests
