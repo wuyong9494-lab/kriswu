@@ -122,7 +122,7 @@ def staged_selector(reader, target):
     return prior, previous, candidate, fingerprint
 
 
-def stage(writer, target, runtime, module, *, add_selector=False, organizer=None):
+def stage(writer, target, runtime, module, *, add_selector=False):
     metadata = {
         "main_module": "worker.js",
         "annotations": {"workers/message": TAG},
@@ -135,10 +135,6 @@ def stage(writer, target, runtime, module, *, add_selector=False, organizer=None
                 organizer_policy(target, allow_new_selector=True) == GATEWAY_ADMIN_POLICY,
                 "Unexpected organizer selector addition.")
         metadata["bindings"].append({"name": SELECTOR, "type": "plain_text", "text": GATEWAY_ADMIN_POLICY})
-    if organizer is not None:
-        require(not add_selector and organizer_policy(target) == GATEWAY_ADMIN_POLICY
-                and re.fullmatch(r"WM-[0-9]{6}", organizer), "Invalid Testing enrollment.")
-        metadata["bindings"].append({"name":"DUTY_HOURS_ADMIN_IDS","type":"secret_text","text":organizer})
     if runtime.get("limits"):
         metadata["limits"] = runtime["limits"]
     result = writer.post(script_path(target.account) + "/versions", cast_to=dict[str, object],
@@ -165,15 +161,11 @@ def readiness(origin, fetch=read_json, expected=None):
 
 
 def update(reader, writer, env, target, previous, module, fetch=read_json, sleep=time.sleep,
-           *, allow_new_selector=False, reviewed_stage=None, organizer=None):
+           *, allow_new_selector=False, reviewed_stage=None):
     policy = organizer_policy(target, allow_new_selector)
     add_selector = policy == GATEWAY_ADMIN_POLICY and SELECTOR_BINDING not in target.bindings
     number, runtime, already = previous
-    if organizer is not None:
-        require(already and not add_selector and not reviewed_stage and policy == GATEWAY_ADMIN_POLICY
-                and re.fullmatch(r"WM-[0-9]{6}", organizer), "Only first-time verified enrollment is supported.")
-        policy = ENROLLED_POLICY
-    if already and not add_selector and organizer is None:
+    if already and not add_selector:
         print("Testing Worker already has the reviewed revision. Skipping upload.")
         return readiness(target.origin, fetch, policy)
     require(sha256(module).hexdigest() == DIGEST and target.origin == TEST_ORIGIN, "Unverified update.")
@@ -185,11 +177,9 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
         candidate = staged[2]
         print("Reusing the verified staged Testing version without a new upload.")
     else:
-        candidate = stage(writer, target, runtime, module, add_selector=add_selector, organizer=organizer)
+        candidate = stage(writer, target, runtime, module, add_selector=add_selector)
     require(candidate != target.version, "Unexpected duplicate test version.")
     bindings = target.bindings | {SELECTOR_BINDING} if add_selector else target.bindings
-    if organizer is not None:
-        bindings = bindings | {("DUTY_HOURS_ADMIN_IDS", "secret_text")}
     expected = replace(target, version=candidate, bindings=bindings)
     new_number, _, _ = version_info(reader, expected, candidate)
     # Cloudflare settings may reflect the newest uploaded version while the
@@ -243,7 +233,7 @@ def main():
                           http_client=httpx.Client(timeout=20, follow_redirects=False, trust_env=False,
                                                    event_hooks={"request": [hook]}), **kwargs)
     try:
-        require(sys.argv[1:] in (["deploy"], ["plan"], ["enroll"]), "Expected plan or deploy.")
+        require(sys.argv[1:] in (["deploy"], ["plan"]), "Expected plan or deploy.")
         plan = sys.argv[1] == "plan"
         if plan:
             print("Testing dedicated deploy credential configured:", os.getenv("DEPLOY_CONFIGURED") == "true")
@@ -277,19 +267,12 @@ def main():
                     and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
                     and os.getenv("GITHUB_RUN_ATTEMPT") == "1", "Unexpected deployment context.")
             require(os.getenv("WUMIND_TEST_WORKER_DEPLOY_TOKEN"), "Testing deploy credential missing.")
-            organizer = None
-            if sys.argv[1] == "enroll":
-                require(not pending and previous[2] and organizer_policy(target) == GATEWAY_ADMIN_POLICY,
-                        "Refusing to replace an existing enrollment or unreviewed Worker.")
-                require(readiness(target.origin, expected=GATEWAY_ADMIN_POLICY), "Testing admin checks failed.")
-                organizer = sys.stdin.buffer.read(16).decode("ascii")
-                require(re.fullmatch(r"WM-[0-9]{6}", organizer), "Invalid enrollment packet.")
             with client(lambda r: write_guard(r, target.account),
                         api_token=os.environ["WUMIND_TEST_WORKER_DEPLOY_TOKEN"]) as writer:
                 # Only this explicit first-attempt deployment can introduce the
                 # public selector. Inherit the administrator secret itself.
                 require(update(reader, writer, os.environ, target, previous, module,
-                               allow_new_selector=organizer is None, reviewed_stage=recovery, organizer=organizer),
+                               allow_new_selector=True, reviewed_stage=recovery),
                         "Testing gateway not ready. Distribution remains disabled.")
     except FlightError as exc:
         sys.exit(str(exc))

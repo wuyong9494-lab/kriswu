@@ -54,7 +54,7 @@ class DeploymentTests(unittest.TestCase):
         self.activate.assert_not_called()
 
     def run_update(self, active=None, current=None, previous=(9, {}, False), origin=None, module=None,
-                   allow_new_selector=False, organizer=None):
+                   allow_new_selector=False):
         after = replace(self.target, version=self.new)
         def fetch(url):
             self.assertTrue(url.startswith(deploy.TEST_ORIGIN + "/v1/"))
@@ -65,7 +65,7 @@ class DeploymentTests(unittest.TestCase):
              patch.object(deploy, "active_version", side_effect=active or [self.new, self.old]):
             return deploy.update(self.reader, self.writer, {}, origin or self.target, previous,
                                  module or deploy.module_bytes(), fetch=fetch, sleep=lambda _: None,
-                                 allow_new_selector=allow_new_selector, organizer=organizer)
+                                 allow_new_selector=allow_new_selector)
 
     def gateway_admin(self, existing=False):
         self.bindings[1]["name"] = "ADMIN_SECRET"
@@ -97,23 +97,6 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(metadata["bindings"], [
             {"type":"inherit", "name":name} for name in ["ADMIN_SECRET", "DB", "TEST_SETTING"]
         ] + [self.bindings[-1]])
-
-    def test_restrict_verified_gateway_to_first_organizer(self):
-        prior, after = self.gateway_admin(existing=True)
-        binding = ("DUTY_HOURS_ADMIN_IDS", "secret_text")
-        enrolled = replace(after, bindings=after.bindings | {binding})
-        for bad in (dict(origin=enrolled), dict(organizer="bad"), dict(previous=(9, {}, False))):
-            with self.assertRaises(FlightError):
-                self.run_update(**({"organizer": "WM-000001", "previous": (9, {}, True)} | bad))
-        self.writer.post.assert_not_called()
-        self.bindings.append({"type": binding[1], "name": binding[0]})
-        self.policy = {"organizerPolicy": "enrolled-v1"}
-        self.assertTrue(self.run_update(current=[replace(prior, bindings=enrolled.bindings), enrolled],
-                                        previous=(9, {}, True), organizer="WM-000001"))
-        metadata = json.loads(self.writer.post.call_args.kwargs["files"]["metadata"][1])
-        self.assertEqual(metadata["bindings"][-1], {"name":binding[0],"type":binding[1],"text":"WM-000001"})
-        self.assertTrue(all(entry["type"] == "inherit" for entry in metadata["bindings"][:-1]))
-        self.activate.assert_called_once()
 
     def test_existing_selector_is_inherited_and_roster_has_priority(self):
         current = self.gateway_admin(existing=True)
