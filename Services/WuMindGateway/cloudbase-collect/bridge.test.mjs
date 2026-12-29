@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {once} from "node:events";
 import {server} from "./bridge.mjs";
-import {createHash,generateKeyPairSync} from "node:crypto";
+import {createHash,generateKeyPairSync,sign} from "node:crypto";
 import workerApp from "../src/testing.js";
 import {makeEnv,schemaSql} from "../test/media-fixture.mjs";
 const random=()=>crypto.randomUUID().replaceAll("-","");
@@ -83,6 +83,12 @@ test("Testing issuer to CloudBase: grants bind exact bytes, real project flow st
   };
   const query=JSON.stringify({id:auth.id,format:2});
   const ticket=await issue("status",query);
+  const ordinary=await workerApp.fetch(new Request(worker+"/v1/hours/wx-grant",{
+    method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session},
+    body:JSON.stringify({id:auth.id,action:"transfer",digest:sha(query)})
+  }),env);
+  assert.equal(ordinary.status,400);
+  assert.equal((await send("transfer",query,ticket)).status,403);
   assert.equal((await send("delete",query,ticket)).status,403);
   assert.equal((await send("status",query+" ",ticket)).status,403);
   assert.equal((await send("status",query,ticket,{Origin:origin})).status,403);
@@ -119,4 +125,51 @@ test("ambiguous POSTs are never repeated and storage errors stay private",async 
   assert.equal(r.status,503);
   assert.doesNotMatch(await r.text(),/sensitive|timeout|https/);
   assert.equal(calls,1);
+});
+
+test("only an exact server-issued transfer grant imports a task and returns the verified digest",async t=>{
+  const sha=data=>createHash("sha256").update(data).digest("hex");
+  const id=auth.id, owner=sha(random()), iat=Math.floor(Date.now()/1000);
+  const snapshot={
+    tasks:[[id,owner,sha(random()),JSON.stringify([{key:"2026-12",days:23}]),iat+3600,0]],
+    members:[[id,random(),sha("member:"+id+":"+auth.proof),btoa(random()),1,
+      sha("browser:"+id+":"+auth.device),1,iat-60,0,"[[23]]"]],
+    catalog:[],info:[],failures:[]
+  };
+  const bytes=JSON.stringify({id,snapshot});
+  const digest=sha(bytes);
+  function signGrant(fields) {
+    const payload=Buffer.from(JSON.stringify({
+      v:1, aud:"hours-wx-collect", owner, action:"transfer", id, digest, iat, exp:iat+90,...fields
+    })).toString("base64url");
+    return payload+"."+sign("sha256",Buffer.from(payload),{
+      key:pair.privateKey,dsaEncoding:"ieee-p1363"
+    }).toString("base64url");
+  }
+  let row=null, writes=0, reads=0;
+  const {base,post}=await site(t,{
+    read:async()=>{reads++;return structuredClone(row);},
+    write:async(_,next)=>{writes++;row=structuredClone(next);return true;}
+  });
+  const grant=signGrant();
+  const send=(body=bytes,ticket=grant,headers={})=>fetch(base+"/collect/manage/transfer",{
+    method:"POST",body,headers:{"Content-Type":"application/json","X-Hours-Grant":ticket,...headers}
+  });
+  for (const changes of [{id:random()},{action:"create"},{iat:iat-120,exp:iat-30},{digest:sha(random())}])
+    assert.equal((await send(bytes,signGrant(changes))).status,403);
+  assert.equal((await send(bytes,grant,{Origin:origin})).status,403);
+  assert.equal((await send(bytes+" ")).status,403);
+  assert.equal((await send(bytes,signGrant({owner:sha(random())}))).status,400);
+  assert.equal((await send("0".repeat(5*1024*1024+1))).status,413);
+  assert.equal(reads,0);
+  const response=await send();
+  assert.equal(response.headers.get("x-hours-result"),"collection-v1");
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{ok:true,id,digest});
+  assert.equal(reads,2);
+  assert.equal((await send()).status,200);
+  assert.equal(writes,1);
+  const form=await post("form");
+  assert.equal(form.status,200);
+  assert.deepEqual((await form.json()).values,[[23]]);
 });

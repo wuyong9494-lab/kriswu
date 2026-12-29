@@ -1,7 +1,7 @@
 // src/project-budget.js
 var ProjectBudgetError = class extends Error {
-  constructor(code, message, status2 = 409) {
-    super(message);
+  constructor(code, message2, status2 = 409) {
+    super(message2);
     this.code = code;
     this.status = status2;
   }
@@ -115,12 +115,12 @@ async function handleProjectBudget(request, env, { authenticateUser: authenticat
       invalid();
     }
     if (!body || !Number.isSafeInteger(body.revision) || body.revision < 0) invalid();
-    const cap = body.capMicros === null ? null : checkedAmount(body.capMicros);
-    if (cap === 0) invalid();
+    const cap2 = body.capMicros === null ? null : checkedAmount(body.capMicros);
+    if (cap2 === 0) invalid();
     const prior = checkedAmount(body.priorMicros ?? 0);
-    const result = body.revision === 0 ? await bindBudgetStatement(env.DB, user.id, { projectID, cap, prior }).run() : await env.DB.prepare(
+    const result = body.revision === 0 ? await bindBudgetStatement(env.DB, user.id, { projectID, cap: cap2, prior }).run() : await env.DB.prepare(
       "UPDATE project_budgets SET cap_micros=?, revision=revision+1 WHERE user_id=? AND project_id=? AND revision=?"
-    ).bind(cap, user.id, projectID, body.revision).run();
+    ).bind(cap2, user.id, projectID, body.revision).run();
     if (result.meta?.changes !== 1) throw changedBudget();
   }
   await releaseExpiredReservations2(env, user.id);
@@ -1433,8 +1433,8 @@ var UPSTREAM_TIMEOUTS = Object.freeze({
   // synchronous image / video submit endpoints
 });
 var UpstreamTimeoutError = class extends Error {
-  constructor(message = "上游服务响应超时，请稍后重试。", timeoutMs = 0) {
-    super(message);
+  constructor(message2 = "上游服务响应超时，请稍后重试。", timeoutMs = 0) {
+    super(message2);
     this.name = "UpstreamTimeoutError";
     this.code = "timeout";
     this.timeoutMs = timeoutMs;
@@ -3172,8 +3172,8 @@ function sanitizeUpstreamError(status2, rawText, supply) {
   const clean = redactUpstreamDiagnostic(msg, supply.key, supply.extraHeaders).trim().slice(0, 260);
   return clean ? `HTTP ${status2}: ${clean}` : `HTTP ${status2}`;
 }
-function classifyProbeFailureStatus(httpStatus, message) {
-  const lower = String(message || "").toLowerCase();
+function classifyProbeFailureStatus(httpStatus, message2) {
+  const lower = String(message2 || "").toLowerCase();
   if (httpStatus === 401 || httpStatus === 403 || lower.includes("permission") || lower.includes("not authorized") || lower.includes("access denied")) {
     return "permission_denied";
   }
@@ -4185,7 +4185,7 @@ async function handleAdminListCatalog(request, env, { json: json2, verifyAdminSe
   const searchQuery = String(url.searchParams.get("q") || "").trim().toLowerCase();
   const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
   const rawLimit = url.searchParams.get("limit");
-  const limit = rawLimit ? Math.max(1, Math.min(200, parseInt(rawLimit, 10) || 50)) : 200;
+  const limit2 = rawLimit ? Math.max(1, Math.min(200, parseInt(rawLimit, 10) || 50)) : 200;
   const rows = await env.DB.prepare("SELECT * FROM model_catalog ORDER BY enabled DESC, vendor ASC, model_id ASC").all();
   let models = (rows.results || []).map(serializeCatalogRow);
   if (filterVendor) models = models.filter((m) => m.vendor.toLowerCase() === filterVendor);
@@ -4208,9 +4208,9 @@ async function handleAdminListCatalog(request, env, { json: json2, verifyAdminSe
   }
   const totalCount = models.length;
   const enabledVerifiedCount = models.filter((m) => m.enabled && !m.deprecated && m.probeStatus === "verified" && isModelRowPriced(m)).length;
-  const totalPages = Math.max(1, Math.ceil(totalCount / limit));
-  const offset = (page - 1) * limit;
-  const pagedModels = models.slice(offset, offset + limit);
+  const totalPages = Math.max(1, Math.ceil(totalCount / limit2));
+  const offset = (page - 1) * limit2;
+  const pagedModels = models.slice(offset, offset + limit2);
   const allowlist = [...parseAIHubMixAllowlist2(env)];
   const config = await loadCommercialConfig2(env);
   const pricingMeta = await loadPricingMetaState(env);
@@ -4222,7 +4222,7 @@ async function handleAdminListCatalog(request, env, { json: json2, verifyAdminSe
     legacyPricingCount: (config.pricing || []).length,
     pricingMeta,
     page,
-    limit,
+    limit: limit2,
     totalCount,
     totalPages,
     hasMore: offset + pagedModels.length < totalCount,
@@ -4920,8 +4920,8 @@ async function handleAdminListUsers(request, env, { json: json2, verifyAdminSecr
   const url = new URL(request.url);
   const q = String(url.searchParams.get("q") || "").trim().toUpperCase();
   const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
-  const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get("limit") || "50", 10) || 50));
-  const offset = (page - 1) * limit;
+  const limit2 = Math.max(1, Math.min(200, parseInt(url.searchParams.get("limit") || "50", 10) || 50));
+  const offset = (page - 1) * limit2;
   const [globalStats, matchCountRow] = await Promise.all([
     env.DB.prepare(
       `SELECT
@@ -4946,7 +4946,7 @@ async function handleAdminListUsers(request, env, { json: json2, verifyAdminSecr
        FROM users u
        ORDER BY u.created_at DESC, u.id DESC
        LIMIT ? OFFSET ?`;
-  const rows = q ? await env.DB.prepare(sql).bind(`%${q}%`, `%${q}%`, limit, offset).all() : await env.DB.prepare(sql).bind(limit, offset).all();
+  const rows = q ? await env.DB.prepare(sql).bind(`%${q}%`, `%${q}%`, limit2, offset).all() : await env.DB.prepare(sql).bind(limit2, offset).all();
   const users = (rows.results || []).map((u) => {
     const bal = Number(u.balance_micros || 0);
     const res = Number(u.reserved_micros || 0);
@@ -4975,7 +4975,7 @@ async function handleAdminListUsers(request, env, { json: json2, verifyAdminSecr
   const allUsersCount = Number(globalStats?.all_users || matchedCount);
   const todayNewUsers = Number(globalStats?.today_new_users || 0);
   const rechargedUsersCount = Number(globalStats?.recharged_users || 0);
-  const totalPages = Math.max(1, Math.ceil(matchedCount / limit));
+  const totalPages = Math.max(1, Math.ceil(matchedCount / limit2));
   return json2({
     ok: true,
     totalUsers: matchedCount,
@@ -4983,7 +4983,7 @@ async function handleAdminListUsers(request, env, { json: json2, verifyAdminSecr
     todayNewUsers,
     rechargedUsersCount,
     page,
-    limit,
+    limit: limit2,
     totalPages,
     hasMore: offset + users.length < matchedCount,
     users
@@ -5143,10 +5143,10 @@ async function loadUpstreamBalanceState(env) {
     env.DB.prepare("SELECT value FROM config WHERE key = 'aihubmix_balance_snapshot'").first(),
     env.DB.prepare("SELECT value FROM config WHERE key = 'upstream_balance_alert_config'").first()
   ]);
-  let snapshot = null;
+  let snapshot2 = null;
   if (snapRow?.value) {
     try {
-      snapshot = JSON.parse(snapRow.value);
+      snapshot2 = JSON.parse(snapRow.value);
     } catch {
     }
   }
@@ -5160,7 +5160,7 @@ async function loadUpstreamBalanceState(env) {
     } catch {
     }
   }
-  return { snapshot, alertCfg };
+  return { snapshot: snapshot2, alertCfg };
 }
 function resolveAIHubMixBaseOrigin2(env) {
   const raw = String(env.AIHUBMIX_BASE_URL || "https://aihubmix.com").trim().replace(/\/+$/, "");
@@ -5171,12 +5171,12 @@ function resolveAIHubMixBaseOrigin2(env) {
   }
   return "https://aihubmix.com";
 }
-function buildUpstreamBalanceResponse(env, snapshot, alertCfg, syncFailed = false, syncError = null) {
+function buildUpstreamBalanceResponse(env, snapshot2, alertCfg, syncFailed = false, syncError = null) {
   const configured = Boolean((env.AIHUBMIX_MANAGE_KEY || "").trim());
   const threshold = roundUSD(alertCfg.lowBalanceAlertUSD);
-  const hasSnapshot = snapshot && typeof snapshot.availableUSD === "number";
-  const availableUSD = hasSnapshot ? roundUSD(snapshot.availableUSD) : null;
-  const usedUSD = hasSnapshot && typeof snapshot.usedUSD === "number" ? roundUSD(snapshot.usedUSD) : null;
+  const hasSnapshot = snapshot2 && typeof snapshot2.availableUSD === "number";
+  const availableUSD = hasSnapshot ? roundUSD(snapshot2.availableUSD) : null;
+  const usedUSD = hasSnapshot && typeof snapshot2.usedUSD === "number" ? roundUSD(snapshot2.usedUSD) : null;
   const alertTriggered = hasSnapshot && threshold > 0 && availableUSD <= threshold;
   let statusLabel = "尚未同步";
   if (!configured && !hasSnapshot) {
@@ -5193,9 +5193,9 @@ function buildUpstreamBalanceResponse(env, snapshot, alertCfg, syncFailed = fals
     configured,
     availableUSD,
     usedUSD,
-    accountName: snapshot?.accountName || null,
-    requestCount: snapshot?.requestCount ?? null,
-    syncedAt: snapshot?.syncedAt || null,
+    accountName: snapshot2?.accountName || null,
+    requestCount: snapshot2?.requestCount ?? null,
+    syncedAt: snapshot2?.syncedAt || null,
     syncFailed,
     syncError,
     statusLabel,
@@ -5247,7 +5247,7 @@ async function fetchAIHubMixSelfBalance(env) {
   if (!Number.isFinite(quota)) {
     throw new Error("AIHubMix 返回的 quota 字段非法");
   }
-  const snapshot = {
+  const snapshot2 = {
     availableUSD: roundUSD(quota / AIHUBMIX_QUOTA_PER_USD),
     usedUSD: roundUSD(usedQuota / AIHUBMIX_QUOTA_PER_USD),
     accountName: String(parsed.data.display_name || parsed.data.username || "").slice(0, 64),
@@ -5257,8 +5257,8 @@ async function fetchAIHubMixSelfBalance(env) {
   await env.DB.prepare(
     `INSERT INTO config (key, value, updated_at) VALUES ('aihubmix_balance_snapshot', ?, datetime('now'))
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
-  ).bind(JSON.stringify(snapshot)).run();
-  return snapshot;
+  ).bind(JSON.stringify(snapshot2)).run();
+  return snapshot2;
 }
 async function handleAdminGetUpstreamBalance(request, env, { json: json2, verifyAdminSecret: verifyAdminSecret2 }) {
   if (!await verifyAdminSecret2(request, env)) {
@@ -5266,30 +5266,30 @@ async function handleAdminGetUpstreamBalance(request, env, { json: json2, verify
   }
   const url = new URL(request.url);
   const shouldRefresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
-  const { snapshot, alertCfg } = await loadUpstreamBalanceState(env);
-  if (!shouldRefresh && snapshot) {
-    return json2(buildUpstreamBalanceResponse(env, snapshot, alertCfg, false, null));
+  const { snapshot: snapshot2, alertCfg } = await loadUpstreamBalanceState(env);
+  if (!shouldRefresh && snapshot2) {
+    return json2(buildUpstreamBalanceResponse(env, snapshot2, alertCfg, false, null));
   }
   if (!String(env.AIHUBMIX_MANAGE_KEY || "").trim()) {
-    return json2(buildUpstreamBalanceResponse(env, snapshot, alertCfg, false, null));
+    return json2(buildUpstreamBalanceResponse(env, snapshot2, alertCfg, false, null));
   }
   try {
     const fresh = await fetchAIHubMixSelfBalance(env);
     return json2(buildUpstreamBalanceResponse(env, fresh, alertCfg, false, null));
   } catch (err) {
-    return json2(buildUpstreamBalanceResponse(env, snapshot, alertCfg, true, redactUpstreamDiagnostic(err?.message || err, env.AIHUBMIX_MANAGE_KEY).slice(0, 220)));
+    return json2(buildUpstreamBalanceResponse(env, snapshot2, alertCfg, true, redactUpstreamDiagnostic(err?.message || err, env.AIHUBMIX_MANAGE_KEY).slice(0, 220)));
   }
 }
 async function handleAdminRefreshUpstreamBalance(request, env, { json: json2, verifyAdminSecret: verifyAdminSecret2 }) {
   if (!await verifyAdminSecret2(request, env)) {
     return json2({ error: "仅管理员可刷新上游 API 账户余额。", code: "admin_forbidden" }, 403);
   }
-  const { snapshot, alertCfg } = await loadUpstreamBalanceState(env);
+  const { snapshot: snapshot2, alertCfg } = await loadUpstreamBalanceState(env);
   try {
     const fresh = await fetchAIHubMixSelfBalance(env);
     return json2(buildUpstreamBalanceResponse(env, fresh, alertCfg, false, null));
   } catch (err) {
-    return json2(buildUpstreamBalanceResponse(env, snapshot, alertCfg, true, redactUpstreamDiagnostic(err?.message || err, env.AIHUBMIX_MANAGE_KEY).slice(0, 220)));
+    return json2(buildUpstreamBalanceResponse(env, snapshot2, alertCfg, true, redactUpstreamDiagnostic(err?.message || err, env.AIHUBMIX_MANAGE_KEY).slice(0, 220)));
   }
 }
 async function handleAdminSetUpstreamAlertThreshold(request, env, { json: json2, verifyAdminSecret: verifyAdminSecret2 }) {
@@ -5311,8 +5311,8 @@ async function handleAdminSetUpstreamAlertThreshold(request, env, { json: json2,
     `INSERT INTO config (key, value, updated_at) VALUES ('upstream_balance_alert_config', ?, datetime('now'))
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
   ).bind(JSON.stringify({ lowBalanceAlertUSD: clean })).run();
-  const { snapshot, alertCfg } = await loadUpstreamBalanceState(env);
-  return json2(buildUpstreamBalanceResponse(env, snapshot, alertCfg, false, null));
+  const { snapshot: snapshot2, alertCfg } = await loadUpstreamBalanceState(env);
+  return json2(buildUpstreamBalanceResponse(env, snapshot2, alertCfg, false, null));
 }
 var VALID_WORK_TYPES = /* @__PURE__ */ new Set(["image", "video", "ppt", "scene3d", "document", "code"]);
 var D1_MAX_PREVIEW_B64 = 175e3;
@@ -5384,8 +5384,8 @@ async function storeWorkBinaryInR2(env, { userID, workID, bytes, mimeType = "app
     assetSyncState: "synced"
   };
 }
-function makeUploadError(code, message) {
-  const err = new Error(message);
+function makeUploadError(code, message2) {
+  const err = new Error(message2);
   err.code = code;
   return err;
 }
@@ -5680,7 +5680,7 @@ async function handleListUserWorks(request, env, { json: json2, authenticateUser
   if (!user) return json2({ error: "未授权，请先登录或注册 WUMIND 账号。" }, 401);
   const url = new URL(request.url);
   const typeFilter = String(url.searchParams.get("type") || "").trim().toLowerCase();
-  const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get("limit") || "60", 10) || 60));
+  const limit2 = Math.max(1, Math.min(100, parseInt(url.searchParams.get("limit") || "60", 10) || 60));
   const offset = Math.max(0, parseInt(url.searchParams.get("offset") || "0", 10) || 0);
   const useType = VALID_WORK_TYPES.has(typeFilter);
   const selectCols = `id, user_id, work_type, title, prompt, model_id, params_json, reference_assets_json, status, progress,
@@ -5692,7 +5692,7 @@ async function handleListUserWorks(request, env, { json: json2, authenticateUser
   const countRow = useType ? await env.DB.prepare("SELECT COUNT(*) AS cnt FROM user_works WHERE user_id = ? AND work_type = ?").bind(user.id, typeFilter).first() : await env.DB.prepare("SELECT COUNT(*) AS cnt FROM user_works WHERE user_id = ?").bind(user.id).first();
   const total = Number(countRow?.cnt || 0);
   const sql = useType ? `SELECT ${selectCols} FROM user_works WHERE user_id = ? AND work_type = ? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?` : `SELECT ${selectCols} FROM user_works WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`;
-  const rows = useType ? await env.DB.prepare(sql).bind(user.id, typeFilter, limit, offset).all() : await env.DB.prepare(sql).bind(user.id, limit, offset).all();
+  const rows = useType ? await env.DB.prepare(sql).bind(user.id, typeFilter, limit2, offset).all() : await env.DB.prepare(sql).bind(user.id, limit2, offset).all();
   const items = (rows.results || []).map((r) => serializeWorkSummary(r, env));
   const nextOffset = offset + items.length < total ? offset + items.length : null;
   return json2({
@@ -5701,7 +5701,7 @@ async function handleListUserWorks(request, env, { json: json2, authenticateUser
     objectStorageConfigured: isWorksObjectStorageConfigured(env),
     total,
     offset,
-    limit,
+    limit: limit2,
     hasMore: nextOffset !== null,
     nextOffset,
     works: items
@@ -7697,9 +7697,9 @@ async function beginVideo(env, user, { idempotencyKey, modelID, reserveMicros, d
   if (existing.job) return { response: json2(existing.job) };
   const isExempt = isUserBillingExempt(env, user);
   if (isExempt) {
-    const cap = await checkAdminExemptQuota(env, user, reserveMicros);
-    if (!cap.allowed) {
-      const { allowed, status: status2, ...details } = cap;
+    const cap2 = await checkAdminExemptQuota(env, user, reserveMicros);
+    if (!cap2.allowed) {
+      const { allowed, status: status2, ...details } = cap2;
       return { response: json2(details, status2) };
     }
   }
@@ -8403,7 +8403,7 @@ async function handleListVideoJobs(request, env, { json: json2, authenticateUser
   const url = new URL(request.url);
   const statusFilter = String(url.searchParams.get("status") || "").trim().toLowerCase();
   const limitRaw = Number(url.searchParams.get("limit") || 30);
-  const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(100, Math.floor(limitRaw))) : 30;
+  const limit2 = Number.isFinite(limitRaw) ? Math.max(1, Math.min(100, Math.floor(limitRaw))) : 30;
   let stmt;
   if (statusFilter === "active") {
     stmt = env.DB.prepare(
@@ -8413,7 +8413,7 @@ async function handleListVideoJobs(request, env, { json: json2, authenticateUser
        WHERE user_id = ? AND status IN ('queued', 'in_progress', 'pending', 'processing', 'submitted')
        ORDER BY created_at DESC
        LIMIT ?`
-    ).bind(user.id, limit);
+    ).bind(user.id, limit2);
   } else {
     stmt = env.DB.prepare(
       `SELECT id, model_id, status, progress, seconds, size, upstream_route,
@@ -8422,7 +8422,7 @@ async function handleListVideoJobs(request, env, { json: json2, authenticateUser
        WHERE user_id = ?
        ORDER BY created_at DESC
        LIMIT ?`
-    ).bind(user.id, limit);
+    ).bind(user.id, limit2);
   }
   const { results } = await stmt.all();
   const jobs = (results || []).map((row) => ({
@@ -9233,9 +9233,9 @@ async function beginAudio(env, user, { kind, model, idempotencyKey, fingerprint,
     reservationID = reserve.reservationID;
   }
   const supply = resolveAudioSupply(env);
-  const cap = exempt ? await checkAdminExemptQuota(env, user, reserveMicros) : null;
-  if (!supply || cap && !cap.allowed) {
-    const error = !supply ? { code: "upstream_key_missing", error: "网关尚未配置语音上游 Key。", status: 503 } : cap;
+  const cap2 = exempt ? await checkAdminExemptQuota(env, user, reserveMicros) : null;
+  if (!supply || cap2 && !cap2.allowed) {
+    const error = !supply ? { code: "upstream_key_missing", error: "网关尚未配置语音上游 Key。", status: 503 } : cap2;
     if (reservationID) await releaseReservationAtomic(env, { reservationID, userID: user.id, reason: error.code });
     return { response: json2({ error: error.error, code: error.code }, error.status) };
   }
@@ -9483,9 +9483,9 @@ function summarizeCatalogTierCoverage(models = []) {
   };
 }
 var TELEMETRY_MAX_BODY_BYTES = 8192;
-async function consumeRateLimit(env, { bucketKey, limit, windowSeconds, nowEpoch = Math.floor(Date.now() / 1e3) }) {
+async function consumeRateLimit(env, { bucketKey, limit: limit2, windowSeconds, nowEpoch = Math.floor(Date.now() / 1e3) }) {
   const key = String(bucketKey || "").slice(0, 160);
-  const maxAllowed = Math.max(1, Number(limit || 1));
+  const maxAllowed = Math.max(1, Number(limit2 || 1));
   const winSec = Math.max(1, Number(windowSeconds || 60));
   const row = await env.DB.prepare(
     "SELECT count, window_start_epoch FROM gateway_rate_limits WHERE bucket_key = ?"
@@ -9512,9 +9512,9 @@ async function consumeRateLimit(env, { bucketKey, limit, windowSeconds, nowEpoch
   ).bind(key).run();
   return { allowed: true, count: nextCount, remaining: Math.max(0, maxAllowed - nextCount), retryAfterSeconds: 0 };
 }
-async function peekRateLimit(env, { bucketKey, limit, windowSeconds, nowEpoch = Math.floor(Date.now() / 1e3) }) {
+async function peekRateLimit(env, { bucketKey, limit: limit2, windowSeconds, nowEpoch = Math.floor(Date.now() / 1e3) }) {
   const key = String(bucketKey || "").slice(0, 160);
-  const maxAllowed = Math.max(1, Number(limit || 1));
+  const maxAllowed = Math.max(1, Number(limit2 || 1));
   const winSec = Math.max(1, Number(windowSeconds || 60));
   const row = await env.DB.prepare(
     "SELECT count, window_start_epoch FROM gateway_rate_limits WHERE bucket_key = ?"
@@ -10595,8 +10595,8 @@ async function handleRegister(request, env) {
   let userID = "";
   for (let attempt = 0; attempt < 5; attempt++) {
     const candidate = `WM-${randomCode(6, "0123456789")}`;
-    const exists = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?").bind(candidate).first();
-    if (!exists) {
+    const exists2 = await env.DB.prepare("SELECT 1 FROM users WHERE id = ?").bind(candidate).first();
+    if (!exists2) {
       userID = candidate;
       break;
     }
@@ -10969,19 +10969,19 @@ function qwenFlashShortTierError(modelID, provider, systemPrompt, messages) {
   if (provider !== "aihubmix" || modelID !== "qwen-flash") return null;
   if (messages.length > 128) return { code: "input_too_large_for_price_tier", error: "对话历史过长，请开启新对话后再试。本次未扣费。" };
   const encoder = new TextEncoder();
-  const limit = 96e3;
+  const limit2 = 96e3;
   let bytes = encoder.encode(systemPrompt || "").byteLength;
-  for (const message of messages) {
-    if (!message || typeof message !== "object" || message.content != null && typeof message.content !== "string") {
+  for (const message2 of messages) {
+    if (!message2 || typeof message2 !== "object" || message2.content != null && typeof message2.content !== "string") {
       return { code: "invalid_short_tier_input", error: "该模型试用档仅接受文本消息。本次未扣费。" };
     }
-    if (Array.isArray(message.images) && message.images.length > 0) {
+    if (Array.isArray(message2.images) && message2.images.length > 0) {
       return { code: "vision_not_supported", error: "该模型试用档仅接受文本，不支持图片。本次未扣费。" };
     }
-    bytes += encoder.encode(message.content || "").byteLength;
-    if (bytes > limit) break;
+    bytes += encoder.encode(message2.content || "").byteLength;
+    if (bytes > limit2) break;
   }
-  if (bytes > limit) return { code: "input_too_large_for_price_tier", error: "对话或文件文本过长，请开启新对话或缩短输入。本次未扣费。" };
+  if (bytes > limit2) return { code: "input_too_large_for_price_tier", error: "对话或文件文本过长，请开启新对话或缩短输入。本次未扣费。" };
   return null;
 }
 async function handleChatCompletions(request, env, ctx) {
@@ -11983,8 +11983,8 @@ function computeNextScheduleEpoch({
   const wd = Math.max(1, Math.min(7, Math.floor(Number(weekday) || 2)));
   const baseEpoch = Math.floor(Number(afterEpoch) || Math.floor(Date.now() / 1e3));
   if (kind === "once") {
-    const target = Math.floor(Number(onceEpoch) || 0);
-    return target > baseEpoch ? target : 0;
+    const target2 = Math.floor(Number(onceEpoch) || 0);
+    return target2 > baseEpoch ? target2 : 0;
   }
   if (kind === "interval") {
     const mins = Math.max(15, Math.min(10080, Math.floor(Number(intervalMinutes) || 60)));
@@ -12776,7 +12776,7 @@ async function fetchSingleWebPage(rawURL, timeoutMs = 9e3) {
   }
 }
 async function runUpstreamWebSearch(query, maxResults, depth, env, { allowUnconfiguredFallback = false } = {}) {
-  const limit = Math.min(10, Math.max(1, Number(maxResults || 5)));
+  const limit2 = Math.min(10, Math.max(1, Number(maxResults || 5)));
   const tavilyKey = (env.TAVILY_API_KEY || "").trim();
   const braveKey = (env.BRAVE_SEARCH_API_KEY || "").trim();
   const serperKey = (env.SERPER_API_KEY || "").trim();
@@ -12790,12 +12790,12 @@ async function runUpstreamWebSearch(query, maxResults, depth, env, { allowUnconf
           api_key: tavilyKey,
           query,
           search_depth: depth === "advanced" ? "advanced" : "basic",
-          max_results: limit
+          max_results: limit2
         })
       }, 12e3);
       if (res.ok) {
         const data = await res.json();
-        const items = (data.results || []).slice(0, limit).map((r) => ({
+        const items = (data.results || []).slice(0, limit2).map((r) => ({
           title: String(r.title || ""),
           url: String(r.url || ""),
           snippet: String(r.content || "").slice(0, 500),
@@ -12810,13 +12810,13 @@ async function runUpstreamWebSearch(query, maxResults, depth, env, { allowUnconf
     }
   } else if (braveKey) {
     try {
-      const u = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${limit}`;
+      const u = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${limit2}`;
       const res = await fetchWithTimeout2(u, {
         headers: { "X-Subscription-Token": braveKey, Accept: "application/json" }
       }, 12e3);
       if (res.ok) {
         const data = await res.json();
-        const items = (data.web?.results || []).slice(0, limit).map((r) => ({
+        const items = (data.web?.results || []).slice(0, limit2).map((r) => ({
           title: String(r.title || ""),
           url: String(r.url || ""),
           snippet: String(r.description || "").slice(0, 500),
@@ -12834,11 +12834,11 @@ async function runUpstreamWebSearch(query, maxResults, depth, env, { allowUnconf
       const res = await fetchWithTimeout2("https://google.serper.dev/search", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-API-KEY": serperKey },
-        body: JSON.stringify({ q: query, num: limit })
+        body: JSON.stringify({ q: query, num: limit2 })
       }, 12e3);
       if (res.ok) {
         const data = await res.json();
-        const items = (data.organic || []).slice(0, limit).map((r) => ({
+        const items = (data.organic || []).slice(0, limit2).map((r) => ({
           title: String(r.title || ""),
           url: String(r.link || ""),
           snippet: String(r.snippet || "").slice(0, 500),
@@ -12881,7 +12881,7 @@ async function runUpstreamWebSearch(query, maxResults, depth, env, { allowUnconf
   const snippets = [...html.matchAll(snippetRe)];
   const strip = (s) => String(s || "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
   const results = [];
-  for (let i = 0; i < Math.min(limit, links.length); i++) {
+  for (let i = 0; i < Math.min(limit2, links.length); i++) {
     let href = String(links[i][1] || "").replace(/&amp;/g, "&");
     if (href.startsWith("//")) href = "https:" + href;
     try {
@@ -13016,16 +13016,16 @@ data: ${JSON.stringify(payload)}
           if (readTopPages > 0 && results2.length > 0) {
             const targets = results2.slice(0, readTopPages);
             for (let i = 0; i < targets.length; i++) {
-              const target = targets[i];
-              const domain = extractDomain(target.url);
+              const target2 = targets[i];
+              const domain = extractDomain(target2.url);
               emit("reading", {
                 index: i + 1,
                 total: targets.length,
-                title: target.title || domain,
+                title: target2.title || domain,
                 domain,
-                url: target.url
+                url: target2.url
               });
-              const f = await fetchSingleWebPage(target.url, 8e3);
+              const f = await fetchSingleWebPage(target2.url, 8e3);
               results2[i] = {
                 ...results2[i],
                 readStatus: f.readStatus,
@@ -13035,9 +13035,9 @@ data: ${JSON.stringify(payload)}
               emit("page_result", {
                 index: i + 1,
                 total: targets.length,
-                title: target.title || domain,
+                title: target2.title || domain,
                 domain,
-                url: target.url,
+                url: target2.url,
                 readStatus: f.readStatus,
                 fetchError: f.ok ? null : f.fetchError
               });
@@ -13355,18 +13355,18 @@ function encodeBytesToBase64URL(bytes) {
 function decodeBase64URLJson(segment) {
   return JSON.parse(new TextDecoder().decode(decodeBase64URLToBytes(segment)));
 }
-function readDerNode(bytes, offset, limit) {
-  if (offset >= limit) throw new Error("DER truncated");
+function readDerNode(bytes, offset, limit2) {
+  if (offset >= limit2) throw new Error("DER truncated");
   const tag = bytes[offset];
   let cursor = offset + 1;
-  if (cursor >= limit) throw new Error("DER length truncated");
+  if (cursor >= limit2) throw new Error("DER length truncated");
   const lenByte = bytes[cursor++];
   let length;
   if ((lenByte & 128) === 0) {
     length = lenByte;
   } else {
     const numOctets = lenByte & 127;
-    if (numOctets === 0 || numOctets > 3 || cursor + numOctets > limit) {
+    if (numOctets === 0 || numOctets > 3 || cursor + numOctets > limit2) {
       throw new Error("DER unsupported length");
     }
     length = 0;
@@ -13377,7 +13377,7 @@ function readDerNode(bytes, offset, limit) {
   }
   const valueStart = cursor;
   const end = valueStart + length;
-  if (end > limit) throw new Error("DER node exceeds bounds");
+  if (end > limit2) throw new Error("DER node exceeds bounds");
   return { tag, start: offset, valueStart, length, end };
 }
 function readDerChildren(bytes, node) {
@@ -14146,16 +14146,16 @@ async function handleVerifyAppleIAP(request, env) {
 }
 async function handlePublicModels(request, env) {
   const url = new URL(request.url);
-  const cap = String(url.searchParams.get("capability") || "").trim().toLowerCase();
+  const cap2 = String(url.searchParams.get("capability") || "").trim().toLowerCase();
   const config = await loadCommercialConfig(env);
   const allCallable = await getPublicCallableModels(env, config.pricing, parseAIHubMixAllowlist);
   let models = allCallable;
-  if (cap) {
-    models = models.filter((m) => Array.isArray(m.capabilities) && m.capabilities.includes(cap));
+  if (cap2) {
+    models = models.filter((m) => Array.isArray(m.capabilities) && m.capabilities.includes(cap2));
   }
   return json({
     ok: true,
-    capability: cap || "all",
+    capability: cap2 || "all",
     capabilitySource: "gateway_verified",
     tierSummary: summarizeCatalogTierCoverage(allCallable),
     count: models.length,
@@ -14211,12 +14211,12 @@ async function buildEffectiveEnv(env) {
   }
   if (!Object.keys(overrides).length) return env;
   return new Proxy(env, {
-    get(target, prop) {
+    get(target2, prop) {
       if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(overrides, prop)) {
         return overrides[prop];
       }
-      const val = target[prop];
-      return typeof val === "function" ? val.bind(target) : val;
+      const val = target2[prop];
+      return typeof val === "function" ? val.bind(target2) : val;
     }
   });
 }
@@ -14496,16 +14496,16 @@ var index_default = {
       if (request.method === "GET" && path === "/v1/account/ledger") {
         const user = await authenticateUser(request, env);
         if (!user) return json({ error: "未授权。" }, 401);
-        const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get("limit") || "50", 10) || 50));
+        const limit2 = Math.max(1, Math.min(100, parseInt(url.searchParams.get("limit") || "50", 10) || 50));
         const offset = Math.max(0, parseInt(url.searchParams.get("offset") || "0", 10) || 0);
         const kind = String(url.searchParams.get("kind") || "").trim();
         const countRow = kind ? await env.DB.prepare("SELECT COUNT(*) AS cnt FROM ledger WHERE user_id = ? AND kind = ?").bind(user.id, kind).first() : await env.DB.prepare("SELECT COUNT(*) AS cnt FROM ledger WHERE user_id = ?").bind(user.id).first();
         const total = Number(countRow?.cnt || 0);
         const rowsRes = kind ? await env.DB.prepare(
           "SELECT id, kind, provider, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, operator_id, note, created_at FROM ledger WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT ? OFFSET ?"
-        ).bind(user.id, kind, limit, offset).all() : await env.DB.prepare(
+        ).bind(user.id, kind, limit2, offset).all() : await env.DB.prepare(
           "SELECT id, kind, provider, model, prompt_tokens, completion_tokens, reasoning_tokens, cost_micros, upstream_cost_micros, balance_before_micros, balance_after_micros, environment, operator_id, note, created_at FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?"
-        ).bind(user.id, limit, offset).all();
+        ).bind(user.id, limit2, offset).all();
         const monthRes = await env.DB.prepare(
           "SELECT COALESCE(SUM(cost_micros), 0) AS m_cost FROM ledger WHERE user_id = ? AND cost_micros > 0 AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')"
         ).bind(user.id).first();
@@ -14530,7 +14530,7 @@ var index_default = {
           ok: true,
           total,
           offset,
-          limit,
+          limit: limit2,
           hasMore: nextOffset !== null,
           nextOffset,
           monthlySpendYuan: microsToYuan5(monthRes?.m_cost || 0),
@@ -14853,13 +14853,13 @@ var upgrade = "该任务已支持离职时间与新增项目，请更新 App 后
 var ended = "本次填报已结束，请联系发起人。";
 var missing = "未找到该任务，请确认发起账号或检查是否已过保留期。";
 var HoursError = class extends Error {
-  constructor(status2, message) {
-    super(message);
+  constructor(status2, message2) {
+    super(message2);
     this.status = status2;
   }
 };
-function fail(status2, message) {
-  throw new HoursError(status2, message);
+function fail(status2, message2) {
+  throw new HoursError(status2, message2);
 }
 function invalid2() {
   fail(400, "填报参数无效，请核对后重试。");
@@ -15205,7 +15205,7 @@ async function employee(db, request, action, body) {
   if (!written) fail(409, conflict);
   return { ...result, ...memberResult(written) };
 }
-async function handleDutyHours(request, env, ownerID) {
+async function handleDutyHours(request, env, ownerID, transferNotice2) {
   try {
     const url = new URL(request.url);
     const action = url.pathname.split("/").pop();
@@ -15216,11 +15216,140 @@ async function handleDutyHours(request, env, ownerID) {
     if (tasks.has(action) && !(typeof ownerID === "string" && ownerID.trim())) fail(401, "请登录后管理填报。");
     const sizes = { create: 1572864, enhance: 2097152, submit: 98304 };
     const body = await readBody(request, sizes[action] || 65536);
+    if (transferNotice2) {
+      const notice = await transferNotice2(env.DB, body.id, ownerID);
+      if (notice) fail(409, notice);
+    }
     return respond(await (staff.has(action) ? employee(env.DB, request, action, body) : manage(env.DB, ownerID, action, body)));
   } catch (error) {
     if (error instanceof HoursError) return respond({ error: error.message }, error.status);
     return respond({ error: "填报服务暂不可用，请稍后重试。" }, 503);
   }
+}
+
+// src/duty-hours-transfer.js
+var target = "https://causal-kiwi-d1gnar819bb5e9a9b-1302433079.ap-shanghai.app.tcloudbase.com/collect/manage/transfer";
+var limit = 181152e4;
+var cap = 5 * 1024 * 1024;
+var live = "signature IS NOT NULL AND deadline>unixepoch()-2592000";
+var utf8 = new TextEncoder();
+var validID = (key) => typeof key === "string" && /^[0-9a-f]{32}$/.test(key);
+var setup = /* @__PURE__ */ new WeakSet();
+var message = (phase) => phase === "done" ? "已迁至腾讯云。已提交无需重填，未提交请用群内最新链接或二维码。如需修改请联系收表人。" : "正在核对腾讯云收表数据，已交记录保留。请稍后从群里的新链接打开。";
+function requireState(value) {
+  if (!value) throw new Error("Incomplete transfer");
+}
+async function exists(db, table) {
+  return !!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").bind(table).first();
+}
+async function ensureTransfer(db) {
+  if (setup.has(db)) return;
+  const statements = [db.prepare(`CREATE TABLE IF NOT EXISTS duty_hours_transfer (
+    task TEXT PRIMARY KEY REFERENCES duty_hours_tasks(id) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK(state IN ('pending','done')), digest TEXT)`)];
+  for (const [name, event, table, column] of [
+    ["task", "UPDATE", "tasks", "OLD.id"],
+    ["member", "UPDATE", "members", "OLD.task"],
+    ["roster", "INSERT", "members", "NEW.task"],
+    ["catalog", "INSERT", "catalog", "NEW.task"],
+    ["info", "INSERT", "info", "NEW.task"]
+  ]) {
+    statements.push(db.prepare(`CREATE TRIGGER IF NOT EXISTS hours_fence_${name}
+      BEFORE ${event} ON duty_hours_${table}
+      WHEN EXISTS (SELECT 1 FROM duty_hours_transfer WHERE task=${column})
+      BEGIN SELECT RAISE(ABORT,'hours transfer'); END`));
+  }
+  await db.batch(statements);
+  setup.add(db);
+}
+async function transferNotice(db, id, owner) {
+  if (!validID(id) || !setup.has(db) && !await exists(db, "duty_hours_transfer")) return null;
+  const match = await db.prepare(`SELECT f.state FROM duty_hours_transfer f
+    JOIN duty_hours_tasks t ON t.id=f.task WHERE f.task=? AND (? IS NULL OR t.owner=?)`).bind(id, owner, owner).first();
+  return match ? message(match.state) : null;
+}
+function movedPage(notice, head) {
+  return new Response(head ? null : `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>工时填报</title>
+<style>:root{color-scheme:light dark}body{max-width:28em;margin:16vh auto;padding:0 1.5em;font:17px/1.75 system-ui}h1{font-size:24px}</style>
+<h1>工时填报</h1><p>${notice}</p></html>`, { headers: {
+    "Cache-Control": "private, no-store",
+    "Content-Type": "text/html; charset=utf-8",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff"
+  } });
+}
+async function snapshot(db, task, owner) {
+  const { id, signature, months, deadline, closed } = task;
+  const rows = async (sql, cols) => (await db.prepare(sql).bind(id).all()).results.map((r) => cols.map((c) => r[c]));
+  const members = await rows(
+    "SELECT * FROM duty_hours_members WHERE task=? ORDER BY ref",
+    ["task", "ref", "verifier", "box", "lines", "device", "version", "submitted", "returned", "entries"]
+  );
+  const catalog = await rows("SELECT task,box,nonce FROM duty_hours_catalog WHERE task=?", ["task", "box", "nonce"]);
+  const info = await rows("SELECT task,ref,box FROM duty_hours_info WHERE task=? ORDER BY ref", ["task", "ref", "box"]);
+  requireState(members.length > 0 && info.length === (catalog.length ? members.length : 0));
+  return { tasks: [[id, owner, signature, months, deadline, closed]], members, catalog, info, failures: [] };
+}
+async function deliver(id, bytes, sign) {
+  const { grant, digest: digest2 } = await sign(id, bytes);
+  const response = await fetch(target, {
+    method: "POST",
+    body: bytes,
+    redirect: "error",
+    signal: AbortSignal.timeout(18e3),
+    headers: { "Content-Type": "application/json", "X-Hours-Grant": grant, "Cache-Control": "no-store" }
+  });
+  requireState(response.headers.get("X-Hours-Result") === "collection-v1");
+  return { response, digest: digest2 };
+}
+async function checkReceiver(sign) {
+  const id = crypto.randomUUID().replaceAll("-", "");
+  const { response } = await deliver(id, utf8.encode(JSON.stringify({ id, snapshot: null })), sign);
+  await response.body?.cancel();
+  requireState(response.status === 400);
+}
+async function relocate(db, user, id, owner, sign) {
+  const missing2 = { status: 404, error: "没有可迁移的原任务，请核对创建账号和在线保留期限。" };
+  if (!validID(id)) return { status: 400, error: "请重新选择工时任务。" };
+  if (!await hasSchema(db)) return missing2;
+  const original = await db.prepare(`SELECT deadline FROM duty_hours_tasks WHERE id=? AND owner=? AND ${live}`).bind(id, user).first();
+  if (!original) return missing2;
+  if (original.deadline >= limit) return { status: 409, error: "原任务超过腾讯云体验环境可用期限。原记录已保留。" };
+  await ensureTransfer(db);
+  const done = { id, migrated: true };
+  const prior = await db.prepare("SELECT state FROM duty_hours_transfer WHERE task=?").bind(id).first();
+  if (prior?.state === "done") return done;
+  if (!prior) {
+    try {
+      await checkReceiver(sign);
+    } catch {
+      return { status: 503, error: "腾讯云连接暂不可用，尚未切换。请稍后重试。" };
+    }
+    await db.prepare(`INSERT INTO duty_hours_transfer(task,state)
+      SELECT id,'pending' FROM duty_hours_tasks WHERE id=? AND owner=? AND ${live} AND deadline<?
+      ON CONFLICT(task) DO NOTHING`).bind(id, user, limit).run();
+  }
+  const task = await db.prepare(`SELECT t.id,t.signature,t.months,t.deadline,t.closed,f.state,f.digest
+    FROM duty_hours_tasks t JOIN duty_hours_transfer f ON t.id=f.task
+    WHERE t.id=? AND t.owner=? AND ${live}`).bind(id, user).first();
+  if (!task) return missing2;
+  if (task.state === "done") return done;
+  const data = await snapshot(db, task, owner);
+  const bytes = utf8.encode(JSON.stringify({ id, snapshot: data }));
+  if (bytes.length > cap) {
+    await db.prepare("DELETE FROM duty_hours_transfer WHERE task=? AND state='pending' AND digest IS NULL").bind(id).run();
+    return { status: 413, error: "原任务过大，已保留记录，请联系管理员。" };
+  }
+  const { response, digest: digest2 } = await deliver(id, bytes, sign);
+  requireState(response.status === 200);
+  const receipt = await response.json();
+  requireState(receipt?.id === id && receipt.ok === true && receipt.digest === digest2);
+  const written = await db.prepare(`UPDATE duty_hours_transfer SET state='done',digest=?
+    WHERE task=? AND (state='pending' OR digest=?)`).bind(digest2, id, digest2).run();
+  requireState(written.meta.changes === 1);
+  return done;
 }
 
 // src/duty-hours-web.js
@@ -16934,7 +17063,7 @@ var coverPNG = "iVBORw0KGgoAAAANSUhEUgAAAUAAAAFACAMAAAD6TlWYAAACQFBMVEUOGUkQGk0T
 
 // src/testing.js
 var origin = "https://wumind-bulling-gateway-test.wuyong9494.workers.dev";
-var utf8 = new TextEncoder();
+var utf82 = new TextEncoder();
 var wxActions = /* @__PURE__ */ new Set(["create", "enhance", "status", "extend", "return", "close", "delete"]);
 var wxCurve = { name: "ECDSA", namedCurve: "P-256" };
 async function sha256Hex2(bytes) {
@@ -16954,8 +17083,8 @@ function hoursPolicy(env, admins) {
   if (env.DUTY_HOURS_AUTH_MODE === "gateway-admin-v1" && typeof env.ADMIN_SECRET === "string" && env.ADMIN_SECRET.trim().length >= 16) return "gateway-admin-v1";
   return "unavailable";
 }
-async function readHoursBody(request, cap) {
-  if (Number(request.headers.get("Content-Length")) > cap) return null;
+async function readHoursBody(request, cap2) {
+  if (Number(request.headers.get("Content-Length")) > cap2) return null;
   let reader, byteStream = true;
   try {
     reader = request.body.getReader({ mode: "byob" });
@@ -16966,11 +17095,11 @@ async function readHoursBody(request, cap) {
   const chunks = [];
   let size = 0;
   while (true) {
-    const { done, value } = byteStream ? await reader.read(new Uint8Array(Math.min(16384, cap - size || 1))) : await reader.read();
+    const { done, value } = byteStream ? await reader.read(new Uint8Array(Math.min(16384, cap2 - size || 1))) : await reader.read();
     if (done) break;
     if (!value.byteLength) continue;
     size += value.byteLength;
-    if (size > cap) {
+    if (size > cap2) {
       await reader.cancel();
       return null;
     }
@@ -16987,8 +17116,8 @@ async function readHoursBody(request, cap) {
 async function verifiedHoursRequest(request, env, url) {
   const match = /^(\d{10})\.([0-9a-f]{64})$/.exec(request.headers.get("X-WuMind-Hours-Proof") || "");
   if (!match || Math.abs(Math.floor(Date.now() / 1e3) - Number(match[1])) > 90 || url.search || !request.body || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "")) return null;
-  const cap = url.pathname === "/v1/hours/enhance" ? 2097152 : url.pathname === "/v1/hours/create" ? 1572864 : 65536;
-  const body = await readHoursBody(request, cap);
+  const cap2 = url.pathname === "/v1/hours/enhance" ? 2097152 : url.pathname === "/v1/hours/create" ? 1572864 : 65536;
+  const body = await readHoursBody(request, cap2);
   if (!body) return null;
   const auth = request.headers.get("Authorization") || "";
   const input = [
@@ -16996,18 +17125,18 @@ async function verifiedHoursRequest(request, env, url) {
     match[1],
     "POST",
     origin + url.pathname,
-    await sha256Hex2(utf8.encode(auth)),
+    await sha256Hex2(utf82.encode(auth)),
     await sha256Hex2(body)
   ].join("\n");
   const key = await crypto.subtle.importKey(
     "raw",
-    utf8.encode(env.ADMIN_SECRET.trim()),
+    utf82.encode(env.ADMIN_SECRET.trim()),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["verify"]
   );
   const tag = Uint8Array.from(match[2].match(/../g), (s) => parseInt(s, 16));
-  if (!await crypto.subtle.verify("HMAC", key, tag, utf8.encode(input))) return null;
+  if (!await crypto.subtle.verify("HMAC", key, tag, utf82.encode(input))) return null;
   return new Request(url.toString(), { method: "POST", headers: { "Content-Type": "application/json" }, body });
 }
 function hoursResult(body, status2 = 200) {
@@ -17056,24 +17185,108 @@ async function wxGrant(request, env, userID) {
     return hoursResult({ error: "授权参数无效。" }, 400);
   }
   try {
-    const key = await wxSigningKey(env, false);
-    const owner = await sha256Hex2(utf8.encode("hours-wx-collect:" + userID));
-    const iat = Math.floor(Date.now() / 1e3);
-    const { action, id, digest: digest2 } = input;
-    const payload = base64url(utf8.encode(JSON.stringify({
-      v: 1,
-      aud: "hours-wx-collect",
-      owner,
-      action,
-      id,
-      digest: digest2,
-      iat,
-      exp: iat + 90
-    })));
-    const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(payload));
-    return hoursResult({ grant: payload + "." + base64url(signature) });
+    const owner = await wxOwner(userID);
+    return hoursResult({ grant: await signedOperation(env, owner, input) });
   } catch {
     return hoursResult({ error: "收表授权暂不可用，请联系管理员。" }, 503);
+  }
+}
+var wxOwner = (userID) => sha256Hex2(utf82.encode("hours-wx-collect:" + userID));
+async function signedOperation(env, owner, { action, id, digest: digest2 }) {
+  const key = await wxSigningKey(env, false);
+  const iat = Math.floor(Date.now() / 1e3);
+  const payload = base64url(utf82.encode(JSON.stringify({
+    v: 1,
+    aud: "hours-wx-collect",
+    owner,
+    action,
+    id,
+    digest: digest2,
+    iat,
+    exp: iat + 90
+  })));
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf82.encode(payload));
+  return payload + "." + base64url(signature);
+}
+function transferSigner(env, owner) {
+  return async (id, bytes) => {
+    const digest2 = await sha256Hex2(bytes);
+    const grant = await signedOperation(env, owner, { action: "transfer", id, digest: digest2 });
+    return { grant, digest: digest2 };
+  };
+}
+async function moveTask(env, userID, task) {
+  const owner = await wxOwner(userID);
+  return relocate(env.DB, userID, task, owner, transferSigner(env, owner));
+}
+async function moveRequest(request, env, userID) {
+  if (request.headers.has("Origin") || !request.body || new URL(request.url).search || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || ""))
+    return hoursResult({ error: "请从值班 App 打开。" }, 403);
+  let input;
+  try {
+    input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await readHoursBody(request, 256)));
+    if (!input || input.format !== 2 || Object.keys(input).length !== 2 || !input.id) throw new Error();
+  } catch {
+    return hoursResult({ error: "请从原任务重新打开。" }, 400);
+  }
+  try {
+    const { status: status2, ...body } = await moveTask(env, userID, input.id);
+    return hoursResult(body, status2 || 200);
+  } catch {
+    return hoursResult({ error: "迁移尚未核对完成。原记录保留，请稍后重试。" }, 503);
+  }
+}
+async function transferJob(request, env) {
+  const denied = () => hoursResult({ error: "Unavailable" }, 403);
+  if (request.method !== "POST" || request.headers.has("Origin") || !request.body || new URL(request.url).search || Date.now() >= 1798551649e3) return denied();
+  let phase = "request";
+  try {
+    const bytes = await readHoursBody(request, 256);
+    if (!bytes) return denied();
+    const fingerprint = await sha256Hex2(bytes);
+    const preview = fingerprint === "66ef07f64d1e73d41e5f61e33d5d11cd03a30abd0c1de2171ecb09121e526c32";
+    if (!preview && fingerprint !== "38b68419617743fe652647b640bf30473daa55940290222621ce8cb7f5f437d8") return denied();
+    const { user } = JSON.parse(new TextDecoder().decode(bytes));
+    const enrolled = hoursOrganizers(env);
+    if (enrolled?.size !== 1 || !enrolled.has(user)) return denied();
+    const db = env.DB;
+    phase = "policy";
+    const profile = await db.prepare("SELECT registered_role FROM users WHERE id=?").bind(user).first();
+    if (!profile || profile.registered_role === "externalUser") return denied();
+    phase = "inventory";
+    const has = async (name) => !!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").bind(name).first();
+    if (!await has("duty_hours_tasks")) return hoursResult({ total: 0 });
+    const states = await has("duty_hours_transfer");
+    const rows = (await db.prepare(`SELECT t.id,t.deadline,${states ? "f.state" : "NULL"} AS state,
+      COUNT(m.ref) AS members,SUM(CASE WHEN m.submitted>0 THEN 1 ELSE 0 END) AS submitted,
+      SUM(CASE WHEN m.returned=1 THEN 1 ELSE 0 END) AS returned
+      FROM duty_hours_tasks t JOIN duty_hours_members m ON m.task=t.id
+      ${states ? "LEFT JOIN duty_hours_transfer f ON f.task=t.id" : ""}
+      WHERE t.owner=? AND t.signature IS NOT NULL AND t.deadline>unixepoch()-2592000
+      GROUP BY t.id ORDER BY t.id LIMIT 25`).bind(user).all()).results;
+    const total = rows.length;
+    if (total > 24) return denied();
+    const summary = { total, complete: rows.filter((r) => r.state === "done").length };
+    for (const k of ["members", "submitted", "returned"]) summary[k] = rows.reduce((sum, r) => sum + r[k], 0);
+    if (!total || total === summary.complete) return hoursResult(summary);
+    if (preview) {
+      phase = "probe";
+      try {
+        await checkReceiver(transferSigner(env, await wxOwner(user)));
+        summary.reachable = true;
+      } catch {
+        summary.reachable = false;
+      }
+    } else {
+      phase = "migration";
+      const item = rows.find((r) => r.state !== "done");
+      const result = await moveTask(env, user, item.id);
+      if (result.migrated) summary.complete++;
+      else summary.problem = result.status;
+    }
+    return hoursResult(summary);
+  } catch {
+    return hoursResult({ phase }, 503);
   }
 }
 var testing_default = {
@@ -17104,11 +17317,19 @@ var testing_default = {
       return Response.json({ error: "Testing database unavailable" }, { status: 503 });
     }
     if ((request.method === "GET" || head) && /^\/hours\/[a-f0-9]{32}\/?$/.test(path)) {
+      if (env.DUTY_HOURS_SIGNING_KEY_V1) {
+        try {
+          const notice = await transferNotice(env.DB, path.split("/")[2], null);
+          if (notice) return movedPage(notice, head);
+        } catch {
+        }
+      }
       return dutyHoursPage(origin, head);
     }
+    if (path === "/v1/hours/test-transfer-job") return transferJob(request, env);
     if (path.startsWith("/v1/hours/")) {
       if (path === "/v1/hours/form" || path === "/v1/hours/submit") {
-        return handleDutyHours(request, env, null);
+        return handleDutyHours(request, env, null, transferNotice);
       }
       const admins = hoursOrganizers(env);
       const policy = hoursPolicy(env, admins);
@@ -17130,6 +17351,10 @@ var testing_default = {
       if (!/^WM-[0-9]{6}$/.test(user.id) || admins && !admins.has(user.id) || user.registered_role === "externalUser" || /^Bearer\s+wm_ext_/i.test(request.headers.get("Authorization") || "")) {
         return hoursResult({ error: "当前账号无收表权限。" }, 403);
       }
+      if (path === "/v1/hours/relocate") {
+        if (policy !== "enrolled-v1") return hoursResult({ error: "请使用登记的收表账号。" }, 403);
+        return moveRequest(request, env, user.id);
+      }
       if (path === "/v1/hours/wx-grant") {
         if (policy !== "enrolled-v1") return hoursResult({ error: "当前账号未登记收表权限。" }, 403);
         return wxGrant(request, env, user.id);
@@ -17143,7 +17368,7 @@ var testing_default = {
         if (!request) return hoursResult({ error: "请核对当前测试网关的管理员授权和设备时间。" }, 403);
       }
       if (path === "/v1/hours/access") return hoursResult({ organizer: true });
-      return handleDutyHours(request, env, user.id);
+      return handleDutyHours(request, env, user.id, transferNotice);
     }
     return index_default.fetch(request, { ...env, ALLOW_APPLE_PRODUCTION_IAP: "false" }, ctx);
   },

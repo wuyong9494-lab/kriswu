@@ -1,6 +1,7 @@
 // Dashboard entry for the isolated Testing Worker only. No credentials are
 // bundled. The production Wrangler entry continues to use src/index.js.
 import gateway, { authenticateUser } from "./index.js";
+import { transferNotice, movedPage, relocate, checkReceiver } from "./duty-hours-transfer.js";
 import { handleDutyHours, pruneDutyHours } from "./duty-hours.js";
 import { dutyHoursCoverPath, dutyHoursPage } from "./duty-hours-web.js";
 import { coverPNG, legacyCoverPNG } from "./duty-hours-cover.js";
@@ -134,18 +135,103 @@ async function wxGrant(request, env, userID) {
     return hoursResult({ error: "授权参数无效。" }, 400);
   }
   try {
-    const key = await wxSigningKey(env, false);
-    const owner = await sha256Hex(utf8.encode("hours-wx-collect:" + userID));
-    const iat = Math.floor(Date.now() / 1000);
-    const { action, id, digest } = input;
-    const payload = base64url(utf8.encode(JSON.stringify({
-      v: 1, aud: "hours-wx-collect", owner, action, id, digest, iat, exp: iat + 90,
-    })));
-    const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(payload));
-    return hoursResult({ grant: payload + "." + base64url(signature) });
+    const owner = await wxOwner(userID);
+    return hoursResult({grant:await signedOperation(env,owner,input)});
   } catch {
     return hoursResult({ error: "收表授权暂不可用，请联系管理员。" }, 503);
   }
+}
+
+const wxOwner = userID => sha256Hex(utf8.encode("hours-wx-collect:" + userID));
+async function signedOperation(env, owner, {action,id,digest}) {
+  const key = await wxSigningKey(env, false);
+  const iat = Math.floor(Date.now() / 1000);
+  const payload = base64url(utf8.encode(JSON.stringify({
+    v: 1, aud: "hours-wx-collect", owner, action, id, digest, iat, exp: iat + 90,
+  })));
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(payload));
+  return payload + "." + base64url(signature);
+}
+
+// Transfer is never in wxActions. Only sign bytes captured from this owner's
+// fenced D1 rows, never an application-supplied body or snapshot digest.
+function transferSigner(env,owner) {
+  return async(id,bytes)=>{
+    const digest=await sha256Hex(bytes);
+    const grant=await signedOperation(env,owner,{action:"transfer",id,digest});
+    return {grant,digest};
+  };
+}
+async function moveTask(env, userID, task) {
+  const owner=await wxOwner(userID);
+  return relocate(env.DB,userID,task,owner,transferSigner(env,owner));
+}
+
+async function moveRequest(request,env,userID) {
+  if (request.headers.has("Origin") || !request.body || new URL(request.url).search ||
+      !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type")||""))
+    return hoursResult({error:"请从值班 App 打开。"},403);
+  let input;
+  try {
+    input=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await readHoursBody(request,256)));
+    if (!input || input.format!==2 || Object.keys(input).length!==2 || !input.id) throw new Error();
+  } catch {return hoursResult({error:"请从原任务重新打开。"},400);}
+  try {
+    const {status,...body}=await moveTask(env,userID,input.id);
+    return hoursResult(body,status || 200);
+  } catch {return hoursResult({error:"迁移尚未核对完成。原记录保留，请稍后重试。"},503);}
+}
+
+// Short-lived, exact-request commitments for this one Testing cutover. No
+// account, token or stored content appears in code, results or request URLs.
+// This handler is removed with the migration job, before App distribution.
+async function transferJob(request, env) {
+  const denied=()=>hoursResult({error:"Unavailable"},403);
+  if (request.method!=="POST" || request.headers.has("Origin") || !request.body ||
+      new URL(request.url).search || Date.now()>=1798551649000) return denied();
+  let phase="request";
+  try {
+    const bytes=await readHoursBody(request,256);
+    if (!bytes) return denied();
+    const fingerprint=await sha256Hex(bytes);
+    const preview=fingerprint==="66ef07f64d1e73d41e5f61e33d5d11cd03a30abd0c1de2171ecb09121e526c32";
+    if (!preview && fingerprint!=="38b68419617743fe652647b640bf30473daa55940290222621ce8cb7f5f437d8") return denied();
+    const {user}=JSON.parse(new TextDecoder().decode(bytes));
+    const enrolled=hoursOrganizers(env);
+    if (enrolled?.size!==1 || !enrolled.has(user)) return denied();
+    const db=env.DB;
+    phase="policy";
+    const profile=await db.prepare("SELECT registered_role FROM users WHERE id=?").bind(user).first();
+    if (!profile || profile.registered_role==="externalUser") return denied();
+    phase="inventory";
+    const has=async name=>!!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").bind(name).first();
+    if (!await has("duty_hours_tasks")) return hoursResult({total:0});
+    const states=await has("duty_hours_transfer");
+    const rows=(await db.prepare(`SELECT t.id,t.deadline,${states?"f.state":"NULL"} AS state,
+      COUNT(m.ref) AS members,SUM(CASE WHEN m.submitted>0 THEN 1 ELSE 0 END) AS submitted,
+      SUM(CASE WHEN m.returned=1 THEN 1 ELSE 0 END) AS returned
+      FROM duty_hours_tasks t JOIN duty_hours_members m ON m.task=t.id
+      ${states?"LEFT JOIN duty_hours_transfer f ON f.task=t.id":""}
+      WHERE t.owner=? AND t.signature IS NOT NULL AND t.deadline>unixepoch()-2592000
+      GROUP BY t.id ORDER BY t.id LIMIT 25`).bind(user).all()).results;
+    const total=rows.length;
+    if (total>24) return denied();
+    const summary={total,complete:rows.filter(r=>r.state==="done").length};
+    for (const k of ["members","submitted","returned"]) summary[k]=rows.reduce((sum,r)=>sum+r[k],0);
+    if (!total || total===summary.complete) return hoursResult(summary);
+    if (preview) {
+      phase="probe";
+      try { await checkReceiver(transferSigner(env,await wxOwner(user))); summary.reachable=true; }
+      catch {summary.reachable=false;}
+    } else {
+      phase="migration";
+      const item=rows.find(r=>r.state!=="done");
+      const result=await moveTask(env,user,item.id);
+      if(result.migrated)summary.complete++;
+      else summary.problem=result.status;
+    }
+    return hoursResult(summary);
+  } catch {return hoursResult({phase},503);}
 }
 
 export default {
@@ -177,11 +263,18 @@ export default {
     }
     // No production route, user prompt, AI provider or billing call on this path.
     if ((request.method === "GET" || head) && /^\/hours\/[a-f0-9]{32}\/?$/.test(path)) {
+      if (env.DUTY_HOURS_SIGNING_KEY_V1) {
+        try {
+          const notice=await transferNotice(env.DB,path.split("/")[2],null);
+          if (notice) return movedPage(notice,head);
+        } catch { /* The API will also check the fence before accepting any write. */ }
+      }
       return dutyHoursPage(origin, head);
     }
+    if (path === "/v1/hours/test-transfer-job") return transferJob(request,env);
     if (path.startsWith("/v1/hours/")) {
       if (path === "/v1/hours/form" || path === "/v1/hours/submit") {
-        return handleDutyHours(request, env, null);
+        return handleDutyHours(request, env, null, transferNotice);
       }
       const admins = hoursOrganizers(env);
       const policy = hoursPolicy(env, admins);
@@ -201,6 +294,10 @@ export default {
           /^Bearer\s+wm_ext_/i.test(request.headers.get("Authorization") || "")) {
         return hoursResult({ error:"当前账号无收表权限。" },403);
       }
+      if (path === "/v1/hours/relocate") {
+        if (policy !== "enrolled-v1") return hoursResult({error:"请使用登记的收表账号。"},403);
+        return moveRequest(request,env,user.id);
+      }
       if (path === "/v1/hours/wx-grant") {
         if (policy !== "enrolled-v1") return hoursResult({ error: "当前账号未登记收表权限。" }, 403);
         return wxGrant(request, env, user.id);
@@ -211,7 +308,7 @@ export default {
         if (!request) return hoursResult({ error:"请核对当前测试网关的管理员授权和设备时间。" },403);
       }
       if (path === "/v1/hours/access") return hoursResult({ organizer:true });
-      return handleDutyHours(request, env, user.id);
+      return handleDutyHours(request, env, user.id, transferNotice);
     }
     return gateway.fetch(request, { ...env, ALLOW_APPLE_PRODUCTION_IAP: "false" }, ctx);
   },

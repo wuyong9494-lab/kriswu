@@ -76,7 +76,7 @@ function extensionTables(db) {
   ];
 }
 
-async function hasSchema(db) {
+export async function hasSchema(db) {
   if (ready.has(db)) return true;
   const tables = await db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'
     AND name IN ('duty_hours_tasks','duty_hours_catalog','duty_hours_info')`).first();
@@ -405,7 +405,7 @@ async function employee(db, request, action, body) {
   return { ...result, ...memberResult(written) };
 }
 
-export async function handleDutyHours(request, env, ownerID) {
+export async function handleDutyHours(request, env, ownerID, transferNotice) {
   try {
     const url = new URL(request.url);
     const action = url.pathname.split("/").pop();
@@ -416,6 +416,10 @@ export async function handleDutyHours(request, env, ownerID) {
     if (tasks.has(action) && !(typeof ownerID === "string" && ownerID.trim())) fail(401, "请登录后管理填报。");
     const sizes = { create: 1572864, enhance: 2097152, submit: 98304 };
     const body = await readBody(request, sizes[action] || 65536);
+    if (transferNotice) {
+      const notice = await transferNotice(env.DB,body.id,ownerID);
+      if (notice) fail(409,notice);
+    }
     return respond(await (staff.has(action)
       ? employee(env.DB, request, action, body) : manage(env.DB, ownerID, action, body)));
   } catch (error) {

@@ -1,12 +1,11 @@
 // Testing-only same-origin site. A signed grant binds one management operation
 // to its owner, task and exact body. Browser requests cannot access this path.
 import {createHash,createPublicKey,verify} from "node:crypto";
-import {processHours} from "./storage.mjs";
+import {processHours,transferHours,deadlineLimit} from "./storage.mjs";
 import {createServer} from "node:http";
 import {dutyHoursPage,dutyHoursCoverPath} from "../src/duty-hours-web.js";
 import {coverPNG} from "../src/duty-hours-cover.js";
 
-const deadlineLimit=1811520000; // May 29 2027, Beijing time. Allow 30 days for export before trial expiry.
 const headers = {"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer",
   "X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"};
 const error = (status,message)=>Response.json({error:message},{status,headers});
@@ -80,7 +79,7 @@ function authorize(key,token,action,task,bytes) {
         payload.id!==task || typeof payload.owner!=="string" || !proof.test(payload.owner) ||
         !Number.isSafeInteger(payload.iat) || payload.iat>now+10 || payload.exp!==payload.iat+90 ||
         payload.exp<=now || createHash("sha256").update(bytes).digest("hex")!==payload.digest) return null;
-    return payload.owner;
+    return {owner:payload.owner,digest:payload.digest};
   } catch { return null; }
 }
 
@@ -92,7 +91,7 @@ async function handle(req,origin,store,key) {
       headers:{"Content-Type":"image/png","Cache-Control":"public, max-age=3600","X-Content-Type-Options":"nosniff"}});
     if (/^\/collect\/[a-f0-9]{32}\/?$/.test(path)) return formPage(origin);
   }
-  const admin=/^\/collect\/manage\/(create|enhance|status|return|close|extend|delete)$/.exec(req.url);
+  const admin=/^\/collect\/manage\/(create|enhance|status|return|close|extend|delete|transfer)$/.exec(req.url);
   const staff=/^\/collect\/(form|submit)$/.exec(req.url);
   if (!admin && !staff) return error(404,"未找到填报入口。");
   if (req.method!=="POST") return error(405,"请从填报页操作。");
@@ -103,7 +102,7 @@ async function handle(req,origin,store,key) {
   if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase()!=="application/json")
     return error(415,"填报数据格式不正确。");
   const action=(admin||staff)[1];
-  const max={form:2048,submit:98304,create:1572864,enhance:2097152}[action] || 65536;
+  const max={form:2048,submit:98304,create:1572864,enhance:2097152,transfer:5*1024*1024}[action] || 65536;
   let body,bytes;
   try {
     bytes=await readBody(req,max);
@@ -111,15 +110,17 @@ async function handle(req,origin,store,key) {
   } catch(e){return e instanceof RangeError ? error(413,"填报内容过长。") : invalid();}
   if (!body || typeof body.id!=="string" || !id.test(body.id)) return invalid();
   if (!admin && !valid(body,action==="submit")) return invalid();
-  let owner=null;
+  let response;
   if (admin) {
-    owner=authorize(key,grant,action,body.id,bytes);
-    if (!owner) return error(403,"收表授权已失效，请重新打开任务。");
-    if (["create","extend"].includes(action) && body.deadline>=deadlineLimit)
-      return error(400,"超过微信体验环境可用时间。");
-  }
-  const response=await processHours(store,action,body,owner);
-  if (admin) response.headers.set("X-Hours-Result","collection-v1");
+    const ticket=authorize(key,grant,action,body.id,bytes);
+    if (!ticket) return error(403,"收表授权已失效，请重新打开任务。");
+    if (action==="transfer")
+      response=await transferHours(store,body,ticket.owner,ticket.digest);
+    else if (["create","extend"].includes(action) && body.deadline>=deadlineLimit)
+      response=error(400,"超过微信体验环境可用时间。");
+    else response=await processHours(store,action,body,ticket.owner);
+    response.headers.set("X-Hours-Result","collection-v1");
+  } else response=await processHours(store,action,body);
   return response;
 }
 
