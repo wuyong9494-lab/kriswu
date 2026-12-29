@@ -6288,13 +6288,13 @@ var ALLOWED_REALTIME_MODELS = /* @__PURE__ */ new Set([
   "gpt-realtime-2",
   "gpt-4o-realtime-preview"
 ]);
-async function handleRealtimeWebSocketProxy(request, env, { json: json2, authenticateUser: authenticateUser2, sha256Hex: sha256Hex2 }) {
+async function handleRealtimeWebSocketProxy(request, env, { json: json2, authenticateUser: authenticateUser2, sha256Hex: sha256Hex3 }) {
   const url = new URL(request.url);
   let user = await authenticateUser2(request, env);
   if (!user) {
     const qToken = String(url.searchParams.get("token") || "").trim();
     if (qToken) {
-      const hash = await sha256Hex2(qToken);
+      const hash = await sha256Hex3(qToken);
       user = await env.DB.prepare("SELECT * FROM users WHERE token_hash = ?").bind(hash).first();
       if (!user) {
         const dt = await env.DB.prepare("SELECT user_id FROM device_tokens WHERE token_hash = ?").bind(hash).first();
@@ -9859,20 +9859,20 @@ function generateSixDigitCode() {
   crypto.getRandomValues(arr);
   return String(arr[0] % 1e6).padStart(6, "0");
 }
-async function ensureLinkedWuMindWallet(env, existingUserID, displayName, { randomCode: randomCode2, sha256Hex: sha256Hex2 }) {
+async function ensureLinkedWuMindWallet(env, existingUserID, displayName, { randomCode: randomCode2, sha256Hex: sha256Hex3 }) {
   if (existingUserID) {
     const row = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(existingUserID).first();
     if (row) return row.id;
   }
   const wmUserID = `WM-${randomCode2(6, "0123456789")}`;
   const rawToken = `wm_live_${randomCode2(32, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")}`;
-  const tokenHash = await sha256Hex2(rawToken);
+  const tokenHash = await sha256Hex3(rawToken);
   await env.DB.prepare(
     "INSERT INTO users (id, token_hash, display_name, balance_micros) VALUES (?, ?, ?, 0)"
   ).bind(wmUserID, tokenHash, String(displayName || "外部用户").slice(0, 40)).run();
   return wmUserID;
 }
-async function handleAuthSMSSend(request, env, { json: json2, isEnvTrue: isEnvTrue2, sha256Hex: sha256Hex2 }) {
+async function handleAuthSMSSend(request, env, { json: json2, isEnvTrue: isEnvTrue2, sha256Hex: sha256Hex3 }) {
   let body;
   try {
     body = await request.json();
@@ -9892,7 +9892,7 @@ async function handleAuthSMSSend(request, env, { json: json2, isEnvTrue: isEnvTr
     }, 503);
   }
   const pepper = env.AUTH_PEPPER || "wumind_auth_pepper_v1";
-  const phoneHash = await sha256Hex2(`phone:${phone}:${pepper}`);
+  const phoneHash = await sha256Hex3(`phone:${phone}:${pepper}`);
   const nowSec = Math.floor(Date.now() / 1e3);
   const existing = await env.DB.prepare(
     "SELECT last_sent_epoch FROM sms_verification_codes WHERE phone_hash = ?"
@@ -9903,7 +9903,7 @@ async function handleAuthSMSSend(request, env, { json: json2, isEnvTrue: isEnvTr
   }
   const clientIP = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For")?.split(",")[0] || "").trim();
   if (clientIP) {
-    const ipHash = (await sha256Hex2(`smsip:${clientIP}:${pepper}`)).slice(0, 32);
+    const ipHash = (await sha256Hex3(`smsip:${clientIP}:${pepper}`)).slice(0, 32);
     const ipRate = await consumeRateLimit(env, {
       bucketKey: `sms_ip:${ipHash}`,
       limit: Number(env.SMS_IP_HOURLY_LIMIT || 10),
@@ -9930,7 +9930,7 @@ async function handleAuthSMSSend(request, env, { json: json2, isEnvTrue: isEnvTr
     );
   }
   const code = generateSixDigitCode();
-  const codeHash = await sha256Hex2(`otp:${phone}:${code}:${pepper}`);
+  const codeHash = await sha256Hex3(`otp:${phone}:${code}:${pepper}`);
   const expiresEpoch = nowSec + 300;
   if (webhookURL) {
     const headers = { "Content-Type": "application/json" };
@@ -9967,7 +9967,7 @@ async function handleAuthSMSSend(request, env, { json: json2, isEnvTrue: isEnvTr
   }
   return json2(payload);
 }
-async function handleAuthSMSVerify(request, env, { json: json2, randomCode: randomCode2, sha256Hex: sha256Hex2, constantTimeEqual: constantTimeEqual2 }) {
+async function handleAuthSMSVerify(request, env, { json: json2, randomCode: randomCode2, sha256Hex: sha256Hex3, constantTimeEqual: constantTimeEqual2 }) {
   let body;
   try {
     body = await request.json();
@@ -9981,7 +9981,7 @@ async function handleAuthSMSVerify(request, env, { json: json2, randomCode: rand
     return json2({ error: "请输入有效的 11 位手机号和 6 位数字验证码。" }, 400);
   }
   const pepper = env.AUTH_PEPPER || "wumind_auth_pepper_v1";
-  const phoneHash = await sha256Hex2(`phone:${phone}:${pepper}`);
+  const phoneHash = await sha256Hex3(`phone:${phone}:${pepper}`);
   const nowSec = Math.floor(Date.now() / 1e3);
   const row = await env.DB.prepare(
     "SELECT code_hash, expires_epoch, attempts FROM sms_verification_codes WHERE phone_hash = ?"
@@ -9997,7 +9997,7 @@ async function handleAuthSMSVerify(request, env, { json: json2, randomCode: rand
     await env.DB.prepare("DELETE FROM sms_verification_codes WHERE phone_hash = ?").bind(phoneHash).run();
     return json2({ error: "错误次数过多，请重新获取验证码。", code: "otp_too_many_attempts" }, 429);
   }
-  const expectedHash = await sha256Hex2(`otp:${phone}:${code}:${pepper}`);
+  const expectedHash = await sha256Hex3(`otp:${phone}:${code}:${pepper}`);
   if (!constantTimeEqual2(expectedHash, String(row.code_hash || ""))) {
     await env.DB.prepare("UPDATE sms_verification_codes SET attempts = attempts + 1 WHERE phone_hash = ?").bind(phoneHash).run();
     return json2({ error: "短信验证码不正确。", code: "otp_invalid" }, 401);
@@ -10005,11 +10005,11 @@ async function handleAuthSMSVerify(request, env, { json: json2, randomCode: rand
   await env.DB.prepare("DELETE FROM sms_verification_codes WHERE phone_hash = ?").bind(phoneHash).run();
   const masked = maskMainlandPhone(phone);
   const sessionToken = `wm_ext_${randomCode2(36, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")}`;
-  const sessionHash = await sha256Hex2(sessionToken);
+  const sessionHash = await sha256Hex3(sessionToken);
   let userRow = await env.DB.prepare("SELECT * FROM app_users WHERE phone_hash = ?").bind(phoneHash).first();
   if (userRow) {
     const nickname = nicknameInput || userRow.nickname || `手机用户 ${phone.slice(-4)}`;
-    const wmID = await ensureLinkedWuMindWallet(env, userRow.wumind_user_id, nickname, { randomCode: randomCode2, sha256Hex: sha256Hex2 });
+    const wmID = await ensureLinkedWuMindWallet(env, userRow.wumind_user_id, nickname, { randomCode: randomCode2, sha256Hex: sha256Hex3 });
     await env.DB.prepare(
       "UPDATE app_users SET nickname = ?, wumind_user_id = ?, session_token_hash = ?, updated_at = datetime('now') WHERE id = ?"
     ).bind(nickname, wmID, sessionHash, userRow.id).run();
@@ -10017,7 +10017,7 @@ async function handleAuthSMSVerify(request, env, { json: json2, randomCode: rand
   } else {
     const appUserID = `EXT-${randomCode2(8, "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ")}`;
     const nickname = nicknameInput || `手机用户 ${phone.slice(-4)}`;
-    const wmID = await ensureLinkedWuMindWallet(env, null, nickname, { randomCode: randomCode2, sha256Hex: sha256Hex2 });
+    const wmID = await ensureLinkedWuMindWallet(env, null, nickname, { randomCode: randomCode2, sha256Hex: sha256Hex3 });
     await env.DB.prepare(
       `INSERT INTO app_users (id, phone_hash, phone_masked, nickname, role, login_method, wumind_user_id, session_token_hash)
        VALUES (?, ?, ?, ?, 'externalUser', 'phone', ?, ?)`
@@ -10044,7 +10044,7 @@ async function handleAuthSMSVerify(request, env, { json: json2, randomCode: rand
     }
   });
 }
-async function handleAuthWeChatLogin(request, env, { json: json2, isEnvTrue: isEnvTrue2, randomCode: randomCode2, sha256Hex: sha256Hex2 }) {
+async function handleAuthWeChatLogin(request, env, { json: json2, isEnvTrue: isEnvTrue2, randomCode: randomCode2, sha256Hex: sha256Hex3 }) {
   let body;
   try {
     body = await request.json();
@@ -10092,20 +10092,20 @@ async function handleAuthWeChatLogin(request, env, { json: json2, isEnvTrue: isE
     openid = `wx_test_${code}`;
   }
   const pepper = env.AUTH_PEPPER || "wumind_auth_pepper_v1";
-  const openidHash = await sha256Hex2(`wx:${openid}:${pepper}`);
+  const openidHash = await sha256Hex3(`wx:${openid}:${pepper}`);
   const sessionToken = `wm_ext_${randomCode2(36, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")}`;
-  const sessionHash = await sha256Hex2(sessionToken);
+  const sessionHash = await sha256Hex3(sessionToken);
   let userRow = await env.DB.prepare("SELECT * FROM app_users WHERE wechat_openid_hash = ?").bind(openidHash).first();
   if (userRow) {
     const nickname = nicknameInput || userRow.nickname || wxNickname;
-    const wmID = await ensureLinkedWuMindWallet(env, userRow.wumind_user_id, nickname, { randomCode: randomCode2, sha256Hex: sha256Hex2 });
+    const wmID = await ensureLinkedWuMindWallet(env, userRow.wumind_user_id, nickname, { randomCode: randomCode2, sha256Hex: sha256Hex3 });
     await env.DB.prepare(
       "UPDATE app_users SET nickname = ?, wumind_user_id = ?, session_token_hash = ?, updated_at = datetime('now') WHERE id = ?"
     ).bind(nickname, wmID, sessionHash, userRow.id).run();
     userRow = { ...userRow, nickname, wumind_user_id: wmID };
   } else {
     const appUserID = `EXT-${randomCode2(8, "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ")}`;
-    const wmID = await ensureLinkedWuMindWallet(env, null, wxNickname, { randomCode: randomCode2, sha256Hex: sha256Hex2 });
+    const wmID = await ensureLinkedWuMindWallet(env, null, wxNickname, { randomCode: randomCode2, sha256Hex: sha256Hex3 });
     await env.DB.prepare(
       `INSERT INTO app_users (id, wechat_openid_hash, nickname, role, login_method, wumind_user_id, session_token_hash)
        VALUES (?, ?, ?, 'externalUser', 'wechat', ?, ?)`
@@ -10132,11 +10132,11 @@ async function handleAuthWeChatLogin(request, env, { json: json2, isEnvTrue: isE
     }
   });
 }
-async function handleAuthMe(request, env, { json: json2, sha256Hex: sha256Hex2 }) {
+async function handleAuthMe(request, env, { json: json2, sha256Hex: sha256Hex3 }) {
   const auth = request.headers.get("Authorization") || "";
   const match = auth.match(/^Bearer\s+(.+)$/i);
   if (!match) return json2({ error: "未登录。" }, 401);
-  const tokenHash = await sha256Hex2(match[1].trim());
+  const tokenHash = await sha256Hex3(match[1].trim());
   const row = await env.DB.prepare("SELECT * FROM app_users WHERE session_token_hash = ?").bind(tokenHash).first();
   if (!row) return json2({ error: "登录会话已失效，请重新登录。" }, 401);
   return json2({
@@ -15076,6 +15076,15 @@ async function manage(db, owner, action, body) {
     return { ok: true };
   }
   if (action === "close") {
+    const before = await status(db, owner, id, format);
+    if (!before.closed) {
+      const row = await db.prepare("SELECT months FROM duty_hours_tasks WHERE id=? AND owner=?").bind(id, owner).first();
+      if (!row) fail(409, conflict);
+      const months = JSON.parse(row.months);
+      if (before.members.some((m) => !m.returned && m.values && months.some((period, i) => m.values.reduce((sum, days) => sum + Math.round(days[i] * 100), 0) > period.days * 100))) {
+        fail(409, "有人超过当月工时上限，请退回修改后再结束收集。");
+      }
+    }
     const checked = body.versions !== void 0;
     let predicate = "", params = [];
     if (checked) {
@@ -15125,10 +15134,11 @@ function validateSubmission(body, lines, calendar, enhanced) {
       totals[i] += Math.round(n * 100);
     }
   }
-  if (values.slice(lines).some((row) => !row.some((value) => value > 0))) {
-    fail(400, "新增项目请至少填写一个月的出勤天数，或移除未参与的项目。");
+  const excess = totals.findIndex((n, i) => n > calendar[i].days * 100);
+  if (excess >= 0) {
+    const month = calendar[excess];
+    fail(400, month.key + " 合计最多 " + month.days + " 天，请减少 " + (totals[excess] - month.days * 100) / 100 + " 天。");
   }
-  if (totals.some((t) => t > 3100)) fail(400, "每月合计不能超过 31 天。");
   if (!confirm && totals.some((t, i) => t !== calendar[i].days * 100)) {
     fail(422, "合计与标准天数不符，请核对后确认差异再提交。");
   }
@@ -15578,7 +15588,7 @@ body.typing .dock {position:static;}
   <p id="legacy" hidden>如需新增项目或填写离职时间，请发起人在原任务点「启用新项目与离职填报」，然后重新打开原链接。</p>
   <div id="entries"></div>
   <p id="nothing" hidden>没有匹配的项目，试试其他关键词。</p>
-  <p id="hint">空白按 0 天计算，点「填余」分配当月剩余天数。</p>
+  <p id="hint">项目可填 0 天。填满当月天数后，其余空白项自动计 0。</p>
   <div class="row" id="employment" hidden>
    <div>
     <span class="sub">入职时间　<span id="joined"></span></span><br>
@@ -16180,7 +16190,12 @@ var employeeClient = String.raw`
     $("undo").removeAttribute("aria-label");
   }
 
+  // Empty rows are represented as zero when the month fills up. Derive the
+  // presentation so undo, editing and switching months never erase typed days.
   function updateEntry(index, value) {
+    const n = units(value), rest = restFor(index);
+    if (!Number.isFinite(n) || (n > 0 && absent(record.months[month].key)) ||
+        (n > rest && n > 0 && n >= units(inputs[index][month]))) return;
     const before = inputs[index][month];
     if (before === value) return;
     lastEdit = {index, month, before};
@@ -16243,10 +16258,11 @@ var employeeClient = String.raw`
     const off = absent(record.months[month].key);
     const invalid = !Number.isFinite(value);
     const diff = rest - value;
-    const tooMany = target(month) - diff > 3100;
+    const tooMany = diff < 0;
     const message = invalid ? "请输入 0 至 31 天，最多两位小数" :
       off && value > 0 ? "本月不在任职期间，请留空或填 0 天" :
-      tooMany ? "本月合计不能超过 31 天" :
+      tooMany ? "本月上限 " + days(target(month)) + " 天，" +
+        (rest < 0 ? "请先调减其他项目" : "此项最多填 " + days(rest) + " 天") :
       !Number.isFinite(rest) ? "其他项目的天数需要核对" :
       off ? "不在任职期" : diff === 0 ? "本月已填完" :
       (diff > 0 ? "本月还差 " : "本月多填 ") + days(Math.abs(diff)) + " 天";
@@ -16337,7 +16353,9 @@ var employeeClient = String.raw`
   }
 
   function finishAmount(next) {
-    if (editIndex < 0 || $("finishDay").disabled) return;
+    if (editIndex < 0) return;
+    previewAmount();
+    if ($("finishDay").disabled) return;
     const i = editIndex;
     const n = next ? nextVisible(i) : -1;
     const raw = $("amount").value.trim();
@@ -16359,7 +16377,7 @@ var employeeClient = String.raw`
   function calculate() {
     const sums = record.months.map((_,j) => total(j));
     const sum = sums[month], delta = target(month) - sum;
-    const invalid = sums.findIndex(n => !Number.isFinite(n) || n > 3100);
+    const invalid = sums.findIndex((n,j) => !Number.isFinite(n) || n > target(j));
     const off = absent(record.months[month].key);
     const invalidDate = !$("departure").hidden && (!$("departure").value || !$("departure").validity.valid);
     $("periodHint").hidden = !(off || invalidDate);
@@ -16367,7 +16385,7 @@ var employeeClient = String.raw`
       "本月不在任职期间，出勤请留空或填 0 天。";
     sums.forEach((value,j) => {
       const tab = $("months").children[j];
-      const gap = target(j) - value, invalidValue = !Number.isFinite(value) || value > 3100;
+      const gap = target(j) - value, invalidValue = !Number.isFinite(value) || gap < 0;
       const outsidePeriod = absent(record.months[j].key);
       const detail = tab.querySelector("small");
       tab.querySelector("span").textContent = Number.isFinite(value) ? days(value) + " / " + record.months[j].days + " 天" : "请核对输入";
@@ -16404,17 +16422,17 @@ var employeeClient = String.raw`
       const project = item.querySelector(".project"), detail = item.querySelector(".value");
       const problem = !Number.isFinite(value) || !!(off && value > 0);
       project.setAttribute("aria-invalid",String(problem));
-      action.hidden = !!off || value !== 0 || !(remaining > 0);
+      action.hidden = !!off || inputs[i][month].trim() !== "" || !(remaining > 0);
       detail.hidden = !action.hidden;
       detail.classList.toggle("invalid",problem);
       detail.querySelector("b").textContent = !Number.isFinite(value) ? "核对" :
-        inputs[i][month].trim() ? days(value) : "—";
+        inputs[i][month].trim() || delta === 0 ? days(value) : "—";
       action.textContent = action.hidden ? "填余" : "填余 " + days(remaining) + " 天";
       action.setAttribute("aria-label", action.textContent + "给 " + projectLabel(projects[i]));
     }
     $("totals").classList.toggle("problem", invalid >= 0 || delta < 0);
     $("totals").textContent = invalid >= 0 ? label(record.months[invalid]) +
-      (Number.isFinite(sums[invalid]) ? "合计不能超过 31 天" : "请输入 0 至 31 天，最多两位小数") :
+      (Number.isFinite(sums[invalid]) ? "最多 " + days(target(invalid)) + " 天，请减少 " + days(sums[invalid]-target(invalid)) + " 天" : "请输入有效天数，最多两位小数") :
       label(record.months[month]) + " · 合计 " + days(sum) + " 天 · " +
       (delta === 0 ? "已分配完" : delta > 0 ? "还差 " + days(delta) + " 天" : "多填 " + days(-delta) + " 天");
     if (invalidDate) $("totals").textContent = "请先核对离职时间";
@@ -16488,7 +16506,7 @@ var employeeClient = String.raw`
       if (visible) count++;
     });
     $("hint").textContent = recentOnly ? "只沿用项目，天数按本月实际出勤填写。" :
-      "点项目修改天数或移除新增项目。空白按 0 天计算。";
+      "可填 0 天。填满后，其余空白项目自动计 0。";
     $("nothing").textContent = enteredOnly && !q ? "本月还没有填写记录，再点一次「已填」查看全部。" :
       "没有匹配项目，请检查关键词或筛选条件。";
     $("nothing").hidden = count > 0;
@@ -16548,7 +16566,7 @@ var employeeClient = String.raw`
       const fill = node("button",null,"fill");
       fill.onclick = () => {
         const remaining = restFor(i);
-        if (remaining >= 0 && remaining <= 3100 && !absent(record.months[index].key)) updateEntry(i,days(remaining));
+        if (remaining >= 0 && remaining <= target(month) && !absent(record.months[index].key)) updateEntry(i,days(remaining));
       };
       card.append(project,fill);
       $("entries").append(card);
@@ -16602,21 +16620,17 @@ var employeeClient = String.raw`
       return false;
     }
     for (const [j,m] of record.months.entries()) {
+      const sum = total(j);
+      if (!Number.isFinite(sum) || sum > target(j)) {
+        $("filter").value = "";
+        selectMonth(j);
+        alertUser(label(m) + "合计最多 " + m.days + " 天，请先核对各项目。");
+        return false;
+      }
       if (absent(m.key) && total(j) > 0) {
         $("filter").value = "";
         selectMonth(j);
         alertUser(label(m) + "不在任职期间，请清空对应天数或核对入离职时间。");
-        return false;
-      }
-    }
-    for (let i = originalCount; i < projects.length; i++) {
-      if (!inputs[i].some(v => units(v) > 0)) {
-        $("filter").value = "";
-        enteredOnly = recentOnly = false;
-        filterProjects();
-        const field = $("entries").children[i].querySelector(".project");
-        field.setAttribute("aria-invalid","true");
-        alertUser("新增项目「" + projects[i].title + "」至少一个月需填写天数。如未参与，请点项目并选择「移除新增项目」。");
         return false;
       }
     }
@@ -16672,11 +16686,11 @@ var employeeClient = String.raw`
       if (sum !== target(index)) deviations.push(label(m));
       projects.forEach((p,i) => {
         const n = units(inputs[i][index]);
-        if (!n) return;
+        if (!n && i < originalCount) return;
         const item = node("div",null,"row");
         const caption = node("span",projectLabel(p));
         if (i >= originalCount) caption.append(node("p",manual(p) ? "手填 · 待核对" : "新增项目"));
-        if (outside(m.key,p.start,p.end)) {
+        if (n > 0 && outside(m.key,p.start,p.end)) {
           outsideCount++;
           caption.append(node("p","项目期外 · " + period(p),"warn"));
         }
@@ -16738,7 +16752,7 @@ var employeeClient = String.raw`
   }
 
   async function submit() {
-    if (pending || submissionState !== "ready" || $("send").disabled || $("check").hidden || $("reviewPane").hidden) return;
+    if (pending || submissionState !== "ready" || $("send").disabled || $("check").hidden || $("reviewPane").hidden || !readyForReview()) return;
     alertUser();
     busy(true);
     try {
@@ -16842,7 +16856,7 @@ var employeeClient = String.raw`
   $("amount").oninput = previewAmount;
   $("fillAmount").onclick = () => {
     const remaining = restFor(editIndex);
-    if (remaining >= 0 && remaining <= 3100) {
+    if (remaining >= 0 && remaining <= target(month)) {
       $("amount").value = days(remaining);
       $("amount").select();
       previewAmount();
@@ -16920,6 +16934,15 @@ var coverPNG = "iVBORw0KGgoAAAANSUhEUgAAAUAAAAFACAMAAAD6TlWYAAACQFBMVEUOGUkQGk0T
 
 // src/testing.js
 var origin = "https://wumind-bulling-gateway-test.wuyong9494.workers.dev";
+var utf8 = new TextEncoder();
+var wxActions = /* @__PURE__ */ new Set(["create", "enhance", "status", "extend", "return", "close", "delete"]);
+var wxCurve = { name: "ECDSA", namedCurve: "P-256" };
+async function sha256Hex2(bytes) {
+  return Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+    (n) => n.toString(16).padStart(2, "0")
+  ).join("");
+}
 function hoursOrganizers(env) {
   if (typeof env.DUTY_HOURS_ADMIN_IDS !== "string") return null;
   const ids = env.DUTY_HOURS_ADMIN_IDS.split(",").map((s) => s.trim());
@@ -16931,19 +16954,24 @@ function hoursPolicy(env, admins) {
   if (env.DUTY_HOURS_AUTH_MODE === "gateway-admin-v1" && typeof env.ADMIN_SECRET === "string" && env.ADMIN_SECRET.trim().length >= 16) return "gateway-admin-v1";
   return "unavailable";
 }
-async function verifiedHoursRequest(request, env, url) {
-  const match = /^(\d{10})\.([0-9a-f]{64})$/.exec(request.headers.get("X-WuMind-Hours-Proof") || "");
-  if (!match || Math.abs(Math.floor(Date.now() / 1e3) - Number(match[1])) > 90 || url.search || !request.body || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "")) return null;
-  const cap = url.pathname === "/v1/hours/enhance" ? 2097152 : url.pathname === "/v1/hours/create" ? 1572864 : 65536;
-  const stream = request.body.getReader();
+async function readHoursBody(request, cap) {
+  if (Number(request.headers.get("Content-Length")) > cap) return null;
+  let reader, byteStream = true;
+  try {
+    reader = request.body.getReader({ mode: "byob" });
+  } catch {
+    byteStream = false;
+    reader = request.body.getReader();
+  }
   const chunks = [];
   let size = 0;
   while (true) {
-    const { done, value } = await stream.read();
+    const { done, value } = byteStream ? await reader.read(new Uint8Array(Math.min(16384, cap - size || 1))) : await reader.read();
     if (done) break;
+    if (!value.byteLength) continue;
     size += value.byteLength;
     if (size > cap) {
-      await stream.cancel();
+      await reader.cancel();
       return null;
     }
     chunks.push(value);
@@ -16954,19 +16982,22 @@ async function verifiedHoursRequest(request, env, url) {
     body.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  const utf8 = new TextEncoder();
-  const digest2 = async (bytes) => Array.from(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-    (n) => n.toString(16).padStart(2, "0")
-  ).join("");
+  return body;
+}
+async function verifiedHoursRequest(request, env, url) {
+  const match = /^(\d{10})\.([0-9a-f]{64})$/.exec(request.headers.get("X-WuMind-Hours-Proof") || "");
+  if (!match || Math.abs(Math.floor(Date.now() / 1e3) - Number(match[1])) > 90 || url.search || !request.body || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "")) return null;
+  const cap = url.pathname === "/v1/hours/enhance" ? 2097152 : url.pathname === "/v1/hours/create" ? 1572864 : 65536;
+  const body = await readHoursBody(request, cap);
+  if (!body) return null;
   const auth = request.headers.get("Authorization") || "";
   const input = [
     "wumind-hours-v1",
     match[1],
     "POST",
     origin + url.pathname,
-    await digest2(utf8.encode(auth)),
-    await digest2(body)
+    await sha256Hex2(utf8.encode(auth)),
+    await sha256Hex2(body)
   ].join("\n");
   const key = await crypto.subtle.importKey(
     "raw",
@@ -16985,6 +17016,65 @@ function hoursResult(body, status2 = 200) {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff"
   } });
+}
+function base64(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+}
+function base64url(bytes) {
+  return base64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function wxSigningKey(env, extractable) {
+  const encoded = env.DUTY_HOURS_SIGNING_KEY_V1;
+  if (typeof encoded !== "string" || !encoded.length) throw new Error("Missing signing key");
+  const der = Uint8Array.from(atob(encoded), (ch) => ch.charCodeAt(0));
+  if (base64(der) !== encoded) throw new Error("Invalid signing key encoding");
+  return crypto.subtle.importKey("pkcs8", der, wxCurve, extractable, ["sign"]);
+}
+async function wxIssuer(env) {
+  try {
+    const key = await wxSigningKey(env, true);
+    const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", key);
+    const pub = await crypto.subtle.importKey("jwk", { kty, crv, x, y }, wxCurve, true, ["verify"]);
+    return hoursResult({ publicKey: base64(await crypto.subtle.exportKey("spki", pub)) });
+  } catch {
+    return hoursResult({ error: "收表授权暂不可用，请联系管理员。" }, 503);
+  }
+}
+async function wxGrant(request, env, userID) {
+  if (!request.body || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "")) {
+    return hoursResult({ error: "请发送 JSON 授权请求。" }, 400);
+  }
+  let input;
+  try {
+    const body = await readHoursBody(request, 512);
+    if (!body) return hoursResult({ error: "授权请求过大。" }, 413);
+    input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  } catch {
+    return hoursResult({ error: "授权请求格式无效。" }, 400);
+  }
+  if (!input || typeof input !== "object" || Object.keys(input).length !== 3 || !wxActions.has(input.action) || typeof input.id !== "string" || !/^[0-9a-f]{32}$/.test(input.id) || typeof input.digest !== "string" || !/^[0-9a-f]{64}$/.test(input.digest)) {
+    return hoursResult({ error: "授权参数无效。" }, 400);
+  }
+  try {
+    const key = await wxSigningKey(env, false);
+    const owner = await sha256Hex2(utf8.encode("hours-wx-collect:" + userID));
+    const iat = Math.floor(Date.now() / 1e3);
+    const { action, id, digest: digest2 } = input;
+    const payload = base64url(utf8.encode(JSON.stringify({
+      v: 1,
+      aud: "hours-wx-collect",
+      owner,
+      action,
+      id,
+      digest: digest2,
+      iat,
+      exp: iat + 90
+    })));
+    const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(payload));
+    return hoursResult({ grant: payload + "." + base64url(signature) });
+  } catch {
+    return hoursResult({ error: "收表授权暂不可用，请联系管理员。" }, 503);
+  }
 }
 var testing_default = {
   async fetch(request, env, ctx) {
@@ -17005,6 +17095,10 @@ var testing_default = {
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer"
       } });
+    }
+    if (path === "/v1/hours/wx-issuer") {
+      if (request.method !== "GET") return hoursResult({ error: "请使用 GET。" }, 405);
+      return wxIssuer(env);
     }
     if (!env.DB) {
       return Response.json({ error: "Testing database unavailable" }, { status: 503 });
@@ -17035,6 +17129,10 @@ var testing_default = {
       if (policy === "unavailable") return hoursResult({ error: "收表服务未配置，请联系管理员。" }, 503);
       if (!/^WM-[0-9]{6}$/.test(user.id) || admins && !admins.has(user.id) || user.registered_role === "externalUser" || /^Bearer\s+wm_ext_/i.test(request.headers.get("Authorization") || "")) {
         return hoursResult({ error: "当前账号无收表权限。" }, 403);
+      }
+      if (path === "/v1/hours/wx-grant") {
+        if (policy !== "enrolled-v1") return hoursResult({ error: "当前账号未登记收表权限。" }, 403);
+        return wxGrant(request, env, user.id);
       }
       if (policy === "gateway-admin-v1") {
         try {

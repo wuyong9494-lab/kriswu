@@ -8,6 +8,14 @@ import { ensureSchemaUpgraded } from "./schema-upgrade.js";
 import { pruneExpiredOperationalRows } from "./observability.js";
 
 const origin = "https://wumind-bulling-gateway-test.wuyong9494.workers.dev";
+const utf8 = new TextEncoder();
+const wxActions = new Set(["create", "enhance", "status", "extend", "return", "close", "delete"]);
+const wxCurve = { name: "ECDSA", namedCurve: "P-256" };
+
+async function sha256Hex(bytes) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+    n => n.toString(16).padStart(2, "0")).join("");
+}
 
 // The registration role is client-supplied. It must never grant organizer access.
 // IDs are enrolled out of band by the operator, never from an app request.
@@ -27,6 +35,35 @@ function hoursPolicy(env, admins) {
   return "unavailable";
 }
 
+async function readHoursBody(request, cap) {
+  if (Number(request.headers.get("Content-Length")) > cap) return null;
+  let reader, byteStream = true;
+  try {
+    reader = request.body.getReader({ mode: "byob" });
+  } catch {
+    byteStream = false;
+    reader = request.body.getReader();
+  }
+  const chunks = [];
+  let size = 0;
+  while (true) {
+    // Byte streams read only the remaining budget. At the limit a single
+    // sentinel distinguishes EOF from overflow and never enters the payload.
+    const {done,value} = byteStream
+      ? await reader.read(new Uint8Array(Math.min(16384, cap - size || 1)))
+      : await reader.read();
+    if (done) break;
+    if (!value.byteLength) continue;
+    size += value.byteLength;
+    if (size > cap) { await reader.cancel(); return null; }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { body.set(chunk,offset); offset += chunk.byteLength; }
+  return body;
+}
+
 // The native client uses the credential already bound to this Testing origin.
 // Never accept a global admin header, an app-supplied role, or a proof copied
 // from a different user, request body or management operation.
@@ -35,25 +72,11 @@ async function verifiedHoursRequest(request, env, url) {
   if (!match || Math.abs(Math.floor(Date.now()/1000) - Number(match[1])) > 90 ||
       url.search || !request.body || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "")) return null;
   const cap = url.pathname === "/v1/hours/enhance" ? 2097152 : url.pathname === "/v1/hours/create" ? 1572864 : 65536;
-  const stream = request.body.getReader();
-  const chunks = [];
-  let size = 0;
-  while (true) {
-    const {done,value} = await stream.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > cap) { await stream.cancel(); return null; }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) { body.set(chunk,offset); offset += chunk.byteLength; }
-  const utf8 = new TextEncoder();
-  const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
-      n => n.toString(16).padStart(2,"0")).join("");
+  const body = await readHoursBody(request, cap);
+  if (!body) return null;
   const auth = request.headers.get("Authorization") || "";
   const input = ["wumind-hours-v1", match[1], "POST", origin + url.pathname,
-    await digest(utf8.encode(auth)), await digest(body)].join("\n");
+    await sha256Hex(utf8.encode(auth)), await sha256Hex(body)].join("\n");
   const key = await crypto.subtle.importKey("raw", utf8.encode(env.ADMIN_SECRET.trim()),
     {name:"HMAC", hash:"SHA-256"}, false, ["verify"]);
   const tag = Uint8Array.from(match[2].match(/../g), s => parseInt(s,16));
@@ -64,6 +87,65 @@ async function verifiedHoursRequest(request, env, url) {
 function hoursResult(body, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control":"private, no-store",
     "Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff" } });
+}
+
+function base64(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+}
+
+function base64url(bytes) {
+  return base64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function wxSigningKey(env, extractable) {
+  const encoded = env.DUTY_HOURS_SIGNING_KEY_V1;
+  if (typeof encoded !== "string" || !encoded.length) throw new Error("Missing signing key");
+  const der = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+  if (base64(der) !== encoded) throw new Error("Invalid signing key encoding");
+  return crypto.subtle.importKey("pkcs8", der, wxCurve, extractable, ["sign"]);
+}
+
+async function wxIssuer(env) {
+  try {
+    const key = await wxSigningKey(env, true);
+    const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", key);
+    const pub = await crypto.subtle.importKey("jwk", { kty, crv, x, y }, wxCurve, true, ["verify"]);
+    return hoursResult({ publicKey: base64(await crypto.subtle.exportKey("spki", pub)) });
+  } catch {
+    return hoursResult({ error: "收表授权暂不可用，请联系管理员。" }, 503);
+  }
+}
+
+async function wxGrant(request, env, userID) {
+  if (!request.body || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "")) {
+    return hoursResult({ error: "请发送 JSON 授权请求。" }, 400);
+  }
+  let input;
+  try {
+    const body = await readHoursBody(request, 512);
+    if (!body) return hoursResult({ error: "授权请求过大。" }, 413);
+    input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  } catch {
+    return hoursResult({ error: "授权请求格式无效。" }, 400);
+  }
+  if (!input || typeof input !== "object" || Object.keys(input).length !== 3 || !wxActions.has(input.action) ||
+      typeof input.id !== "string" || !/^[0-9a-f]{32}$/.test(input.id) ||
+      typeof input.digest !== "string" || !/^[0-9a-f]{64}$/.test(input.digest)) {
+    return hoursResult({ error: "授权参数无效。" }, 400);
+  }
+  try {
+    const key = await wxSigningKey(env, false);
+    const owner = await sha256Hex(utf8.encode("hours-wx-collect:" + userID));
+    const iat = Math.floor(Date.now() / 1000);
+    const { action, id, digest } = input;
+    const payload = base64url(utf8.encode(JSON.stringify({
+      v: 1, aud: "hours-wx-collect", owner, action, id, digest, iat, exp: iat + 90,
+    })));
+    const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8.encode(payload));
+    return hoursResult({ grant: payload + "." + base64url(signature) });
+  } catch {
+    return hoursResult({ error: "收表授权暂不可用，请联系管理员。" }, 503);
+  }
 }
 
 export default {
@@ -85,6 +167,10 @@ export default {
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
       } });
+    }
+    if (path === "/v1/hours/wx-issuer") {
+      if (request.method !== "GET") return hoursResult({ error: "请使用 GET。" }, 405);
+      return wxIssuer(env);
     }
     if (!env.DB) {
       return Response.json({ error: "Testing database unavailable" }, { status: 503 });
@@ -114,6 +200,10 @@ export default {
       if (!/^WM-[0-9]{6}$/.test(user.id) || (admins && !admins.has(user.id)) || user.registered_role === "externalUser" ||
           /^Bearer\s+wm_ext_/i.test(request.headers.get("Authorization") || "")) {
         return hoursResult({ error:"当前账号无收表权限。" },403);
+      }
+      if (path === "/v1/hours/wx-grant") {
+        if (policy !== "enrolled-v1") return hoursResult({ error: "当前账号未登记收表权限。" }, 403);
+        return wxGrant(request, env, user.id);
       }
       if (policy === "gateway-admin-v1") {
         try { request = await verifiedHoursRequest(request,env,url); }

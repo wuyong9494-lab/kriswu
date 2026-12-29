@@ -98,6 +98,23 @@ class DeploymentTests(unittest.TestCase):
             {"type":"inherit", "name":name} for name in ["ADMIN_SECRET", "DB", "TEST_SETTING"]
         ] + [self.bindings[-1]])
 
+    def test_testing_issuer_only_for_fresh_enrolled_binding(self):
+        self.bindings.append({"type": "secret_text", "name": deploy.SIGNER})
+        expected = replace(self.target, version=self.new, bindings=self.target.bindings | {deploy.SIGNER_BINDING})
+        def provision(target, src):
+            return deploy.update(self.reader, self.writer, {}, target, (9, {}, False), deploy.module_bytes(),
+                                 fetch=src, sleep=lambda _: None, provision=True)
+        with self.assertRaises(FlightError):
+            provision(replace(self.target, bindings=self.target.bindings | {(deploy.SIGNER, "plain_text")}), Mock())
+        self.writer.post.assert_not_called()
+        with patch.object(deploy, "isolated_target", side_effect=[self.target, expected]), \
+             patch.object(deploy, "new_issuer", return_value=("dummy", "synthetic")):
+            self.assertTrue(provision(self.target, Mock(side_effect=[self.health,self.config,self.policy,
+                                                                  {"publicKey":"synthetic"}])))
+        entries = json.loads(self.writer.post.call_args.kwargs["files"]["metadata"][1])["bindings"]
+        self.assertEqual(entries[-1], {"type":"secret_text","name":deploy.SIGNER,"text":"dummy"})
+        self.assertTrue(all(entry["type"] == "inherit" for entry in entries[:-1]))
+
     def test_existing_selector_is_inherited_and_roster_has_priority(self):
         current = self.gateway_admin(existing=True)
         with patch("wumind_testflight.check_anonymous_access") as probe:

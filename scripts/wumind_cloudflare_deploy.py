@@ -1,5 +1,7 @@
 """Plan or deploy one reviewed Testing module, never an arbitrary Worker or script."""
 from dataclasses import replace
+import base64
+import subprocess
 from hashlib import sha256
 import json
 import os
@@ -16,9 +18,11 @@ from wumind_testflight import (ENROLLED_POLICY, GATEWAY_ADMIN_POLICY, FlightErro
                                validate_health, validate_config)
 
 BUNDLE = Path(__file__).resolve().parents[1] / "Services/WuMindGateway/Testing-5dd01aa.txt"
-DIGEST = "b41cc1ae099d0c1420ffd14691ea669f03ec818838dee99275e7f5d350711118"
+DIGEST = "f6c0631f6b1589a8ed96d6b69d1a72f53116e3f1694fa966b25c33bdf6dc0337"
 API = "https://api.cloudflare.com/client/v4"
 TAG = "WuMind Testing " + DIGEST[:16]
+SIGNER = "DUTY_HOURS_SIGNING_KEY_V1"
+SIGNER_BINDING = (SIGNER, "secret_text")
 SELECTOR = "DUTY_HOURS_AUTH_MODE"
 SELECTOR_BINDING = (SELECTOR, "plain_text")
 # Exact prior/candidate/module tuple confirmed by read-only run 52494524358.
@@ -122,7 +126,17 @@ def staged_selector(reader, target):
     return prior, previous, candidate, fingerprint
 
 
-def stage(writer, target, runtime, module, *, add_selector=False):
+def new_issuer():
+    """Generate only inside the ephemeral runner. Never read a provisioned key."""
+    def openssl(*args, source=b""):
+        return subprocess.run(["openssl", *args], input=source, check=True, capture_output=True, timeout=15).stdout
+    pem = openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:prime256v1")
+    secret = openssl("pkcs8", "-topk8", "-nocrypt", "-outform", "DER", source=pem)
+    public = openssl("pkey", "-pubout", "-outform", "DER", source=pem)
+    return base64.b64encode(secret).decode(), base64.b64encode(public).decode()
+
+
+def stage(writer, target, runtime, module, *, add_selector=False, issuer=None):
     metadata = {
         "main_module": "worker.js",
         "annotations": {"workers/message": TAG},
@@ -135,6 +149,10 @@ def stage(writer, target, runtime, module, *, add_selector=False):
                 organizer_policy(target, allow_new_selector=True) == GATEWAY_ADMIN_POLICY,
                 "Unexpected organizer selector addition.")
         metadata["bindings"].append({"name": SELECTOR, "type": "plain_text", "text": GATEWAY_ADMIN_POLICY})
+    if issuer:
+        require(not add_selector and organizer_policy(target) == ENROLLED_POLICY and SIGNER not in dict(target.bindings),
+                "Refusing to replace an existing Testing issuer.")
+        metadata["bindings"].append({"type": "secret_text", "name": SIGNER, "text": issuer})
     if runtime.get("limits"):
         metadata["limits"] = runtime["limits"]
     result = writer.post(script_path(target.account) + "/versions", cast_to=dict[str, object],
@@ -161,11 +179,21 @@ def readiness(origin, fetch=read_json, expected=None):
 
 
 def update(reader, writer, env, target, previous, module, fetch=read_json, sleep=time.sleep,
-           *, allow_new_selector=False, reviewed_stage=None):
+           *, allow_new_selector=False, reviewed_stage=None, provision=False):
     policy = organizer_policy(target, allow_new_selector)
     add_selector = policy == GATEWAY_ADMIN_POLICY and SELECTOR_BINDING not in target.bindings
     number, runtime, already = previous
-    if already and not add_selector:
+    issuer = public = None
+    if provision:
+        require(policy == ENROLLED_POLICY and not reviewed_stage and target.origin == TEST_ORIGIN,
+                "A registered Testing organizer is required.")
+        if SIGNER not in dict(target.bindings):
+            issuer, public = new_issuer()
+        else:
+            require(SIGNER_BINDING in target.bindings, "Unexpected Testing issuer binding.")
+            public = fetch(TEST_ORIGIN + "/v1/hours/wx-issuer").get("publicKey")
+            require(isinstance(public, str) and len(public) == 124, "Existing Testing issuer unavailable.")
+    if already and not add_selector and not issuer:
         print("Testing Worker already has the reviewed revision. Skipping upload.")
         return readiness(target.origin, fetch, policy)
     require(sha256(module).hexdigest() == DIGEST and target.origin == TEST_ORIGIN, "Unverified update.")
@@ -177,14 +205,16 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
         candidate = staged[2]
         print("Reusing the verified staged Testing version without a new upload.")
     else:
-        candidate = stage(writer, target, runtime, module, add_selector=add_selector)
+        candidate = stage(writer, target, runtime, module, add_selector=add_selector, issuer=issuer)
     require(candidate != target.version, "Unexpected duplicate test version.")
     bindings = target.bindings | {SELECTOR_BINDING} if add_selector else target.bindings
+    if issuer:
+        bindings = bindings | {SIGNER_BINDING}
     expected = replace(target, version=candidate, bindings=bindings)
     new_number, _, _ = version_info(reader, expected, candidate)
     # Cloudflare settings may reflect the newest uploaded version while the
     # deployment endpoint still reports the old version at 100% traffic.
-    # Allow only the reviewed selector addition. All identities stay fixed.
+    # Only the explicit selector or first signing binding may be added.
     current = isolated_target(reader, env)
     require(new_number == number + 1 and current in (target, replace(target, bindings=bindings)),
             "Testing deployment changed while staging. No traffic switched.")
@@ -205,6 +235,9 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
                 validate_health(fetch(target.origin + "/v1/health"))
                 config = fetch(target.origin + "/v1/public/config")
                 verify_organizer_policy(fetch, policy)
+                if provision:
+                    require(fetch(TEST_ORIGIN + "/v1/hours/wx-issuer").get("publicKey") == public,
+                            "Testing issuer verification failed.")
                 if (not search_bound and config.get("searchConfigured") is False
                         and config.get("appleIAPProductionEnabled") is False):
                     print("Testing code active. Search Secret required. Distribution blocked.")
@@ -272,7 +305,7 @@ def main():
                 # Only this explicit first-attempt deployment can introduce the
                 # public selector. Inherit the administrator secret itself.
                 require(update(reader, writer, os.environ, target, previous, module,
-                               allow_new_selector=True, reviewed_stage=recovery),
+                               allow_new_selector=True, reviewed_stage=recovery, provision=True),
                         "Testing gateway not ready. Distribution remains disabled.")
     except FlightError as exc:
         sys.exit(str(exc))

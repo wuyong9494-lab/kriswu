@@ -281,7 +281,7 @@ test("addons, dates and month totals commit together, cannot be silently lost, a
   await send("enhance", extension(data));
   await send("submit", submit, 409);
   for (const invalid of [{ addedCount: 0 }, { addedCount: -1 }, { addedCount: 21 }, { addedCount: 0.5 },
-    { extrasBox: "plain" }, { extrasBox: "x".repeat(65540) }, { values: [[1, 3], [20, 20], [0, 0]] },
+    { extrasBox: "plain" }, { extrasBox: "x".repeat(65540) }, { values: [[1, 3], [20, 20], [0.01, 0]] },
     { values: [[1, 3], [18, 20], [13, 0]] }]) {
     await send("submit", { ...enhanced, ...invalid }, 400);
   }
@@ -392,4 +392,19 @@ test("seal only the exact reviewed roster, deadline and revisions in one write",
   assert.equal((await send("close",latest)).closed,true);
   assert.equal((await send("close",latest)).closed,true);
   await send("submit",{...submit,version:2},410);
+});
+
+test("zero is valid for every project, and confirmation never overrides a template month", async t=>{
+  const {send,data,submit,auth}=fixture(t);
+  await send("create",data);
+  await send("enhance",extension(data));
+  const input={...submit,confirm:true,addedCount:1,extrasBox:row().box};
+  for (const values of [[[21,24],[0,0],[0,0]],[[21,22.99],[0,0.02],[0,0]],[[20.75,0],[0.25,0],[0.01,0]]]) {
+    await send("submit",{...input,values},400);
+  }
+  assert.equal((await send("form",auth)).version,0);
+  const exact=[[20.75,23],[0.25,0],[0,0]];
+  assert.deepEqual((await send("submit",{...input,values:exact,confirm:false})).values,exact);
+  const zero=[[0,0],[0,0],[0,0]];
+  assert.deepEqual((await send("submit",{...input,version:1,values:zero})).values,zero);
 });

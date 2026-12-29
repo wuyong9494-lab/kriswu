@@ -260,6 +260,17 @@ async function manage(db, owner, action, body) {
   if (action === "close") {
     // Keep old clients compatible. For a reviewed snapshot, check every member
     // in the SAME write so a last-second change cannot be sealed unnoticed.
+    // Keep old over-limit submissions readable, but require correction before sealing.
+    const before = await status(db,owner,id,format);
+    if (!before.closed) {
+      const row = await db.prepare("SELECT months FROM duty_hours_tasks WHERE id=? AND owner=?").bind(id,owner).first();
+      if (!row) fail(409,conflict);
+      const months = JSON.parse(row.months);
+      if (before.members.some(m => !m.returned && m.values && months.some((period,i) =>
+          m.values.reduce((sum,days) => sum + Math.round(days[i]*100),0) > period.days*100))) {
+        fail(409,"有人超过当月工时上限，请退回修改后再结束收集。");
+      }
+    }
     const checked = body.versions !== undefined;
     let predicate = "", params = [];
     if (checked) {
@@ -318,10 +329,12 @@ function validateSubmission(body, lines, calendar, enhanced) {
       totals[i] += Math.round(n * 100);
     }
   }
-  if (values.slice(lines).some(row => !row.some(value => value > 0))) {
-    fail(400, "新增项目请至少填写一个月的出勤天数，或移除未参与的项目。");
+  const excess = totals.findIndex((n,i) => n > calendar[i].days * 100);
+  if (excess >= 0) {
+    const month = calendar[excess];
+    fail(400, month.key + " 合计最多 " + month.days + " 天，请减少 " +
+      (totals[excess] - month.days*100)/100 + " 天。");
   }
-  if (totals.some(t => t > 3100)) fail(400, "每月合计不能超过 31 天。");
   if (!confirm && totals.some((t, i) => t !== calendar[i].days * 100)) {
     fail(422, "合计与标准天数不符，请核对后确认差异再提交。");
   }

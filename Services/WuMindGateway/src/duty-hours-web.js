@@ -368,7 +368,7 @@ body.typing .dock {position:static;}
   <p id="legacy" hidden>如需新增项目或填写离职时间，请发起人在原任务点「启用新项目与离职填报」，然后重新打开原链接。</p>
   <div id="entries"></div>
   <p id="nothing" hidden>没有匹配的项目，试试其他关键词。</p>
-  <p id="hint">空白按 0 天计算，点「填余」分配当月剩余天数。</p>
+  <p id="hint">项目可填 0 天。填满当月天数后，其余空白项自动计 0。</p>
   <div class="row" id="employment" hidden>
    <div>
     <span class="sub">入职时间　<span id="joined"></span></span><br>
@@ -971,7 +971,12 @@ const employeeClient = String.raw`
     $("undo").removeAttribute("aria-label");
   }
 
+  // Empty rows are represented as zero when the month fills up. Derive the
+  // presentation so undo, editing and switching months never erase typed days.
   function updateEntry(index, value) {
+    const n = units(value), rest = restFor(index);
+    if (!Number.isFinite(n) || (n > 0 && absent(record.months[month].key)) ||
+        (n > rest && n > 0 && n >= units(inputs[index][month]))) return;
     const before = inputs[index][month];
     if (before === value) return;
     lastEdit = {index, month, before};
@@ -1034,10 +1039,11 @@ const employeeClient = String.raw`
     const off = absent(record.months[month].key);
     const invalid = !Number.isFinite(value);
     const diff = rest - value;
-    const tooMany = target(month) - diff > 3100;
+    const tooMany = diff < 0;
     const message = invalid ? "请输入 0 至 31 天，最多两位小数" :
       off && value > 0 ? "本月不在任职期间，请留空或填 0 天" :
-      tooMany ? "本月合计不能超过 31 天" :
+      tooMany ? "本月上限 " + days(target(month)) + " 天，" +
+        (rest < 0 ? "请先调减其他项目" : "此项最多填 " + days(rest) + " 天") :
       !Number.isFinite(rest) ? "其他项目的天数需要核对" :
       off ? "不在任职期" : diff === 0 ? "本月已填完" :
       (diff > 0 ? "本月还差 " : "本月多填 ") + days(Math.abs(diff)) + " 天";
@@ -1128,7 +1134,9 @@ const employeeClient = String.raw`
   }
 
   function finishAmount(next) {
-    if (editIndex < 0 || $("finishDay").disabled) return;
+    if (editIndex < 0) return;
+    previewAmount();
+    if ($("finishDay").disabled) return;
     const i = editIndex;
     const n = next ? nextVisible(i) : -1;
     const raw = $("amount").value.trim();
@@ -1150,7 +1158,7 @@ const employeeClient = String.raw`
   function calculate() {
     const sums = record.months.map((_,j) => total(j));
     const sum = sums[month], delta = target(month) - sum;
-    const invalid = sums.findIndex(n => !Number.isFinite(n) || n > 3100);
+    const invalid = sums.findIndex((n,j) => !Number.isFinite(n) || n > target(j));
     const off = absent(record.months[month].key);
     const invalidDate = !$("departure").hidden && (!$("departure").value || !$("departure").validity.valid);
     $("periodHint").hidden = !(off || invalidDate);
@@ -1158,7 +1166,7 @@ const employeeClient = String.raw`
       "本月不在任职期间，出勤请留空或填 0 天。";
     sums.forEach((value,j) => {
       const tab = $("months").children[j];
-      const gap = target(j) - value, invalidValue = !Number.isFinite(value) || value > 3100;
+      const gap = target(j) - value, invalidValue = !Number.isFinite(value) || gap < 0;
       const outsidePeriod = absent(record.months[j].key);
       const detail = tab.querySelector("small");
       tab.querySelector("span").textContent = Number.isFinite(value) ? days(value) + " / " + record.months[j].days + " 天" : "请核对输入";
@@ -1195,17 +1203,17 @@ const employeeClient = String.raw`
       const project = item.querySelector(".project"), detail = item.querySelector(".value");
       const problem = !Number.isFinite(value) || !!(off && value > 0);
       project.setAttribute("aria-invalid",String(problem));
-      action.hidden = !!off || value !== 0 || !(remaining > 0);
+      action.hidden = !!off || inputs[i][month].trim() !== "" || !(remaining > 0);
       detail.hidden = !action.hidden;
       detail.classList.toggle("invalid",problem);
       detail.querySelector("b").textContent = !Number.isFinite(value) ? "核对" :
-        inputs[i][month].trim() ? days(value) : "—";
+        inputs[i][month].trim() || delta === 0 ? days(value) : "—";
       action.textContent = action.hidden ? "填余" : "填余 " + days(remaining) + " 天";
       action.setAttribute("aria-label", action.textContent + "给 " + projectLabel(projects[i]));
     }
     $("totals").classList.toggle("problem", invalid >= 0 || delta < 0);
     $("totals").textContent = invalid >= 0 ? label(record.months[invalid]) +
-      (Number.isFinite(sums[invalid]) ? "合计不能超过 31 天" : "请输入 0 至 31 天，最多两位小数") :
+      (Number.isFinite(sums[invalid]) ? "最多 " + days(target(invalid)) + " 天，请减少 " + days(sums[invalid]-target(invalid)) + " 天" : "请输入有效天数，最多两位小数") :
       label(record.months[month]) + " · 合计 " + days(sum) + " 天 · " +
       (delta === 0 ? "已分配完" : delta > 0 ? "还差 " + days(delta) + " 天" : "多填 " + days(-delta) + " 天");
     if (invalidDate) $("totals").textContent = "请先核对离职时间";
@@ -1279,7 +1287,7 @@ const employeeClient = String.raw`
       if (visible) count++;
     });
     $("hint").textContent = recentOnly ? "只沿用项目，天数按本月实际出勤填写。" :
-      "点项目修改天数或移除新增项目。空白按 0 天计算。";
+      "可填 0 天。填满后，其余空白项目自动计 0。";
     $("nothing").textContent = enteredOnly && !q ? "本月还没有填写记录，再点一次「已填」查看全部。" :
       "没有匹配项目，请检查关键词或筛选条件。";
     $("nothing").hidden = count > 0;
@@ -1339,7 +1347,7 @@ const employeeClient = String.raw`
       const fill = node("button",null,"fill");
       fill.onclick = () => {
         const remaining = restFor(i);
-        if (remaining >= 0 && remaining <= 3100 && !absent(record.months[index].key)) updateEntry(i,days(remaining));
+        if (remaining >= 0 && remaining <= target(month) && !absent(record.months[index].key)) updateEntry(i,days(remaining));
       };
       card.append(project,fill);
       $("entries").append(card);
@@ -1393,21 +1401,17 @@ const employeeClient = String.raw`
       return false;
     }
     for (const [j,m] of record.months.entries()) {
+      const sum = total(j);
+      if (!Number.isFinite(sum) || sum > target(j)) {
+        $("filter").value = "";
+        selectMonth(j);
+        alertUser(label(m) + "合计最多 " + m.days + " 天，请先核对各项目。");
+        return false;
+      }
       if (absent(m.key) && total(j) > 0) {
         $("filter").value = "";
         selectMonth(j);
         alertUser(label(m) + "不在任职期间，请清空对应天数或核对入离职时间。");
-        return false;
-      }
-    }
-    for (let i = originalCount; i < projects.length; i++) {
-      if (!inputs[i].some(v => units(v) > 0)) {
-        $("filter").value = "";
-        enteredOnly = recentOnly = false;
-        filterProjects();
-        const field = $("entries").children[i].querySelector(".project");
-        field.setAttribute("aria-invalid","true");
-        alertUser("新增项目「" + projects[i].title + "」至少一个月需填写天数。如未参与，请点项目并选择「移除新增项目」。");
         return false;
       }
     }
@@ -1463,11 +1467,11 @@ const employeeClient = String.raw`
       if (sum !== target(index)) deviations.push(label(m));
       projects.forEach((p,i) => {
         const n = units(inputs[i][index]);
-        if (!n) return;
+        if (!n && i < originalCount) return;
         const item = node("div",null,"row");
         const caption = node("span",projectLabel(p));
         if (i >= originalCount) caption.append(node("p",manual(p) ? "手填 · 待核对" : "新增项目"));
-        if (outside(m.key,p.start,p.end)) {
+        if (n > 0 && outside(m.key,p.start,p.end)) {
           outsideCount++;
           caption.append(node("p","项目期外 · " + period(p),"warn"));
         }
@@ -1529,7 +1533,7 @@ const employeeClient = String.raw`
   }
 
   async function submit() {
-    if (pending || submissionState !== "ready" || $("send").disabled || $("check").hidden || $("reviewPane").hidden) return;
+    if (pending || submissionState !== "ready" || $("send").disabled || $("check").hidden || $("reviewPane").hidden || !readyForReview()) return;
     alertUser();
     busy(true);
     try {
@@ -1633,7 +1637,7 @@ const employeeClient = String.raw`
   $("amount").oninput = previewAmount;
   $("fillAmount").onclick = () => {
     const remaining = restFor(editIndex);
-    if (remaining >= 0 && remaining <= 3100) {
+    if (remaining >= 0 && remaining <= target(month)) {
       $("amount").value = days(remaining);
       $("amount").select();
       previewAmount();

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { schemaSql, makeEnv } from "./media-fixture.mjs";
@@ -15,6 +16,128 @@ function fixture(t) {
   const { DB } = makeEnv(sqlite);
   return { sqlite, env: { DB, AUTO_CREDIT_PAUSED: "false", ALLOW_APPLE_PRODUCTION_IAP: "true" } };
 }
+
+function wxFixture(t) {
+  const { sqlite, env } = fixture(t);
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  env.DUTY_HOURS_SIGNING_KEY_V1 = privateKey.export({ type: "pkcs8", format: "der" }).toString("base64");
+  env.DUTY_HOURS_ADMIN_IDS = "WM-000001";
+  const sha = value => createHash("sha256").update(value).digest("hex");
+  const token = crypto.randomUUID();
+  sqlite.prepare("INSERT INTO users(id,token_hash,registered_role) VALUES(?,?,?)")
+    .run("WM-000001", sha(token), "user");
+  const input = { action: "status", id: "a".repeat(32), digest: sha('{"页面":1}') };
+  const send = (body = JSON.stringify(input), headers = {}, method = "POST") => worker.fetch(
+    new Request(origin + "/v1/hours/wx-grant", {
+      method, headers: { authorization: "Bearer " + token, "Content-Type": "application/json", ...headers },
+      ...(method === "GET" ? {} : { body, duplex: "half" }),
+    }), env);
+  return { sqlite, env, publicKey, input, send, sha };
+}
+
+test("enrolled hours grants verify against the public SPKI and bind each action to the exact body digest", async t => {
+  const { env, publicKey, input, send, sha } = wxFixture(t);
+  const issuer = await worker.fetch(new Request(origin + "/v1/hours/wx-issuer"),
+    { DUTY_HOURS_SIGNING_KEY_V1: env.DUTY_HOURS_SIGNING_KEY_V1 });
+  assert.equal(issuer.status, 200);
+  assert.match(issuer.headers.get("Cache-Control"), /no-store/);
+  const published = await issuer.json();
+  assert.deepEqual(published, { publicKey: publicKey.export({ type: "spki", format: "der" }).toString("base64") });
+  const verifier = { key: createPublicKey({ key: Buffer.from(published.publicKey, "base64"), type: "spki", format: "der" }),
+    dsaEncoding: "ieee-p1363" };
+  for (const action of ["create", "enhance", "status", "extend", "return", "close", "delete"]) {
+    const start = Math.floor(Date.now() / 1000);
+    const response = await send(JSON.stringify({ ...input, action }));
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("Cache-Control"), /no-store/);
+    const result = await response.json();
+    assert.deepEqual(Object.keys(result), ["grant"]);
+    assert.match(result.grant, /^[\w-]+\.[\w-]{86}$/);
+    const [segment, tag] = result.grant.split(".");
+    const signature = Buffer.from(tag, "base64url");
+    assert.equal(signature.length, 64);
+    const bytes = Buffer.from(segment, "base64url");
+    assert.ok(verify("sha256", Buffer.from(segment, "ascii"), verifier, signature));
+    assert.equal(verify("sha256", bytes, verifier, signature), false);
+    const claims = JSON.parse(bytes.toString("utf8"));
+    assert.ok(Number.isInteger(claims.iat) && claims.iat >= start && claims.iat <= Math.floor(Date.now() / 1000));
+    assert.deepEqual(claims, {
+      v: 1, aud: "hours-wx-collect", owner: sha("hours-wx-collect:WM-000001"),
+      action, id: input.id, digest: input.digest, iat: claims.iat, exp: claims.iat + 90,
+    });
+    const changed = Buffer.from(JSON.stringify({ ...claims, digest: sha('{ "页面":1}') })).toString("base64url");
+    assert.equal(verify("sha256", Buffer.from(changed), verifier, signature), false);
+  }
+});
+
+test("hours grants require a signed-in enrolled internal account", async t => {
+  const { sqlite, env, input, send, sha } = wxFixture(t);
+  const body = JSON.stringify(input);
+  assert.equal((await send(body, { authorization: "" })).status, 401);
+  assert.equal((await send(body, { authorization: "Bearer expired" })).status, 401);
+  assert.equal((await send(body, { Origin: "https://example.invalid" })).status, 403);
+  const external = "wm_ext_" + crypto.randomUUID();
+  sqlite.prepare("INSERT INTO app_users(id,wumind_user_id,session_token_hash) VALUES(?,?,?)")
+    .run("guest", "WM-000001", sha(external));
+  assert.equal((await send(body, { authorization: "Bearer " + external })).status, 403);
+  sqlite.prepare("UPDATE users SET registered_role='externalUser'").run();
+  assert.equal((await send()).status, 403);
+  sqlite.prepare("UPDATE users SET registered_role='admin'").run();
+  env.DUTY_HOURS_ADMIN_IDS = "WM-000002";
+  assert.equal((await send()).status, 403);
+  env.DUTY_HOURS_ADMIN_IDS = "";
+  assert.equal((await send()).status, 503);
+  delete env.DUTY_HOURS_ADMIN_IDS;
+  env.DUTY_HOURS_AUTH_MODE = "gateway-admin-v1";
+  env.ADMIN_SECRET = crypto.randomUUID();
+  assert.equal((await send()).status, 403);
+  assert.equal((await send(body, {}, "GET")).status, 405);
+  assert.equal((await worker.fetch(new Request(origin + "/v1/hours/wx-issuer", { method: "POST" }), env)).status, 405);
+});
+
+test("hours grant validation bounds streamed bytes, validates fields and fails closed on signing errors", async t => {
+  const { env, input, send } = wxFixture(t);
+  const json = JSON.stringify(input);
+  assert.equal((await send(json.padEnd(512))).status, 200);
+  assert.equal((await send(json.padEnd(513))).status, 413);
+  assert.equal((await send(json, { "Content-Length": "513" })).status, 413);
+  assert.equal((await send(json, { "Content-Type": "text/plain" })).status, 400);
+  assert.equal((await send("[")).status, 400);
+  assert.equal((await send(Uint8Array.of(0xff))).status, 400);
+  let chunks = 0, cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) { chunks++; controller.enqueue(new Uint8Array(256)); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  assert.equal((await send(stream, { "Content-Length": "1" })).status, 413);
+  assert.ok(cancelled);
+  assert.equal(chunks, 3);
+  const readSizes = [];
+  const bytes = new ReadableStream({
+    type: "bytes",
+    pull(controller) {
+      const request = controller.byobRequest;
+      readSizes.push(request.view.byteLength);
+      request.respond(request.view.byteLength);
+    },
+  });
+  assert.equal((await send(bytes)).status, 413);
+  assert.deepEqual(readSizes, [512, 1]);
+  for (const invalid of [null, [], {}, { ...input, id: ["a".repeat(32)] }, { ...input, digest: "A".repeat(64) },
+    { ...input, id: "a".repeat(31) }, { ...input, action: "access" }, { ...input, owner: "forged" }]) {
+    assert.equal((await send(JSON.stringify(invalid))).status, 400);
+  }
+  for (const invalid of [undefined, "not-base64!", Buffer.from("not pkcs8").toString("base64"),
+    generateKeyPairSync("ec", { namedCurve: "secp384r1" }).privateKey.export({ type: "pkcs8", format: "der" }).toString("base64")]) {
+    env.DUTY_HOURS_SIGNING_KEY_V1 = invalid;
+    const issuer = await call(env, "/v1/hours/wx-issuer");
+    const grant = await send();
+    assert.equal(issuer.status, 503);
+    assert.equal(grant.status, 503);
+    assert.deepEqual(Object.keys(await issuer.json()), ["error"]);
+    assert.deepEqual(Object.keys(await grant.json()), ["error"]);
+  }
+});
 
 test("Testing rejects a foreign origin before accessing any bindings, and rejects missing DB", async () => {
   for (const url of [origin + ".invalid", origin.replace("https:", "http:"), "https://unrelated.example"]) {
@@ -258,6 +381,9 @@ test("Testing requires explicit administrator mode, a live internal identity and
   assert.equal((await send("access","{}",first,sign(),{Origin:"https://example.invalid"})).status,403);
   assert.equal((await send("access","a".repeat(65537))).status,403);
   assert.deepEqual(await (await send()).json(),{organizer:true});
+  assert.equal((await send("wx-grant", JSON.stringify({
+    action: "status", id: "a".repeat(32), digest: sha("{}"),
+  }))).status, 403);
   const id="c".repeat(32);
   const invite={id,deadline:now+3600,months:[{key:"2026-09",days:22}],
     members:[{ref:"b".repeat(32),proof:"a".repeat(64),box:Buffer.alloc(36).toString("base64"),count:1}]};
