@@ -65,11 +65,15 @@ def version_id(value):
     raise FlightError("Invalid test version identifier.")
 
 
-def version_info(reader, target, expected):
+def version_info(reader, target, expected, *, staged_after=None):
     require(target.origin == TEST_ORIGIN, "Unverified test origin.")
     version = version_id(expected)
     versions = reader.workers.scripts.versions.list(TEST, account_id=target.account).result.items
-    require(versions and versions[0].id == version, "Unpublished or concurrent test Worker changes detected.")
+    if staged_after:
+        require(len(versions) >= 2 and versions[0].id == staged_after and versions[1].id == version,
+                "Unexpected draft sequence on the test Worker.")
+    else:
+        require(versions and versions[0].id == version, "Unpublished or concurrent test Worker changes detected.")
     # The typed version-details model cannot decode all D1 binding shapes.
     data = reader.get(script_path(target.account) + "/versions/" + version,
                       cast_to=dict[str, object])["result"]
@@ -94,6 +98,25 @@ def version_info(reader, target, expected):
     runtime = resources.get("script_runtime") or {}
     require(not runtime.get("migration_tag"), "Unexpected migration on test Worker.")
     return data["number"], runtime, (data.get("annotations") or {}).get("workers/message") == TAG
+
+
+def staged_selector(reader, target):
+    """Allow read-only identification of our single interrupted selector introduction."""
+    versions = reader.workers.scripts.versions.list(TEST, account_id=target.account).result.items
+    require(versions, "No testing versions.")
+    candidate = version_id(versions[0].id)
+    if candidate == target.version:
+        return None
+    require(target.origin == TEST_ORIGIN and len(versions) >= 2 and versions[1].id == target.version,
+            "Unrelated unpublished test versions.")
+    prior = replace(target, bindings=target.bindings - {SELECTOR_BINDING})
+    require(organizer_policy(prior, True) == GATEWAY_ADMIN_POLICY, "Unrelated testing policy.")
+    after = replace(prior, version=candidate, bindings=prior.bindings | {SELECTOR_BINDING})
+    previous = version_info(reader, prior, target.version, staged_after=candidate)
+    number, _, tagged = version_info(reader, after, candidate)
+    require(number == previous[0] + 1 and tagged, "Unrecognized staged test revision.")
+    fingerprint = sha256((target.version + "/" + candidate + "/" + DIGEST).encode()).hexdigest()
+    return prior, previous, candidate, fingerprint
 
 
 def stage(writer, target, runtime, module, *, add_selector=False):
@@ -202,6 +225,12 @@ def main():
         module = module_bytes()
         with client(check_request) as reader:
             target = isolated_target(reader, os.environ)
+            pending = staged_selector(reader, target)
+            if pending:
+                print("Verified staged test fingerprint:", pending[3])
+                print("Testing selector visible before activation:", SELECTOR_BINDING in target.bindings)
+                require(plan, "A staged revision needs explicit review.")
+                return
             previous = version_info(reader, target, target.version)
             print("Testing version, bindings, module and independent D1 verified.")
             if plan:
