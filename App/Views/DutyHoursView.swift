@@ -12,6 +12,7 @@ private final class HoursDesk: ObservableObject {
     @Published var preview: DutyHoursImport?
     @Published var deadline = Date().addingTimeInterval(7 * 86400)
     @Published var busy = false
+    @Published private(set) var transferring = false
     @Published var problem: String?
     @Published var share: Share?
     @Published var loaded = false
@@ -48,6 +49,7 @@ private final class HoursDesk: ObservableObject {
     func invalidate() {
         session = UUID()
         busy = false
+        transferring = false
         problem = nil
         presentation = UUID()
         tasks = []
@@ -121,7 +123,12 @@ private final class HoursDesk: ObservableObject {
             try client.validate()
             if let prior = tasks.first(where: { !$0.closed && $0.digest == parsed.digest }) {
                 activeID = prior.id
-                problem = "已打开同一原表的进行中任务，无需重复创建。"
+                if prior.awaitingTransfer {
+                    busy = false
+                    await perform("status")
+                } else {
+                    problem = "已打开同一原表的进行中任务，无需重复创建。"
+                }
                 return
             }
             let dates = DutyHoursFiles.deadlines(from: Date(), weChat: true)
@@ -169,9 +176,16 @@ private final class HoursDesk: ObservableObject {
         let history = action == "create" || action == "enhance"
             ? DutyHoursRollover(tasks, before: original.months) : nil
         busy = true
-        defer { if session == started { busy = false } }
+        transferring = original.awaitingTransfer && action == "status"
+        defer {
+            if session == started { transferring = false; busy = false }
+        }
         do {
             try client.validate()
+            if original.awaitingTransfer && action != "status" && !(original.expired && action == "delete") {
+                problem = "请先核对腾讯云汇总，再操作原任务。"
+                return false
+            }
             if action == "delete" {
                 if !original.expired { _ = try await client.update(original, action: action) }
                 try client.validate()
@@ -182,10 +196,12 @@ private final class HoursDesk: ObservableObject {
                 return true
             }
             let item = try await client.update(original, action: action, ref: ref, extensionDate: extensionDate, rollover: history)
-            guard session == started else { return false }
+            guard session == started, activeID == original.id, item.id == original.id,
+                  let index = tasks.firstIndex(where: { $0.id == item.id }) else { return false }
             try client.validate()
+            // Persist the verified route and the readback in one atomic write.
+            // A failed save leaves the prior route unshareable and safe to retry.
             try DutyHoursFiles.save(item, scope: client.scope)
-            guard let index = tasks.firstIndex(where: { $0.id == item.id }) else { return false }
             tasks[index] = item
             // New imports include consent for the catalog. Older invitations
             // stay unchanged until the organizer enables it from the task.
@@ -199,13 +215,17 @@ private final class HoursDesk: ObservableObject {
             }
             return true
         } catch {
-            if session == started { handle(error) }
+            if session == started {
+                if transferring, let failure = error as? URLError, failure.code != .cancelled {
+                    problem = "连接中断，尚未核对腾讯云汇总。本机记录已保留，请重试核对。"
+                } else { handle(error) }
+            }
             return false
         }
     }
 
     func review(_ person: Item.Participant, version: Int, approved: Bool) async {
-        guard !busy, var item = active, let client = connection,
+        guard !busy, var item = active, !item.awaitingTransfer || item.expired, let client = connection,
               let index = tasks.firstIndex(where: { $0.id == item.id }) else { return }
         let started = session
         busy = true
@@ -253,7 +273,7 @@ private final class HoursDesk: ObservableObject {
             guard activeID == snapshot.id, connection?.scope == client.scope else { cleanup(); return }
             // An open task may change while Excel is being generated. Never
             // offer its previous version as the current delivery.
-            if kind != .cached, snapshot.status?.closed != true {
+            if !snapshot.awaitingTransfer, kind != .cached, snapshot.status?.closed != true {
                 let fresh = try await client.update(snapshot, action: "status")
                 guard started == presentation, activeID == snapshot.id, !Task.isCancelled else { cleanup(); return }
                 try client.validate()
@@ -275,7 +295,7 @@ private final class HoursDesk: ObservableObject {
     func showTable(_ person: Item.Participant? = nil) async {
         guard !busy, let current = active, let client = connection, current.status != nil else { return }
         let opening = session
-        if person == nil, !current.expired, current.status?.closed != true,
+        if person == nil, !current.awaitingTransfer, !current.expired, current.status?.closed != true,
            Date().timeIntervalSince(current.lastSync ?? .distantPast) > 10 {
             guard await perform("status") else { return }
         }
@@ -375,14 +395,15 @@ private final class HoursDesk: ObservableObject {
     enum LinkAction { case share, copy, remind, card }
 
     func remind(_ task: Item) async {
-        guard activeID == task.id, await perform("status"),
+        guard !task.awaitingTransfer, activeID == task.id, await perform("status"),
               let latest = active, latest.id == task.id else { return }
         guard !latest.pending.isEmpty else { problem = "已收齐，无需再催报。"; return }
         invite(latest, .remind)
     }
 
     func invite(_ task: Item, _ action: LinkAction) {
-        guard !busy, activeID == task.id, let client = connection, task.status != nil else { return }
+        guard !busy, !task.awaitingTransfer, activeID == task.id, let client = connection, task.status != nil,
+              active?.useWeChat == task.useWeChat else { return }
         guard !task.closed else {
             problem = task.status?.closed == true ? "收集已结束，无法分享。" : "已到截止时间。请先延长截止时间，再分享。"
             return
@@ -407,7 +428,8 @@ private final class HoursDesk: ObservableObject {
                 share = Share(content: SharePayload(image, title: "工时填报邀请卡", preview: image))
             case .share, .remind:
                 let message = task.invitationMessage(address: address, reminder: action == .remind)
-                let guidance = task.useWeChat == true ? "微信试填 · 仅用模拟数据。首次确认访问后，如提示恢复邀请，请返回群聊再点一次原链接。\n" : ""
+                let notice = task.migratedToWeChat == true ? "填报链接已更新，已交同事无需重填。\n" : ""
+                let guidance = task.useWeChat == true ? notice + "微信试填 · 仅用模拟数据。首次确认访问后，如提示恢复邀请，请返回群聊再点一次本链接。\n" : ""
                 let text = guidance + (action == .remind ? "待交 \(task.pending.count) 人 · " + message : message)
                 // A single plain-text item preserves the link for WeChat. No URL preview fetch.
                 share = Share(content: SharePayload(text, title: task.invitationPeriod + "工时填报",
@@ -595,6 +617,11 @@ struct DutyHoursView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(task.invitationPeriod + "工时填报").font(.headline)
                     Text(task.originalName).font(.caption).foregroundStyle(HoursInk.muted)
+                    #if HOURS_CLOUDBASE_TRIAL
+                    Text(task.expired ? "本机记录" : task.awaitingTransfer ? "待核对腾讯云" : "腾讯云收表")
+                        .font(.caption.weight(.medium)).foregroundStyle(HoursInk.muted)
+                        .accessibilityIdentifier("hours.collection.route")
+                    #endif
                     if let i = task.monthIndex(month) {
                         Text(task.monthSummary(i)).font(.subheadline.weight(.medium)).monospacedDigit()
                         Text("创建于 " + task.created.formatted(date: .abbreviated, time: .standard))
@@ -893,7 +920,7 @@ private struct HoursPreview: View {
                     DatePicker("截止时间", selection: $desk.deadline,
                                in: DutyHoursFiles.deadlines(from: Date(), weChat: true))
                     #if HOURS_CLOUDBASE_TRIAL
-                    HoursNotice(text: "微信试填 · 仅用模拟表格。新任务通过腾讯云体验环境收集，旧任务继续使用原链接。", icon: "message")
+                    HoursNotice(text: "微信试填 · 仅用模拟表格。通过腾讯云体验环境收集。", icon: "message")
                     #endif
                     HoursNotice(text: "填报人可搜索项目清单、补充新项目和离职时间。原表、姓名和工号留在本机，项目和任职信息加密传输。持群链接并通过姓名、工号核对的人可查看清单及本人信息。仅限内部分享，截止 30 天后清理在线记录。", icon: "lock")
                     Toggle("已获授权使用测试服务收集此表", isOn: $consent)
@@ -1006,7 +1033,7 @@ private struct HoursDetail: View {
                 Button("按原表导出 Excel") { prepareExport() }
                 Button("汇总与原表") { showingInfo = true }
             }
-            if task.status != nil && !task.expired {
+            if task.status != nil && !task.expired && !task.awaitingTransfer {
                 Button("刷新汇总") { Task { await desk.perform("status") } }
                 if !task.closed {
                     Section {
@@ -1037,7 +1064,9 @@ private struct HoursDetail: View {
                 }
             }
             Button("导入其他月份原表", action: importWorkbook)
-            Button("删除任务", role: .destructive) { decision = .archive }
+            if !task.awaitingTransfer || task.expired {
+                Button("删除任务", role: .destructive) { decision = .archive }
+            }
         } label: {
             Image(systemName: "ellipsis.circle").font(.title3).frame(minWidth: 44, minHeight: 44)
         }
@@ -1132,7 +1161,7 @@ private struct HoursDetail: View {
                 taskButton("查看填报表", "tablecells", "table") { Task { await desk.showTable() } }
                 if !stacked { Divider().frame(height: 18) }
                 taskButton("导出 Excel", "square.and.arrow.down", "export") { prepareExport() }
-                if !task.closed {
+                if !task.closed && !task.awaitingTransfer {
                     if !stacked { Divider().frame(height: 18) }
                     taskButton("分享群链接", "square.and.arrow.up", "share") { desk.invite(task, .share) }
                 }
@@ -1141,11 +1170,14 @@ private struct HoursDetail: View {
             .background(HoursInk.bar, in: RoundedRectangle(cornerRadius: 19))
             .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(HoursInk.accent.opacity(0.12)))
             .shadow(color: Color.black.opacity(0.055), radius: 7, y: 4)
-            if task.useWeChat == true, !task.closed, let recent = task.lastSync {
-                Label("微信收表 · " + recent.formatted(date: .omitted, time: .standard) + " 更新", systemImage: "arrow.triangle.2.circlepath")
+            if task.useWeChat == true, !task.expired, let recent = task.lastSync {
+                Label("腾讯云收表 · " + recent.formatted(date: .omitted, time: .standard) + " 更新", systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote).foregroundStyle(HoursInk.muted)
+                if task.migratedToWeChat == true && !task.closed {
+                    HoursNotice(text: "请重新分享群链接或邀请卡。已交记录已保留，无需重填。", icon: "checkmark.circle")
+                }
             }
-            if !task.enhanced && !task.closed {
+            if !task.enhanced && !task.closed && !task.awaitingTransfer {
                 Button("启用新项目与离职填报") { decision = .enhance }
                     .buttonStyle(.borderless).frame(minHeight: 44)
             }
@@ -1254,7 +1286,12 @@ private struct HoursDetail: View {
     }
 
     @ViewBuilder private var dock: some View {
-        if !searching && task.status != nil {
+        if !searching && task.awaitingTransfer && !task.expired {
+            Button(desk.transferring ? "正在核对腾讯云汇总…" : "重试核对腾讯云") {
+                Task { await desk.perform("status") }
+            }
+            .buttonStyle(HoursPrimary()).accessibilityIdentifier("hours.transfer.retry").hoursDock()
+        } else if !searching && task.status != nil {
             if filter == .review, let first = people.first {
                 Button { profile = first } label: { Label("开始核对", systemImage: "arrow.right") }
                     .buttonStyle(HoursPrimary()).accessibilityIdentifier("hours.startReview").hoursDock()
@@ -1275,11 +1312,15 @@ private struct HoursDetail: View {
         List {
             VStack(spacing: 0) {
                 hero
-                if task.status == nil {
+                if task.awaitingTransfer && !task.expired {
+                    HoursNotice(text: "核对完成前仅显示本机记录。请保留原任务，暂停分享旧链接。", icon: "lock")
+                        .padding(.horizontal, 18).padding(.bottom, 10)
+                }
+                if task.status == nil && !task.awaitingTransfer {
                     HoursNotice(text: "创建结果未确认，原表已保留。重试会使用同一任务编号。")
                     Button("重试创建链接") { Task { await desk.perform("create") } }
                         .buttonStyle(HoursPrimary()).disabled(desk.busy || task.expired).padding()
-                } else {
+                } else if task.status != nil {
                     actions
                     monthControls
                 }
@@ -1316,10 +1357,17 @@ private struct HoursDetail: View {
             }
         }
         .refreshable {
-            if task.status != nil && !task.expired { await desk.perform("status") }
+            if (task.status != nil || task.awaitingTransfer) && !task.expired { await desk.perform("status") }
         }
-        .task(id: "\(phase)-\(task.status != nil)-\(task.deadline.timeIntervalSince1970)") {
-            guard phase == .active, task.status != nil, !task.expired, task.status?.closed != true else { return }
+        .task(id: "\(phase)-\(task.status != nil)-\(task.deadline.timeIntervalSince1970)-\(task.awaitingTransfer)") {
+            guard phase == .active, !task.expired else { return }
+            if task.awaitingTransfer {
+                // Also reconcile sealed tasks and unconfirmed legacy creates.
+                // Never loop on errors or repeat a write after a lost response.
+                if desk.activeID == task.id { await desk.perform("status") }
+                return
+            }
+            guard task.status != nil, task.status?.closed != true else { return }
             while !Task.isCancelled {
                 if let item = desk.active, item.id == task.id, item.status?.closed != true,
                    Date().timeIntervalSince(item.lastSync ?? .distantPast) >= (item.useWeChat == true ? 12 : 25),
@@ -1406,7 +1454,7 @@ private struct HoursDetail: View {
         Task {
             // Confirm the exact snapshot that will be written. A failed refresh
             // never silently falls back to an older local copy.
-            if !task.expired && task.status?.closed != true {
+            if !task.awaitingTransfer && !task.expired && task.status?.closed != true {
                 guard await desk.perform("status") else { return }
             }
             guard let latest = desk.active, latest.id == task.id else { return }
@@ -1417,13 +1465,14 @@ private struct HoursDetail: View {
 
     private var exportMessage: String {
         guard let task = exportSnapshot else { return "请重新打开汇总。" }
-        let label = task.readyForDelivery ? "交付副本" : (task.exportKind == .cached ? "本机记录" : task.complete ? "待核对表" : "进度表")
+        let local = task.awaitingTransfer || task.exportKind == .cached
+        let label = local ? "本机记录" : task.readyForDelivery ? "交付副本" : task.complete ? "待核对表" : "进度表"
         var message = label + " · 已交 \(task.count)/\(task.participants.count) 人，待交 \(task.pending.count) 人。\n"
         message += task.months.indices.map { task.months[$0].key + " 合计 " + task.total($0).formatted() + " 天" }
             .joined(separator: "\n") + "\n"
-        if task.exportKind == .cached {
+        if local {
             let time = task.lastSync?.formatted(date: .abbreviated, time: .shortened) ?? "时间未知"
-            message += "在线记录已过期，仅导出本机记录（\(time)），可能缺少后续提交。"
+            message += "仅导出本机记录（\(time)），可能缺少后续提交。"
         }
         if !task.complete { message += "未交、退回或无法读取的工时留空。" }
         if task.additionCount > 0 { message += "表尾追加 \(task.additionCount) 行新项目。" }
@@ -1544,6 +1593,9 @@ private struct HoursMemberSheet: View {
                         LabeledContent("离职时间", value: task.departure(person))
                     }
                     if let submitted, submitted.accepted {
+                        if task.migratedToWeChat == true && !task.closed {
+                            HoursNotice(text: "换用新链接后，首次提交的浏览器可能无法直接修改。仅在本人要求重新填写时退回。")
+                        }
                         if !submitted.additions.isEmpty {
                             LabeledContent("新增项目", value: "\(submitted.additions.count) 项")
                         }
@@ -1585,7 +1637,7 @@ private struct HoursMemberSheet: View {
     }
 
     @ViewBuilder private var reviewActions: some View {
-        if let submitted {
+        if let submitted, !task.awaitingTransfer || task.expired {
             let canReturn = !task.closed && !submitted.returned && submitted.submittedAt > 0
             let canReview = submitted.accepted && !task.exceedsLimit(submitted) && !task.reviewReasons(person).isEmpty
             if canReturn || canReview {
@@ -1804,7 +1856,7 @@ private struct HoursProjectSheet: View {
 
     @ViewBuilder private var lastSync: some View {
         if let date = task.lastSync {
-            Text((task.expired ? "本机记录 " : "同步于 ") + date.formatted(date: .abbreviated, time: .standard))
+            Text((task.expired || task.awaitingTransfer ? "本机记录 " : "同步于 ") + date.formatted(date: .abbreviated, time: .standard))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

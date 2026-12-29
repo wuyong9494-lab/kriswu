@@ -100,8 +100,31 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     private(set) var reviewMarks: [String: ReviewMark]?
     private(set) var projectWarnings: [String: [String]]?
     /// Persist the collecting service alongside the encrypted creation payload.
-    /// An absent flag belongs to the original gateway, even after an upgrade.
+    /// A missing flag is legacy until a confirmed transfer and readback.
     private(set) var useWeChat: Bool?
+    private(set) var migratedToWeChat: Bool?
+
+    /// A server transfer receipt alone is insufficient. Confirm that every
+    /// locally known reply survived the destination readback. A newer revision
+    /// can be a return or a resubmission, never an empty reset. Never overwrite
+    /// the destination with the device's possibly stale copy.
+    mutating func acceptWeChatTransfer(_ report: Status) throws {
+        guard useWeChat != true else { throw Failure.mismatch }
+        for previous in status?.members ?? [] {
+            guard let current = report.members.first(where: { $0.ref == previous.ref }),
+                  previous.values == nil || current.values != nil,
+                  current.submittedAt >= previous.submittedAt else { throw Failure.mismatch }
+            if current.version == previous.version {
+                guard previous.values == current.values, previous.submittedAt == current.submittedAt,
+                      previous.returned == current.returned, previous.addedCount == current.addedCount,
+                      previous.extrasBox == current.extrasBox, !previous.accepted || current.accepted
+                else { throw Failure.mismatch }
+            }
+        }
+        try receive(report)
+        useWeChat = true
+        migratedToWeChat = true
+    }
 
     var id: String { invitation.id }
     var deadline: Date { Date(timeIntervalSince1970: TimeInterval(status?.deadline ?? invitation.deadline)) }

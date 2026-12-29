@@ -3,6 +3,16 @@ import CryptoKit
 
 private typealias HoursError = DutyHoursCollection.Failure
 
+extension DutyHoursCollection {
+    var awaitingTransfer: Bool {
+        #if HOURS_CLOUDBASE_TRIAL
+        return useWeChat != true
+        #else
+        return false
+        #endif
+    }
+}
+
 #if HOURS_CLOUDBASE_TRIAL
 private enum DutyHoursWeChat {
     static let deadlineLimit = Date(timeIntervalSince1970: 1_811_520_000) // 2027-05-29 00:00 Asia/Shanghai
@@ -21,6 +31,11 @@ private enum DutyHoursWeChat {
         let action: String
         let id: String
         let digest: String
+    }
+
+    struct Receipt: Decodable {
+        let id: String
+        let migrated: Bool
     }
 
     struct Ticket: Decodable {
@@ -195,7 +210,8 @@ enum DutyHoursFiles {
     static func export(_ item: DutyHoursCollection, scope: String, kind: DutyHoursCollection.ExportKind) throws -> URL {
         let workbook = try readOriginal(item, scope: scope)
         let output = try item.exportWorkbook(workbook, kind: kind)
-        return try temporaryExport(output, name: item.deliveryName)
+        let name = item.awaitingTransfer ? "本机记录_" + item.invitationPeriod + "工时.xlsx" : item.deliveryName
+        return try temporaryExport(output, name: name)
     }
 
     #if HOURS_CLOUDBASE_TRIAL
@@ -270,11 +286,12 @@ struct DutyHoursConnection: Sendable {
         }
         guard isHex(item.id, count: 32), isHex(secret, count: 64) else { throw HoursError.local }
         let path = "/" + item.id + "#" + secret
-        guard item.useWeChat == true else { return origin + "/hours" + path }
         #if HOURS_CLOUDBASE_TRIAL
+        guard !item.awaitingTransfer else { throw Problem(errorDescription: "请先核对腾讯云收表结果，再分享新链接。") }
         return try DutyHoursWeChat.base() + path
         #else
-        throw HoursError.server
+        guard item.useWeChat != true else { throw HoursError.server }
+        return origin + "/hours" + path
         #endif
     }
 
@@ -389,7 +406,11 @@ struct DutyHoursConnection: Sendable {
                 row.unreadable = true
             }
         }
-        try next.receive(report)
+        if item.awaitingTransfer {
+            try next.acceptWeChatTransfer(report)
+        } else {
+            try next.receive(report)
+        }
         return next
     }
 
@@ -409,7 +430,13 @@ struct DutyHoursConnection: Sendable {
         guard ["create", "enhance", "status", "close", "return", "delete", "extend"].contains(action)
         else { throw HoursError.server }
         #if HOURS_CLOUDBASE_TRIAL
-        if item.useWeChat == true && action == "extend" {
+        if item.awaitingTransfer {
+            guard action == "status" else {
+                throw Problem(errorDescription: "请先完成腾讯云迁移核对。原任务已保留，无需重新建表。")
+            }
+            return try await relocate(item)
+        }
+        if action == "extend" {
             guard let date = extensionDate, date < DutyHoursWeChat.deadlineLimit else { throw DutyHoursWeChat.invalidDeadline }
         }
         #else
@@ -473,6 +500,30 @@ struct DutyHoursConnection: Sendable {
     private enum RequestFailure: Error { case missing }
 
     #if HOURS_CLOUDBASE_TRIAL
+    /// Only the source service can transfer its authoritative data, including
+    /// replies received since the last refresh. Neither the old invitation
+    /// secret nor the workbook travels with this request.
+    private func relocate(_ item: DutyHoursCollection) async throws -> DutyHoursCollection {
+        _ = try DutyHoursWeChat.base()
+        let command = Action(id: item.id, ref: nil, version: nil, deadline: nil, versions: nil)
+        let body = try JSONEncoder().encode(command)
+        do {
+            let request = try gatewayRequest("relocate", body: body)
+            let receipt = try await send(request, action: "relocate")
+            guard receipt.count <= 2048,
+                  let accepted = try? JSONDecoder().decode(DutyHoursWeChat.Receipt.self, from: receipt),
+                  accepted.id == item.id, accepted.migrated else { throw HoursError.mismatch }
+            let status = try await collect(action: "status", id: item.id, body: body)
+            return try decoded(status, for: item)
+        } catch RequestFailure.missing {
+            throw Problem(errorDescription: "未找到可核对的在线任务。请确认原收表账号和保存期限。本机记录已保留，请勿重复建表。")
+        } catch HoursError.mismatch {
+            throw Problem(errorDescription: "腾讯云汇总和原任务不一致，已保留本机记录。请稍后重试核对。")
+        } catch is DecodingError {
+            throw Problem(errorDescription: "暂未读回完整的腾讯云汇总，请稍后重试核对。")
+        }
+    }
+
     /// Bind the grant to these exact bytes. In particular, never encrypt or
     /// encode a second copy of an enhancement after requesting its grant.
     private func collect(action: String, id: String, body: Data) async throws -> Data {
@@ -502,10 +553,10 @@ struct DutyHoursConnection: Sendable {
         try validate()
         guard origin == WuMindGatewayConfiguration.bundledAddress(),
               request.httpMethod == "POST", request.url?.absoluteString == origin + "/v1/hours/" + action,
-              ["access", "wx-grant", "create", "enhance", "status", "close", "return", "delete", "extend"].contains(action),
+              ["access", "wx-grant", "relocate"].contains(action),
               let authorization = request.value(forHTTPHeaderField: "Authorization"),
               authorization == "Bearer " + token, let body = request.httpBody else { throw HoursError.server }
-        if action == "wx-grant" { return request }
+        if action == "wx-grant" || action == "relocate" { return request }
         // Named organizers use just their authenticated WuMind session.
         guard let credential = Keychain.wuMindGatewayAdminSecret(for: origin)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !credential.isEmpty else { return request }
@@ -554,6 +605,17 @@ struct DutyHoursConnection: Sendable {
             }
             if http.statusCode == 400 && (action == "create" || action == "extend") {
                 throw DutyHoursWeChat.invalidDeadline
+            }
+        } else if action == "relocate" && http.statusCode != 200 {
+            if [409, 413, 503].contains(http.statusCode) {
+                let detail = bytes.count <= 2048 ? (try? JSONDecoder().decode([String: String].self, from: bytes))?["error"] : nil
+                if let detail, !detail.isEmpty, detail.count <= 150,
+                   detail.rangeOfCharacter(from: .controlCharacters) == nil {
+                    throw Problem(errorDescription: detail)
+                }
+            }
+            guard [401, 403, 404, 410, 426, 429].contains(http.statusCode) else {
+                throw Problem(errorDescription: "暂未确认腾讯云迁移，请保留原任务并稍后重试核对。")
             }
         } else if action == "wx-grant" && (http.statusCode == 404 || http.statusCode == 503) {
             throw Problem(errorDescription: "微信收表授权服务未就绪，请联系管理员。")
