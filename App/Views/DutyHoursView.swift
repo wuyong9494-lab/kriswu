@@ -858,9 +858,13 @@ private struct HoursDetail: View {
             NavigationStack {
                 ScrollView {
                   VStack(alignment: .leading, spacing: 20) {
-                    Label(task.invitationPeriod + "工时", systemImage: "calendar.badge.clock").font(.headline)
-                    Text("原截止时间 " + task.invitationDeadline + "（北京时间）")
-                        .font(.footnote).foregroundStyle(HoursInk.muted)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(task.invitationPeriod + "工时", systemImage: "calendar.badge.clock").font(.headline)
+                        Text("原截止时间 " + task.invitationDeadline + "（北京时间）")
+                            .font(.footnote).foregroundStyle(HoursInk.muted)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                     .padding(.bottom, 36)
+                     .background { HoursOrbit(progress: task.completionRatio).padding(.horizontal, -20).padding(.top, -20) }
                     DatePicker("新截止时间", selection: $extensionDate,
                                in: max(Date(), task.deadline)...)
                     Button("确认延期") {
@@ -872,7 +876,6 @@ private struct HoursDetail: View {
                   }.padding(20)
                 }
                 .frame(maxWidth: .infinity)
-                .background(alignment: .top) { HoursOrbit(progress: task.completionRatio).frame(height: 105) }
                 .background(HoursInk.paper)
                 .navigationTitle("延长截止时间")
                 .navigationBarTitleDisplayMode(.inline)
@@ -1000,7 +1003,10 @@ private struct HoursDetail: View {
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(HoursInk.muted)
             }
             .frame(minHeight: 52).padding(.vertical, 9)
-            .overlay(alignment: .bottom) { Divider().padding(.leading, textSize.isAccessibilitySize ? 0 : 55) }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(HoursInk.muted.opacity(0.22)).frame(height: 0.5)
+                    .padding(.leading, textSize.isAccessibilitySize ? 0 : 55)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(desk.busy)
@@ -1022,17 +1028,34 @@ private struct HoursMemberSheet: View {
 
     private var submitted: DutyHoursCollection.Submission? { task.submission(person) }
 
+    // Project navigation stays above the list of monthly totals
+    // and away from the return confirmation in the bottom action bar.
+    private var memberHeader: some View {
+        let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) :
+            AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            HStack(spacing: 12) {
+                HoursAvatar(name: person.name)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(person.name).font(.title2.bold())
+                    Text("工号 " + person.employeeID).font(.subheadline.monospacedDigit())
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Button { finish(.detail(person)) } label: {
+                Label("项目明细", systemImage: "list.bullet.rectangle")
+                    .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("hours.person.detail")
+        }
+        .padding(.bottom, 32)
+        .background { HoursOrbit(progress: task.completionRatio).padding(.horizontal, -20).padding(.top, -20) }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
-                    HStack(spacing: 14) {
-                        HoursAvatar(name: person.name)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(person.name).font(.title2.bold())
-                            Text("工号 " + person.employeeID).font(.subheadline.monospacedDigit())
-                        }
-                    }
+                    memberHeader
                     if !task.departure(person).isEmpty {
                         LabeledContent("离职时间", value: task.departure(person))
                     }
@@ -1060,22 +1083,17 @@ private struct HoursMemberSheet: View {
                     } else {
                         HoursNotice(text: submitted?.returned == true ? "已退回，请通知本人重新填写。" : "还未提交工时。")
                     }
-                    Button { finish(.detail(person)) } label: {
-                        Label("项目明细", systemImage: "list.bullet.rectangle").frame(minHeight: 44)
-                    }
-                    .accessibilityIdentifier("hours.person.detail")
                 }
                 .padding(20).frame(maxWidth: 680)
             }
             .frame(maxWidth: .infinity)
-            .background(alignment: .top) { HoursOrbit(progress: task.completionRatio).frame(height: 107) }
             .background(HoursInk.paper)
             .safeAreaInset(edge: .bottom, spacing: 0) { reviewActions }
             .navigationTitle("成员填报").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .tint(HoursInk.accent)
-        .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDetents(textSize.isAccessibilitySize || submitted != nil ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -1113,8 +1131,12 @@ private struct HoursSummarySheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Label(task.originalName, systemImage: "doc.text").font(.headline)
-                    LabeledContent(task.collectionState, value: "\(task.count) / \(task.participants.count) 人已交")
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label(task.originalName, systemImage: "doc.text").font(.headline)
+                        LabeledContent(task.collectionState, value: "\(task.count) / \(task.participants.count) 人已交")
+                    }
+                    .padding(.bottom, 36)
+                    .background { HoursOrbit(progress: task.completionRatio).padding(.horizontal, -20).padding(.top, -20) }
                     Divider()
                     LabeledContent("已核对（含无异常）", value: "\(task.checked.count) 人")
                     LabeledContent("待交", value: "\(task.pending.count) 人")
@@ -1138,7 +1160,6 @@ private struct HoursSummarySheet: View {
                 }.padding(20).frame(maxWidth: 680)
             }
             .frame(maxWidth: .infinity)
-            .background(alignment: .top) { HoursOrbit(progress: task.completionRatio).frame(height: 108) }
             .background(HoursInk.paper)
             .navigationTitle("汇总与原表").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -1182,7 +1203,7 @@ private struct HoursProjectSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 controls
-                    .padding(.bottom, 16)
+                    .padding(.bottom, 38)
                     .background(HoursOrbit(progress: task.completionRatio))
                 results(rows)
             }

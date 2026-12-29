@@ -179,17 +179,20 @@ final class HoursActionTests: XCTestCase {
 
     @MainActor func testPersonalProjectsFromSheet() {
         let app = launch(["--dark"])
+        shot(app, "20-dark-list")
         app.buttons["hours.count.需核对"].tap()
         let first = app.buttons["hours.member.9"]
         XCTAssertTrue(first.waitForExistence(timeout: 6))
         first.tap()
         let detail = app.buttons["hours.person.detail"]
         XCTAssertTrue(detail.waitForExistence(timeout: 6))
-        if !detail.isHittable {
-            let scroll = app.scrollViews.firstMatch
-            if scroll.exists { scroll.swipeUp() }
-        }
+        let sendBack = app.buttons["hours.person.return"]
+        XCTAssertTrue(sendBack.waitForExistence(timeout: 4))
+        XCTAssertTrue(detail.isHittable && sendBack.isHittable)
+        XCTAssertLessThan(detail.frame.maxY + 12, sendBack.frame.minY)
+        shot(app, "19-member-dark")
         detail.tap()
+        XCTAssertFalse(app.buttons["确认退回"].exists)
         XCTAssertTrue(app.navigationBars["林晓 · 项目明细"].waitForExistence(timeout: 7))
         XCTAssertFalse(app.buttons["原表预览"].exists)
         shot(app, "18-personal-projects")
