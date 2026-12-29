@@ -21,6 +21,9 @@ API = "https://api.cloudflare.com/client/v4"
 TAG = "WuMind Testing " + DIGEST[:16]
 SELECTOR = "DUTY_HOURS_AUTH_MODE"
 SELECTOR_BINDING = (SELECTOR, "plain_text")
+# Exact prior/candidate/module tuple confirmed by read-only run 52494524358.
+# Any new upload or intervening deployment invalidates this recovery.
+REVIEWED_SELECTOR_STAGE = "86e5ac44d5409042008b2aea7ff4f9b68f33681efd5df2384e7c2d50089b0524"
 
 
 def organizer_policy(target, allow_new_selector=False):
@@ -158,7 +161,7 @@ def readiness(origin, fetch=read_json, expected=None):
 
 
 def update(reader, writer, env, target, previous, module, fetch=read_json, sleep=time.sleep,
-           *, allow_new_selector=False):
+           *, allow_new_selector=False, reviewed_stage=None):
     policy = organizer_policy(target, allow_new_selector)
     add_selector = policy == GATEWAY_ADMIN_POLICY and SELECTOR_BINDING not in target.bindings
     number, runtime, already = previous
@@ -166,12 +169,24 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
         print("Testing Worker already has the reviewed revision. Skipping upload.")
         return readiness(target.origin, fetch, policy)
     require(sha256(module).hexdigest() == DIGEST and target.origin == TEST_ORIGIN, "Unverified update.")
-    candidate = stage(writer, target, runtime, module, add_selector=add_selector)
+    if reviewed_stage:
+        require(add_selector, "Invalid staged policy change.")
+        staged = staged_selector(reader, isolated_target(reader, env))
+        require(staged and staged[0] == target and staged[1] == previous and staged[3] == reviewed_stage,
+                "Staged test revision changed before recovery.")
+        candidate = staged[2]
+        print("Reusing the verified staged Testing version without a new upload.")
+    else:
+        candidate = stage(writer, target, runtime, module, add_selector=add_selector)
     require(candidate != target.version, "Unexpected duplicate test version.")
     bindings = target.bindings | {SELECTOR_BINDING} if add_selector else target.bindings
     expected = replace(target, version=candidate, bindings=bindings)
     new_number, _, _ = version_info(reader, expected, candidate)
-    require(new_number == number + 1 and isolated_target(reader, env) == target,
+    # Cloudflare settings may reflect the newest uploaded version while the
+    # deployment endpoint still reports the old version at 100% traffic.
+    # Allow only the reviewed selector addition. All identities stay fixed.
+    current = isolated_target(reader, env)
+    require(new_number == number + 1 and current in (target, replace(target, bindings=bindings)),
             "Testing deployment changed while staging. No traffic switched.")
     require(version_info(reader, expected, candidate)[0] == new_number, "Staged version changed.")
     print("Testing candidate verified. Changing only the test Worker deployment.", flush=True)
@@ -226,12 +241,16 @@ def main():
         with client(check_request) as reader:
             target = isolated_target(reader, os.environ)
             pending = staged_selector(reader, target)
+            recovery = None
             if pending:
                 print("Verified staged test fingerprint:", pending[3])
                 print("Testing selector visible before activation:", SELECTOR_BINDING in target.bindings)
-                require(plan, "A staged revision needs explicit review.")
-                return
-            previous = version_info(reader, target, target.version)
+                if plan:
+                    return
+                require(pending[3] == REVIEWED_SELECTOR_STAGE, "A staged revision needs explicit review.")
+                target, previous, _, recovery = pending
+            else:
+                previous = version_info(reader, target, target.version)
             print("Testing version, bindings, module and independent D1 verified.")
             if plan:
                 print("Testing gateway admin binding configured:", ("ADMIN_SECRET", "secret_text") in target.bindings)
@@ -252,7 +271,8 @@ def main():
                         api_token=os.environ["WUMIND_TEST_WORKER_DEPLOY_TOKEN"]) as writer:
                 # Only this explicit first-attempt deployment can introduce the
                 # public selector. Inherit the administrator secret itself.
-                require(update(reader, writer, os.environ, target, previous, module, allow_new_selector=True),
+                require(update(reader, writer, os.environ, target, previous, module,
+                               allow_new_selector=True, reviewed_stage=recovery),
                         "Testing gateway not ready. Distribution remains disabled.")
     except FlightError as exc:
         sys.exit(str(exc))

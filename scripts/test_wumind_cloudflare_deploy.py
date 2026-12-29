@@ -109,6 +109,48 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(deploy.organizer_policy(replace(self.target, bindings=roster), True), "enrolled-v1")
         self.assertFalse(self.run_update(origin=replace(self.target, bindings=roster), previous=(9, {}, True)))
 
+    def test_settings_show_staged_selector_but_only_prior_revision_serves_traffic(self):
+        prior, after = self.gateway_admin()
+        mixed = replace(prior, bindings=after.bindings)
+        with patch("wumind_testflight.check_anonymous_access"):
+            self.assertTrue(self.run_update(current=[mixed, after], allow_new_selector=True))
+        self.activate.assert_called_once()
+        self.activate.reset_mock()
+        for other in [replace(mixed, database=self.other), replace(mixed, version=self.other),
+                      replace(mixed, bindings=mixed.bindings | {("OTHER", "plain_text")})]:
+            with self.assertRaisesRegex(FlightError, "No traffic switched"):
+                self.run_update(current=[other], allow_new_selector=True)
+            self.activate.assert_not_called()
+
+    def test_resume_single_verified_selector_revision_no_second_upload(self):
+        prior, after = self.gateway_admin()
+        mixed = replace(prior, bindings=after.bindings)
+        history = [Record(id=self.new), Record(id=self.old)]
+        self.versions.list.return_value.result.items = history
+        new = self.reader.get.return_value["result"]
+        new["annotations"] = {"workers/message": deploy.TAG}
+        old = {"id":self.old,"number":9,"resources":{"bindings":self.bindings[:-1]}}
+        self.reader.get.side_effect = lambda path, **kw: {"result":old if path.endswith(self.old) else new}
+        staged = deploy.staged_selector(self.reader, mixed)
+        self.assertEqual(staged[:3], (prior, (9,{},False), self.new))
+        self.assertEqual(deploy.staged_selector(self.reader, prior), staged)
+        with patch.dict(new["annotations"], {"workers/message":"another"}), self.assertRaises(FlightError):
+            deploy.staged_selector(self.reader, mixed)
+        history.insert(1, Record(id=self.other))
+        with self.assertRaises(FlightError):
+            deploy.staged_selector(self.reader, mixed)
+        del history[1]
+        with patch.object(deploy, "isolated_target", side_effect=[mixed,mixed,mixed,after]), \
+             patch.object(deploy, "verify_organizer_policy"):
+            args = (self.reader,self.writer,{},prior,staged[1],deploy.module_bytes())
+            with self.assertRaises(FlightError):
+                deploy.update(*args, allow_new_selector=True, reviewed_stage="unrelated")
+            self.activate.assert_not_called()
+            self.assertTrue(deploy.update(*args, fetch=lambda url:self.health if url.endswith("health") else self.config,
+                              sleep=lambda _:None, allow_new_selector=True, reviewed_stage=staged[3]))
+        self.writer.post.assert_not_called()
+        self.activate.assert_called_once()
+
     def test_staged_selector_must_be_exact(self):
         current = self.gateway_admin()
         for change in ({"text": "unknown"}, {"type": "secret_text"}, {"name": "OTHER"}):
