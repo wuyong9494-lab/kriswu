@@ -82,6 +82,26 @@ def inspect(asc, app, target):
                           "groups": len(linked_ids(asc, build["id"]))}))
 
 
+def development_inventory(asc):
+    """Only aggregate development signing metadata, never material or identifiers."""
+    from datetime import datetime, timezone
+
+    page = asc("GET", "/v1/certificates?filter[certificateType]=DEVELOPMENT,IOS_DEVELOPMENT"
+               "&fields[certificates]=certificateType,expirationDate&limit=200")
+    active = []
+    for item in page["data"]:
+        attr = item["attributes"]
+        if attr["certificateType"] not in {"DEVELOPMENT", "IOS_DEVELOPMENT"}:
+            raise FlightError("Unexpected signing metadata.")
+        expires = datetime.fromisoformat(attr["expirationDate"].replace("Z", "+00:00"))
+        if expires > datetime.now(timezone.utc):
+            active.append(expires)
+    if page.get("links", {}).get("next"):
+        raise FlightError("Incomplete signing metadata.")
+    earliest = min(active).astimezone(timezone.utc).date().isoformat() if active else "none"
+    print(f"Unexpired development certificates: {len(active)}. Earliest UTC expiry: {earliest}.")
+
+
 def wait_for_build(asc, app, target, sleep):
     for _ in range(60):
         build = find_build(asc, app, target)
@@ -190,6 +210,10 @@ def main(action, env, asc=request_apple):
         return
     target = env["TARGET_BUILD"]
     if action == "inspect":
+        if target == "development-summary":
+            inspect(asc, get_app(asc), "inspect")
+            development_inventory(asc)
+            return
         inspect(asc, get_app(asc), target)
         return
     if action == "unconfirmed":

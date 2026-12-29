@@ -100,6 +100,20 @@ class DeliveryTests(unittest.TestCase):
         self.assertIsNone(self.server.review)
         self.assertEqual(len(self.server.writes), 3)
 
+    def test_development_summary_requests_only_non_secret_fields(self):
+        from unittest.mock import patch
+        result = {"data": [{"id": "ignored", "attributes": {
+            "certificateType": "DEVELOPMENT", "expirationDate": day + "T00:00:00Z"
+        }} for day in ("2019-01-01", "2099-03-01", "2099-02-01")]}
+        def signer(method, path):
+            self.assertEqual(method, "GET")
+            self.assertEqual(path, "/v1/certificates?filter[certificateType]=DEVELOPMENT,IOS_DEVELOPMENT"
+                                   "&fields[certificates]=certificateType,expirationDate&limit=200")
+            return result
+        with patch("builtins.print") as write:
+            delivery.development_inventory(signer)
+        write.assert_called_once_with("Unexpired development certificates: 2. Earliest UTC expiry: 2099-02-01.")
+
     def test_unconfirmed_upload_and_inspection_are_read_only(self):
         with patch("builtins.print"), patch.object(delivery.time, "sleep"):
             for target in ("810", "inspect"):
