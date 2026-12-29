@@ -277,37 +277,41 @@ jobs:
           printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH"
           unset ASC_KEY_P8
           archive_testing() {
-            xcodebuild archive -jobs 2 \
+            xcodebuild archive -jobs 2 "$@" \
               -project ShiftReminder.xcodeproj \
               -scheme WuMindTesting \
               -configuration Testing \
               WUMIND_TEST_GATEWAY_URL="$WUMIND_TEST_GATEWAY_URL" \
               -destination 'generic/platform=iOS' \
-              -archivePath build/ShiftReminder.xcarchive \
-              -allowProvisioningUpdates \
-              -authenticationKeyPath "$ASC_KEY_PATH" \
-              -authenticationKeyID "$ASC_KEY_ID" \
-              -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+              -archivePath "$ARCHIVE" \
               DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
               CODE_SIGN_STYLE=Automatic \
               DEFAULT_SITE_URL="$SITE_URL" \
               MARKETING_VERSION="1.2" \
               CURRENT_PROJECT_VERSION="$TARGET_BUILD" > "$RUNNER_TEMP/archive.log" 2>&1
           }
-          if ! archive_testing; then
-            python3 -I -B -S scripts/wumind_archive_diagnostics.py "$RUNNER_TEMP/archive.log"
-            # Reuse this runner's current signing identity only for a stale
-            # automatic profile. Neither export nor upload is retried.
-            if ! python3 -I -B -S scripts/wumind_archive_diagnostics.py "$RUNNER_TEMP/archive.log" --profile-mismatch; then
-              echo "::error::Archive failed before export or upload."
-              exit 1
-            fi
-            echo "Testing profile has not included the current signing certificate yet. Checking once on the same runner."
-            sleep 30
-            if ! archive_testing; then
+          # The hosted runner has no persistent Development identity. For the
+          # isolated testing branch, defer Apple signing to App Store Connect
+          # export and verify the final IPA before sending it to Apple.
+          ARCHIVE=build/ShiftReminder.xcarchive
+          cloud_export=false
+          if [[ "$GITHUB_REF" == refs/heads/codex/yong-reliability-review ]]; then
+            cloud_export=true
+            if ! archive_testing CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""; then
               python3 -I -B -S scripts/wumind_archive_diagnostics.py "$RUNNER_TEMP/archive.log"
               echo "::error::Archive failed before export or upload."
               exit 1
+            fi
+          else
+            signing=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+            if ! archive_testing "${signing[@]}"; then
+              python3 -I -B -S scripts/wumind_archive_diagnostics.py "$RUNNER_TEMP/archive.log"
+              if ! python3 -I -B -S scripts/wumind_archive_diagnostics.py "$RUNNER_TEMP/archive.log" --profile-mismatch; then
+                echo "::error::Archive failed before export or upload."
+                exit 1
+              fi
+              sleep 30
+              archive_testing "${signing[@]}"
             fi
           fi
 
@@ -322,6 +326,11 @@ jobs:
 
           APP_BUNDLE="build/ShiftReminder.xcarchive/Products/Applications/ShiftReminder.app"
           python3 -B scripts/wumind_testflight.py archive "$APP_BUNDLE/Info.plist"
+          DESTINATION=upload
+          if [[ "$cloud_export" == true ]]; then
+            DESTINATION=export
+            python3 -B scripts/wumind_distribution.py prepare "$APP_BUNDLE"
+          fi
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
           if [ -d "$APP_BUNDLE/Frameworks/UnityFramework.framework" ]; then
             echo "::error::ShiftReminder should no longer embed UnityFramework (moved exclusively to BladeRift)!"
@@ -334,7 +343,7 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>$DESTINATION</string>
             <key>teamID</key><string>$APPLE_TEAM_ID</string>
             <key>signingStyle</key><string>automatic</string>
             <key>uploadSymbols</key><true/>
@@ -343,14 +352,32 @@ jobs:
           </dict></plist>
           PLIST
 
-          if xcodebuild -exportArchive \
-            -archivePath build/ShiftReminder.xcarchive \
+          export_archive() {
+            xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE" \
             -exportOptionsPlist ExportOptions.plist \
             -exportPath build/export \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" > "$RUNNER_TEMP/upload.log" 2>&1; then
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" > "$RUNNER_TEMP/upload.log" 2>&1
+          }
+          if [[ "$cloud_export" == true ]]; then
+            if ! export_archive; then
+              python3 -I -B -S scripts/wumind_archive_diagnostics.py "$RUNNER_TEMP/upload.log"
+              echo "::error::Distribution export failed before any IPA upload."
+              exit 1
+            fi
+            packages=(build/export/*.ipa)
+            [[ "${#packages[@]}" == 1 && -f "${packages[0]}" ]]
+            python3 -B scripts/wumind_distribution.py verify "${packages[0]}"
+            upload_once() {
+              API_PRIVATE_KEYS_DIR="$RUNNER_TEMP" xcrun altool --upload-app -f "${packages[0]}" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" > "$RUNNER_TEMP/upload.log" 2>&1
+            }
+          else
+            upload_once() { export_archive; }
+          fi
+          if upload_once; then
             mkdir -p "$RUNNER_TEMP/testing-receipt"
             python3 -B - <<'PY'
           import json, os, sys
