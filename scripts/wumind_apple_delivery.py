@@ -100,6 +100,12 @@ def development_inventory(asc):
         raise FlightError("Incomplete signing metadata.")
     earliest = min(active).astimezone(timezone.utc).date().isoformat() if active else "none"
     print(f"Unexpired development certificates: {len(active)}. Earliest UTC expiry: {earliest}.")
+    # Expiry times can be compared to build windows but are not proof
+    # of which device owns a certificate. This operation is GET only.
+    recent = sorted(active, reverse=True)[:5]
+    if recent:
+        stamps = [date.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for date in recent]
+        print("Latest development expiries UTC: " + ", ".join(stamps))
 
 
 def wait_for_build(asc, app, target, sleep):

@@ -112,7 +112,9 @@ class DeliveryTests(unittest.TestCase):
             return result
         with patch("builtins.print") as write:
             delivery.development_inventory(signer)
-        write.assert_called_once_with("Unexpired development certificates: 2. Earliest UTC expiry: 2099-02-01.")
+        write.assert_any_call("Unexpired development certificates: 2. Earliest UTC expiry: 2099-02-01.")
+        write.assert_any_call("Latest development expiries UTC: 2099-03-01T00:00:00Z, 2099-02-01T00:00:00Z")
+        self.assertEqual(write.call_count, 2)
 
     def test_unconfirmed_upload_and_inspection_are_read_only(self):
         with patch("builtins.print"), patch.object(delivery.time, "sleep"):
