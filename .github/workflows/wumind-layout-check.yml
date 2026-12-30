@@ -80,7 +80,7 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick || true
           fi
           python3 -I - <<'PY'
-          import shutil, subprocess
+          import re, shutil, subprocess
           from pathlib import Path
           for device in Path("proof").glob("wumind-layout-proof-*-*"):
               dest = Path("receipts") / device.name
@@ -88,6 +88,20 @@ jobs:
               for name in ["device.txt", "SiteTests.md", "ArenaFlowTests.md", "wumind-layout.log", "wumind-acceptance.log"]:
                   if (device / name).is_file():
                       shutil.copyfile(device / name, dest / name)
+              samples = sorted((device / "wumind-hang-samples").glob("sample-*.txt"))
+              print("CPU samples:", len(samples))
+              for sample in samples:
+                  if not re.fullmatch(r"sample-[0-9]{6}-cpu[0-9]+[.]txt", sample.name):
+                      continue
+                  # No process metadata, URLs or raw logs. Preserve source locations only.
+                  hits = {}
+                  for line in sample.read_text(errors="replace").splitlines():
+                      match = re.search(r"([A-Za-z0-9_+.-]+[.]swift:[0-9]+)", line)
+                      count = re.search(r"\b([0-9]+)\s", line)
+                      if match and count:
+                          loc = match[1]
+                          hits[loc] = max(hits.get(loc, 0), int(count[1]))
+                  print(sample.name, sorted(hits.items(), key=lambda v: -v[1])[:16])
               if not shutil.which("convert"):
                   continue
               for file in (device / "screens").rglob("*"):
