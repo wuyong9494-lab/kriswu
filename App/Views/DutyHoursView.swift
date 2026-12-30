@@ -83,7 +83,7 @@ private final class HoursDesk: ObservableObject {
         loaded = false
     }
 
-    func load(_ department: String, workspace: WeeklyPlannerWorkspace) async {
+    func load(_ department: String, workspace: WeeklyPlannerWorkspace, refresh: Bool = false) async {
         invalidate()
         let loading = session
         guard workspace.hoursDepartmentID == department, workspace.app.dutyAdminLoginID != nil else { return }
@@ -92,7 +92,7 @@ private final class HoursDesk: ObservableObject {
         defer { if session == loading { busy = false } }
         do {
             let client = try DutyHoursConnection(department: department, workspace: workspace)
-            guard await workspace.confirmHoursMembership() else {
+            guard await workspace.confirmHoursMembership(refresh: refresh) else {
                 if session == loading { lockForDepartmentRefresh() }
                 return
             }
@@ -491,6 +491,7 @@ struct DutyHoursView: View {
     @State private var pickingTrial = false
     #endif
 
+    @State private var showIdentity = false
     @State private var viewingHistory = false
     @State private var historyMonth: String?
     @State private var pickerMonth: String?
@@ -530,7 +531,7 @@ struct DutyHoursView: View {
                 Label("工时填报", systemImage: "calendar.badge.clock")
                     .font(.title2.bold())
                 if desk.loaded && desk.tasks.isEmpty {
-                    Text("当前内置账号和部门下暂无任务。找不到旧表时，先核对收表账号，避免重复导入。")
+                    Text("本机暂无任务。直接导入原表开始收集，也可以先选历史月份。")
                         .foregroundStyle(HoursInk.muted)
                 } else if desk.loaded {
                     Text("本机任务 · \(desk.tasks.count) 份").foregroundStyle(HoursInk.muted)
@@ -553,18 +554,27 @@ struct DutyHoursView: View {
                             .accessibilityIdentifier("hours.access.account")
                     }
                     Text(hasAccount
-                         ? "旧表仅在原收表账号和原部门账号下显示。若账号已变，请先保留本机数据。"
-                         : "请先在 Yong 登录原收表账号。这里不会为你创建新账号。")
+                         ? "请用当前账号核验收表权限。通过后可直接导入新表。"
+                         : "请先在 Yong 登录内置账号。这里不会为你创建新账号。")
                         .foregroundStyle(HoursInk.muted).fixedSize(horizontal: false, vertical: true)
-                    Button("重新验证收表权限") {
-                        Task { await desk.load(department, workspace: workspace) }
+                    if hasAccount {
+                        Button("重新验证收表权限") {
+                            Task { await desk.load(department, workspace: workspace, refresh: true) }
+                        }
+                        .buttonStyle(HoursPrimary())
+                        .accessibilityIdentifier("hours.access.retry")
                     }
-                    .buttonStyle(HoursPrimary())
-                    .disabled(!hasAccount)
-                    .accessibilityIdentifier("hours.access.retry")
+                    Button {
+                        showIdentity = true
+                    } label: {
+                        Label("账号与数据", systemImage: "person.crop.circle.badge.checkmark")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("hours.access.identity")
                 }
                 .hoursRow(20, vertical: 12)
-                HoursNotice(text: "原账号仍在其他设备登录时，可在 Yong 侧边栏的「跨设备加密同步」中配对。绑定会替换当前登录，请先确认新账号的内容和余额。", icon: "lock")
+                HoursNotice(text: "不同账号的任务和原表分开保存。使用当前账号收表无需恢复旧账号。", icon: "lock")
                     .hoursRow(20, vertical: 8)
             }
             if desk.loaded {
@@ -740,6 +750,16 @@ struct DutyHoursView: View {
         .foregroundStyle(HoursInk.text)
         .background(HoursInk.paper)
         .task { await desk.load(department, workspace: workspace) }
+        .sheet(isPresented: $showIdentity, onDismiss: {
+            guard !desk.busy, !desk.loaded, workspace.hoursDepartmentID == department else { return }
+            Task { await desk.load(department, workspace: workspace) }
+        }) {
+            NavigationStack {
+                YongIdentityView().toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("完成") { showIdentity = false } }
+                }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .hoursAccountChanged)) { _ in
             desk.invalidate()
             pickerSession = nil
@@ -751,7 +771,7 @@ struct DutyHoursView: View {
             viewingHistory = false
             historyMonth = nil
             openedMonth = nil
-            Task { await desk.load(department, workspace: workspace) }
+            if !showIdentity { Task { await desk.load(department, workspace: workspace) } }
         }
         .onChange(of: scenePhase) { phase in
             guard phase == .active else { return }

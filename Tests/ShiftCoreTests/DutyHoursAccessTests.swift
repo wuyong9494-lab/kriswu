@@ -10,6 +10,7 @@ final class DutyHoursAccessTests: XCTestCase {
         XCTAssertTrue(Failure.organizer.rawValue.contains("收表"))
         XCTAssertTrue(Failure.permission.rawValue.contains("部门"))
         XCTAssertFalse(locked.contains { $0.rawValue.contains("自动时间") || $0.rawValue.contains("管理凭据") })
+        XCTAssertFalse(locked.contains { $0.rawValue.contains("原收表账号") })
         XCTAssertFalse(Failure.network.requiresReauthorization)
         XCTAssertFalse(Failure.local.requiresReauthorization)
     }
