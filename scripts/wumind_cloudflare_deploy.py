@@ -139,41 +139,7 @@ def new_issuer():
     return base64.b64encode(secret).decode(), base64.b64encode(public).decode()
 
 
-EXTRA = "DUTY_HOURS_EXTRA_ORGANIZER"
-
-def verify_enrollment(reader, target, organizer):
-    require(target.origin == TEST_ORIGIN and organizer_policy(target) == ENROLLED_POLICY
-            and SIGNER_BINDING in target.bindings and EXTRA not in dict(target.bindings)
-            and re.fullmatch(r"WM-[0-9]{6}", organizer), "Testing prerequisite missing.")
-    data = reader.get(script_path(target.account) + "/versions/" + version_id(target.version),
-                      cast_to=dict[str, object])["result"]
-    require(data["id"] == target.version and
-            data.get("annotations", {}).get("workers/message") == "WuMind Testing 4ef1f5fe96af6d7f",
-            "Wrong prior Testing revision.")
-    require(readiness(target.origin, expected=ENROLLED_POLICY), "Testing prerequisite missing.")
-    # Exactly one read-only, parameterized aggregate on the verified test DB.
-    # No account fields, wallet details, tokens, or submissions are returned.
-    import httpx
-    database = identifier(target.database)
-    path = f"{API}/accounts/{target.account}/d1/database/{database}/query"
-    sql = ("SELECT COUNT(*) AS eligible FROM users WHERE id = ? "
-           "AND registered_role IN ('user','rosterMember','admin') "
-           "AND NOT EXISTS (SELECT 1 FROM app_users WHERE wumind_user_id = ? AND role='externalUser')")
-    response = httpx.post(path, timeout=15, trust_env=False, follow_redirects=False,
-                          headers={"Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"]},
-                          json={"sql":sql, "params":[organizer,organizer]})
-    require(response.status_code not in (401,403), "Account check restricted by provider.")
-    require(response.status_code == 200, "Read-only account verification failed.")
-    envelope = response.json()
-    require(envelope.get("success") is True and len(envelope["result"]) == 1, "unexpected test account result.")
-    summary = envelope["result"][0]
-    require(summary.get("success") is True and summary["results"] == [{"eligible":1}]
-            and not summary["meta"].get("changes") and not summary["meta"].get("rows_written"),
-            "No eligible current account.")
-    print("Eligible test account verified.", flush=True)
-
-
-def stage(writer, target, runtime, module, *, add_selector=False, issuer=None, organizer=None):
+def stage(writer, target, runtime, module, *, add_selector=False, issuer=None):
     metadata = {
         "main_module": "worker.js",
         "annotations": {"workers/message": TAG},
@@ -190,12 +156,6 @@ def stage(writer, target, runtime, module, *, add_selector=False, issuer=None, o
         require(not add_selector and organizer_policy(target) == ENROLLED_POLICY and SIGNER not in dict(target.bindings),
                 "Refusing to replace an existing Testing issuer.")
         metadata["bindings"].append({"type": "secret_text", "name": SIGNER, "text": issuer})
-    if organizer is not None:
-        require(not add_selector and not issuer and organizer_policy(target) == ENROLLED_POLICY
-                and target.origin == TEST_ORIGIN and SIGNER_BINDING in target.bindings
-                and EXTRA not in dict(target.bindings) and re.fullmatch(r"WM-[0-9]{6}", organizer),
-                "Refusing to overwrite an existing organizer or change policy.")
-        metadata["bindings"].append({"name": EXTRA, "type":"secret_text", "text":organizer})
     if runtime.get("limits"):
         metadata["limits"] = runtime["limits"]
     result = writer.post(script_path(target.account) + "/versions", cast_to=dict[str, object],
@@ -222,7 +182,7 @@ def readiness(origin, fetch=read_json, expected=None):
 
 
 def update(reader, writer, env, target, previous, module, fetch=read_json, sleep=time.sleep,
-           *, allow_new_selector=False, reviewed_stage=None, provision=False, organizer=None):
+           *, allow_new_selector=False, reviewed_stage=None, provision=False):
     policy = organizer_policy(target, allow_new_selector)
     add_selector = policy == GATEWAY_ADMIN_POLICY and SELECTOR_BINDING not in target.bindings
     number, runtime, already = previous
@@ -236,11 +196,6 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
             require(SIGNER_BINDING in target.bindings, "Unexpected Testing issuer binding.")
             public = fetch(TEST_ORIGIN + "/v1/hours/wx-issuer").get("publicKey")
             require(isinstance(public, str) and len(public) == 124, "Existing Testing issuer unavailable.")
-    if organizer is not None:
-        require(provision and not already and not reviewed_stage and not issuer, "Testing prerequisite missing.")
-        verify_enrollment(reader, target, organizer)
-        require(isolated_target(reader, env) == target and version_info(reader,target,target.version) == previous,
-                "Testing revision changed before enrollment.")
     if already and not add_selector and not issuer:
         print("Testing Worker already has the reviewed revision. Skipping upload.")
         return readiness(target.origin, fetch, policy)
@@ -253,13 +208,11 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
         candidate = staged[2]
         print("Reusing the verified staged Testing version without a new upload.")
     else:
-        candidate = stage(writer, target, runtime, module, add_selector=add_selector, issuer=issuer, organizer=organizer)
+        candidate = stage(writer, target, runtime, module, add_selector=add_selector, issuer=issuer)
     require(candidate != target.version, "Unexpected duplicate test version.")
     bindings = target.bindings | {SELECTOR_BINDING} if add_selector else target.bindings
     if issuer:
         bindings = bindings | {SIGNER_BINDING}
-    if organizer is not None:
-        bindings = bindings | {(EXTRA, "secret_text")}
     expected = replace(target, version=candidate, bindings=bindings)
     new_number, _, _ = version_info(reader, expected, candidate)
     # Cloudflare settings may reflect the newest uploaded version while the
@@ -293,9 +246,6 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
                     print("Testing code active. Search Secret required. Distribution blocked.")
                     return False
                 validate_config(config)
-                if organizer is not None:
-                    require(version_info(reader, expected, candidate)[2], "Additional revision not active.")
-                    print("Extra organizer binding verified.")
                 print("Testing deployment and gateway checks passed.")
                 return True
             except FlightError:
@@ -319,7 +269,7 @@ def main():
                           http_client=httpx.Client(timeout=20, follow_redirects=False, trust_env=False,
                                                    event_hooks={"request": [hook]}), **kwargs)
     try:
-        require(sys.argv[1:] in (["deploy"], ["plan"], ["enroll"]), "Expected plan or deploy.")
+        require(sys.argv[1:] in (["deploy"], ["plan"]), "Expected plan or deploy.")
         plan = sys.argv[1] == "plan"
         if plan:
             print("Testing dedicated deploy credential configured:", os.getenv("DEPLOY_CONFIGURED") == "true")
@@ -353,18 +303,12 @@ def main():
                     and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
                     and os.getenv("GITHUB_RUN_ATTEMPT") == "1", "Unexpected deployment context.")
             require(os.getenv("WUMIND_TEST_WORKER_DEPLOY_TOKEN"), "Testing deploy credential missing.")
-            organizer = None
-            if sys.argv[1] == "enroll":
-                require(not pending and os.environ["GITHUB_ACTOR"] == "wuyong9494-lab"
-                        and os.environ["GITHUB_TRIGGERING_ACTOR"] == "wuyong9494-lab", "Testing prerequisite missing.")
-                organizer = sys.stdin.buffer.read(16).decode("ascii")
-                require(re.fullmatch(r"WM-[0-9]{6}",organizer), "Testing prerequisite missing.")
             with client(lambda r: write_guard(r, target.account),
                         api_token=os.environ["WUMIND_TEST_WORKER_DEPLOY_TOKEN"]) as writer:
                 # Only this explicit first-attempt deployment can introduce the
                 # public selector. Inherit the administrator secret itself.
                 require(update(reader, writer, os.environ, target, previous, module,
-                               allow_new_selector=organizer is None, reviewed_stage=recovery, provision=True, organizer=organizer),
+                               allow_new_selector=True, reviewed_stage=recovery, provision=True),
                         "Testing gateway not ready. Distribution remains disabled.")
     except FlightError as exc:
         sys.exit(str(exc))
