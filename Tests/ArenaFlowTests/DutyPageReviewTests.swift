@@ -32,7 +32,7 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
         XCTAssertFalse(app.buttons["设为同步地址"].isEnabled)
         retry.tap()
-        XCTAssertTrue(app.staticTexts["网页未能打开。请核对网址和网络连接。"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["请核对网址和网络。若需跳转到其他登录域名，请先确认值班系统的正式入口。"].waitForExistence(timeout: 12))
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "duty-site-local-offline-retry"
         shot.lifetime = .keepAlways

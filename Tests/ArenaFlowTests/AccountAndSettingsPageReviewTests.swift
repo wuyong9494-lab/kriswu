@@ -17,7 +17,7 @@ final class AccountAndSettingsPageReviewTests: XCTestCase {
         expectPage("我的", in: app)
         XCTAssertFalse(app.buttons["app.tab.设置"].exists)
         tap(app.buttons["钱包与用量"], in: app)
-        expectPage("WUMIND 钱包与计费", in: app)
+        expectPage("Yong 钱包", in: app)
         let balance = app.staticTexts["wumind.wallet.balance"]
         XCTAssertTrue(balance.waitForExistence(timeout: 5))
         XCTAssertEqual(balance.label, "未连接网关")
@@ -30,8 +30,8 @@ final class AccountAndSettingsPageReviewTests: XCTestCase {
         let guide = app.buttons["wumind.wallet.guideToolbar"]
         tap(guide, in: app)
         reviewPage("充值与计费说明", name: "account-recharge-guide", in: app)
-        closeSheet("充值与计费说明", button: "完成", returningTo: "WUMIND 钱包与计费", in: app)
-        closeSheet("WUMIND 钱包与计费", button: "完成", returningTo: "我的", in: app)
+        closeSheet("充值与计费说明", button: "完成", returningTo: "Yong 钱包", in: app)
+        closeSheet("Yong 钱包", button: "完成", returningTo: "我的", in: app)
         XCTAssertTrue(app.buttons["external.profile.bindAccount"].isHittable)
     }
 
