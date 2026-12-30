@@ -292,25 +292,25 @@ ArenaAudioSettingsView,子视图或组件,WuMind → 工作台 → 游戏 → Ar
 ArenaMenuSlider,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaAudioSettingsView → ArenaMenuSlider,继承入口条件,仅盘点,静态登记，未上机验收,ArenaMenuSlider,ArenaMenuComponents.swift:104
 ArenaDiagnosticSuiteView,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaDiagnosticSuiteView,继承入口条件,仅盘点,静态登记，未上机验收,ArenaDiagnosticSuiteView,ArenaDiagnosticSuiteView.swift:3
 导出连续帧时间与设备报告,分享,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaDiagnosticSuiteView → 导出连续帧时间与设备报告,继承入口条件,入口登记,静态登记，未上机验收,ArenaDiagnosticSuiteView,ArenaDiagnosticSuiteView.swift:59
-ArenaGamePanel,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaGamePanel,继承入口条件,仅盘点,静态登记，未上机验收,ArenaGamePanel,ArenaLobby.swift:2060
+ArenaGamePanel,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaGamePanel,继承入口条件,仅盘点,静态登记，未上机验收,ArenaGamePanel,ArenaLobby.swift:2067
 ArenaHeroSelection,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaHeroSelection,继承入口条件,仅盘点,静态登记，未上机验收,ArenaHeroSelection,ArenaHeroSelection.swift:4
 ArenaVendorIcon,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaHeroSelection → ArenaVendorIcon,继承入口条件,仅盘点,静态登记，未上机验收,ArenaVendorIcon,ArenaVendorAssets.swift:79
 ArenaImportedHeroView,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaImportedHeroView,继承入口条件,仅盘点,静态登记，未上机验收,ArenaImportedHeroView,ArenaImportedHeroView.swift:8
-ArenaImportedMapThumb,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaImportedMapThumb,继承入口条件,仅盘点,静态登记，未上机验收,ArenaImportedMapThumb,ArenaLobby.swift:2604
+ArenaImportedMapThumb,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaImportedMapThumb,继承入口条件,仅盘点,静态登记，未上机验收,ArenaImportedMapThumb,ArenaLobby.swift:2611
 ArenaInterfaceIcon,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaInterfaceIcon,继承入口条件,仅盘点,静态登记，未上机验收,ArenaInterfaceIcon,ArenaInterfaceAssets.swift:33
 ArenaLandscape,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaLandscape,继承入口条件,仅盘点,静态登记，未上机验收,ArenaLandscape,ArenaView.swift:129
 ArenaLoadoutSection,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaLoadoutSection,继承入口条件,仅盘点,静态登记，未上机验收,ArenaLoadoutSection,ArenaView.swift:1465
-ArenaLobbyBackground,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaLobbyBackground,继承入口条件,仅盘点,静态登记，未上机验收,ArenaLobbyBackground,ArenaLobby.swift:2164
+ArenaLobbyBackground,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaLobbyBackground,继承入口条件,仅盘点,静态登记，未上机验收,ArenaLobbyBackground,ArenaLobby.swift:2171
 ArenaImportedLobbyBackground,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaLobbyBackground → ArenaImportedLobbyBackground,继承入口条件,仅盘点,静态登记，未上机验收,ArenaImportedLobbyBackground,ArenaImportedLobbyAssets.swift:7
 ArenaLobbyBackdrop,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaLobbyBackground → ArenaLobbyBackdrop,继承入口条件,仅盘点,静态登记，未上机验收,ArenaLobbyBackdrop,ArenaLobbyArt.swift:152
 ArenaLobbyIcon,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaLobbyIcon,继承入口条件,仅盘点,静态登记，未上机验收,ArenaLobbyIcon,ArenaLobbyArt.swift:4
 ArenaLobbyQuestCountdown,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaLobbyQuestCountdown,继承入口条件,仅盘点,静态登记，未上机验收,ArenaLobbyQuestCountdown,ArenaLobbyArt.swift:307
-ArenaMapThumb,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaMapThumb,继承入口条件,仅盘点,静态登记，未上机验收,ArenaMapThumb,ArenaLobby.swift:2569
+ArenaMapThumb,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaMapThumb,继承入口条件,仅盘点,静态登记，未上机验收,ArenaMapThumb,ArenaLobby.swift:2576
 ArenaMenuCard,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaMenuCard,继承入口条件,仅盘点,静态登记，未上机验收,ArenaMenuCard,ArenaMenuComponents.swift:51
 ArenaInterfaceTexture,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaMenuCard → ArenaInterfaceTexture,继承入口条件,仅盘点,静态登记，未上机验收,ArenaInterfaceTexture,ArenaInterfaceAssets.swift:44
 ArenaMenuScreen,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaMenuScreen,继承入口条件,仅盘点,静态登记，未上机验收,ArenaMenuScreen,ArenaMenuComponents.swift:10
 ArenaMenuToggle,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaMenuToggle,继承入口条件,仅盘点,静态登记，未上机验收,ArenaMenuToggle,ArenaMenuComponents.swift:85
-ArenaPlayView,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaPlayView,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:260
+ArenaPlayView,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaPlayView,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:267
 ArenaPlayView,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaPlayView,继承入口条件,仅盘点,静态登记，未上机验收,ArenaPlayView,ArenaView.swift:50
 ArenaMatchView,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaPlayView → ArenaMatchView,继承入口条件,仅盘点,静态登记，未上机验收,ArenaMatchView,ArenaView.swift:376
 ArenaCountUp,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaPlayView → ArenaMatchView → ArenaCountUp,继承入口条件,仅盘点,静态登记，未上机验收,ArenaCountUp,ArenaView.swift:1151
@@ -326,29 +326,29 @@ ArenaResourceMapView,页面,WuMind → 工作台 → 游戏 → ArenaHomeView �
 picking,导入,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaResourcePackView → picking,继承入口条件,入口登记,静态登记，未上机验收,ArenaResourcePackView,ArenaResourcePackView.swift:127
 更多,菜单,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaResourcePackView → 更多,继承入口条件,入口登记,静态登记，未上机验收,ArenaResourcePackView,ArenaResourcePackView.swift:65
 菜单,菜单,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaResourcePackView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,ArenaResourcePackView,ArenaResourcePackView.swift:171
-ArenaRoomView,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaRoomView,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:263
+ArenaRoomView,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaRoomView,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:270
 ArenaRoomView,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaRoomView,继承入口条件,仅盘点,静态登记，未上机验收,ArenaRoomView,ArenaView.swift:141
 ArenaMatchView,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaRoomView → ArenaMatchView,继承入口条件,入口登记,静态登记，未上机验收,ArenaRoomView,ArenaView.swift:200
 ArenaSampleReview,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaSampleReview,继承入口条件,仅盘点,静态登记，未上机验收,ArenaSampleReview,ArenaSampleReview.swift:4
 ArenaSampleMapPreview,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaSampleReview → ArenaSampleMapPreview,继承入口条件,仅盘点,静态登记，未上机验收,ArenaSampleMapPreview,ArenaSampleReview.swift:132
 ArenaSeasonSheet,页面,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaSeasonSheet,继承入口条件,大字分类和任务详情可滚动,静态登记，未上机验收,ArenaSeasonSheet,ArenaSeasonView.swift:6
-ArenaShowcase,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaShowcase,继承入口条件,仅盘点,静态登记，未上机验收,ArenaShowcase,ArenaLobby.swift:2195
+ArenaShowcase,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaShowcase,继承入口条件,仅盘点,静态登记，未上机验收,ArenaShowcase,ArenaLobby.swift:2202
 ArenaSkinSection,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaSkinSection,继承入口条件,仅盘点,静态登记，未上机验收,ArenaSkinSection,ArenaSeasonView.swift:375
 ArenaSourceControlVisual,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaSourceControlVisual,继承入口条件,仅盘点,静态登记，未上机验收,ArenaSourceControlVisual,ArenaSourceControlVisual.swift:6
 ArenaImportedLobbySceneView,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaSourceControlVisual → ArenaImportedLobbySceneView,继承入口条件,仅盘点,静态登记，未上机验收,ArenaImportedLobbySceneView,ArenaImportedLobbySceneView.swift:10
-ArenaStoryView,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaStoryView,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:257
+ArenaStoryView,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaStoryView,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:264
 ArenaStoryView,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaStoryView,继承入口条件,仅盘点,静态登记，未上机验收,ArenaStoryView,ArenaStoryView.swift:7
 ArenaDialogue,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaStoryView → ArenaDialogue,继承入口条件,仅盘点,静态登记，未上机验收,ArenaDialogue,ArenaStoryView.swift:369
 ArenaPlayView,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaStoryView → ArenaPlayView,继承入口条件,入口登记,静态登记，未上机验收,ArenaStoryView,ArenaStoryView.swift:75
 ArenaTrophyRoad,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → ArenaTrophyRoad,继承入口条件,仅盘点,静态登记，未上机验收,ArenaTrophyRoad,ArenaView.swift:5
 BrawlerBadge,子视图或组件,WuMind → 工作台 → 游戏 → ArenaHomeView → BrawlerBadge,继承入口条件,仅盘点,静态登记，未上机验收,BrawlerBadge,ArenaModels.swift:344
-sheet,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → sheet,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:243
-从本机移除…？,警告框,WuMind → 工作台 → 游戏 → ArenaHomeView → 从本机移除…？,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:1848
-暂时无法开始对战,警告框,WuMind → 工作台 → 游戏 → ArenaHomeView → 暂时无法开始对战,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:227
+sheet,全屏,WuMind → 工作台 → 游戏 → ArenaHomeView → sheet,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:250
+从本机移除…？,警告框,WuMind → 工作台 → 游戏 → ArenaHomeView → 从本机移除…？,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:1855
+暂时无法开始对战,警告框,WuMind → 工作台 → 游戏 → ArenaHomeView → 暂时无法开始对战,继承入口条件,入口登记,静态登记，未上机验收,ArenaHomeView,ArenaLobby.swift:234
 TileGameHomeView,导航,WuMind → 工作台 → 游戏 → TileGameHomeView,继承入口条件,入口登记,静态登记，未上机验收,GamesHomeView,GamesHomeView.swift:48
 经典竞速,页面,WuMind → 工作台 → 游戏 → 经典竞速,指定主题,旅程入口直接可见，挑战码可键盘提交,静态登记，未上机验收,TileGameHomeView,TileGameHome.swift:18
 GameRoomButtons,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → GameRoomButtons,继承入口条件,仅盘点,静态登记，未上机验收,GameRoomButtons,GamesHomeView.swift:140
-JourneyChapterStrip,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → JourneyChapterStrip,继承入口条件,仅盘点,静态登记，未上机验收,JourneyChapterStrip,StarJourneyView.swift:125
+JourneyChapterStrip,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → JourneyChapterStrip,继承入口条件,仅盘点,静态登记，未上机验收,JourneyChapterStrip,StarJourneyView.swift:130
 RailHomeArtwork,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → RailHomeArtwork,继承入口条件,仅盘点,静态登记，未上机验收,RailHomeArtwork,StarRailArtwork.swift:105
 RailSkyBackdrop,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → RailSkyBackdrop,继承入口条件,仅盘点,静态登记，未上机验收,RailSkyBackdrop,StarRailCosmetics.swift:16
 StarAdaptiveRow,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → StarAdaptiveRow,继承入口条件,仅盘点,静态登记，未上机验收,StarAdaptiveRow,TileGameHome.swift:4
@@ -398,8 +398,8 @@ inspection,面板,WuMind → 工作台 → 游戏 → 经典竞速 → 叠层与
 星图修复,页面,WuMind → 工作台 → 游戏 → 经典竞速 → 星图修复,指定主题,大字号重排图鉴和收藏操作,静态登记，未上机验收,StarCollectionView,StarCollectionView.swift:3
 RailCardBack,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → 星图修复 → RailCardBack,继承入口条件,仅盘点,静态登记，未上机验收,RailCardBack,StarRailCosmetics.swift:63
 RailTileFace,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → 星图修复 → RailTileFace,继承入口条件,仅盘点,静态登记，未上机验收,RailTileFace,StarRailArtwork.swift:14
-StarConstellationMap,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → 星图修复 → StarConstellationMap,继承入口条件,仅盘点,静态登记，未上机验收,StarConstellationMap,StarCollectionView.swift:69
-星图明细,展开面板,WuMind → 工作台 → 游戏 → 经典竞速 → 星图修复 → StarConstellationMap → 星图明细,继承入口条件,入口登记,静态登记，未上机验收,StarConstellationMap,StarCollectionView.swift:79
+StarConstellationMap,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → 星图修复 → StarConstellationMap,继承入口条件,仅盘点,静态登记，未上机验收,StarConstellationMap,StarCollectionView.swift:73
+星图明细,展开面板,WuMind → 工作台 → 游戏 → 经典竞速 → 星图修复 → StarConstellationMap → 星图明细,继承入口条件,入口登记,静态登记，未上机验收,StarConstellationMap,StarCollectionView.swift:83
 星约试炼,页面,WuMind → 工作台 → 游戏 → 经典竞速 → 星约试炼,指定主题,大字号重排试炼控件,静态登记，未上机验收,StarTrialHomeView,StarTrialView.swift:50
 StarRailBoardView,全屏,WuMind → 工作台 → 游戏 → 经典竞速 → 星约试炼 → StarRailBoardView,指定主题,入口登记,静态登记，未上机验收,StarTrialHomeView,StarTrialView.swift:95
 StarTrialDailyCard,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → 星约试炼 → StarTrialDailyCard,继承入口条件,仅盘点,静态登记，未上机验收,StarTrialDailyCard,StarTrialView.swift:8
@@ -407,9 +407,9 @@ StarTrialDailyCard,子视图或组件,WuMind → 工作台 → 游戏 → 经典
 StarRailBoardView,全屏,WuMind → 工作台 → 游戏 → 经典竞速 → 星轨移层 → StarRailBoardView,指定主题,入口登记,静态登记，未上机验收,StarRailHomeView,StarRailView.swift:63
 星际旅程,页面,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程,指定主题,大字号重排章节与旅程操作,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:3
 StarJourneyRewardView,子视图或组件,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → StarJourneyRewardView,继承入口条件,仅盘点,静态登记，未上机验收,StarJourneyRewardView,StarJourneyRewardView.swift:3
-StarRailBoardView,全屏,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → StarRailBoardView,指定主题,入口登记,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:32
-更换能力并重开,展开面板,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → 更换能力并重开,指定主题,入口登记,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:84
-更换能力并重开整轮？,警告框,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → 更换能力并重开整轮？,指定主题,入口登记,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:33
+StarRailBoardView,全屏,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → StarRailBoardView,指定主题,入口登记,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:35
+更换能力并重开,展开面板,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → 更换能力并重开,指定主题,入口登记,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:89
+更换能力并重开整轮？,警告框,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → 更换能力并重开整轮？,指定主题,入口登记,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:36
 短剧,页面,WuMind → 工作台 → 短剧,继承入口条件,五步制作与媒体费用确认,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:30
 短剧,页内状态,WuMind → 工作台 → 短剧,继承入口条件,自适应工作台导航,静态登记，未上机验收,WuMindStudioHubView,WuMindStudioHubView.swift:5
 0,菜单,WuMind → 工作台 → 短剧 → 0,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2323
