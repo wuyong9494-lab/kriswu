@@ -11,6 +11,7 @@ struct BackupView: View {
     @State private var pickFolder = false
     @State private var showImporter = false
     @State private var confirmRestore: Data?
+    @State private var restoreSummary = ""
     @State private var message: String?
 
     var body: some View {
@@ -28,7 +29,7 @@ struct BackupView: View {
             } header: {
                 Text("手动导出")
             } footer: {
-                Text("备份包含设置、个人与全员排班、组别说明和收藏。网站密码及推送凭据留在系统钥匙串。")
+                Text("备份包含设置、个人与全员排班、组别说明和收藏。网站密码及推送凭据留在系统钥匙串。工时原表、WuMind 作品和游戏存档需单独保管。")
             }
             Section {
                 Button {
@@ -69,7 +70,7 @@ struct BackupView: View {
             } header: {
                 Text("恢复排班与设置")
             } footer: {
-                Text("会用备份里的内容替换现在的设置和排班。")
+                Text("先核对日期与人数。完整写入并校验后才切换，失败时保留原排班。")
             }
             if let message {
                 Section { Text(message) }
@@ -93,7 +94,15 @@ struct BackupView: View {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
-                    confirmRestore = try Data(contentsOf: url)
+                    let data = try Data(contentsOf: url)
+                    let archive = try BackupArchive(data: data)
+                    let dates = archive.schedule.keys.sorted()
+                    let range: String
+                    if let first = dates.first, let last = dates.last {
+                        range = "\(first) 至 \(last)"
+                    } else { range = "个人排班为空" }
+                    restoreSummary = "\(range) · 个人排班 \(dates.count) 天 · 全员表 \(archive.roster.count) 人。将替换本机设置与排班。"
+                    confirmRestore = data
                 } catch {
                     message = "读取文件失败：\(error.localizedDescription)"
                 }
@@ -113,10 +122,12 @@ struct BackupView: View {
                     message = "已恢复 \(days) 天排班，正在重新同步。换了新手机的话，到「账号与同步」填网站密码，到「微信推送」填 token。"
                         + (Keychain.get(.sourcePassword) == nil ? "\n（这台手机上没有保存的密码，需要重新填）" : "")
                 } catch {
-                    message = "这不是值班提醒的备份文件，或文件已损坏"
+                    message = "未能恢复，请检查文件、可用空间和管理权限。原排班已保留。"
                 }
                 confirmRestore = nil
             }
+        } message: {
+            Text(restoreSummary)
         }
     }
 }

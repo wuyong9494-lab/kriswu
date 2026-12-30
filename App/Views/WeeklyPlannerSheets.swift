@@ -432,7 +432,7 @@ struct WeeklyWorkLogImportSheet: View {
                         Text("工作任务").tag(WeeklyItemType.work)
                         Text("工作计划").tag(WeeklyItemType.plan)
                     }
-                    .pickerStyle(.segmented)
+                    .adaptiveChoiceStyle()
                 } footer: {
                     Text("选择任意一条值班工作留痕（文字、录音转写、通话或照片说明），将一键转为 \(weekKey) 的周工作项并同步至云端工作台。")
                 }

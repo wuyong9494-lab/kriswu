@@ -16,6 +16,10 @@ struct StarCollectionView: View {
                         }
                         if !dynamicTypeSize.isAccessibilitySize { Spacer(); RailBrandMark().accessibilityHidden(true) }
                     }
+                    if let notice = store.notice {
+                        Label(notice, systemImage: "externaldrive.badge.exclamationmark")
+                            .font(.callout).foregroundStyle(TileTheme.gold)
+                    }
                     StarConstellationMap(earned:store.earnedStars)
                     if let next = StarRail.StarMap.next(earned: store.earnedStars) {
                         Text("再获 \(next-store.earnedStars) 枚星章，修复下一颗星。").font(.subheadline).foregroundStyle(TileTheme.mint)
@@ -25,7 +29,7 @@ struct StarCollectionView: View {
                     Text("航行天幕").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                     ForEach(StarRail.SkyTheme.allCases, id: \.self) { sky in skyChoice(sky) }
                     Text("星牌边框与背纹").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: dynamicTypeSize >= .xxLarge ? 1 : 2), spacing: 12) {
                         ForEach(StarRail.CardBack.allCases, id: \.self) { back in backChoice(back) }
                     }
                 }.padding(20).frame(maxWidth: 600).frame(maxWidth: .infinity)

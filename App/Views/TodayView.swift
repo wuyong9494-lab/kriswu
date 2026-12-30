@@ -157,6 +157,7 @@ private struct TodaySummary: View {
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
         VStack(spacing: DS.Space.m) {
             DateHeader(date: now)
+            ScheduleReviewLink()
             TodayAlerts(stale: store.syncLooksBroken, onLogin: onLogin)
             layout {
                 TodayHero(day: day, now: now, activeDuty: active, onToday: { edit(day) },
@@ -182,6 +183,22 @@ private struct TodayAlerts: View {
         }
         if stale {
             StaleSyncBanner(onLogin: onLogin)
+        }
+        if let issue = store.dutyNotificationIssue ?? store.taskDeadlineLastError {
+            NavigationLink { DiagnosticsView() } label: {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Label("提醒需要检查", systemImage: "bell.badge")
+                        .font(DS.Font.headline)
+                    Text(issue).font(DS.Font.body)
+                    Label("查看提醒诊断", systemImage: "arrow.right")
+                        .font(DS.Font.callout.weight(.semibold))
+                        .foregroundStyle(DS.Palette.accent)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card(tint: DS.Palette.warning)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("today.notificationIssue")
         }
         if let warning = store.settings.syncHealthWarning {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -361,10 +378,10 @@ private struct TodayHero: View {
                         : AnyLayout(HStackLayout(spacing: DS.Space.s))
                     head {
                         VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                            Text(isOvernightCarry ? "跨日值班中" : "今天")
+                            Text(isOvernightCarry ? "跨日值班中" : (activeDuty == nil ? "今天" : "正在值班"))
                                 .font(DS.Font.callout)
                                 .foregroundStyle(.white.opacity(0.82))
-                            Text(heroDisplay?.name ?? "暂无排班数据")
+                            Text(heroDisplay?.name ?? "待同步")
                                 .font(DS.Font.display)
                                 .foregroundStyle(.white)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -391,7 +408,7 @@ private struct TodayHero: View {
                             ProgressView(value: progress.fraction).tint(.white)
                         }
                     }
-                    if store.settings.morningEnabled {
+                    if store.settings.morningEnabled && progress == nil {
                         Label("每天 \(store.settings.morning.text) 提醒", systemImage: "bell")
                             .font(DS.Font.caption.monospacedDigit())
                             .foregroundStyle(.white.opacity(0.8))
@@ -399,6 +416,12 @@ private struct TodayHero: View {
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .background {
+                    if !typeSize.isAccessibilitySize, let progress {
+                        YongOrbit(tint: Color(light: 0xFFD795, dark: 0xFFD795), phase: progress.fraction)
+                            .opacity(0.78)
+                    }
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1008,6 +1031,7 @@ struct ManagerHomeView: View {
                     TimelineView(.everyMinute) { context in
                         DateHeader(date: context.date)
                     }
+                    ScheduleReviewLink()
                     Label("管理者 · 只读", systemImage: "eye")
                         .font(DS.Font.caption)
                         .foregroundStyle(.secondary)
@@ -1125,5 +1149,73 @@ struct ManagerHomeView: View {
             Text(title).font(DS.Font.caption).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+
+/// No automatic confirmation on pull-to-refresh, including a manual retry.
+private struct ScheduleReviewLink: View {
+    @EnvironmentObject private var store: AppStore
+
+    var body: some View {
+        if let review = store.pendingScheduleReview {
+            NavigationLink {
+                ScheduleReviewView(review: review)
+            } label: {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Label("排班有较大变化，已保留原班表", systemImage: "calendar.badge.exclamationmark")
+                        .font(.headline)
+                    Label("核对 \(review.changes.count) 天变更", systemImage: "arrow.right")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(DS.Palette.accent)
+                }.card(tint: DS.Palette.warning)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("today.reviewChanges")
+        }
+    }
+}
+
+private struct ScheduleReviewView: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let review: AppStore.ScheduleReview
+    @State private var checking = false
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            if store.pendingScheduleReview?.id == review.id {
+                Section("当前班表 → 网站最新排班") {
+                    ForEach(review.changes, id: \.day) { change in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(change.day.description).font(.headline.monospacedDigit())
+                            Text("\(change.old ?? "无记录") → \(change.new ?? "无记录")")
+                                .font(.body)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                Button {
+                    guard !checking else { return }
+                    checking = true
+                    Task {
+                        let accepted = await store.acceptScheduleReview(review.id)
+                        checking = false
+                        if accepted { dismiss() }
+                        else { error = store.settings.lastSyncMessage ?? "变更已过期，请返回重新同步。" }
+                    }
+                } label: {
+                    Label(checking ? "正在重新核对" : "确认全部变更并同步", systemImage: "checkmark.circle")
+                }
+                .disabled(checking || store.isSyncing)
+            } else {
+                Text("本次核对已失效，请返回查看最新排班。")
+            }
+            if let error { Text(error).foregroundStyle(DS.Palette.danger) }
+        }
+        .appList()
+        .navigationTitle("核对变更")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

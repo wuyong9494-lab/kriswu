@@ -38,10 +38,10 @@ def get_app(asc):
 def next_build(asc, app):
     beta_groups(asc, app)
     builds = asc("GET", f"/v1/builds?filter[app]={app}&filter[preReleaseVersion.platform]=IOS"
-                 f"&filter[preReleaseVersion.version]={VERSION}&sort=-version&limit=200")["data"]
+                 "&sort=-uploadedDate&limit=200")["data"]
     numbers = [int(b["attributes"]["version"]) for b in builds
                if re.fullmatch("[0-9]+", b["attributes"]["version"])]
-    number = str(max([760] + numbers) + 1)
+    number = str(max([793] + numbers) + 1)
     if find_build(asc, app, number):
         raise FlightError("Build number already taken. Inspect Apple before uploading.")
     return number

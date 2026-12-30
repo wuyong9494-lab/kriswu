@@ -70,6 +70,7 @@ struct WuMindMultiPlatformPublishSheet: View {
             .onChange(of: showingDouyinAuth) { _ in userInformedConsent = false }
             .onChange(of: dramaStore.project.id) { _ in userInformedConsent = false }
             .background(pageBg.ignoresSafeArea())
+            .studioEditorKeyboard()
             .navigationTitle("分平台发布")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -676,7 +677,7 @@ struct WuMindDouyinAuthSheet: View {
                 }
             }
             .appList()
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle("抖音官方接口授权")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

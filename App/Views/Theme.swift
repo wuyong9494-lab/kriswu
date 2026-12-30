@@ -15,6 +15,7 @@ enum DS {
         static let xs: CGFloat = 8
         static let s: CGFloat = 12
         static let m: CGFloat = 16
+        static let page: CGFloat = 20
         static let l: CGFloat = 24
         static let xl: CGFloat = 32
         static let xxl: CGFloat = 48
@@ -35,20 +36,20 @@ enum DS {
         /// 实心主按钮底色（与纯白文字在所有主题色下均保持高对比度）
         static var accentFill: Color { AccentTheme.current.buttonFill }
         static var accentSoft: Color { AccentTheme.current.color.opacity(0.14) }
-        static let success = Color(light: 0x22A06B, dark: 0x4CC38A)
-        static let warning = Color(light: 0xE5900B, dark: 0xF5B342)
+        static let success = Color(light: 0x137854, dark: 0x4CC38A)
+        static let warning = Color(light: 0x99600D, dark: 0xF5B342)
         static let danger = Color(light: 0xE5484D, dark: 0xFF6369)
-        static let info = Color(light: 0x0E9AA7, dark: 0x3DD1DB)
+        static let info = Color(light: 0x14717F, dark: 0x3DD1DB)
 
         /// 页面背景：柔和石墨深空底面，浅色为温润瓷白，避免纯黑与刺眼纯白的高反差疲劳
-        static let background = Color(light: 0xF5F6F9, dark: 0x0E1117)
-        static let backgroundBottom = Color(light: 0xECEFF4, dark: 0x131720)
+        static let background = Color(light: 0xF6F8FC, dark: 0x0D1527)
+        static let backgroundBottom = Color(light: 0xEFF2F9, dark: 0x101B30)
         static let backgroundGlowA = Color(light: 0x5B8DEF, dark: 0x5A7BFF, opacity: 0.055)
         static let backgroundGlowB = Color(light: 0x8E7CF0, dark: 0x9C78FF, opacity: 0.04)
         /// 卡片表面（预混合不透明石墨灰蓝底色，彻底避免滚动中逐卡毛玻璃离屏渲染掉帧）
-        static let cardSurface = Color(light: 0xFFFFFF, dark: 0x181C26)
-        static let cardElevated = Color(light: 0xF7F8FB, dark: 0x202534)
-        static let surface = Color(light: 0xFFFFFF, dark: 0x191D28, opacity: 0.96)
+        static let cardSurface = Color(light: 0xFFFFFF, dark: 0x18233A)
+        static let cardElevated = Color(light: 0xF7F8FB, dark: 0x21304A)
+        static let surface = Color(light: 0xFFFFFF, dark: 0x19253C, opacity: 0.96)
         static let surfaceSunken = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.05)
         /// 图标方块：玻璃感的单色底
         static let glass = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.065)
@@ -59,10 +60,10 @@ enum DS {
         static let rim = LinearGradient(colors: [rimTop, rimBottom], startPoint: .top, endPoint: .bottom)
         /// 图标、标签栏与正文墨色层级（柔和铂金主色 + 清爽雾蓝灰副文案，避免刺眼纯白）
         static let iconPrimary = Color(light: 0x2C2C30, dark: 0xECEEF2)
-        static let iconSecondary = Color(light: 0x8A8A93, dark: 0x8E929E)
-        static let textPrimary = Color(light: 0x1A1E29, dark: 0xE8EDF5)
-        static let textSecondary = Color(light: 0x525B6E, dark: 0x9FAAC0)
-        static let textMuted = Color(light: 0x7A8294, dark: 0x768097)
+        static let iconSecondary = Color(light: 0x536786, dark: 0xADBFD8)
+        static let textPrimary = Color(light: 0x152540, dark: 0xE8EDF5)
+        static let textSecondary = Color(light: 0x485B75, dark: 0xB5C4DB)
+        static let textMuted = Color(light: 0x586983, dark: 0xA5B7D3)
         static let textTertiary = Color(uiColor: .tertiaryLabel)
         static let shadow = Color(light: 0x1B1F3B, dark: 0x000000, opacity: 0.14)
 
@@ -97,7 +98,7 @@ enum DS {
         }
     }
 
-    /// 字体层级（全部圆体）
+    /// 正文遵循动态字体，时间和统计使用等宽数字。
     enum Font {
         // 用系统文字样式：默认大小和以前一样，用户在「设置 › 显示 › 文字大小」调大时跟着变大
         static let display = SwiftUI.Font.system(.largeTitle, design: .rounded).weight(.bold)
@@ -105,10 +106,10 @@ enum DS {
         static let hero = SwiftUI.Font.system(size: 56, weight: .heavy, design: .rounded)
         static let giant = SwiftUI.Font.system(size: 72, weight: .heavy, design: .rounded)
         static let title = SwiftUI.Font.system(.title2, design: .rounded).weight(.semibold)
-        static let headline = SwiftUI.Font.system(.headline, design: .rounded).weight(.semibold)
-        static let body = SwiftUI.Font.system(.subheadline, design: .rounded)
-        static let callout = SwiftUI.Font.system(.subheadline, design: .rounded).weight(.medium)
-        static let caption = SwiftUI.Font.system(.caption, design: .rounded).weight(.medium)
+        static let headline = SwiftUI.Font.headline.weight(.semibold)
+        static let body = SwiftUI.Font.body
+        static let callout = SwiftUI.Font.callout.weight(.medium)
+        static let caption = SwiftUI.Font.footnote.weight(.medium)
         static let overline = SwiftUI.Font.system(.caption2, design: .rounded).weight(.semibold)
         static let number = SwiftUI.Font.system(.title, design: .rounded).weight(.bold).monospacedDigit()
     }
@@ -194,7 +195,6 @@ struct AppBackground: View {
             RadialGradient(colors: [DS.Palette.backgroundGlowB, .clear], center: UnitPoint(x: 0.9, y: 0.35),
                            startRadius: 0, endRadius: 360)
         }
-        .drawingGroup(opaque: true)
         .ignoresSafeArea()
     }
 }
@@ -205,7 +205,10 @@ extension View {
         listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .listRowSeparatorTint(DS.Palette.hairline)
-            .environment(\.defaultMinListRowHeight, 48)
+            .environment(\.defaultMinListRowHeight, 50)
+            .environment(\.defaultMinListHeaderHeight, 30)
+            .headerProminence(.increased)
+            .textCase(nil)
             .scrollDismissesKeyboard(.interactively)
             // iPad 上不铺满整个屏幕：一行太长不好读，限宽居中
             .frame(maxWidth: DS.readableWidth)
@@ -234,7 +237,13 @@ struct CardModifier: ViewModifier {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(DS.Palette.cardSurface, in: shape)
-            .overlay(shape.strokeBorder(tint?.opacity(0.28) ?? DS.Palette.hairline, lineWidth: 0.75))
+            .overlay(shape.strokeBorder(DS.Palette.hairline, lineWidth: 0.5))
+            .overlay(alignment: .leading) {
+                if let tint {
+                    Capsule().fill(tint).frame(width: 3, height: 23)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 }
 
@@ -490,27 +499,7 @@ private struct DSButtonBody: View {
             .background {
                 switch kind {
                 case .primary:
-                    shape
-                        .fill(
-                            LinearGradient(
-                                colors: scheme == .dark
-                                    ? [DS.Palette.accentFill.blended(with: .white, 0.06), DS.Palette.accentFill.blended(with: .black, 0.14)]
-                                    : [DS.Palette.accentFill.blended(with: .white, 0.04), DS.Palette.accentFill],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .overlay(
-                            shape.strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(scheme == .dark ? 0.24 : 0.18), Color.white.opacity(0.04)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.85
-                            )
-                        )
-                        .shadow(color: DS.Palette.accentFill.opacity(scheme == .dark ? 0.22 : 0.24), radius: configuration.isPressed ? 3 : 8, y: 3)
+                    shape.fill(DS.Palette.accentFill)
                 case .destructive:
                     shape
                         .fill(DS.Palette.danger)
@@ -689,7 +678,10 @@ enum ChromeAppearance {
     static func apply() {
         let nav = UINavigationBarAppearance()
         nav.configureWithDefaultBackground()
-        nav.backgroundEffect = UIBlurEffect(style: .systemChromeMaterial)
+        nav.backgroundColor = UIColor(DS.Palette.background)
+        nav.shadowColor = UIColor(DS.Palette.hairline)
+        nav.titleTextAttributes = [.foregroundColor: UIColor(DS.Palette.textPrimary)]
+        nav.largeTitleTextAttributes = [.foregroundColor: UIColor(DS.Palette.textPrimary)]
         let edge = UINavigationBarAppearance()
         edge.configureWithTransparentBackground()
         UINavigationBar.appearance().standardAppearance = nav
@@ -993,7 +985,7 @@ struct FloatingTabBar<Tab: Hashable>: View {
         }
         .background {
             Rectangle()
-                .fill(Color(light: 0xFFFFFF, dark: 0x12141E, opacity: 0.98))
+                .fill(DS.Palette.cardSurface)
                 .ignoresSafeArea(edges: .bottom)
         }
         // 告诉页面标签栏的上边在哪（网页和列表底部留白以它为准）
@@ -1032,7 +1024,7 @@ struct FloatingTabBar<Tab: Hashable>: View {
                 Text(item.title)
                     .font(accessibilitySized
                           ? .caption2.weight(selected ? .bold : .medium)
-                          : .system(size: 10, weight: selected ? .semibold : .medium, design: .rounded))
+                          : .caption2.weight(selected ? .bold : .medium))
                     .lineLimit(accessibilitySized ? 2 : 1)
                     .multilineTextAlignment(.center)
             }
@@ -1042,8 +1034,12 @@ struct FloatingTabBar<Tab: Hashable>: View {
             .frame(minHeight: 46)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(DS.Palette.accent.opacity(0.14))
+                    Capsule()
+                        .fill(DS.Palette.accentSoft)
+                        .frame(width: 26, height: 4)
+                        .overlay(Capsule().fill(DS.Palette.accent))
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .offset(y: 3)
                         .matchedGeometryEffect(id: "pill", in: pill)
                 }
             }
@@ -1273,4 +1269,22 @@ struct DraftTextField: View {
         draft = nil
         if text != value { commit(text) }
     }
+}
+
+/// Respect the user's text size without truncating segmented control titles.
+private struct AdaptiveChoiceStyle: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.verticalSizeClass) private var height
+    @ViewBuilder func body(content: Content) -> some View {
+        if size >= .xxLarge || height == .compact {
+            content.pickerStyle(.menu)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        } else {
+            content.pickerStyle(.segmented)
+        }
+    }
+}
+
+extension View {
+    func adaptiveChoiceStyle() -> some View { modifier(AdaptiveChoiceStyle()) }
 }

@@ -141,10 +141,7 @@ final class AppStore: ObservableObject {
     private var passPlanHistoryBlocked = false
     private var passPlanAliasesBlocked = false
 
-    private static let recordsURL: URL = {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("records.json")
-    }()
+    private static var recordsURL: URL { dataFolder.appendingPathComponent("records.json") }
     private static let passPlanHistoryURL: URL = {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("passplan-history.json")
@@ -229,19 +226,10 @@ final class AppStore: ObservableObject {
         return (value, false)
     }
 
-    private static let rosterURL: URL = {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("roster.json")
-    }()
+    private static var rosterURL: URL { dataFolder.appendingPathComponent("roster.json") }
 
-    private static let sourcesURL: URL = {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("roster-sources.json")
-    }()
-    private static let logURL: URL = {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("roster-log.json")
-    }()
+    private static var sourcesURL: URL { dataFolder.appendingPathComponent("roster-sources.json") }
+    private static var logURL: URL { dataFolder.appendingPathComponent("roster-log.json") }
 
     /// 每条全员排班的来源（从哪读的、什么时候）
     private(set) var rosterSources: RosterSources = [:]
@@ -323,17 +311,23 @@ final class AppStore: ObservableObject {
         }
     }
 
-    private static let fileURL: URL = {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("state.json")
+    private static let restoreStore: DutyRestoreStore = {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return DutyRestoreStore(root: root)
     }()
+    // A locked or incomplete slot must never silently fall back to a stale legacy file.
+    private static var activeFolder: URL? = try? restoreStore.current()
+    private static var dataFolder: URL {
+        activeFolder ?? restoreStore.root.appendingPathComponent("unavailable", isDirectory: true)
+    }
+    private static var fileURL: URL { dataFolder.appendingPathComponent("state.json") }
 
     private init() {
         let data = try? Data(contentsOf: Self.fileURL)
         let state = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
         // 文件在、却读不出来（手机重启后还没解锁过，文件受保护）：这次不存盘，免得用空数据把真数据盖掉
-        persistenceBlocked = data == nil && FileManager.default.fileExists(atPath: Self.fileURL.path)
+        persistenceBlocked = Self.activeFolder == nil || (data == nil && FileManager.default.fileExists(atPath: Self.fileURL.path))
         // 读出来了但解析不了：带时间另存一份（不覆盖以前存的），别让下次保存把它覆盖掉
         if let data, state == nil {
             Self.quarantineBadFile(data, original: Self.fileURL)
@@ -362,6 +356,7 @@ final class AppStore: ObservableObject {
         passPlanAliasesBlocked = loadedPassAliases.blocked
         // 搬的时候没写进去：这次都不存盘（设置存档里的旧字段还在，下次再搬）
         if migrationFailed { persistenceBlocked = true }
+        if Self.activeFolder == nil { recordsBlocked = true }
         if let saved = state?["covered"] as? [String] {
             covered = Set(saved.compactMap(DayKey.init(string:)))
         } else if let lo = schedule.keys.min(), let hi = schedule.keys.max() {
@@ -398,6 +393,11 @@ final class AppStore: ObservableObject {
             settings.lastSync = nil   // 打开 App 后马上重新同步
             save()
         }
+        if Self.activeFolder == nil {
+            rosterBlocked = true
+            sourcesBlocked = true
+            logBlocked = true
+        }
         publishedDays = Self.published(in: roster, matcher: matcher)
         applyCustomHolidays()
         // 打包时内置的值班网站地址（只在 TestFlight 版里有，不在公开的代码和安装包里）：还没填网址的直接用上
@@ -422,6 +422,10 @@ final class AppStore: ObservableObject {
     /// 首次解锁后重新读取之前被文件保护挡住的本地存档
     private func reloadAfterProtectedDataUnlock() {
         guard !Self.isDemo else { return }
+        if Self.activeFolder == nil {
+            guard let active = try? Self.restoreStore.current() else { return }
+            Self.activeFolder = active
+        }
         isRestoringPersistedState = true
         defer { isRestoringPersistedState = false }
         if persistenceBlocked, let data = try? Data(contentsOf: Self.fileURL),
@@ -496,6 +500,7 @@ final class AppStore: ObservableObject {
 
     /// 进入演示：全是虚构数据，不读写手机上的文件、不联网（真实数据原样留着，退出后回来）
     func enterDemo() {
+        scheduleReview = nil
         cancelRunningSync()
         desktopFetch?()
         flushSave(wait: true)   // 先把还没写的真实数据存好，进了演示就不再写
@@ -923,6 +928,8 @@ final class AppStore: ObservableObject {
 
     func clearSchedule() {
         guard canEdit else { ToastCenter.shared.show("只有管理员能清空排班", style: .error); return }
+        cancelRunningSync()
+        scheduleReview = nil
         schedule = [:]
         covered = []
         roster = [:]
@@ -954,8 +961,15 @@ final class AppStore: ObservableObject {
     @Published private(set) var taskDeadlineNextTriggerDate: Date?
     @Published private(set) var taskDeadlineAuthStatus: UNAuthorizationStatus = .notDetermined
     @Published private(set) var taskDeadlineLastError: String?
+    @Published var dutyNotificationIssue: String?
 
     var isTaskDeadlineNotificationDenied: Bool { taskDeadlineAuthStatus == .denied }
+
+    func reportSnoozeFailure() {
+        let message = "延后提醒未登记，请到系统设置检查通知权限并重新设置提醒"
+        taskDeadlineLastError = message
+        ToastCenter.shared.show(message, style: .error)
+    }
 
     func applyTaskDeadlineStatus(_ result: NotificationService.TaskDeadlineScheduleResult,
                                  preserveExistingErrorWhenEmpty: Bool = false) {
@@ -964,7 +978,7 @@ final class AppStore: ObservableObject {
         taskDeadlineAuthStatus = result.authorizationStatus
         if let err = result.lastError {
             taskDeadlineLastError = err
-        } else if !preserveExistingErrorWhenEmpty || result.todayTriggerDate != nil || result.scheduledCount > 0 || result.authorizationStatus == .denied {
+        } else if !preserveExistingErrorWhenEmpty || result.authorizationStatus == .denied {
             taskDeadlineLastError = nil
         }
     }
@@ -1001,11 +1015,33 @@ final class AppStore: ObservableObject {
 
     var canSync: Bool { !Self.isDemo && !settings.sourceURL.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    typealias ScheduleReview = PendingScheduleReview
+    @Published private var scheduleReview: ScheduleReview?
+
+    var pendingScheduleReview: ScheduleReview? {
+        guard canSync, let review = scheduleReview, review.valid(for: syncInputIdentity),
+              !AppAccountManager.shared.isExternalRestricted else { return nil }
+        return review
+    }
+
+    @discardableResult
+    func acceptScheduleReview(_ id: UUID) async -> Bool {
+        guard let review = pendingScheduleReview, review.id == id, syncTask == nil else {
+            settings.lastSyncMessage = "核对内容已过期或正在更新，请在同步后重新核对"
+            return false
+        }
+        return await startSync(full: true, userInitiated: true, source: "核对变更", review: review)
+    }
+
     @discardableResult
     /// full：一页页翻「值班查看」读全员排班（较慢，约半分钟）；后台和快捷指令里不翻页，只用网站接口补取全员排班，避免超过系统给的时间。
     /// userInitiated：用户手动刷新。登录失败过一次后，只有手动刷新才再尝试登录，防止密码错误时反复登录把账号锁住；
-    /// 同步结果和之前差别过大时，也只有手动刷新才采用。
+    /// 手动刷新只会重新取数，不能代替用户核对变更。
     func sync(full: Bool = true, userInitiated: Bool = false, source: String? = nil) async -> Bool {
+        await startSync(full: full, userInitiated: userInitiated, source: source, review: nil)
+    }
+
+    private func startSync(full: Bool, userInitiated: Bool, source: String?, review: ScheduleReview?) async -> Bool {
         guard canSync, !Task.isCancelled else { return false }
         let source = source ?? (userInitiated ? "手动刷新" : (full ? "打开 App" : "后台"))
         // 正在同步：等它做完，用它的结果（快捷指令不会因为撞上自动同步而说「没有数据」）
@@ -1032,7 +1068,7 @@ final class AppStore: ObservableObject {
                 self.syncTaskInputIdentity = nil
             }
             let start = Date()
-            let ok = await self.performSync(full: full, userInitiated: userInitiated, input: input)
+            let ok = await self.performSync(full: full, userInitiated: userInitiated, input: input, review: review)
             // 被系统中途收回或已换了输入的不记，不把旧任务的消息记到新的账号或恢复的数据里。
             guard self.canContinueSync(input) else { return false }
             if userInitiated && ok && full && input.syncViaWeb {
@@ -1197,7 +1233,7 @@ final class AppStore: ObservableObject {
         canSync && input.canCommit(current: syncInputIdentity, isCancelled: Task.isCancelled)
     }
 
-    private func performSync(full: Bool, userInitiated: Bool, input: SyncInputIdentity) async -> Bool {
+    private func performSync(full: Bool, userInitiated: Bool, input: SyncInputIdentity, review: ScheduleReview?) async -> Bool {
         guard canContinueSync(input), !isSyncing else { return false }
         isSyncing = true
         defer { isSyncing = false }
@@ -1233,39 +1269,45 @@ final class AppStore: ObservableObject {
             let colleagues = colleagueNames(extra: Set(outcome.site.people.keys))
             let named = result.entries.values.compactMap { colleagueName(in: $0, colleagues: colleagues) }
             let wrongName = !named.isEmpty && named.count * 2 >= result.entries.count ? named.first : nil
-            if wrongName == nil, !userInitiated, !settings.nextSyncIsBaseline, result.range != nil {
-                // 已经知道的日子里，一大半都变了：多半是网站改版读错了，先不采用
-                // 使用 RosterMerger.sameMeaning 比较语义，避免标点/同义词写法差异触发误报
-                let known = SyncPolicy.knownDays(covered: covered, replaced: result.replacedDays(calendar: .app), today: .today,
+            if wrongName == nil, !settings.nextSyncIsBaseline, result.range != nil {
+                let replaced = result.replacedDays(calendar: .app)
+                let known = SyncPolicy.knownDays(covered: covered, replaced: replaced, today: .today,
                                                  published: publishedDays, rosterDays: Set(roster.values.flatMap(\.keys)))
-                let changed = known.filter { !RosterMerger.sameMeaning(schedule[$0], result.entries[$0], matcher: matcher) }.count
-                if SyncPolicy.looksBroken(known: known.count, changed: changed) {
+                let changes = replaced.sorted().compactMap { day -> ScheduleChange? in
+                    guard !RosterMerger.sameMeaning(schedule[day], result.entries[day], matcher: matcher) else { return nil }
+                    return ScheduleChange(day: day, old: schedule[day], new: result.entries[day])
+                }
+                let changed = changes.filter { known.contains($0.day) }.count
+                let needsReview = SyncPolicy.looksBroken(known: known.count, changed: changed)
+                let accepted = review?.id == pendingScheduleReview?.id && review?.approves(changes, input: input) == true
+                if (needsReview || review != nil && !changes.isEmpty) && !accepted {
                     let alreadyTold = settings.syncState == .anomaly
+                    scheduleReview = ScheduleReview(input: input, changes: changes)
                     settings.syncState = .anomaly
-                    settings.lastSyncMessage = "同步结果异常：\(known.count) 天里有 \(changed) 天和之前不同，可能是网站改版，已忽略。下拉刷新可确认采用"
+                    settings.lastSyncMessage = "检测到 \(changes.count) 处排班变化，已保留原班表。请到「今天」核对变更。"
                     if !alreadyTold {
                         await NotificationService.notifyNow(id: "sync-anomaly",
-                                                            title: "排班变化很大，没有自动采用",
-                                                            body: "\(known.count) 天里有 \(changed) 天和之前不同。打开值班提醒下拉刷新确认。",
-                                                            route: "diagnostics")
-                        guard canContinueSync(input) else { return false }
+                                                            title: "排班变化较大，已保留原班表",
+                                                            body: "请在「今天」核对变更后再采用。",
+                                                            route: "today")
                     }
                     return false
                 }
             }
+            if scheduleReview != nil { scheduleReview = nil }
             if let signature = outcome.apiSignature { settings.apiSignature = signature }
             if !outcome.apiFields.isEmpty { apiFields = outcome.apiFields; apiFieldsDate = Date() }
             let rosterBefore = roster
             let publishedBefore = publishedDays
             let rawFreshDays = Set(outcome.roster.values.flatMap(\.keys))
             let baselineRun = settings.nextSyncIsBaseline || rosterBefore.isEmpty
-            // 读到的全员排班明显不对（读了一半、网站改版）：自动同步先不合并，免得冲掉数据、乱提醒；手动下拉照常采用
+            // 全员排班异常时保留旧数据。确认个人排班不会绕过全员排班自检。
             let healthy = outcome.roster.isEmpty ? false
                 : await checkSyncHealth(outcome.roster, source: full ? "sync-full" : "sync-quick", title: "同步",
-                                        accept: userInitiated, quiet: !full && !userInitiated)
+                                        quiet: !full && !userInitiated)
             guard canContinueSync(input) else { return false }
             let mergedFreshDays: Set<DayKey>
-            if healthy || userInitiated {
+            if healthy {
                 mergedFreshDays = rawFreshDays
                 let edits = mergeRoster(outcome.roster, source: "sync", authoritativeLeave: true)
                 if !baselineRun {
@@ -1330,7 +1372,8 @@ final class AppStore: ObservableObject {
             // 给人看的不提读取方式（「数据接口」「JSON」这些）；诊断页的「上次成功结果」带上
             status.lastSyncMessage = "同步成功：\(result.entries.count) 天"
                 + (changes.isEmpty ? "，没有变动" : "，\(changes.count) 处变动")
-                + (outcome.roster.isEmpty ? "" : "，这次读到 \(outcome.roster.count) 人有排班（全年累计 \(roster.count) 人）")
+                + (outcome.skippedWeeks == 0 ? "" : "，另有 \(outcome.skippedWeeks) 段数据无效，已保留原班表")
+                + (outcome.roster.isEmpty ? "" : (healthy ? "，全组 \(outcome.roster.count) 人" : "，全员排班异常，保留原数据"))
             status.lastSuccessMessage = (status.lastSyncMessage ?? "") + "（读取方式：\(result.format.rawValue)）"
             status.syncState = .ok
             status.syncFailureCount = 0
@@ -1348,7 +1391,7 @@ final class AppStore: ObservableObject {
                                                        fresh: mergedFreshDays.contains(change.day), matcher: matcher, isMe: isMe),
                                      into: &records)
                 }
-                if records != settings.swapRecords { settings.swapRecords = Array(records.prefix(300)) }
+                if records != settings.swapRecords { settings.swapRecords = records }
                 // 首页「最近排班变动」总是记下；通知、微信看开关
                 self.records.changeLog = Array(([ChangeLogEntry(date: Date(), text: body)] + self.records.changeLog).prefix(20))
                 if settings.notifyChanges {
@@ -2039,7 +2082,7 @@ final class AppStore: ObservableObject {
     func backupFileURL() throws -> URL {
         let stamp = DayKey.today.description
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("值班提醒备份-\(stamp).json")
-        try backupData().write(to: url, options: .atomic)
+        try backupData().write(to: url, options: [.atomic, .completeFileProtection])
         return url
     }
 
@@ -2092,6 +2135,27 @@ final class AppStore: ObservableObject {
         newSettings.pendingWeChatChange = nil
         // 全部校验、转换完成后才提交；上面任何校验失败都保留当前数据和磁盘文件。
         // 同名、同来源的恢复也必须使旧请求失效；坏备份在上方抛错，不会打断当前正常同步。
+        if !Self.isDemo {
+            guard !persistenceBlocked, !rosterBlocked, !recordsBlocked, !sourcesBlocked, !logBlocked else {
+                throw CocoaError(.fileReadNoPermission)
+            }
+            // Match the normal on-disk encoders, not the ISO dates of the exchange format.
+            let next = PersistedState(settings: newSettings,
+                schedule: Dictionary(uniqueKeysWithValues: archive.schedule.map { ($0.key.description, $0.value) }),
+                covered: archive.covered.map(\.description).sorted())
+            let nextRoster = restoredRoster.mapValues { days in
+                Dictionary(uniqueKeysWithValues: days.map { ($0.key.description, $0.value) })
+            }
+            let disk = JSONEncoder()
+            let files = try [
+                "state.json": disk.encode(next), "records.json": disk.encode(restoredRecords ?? records),
+                "roster.json": disk.encode(nextRoster), "roster-sources.json": disk.encode(RosterSources()),
+                "roster-log.json": disk.encode([RosterEdit]())
+            ]
+            flushSave(wait: true)
+            Self.activeFolder = try Self.restoreStore.install(files)
+        }
+        scheduleReview = nil
         cancelRunningSync()
         desktopFetch?()
         if !newSettings.calendarSync && settings.calendarSync { CalendarSync.removeRecentManagedEvents() }

@@ -63,8 +63,14 @@ struct DutyWorkbenchCard: View {
             }
 
             if let active {
-                compactRow(icon: "clock.badge.checkmark", title: "当前值班时段",
+                let closing = active.end.timeIntervalSince(now) <= 3600
+                compactRow(icon: closing ? "list.clipboard" : "clock.badge.checkmark",
+                           title: closing ? "交班前核对" : "当前值班时段",
                            value: "\(dutyStamp(active.start)) – \(dutyStamp(active.end))")
+                if let first = tasks?.todo.first {
+                    compactRow(icon: "circle.dotted", title: closing ? "待交接" : "下一项", value: first,
+                               iconColor: DS.Palette.warning)
+                }
             } else if let first = tasks?.todo.first {
                 compactRow(icon: "list.bullet.rectangle", title: "待办", value: first, iconColor: DS.Palette.warning)
             } else if let next = nextWindow(today: today) {

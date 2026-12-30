@@ -984,7 +984,11 @@ final class ArenaController: ObservableObject {
 /// 乱斗战绩：每种玩法玩了几局、赢了几局（只存在这台手机上）
 @MainActor
 final class ArenaRecords: ObservableObject {
-    static let shared = ArenaRecords()
+    private static let player = ArenaRecords(defaults: .standard)
+    private static let demo = ArenaRecords(defaults: nil)
+    static var shared: ArenaRecords { AppStore.isDemo ? demo : player }
+    private let defaults: UserDefaults?
+    @Published private(set) var saveNotice: String?
     private static let key = "arena.records"
 
     struct Tally: Codable, Equatable {
@@ -994,28 +998,39 @@ final class ArenaRecords: ObservableObject {
 
     @Published private(set) var tally: Tally
 
-    private init() {
-        tally = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Tally.self, from: $0) } ?? Tally()
+    private init(defaults: UserDefaults?) {
+        self.defaults = defaults
+        let snapshot = LocalGameSave.read(Tally(), key: Self.key, defaults: defaults)
+        tally = snapshot.value
+        saveNotice = snapshot.notice
     }
 
     func add(mode: ArenaGame.Mode, won: Bool) {
         tally.played[mode.rawValue, default: 0] += 1
         if won { tally.won[mode.rawValue, default: 0] += 1 }
-        if let data = try? JSONEncoder().encode(tally) { UserDefaults.standard.set(data, forKey: Self.key) }
+        if !LocalGameSave.write(tally, key: Self.key, defaults: defaults) {
+            saveNotice = "最新战绩尚未保存，请检查设备空间。"
+        }
     }
 }
 
 /// 乱斗的成长（奖杯、金币、角色等级），存在这台手机上
 @MainActor
 final class ArenaProgressStore: ObservableObject {
-    static let shared = ArenaProgressStore()
+    private static let player = ArenaProgressStore(defaults: .standard)
+    private static let demo = ArenaProgressStore(defaults: nil)
+    static var shared: ArenaProgressStore { AppStore.isDemo ? demo : player }
+    private let defaults: UserDefaults?
+    @Published private(set) var saveNotice: String?
     private static let key = "arena.progress"
 
     @Published private(set) var progress: ArenaProgress
 
-    private init() {
-        progress = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(ArenaProgress.self, from: $0) }
-            ?? ArenaProgress()
+    private init(defaults: UserDefaults?) {
+        self.defaults = defaults
+        let snapshot = LocalGameSave.read(ArenaProgress(), key: Self.key, defaults: defaults)
+        progress = snapshot.value
+        saveNotice = snapshot.notice
     }
 
     func record(_ outcome: ArenaProgress.Outcome, brawler: Brawler) -> ArenaProgress.Reward {
@@ -1113,7 +1128,9 @@ final class ArenaProgressStore: ObservableObject {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(progress) { UserDefaults.standard.set(data, forKey: Self.key) }
+        if !LocalGameSave.write(progress, key: Self.key, defaults: defaults) {
+            saveNotice = "最新成长进度尚未保存，请检查设备空间。"
+        }
     }
 }
 

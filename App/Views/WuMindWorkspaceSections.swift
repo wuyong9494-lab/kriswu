@@ -1669,11 +1669,34 @@ private struct WuMindTranscriptView: View {
     let onPreviewWork: (WuMindLocalWork) -> Void
     let onOpenVideoStage: (String) -> Void
 
+    @State private var detachedAtCount: Int?
+    @Environment(\.scenePhase) private var readingPhase
+
+    private var readingScope: WuMindReadingScope? {
+        guard !isTemporaryChat, let id = store.activeConversationID, !turns.isEmpty,
+              store.currentStorageOwnerID == store.activeStorageOwnerID else { return nil }
+        return WuMindReadingScope(owner: store.activeStorageOwnerID, conversation: id)
+    }
+
+    private func restoreReading(_ scope: WuMindReadingScope?, using scroller: ScrollViewProxy) {
+        detachedAtCount = nil
+        guard let scope, let turn = WuMindReadingHistory.shared.anchor(owner: scope.owner, conversation: scope.conversation),
+              turns.contains(where: { $0.id == turn }) else {
+            scrollFollow.jumpToLatest()
+            return
+        }
+        detachedAtCount = turns.count
+        scrollFollow.pauseFollow()
+        scroller.scrollTo(turn, anchor: .top)
+    }
+
     var body: some View {
         GeometryReader { viewportGeo in
             ScrollViewReader { scroller in
                 ZStack(alignment: .bottomTrailing) {
+                    let scope = readingScope
                     WuMindTranscriptScrollArea(
+                        readingScope: scope,
                         store: store,
                         draftState: draftState,
                         isStandaloneFullScreen: isStandaloneFullScreen,
@@ -1712,9 +1735,20 @@ private struct WuMindTranscriptView: View {
                         onPreviewWork: onPreviewWork,
                         onOpenVideoStage: onOpenVideoStage
                     )
+                    .onAppear { restoreReading(scope, using: scroller) }
+                    .onChange(of: scope) { newScope in restoreReading(newScope, using: scroller) }
+                    .onChange(of: scrollFollow.userDetached) { detached in
+                        detachedAtCount = detached ? turns.count : nil
+                        if !detached { scope?.record(nil) }
+                    }
+                    .onDisappear { WuMindReadingHistory.shared.flush() }
+                    .onChange(of: readingPhase) { phase in
+                        if phase != .active { WuMindReadingHistory.shared.flush() }
+                    }
 
-                    if generatingInCurrentConversation {
+                    if generatingInCurrentConversation || scrollFollow.userDetached {
                         WuMindScrollFollowToggleButton(
+                            unread: max(0, turns.count - (detachedAtCount ?? turns.count)),
                             shouldAutoScroll: scrollFollow.shouldAutoScrollOnStreamTick,
                             elevatedSurface: elevatedSurface,
                             subtleBorder: subtleBorder
@@ -1746,7 +1780,20 @@ private struct WuMindTranscriptView: View {
     }
 }
 
+private struct WuMindReadingScope: Equatable {
+    let owner: String
+    let conversation: UUID
+
+    @MainActor func record(_ turn: UUID?) {
+        let store = WuMindStore.shared
+        guard owner == store.activeStorageOwnerID, owner == store.currentStorageOwnerID,
+              conversation == store.activeConversationID else { return }
+        WuMindReadingHistory.shared.record(turn, owner: owner, conversation: conversation)
+    }
+}
+
 private struct WuMindTranscriptScrollArea: View {
+    let readingScope: WuMindReadingScope?
     @ObservedObject var store: WuMindStore
     let draftState: WuMindComposerDraftState
 
@@ -1804,6 +1851,7 @@ private struct WuMindTranscriptScrollArea: View {
         anchorTranscriptGrowth(
             ScrollView {
                 WuMindTranscriptColumnStack(
+                    readingScope: readingScope,
                     store: store,
                     draftState: draftState,
                     isStandaloneFullScreen: isStandaloneFullScreen,
@@ -1856,7 +1904,11 @@ private struct WuMindTranscriptScrollArea: View {
                 let dy = value.translation.height
                 guard dy > abs(value.translation.width) else { return }
                 var next = scrollFollow
-                next.handleUserDrag(translationY: Double(dy), isGenerating: generatingInCurrentConversation)
+                if readingScope != nil && turns.count > 1 && dy > 8 {
+                    next.pauseFollow()
+                } else {
+                    next.handleUserDrag(translationY: Double(dy), isGenerating: generatingInCurrentConversation)
+                }
                 if next != scrollFollow { scrollFollow = next }
             }
         )
@@ -1867,6 +1919,12 @@ private struct WuMindTranscriptScrollArea: View {
         }
         .onChange(of: scrollToTurnID) { targetID in
             guard let targetID else { return }
+            if targetID != turns.last?.id {
+                scrollFollow.pauseFollow()
+                readingScope?.record(targetID)
+            } else {
+                scrollFollow.jumpToLatest()
+            }
             withAnimation(.easeInOut(duration: 0.25)) {
                 scroller.scrollTo(targetID, anchor: .top)
             }
@@ -1876,6 +1934,7 @@ private struct WuMindTranscriptScrollArea: View {
 }
 
 private struct WuMindTranscriptColumnStack: View {
+    let readingScope: WuMindReadingScope?
     @ObservedObject var store: WuMindStore
     let draftState: WuMindComposerDraftState
 
@@ -1986,6 +2045,17 @@ private struct WuMindTranscriptColumnStack: View {
                             onPreviewWork: onPreviewWork,
                             onOpenVideoStage: onOpenVideoStage
                         )
+                        .background {
+                            // A boolean crossing (including row spacing), not a stream of offsets.
+                            if scrollFollow.userDetached, let readingScope {
+                                Color.clear.onGeometryChange(for: Bool.self) { geometry in
+                                    let frame = geometry.frame(in: .named(WuMindScrollFollower.viewport))
+                                    return frame.minY <= 24 && frame.maxY + 22 > 24
+                                } action: { atTop in
+                                    if atTop { readingScope.record(turn.id) }
+                                }
+                            }
+                        }
                         .id(turn.id)
                     }
                 }
@@ -2057,6 +2127,7 @@ private struct WuMindTranscriptColumnStack: View {
 }
 
 private struct WuMindScrollFollowToggleButton: View {
+    let unread: Int
     let shouldAutoScroll: Bool
     let elevatedSurface: Color
     let subtleBorder: Color
@@ -2065,7 +2136,7 @@ private struct WuMindScrollFollowToggleButton: View {
     var body: some View {
         Button(action: action) {
             Label(
-                shouldAutoScroll ? "暂停滚动" : "回到最新",
+                shouldAutoScroll ? "暂停滚动" : (unread > 0 ? "\(unread) 条新消息 · 回到最新" : "回到最新"),
                 systemImage: shouldAutoScroll ? "pause.fill" : "arrow.down"
             )
             .font(.caption.weight(.semibold))

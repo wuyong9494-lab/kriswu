@@ -1,4 +1,5 @@
 import Combine
+import CryptoKit
 import Foundation
 import SwiftUI
 import UIKit
@@ -1349,6 +1350,7 @@ final class WuMindStore: ObservableObject {
             activeConversationID = nil
         }
         let owner = activeStorageOwnerID.isEmpty ? currentStorageOwnerID : activeStorageOwnerID
+        WuMindReadingHistory.shared.record(nil, owner: owner, conversation: id)
         WuMindSpotlightIndexer.shared.removeConversation(id: id, ownerID: owner)
         scheduleSave()
     }
@@ -1356,6 +1358,7 @@ final class WuMindStore: ObservableObject {
     func deleteAllConversations() {
         stopGeneration()
         let owner = activeStorageOwnerID.isEmpty ? currentStorageOwnerID : activeStorageOwnerID
+        WuMindReadingHistory.shared.clear(owner: owner)
         let removedIDs = conversations.map(\.id)
         conversations.removeAll()
         activeConversationID = nil
@@ -3851,4 +3854,61 @@ final class WuMindStore: ObservableObject {
         return Array(reversedPairs.reversed()) + [.init(role: .user, text: prompt, images: images)]
     }
 
+}
+
+/// Never publish scroll offsets to the chat view or write defaults on every frame.
+@MainActor
+final class WuMindReadingHistory {
+    static let shared = WuMindReadingHistory()
+    private var pending: Task<Void, Never>?
+    private var key: String?
+    private var loadedOwner: String?
+    private var positions = WuMindReadingPositions()
+
+    private func load(_ owner: String) {
+        guard owner != loadedOwner else { return }
+        loadedOwner = owner
+        let next = "wumind.readAnchor.v1." + SHA256.hash(data: Data(owner.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        guard next != key else { return }
+        flush()
+        key = next
+        positions = UserDefaults.standard.data(forKey: next).flatMap {
+            try? JSONDecoder().decode(WuMindReadingPositions.self, from: $0)
+        } ?? WuMindReadingPositions()
+    }
+
+    func anchor(owner: String, conversation: UUID) -> UUID? {
+        load(owner)
+        return positions.anchor(for: conversation)
+    }
+
+    func record(_ turn: UUID?, owner: String, conversation: UUID) {
+        load(owner)
+        guard positions.anchor(for: conversation) != turn else { return }
+        positions.record(turn, for: conversation)
+        pending?.cancel()
+        pending = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+
+    func clear(owner: String) {
+        load(owner)
+        pending?.cancel()
+        pending = nil
+        positions = WuMindReadingPositions()
+        if let key { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    func flush() {
+        guard let key, let pending else { return }
+        pending.cancel()
+        self.pending = nil
+        if let bytes = try? JSONEncoder().encode(positions) {
+            UserDefaults.standard.set(bytes, forKey: key)
+        }
+    }
 }

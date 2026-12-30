@@ -50,7 +50,7 @@ struct MultiYearStatsView: View {
                         Picker("哪一年", selection: Binding(get: { shownYear }, set: { year = $0 })) {
                             ForEach(archives) { Text(String($0.year)).tag($0.year) }
                         }
-                        .pickerStyle(.segmented)
+                        .adaptiveChoiceStyle()
                     }
                     ForEach(archive.people, id: \.name) { p in
                         HStack(alignment: .firstTextBaseline) {

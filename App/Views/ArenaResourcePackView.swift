@@ -17,6 +17,7 @@ struct ArenaResourcePackView: View {
     @State private var picking = false
     @State private var selectedMap: ArenaResourcePackManifest.Map?
     @State private var importError: String?
+    @State private var installedSize: String?
     @AppStorage("arena.mixProjectHeroes") private var mixProjectHeroes = true
     private enum Page: String, CaseIterable { case heroes = "英雄资源", maps = "地图布局", themes = "大厅主题", music = "音乐" }
 
@@ -37,8 +38,11 @@ struct ArenaResourcePackView: View {
                 layout {
                     if let manifest = store.manifest {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("原资源 \(manifest.heroes.count) 条英雄配置 · \(manifest.maps.count) 个布局 · \(manifest.music.count) 首音乐")
-                                .font(.caption).foregroundStyle(.white.opacity(0.8))
+                            Label(installedSize.map { "已安装 · " + $0 } ?? "已安装", systemImage: "checkmark.circle.fill")
+                                .font(.headline).foregroundStyle(.mint)
+                                .accessibilityIdentifier("arena.resources.size")
+                            Text("\(manifest.heroes.count) 位英雄 · \(manifest.maps.count) 个布局 · \(manifest.music.count) 首音乐")
+                                .font(.subheadline).foregroundStyle(.white.opacity(0.85))
                             Text("当前可本地对战：原资源 \(ArenaImportedCombatAssets.shared.playable.count) 位 + 项目 \(Brawler.allCases.count) 位")
                                 .font(.caption2).foregroundStyle(.green)
                         }
@@ -64,12 +68,24 @@ struct ArenaResourcePackView: View {
                 }
                 if store.preparingResources {
                     VStack(alignment: .leading, spacing: 4) {
-                        ProgressView(value: store.importing ? store.progress : nil).tint(.cyan)
-                        Text(store.importing ? "正在准备资源 · \(Int(store.progress * 100))%" : "正在检查内置资源…")
-                            .font(.caption).foregroundStyle(.white.opacity(0.8))
+                        let ratio = store.progress.isFinite ? max(0, min(1, store.progress)) : 0
+                        let percent = Int(ratio * 100)
+                        ProgressView(value: store.importing ? ratio : nil).tint(.cyan)
+                            .accessibilityLabel(store.importing ? "正在导入资源" : "正在校验内置资源")
+                            .accessibilityValue(store.importing ? "\(percent)%" : "请稍候")
+                        Text(store.importing ? "正在准备资源 · \(percent)%" : "正在检查内置资源…")
+                            .font(.body.monospacedDigit()).foregroundStyle(.white.opacity(0.86))
                     }
                 }
-                if let error = store.error ?? importError { Text(error).font(.caption).foregroundStyle(.orange) }
+                if let error = importError ?? store.error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.yellow)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("你可以重试或从文件重新选择资源包。战绩和存档单独保留。")
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                    Button("重新选择文件") { picking = true }
+                        .buttonStyle(ArenaMenuButtonStyle()).disabled(store.preparingResources)
+                }
                 if let error = store.lobbySceneError {
                     layout {
                         Text(error).font(.caption).foregroundStyle(.orange)
@@ -114,7 +130,14 @@ struct ArenaResourcePackView: View {
                     importError = nil
                     Task { await store.install(from: url) }
                 }
-            } catch { importError = error.localizedDescription }
+            } catch let error as CocoaError where error.code == .userCancelled {
+                importError = nil
+            } catch { importError = "无法读取所选文件，请检查文件位置和访问权限。" }
+        }
+        .task(id: store.contentRevision) {
+            guard let manifest = store.manifest else { installedSize = nil; return }
+            let bytes = manifest.files.reduce(Int64(0)) { $0 + Int64($1.bytes) }
+            installedSize = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
         }
         .task {
             await store.loadBundledPackIfNeeded()

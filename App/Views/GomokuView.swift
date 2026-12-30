@@ -51,7 +51,7 @@ struct GomokuHomeView: View {
                 Picker("难度", selection: $level) {
                     ForEach(Gomoku.Level.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .adaptiveChoiceStyle()
                 Toggle("我执黑先下", isOn: $black)
                 Button {
                     local = .computer(level, black ? .black : .white)

@@ -21,6 +21,7 @@ struct TileGameHomeView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var play: TilePlay?
     @State private var code = ""
+    @State private var codeIssue: String?
     @FocusState private var codeFocused: Bool
     @ScaledMetric(relativeTo: .subheadline) private var stageWidth: CGFloat = 100
     @State private var lobby: GameRoomEntry?
@@ -45,6 +46,12 @@ struct TileGameHomeView: View {
         ScrollView {
             VStack(spacing: 24) {
                 hero
+                if let notice = records.saveNotice ?? rails.notice {
+                    Label(notice, systemImage: "externaldrive.badge.exclamationmark")
+                        .font(.callout).foregroundStyle(TileTheme.gold)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("tiles.saveStatus")
+                }
                 masterEntries
                 daily
                 journeyEntry
@@ -82,6 +89,13 @@ struct TileGameHomeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(TileTheme.navy, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Button("收起") { codeFocused = false }
+                Spacer()
+                Button("开始挑战", action: startChallenge).disabled(codeIsEmpty)
+            }
+        }
         .fullScreenCover(item: $play) { TileBoardView(play: $0, race: nil) }
         .fullScreenCover(isPresented: $starRails) { StarRailHomeView() }
         .fullScreenCover(item: $railPlay) { StarRailBoardView(game: $0.game) }
@@ -382,21 +396,30 @@ struct TileGameHomeView: View {
     private var challenge: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("输入挑战码", detail: "远征码 / 星约码 / 经典码")
-            HStack(spacing: 10) {
+            StarAdaptiveRow(spacing: 10) {
                 TextField("输入或粘贴挑战码", text: $code)
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
                     .focused($codeFocused)
+                    .onChange(of: code) { _ in codeIssue = nil }
                     .submitLabel(.go).onSubmit(startChallenge)
                     .font(.system(.subheadline, design: .monospaced)).padding(14)
                     .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityIdentifier("tiles.code")
                 Button(action: startChallenge) {
-                    Image(systemName: "arrow.right").font(.headline).frame(minWidth: 46, minHeight: 46)
+                    HStack {
+                        if dynamicTypeSize.isAccessibilitySize { Text("开始挑战") }
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.headline).frame(minWidth: 46, minHeight: 46)
                         .background(TileTheme.mint, in: RoundedRectangle(cornerRadius: 13)).foregroundStyle(TileTheme.ink)
                 }
                 .buttonStyle(.plain).disabled(codeIsEmpty)
                 .accessibilityLabel("开始挑战")
                 .accessibilityIdentifier("tiles.code.start")
+            }
+            if let codeIssue {
+                Label(codeIssue, systemImage: "exclamationmark.circle")
+                    .font(.callout).foregroundStyle(TileTheme.gold)
             }
         }
     }
@@ -405,6 +428,7 @@ struct TileGameHomeView: View {
 
     private func startChallenge() {
         guard !codeIsEmpty else { return }
+        let code = self.code.trimmingCharacters(in: .whitespacesAndNewlines)
         if let route = StarRail.Expedition.decode(code), !StarRail.Trial.containsCodePrefix(code) {
             codeFocused = false
             railPlay = StarRailPlay(game: rails.expeditions.game(for: route))
@@ -416,7 +440,8 @@ struct TileGameHomeView: View {
             codeFocused = false
             play = TilePlay(level: decoded.level, seed: decoded.seed, mode: .challenge, ruleSet: decoded.ruleSet)
         } else {
-            ToastCenter.shared.show("挑战码不完整或版本不支持，请粘贴朋友分享的完整挑战码", style: .warning)
+            codeIssue = "无法识别，请粘贴朋友分享的完整挑战码。"
+            codeFocused = true
         }
     }
 

@@ -25,7 +25,7 @@ struct SchedulePatternsView: View {
                     Text("近半年").tag(6)
                     Text("近一年").tag(12)
                 }
-                .pickerStyle(.segmented)
+                .adaptiveChoiceStyle()
             } footer: {
                 Text("按 App 里存的全员排班统计出来的规律，不是网站真正的程序。数据越多越准：先在工作量统计页「读取今年 1 月以来全部」。")
             }

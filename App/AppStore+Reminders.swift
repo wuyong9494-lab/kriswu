@@ -137,6 +137,7 @@ extension AppStore {
             planned,
             timeSensitive: settings.dutyTimeSensitive,
             includeFollowUp: settings.taskDeadlineFollowUp,
+            unfinishedDays: Set(pendingByDay.keys),
             calendar: .app
         )
         applyTaskDeadlineStatus(result)
@@ -189,6 +190,8 @@ extension AppStore {
         await scheduleTaskDeadlineReminder()
         // 小组件、日历要用「下次遥测」：先在后台算好，下面直接取
         await warmRotation()
+        var dutyPlan: [PlannedNotification] = []
+        dutyNotificationIssue = nil
         if role == .manager {
             // 管理者身份没有个人值班：清掉个人排班通知、实时活动与闹钟，保留周工作台/过期同步等管理级提醒
             await NotificationService.reschedule([], voice: false)
@@ -198,7 +201,8 @@ extension AppStore {
             // 手机上的通知带上组别工作内容；微信那份不带（只发自己的分工）
             var local = planner
             local.notes = groupNotes
-            await NotificationService.reschedule(local.plan(schedule: reminderSchedule, now: Date()), voice: settings.voiceEnabled)
+            dutyPlan = local.plan(schedule: reminderSchedule, now: Date())
+            await NotificationService.reschedule(dutyPlan, voice: settings.voiceEnabled)
             let mine = mySchedule
             DutyActivityManager.update(schedule: mine, matcher: matcher, enabled: settings.liveActivity)
             if settings.calendarSync {
@@ -229,6 +233,9 @@ extension AppStore {
         await NotificationService.scheduleSigningReminder(expiry: SigningInfo.isTestFlight ? nil : SigningInfo.expirationDate)
         // App 一直没机会运行（后台刷新被系统停掉）时，到点由系统弹出提醒
         await NotificationService.scheduleStaleReminder(after: canSync ? settings.lastSync : nil)
+        if let failure = await NotificationService.verifyDutyReminders(dutyPlan) {
+            dutyNotificationIssue = failure
+        }
     }
 
     /// 历史兼容辅助：仅用于通知或诊断解读，不再用于主屏幕图标切换

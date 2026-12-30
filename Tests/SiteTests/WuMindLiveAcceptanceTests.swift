@@ -107,6 +107,8 @@ final class WuMindLiveAcceptanceTests: XCTestCase {
         }
         call.handleAudioRouteRecovery()
         try await until("Route change never settled") { call.telemetry.outputRoute == "离线输出 B" }
+        XCTAssertEqual(call.telemetry.speechTurns, 3)
+        XCTAssertEqual(call.telemetry.interruptions, 3)
         XCTAssertEqual(audio.recoveries, 1)
         XCTAssertEqual(opens, 1)
         XCTAssertEqual(ws.writes.filter { $0["type"] as? String == "response.create" }.count, 1)
@@ -115,6 +117,26 @@ final class WuMindLiveAcceptanceTests: XCTestCase {
         XCTAssertTrue(ws.closed)
         XCTAssertNil(audio.recorder)
         XCTAssertFalse(call.active)
+    }
+
+    func testMicStallAfterFirstPacketEndsCallAndReleasesRecorder() async throws {
+        let ws = ScriptedLiveConnection(), audio = ScriptedLiveAudio()
+        let call = AILiveCallController(audio: audio, permission: { true }, captureIdleTimeout: 250_000_000) { _, _ in ws }
+        call.setForeground(true)
+        call.beginOwnAPI(model: AILiveProtocol.models[0], apiKey: "fixture", customBaseURL: "https://offline.invalid")
+        try ws.acknowledge()
+        try await until("Handshake incomplete") { call.connected }
+        audio.recorder?(Data([1, 0]))
+        try await until("Missing first frame") { call.telemetry.audioSent }
+        call.toggleMute()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(call.connected)
+        call.toggleMute()
+        audio.recorder?(Data([2, 0]))
+        try await until("Mic stall did not end call") { call.callPhase == .disconnected }
+        XCTAssertTrue(call.status.contains("传输中断"))
+        XCTAssertTrue(ws.closed)
+        XCTAssertNil(audio.recorder)
     }
 
     func testSilentHandshakeAndGreetingWriteFailureReleaseCapture() async throws {

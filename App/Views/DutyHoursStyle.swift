@@ -12,11 +12,11 @@ enum HoursInk {
         })
     }
 
-    static let paper = pair(0xffffff, 0x0d1222)
-    static let sky = pair(0xe6efff, 0x10162c)
-    static let middle = pair(0xefeeff, 0x1b284f)
-    static let accent = pair(0x4052d9, 0xb4c5ff)
-    static let action = pair(0x4859e6, 0xbdceff)
+    static let paper = pair(0xfbfcff, 0x0e172a)
+    static let sky = pair(0xe8f3ff, 0x131e35)
+    static let middle = pair(0xe6edff, 0x23355e)
+    static let accent = pair(0x304fbf, 0xb4c5ff)
+    static let action = pair(0x3056c9, 0xc3d0ff)
     static let onAction = pair(0xffffff, 0x101e49)
     static let text = pair(0x13182d, 0xf3f5ff)
     static let muted = pair(0x59637d, 0xaebbd6)
@@ -38,7 +38,7 @@ struct HoursPrimary: ButtonStyle {
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 50)
             .foregroundStyle(HoursInk.onAction)
-            .background(HoursInk.action, in: Capsule())
+            .background(HoursInk.action, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .opacity(!enabled ? 0.52 : configuration.isPressed ? 0.76 : 1)
             .contentShape(Capsule())
     }
@@ -81,7 +81,7 @@ struct HoursOrbit: View {
             let glow = Color.indigo.opacity(opaque ? 0 : (dark ? 0.32 : 0.08))
             context.fill(canvas, with: .radialGradient(Gradient(colors: [glow, .clear]),
                          center: midpoint, startRadius: 0, endRadius: max(w * 0.56, h * 0.5)))
-            for i in 1...64 {
+            for i in 1...36 {
                 let x = w * CGFloat((i * 139) % 337) / 337
                 let y = h * CGFloat((i * i * 7) % 131) / 170
                 let size: CGFloat = i.isMultiple(of: 7) ? 2 : 1

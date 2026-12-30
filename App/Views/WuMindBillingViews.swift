@@ -19,6 +19,7 @@ struct WuMindWalletSheet: View {
     @State private var checkingOrderNow = false
     @State private var orderPollTask: Task<Void, Never>?
     @State private var showingGuide = false
+    @State private var ledgerQuery = ""
     @State private var busy = false
     @State private var feedback: String?
     @State private var errorMessage: String?
@@ -51,6 +52,7 @@ struct WuMindWalletSheet: View {
                                 }
                             }
                             .appList()
+                            .searchable(text: $ledgerQuery, prompt: "流水号、服务商或模型")
                             .navigationTitle("最近账单")
                             .navigationBarTitleDisplayMode(.inline)
                         } label: {
@@ -604,7 +606,7 @@ struct WuMindWalletSheet: View {
                         Text("微信").tag("wechat")
                         Text("支付宝").tag("alipay")
                     }
-                    .pickerStyle(.segmented)
+                    .adaptiveChoiceStyle()
                     .frame(width: 130)
 
                     HStack(spacing: 4) {
@@ -779,12 +781,25 @@ struct WuMindWalletSheet: View {
     @ViewBuilder
     private var ledgerSection: some View {
         if let ledger = store.managedAccountStatus?.ledger, !ledger.isEmpty {
-            Section("最近实时计费与充值流水") {
-                ForEach(ledger.prefix(15)) { entry in
-                    HStack {
+            let term = ledgerQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matching = ledger.filter { entry in
+                term.isEmpty || String(entry.id).contains(term) ||
+                entry.provider.localizedCaseInsensitiveContains(term) ||
+                entry.model.localizedCaseInsensitiveContains(term) ||
+                ledgerTitle(entry).localizedCaseInsensitiveContains(term)
+            }
+            Section("最近账单 · \(matching.count) 笔") {
+                if matching.isEmpty { Text("没有匹配的流水").foregroundStyle(.secondary) }
+                ForEach(matching) { entry in
+                    AppActionRow {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(ledgerTitle(entry))
                                 .font(.subheadline.weight(.medium))
+                            Text("#\(entry.id) · \(entry.createdAt)")
+                                .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                            if !entry.provider.isEmpty {
+                                Text(entry.provider).font(.footnote).foregroundStyle(.secondary)
+                            }
                             if entry.kind == "chat" {
                                 Text("输入 \(entry.promptTokens) · 输出 \(entry.completionTokens + entry.reasoningTokens) Tokens")
                                     .font(.caption2)

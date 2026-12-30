@@ -101,6 +101,7 @@ struct WeeklyPlannerView: View {
     @State private var deptOwnerFilter: String = ""
     @State private var changingPassword = false
     @State private var showingWorkLogImport = false
+    @State private var makingBrief = false
     @State private var editorContext: WorkEditorContext?
     @State private var workToDelete: WeeklyWork?
     @State private var confirmingSignOut = false
@@ -175,6 +176,12 @@ struct WeeklyPlannerView: View {
                     }
 
                     if store.isWeeklyPlannerSignedIn && me?.approved == true {
+                        if activeTab != .hours {
+                            Button { makingBrief = true } label: {
+                                Label("制作周报与 PPT", systemImage: "rectangle.on.rectangle")
+                            }.accessibilityIdentifier("weekly.brief")
+                        }
+
                         Button {
                             activeTab = .history
                         } label: {
@@ -209,6 +216,10 @@ struct WeeklyPlannerView: View {
             }
         }
         .navigationDestination(isPresented: $changingPassword) { SatOpsLoginForm() }
+        .sheet(isPresented: $makingBrief) {
+            WeeklyBriefView(week: weekKey, owner: me?.userID ?? "", epoch: store.weeklyPlannerSessionEpoch)
+                .id("\(store.weeklyPlannerSessionEpoch)-\(me?.userID ?? "")")
+        }
         .sheet(isPresented: $showingWorkLogImport) {
             WeeklyWorkLogImportSheet(weekKey: weekKey)
         }

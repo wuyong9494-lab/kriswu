@@ -20,6 +20,7 @@ struct WuMindVirtualStudioSheet: View {
     @State private var selectedShotID: UUID?
     @State private var selectedSceneID: UUID?
     @State private var loreConflicts: [WuMindLoreConflict] = []
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var newForeshadowTitle = ""
 
     private var activeShot: WuMindDramaShot? {
@@ -49,7 +50,7 @@ struct WuMindVirtualStudioSheet: View {
                             Text(tab.rawValue).tag(tab)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .studioChoiceStyle()
                     .padding(.horizontal, 14)
 
                     ScrollView {
@@ -64,6 +65,7 @@ struct WuMindVirtualStudioSheet: View {
                     }
                 }
             }
+            .studioEditorKeyboard()
             .navigationTitle("智能导演工作室")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -441,20 +443,19 @@ struct WuMindVirtualStudioSheet: View {
             .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 12))
         }
 
-        // Add foreshadow
-        HStack {
-            TextField("新增跨集伏笔（如：缺角玉玺下落）", text: $newForeshadowTitle)
-                .font(.caption)
-                .padding(8)
-                .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 8))
+        (textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))) {
+            TextField("新增跨集伏笔", text: $newForeshadowTitle, axis: .vertical)
+                .lineLimit(1...4)
+                .font(.body)
+                .padding(10)
+                .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
             Button("添加") {
                 dramaStore.addForeshadow(title: newForeshadowTitle)
                 newForeshadowTitle = ""
             }
-            .font(.caption.weight(.bold))
-            .foregroundStyle(.black)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
+            .buttonStyle(.borderedProminent)
+            .frame(minHeight: 44)
+            .disabled(newForeshadowTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         ForEach(dramaStore.project.storyBible.foreshadows) { f in
             HStack {

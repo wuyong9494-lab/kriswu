@@ -11,14 +11,17 @@ struct ArenaMenuScreen<Content: View>: View {
     let title: String
     let onClose: () -> Void
     var scrollContent = true
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.dynamicTypeSize) private var textSize
     @ViewBuilder var content: Content
     var body: some View {
         ZStack {
             ArenaMenuTheme.canvas.ignoresSafeArea()
-            VStack(spacing: 12) {
+            VStack(spacing: verticalSize == .compact ? 6 : 12) {
                 HStack {
                     Text(title)
-                        .font(DS.Font.title)
+                        .font(verticalSize == .compact && !textSize.isAccessibilitySize ? DS.Font.headline : DS.Font.title)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button { ArenaSound.shared.menu(.uiBack); onClose() } label: {
@@ -27,11 +30,17 @@ struct ArenaMenuScreen<Content: View>: View {
                         .buttonStyle(ArenaMenuButtonStyle()).accessibilityLabel("关闭\(title)")
                 }
                 if scrollContent {
-                    ScrollView { content.frame(maxWidth: 720).frame(maxWidth: .infinity) }
+                    ScrollView {
+                        content.frame(maxWidth: 720).frame(maxWidth: .infinity)
+                            .padding(.bottom, DS.Space.m)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
                 } else {
                     content.frame(maxWidth: 720).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            }.padding(DS.Space.m)
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, verticalSize == .compact ? DS.Space.xs : DS.Space.m)
         }
         .foregroundStyle(.white)
         .modifier(ArenaLandscape())

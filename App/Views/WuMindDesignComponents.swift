@@ -192,6 +192,7 @@ struct AppSectionCard<Content: View>: View {
                     .font(WuMindStudioTheme.Typo.meta)
                     .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             }
+            if title?.isEmpty == false { Divider().accessibilityHidden(true) }
             content()
         }
         .padding(DS.Space.m)
@@ -221,8 +222,8 @@ struct AppPrimaryCTA: View {
     }
 
     var body: some View {
-        let bg = useMonochromeWhite ? WuMindStudioTheme.klingLimeStart : tint
-        let fg = useMonochromeWhite ? Color.black : Color.white
+        let bg = useMonochromeWhite ? DS.Palette.accentFill : tint
+        let fg = Color.white
         Button {
             guard !isLoading && !isDisabled else { return }
             Haptics.tap()
@@ -245,7 +246,7 @@ struct AppPrimaryCTA: View {
             .foregroundStyle(fg)
             .padding(.vertical, 9)
             .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 48)
             .background(
                 (isDisabled || isLoading ? bg.opacity(0.42) : bg),
                 in: RoundedRectangle(cornerRadius: 11, style: .continuous)

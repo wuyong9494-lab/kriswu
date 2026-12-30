@@ -84,6 +84,7 @@ struct WuMindCustomizationsSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .appBackground()
+            .studioEditorKeyboard()
             .navigationTitle("定制中心")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -119,7 +120,7 @@ struct WuMindCustomizationsSheet: View {
                         .accessibilityIdentifier("wumind.custom.tab.\(mode.rawValue)")
                 }
             }
-            .pickerStyle(.segmented)
+            .studioChoiceStyle()
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
@@ -284,7 +285,7 @@ struct WuMindCustomizationsSheet: View {
                 }
             }
             .appList()
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle("配置连接器")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -565,7 +566,7 @@ private struct WuMindQuickSkillEditorSheet: View {
                 }
             }
             .appList()
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle(existing == nil ? "新建自定义 Skill" : "编辑 Skill")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -852,7 +853,7 @@ private struct WuMindProjectEditorSheet: View {
                 }
             }
             .appList()
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle(existing == nil ? "新建项目空间" : "编辑项目空间")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1319,7 +1320,7 @@ private struct WuMindScheduleEditorSheet: View {
                             Text(m.displayTitle).tag(m)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .studioChoiceStyle()
                 }
 
                 Section {
@@ -1328,7 +1329,7 @@ private struct WuMindScheduleEditorSheet: View {
                             Text(k.rawValue).tag(k)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .studioChoiceStyle()
 
                     switch cadenceKind {
                     case .once:
@@ -1427,7 +1428,7 @@ private struct WuMindScheduleEditorSheet: View {
                 }
             }
             .appList()
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle(existing == nil ? "新建定时任务" : "编辑定时任务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1520,7 +1521,7 @@ struct WuMindSettingsSheet: View {
                     NavigationLink {
                         Form { memorySection }
                             .appList()
-                            .scrollDismissesKeyboard(.interactively)
+                            .studioEditorKeyboard()
                             .navigationTitle("个性化与记忆")
                     } label: {
                         HStack(spacing: DS.Space.s) {
@@ -1652,7 +1653,7 @@ struct WuMindSettingsSheet: View {
                     Text(ch.title).tag(ch)
                 }
             }
-            .pickerStyle(.segmented)
+            .studioChoiceStyle()
 
             Button {
                 dismiss()

@@ -17,6 +17,24 @@ private final class HoursDesk: ObservableObject {
     @Published var share: Share?
     @Published var loaded = false
     @Published var table: Report?
+    @Published var archive: ArchiveRequest?
+    struct ArchiveRequest: Identifiable {
+        let id = UUID()
+        let source: Item?
+    }
+
+    func authorizeArchive(_ request: ArchiveRequest, workspace: WeeklyPlannerWorkspace) async throws -> DutyHoursConnection {
+        guard let client = connection, loaded, !busy, archive?.id == request.id,
+              request.source?.id == activeID else { throw Item.Failure.permission }
+        try client.validate()
+        let started = session
+        guard await workspace.confirmHoursMembership() else { throw Item.Failure.permission }
+        guard started == session, archive?.id == request.id else { throw CancellationError() }
+        try await client.verifyAccess()
+        try client.validate()
+        guard started == session, archive?.id == request.id, !Task.isCancelled else { throw CancellationError() }
+        return client
+    }
     struct Report: Identifiable {
         let id = UUID()
         let snapshot: Item
@@ -34,6 +52,7 @@ private final class HoursDesk: ObservableObject {
     struct Share: Identifiable {
         let id = UUID()
         let content: Any
+        var onExported: (@MainActor @Sendable () -> Void)? = nil
     }
 
     var active: Item? { tasks.first { $0.id == activeID } }
@@ -55,6 +74,7 @@ private final class HoursDesk: ObservableObject {
         tasks = []
         activeID = nil
         table = nil
+        archive = nil
         preview = nil
         changes = nil
         share = nil
@@ -288,7 +308,19 @@ private final class HoursDesk: ObservableObject {
                     return
                 }
             }
-            share = Share(content: file)
+            // Cancelling a share must not erase an earlier "changed" warning.
+            share = Share(content: file, onExported: { [weak self] in
+                guard let self, self.session == workingSession, self.activeID == snapshot.id,
+                      let index = self.tasks.firstIndex(where: { $0.id == snapshot.id }),
+                      self.tasks[index].matchesForExport(snapshot) else { return }
+                do {
+                    try client.validate()
+                    var current = self.tasks[index]
+                    current.rememberDelivery()
+                    try DutyHoursFiles.save(current, scope: client.scope)
+                    self.tasks[index] = current
+                } catch { self.handle(error) }
+            })
         } catch { if started == presentation { cleanup(); handle(error) } }
     }
 
@@ -398,6 +430,10 @@ private final class HoursDesk: ObservableObject {
         guard !task.awaitingTransfer, activeID == task.id, await perform("status"),
               let latest = active, latest.id == task.id else { return }
         guard !latest.pending.isEmpty else { problem = "已收齐，无需再催报。"; return }
+        guard latest.pending == task.pending else {
+            problem = "待交名单刚刚更新，请重新核对后再分享。"
+            return
+        }
         invite(latest, .remind)
     }
 
@@ -429,7 +465,7 @@ private final class HoursDesk: ObservableObject {
             case .share, .remind:
                 let message = task.invitationMessage(address: address, reminder: action == .remind)
                 let notice = task.migratedToWeChat == true ? "填报链接已更新，已交同事无需重填。\n" : ""
-                let guidance = task.useWeChat == true ? notice + "微信试填 · 仅用模拟数据。首次确认访问后，如提示恢复邀请，请返回群聊再点一次本链接。\n" : ""
+                let guidance = task.useWeChat == true ? notice + "微信试填 · 仅用模拟数据。首次点「确定访问」后核对姓名和工号。\n" : ""
                 let text = guidance + (action == .remind ? "待交 \(task.pending.count) 人 · " + message : message)
                 // A single plain-text item preserves the link for WeChat. No URL preview fetch.
                 share = Share(content: SharePayload(text, title: task.invitationPeriod + "工时填报",
@@ -549,7 +585,16 @@ struct DutyHoursView: View {
                 }
             }
             #endif
-            HoursNotice(text: "仅本机保留原表。完成收集及导出前请勿卸载或换设备。", icon: "lock")
+            if desk.loaded && !AppStore.isDemo {
+                Button {
+                    desk.archive = .init(source: nil)
+                } label: {
+                    Label("打开加密归档", systemImage: "lock.doc")
+                }
+                .hoursRow(20, vertical: 10).disabled(desk.busy)
+                .accessibilityIdentifier("hours.archive.open")
+            }
+            HoursNotice(text: "原表保存在本机。换机前请结束收集，在任务菜单保存加密归档。", icon: "lock")
                 .hoursRow(20, vertical: 14)
         }
         .listStyle(.plain)
@@ -696,7 +741,12 @@ struct DutyHoursView: View {
         .sheet(isPresented: Binding(get: { desk.preview != nil }, set: { if !$0 { desk.preview = nil } })) {
             if let source = desk.preview { HoursPreview(desk: desk, source: source) }
         }
-        .sheet(item: $desk.share, onDismiss: { desk.cleanup() }) { share in ActivityView(items: [share.content]) }
+        .sheet(item: $desk.archive) { request in
+            HoursArchiveSheet(request: request, desk: desk, workspace: workspace)
+        }
+        .sheet(item: $desk.share, onDismiss: { desk.cleanup() }) { share in
+            HoursShareSheet(content: share.content, onExported: share.onExported)
+        }
         .alert("工时填报", isPresented: Binding(get: { desk.problem != nil }, set: { if !$0 { desk.problem = nil } })) {
             Button("知道了", role: .cancel) {}
         } message: { Text(desk.problem ?? "") }
@@ -914,6 +964,16 @@ private struct HoursPreview: View {
                     if let changes = desk.changes {
                         Text("对比上期封存表").font(.headline)
                         Text("新增 \(changes.added) · 移出 \(changes.removed) · 变化 \(changes.changed)")
+                        Text(changes.baseline).font(.subheadline).foregroundStyle(HoursInk.muted)
+                        if !changes.details.isEmpty {
+                            DisclosureGroup("逐项核对人员与项目") {
+                                LazyVStack(alignment: .leading, spacing: 10) {
+                                    ForEach(changes.details.indices, id: \.self) { i in
+                                        Text(changes.details[i]).font(.subheadline).textSelection(.enabled)
+                                    }
+                                }.padding(.top, 8)
+                            }.accessibilityElement(children: .contain).accessibilityIdentifier("hours.rollover.details")
+                        }
                         HoursNotice(text: "仅向本人推荐上月用过且本期仍有效的目录项目，不带入天数。")
                     }
                     Divider()
@@ -974,6 +1034,8 @@ private struct HoursDetail: View {
 
     @State private var jump = UUID()
     @State private var exportSnapshot: DutyHoursCollection?
+    @State private var reminderPreview: DutyHoursCollection?
+    @State private var confirmedReminder: DutyHoursCollection?
     @State private var selectedVersion: Int?
     @State private var search = ""
     @State private var decision: Decision?
@@ -982,7 +1044,7 @@ private struct HoursDetail: View {
     @State private var selected: DutyHoursCollection.Participant?
 
     private enum Filter: String, CaseIterable {
-        case all = "全部", sent = "已交", checked = "已核对", pending = "待交", review = "需核对"
+        case all = "全部", sent = "已交", checked = "已核对", pending = "待交", review = "需核对", updated = "导出后变化"
     }
     private enum Decision: String, Identifiable {
         case close = "结束收集", archive = "删除任务", export = "按原表导出", sendBack = "退回重填"
@@ -995,6 +1057,7 @@ private struct HoursDetail: View {
         case .all: candidates = task.participants
         case .sent: candidates = task.participants.filter { task.submission($0)?.accepted == true }
         case .checked: candidates = task.checked
+        case .updated: candidates = task.updatedAfterDelivery
         case .pending: candidates = task.pending
         case .review: candidates = task.exceptions
         }
@@ -1032,6 +1095,9 @@ private struct HoursDetail: View {
                 Button("查看填报表") { Task { await desk.showTable() } }
                 Button("按原表导出 Excel") { prepareExport() }
                 Button("汇总与原表") { showingInfo = true }
+                if task.status?.closed == true || task.expired {
+                    Button("保存加密归档") { desk.archive = .init(source: task) }
+                }
             }
             if task.status != nil && !task.expired && !task.awaitingTransfer {
                 Button("刷新汇总") { Task { await desk.perform("status") } }
@@ -1041,7 +1107,7 @@ private struct HoursDetail: View {
                         Button("分享邀请卡") { desk.invite(task, .card) }
                         Button("复制群链接") { desk.invite(task, .copy) }
                         if !task.pending.isEmpty {
-                            Button("分享催报通知") { Task { await desk.remind(task) } }
+                            Button("分享催报通知") { previewReminder() }
                         }
                     }
                 }
@@ -1170,6 +1236,25 @@ private struct HoursDetail: View {
             .background(HoursInk.bar, in: RoundedRectangle(cornerRadius: 19))
             .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(HoursInk.accent.opacity(0.12)))
             .shadow(color: Color.black.opacity(0.055), radius: 7, y: 4)
+            if let baseline = task.lastDelivery {
+                let count = task.updatedAfterDelivery.count
+                if count > 0 {
+                    Button { select(.updated) } label: {
+                        Label("上次导出 Excel 后有 \(count) 人变化，查看并重新核对", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.subheadline.weight(.medium)).foregroundStyle(HoursInk.warning)
+                            .frame(minHeight: 44)
+                    }.buttonStyle(.plain).accessibilityIdentifier("hours.delivery.changes")
+                } else {
+                    Text("上次导出 Excel　" + baseline.generatedAt.formatted(date: .abbreviated, time: .shortened))
+                        .font(.footnote).foregroundStyle(HoursInk.muted)
+                }
+            }
+            if task.status?.closed == true || task.expired {
+                Button { desk.archive = .init(source: task) } label: {
+                    Label("保存加密归档", systemImage: "lock.doc")
+                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                }.buttonStyle(.borderless).accessibilityIdentifier("hours.archive.save")
+            }
             if task.useWeChat == true, !task.expired, let recent = task.lastSync {
                 Label("腾讯云收表 · " + recent.formatted(date: .omitted, time: .standard) + " 更新", systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote).foregroundStyle(HoursInk.muted)
@@ -1230,6 +1315,7 @@ private struct HoursDetail: View {
         case .review: return task.exceptions.count
         case .sent: return task.count
         case .checked: return task.checked.count
+        case .updated: return task.updatedAfterDelivery.count
         }
     }
 
@@ -1239,7 +1325,7 @@ private struct HoursDetail: View {
                 AnyLayout(HStackLayout(spacing: 8))
             layout {
                 Menu {
-                    ForEach(Filter.allCases, id: \.self) { value in
+                    ForEach(Filter.allCases.filter { $0 != .updated || task.lastDelivery != nil }, id: \.self) { value in
                         Button("\(value.rawValue) \(filterCount(value))") { select(value) }
                     }
                 } label: {
@@ -1296,7 +1382,7 @@ private struct HoursDetail: View {
                 Button { profile = first } label: { Label("开始核对", systemImage: "arrow.right") }
                     .buttonStyle(HoursPrimary()).accessibilityIdentifier("hours.startReview").hoursDock()
             } else if !task.closed && !task.pending.isEmpty {
-                Button { Task { await desk.remind(task) } } label: {
+                Button { previewReminder() } label: {
                     Label("提醒 \(task.pending.count) 位同事", systemImage: "bell")
                 }
                 .buttonStyle(HoursPrimary()).accessibilityIdentifier("hours.remind").hoursDock()
@@ -1347,6 +1433,12 @@ private struct HoursDetail: View {
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { dock.disabled(desk.busy) }
+        .sheet(item: $reminderPreview, onDismiss: sendReminder) { snapshot in
+            HoursReminderSheet(task: snapshot) {
+                confirmedReminder = snapshot
+                reminderPreview = nil
+            }
+        }
         .sheet(isPresented: $showingInfo) {
             HoursSummarySheet(task: task, selectMonth: focusMonth)
         }
@@ -1368,14 +1460,19 @@ private struct HoursDetail: View {
                 return
             }
             guard task.status != nil, task.status?.closed != true else { return }
+            var quietChecks = 0
             while !Task.isCancelled {
                 if let item = desk.active, item.id == task.id, item.status?.closed != true,
                    Date().timeIntervalSince(item.lastSync ?? .distantPast) >= (item.useWeChat == true ? 12 : 25),
-                   desk.share == nil, desk.problem == nil, desk.table == nil, decision == nil, !extending, profile == nil, !showingInfo {
-                    await desk.perform("status")
+                   desk.share == nil, desk.problem == nil, desk.table == nil, desk.archive == nil, reminderPreview == nil, decision == nil, !extending, profile == nil, !showingInfo {
+                    if await desk.perform("status"), let fresh = desk.active {
+                        quietChecks = fresh.matchesForExport(item) ? min(quietChecks + 1, 8) : 0
+                    }
                 }
                 if desk.active?.closed == true { return }
-                do { try await Task.sleep(nanoseconds: task.useWeChat == true ? 15_000_000_000 : 60_000_000_000) } catch { return }
+                // Keep manual refresh immediate. After an idle minute, slow polling.
+                let seconds: UInt64 = task.useWeChat != true || quietChecks >= 8 ? 60 : quietChecks >= 4 ? 30 : 15
+                do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
             }
         }
         .sheet(item: $desk.table, onDismiss: { desk.cleanup() }) { report in
@@ -1448,6 +1545,24 @@ private struct HoursDetail: View {
             case .export: Text(exportMessage)
             }
         }
+    }
+
+    private func previewReminder() {
+        Task {
+            guard !desk.busy, !task.closed, !task.awaitingTransfer else { return }
+            if Date().timeIntervalSince(task.lastSync ?? .distantPast) > 15 {
+                guard await desk.perform("status") else { return }
+            }
+            guard let latest = desk.active, latest.id == task.id, !latest.closed else { return }
+            guard !latest.pending.isEmpty else { desk.problem = "已收齐，无需再催报。"; return }
+            reminderPreview = latest
+        }
+    }
+
+    private func sendReminder() {
+        guard let snapshot = confirmedReminder else { return }
+        confirmedReminder = nil
+        Task { await desk.remind(snapshot) }
     }
 
     private func prepareExport() {
@@ -1977,4 +2092,233 @@ private struct HoursProjectSheet: View {
 
 extension Notification.Name {
     static let hoursAccountChanged = Notification.Name("duty.hours.account.changed")
+}
+
+/// Separate read-only recovery keeps an old archive from replacing newer
+/// submissions. Neither the original task file nor the Keychain is modified.
+private struct HoursArchiveSheet: View {
+    let request: HoursDesk.ArchiveRequest
+    @ObservedObject var desk: HoursDesk
+    @ObservedObject var workspace: WeeklyPlannerWorkspace
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var recovery = ""
+    @State private var saved = false
+    @State private var picking = false
+    @State private var working = false
+    @State private var errorText: String?
+    @State private var preview: DutyHoursFiles.Archive?
+    @State private var sharing: HoursDesk.Share?
+    @State private var folder: URL?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let preview {
+                        summary(preview)
+                    } else if let source = request.source {
+                        saveForm(source)
+                    } else {
+                        restoreForm
+                    }
+                    if let errorText { HoursNotice(text: errorText) }
+                    if working { ProgressView("正在核对权限与归档…") }
+                }
+                .frame(maxWidth: 620, alignment: .leading)
+                .padding(20)
+                .disabled(working)
+            }
+            .frame(maxWidth: .infinity)
+            .background(HoursInk.paper)
+            .navigationTitle(request.source == nil ? "打开加密归档" : "保存加密归档")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+        }
+        .tint(HoursInk.accent)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+            switch result {
+            case .success(let url): Task { await run(.restore(url)) }
+            case .failure: errorText = "请从「文件」选择完整的 .yonghours 归档。"
+            }
+        }
+        .sheet(item: $sharing, onDismiss: cleanup) { share in ActivityView(items: [share.content]) }
+        .onAppear {
+            if request.source != nil && recovery.isEmpty { recovery = DutyHoursFiles.recoveryCode() }
+        }
+        .onDisappear { cleanup() }
+        .privacySensitive()
+        .overlay {
+            if phase != .active { HoursInk.paper.ignoresSafeArea() }
+        }
+    }
+
+    private func saveForm(_ item: DutyHoursCollection) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(item.invitationPeriod + "工时").font(.title2.bold())
+            Text("已交 \(item.count)/\(item.participants.count) 人 · 需核对 \(item.exceptions.count) 人")
+            if item.expired && item.status?.closed != true {
+                HoursNotice(text: "在线保存期已结束。归档仅包含最后一次收到的记录。")
+            }
+            Text("包含原表、最后一次汇总和对应 Excel。不含群链接及登录凭据。")
+                .foregroundStyle(HoursInk.muted)
+            Divider()
+            Text("先单独保存恢复码").font(.headline)
+            Text(recovery).font(.system(.body, design: .monospaced))
+                .fixedSize(horizontal: false, vertical: true).padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(HoursInk.wash, in: RoundedRectangle(cornerRadius: 14))
+            Button("复制恢复码到本机 · 3 分钟有效") {
+                guard !recovery.isEmpty else { return }
+                UIPasteboard.general.setItems([[UTType.plainText.identifier: recovery]],
+                                             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(180)])
+                ToastCenter.shared.show("请保存到自己的密码管理器", style: .success)
+            }.frame(minHeight: 44)
+            HoursNotice(text: "每份归档有独立恢复码，关闭后无法找回。请勿与文件放在一起或发到群里。", icon: "lock")
+            Toggle("已单独保存恢复码", isOn: $saved)
+            Button("保存加密归档") { Task { await run(.save(item)) } }
+                .buttonStyle(HoursPrimary()).disabled(!saved || recovery.isEmpty)
+        }
+    }
+
+    private var restoreForm: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("恢复历史汇总").font(.title2.bold())
+            Text("请用原收表账号打开 .yonghours 文件。归档仅供查阅和提取，不会覆盖本机任务或重新开放填报。")
+                .foregroundStyle(HoursInk.muted)
+            SecureField("粘贴该归档的恢复码", text: $recovery)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(14).background(HoursInk.wash, in: RoundedRectangle(cornerRadius: 14))
+            Button("选择加密归档") { picking = true }
+                .buttonStyle(HoursPrimary()).disabled(recovery.isEmpty)
+        }
+    }
+
+    private func summary(_ file: DutyHoursFiles.Archive) -> some View {
+        let item = file.snapshot
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(item.invitationPeriod + "工时").font(.title2.bold())
+            Label("归档校验通过 · 只读", systemImage: "lock.shield").foregroundStyle(HoursInk.success)
+            Text(file.date.formatted(date: .abbreviated, time: .shortened))
+            Text("已交 \(item.count)/\(item.participants.count) 人 · 需核对 \(item.exceptions.count) 人")
+            ForEach(item.months.indices, id: \.self) { index in
+                Text(item.monthSummary(index)).monospacedDigit()
+            }
+            HoursNotice(text: "提取后为普通 Excel，含个人填报信息。请仅保存至获授权的位置。", icon: "lock")
+            Button("提取汇总 Excel") { Task { await run(.extract(file, false)) } }.buttonStyle(HoursPrimary())
+            Button("提取空白原表") { Task { await run(.extract(file, true)) } }.frame(minHeight: 44)
+        }
+    }
+
+    private enum Operation: Sendable {
+        case save(DutyHoursCollection), restore(URL), extract(DutyHoursFiles.Archive, Bool)
+    }
+
+    @MainActor private func run(_ operation: Operation) async {
+        guard !working else { return }
+        working = true
+        errorText = nil
+        defer { working = false }
+        var generated: URL?
+        do {
+            let client = try await desk.authorizeArchive(request, workspace: workspace)
+            let code = recovery
+            switch operation {
+            case .restore(let url):
+                let value = try await Task.detached(priority: .userInitiated) {
+                    try DutyHoursFiles.restoreArchive(url, scope: client.scope, code: code)
+                }.value
+                try client.validate()
+                guard request.id == desk.archive?.id, !Task.isCancelled else { throw CancellationError() }
+                preview = value
+                recovery = ""
+            case .save(let item):
+                generated = try await Task.detached(priority: .userInitiated) {
+                    try DutyHoursFiles.archive(item, scope: client.scope, code: code)
+                }.value
+            case .extract(let file, let original):
+                generated = try await Task.detached(priority: .userInitiated) {
+                    try DutyHoursFiles.extract(file, original: original)
+                }.value
+            }
+            if let generated {
+                try client.validate()
+                guard request.id == desk.archive?.id, !Task.isCancelled else { throw CancellationError() }
+                folder = generated.deletingLastPathComponent()
+                sharing = .init(content: generated)
+            }
+        } catch {
+            if let generated { try? FileManager.default.removeItem(at: generated.deletingLastPathComponent()) }
+            if let failure = error as? DutyHoursCollection.Failure,
+               failure == .permission || failure == .account || failure == .server {
+                if request.id == desk.archive?.id { desk.handle(failure) }
+                return
+            }
+            errorText = (error as? LocalizedError)?.errorDescription ?? "归档操作未完成，请检查网络、文件和剩余空间后重试。"
+        }
+    }
+
+    private func cleanup() {
+        if let folder { try? FileManager.default.removeItem(at: folder) }
+        folder = nil
+    }
+}
+
+
+private struct HoursShareSheet: UIViewControllerRepresentable {
+    let content: Any
+    let onExported: (@MainActor @Sendable () -> Void)?
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let sheet = UIActivityViewController(activityItems: [content], applicationActivities: nil)
+        if let onExported {
+            sheet.completionWithItemsHandler = { _, completed, _, error in
+                guard completed, error == nil else { return }
+                Task { @MainActor in onExported() }
+            }
+        }
+        return sheet
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+
+private struct HoursReminderSheet: View {
+    let task: DutyHoursCollection
+    let confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        let pending = task.pending
+        let names = pending.filter {
+            search.isEmpty || $0.name.localizedStandardContains(search) || $0.employeeID.localizedStandardContains(search)
+        }
+        NavigationStack {
+            List {
+                Section {
+                    HoursNotice(text: "名单仅供核对。通知只包含月份、截止时间、待交人数和群链接。请在分享时选择对应群聊。", icon: "lock")
+                }
+                ForEach(names) { person in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(person.name).font(.headline)
+                        Text(person.employeeID + (task.submission(person)?.returned == true ? " · 已退回" : " · 未交"))
+                            .font(.subheadline).foregroundStyle(HoursInk.muted)
+                    }
+                }
+                if names.isEmpty { Text("没有符合条件的成员").foregroundStyle(HoursInk.muted) }
+            }
+            .searchable(text: $search, prompt: "姓名或工号")
+            .navigationTitle("待交 \(pending.count) 人")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button("分享催报通知", action: confirm).buttonStyle(HoursPrimary()).hoursDock()
+            }
+        }
+        .tint(HoursInk.accent)
+    }
 }

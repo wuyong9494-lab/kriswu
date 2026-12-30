@@ -35,6 +35,28 @@ public enum SyncPolicy {
     }
 }
 
+/// 只存在于内存。一次批准只对应同一账号、来源和用户看过的日期与改动。
+public struct PendingScheduleReview: Identifiable, Sendable {
+    public let id = UUID()
+    public let changes: [ScheduleChange]
+    private let input: SyncInputIdentity
+    private let created: Date
+
+    public init(input: SyncInputIdentity, changes: [ScheduleChange], now: Date = Date()) {
+        self.input = input
+        self.changes = changes
+        created = now
+    }
+
+    public func valid(for current: SyncInputIdentity, now: Date = Date()) -> Bool {
+        input == current && (0..<900).contains(now.timeIntervalSince(created))
+    }
+
+    public func approves(_ proposal: [ScheduleChange], input: SyncInputIdentity, now: Date = Date()) -> Bool {
+        !proposal.isEmpty && valid(for: input, now: now) && proposal == changes
+    }
+}
+
 // MARK: - 图标
 
 public enum ShiftIcon {

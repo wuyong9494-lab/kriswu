@@ -89,6 +89,7 @@ struct WuMindInChatConnectorsSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .appBackground()
+            .studioEditorKeyboard()
             .navigationTitle("附件与插件")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

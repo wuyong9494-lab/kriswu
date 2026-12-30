@@ -130,6 +130,42 @@ struct WuMindNLDirectorConsoleSheet: View {
     @State private var commandText = ""
     @State private var pendingPlan: WuMindNLDirectorCommandPlan?
     @State private var isParsing = false
+    @State private var askRemote = false
+    @State private var parsingError: String?
+    @State private var pendingRevision: Date?
+    @State private var pendingProjectID: UUID?
+    @State private var parsingTask: Task<Void, Never>?
+
+    private func preview(_ text: String) {
+        guard !isParsing, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let project = dramaStore.project
+        pendingProjectID = project.id
+        pendingRevision = project.updatedAt
+        let plan = WuMindProductionIntelligence.parseNLDirectorCommand(text, project: project)
+        parsingError = nil
+        pendingPlan = plan.actions.isEmpty ? nil : plan
+        askRemote = plan.actions.isEmpty
+    }
+
+    private var projectMatches: Bool {
+        dramaStore.project.id == pendingProjectID && dramaStore.project.updatedAt == pendingRevision
+    }
+
+    private func parseRemotely() {
+        guard !isParsing, projectMatches else { return }
+        let command = commandText
+        isParsing = true
+        parsingTask = Task { @MainActor in
+            defer { isParsing = false }
+            let plan = await dramaStore.previewNLDirectorEdit(command, using: chatStore)
+            guard !Task.isCancelled, command == commandText, projectMatches else { return }
+            if plan.actions.isEmpty {
+                parsingError = "没有得到可应用的改动。请检查通道，或改写指令并重新预览。"
+            } else {
+                pendingPlan = plan
+            }
+        }
+    }
 
     private let quickCommands = [
         "第1镜多留1.5秒",
@@ -146,6 +182,7 @@ struct WuMindNLDirectorConsoleSheet: View {
                     VStack(alignment: .leading, spacing: 14) {
                         inputCard
                         quickChips
+                        if let parsingError { Text(parsingError).font(.callout).foregroundStyle(DS.Palette.warning) }
                         if let plan = pendingPlan {
                             diffPreviewCard(plan)
                         }
@@ -154,6 +191,28 @@ struct WuMindNLDirectorConsoleSheet: View {
                     .padding(14)
                 }
             }
+            .studioEditorKeyboard()
+            .confirmationDialog("允许联网解析这条指令？", isPresented: $askRemote, titleVisibility: .visible) {
+                Button("发送并解析") { parseRemotely() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("本机无法识别。将通过\(chatStore.activeDataDestinationLabel)发送指令、镜头标题、时长和台词，可能产生文本费用。解析后仍需你确认改动。")
+            }
+            .onChange(of: dramaStore.project.updatedAt) { _ in
+                if !projectMatches && (isParsing || pendingPlan != nil || askRemote) {
+                    pendingPlan = nil
+                    askRemote = false
+                    parsingTask?.cancel()
+                    parsingError = "项目已更改，请重新预览。"
+                }
+            }
+            .onChange(of: chatStore.activeDataDestinationLabel) { _ in
+                askRemote = false
+                parsingTask?.cancel()
+                pendingPlan = nil
+            }
+            .onChange(of: chatStore.currentStorageOwnerID) { _ in dismiss() }
+            .onDisappear { parsingTask?.cancel() }
             .navigationTitle("自然语言导演台")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -167,19 +226,20 @@ struct WuMindNLDirectorConsoleSheet: View {
 
     private var inputCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("一句话精确改片（无需翻找复杂菜单）")
+            Text("想改哪一镜？")
                 .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             TextField("例：第3镜太子的特写再保留2秒，或把第2镜台词改为「查！」", text: $commandText, axis: .vertical)
-                .font(.caption)
-                .lineLimit(2...4)
+                .font(.body)
+                .lineLimit(2...6)
                 .padding(10)
                 .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
-            Button {
-                Task {
-                    isParsing = true
-                    pendingPlan = await dramaStore.previewNLDirectorEdit(commandText, using: chatStore)
-                    isParsing = false
+                .disabled(isParsing)
+                .onChange(of: commandText) { text in
+                    if pendingPlan?.originalInstruction != text.trimmingCharacters(in: .whitespacesAndNewlines) { pendingPlan = nil }
+                    parsingError = nil
                 }
+            Button {
+                preview(commandText)
             } label: {
                 Text(isParsing ? "解析中…" : "预览修改方案与费用")
                     .font(.caption.weight(.bold))
@@ -201,9 +261,10 @@ struct WuMindNLDirectorConsoleSheet: View {
                 ForEach(quickCommands, id: \.self) { cmd in
                     Button(cmd) {
                         commandText = cmd
-                        Task { pendingPlan = await dramaStore.previewNLDirectorEdit(cmd, using: chatStore) }
+                        preview(cmd)
                     }
-                    .font(.caption2.weight(.semibold))
+                    .disabled(isParsing)
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(WuMindStudioTheme.officialCyan)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(WuMindStudioTheme.klingTileFill, in: Capsule())
@@ -226,11 +287,16 @@ struct WuMindNLDirectorConsoleSheet: View {
             Text(plan.summary).font(.caption).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             if !plan.actions.isEmpty {
                 Button {
+                    guard projectMatches else {
+                        pendingPlan = nil
+                        parsingError = "当前分镜已更改，请重新预览。"
+                        return
+                    }
                     dramaStore.commitNLDirectorPlan(plan)
                     pendingPlan = nil
                     commandText = ""
                 } label: {
-                    Text("确认应用（自动保存可回滚快照）")
+                    Text("保存快照并应用")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity)
@@ -386,6 +452,7 @@ struct WuMindAssetSearchSheet: View {
             .interactiveDismissDisabled(dramaStore.mediaTransferID != nil)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: dramaStore.project.id) { _ in dismiss() }
+            .studioEditorKeyboard()
             .navigationTitle("素材检索")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -433,7 +500,7 @@ struct WuMindWaveBToolkitSheet: View {
                     .padding(14)
                 }
             }
-            .navigationTitle("进阶制片工具箱 (Wave B)")
+            .navigationTitle("进阶制片")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -613,6 +680,18 @@ struct WuMindRegionEditSheet: View {
         return WuMindWaveBProduction.validateRegionEditSupport(modelID: modelID, klingOfficialDirect: klingDirect)
     }
 
+    private func saveRegion() {
+        let spec = WuMindVideoRegionEditSpec(
+            targetLabel: targetLabel,
+            normX: boxX, normY: boxY, normWidth: boxW, normHeight: boxH,
+            startSeconds: 0, endSeconds: shot.durationSeconds,
+            editInstruction: editInstruction,
+            preserveBackground: true
+        )
+        let res = dramaStore.saveRegionEditSpec(shotID: shot.id, spec: spec, using: chatStore)
+        statusMessage = res.supported ? "已保存局部框选掩码配置。" : (res.reason ?? "已保存，但当前模型暂不支持原生掩码提交。")
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -622,27 +701,17 @@ struct WuMindRegionEditSheet: View {
                         capabilityBanner
                         regionCanvas
                         VStack(alignment: .leading, spacing: 8) {
-                            TextField("目标对象（如：皇帝表情 / 衣服颜色）", text: $targetLabel)
+                            TextField("目标对象，例如衣服颜色", text: $targetLabel)
                                 .font(.caption).padding(10)
                                 .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
-                            TextField("局部修改说明（如：由平静改为震惊皱眉，保持背景与其余人物不变）", text: $editInstruction, axis: .vertical)
+                            TextField("修改说明，例如只改变表情，保持背景不变", text: $editInstruction, axis: .vertical)
                                 .font(.caption).lineLimit(2...4).padding(10)
                                 .background(WuMindStudioTheme.klingTileFill, in: RoundedRectangle(cornerRadius: 10))
                         }
                         if let statusMessage {
                             Text(statusMessage).font(.caption2).foregroundStyle(WuMindStudioTheme.accent)
                         }
-                        Button("保存局部框选配置") {
-                            let spec = WuMindVideoRegionEditSpec(
-                                targetLabel: targetLabel,
-                                normX: boxX, normY: boxY, normWidth: boxW, normHeight: boxH,
-                                startSeconds: 0, endSeconds: shot.durationSeconds,
-                                editInstruction: editInstruction,
-                                preserveBackground: true
-                            )
-                            let res = dramaStore.saveRegionEditSpec(shotID: shot.id, spec: spec, using: chatStore)
-                            statusMessage = res.supported ? "已保存局部框选掩码配置。" : (res.reason ?? "已保存，但当前模型暂不支持原生掩码提交。")
-                        }
+                        Button("保存局部框选", action: saveRegion)
                         .font(.caption.weight(.bold)).foregroundStyle(.black)
                         .frame(maxWidth: .infinity).padding(.vertical, 10)
                         .background(WuMindStudioTheme.klingLimeGradient, in: RoundedRectangle(cornerRadius: 10))
@@ -650,13 +719,12 @@ struct WuMindRegionEditSheet: View {
                     .padding(14)
                 }
             }
-            .navigationTitle("视频内精确局部编辑")
+            .studioEditorKeyboard()
+            .navigationTitle("视频局部编辑")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                        .foregroundStyle(WuMindStudioTheme.accent)
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存", action: saveRegion) }
             }
             .onAppear {
                 if let spec = shot.regionEditSpec {

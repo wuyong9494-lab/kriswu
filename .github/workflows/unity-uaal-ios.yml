@@ -221,7 +221,7 @@ jobs:
       - name: Run ShiftCore and offline release checks
         run: |
           set -euo pipefail
-          swift test --filter "DeepSeekPlanReaderTests|ShareCompletionGateTests|PassPlan|WuMind|AIProvider|AIImage|AILiveProtocol|AISpeech|Duty"
+          swift test --filter "DeepSeekPlanReaderTests|ShareCompletionGateTests|PassPlan|WuMind|AIProvider|AIImage|AILiveProtocol|AISpeech|Duty|WeeklyBrief|Swap|Schedule|BackupArchive"
           python3 -B -m unittest discover -s scripts -p 'test_*wumind*.py'
 
       - name: Generate Xcode project (lean pure-Swift ShiftReminder, zero Unity/Duel)
@@ -259,7 +259,7 @@ jobs:
           NEXT_BUILD=$(python3 -B scripts/wumind_apple_delivery.py next)
           [[ "$NEXT_BUILD" =~ ^[1-9][0-9]*$ ]]
           echo "TARGET_BUILD=$NEXT_BUILD" >> "$GITHUB_ENV"
-          echo "ShiftReminder 1.2 ($NEXT_BUILD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "ShiftReminder 2.0 ($NEXT_BUILD)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sign and upload Testing once
         if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight
@@ -287,7 +287,7 @@ jobs:
               DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
               CODE_SIGN_STYLE=Automatic \
               DEFAULT_SITE_URL="$SITE_URL" \
-              MARKETING_VERSION="1.2" \
+              MARKETING_VERSION="2.0" \
               CURRENT_PROJECT_VERSION="$TARGET_BUILD" > "$RUNNER_TEMP/archive.log" 2>&1
           }
           # The hosted runner has no persistent Development identity. For the

@@ -39,6 +39,11 @@ struct ArenaHomeView: View {
     @State private var partySize = 2
     @State private var friends = ArenaFriends.load()
     @State private var friendName = ""
+    @State private var removingFriend: ArenaFriend?
+    @State private var roomIssue: String?
+    @Environment(\.dynamicTypeSize) private var textSize
+    @FocusState private var socialInput: SocialInput?
+    private enum SocialInput: Hashable { case friend, room }
     @State private var roomCode = ""
     /// 排位赛（只打 3v3，按段位加减排位分）
     @AppStorage("arena.ranked") private var ranked = false
@@ -63,6 +68,35 @@ struct ArenaHomeView: View {
     enum Sheet: String, Identifiable {
         case brawlers, modes, loadout, road, together, season, settings, friends, party, shop, diagnostics, sample, threeHeroes, resources
         var id: String { rawValue }
+    }
+
+    private var resourceStatusText: String {
+        if resourcePack.importing {
+            let fraction = resourcePack.progress.isFinite ? max(0, min(1, resourcePack.progress)) : 0
+            return "准备资源 · \(Int(fraction * 100))%"
+        }
+        if resourcePack.preparingResources { return "检查内置资源…" }
+        return resourcePack.lobbySceneError == nil ? "游戏资源未就绪，查看并重试" : "大厅动画未加载，查看并重试"
+    }
+
+    @ViewBuilder private var lobbyStatus: some View {
+        if let notice = growth.saveNotice ?? records.saveNotice {
+            Button { sheet = .settings } label: {
+                Label(notice, systemImage: "externaldrive.badge.exclamationmark")
+                    .font(.callout).padding(10).foregroundStyle(.white)
+                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain).frame(maxWidth: 440).padding(.top, 52)
+        } else if resourcePack.preparingResources || resourcePack.error != nil || resourcePack.lobbySceneError != nil {
+            Button { sheet = .resources } label: {
+                HStack(spacing: 8) {
+                    if resourcePack.preparingResources { ProgressView().tint(.white) }
+                    else { Image(systemName: "exclamationmark.circle") }
+                    Text(resourceStatusText)
+                        .font(.caption).multilineTextAlignment(.leading)
+                }.foregroundStyle(.white).padding(10)
+                    .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+            }.buttonStyle(.plain).frame(maxWidth: 300).padding(.top, 52)
+        }
     }
 
     private var progress: ArenaProgress { growth.progress }
@@ -182,24 +216,7 @@ struct ArenaHomeView: View {
                 }.position(composition.equipmentCenter)
                 inviteButton(composition: composition)
             }
-            .overlay(alignment: .top) {
-                if resourcePack.hasBundledPack,
-                   resourcePack.preparingResources || resourcePack.error != nil || resourcePack.lobbySceneError != nil {
-                    Button { sheet = .resources } label: {
-                        HStack(spacing: 8) {
-                            if resourcePack.preparingResources { ProgressView().tint(.white) }
-                            else { Image(systemName: "exclamationmark.circle") }
-                            Text(resourcePack.preparingResources
-                                 ? "正在准备内置大厅和游戏资源…"
-                                 : resourcePack.lobbySceneError != nil
-                                 ? "大厅动画未加载，查看并重试"
-                                 : "内置资源加载未完成，查看并重试")
-                                .font(.caption).multilineTextAlignment(.leading)
-                        }.foregroundStyle(.white).padding(10)
-                            .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain).frame(maxWidth: 300).padding(.top, 52)
-                }
-            }
+            .overlay(alignment: .top) { lobbyStatus }
         }
         .modifier(ArenaLandscape())
         .toolbar(.hidden, for: .navigationBar)
@@ -231,6 +248,8 @@ struct ArenaHomeView: View {
             await sourceControls.load(store: resourcePack, localization: sourceLocalization, values: request.values)
         }
         .fullScreenCover(item: $sheet, onDismiss: {
+            socialInput = nil
+            roomIssue = nil
             if let entry = pendingBenchmark {
                 pendingBenchmark = nil
                 playing = entry
@@ -1175,9 +1194,9 @@ struct ArenaHomeView: View {
             case .modes: modeList
             case .loadout: skillBoard
             case .road: ArenaTrophyRoad()
-            case .together: togetherList
-            case .friends: friendsBoard
-            case .party: partyBoard
+            case .together: socialPage { togetherList }
+            case .friends: socialPage { friendsBoard }
+            case .party: socialPage { partyBoard }
             case .shop: shopBoard
             case .season: ArenaSeasonSheet()
             case .settings: settingsPanel
@@ -1227,6 +1246,17 @@ struct ArenaHomeView: View {
 
     private var settingsPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
+            ArenaMenuCard {
+                Label("本机存档", systemImage: "externaldrive").font(.headline)
+                Text("奖杯 \(progress.totalTrophies)　·　对战 \(records.tally.played.values.reduce(0, +)) 局")
+                    .font(.body.monospacedDigit())
+                if let message = growth.saveNotice ?? records.saveNotice {
+                    Text(message).foregroundStyle(.yellow)
+                } else {
+                    Text(AppStore.isDemo ? "演示进度不会覆盖你的战绩。" : "更换资源包不会重置战绩和成长进度。")
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                }
+            }
             ArenaMenuCard {
                 Text(ArenaPerfRecorder.identity).font(.caption.monospaced()).textSelection(.enabled)
                 Button("一键连续性能诊断 / 导出") { sheet = .diagnostics }
@@ -1758,58 +1788,76 @@ struct ArenaHomeView: View {
         .disabled(locked != nil)
     }
 
+    private var socialLayout: AnyLayout {
+        textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                              : AnyLayout(HStackLayout(spacing: 10))
+    }
+
+    private func socialPage<Body: View>(@ViewBuilder content: () -> Body) -> some View {
+        ScrollView {
+            content().frame(maxWidth: 630, alignment: .leading)
+                .frame(maxWidth: .infinity).padding(.bottom, 12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") { socialInput = nil }
+            }
+        }
+    }
+
+    private func addFriend() {
+        let trimmed = friendName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let next = friends + [ArenaFriend(id: UUID(), name: trimmed)]
+        guard ArenaFriends.save(next) else { return }
+        friends = next
+        friendName = ""
+        socialInput = nil
+    }
+
     private var friendsBoard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("本机好友名单 · 不代表在线状态，也不会发送好友请求")
-                .font(.caption).foregroundStyle(.white.opacity(0.8))
-            HStack(spacing: 8) {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            Text("仅保存在本机，不会发送好友请求。")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+            socialLayout {
                 TextField("好友的名字", text: $friendName)
-                    .font(.system(size: 16, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .frame(height: 44)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(red: 0.1, green: 0.18, blue: 0.36)))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.black, lineWidth: 3))
-                Button {
-                    let trimmed = friendName.trimmingCharacters(in: .whitespaces)
-                    guard !trimmed.isEmpty else { return }
-                    friends.append(ArenaFriend(id: UUID(), name: trimmed))
-                    ArenaFriends.save(friends)
-                    friendName = ""
-                } label: {
-                    Text("加上").frame(width: 72)
-                }
-                .buttonStyle(ArenaGameButton(face: ArenaGameButton.blue.face, edge: ArenaGameButton.blue.edge, height: 40))
+                    .font(.body).foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(minHeight: 46)
+                    .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                    .focused($socialInput, equals: .friend)
+                    .submitLabel(.done).onSubmit(addFriend)
+                    .accessibilityIdentifier("arena.friend.name")
+                Button("添加", action: addFriend)
+                    .buttonStyle(ArenaMenuButtonStyle())
+                    .disabled(friendName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            ScrollView {
-                VStack(spacing: 8) {
-                    if friends.isEmpty {
-                        Text("还没有好友。加上名字，再约他打双人。房间号在下一页，发给他就行。")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                    ForEach(friends) { friend in
-                        HStack {
-                            Text(friend.name)
-                                .font(.system(size: 18, weight: .black, design: .rounded))
-                                .foregroundStyle(.white)
-                                .arenaOutline(1)
-                            Spacer()
-                            Button("双人") { openRoom(players: 2) }
-                                .buttonStyle(ArenaGameButton(face: ArenaGameButton.green.face, edge: ArenaGameButton.green.edge, height: 36))
-                            Button("删") {
-                                friends.removeAll { $0.id == friend.id }
-                                ArenaFriends.save(friends)
-                            }
-                            .buttonStyle(ArenaGameButton(face: Color(red: 0.85, green: 0.22, blue: 0.22),
-                                                             edge: Color(red: 0.5, green: 0.08, blue: 0.08), height: 36))
+            if friends.isEmpty {
+                Label("添加好友后，可以开双人房间分享房间号。", systemImage: "person.2")
+                    .font(.body).foregroundStyle(.white.opacity(0.8)).padding(.vertical)
+            }
+            ForEach(friends) { friend in
+                socialLayout {
+                    Text(friend.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 12) {
+                        Button("双人") { openRoom(players: 2) }.buttonStyle(ArenaMenuButtonStyle())
+                        Button { removingFriend = friend } label: {
+                            Image(systemName: "trash").frame(width: 44, height: 44)
                         }
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(red: 0.18, green: 0.4, blue: 0.85)))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.black, lineWidth: 3))
+                        .accessibilityLabel("移除" + friend.name)
                     }
                 }
+                .padding(12)
+                .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 14))
             }
+        }
+        .alert(item: $removingFriend) { friend in
+            Alert(title: Text("从本机移除\(friend.name)？"),
+                  primaryButton: .destructive(Text("移除")) {
+                      let next = friends.filter { $0.id != friend.id }
+                      if ArenaFriends.save(next) { friends = next }
+                  }, secondaryButton: .cancel(Text("取消")))
         }
     }
 
@@ -1865,7 +1913,7 @@ struct ArenaHomeView: View {
     /// 组队、和同事打：厚色块，不用系统列表
     private func roomActions(players: Int) -> some View {
         let nick = GameProfile.nickname.isEmpty ? name : GameProfile.nickname
-        return VStack(spacing: 8) {
+        return VStack(spacing: 12) {
             Button {
                 pendingRoom = GameRoom(kind: .arena, mode: .nearbyHost, name: nick, capacity: players)
                 sheet = nil
@@ -1880,23 +1928,35 @@ struct ArenaHomeView: View {
                 Text("加入身边的人").frame(maxWidth: .infinity)
             }
             .buttonStyle(ArenaGameButton(face: ArenaGameButton.blue.face, edge: ArenaGameButton.blue.edge, height: 48))
-            HStack(spacing: 8) {
+            socialLayout {
                 TextField("4 位房间号", text: $roomCode)
                     .keyboardType(.numberPad)
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white))
-                Button("进房间") {
-                    guard let room = RoomCode.parse(roomCode) else {
-                        ToastCenter.shared.show("房间号是 4 位数", style: .warning)
-                        return
-                    }
-                    let count = RoomCode.players(of: room)
-                    pendingRoom = GameRoom(kind: .arena, mode: .remote(code: room), name: nick, capacity: count)
-                    sheet = nil
-                }
-                .buttonStyle(ArenaGameButton(face: ArenaGameButton.yellow.face, edge: ArenaGameButton.yellow.edge, height: 44))
+                    .focused($socialInput, equals: .room)
+                    .font(.title3.monospacedDigit())
+                    .foregroundStyle(Color.black).tint(.blue).padding(12)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                    .onChange(of: roomCode) { _ in roomIssue = nil }
+                    .onSubmit { joinRoom(nickname: nick) }
+                    .accessibilityIdentifier("arena.room.code")
+                Button("进房间") { joinRoom(nickname: nick) }
+                    .buttonStyle(ArenaMenuButtonStyle())
+            }
+            if let roomIssue {
+                Label(roomIssue, systemImage: "exclamationmark.circle")
+                    .font(.callout).foregroundStyle(.yellow)
             }
         }
+    }
+
+    private func joinRoom(nickname: String) {
+        guard let room = RoomCode.parse(roomCode.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            roomIssue = "请输入房主分享的 4 位房间号"
+            socialInput = .room
+            return
+        }
+        socialInput = nil
+        pendingRoom = GameRoom(kind: .arena, mode: .remote(code: room), name: nickname, capacity: RoomCode.players(of: room))
+        sheet = nil
     }
 
     /// 商店：金币、每天三件特惠、全部皮肤和表情。特惠到午夜换一批
@@ -2609,18 +2669,20 @@ private struct ArenaFriend: Codable, Identifiable, Equatable {
     var name: String
 }
 
+@MainActor
 private enum ArenaFriends {
     static let key = "arena.friends"
 
     static func load() -> [ArenaFriend] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let list = try? JSONDecoder().decode([ArenaFriend].self, from: data) else { return [] }
-        return list
+        LocalGameSave.read([ArenaFriend](), key: key, defaults: AppStore.isDemo ? nil : .standard).value
     }
 
-    static func save(_ list: [ArenaFriend]) {
-        guard let data = try? JSONEncoder().encode(list) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+    static func save(_ list: [ArenaFriend]) -> Bool {
+        guard LocalGameSave.write(list, key: key, defaults: AppStore.isDemo ? nil : .standard) else {
+            ToastCenter.shared.show("名单暂时无法保存，请检查设备空间。", style: .warning)
+            return false
+        }
+        return true
     }
 }
 

@@ -1435,7 +1435,7 @@ struct PassPlanView: View {
                 Text("全部（\(rows.count)）").tag(false)
                 Text("仅存疑（\(grouped.doubtful)）").tag(true)
             }
-            .pickerStyle(.segmented)
+            .adaptiveChoiceStyle()
 
             if onlyReview && grouped.doubtful == 0 {
                 Label("没有标黄存疑项，切换到「全部」可查看或修改任意一条计划。", systemImage: "checkmark.circle.fill")

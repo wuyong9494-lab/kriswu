@@ -59,7 +59,10 @@ struct DayRosterView: View {
             if postMatches { return row }
             return matchedNames.isEmpty ? nil : (row.post, matchedNames)
         }
-        let totalPeople = Set(allRows.flatMap(\.names)).count
+        let visiblePeople = Set(rows.flatMap(\.names)).count
+        let off = allRows.filter { $0.post.contains("休") || $0.post.contains("假") || $0.post.contains("差") }
+        let offCount = Set(off.flatMap(\.names)).count
+        let assigned = Set(allRows.filter { row in !off.contains { $0.post == row.post } }.flatMap(\.names)).count
 
         ScrollView {
             LazyVStack(spacing: DS.Space.m) {
@@ -107,7 +110,12 @@ struct DayRosterView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(day.dateText)
                                 .font(DS.Font.headline)
-                            Text(allRows.isEmpty ? "暂无全员排班" : "\(allRows.count) 个岗位 · \(totalPeople) 位值班人员")
+                            if postFilter != .all || !trimmedQuery.isEmpty {
+                                Text("筛选结果 · \(visiblePeople) 人")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DS.Palette.accent)
+                            }
+                            Text(allRows.isEmpty ? "暂无全员排班" : "排班 \(assigned) 人 · 休假或出差 \(offCount) 人")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

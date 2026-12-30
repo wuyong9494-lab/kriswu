@@ -4,6 +4,30 @@ import simd
 import SwiftUI
 import UIKit
 
+/// Owned by a single studio window. A capture must never read another scene's view.
+@MainActor
+final class WuMindSceneCamera: ObservableObject {
+    weak var view: SCNView?
+    var revision: Int?
+    var owner = ""
+    var sceneID: UUID?
+
+    func capture(scene: UUID, revision: Int, owner: String) -> Data? {
+        guard let view, view.window != nil, !view.bounds.isEmpty, view.scene != nil,
+              self.revision == revision, owner == self.owner, sceneID == scene else { return nil }
+        let image = view.snapshot()
+        guard image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = min(1440 / max(image.size.width, image.size.height), image.scale)
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.88) { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+}
+
 /// Metal-backed interactive SceneKit 3D Viewport for WUMIND「AI 3D 空间工坊」.
 /// Renders articulated parametric architecture (palace roofs, columns, dougong, arched gates,
 /// marble bridges, cabinets, modern glass curtain walls, circular stages), real-time Sunny/Snowy/Night
@@ -20,6 +44,7 @@ struct WuMindSpatial3DViewport: UIViewRepresentable {
     let cameraCommandRevision: Int
     let walkDeltaCommand: (id: UUID, dx: Float, dy: Float, dz: Float)?
     var renderContinuously = true
+    var camera: WuMindSceneCamera? = nil
     let onSelectNode: (UUID?) -> Void
     let onPerfUpdate: (Double, Double, Int) -> Void
 
@@ -55,7 +80,15 @@ struct WuMindSpatial3DViewport: UIViewRepresentable {
         context.coordinator.lastFloorFilter = activeFloorFilter
         context.coordinator.lastHideRoofs = hideRoofs
         context.coordinator.lastHideWalls = hideExteriorWalls
+        bindCamera(to: scnView)
         return scnView
+    }
+
+    private func bindCamera(to view: SCNView) {
+        camera?.view = view
+        camera?.revision = sceneRevision
+        camera?.owner = WuMindAccountScopeRegistry.shared.activeOwnerID
+        camera?.sceneID = sceneDoc.id
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: SCNView, context: Context) -> CGSize? {
@@ -72,6 +105,7 @@ struct WuMindSpatial3DViewport: UIViewRepresentable {
 
     func updateUIView(_ scnView: SCNView, context: Context) {
         let c = context.coordinator
+        bindCamera(to: scnView)
         c.onSelectNode = onSelectNode
         c.onPerfUpdate = onPerfUpdate
 

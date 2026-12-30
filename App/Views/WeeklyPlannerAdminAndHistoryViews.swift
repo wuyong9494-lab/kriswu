@@ -77,7 +77,7 @@ struct WeeklyHistoryAndLogsView: View {
                             Text(m.rawValue).tag(m)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .adaptiveChoiceStyle()
 
                     if embedded {
                         Menu {

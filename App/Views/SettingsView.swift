@@ -368,11 +368,15 @@ struct SettingsView: View {
     /// 统一的单色玻璃图标 + 标题 + 右边的状态
     private func row(_ title: String, icon: String, detail: String) -> some View {
         HStack(spacing: DS.Space.s) {
-            IconBadge(icon: icon, size: 30)
-            AppActionRow {
+            IconBadge(icon: icon, size: 32)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(DS.Font.body)
-                Text(detail).font(DS.Font.caption).foregroundStyle(.secondary)
+                if !detail.isEmpty {
+                    Text(detail).font(DS.Font.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .accessibilityElement(children: .combine)
         }
         .padding(.vertical, DS.Space.xxs)
     }
@@ -380,6 +384,7 @@ struct SettingsView: View {
 
     private var syncSummary: String {
         if store.settings.sourceURL.isEmpty { return "未设置" }
+        if store.pendingScheduleReview != nil { return "请到今天页核对排班变更" }
         guard let last = store.settings.lastSync else { return "未同步" }
         return "同步于 " + last.formatted(date: .omitted, time: .shortened)
     }

@@ -12,6 +12,7 @@ struct CalendarView: View {
     @State private var selectedDay: DayKey = .today
     @State private var editing: DayKey?
     @State private var flipForward = true
+    @State private var showingICS = false
     @State private var jumping = false
     @State private var jumpDate = Date()
     @State private var overlayMode: OverlayMode = .mine
@@ -203,6 +204,9 @@ struct CalendarView: View {
                 guard !Task.isCancelled else { return }
                 ToastCenter.shared.show(store.settings.lastSyncMessage ?? (ok ? "已同步" : "同步失败"), style: ok ? .success : .error)
             }
+            .sheet(isPresented: $showingICS) {
+                CalendarShareRange(year: year, month: month)
+            }
             .navigationTitle("排班日历")
             .observeTabRootNavigationDepth(tabID: "calendar")
             .navigationBarTitleDisplayMode(.inline)
@@ -217,8 +221,7 @@ struct CalendarView: View {
                         ShareLink(item: store.monthReport(year: year, month: month)) {
                             Label("分享 / 复制本月统计", systemImage: "square.and.arrow.up")
                         }
-                        ShareLink(item: ScheduleICS(schedule: store.mySchedule, matcher: store.matcher),
-                                  preview: SharePreview("我的排班.ics")) {
+                        Button { showingICS = true } label: {
                             Label("导出日历文件（给家人）", systemImage: "calendar.badge.plus")
                         }
                         Button {
@@ -866,19 +869,66 @@ struct DayEditor: View {
 }
 
 /// 分享出去的 .ics 文件
+private struct CalendarShareRange: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var start: Date
+    @State private var end: Date
+
+    init(year: Int, month: Int) {
+        let first = DayKey(year: year, month: month, day: 1)
+        let next = DayKey(year: year + (month == 12 ? 1 : 0), month: month % 12 + 1, day: 1)
+        _start = State(initialValue: first.date(calendar: .app, hour: 12))
+        _end = State(initialValue: next.adding(days: -1, calendar: .app).date(calendar: .app, hour: 12))
+    }
+
+    var body: some View {
+        let from = DayKey(date: start, calendar: .app)
+        let to = DayKey(date: end, calendar: .app)
+        let schedule = store.mySchedule.filter { $0.key >= from && $0.key <= to }
+        NavigationStack {
+            List {
+                Section("仅包含我的排班 · 北京时间") {
+                    DatePicker("开始", selection: $start, displayedComponents: .date)
+                    DatePicker("结束", selection: $end, displayedComponents: .date)
+                }
+                if from > to {
+                    Text("结束日期不能早于开始日期。")
+                } else if schedule.isEmpty {
+                    Text("这个时段没有可分享的记录。")
+                } else {
+                    ShareLink(item: ScheduleICS(schedule: schedule, matcher: store.matcher, from: from, to: to),
+                              preview: SharePreview("我的排班.ics")) {
+                        Label("分享 \(schedule.count) 条排班", systemImage: "square.and.arrow.up")
+                    }
+                    Section("导出预览") {
+                        ForEach(schedule.keys.sorted(), id: \.self) { date in
+                            LabeledContent(date.description, value: store.matcher.displayName(schedule[date] ?? ""))
+                        }
+                    }
+                }
+            }
+            .environment(\.timeZone, Calendar.app.timeZone)
+            .appList()
+            .navigationTitle("导出排班")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }
+    }
+}
+
 struct ScheduleICS: Transferable {
     let schedule: [DayKey: String]
     let matcher: ShiftMatcher
+    let from: DayKey
+    let to: DayKey
 
     static var transferRepresentation: some TransferRepresentation {
-        // 点了分享才生成（不在每次刷新界面时拼一百多天的文件）
-        FileRepresentation(exportedContentType: .calendarEvent) { item in
-            let today = DayKey.today
-            let text = ICSExport.make(schedule: item.schedule, from: today.adding(days: -7), to: today.adding(days: 120),
+        DataRepresentation(exportedContentType: .calendarEvent) { item in
+            let text = ICSExport.make(schedule: item.schedule, from: item.from, to: item.to,
                                       matcher: item.matcher, calendar: .app)
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("我的排班.ics")
-            try text.data(using: .utf8)?.write(to: url, options: .atomic)
-            return SentTransferredFile(url)
+            return Data(text.utf8)
         }
+        .suggestedFileName { item in "我的排班-\(item.from)-\(item.to).ics" }
     }
 }

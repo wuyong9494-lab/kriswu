@@ -578,9 +578,11 @@ private struct WuMindWorkbenchDirectoryView: View {
 
     var body: some View {
         if matches.isEmpty {
-            Text("没有匹配的工具")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 88)
+            VStack(spacing: DS.Space.xs) {
+                Image(systemName: "magnifyingglass").font(.title2).accessibilityHidden(true)
+                Text("没有匹配的工具").font(.headline)
+                Text("试试图片、视频或文档").font(.callout).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, minHeight: 116)
         } else {
             WuMindWorkbenchStudioGridView(
                 entries: matches,
@@ -613,20 +615,22 @@ private struct WuMindWorkbenchStudioGridView: View {
                     onDismissSearchFocus()
                     entry.action()
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 9) {
                         Image(systemName: entry.icon)
                             .font(.system(size: min(toolIconSize, 29), weight: .medium))
                             .foregroundStyle(WuMindStudioTheme.accent)
-                            .frame(width: 34, height: 44)
+                            .frame(width: 36, height: 38)
+                            .background(WuMindStudioTheme.accent.opacity(0.10),
+                                        in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                             .accessibilityHidden(true)
                         Text(entry.title)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
                     .background(
                         WuMindStudioTheme.cinemaSurface,
                         in: RoundedRectangle(cornerRadius: WuMindStudioTheme.Layout.cardRadius, style: .continuous)

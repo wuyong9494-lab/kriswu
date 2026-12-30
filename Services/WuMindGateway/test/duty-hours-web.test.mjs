@@ -227,7 +227,7 @@ async function employeeWorkflow(t,engine,executablePath,android,monthCount) {
     window.violations = [];
     document.addEventListener("securitypolicyviolation",e=>window.violations.push(e.effectiveDirective));
   });
-  let submissions = 0, drop = false, offline = false;
+  let submissions = 0, drop = false, offline = false, reads = 0;
   await page.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
@@ -239,6 +239,7 @@ async function employeeWorkflow(t,engine,executablePath,android,monthCount) {
       response = new Response(Buffer.from(coverPNG,"base64"), {headers:{"Content-Type":"image/png"}});
     }
     else if (["/v1/hours/form","/v1/hours/submit"].includes(url.pathname)) {
+      if (url.pathname.endsWith("/form")) reads++;
       if (offline) return route.abort();
       const headers = await req.allHeaders();
       if (headers.origin !== origin || (headers.referer && headers.referer !== origin + "/")) problems.push("Unexpected request origin or referrer");
@@ -340,7 +341,7 @@ async function employeeWorkflow(t,engine,executablePath,android,monthCount) {
   await fits();
   await page.emulateMedia({colorScheme:"light"});
   // The last row can scroll above the opaque, safe-area aware action dock.
-  assert.equal(await page.locator(".dock").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
+  assert.equal(await page.locator(".dock").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(251, 252, 255)");
   await fields.last().evaluate(el=>el.scrollIntoView({block:"center"}));
   assert.ok(await fields.last().evaluate(el=>el.getBoundingClientRect().bottom <= document.querySelector(".dock").getBoundingClientRect().top));
   await fields.last().tap();
@@ -479,15 +480,11 @@ async function employeeWorkflow(t,engine,executablePath,android,monthCount) {
   assert.ok(await page.isDisabled("#send"));
   await page.check("#confirm");
   drop = true;
+  const beforeReadback = reads;
   await page.click("#send");
-  await page.waitForSelector("#reload:enabled");
-  assert.ok(await page.isDisabled("#send"));
-  assert.ok(await page.isDisabled("#confirm"));
-  await page.locator("#send").evaluate(button => button.click());
-  assert.equal(submissions,2);
-  page.once("dialog", dialog => dialog.accept());
-  await page.click("#reload");
   await page.waitForSelector("#done");
+  assert.equal(reads,beforeReadback + 1);
+  await page.locator("#send").evaluate(button => button.click());
   assert.equal(submissions,2);
 
   // Upgrade a running task. The link and the existing (pre-upgrade) values survive.
@@ -547,6 +544,8 @@ async function employeeWorkflow(t,engine,executablePath,android,monthCount) {
   assert.ok(await page.locator("#results button").first().isEnabled());
   await page.fill("#catalogSearch","P000");
   assert.ok(await page.locator("#results button").first().isDisabled());
+  await page.fill("#catalogSearch","mlmx");
+  assert.match(await page.innerText("#results"),/目录末项/);
   await page.fill("#catalogSearch","目录末项");
   await page.locator("#results button").click();
   assert.match(await page.innerText("#dayInfo"),/项目期外/);

@@ -28,7 +28,11 @@ struct TileRecords: Codable, Equatable {
 
 @MainActor
 final class TileRecordStore: ObservableObject {
-    static let shared = TileRecordStore()
+    private static let player = TileRecordStore(defaults: .standard)
+    private static let demo = TileRecordStore(defaults: nil)
+    static var shared: TileRecordStore { AppStore.isDemo ? demo : player }
+    private let defaults: UserDefaults?
+    @Published private(set) var saveNotice: String?
     private static let key = "tileGame.records"
 
     @Published private(set) var records: TileRecords
@@ -36,15 +40,23 @@ final class TileRecordStore: ObservableObject {
     @Published private(set) var journey: TileJourney.Progress
     @Published private(set) var dailyAttempts: TileDailyAttempts
 
-    private init() {
-        dailyAttempts = UserDefaults.standard.data(forKey: "tileGame.dailyAttempts.v2")
-            .flatMap { try? JSONDecoder().decode(TileDailyAttempts.self, from: $0) } ?? .init()
-        constellationRecords = UserDefaults.standard.data(forKey: "tileGame.records.v2")
-            .flatMap { try? JSONDecoder().decode(TileRecords.self, from: $0) } ?? TileRecords()
-        journey = UserDefaults.standard.data(forKey: "tileGame.journey.v2")
-            .flatMap { try? JSONDecoder().decode(TileJourney.Progress.self, from: $0) } ?? .init()
-        records = UserDefaults.standard.data(forKey: Self.key)
-            .flatMap { try? JSONDecoder().decode(TileRecords.self, from: $0) } ?? TileRecords()
+    private init(defaults: UserDefaults?) {
+        self.defaults = defaults
+        let daily = LocalGameSave.read(TileDailyAttempts(), key: "tileGame.dailyAttempts.v2", defaults: defaults)
+        let constellation = LocalGameSave.read(TileRecords(), key: "tileGame.records.v2", defaults: defaults)
+        let route = LocalGameSave.read(TileJourney.Progress(), key: "tileGame.journey.v2", defaults: defaults)
+        let classic = LocalGameSave.read(TileRecords(), key: Self.key, defaults: defaults)
+        dailyAttempts = daily.value
+        constellationRecords = constellation.value
+        journey = route.value
+        records = classic.value
+        saveNotice = daily.notice ?? constellation.notice ?? route.notice ?? classic.notice
+    }
+
+    private func persist<Value: Codable>(_ value: Value, key: String) {
+        if !LocalGameSave.write(value, key: key, defaults: defaults) {
+            saveNotice = "本次进度尚未保存，请检查设备空间。"
+        }
     }
 
     func add(_ result: TileRecords.Result, level: TileGame.Level, daily: DayKey?, ruleSet: TileGame.RuleSet = .classic, screenedDaily: Bool = false, planningDaily: Bool = false) {
@@ -64,9 +76,7 @@ final class TileRecordStore: ObservableObject {
             }
         }
         if ruleSet == .classic { records = output } else { constellationRecords = output }
-        if let data = try? JSONEncoder().encode(output) {
-            UserDefaults.standard.set(data, forKey: ruleSet == .classic ? Self.key : "tileGame.records.v2")
-        }
+        persist(output, key: ruleSet == .classic ? Self.key : "tileGame.records.v2")
     }
 
     func trackDailyAttempt(day: DayKey, id: String, game: TileGame, abandoned: Bool = false) {
@@ -74,14 +84,14 @@ final class TileRecordStore: ObservableObject {
         updated.begin(day: day, attemptID: id)
         updated.observe(day: day, attemptID: id, won: game.status == .won,
                         lost: game.status == .lost, toolsUsed: game.toolsUsed > 0, abandoned: abandoned)
-        guard updated != dailyAttempts, let data = try? JSONEncoder().encode(updated) else { return }
+        guard updated != dailyAttempts else { return }
         dailyAttempts = updated
-        UserDefaults.standard.set(data, forKey: "tileGame.dailyAttempts.v2")
+        persist(updated, key: "tileGame.dailyAttempts.v2")
     }
 
     func finish(stage: Int, game: TileGame) {
-        guard journey.record(stage: stage, game: game), let data = try? JSONEncoder().encode(journey) else { return }
-        UserDefaults.standard.set(data, forKey: "tileGame.journey.v2")
+        guard journey.record(stage: stage, game: game) else { return }
+        persist(journey, key: "tileGame.journey.v2")
     }
 
     static func time(_ seconds: Double) -> String {

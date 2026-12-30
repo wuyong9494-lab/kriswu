@@ -7,6 +7,8 @@ struct WuMindCameraControlSheet: View {
     @Binding var control: WuMindCameraControl6Axis
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draft = WuMindCameraControl6Axis.neutral
 
     private var isNativeKlingDirect: Bool {
@@ -17,9 +19,9 @@ struct WuMindCameraControlSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    HStack(spacing: 8) {
+                    (size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))) {
                         WuMindChannelStatusBadge(modelID: modelID, capabilities: officialCapabilities)
-                        Text(isNativeKlingDirect ? "将下发可灵原生 6 轴 camera_control" : "自动转译为专业电影运镜指令")
+                        Text(isNativeKlingDirect ? "可灵原生六轴运镜" : "将转换为运镜提示词")
                             .font(.caption2)
                             .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                         Spacer()
@@ -56,7 +58,7 @@ struct WuMindCameraControlSheet: View {
                             .rotationEffect(.degrees(draft.roll * 2.5))
                             .rotation3DEffect(.degrees(-draft.pan * 3.5), axis: (x: 0, y: 1, z: 0))
                             .rotation3DEffect(.degrees(draft.tilt * 3.5), axis: (x: 1, y: 0, z: 0))
-                            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: draft)
+                            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: draft)
                     }
                     .frame(height: 185)
                     .clipped()
@@ -80,6 +82,13 @@ struct WuMindCameraControlSheet: View {
                         }
                     }
 
+                    HStack {
+                        Text("运镜参数").font(.headline)
+                        Spacer()
+                        Button("恢复固定机位") { draft = .neutral }
+                            .disabled(draft.isNeutral)
+                            .frame(minHeight: 44)
+                    }
                     // 6 sliders
                     VStack(spacing: 14) {
                         axisSlider("水平平移 (H)", subtitle: "左移 / 右移", value: $draft.horizontal)
@@ -128,7 +137,7 @@ struct WuMindCameraControlSheet: View {
 
     private func axisSlider(_ title: String, subtitle: String, value: Binding<Double>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            (size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))) {
                 Text(title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
@@ -141,6 +150,10 @@ struct WuMindCameraControlSheet: View {
                     .foregroundStyle(abs(value.wrappedValue) > 0.05 ? WuMindStudioTheme.officialCyan : WuMindStudioTheme.cinemaTextSecondary)
             }
             Slider(value: value, in: -10...10, step: 1)
+                .accessibilityLabel(title)
+                .accessibilityHint(subtitle)
+                .accessibilityValue(String(format: "%+.0f", value.wrappedValue))
+                .frame(minHeight: 44)
                 .tint(WuMindStudioTheme.officialCyan)
         }
     }

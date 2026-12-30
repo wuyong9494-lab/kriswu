@@ -102,7 +102,7 @@ struct WuMindProfileTabView: View {
 
     private var accountHeroCard: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 14) {
+            AppActionRow {
                 Circle()
                     .fill(WuMindStudioTheme.cinemaElevated)
                     .frame(width: 48, height: 48)
@@ -116,7 +116,7 @@ struct WuMindProfileTabView: View {
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(store.channel == .managed ? "Yong 账户余额" : "自有密钥模式")
+                    Text(store.channel == .managed ? "内置通道" : "自有密钥模式")
                         .font(.footnote)
                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                 }
@@ -137,8 +137,9 @@ struct WuMindProfileTabView: View {
     private func settingsGroup<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {

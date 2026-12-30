@@ -39,7 +39,7 @@ struct ExternalAuthView: View {
                     Picker("登录方式", selection: $method) {
                         ForEach(AuthMethod.allCases) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    .adaptiveChoiceStyle()
                     .onChange(of: method) { _ in
                         errorBanner = nil
                         statusBanner = nil

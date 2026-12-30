@@ -258,6 +258,8 @@ struct WuMindShortDramaView: View {
                 defaultModelID: dramaStore.resolvedManagedVideoModel(for: shot)?.id ?? shot.preferredManagedModelID ?? "",
                 defaultResolution: (shot.preferredResolution ?? dramaStore.project.resolution).rawValue,
                 defaultAspectRatio: dramaStore.project.aspectRatio.rawValue,
+                sourceBilledSeconds: shot.activeTake?.billedSeconds,
+                extensionPricePerSecond: dramaStore.extensionRate(for: shot),
                 onSubmitExtend: { prompt, seconds, lastFrameURI in
                     await dramaStore.extendShot(
                         shotID: shot.id,
@@ -286,6 +288,8 @@ struct WuMindShortDramaView: View {
                 defaultModelID: dramaStore.resolvedManagedVideoModel(for: shot)?.id ?? shot.preferredManagedModelID ?? "",
                 defaultResolution: (shot.preferredResolution ?? dramaStore.project.resolution).rawValue,
                 defaultAspectRatio: dramaStore.project.aspectRatio.rawValue,
+                sourceBilledSeconds: shot.activeTake?.billedSeconds,
+                extensionPricePerSecond: dramaStore.extensionRate(for: shot),
                 onSubmitExtend: { prompt, seconds, lastFrameURI in
                     await dramaStore.extendShot(
                         shotID: shot.id,
@@ -3292,7 +3296,7 @@ private struct WuMindStoryboardShotCard: View {
                     }
                     HStack(spacing: 8) {
                         if shot.hasPendingVideo {
-                            Button("查询原任务") { dramaStore.resumeAllPendingCloudJobs() }
+                            Button("查询原任务") { dramaStore.resumeAllPendingCloudJobs(only: shot.id) }
                                 .buttonStyle(YongSecondaryButtonStyle(compact: true))
                                 .disabled(dramaStore.isResumingPendingJobs)
                         } else if isRealPersonError && isManagedChannel {
@@ -3753,6 +3757,7 @@ struct WuMindShotDetailStudioSheet: View {
     @State private var pickedFirstFrame: PhotosPickerItem?
     @State private var pickedLastFrame: PhotosPickerItem?
     @State private var pickedExtraRef: PhotosPickerItem?
+    @State private var choosingSceneReference = false
 
     private static let quickPresets = [
         "换成近景，台词和声音不变",
@@ -3761,7 +3766,10 @@ struct WuMindShotDetailStudioSheet: View {
         "切换低角度仰拍，增强压迫感",
     ]
 
-    init(initialShotID: UUID, showingAPIConfig: Binding<Bool>) {
+    private let initialJobID: String?
+
+    init(initialShotID: UUID, showingAPIConfig: Binding<Bool>, initialJobID: String? = nil) {
+        self.initialJobID = initialJobID
         self.initialShotID = initialShotID
         self._showingAPIConfig = showingAPIConfig
         self._currentShotID = State(initialValue: initialShotID)
@@ -3802,6 +3810,17 @@ struct WuMindShotDetailStudioSheet: View {
                     let isKeyframing = dramaStore.generatingKeyframeShotID == shot.id
 
                     Form {
+                        if shot.hasPendingVideo {
+                            Section("第 \(dramaStore.project.episodeNumber) 集 · 第 \(idx + 1) 镜") {
+                                Button(dramaStore.isResumingPendingJobs ? "查询中…" : "只查询本镜原任务") {
+                                    dramaStore.resumeAllPendingCloudJobs(only: shot.id)
+                                }
+                                .disabled(isWorking || dramaStore.isResumingPendingJobs)
+                                .accessibilityIdentifier("wumind.drama.querySourceShot")
+                                Text(dramaStore.shotErrorByID[shot.id] ?? dramaStore.lastError ?? "不重新生成。原版保留，新版可在历史中预览。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
                         // 1. Hero 9:16 Stage
                         Section {
                             Picker("预览模式", selection: $stageTab) {
@@ -3809,7 +3828,7 @@ struct WuMindShotDetailStudioSheet: View {
                                     Text(tab.rawValue).tag(tab)
                                 }
                             }
-                            .pickerStyle(.segmented)
+                            .studioChoiceStyle()
 
                             stagePreviewView(shot: shot, character: character)
                         }
@@ -4614,6 +4633,12 @@ struct WuMindShotDetailStudioSheet: View {
                     keepDialogueAndVoice = false
                 }
             }
+            .onChange(of: shot?.hasPendingVideo) { pending in
+                guard pending == false, let take = shot?.takes.last, take.revisionNote == "恢复原任务" else { return }
+                stageTab = .video
+                previewingTakeID = take.id
+                loadTakePreview(take)
+            }
             .onChange(of: shot?.activeTake?.videoFilename) { _ in
                 if let active = shot?.activeTake, previewingTakeID == nil || previewingTakeID == active.id {
                     loadTakePreview(active)
@@ -4629,6 +4654,11 @@ struct WuMindShotDetailStudioSheet: View {
                 handleImagePick(newItem) { b64 in
                     dramaStore.updateShotEndKeyframeImage(shotID: currentShotID, jpegBase64: b64)
                     pickedLastFrame = nil
+                }
+            }
+            .sheet(isPresented: $choosingSceneReference) {
+                WuMindSceneReferencePicker { data, _ in
+                    dramaStore.addExtraReferenceImage(base64: data.base64EncodedString(), for: currentShotID)
                 }
             }
             .onChange(of: pickedExtraRef) { newItem in
@@ -4733,6 +4763,11 @@ struct WuMindShotDetailStudioSheet: View {
     private func takeHistorySection(shot: WuMindDramaShot, estimate: Double) -> some View {
         Group {
             Section("首尾帧衔接与多主体要素（最多 4 张）") {
+                Button { choosingSceneReference = true } label: {
+                    Label("从 3D 视角添加参考图", systemImage: "cube")
+                }
+                .disabled(shot.extraReferenceImagesBase64.count >= 4)
+                .accessibilityIdentifier("wumind.shot.reference3d")
                 HStack(spacing: 8) {
                     Button {
                         dramaStore.swapFirstAndLastFrame(for: shot.id)
@@ -4996,7 +5031,10 @@ struct WuMindShotDetailStudioSheet: View {
         draftSFXCue = shot.sfxCue
         reshootInstruction = ""
         keepDialogueAndVoice = true
-        if let active = shot.activeTake {
+        let original = currentShotID == initialShotID ? initialJobID.flatMap { job in
+            shot.takes.first { !$0.videoFilename.isEmpty && $0.gatewayJobID == job }
+        } : nil
+        if let active = original ?? shot.activeTake {
             previewingTakeID = active.id
             stageTab = .video
             loadTakePreview(active)
@@ -5266,6 +5304,7 @@ struct WuMindShortDramaAPISheet: View {
                 }
             }
             .appList()
+            .studioEditorKeyboard()
             .navigationTitle("短剧官方视频接口")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -5370,7 +5409,7 @@ struct WuMindCharacterEditorSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(WuMindStudioTheme.cinemaBG)
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle("编辑角色：\(character.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -5490,7 +5529,7 @@ private struct WuMindNextEpisodeSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(WuMindStudioTheme.cinemaBG)
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle("续写第 \(nextEpNum) 集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -5976,6 +6015,7 @@ private struct WuMindImportScriptSheet: View {
                 .padding(16)
             }
             .background(WuMindStudioTheme.cinemaBG)
+            .studioEditorKeyboard()
             .navigationTitle("导入脚本")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -6449,6 +6489,7 @@ private struct WuMindScriptModelPickerSheet: View {
                 }
             }
             .modifier(WuMindScriptModelSearchableModifier(isManaged: chatStore.channel == .managed, query: $query))
+            .studioEditorKeyboard()
             .navigationTitle("选择编剧 / 扩写模型")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

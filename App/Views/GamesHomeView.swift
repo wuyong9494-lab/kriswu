@@ -20,6 +20,7 @@ struct GamesHomeView: View {
 
     var body: some View {
         ScrollView {
+            let split = typeSize < .xxLarge
             LazyVStack(spacing: DS.Space.m) {
                 if !GameProfile.nickname.isEmpty {
                     Label(GameProfile.nickname, systemImage: "person.crop.circle")
@@ -27,6 +28,7 @@ struct GamesHomeView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: split ? 330 : 600), spacing: DS.Space.m)], spacing: DS.Space.m) {
                 // 多人战术乱斗：勇者乱斗
                 Button {
                     Haptics.tap()
@@ -55,6 +57,7 @@ struct GamesHomeView: View {
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityIdentifier("games.tiles")
+                }
             }
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.m)
@@ -113,10 +116,11 @@ struct GamesHomeView: View {
         }
         .foregroundStyle(.white)
         .padding(DS.Space.m)
-        .frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 166, alignment: .leading)
         .background {
             Image(backgroundImageName).resizable().scaledToFill()
-                .overlay(Color.black.opacity(0.62))
+                .overlay(LinearGradient(colors: [.black.opacity(0.82), .black.opacity(0.54)],
+                                        startPoint: .bottomLeading, endPoint: .topTrailing))
                 .accessibilityHidden(true)
         }
         .clipShape(RoundedRectangle(cornerRadius: DS.Radius.l))

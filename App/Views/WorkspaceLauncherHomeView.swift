@@ -107,23 +107,40 @@ struct WorkspaceLauncherHomeView: View {
     private func workspace(_ title: String, symbol: String, id: String, tint: Color,
                            height: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: DS.Space.m) {
-                Image(systemName: symbol)
-                    .font(.system(size: 40, weight: .medium))
-                    .frame(width: 80, height: 80)
-                    .foregroundStyle(tint)
-                    .background(tint.opacity(0.10), in: Circle())
-                    .accessibilityHidden(true)
+            let isDuty = id == "onDuty"
+            let ink = isDuty ? Color.white : DS.Palette.textPrimary
+            let shape = RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
+            VStack(alignment: .leading, spacing: DS.Space.l) {
+                HStack {
+                    Image(systemName: symbol)
+                        .font(.title.weight(.medium))
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.title3.weight(.medium))
+                }
+                .foregroundStyle(isDuty ? .white : tint)
+                .accessibilityHidden(true)
                 Text(title)
-                    .font(.title.weight(.semibold))
-                    .foregroundStyle(DS.Palette.textPrimary)
-                    .multilineTextAlignment(.center)
+                    .font(.largeTitle.weight(.bold))
+                    .foregroundStyle(ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(DS.Space.l)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.xl))
-            .overlay(RoundedRectangle(cornerRadius: DS.Radius.xl).strokeBorder(DS.Palette.hairline))
+            .padding(DS.Space.xl)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+            .background {
+                ZStack {
+                    if isDuty {
+                        LinearGradient(colors: [Color(light: 0x294C94, dark: 0x243E79),
+                                                Color(light: 0x192D56, dark: 0x152747)],
+                                       startPoint: .topTrailing, endPoint: .bottomLeading)
+                    } else {
+                        DS.Palette.cardSurface
+                    }
+                    YongOrbit(tint: isDuty ? Color(light: 0xFFDEA5, dark: 0xFFDEA5) : tint,
+                              phase: isDuty ? 0.73 : 0.55)
+                }.clipShape(shape)
+            }
+            .overlay(shape.strokeBorder(DS.Palette.hairline, lineWidth: 0.6))
             .contentShape(RoundedRectangle(cornerRadius: DS.Radius.xl))
         }
         .buttonStyle(PressableStyle())

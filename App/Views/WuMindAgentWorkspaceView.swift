@@ -1,5 +1,6 @@
 import ReplayKit
 import SwiftUI
+import UIKit
 import WebKit
 
 /// Unified WUMIND Project & Autonomous Agent OS Workspace.
@@ -98,6 +99,7 @@ struct WuMindAgentWorkspaceView: View {
             .frame(maxWidth: .infinity)
         }
         .appBackground()
+        .studioEditorKeyboard()
         .navigationTitle("项目与智能体")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -348,7 +350,7 @@ struct WuMindAgentWorkspaceView: View {
                         ForEach(latestGraph.nodes) { node in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
-                                    Text(node.title).font(DS.Font.caption.weight(.semibold)).lineLimit(1)
+                                    Text(node.title).font(DS.Font.caption.weight(.semibold)).lineLimit(compactControls ? nil : 2)
                                     Spacer()
                                     Text("\(node.status.chineseLabel) · 执行\(node.executionCount)次")
                                         .font(.caption2.weight(.bold).monospacedDigit())
@@ -357,8 +359,8 @@ struct WuMindAgentWorkspaceView: View {
                                             : (node.status == .unconnectedOrUnauthorized || node.status == .awaitingApproval ? DS.Palette.warning : DS.Palette.danger)
                                         )
                                 }
-                                Text("输入：\(node.inputSummary)").font(DS.Font.caption).foregroundStyle(.secondary).lineLimit(1)
-                                Text("来源：\(node.sourceLabel)").font(DS.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text("输入：\(node.inputSummary)").font(DS.Font.caption).foregroundStyle(.secondary).lineLimit(compactControls ? nil : 2)
+                                Text("来源：\(node.sourceLabel)").font(DS.Font.caption).foregroundStyle(.secondary).lineLimit(compactControls ? nil : 2)
                             }
                             .padding(8)
                             .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: DS.Radius.s, style: .continuous))
@@ -377,7 +379,7 @@ struct WuMindAgentWorkspaceView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Chip(text: run.kind.chineseTitle, color: DS.Palette.accent)
-                                Text(run.title).font(.caption.weight(.bold)).lineLimit(1)
+                                Text(run.title).font(.caption.weight(.bold)).lineLimit(compactControls ? nil : 2)
                                 Spacer()
                                 Text(run.status.chineseLabel)
                                     .font(.caption2.weight(.bold))
@@ -412,7 +414,8 @@ struct WuMindAgentWorkspaceView: View {
                     Chip(text: coordinator.liveScreenSession?.isSharing == true ? "共享中" : "待开启",
                          color: coordinator.liveScreenSession?.isSharing == true ? DS.Palette.success : .secondary)
                 }
-                TextField("描述你要排障的问题（例如：这个模型为什么连不上？）", text: $screenQuestion)
+                TextField("描述要排查的问题", text: $screenQuestion, axis: .vertical)
+                    .lineLimit(1...5)
                     .textFieldStyle(DSFieldStyle())
                 actionLayout {
                     if coordinator.liveScreenSession?.isSharing == true {
@@ -476,7 +479,7 @@ struct WuMindAgentWorkspaceView: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(webApp.title).font(.subheadline.weight(.bold))
-                        Text("同链接：\(webApp.publicShareURL)").font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        Text("同链接：\(webApp.publicShareURL)").font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(compactControls ? nil : 2)
                         Text(webApp.ruleChangeSummary).font(DS.Font.caption).foregroundStyle(.secondary)
                     }
 
@@ -773,5 +776,37 @@ private struct InteractiveMiniAppWebView: UIViewRepresentable {
         guard coordinator.lastLoadedHTML != html else { return }
         coordinator.lastLoadedHTML = html
         webView.loadHTMLString(WuMindChatBuild.offlinePreviewDocument(html), baseURL: nil)
+    }
+}
+
+/// Multiline and secure fields do not always include a Return key.
+extension View {
+    func studioEditorKeyboard() -> some View {
+        scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                        to: nil, from: nil, for: nil)
+                    }
+                }
+            }
+    }
+
+    func studioChoiceStyle() -> some View {
+        modifier(StudioChoiceStyle())
+    }
+}
+
+private struct StudioChoiceStyle: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        if size > .xLarge {
+            content.pickerStyle(.menu).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        } else {
+            content.pickerStyle(.segmented)
+        }
     }
 }

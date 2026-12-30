@@ -217,7 +217,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
            let route = content.userInfo["route"] as? String,
            route.hasPrefix("day:"), let day = DayKey(string: String(route.dropFirst(4))) {
             Task { @MainActor in
-                NotificationService.cancelTaskFollowUpAndSnooze(for: day)
                 if !AppAccountManager.shared.isExternalRestricted {
                     await NotificationService.scheduleSnoozeReminder(
                         id: "task-snooze-\(day)",
@@ -226,7 +225,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
                         route: route,
                         category: NotificationService.tasksCategory,
                         minutes: 10,
-                        timeSensitive: true
+                        timeSensitive: AppStore.shared.settings.dutyTimeSensitive
                     )
                 }
                 completionHandler()
@@ -235,7 +234,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         }
         // 点了「收到」（关键提醒：接遥测/过境）
         if response.actionIdentifier == NotificationService.dutyAckAction {
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["duty-snooze-\(req.identifier)"])
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [ReminderReceipt.snoozeID(for: req.identifier)])
             completionHandler()
             return
         }
@@ -245,13 +244,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
             Task { @MainActor in
                 if !AppAccountManager.shared.isExternalRestricted {
                     await NotificationService.scheduleSnoozeReminder(
-                        id: "duty-snooze-\(req.identifier)",
+                        id: ReminderReceipt.snoozeID(for: req.identifier),
                         title: content.title,
                         body: content.body,
                         route: origRoute,
                         category: NotificationService.dutyCriticalCategory,
                         minutes: 10,
-                        timeSensitive: true
+                        timeSensitive: AppStore.shared.settings.dutyTimeSensitive
                     )
                 }
                 completionHandler()
@@ -376,6 +375,15 @@ struct RootView: View {
         guard account.canOpenDeepLinkRoute(route) else {
             AppDelegate.pendingRoute = nil
             ToastCenter.shared.show("值班页面仅对内部人员开放。", style: .error)
+            return
+        }
+        if route == "today" {
+            AppDelegate.pendingRoute = nil
+            guard !account.isExternalRestricted else { return }
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            rootSheet = nil
+            camera = false
+            tab = .today
             return
         }
         switchWorkspace(to: .duty, considerWhatsNew: false)

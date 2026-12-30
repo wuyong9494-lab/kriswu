@@ -175,7 +175,11 @@ final class DutyHoursWorkbookTests: XCTestCase {
             nextSheet.replacingOccurrences(of: #"<v>6</v>"#, with: #"<v>7</v>"#),
             nextSheet.replacingOccurrences(of: "45292", with: "45293").replacingOccurrences(of: "2024/1/1", with: "2024/1/2")
         ] {
-            let changed = try task(Book(data: archive(revised)), "new")
+            let revisedBook = try Book(data: archive(revised))
+            let differences = history.compare(revisedBook)
+            XCTAssertFalse(differences.details.isEmpty)
+            XCTAssertTrue(differences.baseline.contains("2026-12"))
+            let changed = try task(revisedBook, "new")
             XCTAssertEqual(history.suggestions(for: changed, catalog: [p0, p1]), ["new5": ["P0"]])
         }
     }

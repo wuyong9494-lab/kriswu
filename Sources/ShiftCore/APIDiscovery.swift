@@ -147,18 +147,72 @@ public enum DateShifter {
     }
 }
 
+/// HTTP 200 也可能是会话过期。只在业务外层检查状态，保留排班行本身的 status / code 字段。
+public enum ScheduleReplyPolicy {
+    private static func scalar(_ value: Any) -> String {
+        String(describing: value).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    public static func isSuccessful(_ json: Any) -> Bool {
+        if let array = json as? [Any] { return !array.isEmpty }
+        guard let dict = json as? [String: Any], !dict.isEmpty else { return false }
+        for key in ["ok", "success"] {
+            if let value = dict[key], !["1", "true"].contains(scalar(value)) { return false }
+        }
+        for key in ["code", "status"] {
+            if let value = dict[key], !["0", "200", "ok", "success"].contains(scalar(value)) { return false }
+        }
+        if let error = dict["error"], !(error is NSNull),
+           !["", "0", "false"].contains(scalar(error)) { return false }
+        for key in ["message", "msg"] {
+            if let value = dict[key] as? String {
+                let text = scalar(value)
+                if ["未登录", "登录过期", "重新登录", "auth_expired", "unauthorized", "login required"].contains(where: text.contains) { return false }
+            }
+        }
+        if dict["data"] is NSNull { return false }
+        for key in ["data", "result"] {
+            if let nested = dict[key] as? [String: Any], !nested.isEmpty,
+               (nested["data"] != nil || nested["list"] != nil || nested["rows"] != nil),
+               !isSuccessful(nested) { return false }
+        }
+        return true
+    }
+
+    /// 请求跨度不能充当响应覆盖证明。只合并明确返回的日期（包括明确的“无分工”）。
+    public static func entries(_ body: String, request: CapturedRequest, aliases: [String],
+                               matcher: ShiftMatcher, reference: DayKey) -> [DayKey: String] {
+        let result = JSONScheduleExtractor.extract(body, aliases: aliases, matcher: matcher,
+                                                   reference: reference, requireNamedMatch: true)
+        if let window = request.dateWindow, window.lowerBound != window.upperBound,
+           !result.keys.allSatisfy(window.contains) { return [:] }
+        return result
+    }
+}
+
 /// 从接口返回的 JSON 里认出「日期 → 分工」。不依赖字段名：
 /// 哪个字段的值大多是日期就当日期；哪个字段的值最像班次（组A、白班、无分工…）就当分工；
 /// 如果是多人数据，用名字过滤出自己的那几条。
 public enum JSONScheduleExtractor {
     public static func extract(_ text: String, aliases: [String], matcher: ShiftMatcher,
-                               reference: DayKey) -> [DayKey: String] {
+                               reference: DayKey, requireNamedMatch: Bool = false) -> [DayKey: String] {
         guard let first = text.trimmingCharacters(in: .whitespacesAndNewlines).first, first == "{" || first == "[",
-              let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else { return [:] }
+              let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
+              ScheduleReplyPolicy.isSuccessful(json) else { return [:] }
         let parser = ScheduleParser(aliases: aliases, reference: reference)
         let dates = DateTokenParser(reference: reference)
         var best: [DayKey: String] = [:]
         for table in tables(in: json) {
+            if requireNamedMatch, !parser.aliases.isEmpty {
+                let names = table.flatMap { row in
+                    row.compactMap { key, value -> String? in
+                        guard ["username", "realname", "employeename", "姓名"].contains(key.lowercased()),
+                              !value.isEmpty else { return nil }
+                        return value
+                    }
+                }
+                if !names.isEmpty && !names.contains(where: parser.isMe) { continue }
+            }
             let entries = extract(table, parser: parser, dates: dates, matcher: matcher)
             if entries.count > best.count
                 || (entries.count == best.count && !entries.isEmpty && entries.sorted { $0.key < $1.key }.description
@@ -336,12 +390,16 @@ public enum JSONScheduleExtractor {
         let shiftKey = positiveKeys.max {
             $0.1 != $1.1 ? $0.1 < $1.1 : $0.0 > $1.0
         }?.0
-        guard let shiftKey else { return [:] }
+        // 全周明确为空的分工字段也有效。缺字段、null、只有日期的行不能据此清空旧班。
+        let explicitEmptyKey = ["groupNames", "shiftName", "postName", "分工", "班次"].first { field in
+            mine.contains { $0[field]?.trimmingCharacters(in: .whitespacesAndNewlines) == "" }
+        }
+        guard let shiftKey = shiftKey ?? explicitEmptyKey else { return [:] }
 
         var entries: [DayKey: String] = [:]
         for row in mine {
             guard let d = row[dateKey].flatMap({ day(from: $0, dates: dates) }) else { continue }
-            let raw = row[shiftKey]?.trimmingCharacters(in: .whitespaces) ?? ""
+            guard let raw = row[shiftKey]?.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
             // 有这一天的记录、分工却是空的：网页上显示的是「无分工」
             guard !raw.isEmpty else {
                 if entries[d] == nil { entries[d] = "无分工" }
@@ -372,7 +430,7 @@ public enum APIDiscovery {
         func best(_ candidates: [CapturedRequest]) -> Found? {
             var best: Found?
             for request in candidates {
-                let entries = JSONScheduleExtractor.extract(request.body, aliases: aliases, matcher: matcher, reference: reference)
+                let entries = ScheduleReplyPolicy.entries(request.body, request: request, aliases: aliases, matcher: matcher, reference: reference)
                 if entries.count > (best?.entries.count ?? 0) { best = Found(request: request, entries: entries) }
             }
             return best

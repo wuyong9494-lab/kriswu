@@ -35,10 +35,10 @@ export function dutyHoursPage(origin, head = false) {
 <link rel="icon" type="image/png" sizes="320x320" href="${cover}">
 <style nonce="${nonce}">
 :root {
-  --bg:#fff; --surface:#f3f5fc; --ink:#151831; --muted:#596480; --line:#dde3f0;
-  --accent:#4454da; --soft:#e9edff; --positive:#117551; --action:#505de8; --on:#fff;
+  --bg:#fbfcff; --surface:#eef3fb; --ink:#151831; --muted:#596480; --line:#dde3f0;
+  --accent:#304fbf; --soft:#e7eeff; --positive:#096951; --action:#3056c9; --on:#fff;
   --warn:#914309; --notice:#fff2df; --focus:#2b54eb; --error:#af2544; --edge:#7986a6;
-  --sky:linear-gradient(125deg,#e1f2ff,#e9eaff 60%,#e5e5ff); --star:#fff;
+  --sky:linear-gradient(125deg,#e8f3ff,#e6edff 60%,#e9ecfc); --star:#fff;
   --ray:#a9bcff; --rim:#688eff; --point:#ffa953; --track:#d3daf0;
   --island:#fff; --blue:#4d60d8;
   --violet:#774db7; --lilac:#f0e9ff; --jade:#187678; --sea:#e2f6f4;
@@ -48,10 +48,10 @@ export function dutyHoursPage(origin, head = false) {
 }
 @media(prefers-color-scheme:dark){
   :root {
-    --bg:#0d1222; --surface:#1b243c; --ink:#f2f4ff; --muted:#adb9d4; --line:#2b3650;
+    --bg:#0e172a; --surface:#1b243c; --ink:#f2f4ff; --muted:#adb9d4; --line:#2b3650;
     --accent:#b4c5ff; --soft:#233158; --positive:#82e5bb; --action:#b4c5ff; --on:#101e49;
     --warn:#ffc381; --notice:#3e2d24; --focus:#aacfff; --error:#ffa1b0; --edge:#7987ab;
-    --sky:linear-gradient(155deg,#101629,#162347 80%,#1b2f64); --star:#adcbff;
+    --sky:linear-gradient(155deg,#131e35,#23355e 80%,#2c4170); --star:#adcbff;
     --ray:#566cf1; --rim:#9ac6ff; --point:#ffdbab; --track:#394568;
     --island:#151d30; --blue:#acc2ff;
     --violet:#d6b7ff; --lilac:#35294d; --jade:#94dfd4; --sea:#1b373e;
@@ -359,7 +359,7 @@ body.typing .dock {position:static;}
     <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-linecap="round" stroke-width="2" fill="none"><path d="M5 12h14M12 5v14"/></svg>
    </button>
   </div>
-  <input type="search" id="filter" hidden aria-label="筛选我的项目" placeholder="搜索我的项目" autocomplete="off">
+  <input type="search" id="filter" hidden aria-label="筛选我的项目" placeholder="名称、编号或拼音首字母" autocomplete="off">
   <div id="filters" hidden>
    <button id="recentOnly" aria-pressed="false">常用项目</button>
    <button id="enteredOnly" aria-pressed="false">只看已填</button>
@@ -388,7 +388,7 @@ body.typing .dock {position:static;}
  <section id="picker" hidden>
   <div class="row"><h2 id="pickerTitle" tabindex="-1">添加项目</h2><button id="cancelPicker">返回填报</button></div>
   <section id="listPane">
-   <input id="catalogSearch" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="搜索项目清单" placeholder="输入项目编号或名称">
+   <input id="catalogSearch" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="搜索项目清单" placeholder="编号、名称或拼音首字母">
    <div class="row"><p id="resultsCount" role="status"></p><button id="showCustom">找不到？手动填写</button></div>
    <div id="results"></div>
    <button class="secondary" id="moreResults">查看更多</button>
@@ -492,6 +492,39 @@ const employeeClient = String.raw`
   const originalDeparture = () => info && info.departure || "";
   const departure = () => originalDeparture() || $("departure").value;
   const absent = key => info && outside(key, info.joined, departure());
+  // Generate optional initials in memory only. Browsers without a Chinese
+  // sort order retain exact name/code search. Do not upload project names.
+  const initials = (() => {
+    try {
+      const cmp = new Intl.Collator("zh-Hans-CN-u-co-pinyin").compare;
+      const letters = "ABCDEFGHJKLMNOPQRSTWXYZ", starts = Array.from("阿八擦搭蛾发噶哈击喀拉妈拿哦啪期然撒塌挖西压匝");
+      if (!starts.every((c,i) => !i || cmp(starts[i-1],c) < 0)) return () => "";
+      const cache = new WeakMap();
+      const chars = new Map();
+      return project => {
+        if (cache.has(project)) return cache.get(project);
+        let text = "";
+        for (const c of canonical(project.title)) {
+          if (/[A-Z0-9]/.test(c)) { text += c; continue; }
+          if (c < "一" || c > "龥") continue;
+          if (!chars.has(c)) {
+            let lo = 0, hi = starts.length;
+            while (lo < hi) {
+              const mid = (lo + hi) >> 1;
+              if (cmp(c,starts[mid]) >= 0) lo = mid + 1;
+              else hi = mid;
+            }
+            chars.set(c,letters[Math.max(0,lo - 1)]);
+          }
+          text += chars.get(c);
+        }
+        cache.set(project,text);
+        return text;
+      };
+    } catch { return () => ""; }
+  })();
+  const matchesProject = (p,q) => !q || canonical(projectLabel(p)).includes(q) ||
+    (/^[A-Z]{2,}$/.test(q) && initials(p).includes(q));
   const manual = p => !catalogCodes.has(canonical(p.code));
   const validDate = date => {
     if (date === "") return true;
@@ -613,7 +646,7 @@ const employeeClient = String.raw`
     const until = Math.min(record.deadline * 1000, Date.now() + 7*86400000);
     try {
       const box = await seal({until, version:record.version, returned:record.returned,
-        months:record.months.map(m => m.key), month, inputs,
+        months:record.months.map(m => m.key), month, inputs, focus:lastEdit?.month === month ? lastEdit.index : null,
         additions:projects.slice(originalCount), date:$("departure").value,
         dateOpen:!$("departure").hidden}, local.key);
       if (local !== cache || revision !== local.revision) return;
@@ -817,7 +850,11 @@ const employeeClient = String.raw`
     $("task").hidden = $("exit").hidden = false;
     $("filter").value = "";
     if (!draft && record.submittedAt && !record.returned) showReview(true);
-    else showEditor();
+    else {
+      showEditor();
+      if (draft && Number.isInteger(draft.focus) && draft.focus >= 0 && draft.focus < projects.length)
+        focusEntry(draft.focus);
+    }
   }
 
   async function openForm(event) {
@@ -902,7 +939,7 @@ const employeeClient = String.raw`
     if (!catalog) return;
     const q = canonical($("catalogSearch").value);
     const active = new Set(projects.map(p => canonical(p.code)));
-    const matches = catalog.filter(p => !q || canonical(p.code).includes(q) || canonical(p.title).includes(q));
+    const matches = catalog.filter(p => matchesProject(p,q));
     const rank = p => canonical(p.code) === q ? -2 : active.has(canonical(p.code)) ? 1 :
       recentCodes.has(canonical(p.code)) ? -1 : 0;
     matches.sort((a,b) => rank(a) - rank(b));
@@ -1275,14 +1312,14 @@ const employeeClient = String.raw`
     $("enteredOnly").setAttribute("aria-pressed",String(enteredOnly));
     let count = 0;
     projects.forEach((p,i) => {
-      const visible = canonical(projectLabel(p)).includes(q) &&
+      const visible = matchesProject(p,q) &&
         (!recentOnly || recentCodes.has(canonical(p.code))) && (!enteredOnly || !!inputs[i][month].trim());
       $("entries").children[i].hidden = !visible;
       if (visible) count++;
     });
     $("suggestions").hidden = !recentOnly || !suggested.length;
     if (recentOnly) suggested.forEach((p,i) => {
-      const visible = canonical(projectLabel(p)).includes(q);
+      const visible = matchesProject(p,q);
       $("suggestions").children[i].hidden = !visible;
       if (visible) count++;
     });
@@ -1464,7 +1501,13 @@ const employeeClient = String.raw`
       card.append(summary);
       const count = inputs.filter(v => units(v[index]) > 0).length;
       card.append(node("p", "原表 " + m.days + " 天 · " + count + " 项有出勤 · 其余为 0 天"));
-      if (sum !== target(index)) deviations.push(label(m));
+      if (sum !== target(index)) {
+        deviations.push(label(m));
+        const diff = target(index)-sum;
+        shortcut.classList.add("warn");
+        shortcut.lastChild.textContent = (diff > 0 ? "还差 " : "超出 ") + days(Math.abs(diff)) + " 天";
+        card.append(node("p", "与原表相差 " + days(Math.abs(diff)) + " 天，请按实际出勤核对。","warn"));
+      }
       projects.forEach((p,i) => {
         const n = units(inputs[i][index]);
         if (!n && i < originalCount) return;
@@ -1499,14 +1542,17 @@ const employeeClient = String.raw`
   }
 
   // A timeout may occur after a successful write. Re-read only; never replay a POST automatically.
-  async function reconcile() {
+  async function reconcile(attempt) {
     if (pending || submissionState !== "verify") return;
     busy(true);
     try {
       const data = await request("form", auth);
       if (data.box !== record.box) throw new Error("无法核对本人项目，请重新打开链接。");
       const decoded = await decode(data,personKey);
-      if (data.version === record.version && data.returned === record.returned && !info && decoded.employment) {
+      if (attempt && data.version === record.version + 1 && data.submittedAt && !data.returned &&
+          data.extrasBox === attempt.extrasBox && JSON.stringify(data.values) === JSON.stringify(attempt.values)) {
+        populate(data,decoded);
+      } else if (data.version === record.version && data.returned === record.returned && !info && decoded.employment) {
         // A manager upgraded the task while this browser was open. The original
         // row order, identity and submission are unchanged, so retain the draft.
         const draft = inputs, index = month;
@@ -1536,13 +1582,15 @@ const employeeClient = String.raw`
     if (pending || submissionState !== "ready" || $("send").disabled || $("check").hidden || $("reviewPane").hidden || !readyForReview()) return;
     alertUser();
     busy(true);
+    let attempt, verifyOnce = false;
     try {
       const values = inputs.map(row => row.map(raw => units(raw) / 100));
       const extras = info ? await sealExtras() : {};
-      const data = await request("submit", { ...auth, ...extras, version:record.version, values, confirm:$("confirm").checked });
+      attempt = { ...auth, ...extras, version:record.version, values, confirm:$("confirm").checked };
+      const data = await request("submit",attempt);
       if (!validForm(data, projects.length) || data.box !== record.box || !data.submittedAt ||
           data.returned || data.version <= record.version) throw new Error("未能确认提交结果，请先核对状态。");
-      if (data.extrasBox !== extras.extrasBox) throw new Error("提交后数据不一致，请核对最新记录。");
+      if (data.extrasBox !== extras.extrasBox || JSON.stringify(data.values) !== JSON.stringify(values)) throw new Error("提交后数据不一致，请核对最新记录。");
       populate(data,await decode(data,personKey));
     } catch (error) {
       const uncertain = !error.status || error.status >= 500;
@@ -1551,8 +1599,11 @@ const employeeClient = String.raw`
         clearDraft();
       }
       else if (uncertain || error.status === 409) submissionState = "verify";
-      alertUser(uncertain ? "提交结果未确认，请先核对提交状态。" : error.message, submissionState === "verify");
+      verifyOnce = !!attempt && uncertain;
+      alertUser(verifyOnce ? "正在查询提交回执，请勿重复提交。" : error.message, !verifyOnce && submissionState === "verify");
     } finally { busy(false); }
+    // An ambiguous response can trigger a single readback, never a second write.
+    if (verifyOnce) await reconcile(attempt);
   }
 
   function enableInvitation() {
@@ -1697,7 +1748,7 @@ const employeeClient = String.raw`
   $("modify").onclick = $("back").onclick = showEditor;
   $("confirm").onchange = reviewControls;
   $("send").onclick = submit;
-  $("reload").onclick = reconcile;
+  $("reload").onclick = () => reconcile();
   window.addEventListener("beforeunload", event => {
     if ((editIndex >= 0 && $("amount").value !== inputs[editIndex][month]) ||
         (dirty && !pending && !cache?.saved && submissionState !== "closed")) {

@@ -531,13 +531,17 @@ final class WuMindShortDramaStore: ObservableObject {
         return managedCatalogModel(for: shot.preferredEngine) ?? videoModels.first
     }
 
+    private var canReplaceCurrentEpisode: Bool {
+        !isRunningFullPipeline && !isBatchShooting && !isExportingMP4 && !isRunningPublishBatch &&
+              shotRunTokens.isEmpty && takeBatches.isEmpty && !isResumingPendingJobs && !isRunningQA &&
+              !isGeneratingStoryboard && !isRunningSmartAutoCut && !isPolishingScript && !isBatchFixingPacing &&
+              !isGeneratingAllPortraits && !isGeneratingAllKeyframes && !isRunningIntelligenceTask &&
+              generatingCharacterIDs.isEmpty && generatingSideProfileCharIDs.isEmpty && fixingPacingShotIDs.isEmpty &&
+              generatingSceneAssetID == nil && generatingKeyframeShotID == nil && !isUpdatingBudget && audioInFlight.isEmpty
+    }
+
     func installSafeSnapshot(_ snapshot: WuMindShortDramaProject) -> Bool {
-        guard !isRunningFullPipeline, !isBatchShooting, !isExportingMP4, !isRunningPublishBatch,
-              shotRunTokens.isEmpty, takeBatches.isEmpty, !isResumingPendingJobs, !isRunningQA,
-              !isGeneratingStoryboard, !isRunningSmartAutoCut, !isPolishingScript, !isBatchFixingPacing,
-              !isGeneratingAllPortraits, !isGeneratingAllKeyframes, !isRunningIntelligenceTask,
-              generatingCharacterIDs.isEmpty, generatingSideProfileCharIDs.isEmpty, fixingPacingShotIDs.isEmpty,
-              generatingSceneAssetID == nil, generatingKeyframeShotID == nil, !isUpdatingBudget, audioInFlight.isEmpty,
+        guard canReplaceCurrentEpisode,
               let restored = project.restoringContent(from: snapshot) else {
             lastError = "请先完成或查询当前项目的任务，再恢复本集快照。"
             return false
@@ -2927,9 +2931,39 @@ final class WuMindShortDramaStore: ObservableObject {
         }
     }
 
-    func resumeAllPendingCloudJobs() {
+    /// Called only on the user's explicit request from an account-scoped asset.
+    /// Opening the original shot must never start generation or interrupt an active project.
+    func openSourceShot(for work: WuMindLocalWork) throws -> UUID {
+        let library = WuMindWorksStore.shared
+        guard work.workType == .video, work.ownerID == activeOwnerID,
+              library.currentOwnerID == activeOwnerID, library.activeOwnerID == activeOwnerID,
+              let live = library.works.first(where: { $0.id == work.id && $0.ownerID == work.ownerID }),
+              live.params["shotID"] == work.params["shotID"],
+              live.params["dramaProjectID"] == work.params["dramaProjectID"],
+              let projectID = work.params["dramaProjectID"].flatMap(UUID.init(uuidString:)),
+              let id = work.params["shotID"].flatMap(UUID.init(uuidString:)),
+              let target = projectID == project.id ? project : episodes.first(where: { $0.id == projectID }),
+              let shot = target.shots.first(where: { $0.id == id }) else {
+            throw AIVideoToolError.generationFailed("当前账号在本机找不到原分镜。请核对账号与项目，原视频仍可单独查看。")
+        }
+        if shot.hasPendingVideo, !WuMindShotSourceMatch.pending(
+            workID: work.id, workKey: work.idempotencyKey, workJob: work.upstreamJobID,
+            receiptID: shot.pendingSubmission?.workID, shotKey: shot.pendingIdempotencyKey, shotJob: shot.pendingGatewayJobID
+        ) {
+            throw AIVideoToolError.generationFailed("本镜有其他待确认的版本，请从短剧页核对。未查询或覆盖任何版本。")
+        }
+        if projectID != project.id {
+            guard canReplaceCurrentEpisode else {
+                throw AIVideoToolError.generationFailed("当前项目仍在处理任务。请完成后再打开另一集。")
+            }
+            switchEpisode(to: projectID)
+        }
+        return id
+    }
+
+    func resumeAllPendingCloudJobs(only shotID: UUID? = nil) {
         guard !isResumingPendingJobs else { return }
-        let ids = project.shots.filter(\.hasPendingVideo).map(\.id)
+        let ids = project.shots.filter { $0.hasPendingVideo && (shotID == nil || $0.id == shotID) }.map(\.id)
         guard !ids.isEmpty else { lastNotice = "没有待查询的任务。"; return }
         guard WuMindStore.shared.channel == .managed, WuMindStore.shared.managedSessionToken != nil else {
             lastError = "请切回内置通道，登录提交时使用的账号后再查询。"
@@ -2952,7 +2986,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 if await self.recoverShot(id) { count += 1 }
             }
             guard !Task.isCancelled else { return }
-            self.lastNotice = "取回 \(count) 个镜头，仍有 \(self.pendingCloudJobCount) 个待确认。"
+            self.lastNotice = count > 0 ? "取回 \(count) 个镜头。已剪辑的镜头保留原版，请在镜头历史中选用新版。" : "仍有 \(self.pendingCloudJobCount) 个待确认。"
             if let reason = ids.compactMap({ self.shotErrorByID[$0] }).first { self.lastError = reason }
         }
     }
@@ -3045,10 +3079,16 @@ final class WuMindShortDramaStore: ObservableObject {
                 usedKeyframeAnchor: receipt?.usedKeyframe ?? false, gatewayJobID: job.id,
                 upstreamRoute: job.upstreamRoute, billedSeconds: shot.pendingRequestedSeconds, actualCostYuan: cost)
             let live = project.shots[current]
-            project = WuMindShortDramaEngine.applySingleShotTake(project: project, shotID: id, take: take,
-                updatedFraming: live.cameraFraming, updatedVisualPrompt: live.visualPrompt,
-                updatedDialogue: nil, keepDialogueAndVoice: true)
-            if key?.hasPrefix("drama-ext-") == true { project.shots[current].durationSeconds = duration }
+            if live.activeTake != nil {
+                // Recovered reshoots are candidates. Do not change an edit already on the timeline.
+                project.shots[current].takes.append(take)
+                project.updatedAt = Date()
+            } else {
+                project = WuMindShortDramaEngine.applySingleShotTake(project: project, shotID: id, take: take,
+                    updatedFraming: live.cameraFraming, updatedVisualPrompt: live.visualPrompt,
+                    updatedDialogue: nil, keepDialogueAndVoice: true)
+                if key?.hasPrefix("drama-ext-") == true { project.shots[current].durationSeconds = duration }
+            }
             project.shots[current].clearPendingVideo()
             installed = true
             recordActualSpendYuan(cost)
@@ -6118,6 +6158,14 @@ final class WuMindShortDramaStore: ObservableObject {
         shootBatchShots(targetIDs: targetIDs, label: "1080P 精修升档")
     }
 
+    func extensionRate(for shot: WuMindDramaShot) -> Double? {
+        let native = shot.activeTake?.upstreamRoute == "kling_official"
+        let original = WuMindStore.shared.enabledManagedVideoModels.first { $0.id == shot.activeTake?.modelID }
+        let pricing = native ? original : (resolvedManagedVideoModel(for: shot) ?? original)
+        guard pricing != nil || native else { return nil }
+        return max(0.01, pricing?.perSecondYuan(forResolution: (shot.preferredResolution ?? project.resolution).rawValue) ?? 0.9189)
+    }
+
     func extendShot(
         shotID: UUID,
         prompt extendPrompt: String,
@@ -6210,7 +6258,8 @@ final class WuMindShortDramaStore: ObservableObject {
                 guard priceModel != nil || native else { return "无法确认续写价格，请先选择可用视频模型。" }
                 modelID = priceModel?.id ?? shot.activeTake?.modelID ?? "extend"
                 seconds = extraSeconds
-                estimate = max(0.01, priceModel?.perSecondYuan(forResolution: resolution.rawValue) ?? 0.9189) * Double(seconds)
+                guard let rate = extensionRate(for: shot) else { return "无法核对费用，请稍后重试。" }
+                estimate = rate * Double(seconds)
             } else {
                 modelID = "kling-lip-sync"
                 if let billed = shot.activeTake?.billedSeconds, billed > 0 {

@@ -72,8 +72,30 @@ enum NotificationService {
             do { try await center.add(request) }
             catch { registeredAll = false }
         }
-        guard registeredAll, !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return }
+        if !registeredAll {
+            store.dutyNotificationIssue = "部分值班提醒未登记，请检查通知权限并重新登记。"
+            return
+        }
         VoiceSound.removeFiles(except: voiceFiles)
+    }
+
+    /// 其他任务、计划和过境提醒会占用同一个系统队列，全部登记完成后才读回。
+    @MainActor
+    static func verifyDutyReminders(_ plan: [PlannedNotification]) async -> String? {
+        guard !plan.isEmpty else { return nil }
+        var expected: [String: Date] = [:]
+        for item in plan {
+            expected[item.id] = item.day.date(calendar: .app, hour: item.time.hour, minute: item.time.minute)
+        }
+        let auth = await authorizationStatus()
+        if auth == .denied || auth == .notDetermined { return "值班提醒未获授权，请在系统设置中开启通知。" }
+        var pending: [String: Date] = [:]
+        for request in await center.pendingNotificationRequests() where expected[request.identifier] != nil {
+            pending[request.identifier] = (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate()
+        }
+        let missing = ReminderReceipt.missing(expected: expected, pending: pending, now: Date())
+        return missing.isEmpty ? nil : "有 \(missing.count) 条值班提醒未按计划登记，请检查待发队列并重新登记。"
     }
 
     /// 外部账号边界：彻底清除全部内部值班/周会/数传/同步提醒，绝不向外部访客弹出内部日程
@@ -210,24 +232,34 @@ enum NotificationService {
     static func scheduleTaskDeadlineReminders(_ plan: [PlannedNotification],
                                               timeSensitive: Bool = false,
                                               includeFollowUp: Bool = false,
+                                              unfinishedDays: Set<DayKey> = [],
                                               calendar: Calendar = .app) async -> TaskDeadlineScheduleResult {
         let auth = await authorizationStatus()
-        let existingIDs = await center.pendingNotificationRequests().map(\.identifier)
-            .filter { $0.hasPrefix("task-deadline-") }
-        if !existingIDs.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: existingIDs)
-        }
-        guard !plan.isEmpty else {
-            return TaskDeadlineScheduleResult(
-                scheduledCount: 0,
-                nextTriggerDate: nil,
-                todayTriggerDate: nil,
-                authorizationStatus: auth,
-                lastError: nil
-            )
-        }
-        var firstError: String?
         let now = Date()
+        let plannedDays = Set(plan.map(\.day))
+        let pending = await center.pendingNotificationRequests()
+        var expected: [String: Date] = [:]
+        var obsolete: [String] = []
+        for request in pending {
+            let id = request.identifier
+            if id.hasPrefix("task-snooze-") {
+                if let day = DayKey(string: String(id.dropFirst("task-snooze-".count))),
+                   !unfinishedDays.contains(day) && !plannedDays.contains(day) { obsolete.append(id) }
+                continue
+            }
+            guard id.hasPrefix("task-deadline-") else { continue }
+            // 在主提醒响后五分钟内重排时，不要删除仍待处理的二次提醒。
+            if includeFollowUp, id.hasPrefix("task-deadline-followup-"),
+               let day = DayKey(string: String(id.dropFirst("task-deadline-followup-".count))),
+               unfinishedDays.contains(day), !plannedDays.contains(day),
+               let date = (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate(), (0...300).contains(date.timeIntervalSince(now)) {
+                expected[id] = date
+            } else {
+                obsolete.append(id)
+            }
+        }
+        if !obsolete.isEmpty { center.removePendingNotificationRequests(withIdentifiers: obsolete) }
+        var firstError: String?
         for (idx, n) in plan.enumerated() {
             let content = UNMutableNotificationContent()
             content.title = n.title
@@ -241,6 +273,8 @@ enum NotificationService {
             }
             let comps = NotificationPlanner.taskDeadlineComponents(for: n.day, at: n.time, calendar: calendar)
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+            guard let scheduled = trigger.nextTriggerDate() else { continue }
+            expected[n.id] = scheduled
             do {
                 try await center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger))
             } catch {
@@ -263,16 +297,29 @@ enum NotificationService {
                 followContent.threadIdentifier = "task-deadline"
                 followContent.categoryIdentifier = Self.tasksCategory
                 followContent.userInfo = ["route": "day:\(n.day)"]
-                followContent.interruptionLevel = .timeSensitive
-                try? await center.add(UNNotificationRequest(
-                    identifier: "task-deadline-followup-\(n.day)",
-                    content: followContent,
-                    trigger: UNCalendarNotificationTrigger(dateMatching: fComps, repeats: false)
-                ))
+                if timeSensitive { followContent.interruptionLevel = .timeSensitive }
+                let id = "task-deadline-followup-\(n.day)"
+                expected[id] = followDate
+                do {
+                    try await center.add(UNNotificationRequest(
+                        identifier: id, content: followContent,
+                        trigger: UNCalendarNotificationTrigger(dateMatching: fComps, repeats: false)
+                    ))
+                } catch {
+                    if firstError == nil { firstError = "二次提醒未登记，请检查通知权限后重新登记" }
+                }
             }
         }
-        let pendingAfter = await center.pendingNotificationRequests()
-            .filter { $0.identifier.hasPrefix("task-deadline-") && !$0.identifier.hasPrefix("task-deadline-followup-") }
+        let allPending = await center.pendingNotificationRequests()
+        var pendingDates: [String: Date] = [:]
+        for request in allPending where expected[request.identifier] != nil {
+            pendingDates[request.identifier] = (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate()
+        }
+        let missing = ReminderReceipt.missing(expected: expected, pending: pendingDates, now: Date())
+        let pendingAfter = allPending.filter {
+            expected[$0.identifier] != nil && !missing.contains($0.identifier)
+                && !$0.identifier.hasPrefix("task-deadline-followup-")
+        }
         let todayID = "task-deadline-\(DayKey(date: Date(), calendar: calendar).description)"
         let nextTriggerDate = pendingAfter
             .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
@@ -280,8 +327,9 @@ enum NotificationService {
         let todayTriggerDate = pendingAfter
             .first(where: { $0.identifier == todayID })
             .flatMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
-        if firstError == nil && pendingAfter.count < plan.count && auth != .denied {
-            firstError = "系统待触发通知数量受限（仅登记 \(pendingAfter.count)/\(plan.count) 条）"
+        if firstError == nil && !missing.isEmpty && auth != .denied {
+            let follow = missing.filter { $0.hasPrefix("task-deadline-followup-") }.count
+            firstError = "系统未确认 \(missing.count - follow) 条主提醒、\(follow) 条二次提醒，请检查通知权限并重新登记"
         }
         return TaskDeadlineScheduleResult(
             scheduledCount: pendingAfter.count,
@@ -328,6 +376,7 @@ enum NotificationService {
     }
 
     /// 锁屏通知点「延后 10 分钟」时登记一次性延后提醒。
+    @MainActor
     static func scheduleSnoozeReminder(id: String, title: String, body: String, route: String?,
                                        category: String, minutes: Int = 10, timeSensitive: Bool = true) async {
         let content = UNMutableNotificationContent()
@@ -338,7 +387,23 @@ enum NotificationService {
         if let route { content.userInfo = ["route": route] }
         if timeSensitive { content.interruptionLevel = .timeSensitive }
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Double(max(1, minutes) * 60), repeats: false)
-        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+        do {
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+            let found = await center.pendingNotificationRequests().contains { $0.identifier == id }
+            if AppAccountManager.shared.isExternalRestricted {
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+                return
+            }
+            if found {
+                // 延后登记成功后才替换即将触发的二次提醒。
+                if id.hasPrefix("task-snooze-") {
+                    let day = id.dropFirst("task-snooze-".count)
+                    center.removePendingNotificationRequests(withIdentifiers: ["task-deadline-followup-" + day])
+                }
+                return
+            }
+        } catch { /* 使用统一的可操作提示，不记录通知内容。 */ }
+        AppStore.shared.reportSnoozeFailure()
     }
 
     /// 只读回查系统当前待触发的任务截止提醒状态（用于设置页/前台状态校验）。

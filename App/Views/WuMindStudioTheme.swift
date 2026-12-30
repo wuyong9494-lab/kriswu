@@ -5,30 +5,30 @@ import UIKit
 /// Use accent for colored text on surfaces, including on the light palette.
 enum WuMindStudioTheme {
     static let brandName = "Yong"
-    static let brandTagline = "你的全能 AI 创作伙伴"
+    static let brandTagline = "对话与创作"
 
     static let klingCanvas = DS.Palette.background
     static let klingMistEmerald = Color(light: 0xECF3EE, dark: 0x0A0F0C)
     static let klingComposerFill = DS.Palette.cardSurface
     static let klingTileFill = DS.Palette.cardElevated
     static let klingRimBorder = DS.Palette.hairline
-    static let klingLimeStart = Color(light: 0xAFE974, dark: 0x9EF524)
-    static let klingLimeEnd = Color(light: 0x9DDA63, dark: 0x7CE629)
+    static let klingLimeStart = Color(light: 0xBED3FF, dark: 0xBFD3FF)
+    static let klingLimeEnd = Color(light: 0xA8CAFA, dark: 0xA5C7FF)
     static let klingLimeGradient = LinearGradient(
         colors: [klingLimeStart, klingLimeEnd], startPoint: .leading, endPoint: .trailing
     )
     static let cinemaBG = klingCanvas
     static let cinemaSurface = klingComposerFill
     static let cinemaElevated = klingTileFill
-    static let cinemaElevatedHigh = Color(light: 0xE7ECF1, dark: 0x282C32)
-    static let cinemaTrack = Color(light: 0xE9EDF2, dark: 0x101114)
+    static let cinemaElevatedHigh = Color(light: 0xE7ECF1, dark: 0x293856)
+    static let cinemaTrack = Color(light: 0xE9EDF2, dark: 0x101B30)
     static let cinemaBorder = klingRimBorder
     static let cinemaHairline = DS.Palette.hairline
 
     static let cinemaTextPrimary = DS.Palette.textPrimary
     static let cinemaTextSecondary = DS.Palette.textSecondary
     static let cinemaTextTertiary = Color(light: 0x616C7F, dark: 0x9299A8)
-    static let accent = Color(light: 0x276315, dark: 0x9EF524)
+    static let accent = Color(light: 0x3056C9, dark: 0xB1C8FF)
     static let economyGreen = Color(light: 0x18672F, dark: 0x73EB3D)
     static let flagshipAmber = Color(light: 0x8C500B, dark: 0xF5AB40)
     static let dangerRed = Color(light: 0xB01E23, dark: 0xFF706B)
@@ -38,7 +38,7 @@ enum WuMindStudioTheme {
 
     /// Unified 8pt spacing, 20pt page horizontal margin, and crisp corner radii.
     enum Layout {
-        static let pageHorizontal = DS.Space.m
+        static let pageHorizontal = DS.Space.page
         static let space1: CGFloat = 8
         static let space2: CGFloat = 16
         static let space3: CGFloat = 24

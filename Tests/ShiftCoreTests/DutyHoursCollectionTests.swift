@@ -20,6 +20,49 @@ final class DutyHoursCollectionTests: XCTestCase {
             .init(ref: "b", version: 1, submittedAt: 1, returned: false, values: [[21, 22]]), a])
     }
 
+    func testDeliverySurvivesRestartAndTracksSubmissionsAndReviewSeparately() throws {
+        var item = fixture()
+        let old = try JSONEncoder().encode(item)
+        XCTAssertNil(try JSONDecoder().decode(TaskFile.self, from: old).lastDelivery)
+        try item.receive(snapshot(received()))
+        item.rememberDelivery()
+        let saved = try JSONEncoder().encode(item)
+        item = try JSONDecoder().decode(TaskFile.self, from: saved).restored()
+        XCTAssertTrue(item.updatedAfterDelivery.isEmpty)
+        try item.receive(snapshot(received(2)))
+        XCTAssertEqual(item.updatedAfterDelivery.map(\.employeeID), ["0011"])
+        try item.setReviewed(true, for: item.participants[1], version: 1)
+        XCTAssertEqual(item.updatedAfterDelivery.map(\.employeeID), ["0011", "0022"])
+        item.rememberDelivery()
+        XCTAssertTrue(item.updatedAfterDelivery.isEmpty)
+        try item.receive(snapshot(received(3, returned: true)))
+        XCTAssertEqual(item.updatedAfterDelivery.map(\.employeeID), ["0011"])
+    }
+
+    func testArchivalCopyOmitsAccessMaterialAndRejectsInProgressTask() throws {
+        let seed = fixture()
+        let deadline = Int(Date().timeIntervalSince1970) + 1000
+        let entries = seed.participants.map {
+            TaskFile.Invitation.Entry(ref: $0.id, proof: "must-not-travel", box: "hidden-payload", count: $0.rows.count)
+        }
+        var item = TaskFile(invitation: .init(id: seed.id, months: seed.months, deadline: deadline, members: entries),
+                            participants: seed.participants, created: seed.created, digest: seed.digest, originalName: seed.originalName)
+        var entry = received()
+        entry.addedCount = 0
+        entry.extrasBox = "private-extras"
+        entry.changes = .init(departure: "", additions: [])
+        try item.receive(snapshot(entry, deadline: deadline))
+        XCTAssertThrowsError(try item.archivalCopy())
+        try item.receive(snapshot(entry, deadline: deadline, closed: true))
+        let archive = try item.archivalCopy()
+        XCTAssertEqual(archive.count, item.count)
+        XCTAssertEqual(archive.lastSync, item.lastSync)
+        XCTAssertEqual(try archive.mappedValues(), try item.mappedValues())
+        let json = String(decoding: try JSONEncoder().encode(archive), as: UTF8.self)
+        for marker in ["must-not-travel", "hidden-payload", "private-extras"] { XCTAssertFalse(json.contains(marker)) }
+        XCTAssertEqual(item.invitation.members.first?.proof, "must-not-travel")
+    }
+
     func testHistoricalOverageCanBeCorrectedButNotClearedByApproval() throws {
         var file = fixture()
         let person = file.participants[0]

@@ -24,6 +24,8 @@ struct AILiveVoiceTelemetry: Equatable {
     var micCaptured = false
     var audioSent = false
     var serverVADStopped = false
+    var speechTurns = 0
+    var interruptions = 0
     var firstAudioReceived = false
     var speakerPlaying = false
     var firstPlaybackMS: Int?
@@ -122,6 +124,10 @@ struct AILiveCallView: View {
                         .accessibilityIdentifier("ai.live.status")
 
                     if call.connected {
+                        Label(call.telemetry.outputRoute, systemImage: "speaker.wave.2")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("ai.live.currentRoute")
                         Button(action: { call.toggleMute() }) {
                             Label(call.muted ? "取消静音" : "麦克风静音",
                                   systemImage: call.muted ? "mic.slash.fill" : "mic.fill")
@@ -186,9 +192,10 @@ struct AILiveCallView: View {
                 AppSectionCard {
                     LabeledContent("调用通道", value: activeRouteLabel)
                     Divider()
-                    LabeledContent("音频输出", value: call.active || call.callPhase == .disconnected
-                                   ? call.telemetry.outputRoute : "系统当前设备")
-                    Divider()
+                    if !call.connected {
+                        LabeledContent("音频输出", value: call.callPhase == .disconnected ? call.telemetry.outputRoute : "系统当前设备")
+                        Divider()
+                    }
                     LabeledContent("语音模型") {
                         Picker("语音模型", selection: $model) {
                             ForEach(useManagedGateway ? AILiveProtocol.managedModels : AILiveProtocol.models) { item in
@@ -239,6 +246,7 @@ struct AILiveCallView: View {
                             stageDot("服务端检测到停顿", ok: call.telemetry.serverVADStopped)
                             stageDot("已收到回复音频", ok: call.telemetry.firstAudioReceived)
                             stageDot("已启动播放", ok: call.telemetry.speakerPlaying)
+                            Text("已检测到 \(call.telemetry.speechTurns) 次发言，打断 \(call.telemetry.interruptions) 次")
                             if let ms = call.telemetry.firstPlaybackMS {
                                 Text("连接到首次启动播放  \(ms) ms")
                             }
@@ -598,6 +606,8 @@ final class AILiveCallController: ObservableObject {
     private let permission: @MainActor () async -> Bool
     private let connect: @MainActor (URLRequest, [String]?) throws -> AILiveConnection
     private let replyTimeout: UInt64
+    private let captureIdleTimeout: UInt64
+    private var lastTransmittedAt: UInt64 = 0
     private var replyDeadline: Task<Void, Never>?
     private var captureDeadline: Task<Void, Never>?
     private var startedAt: UInt64 = 0
@@ -606,12 +616,14 @@ final class AILiveCallController: ObservableObject {
     init(audio: AILiveAudioIO? = nil,
          permission: @escaping @MainActor () async -> Bool = { await AILiveAudio.requestMicrophonePermission() },
          replyTimeout: UInt64 = 20_000_000_000,
+         captureIdleTimeout: UInt64 = 8_000_000_000,
          connect: @escaping @MainActor (URLRequest, [String]?) throws -> AILiveConnection = {
              try LiveNetworkConnection(request: $0, protocols: $1)
          }) {
         self.audio = audio ?? AILiveAudio()
         self.permission = permission
         self.replyTimeout = replyTimeout
+        self.captureIdleTimeout = max(100_000_000, captureIdleTimeout)
         self.connect = connect
     }
     private var output: Output?
@@ -899,6 +911,7 @@ final class AILiveCallController: ObservableObject {
         case .userSpeechStarted:
             userSpeaking = true
             replyDeadline?.cancel()
+            replyDeadline = nil
             let current = output
             let played = audio.playedMilliseconds()
             audio.resetPlayback()
@@ -909,11 +922,13 @@ final class AILiveCallController: ObservableObject {
                 rememberCutItem(current.item)
                 let queuedDuration = current.sentSamples / 24
                 if !current.finishedStreaming || played < queuedDuration {
+                    telemetry.interruptions += 1
                     try await send(AILiveProtocol.truncate(itemID: current.item, contentIndex: current.contentIndex,
                                                            audioEndMS: max(0, played)), to: socket)
                 }
             }
         case .userSpeechStopped:
+            if userSpeaking { telemetry.speechTurns += 1 }
             userSpeaking = false
             awaitReply(generation)
             telemetry.serverVADStopped = true
@@ -969,17 +984,13 @@ final class AILiveCallController: ObservableObject {
             do {
                 for await frame in stream {
                     guard let self, !Task.isCancelled, self.id == generation else { return }
-                    if !self.telemetry.micCaptured && !frame.bytes.isEmpty {
-                        self.captureDeadline?.cancel()
-                        self.telemetry.micCaptured = true
-                    }
-                    if self.foreground, !self.muted, gate.isCurrent(frame.epoch) {
-                        try await self.send(AILiveProtocol.appendPCM(frame.bytes), to: socket)
-                        guard self.id == generation, !Task.isCancelled else { return }
-                        if !self.telemetry.audioSent {
-                            self.telemetry.audioSent = true
-                        }
-                    }
+                    guard self.foreground, !self.muted, !frame.bytes.isEmpty, gate.isCurrent(frame.epoch) else { continue }
+                    if !self.telemetry.micCaptured { self.telemetry.micCaptured = true }
+                    try await self.send(AILiveProtocol.appendPCM(frame.bytes), to: socket)
+                    guard self.id == generation, !Task.isCancelled else { return }
+                    guard gate.isCurrent(frame.epoch) else { continue }
+                    self.lastTransmittedAt = DispatchTime.now().uptimeNanoseconds
+                    if !self.telemetry.audioSent { self.telemetry.audioSent = true }
                 }
                 guard !Task.isCancelled else { return }
                 self?.fail(generation, "网络太慢，通话已结束，避免积压麦克风音频。")
@@ -1008,11 +1019,15 @@ final class AILiveCallController: ObservableObject {
         audioRecoveryTask?.cancel()
         audioRecoveryTask = Task { @MainActor [weak self] in
             guard let self, self.id == generation, self.connected else { return }
+            self.captureGate?.set(false)
+            self.captureDeadline?.cancel()
             let recovered = await self.audio.reconfigureForRouteChange()
             guard !Task.isCancelled, self.id == generation, self.connected else { return }
             if recovered {
+                self.captureGate?.set(!self.muted)
                 self.telemetry.outputRoute = self.audio.activeOutputRouteDescription
                 self.telemetry.micCaptured = false
+                self.telemetry.audioSent = false
                 self.awaitCapture(generation)
                 self.callPhase = .listening
                 self.status = self.muted ? "麦克风已静音（音频路由已恢复）" : "音频设备已切换（\(self.telemetry.outputRoute)）· 请继续说话"
@@ -1027,7 +1042,7 @@ final class AILiveCallController: ObservableObject {
         muted = !muted
         if muted { captureDeadline?.cancel() }
         else if let generation = id { telemetry.micCaptured = false; awaitCapture(generation) }
-        captureGate?.set(!muted)
+        captureGate?.set(!muted && !audio.isReconfiguring)
         status = muted ? "麦克风已静音" : "请继续说话"
     }
 
@@ -1043,9 +1058,24 @@ final class AILiveCallController: ObservableObject {
     private func awaitCapture(_ generation: UUID) {
         captureDeadline?.cancel()
         guard !muted else { return }
+        // A valid first packet is not proof the stream is still flowing. Detect an
+        // engine stall even when the WebSocket is healthy. Silence still sends PCM.
+        lastTransmittedAt = DispatchTime.now().uptimeNanoseconds
+        let timeout = captureIdleTimeout
         captureDeadline = Task { @MainActor [weak self] in
-            do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
-            self?.fail(generation, "未收到麦克风输入。请检查麦克风或蓝牙设备后重新连接。")
+            var delay = timeout
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: delay) } catch { return }
+                guard let self, !Task.isCancelled, self.id == generation, !self.muted else { return }
+                let elapsed = DispatchTime.now().uptimeNanoseconds - self.lastTransmittedAt
+                if elapsed >= timeout {
+                    self.fail(generation, self.telemetry.micCaptured
+                              ? "麦克风音频传输中断。请检查网络及音频设备后重新连接。"
+                              : "未收到麦克风输入。请检查麦克风或蓝牙设备后重新连接。")
+                    return
+                }
+                delay = timeout - elapsed
+            }
         }
     }
 

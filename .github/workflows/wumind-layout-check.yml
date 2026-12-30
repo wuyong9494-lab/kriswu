@@ -168,6 +168,12 @@ jobs:
                      DeepSeekChatNavigationTests/testWuMindVideoGenerationStageLayoutWithoutNetwork
                      DeepSeekChatNavigationTests/testDutyLargeTextCalendarFromLauncher
                      DutyPageReviewTests/testSiteTabOpensLoginAndShowsOfflineRetry
+                     DutyPageReviewTests/testTodayGamesVisibleWithoutScrolling
+                     DutyPageReviewTests/testTodayAtLargeTypeKeepsPrimaryActionsAndMetricsReachable
+                     DutyPageReviewTests/testDepartmentHoursHiddenInDemo
+                     DutyPageReviewTests/testDepartmentNativeSignInDoesNotAdoptWorkBuddySession
+                     AccountAndSettingsPageReviewTests/testExternalAccountWalletAndRechargeGuideFromLauncher
+                     GameDirectoryReviewTests/testGamesShortcutFromWorkbench
                      WuMindStudioNavigationTests/testShortDramaSampleAPIAndPublishSettings
                      WuMindStudioNavigationTests/testWorksReopensOriginalPPTAndExportsEditedVersion
                      AccountAndSettingsPageReviewTests/testWorksFromLauncherReturnsToChat)

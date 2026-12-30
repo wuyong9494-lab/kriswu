@@ -22,6 +22,7 @@ enum SyncService {
         var result: ParseResult
         /// 这次用上的数据接口（下次优先用它）；读网页内容时为 nil
         var apiSignature: String?
+        var skippedWeeks: Int = 0
         /// 全员排班（用于搜索成员）
         var roster: Roster = [:]
         /// 各组的工作内容
@@ -79,23 +80,9 @@ enum SyncService {
         "\(req.method.uppercased())|\(req.url)|\(req.requestBody ?? "")"
     }
 
-    /// 判断排班接口返回体是否为有效业务 JSON（拦截 HTTP 200 但 code != 0/200 或 success/ok == false 的错误包，避免误清空 covered 窗口内旧排班）
-    static func isValidScheduleJSON(_ body: String) -> Bool {
-        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let data = trimmed.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) else { return false }
-        if obj is [Any] { return true }
-        guard let dict = obj as? [String: Any] else { return false }
-        if let ok = dict["ok"] as? Bool, !ok { return false }
-        if let success = dict["success"] as? Bool, !success { return false }
-        if let code = dict["code"] as? Int, code != 0, code != 200 { return false }
-        if let codeStr = dict["code"] as? String,
-           let codeInt = Int(codeStr.trimmingCharacters(in: .whitespacesAndNewlines)),
-           codeInt != 0, codeInt != 200 { return false }
-        if let status = dict["status"] as? Int, status >= 400 { return false }
-        if let err = dict["error"] as? String, !err.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
-        if dict["error"] is [String: Any] { return false }
-        return true
+    private static func successfulBody(_ body: String) -> Bool {
+        guard let json = try? JSONSerialization.jsonObject(with: Data(body.utf8)) else { return false }
+        return ScheduleReplyPolicy.isSuccessful(json)
     }
 
     /// 一条接口回复里的全员排班：一人一条的、一天一行各岗位一列的（网站的周表）都认，
@@ -171,7 +158,8 @@ enum SyncService {
                 return (1...weeksAhead).map { f.request.shifted(days: 7 * $0) }
             }
             let texts = ([page.html] + page.extraHTML).map(HTMLText.toText)
-            let bodies: [String] = page.captured.map { $0.body } + page.replies + page.extraReplies
+            let capturedBodies = page.captured.filter { (200..<300).contains($0.status) }.map(\.body)
+            let bodies = (capturedBodies + page.replies + page.extraReplies).filter(successfulBody)
             let (roster, notes, rest) = collect(texts: texts, json: bodies,
                                                 reference: reference, matcher: matcher)
             let fields = APIFieldInspector.summarize(page.captured)
@@ -181,43 +169,41 @@ enum SyncService {
             RosterExtractor.merge(site.roster, into: &fullRoster)
             if let f = found, !f.entries.isEmpty {
                 var entries = f.entries
-                // 每一段（本周、后面各周）各自的日期范围；没取到的那一周不算，原来的排班保留
-                func span(_ e: [DayKey: String]) -> Set<DayKey> {
-                    guard let lo = e.keys.min(), let hi = e.keys.max() else { return [] }
-                    return ParseResult.days(in: lo...hi, calendar: .app)
-                }
-                // 用请求里的日期范围（比如整一周）；请求里看不出来时用读到的首尾日期
-                func window(_ request: CapturedRequest, _ e: [DayKey: String]) -> Set<DayKey> {
-                    if let w = request.dateWindow, w.lowerBound != w.upperBound {
-                        let days = ParseResult.days(in: w, calendar: .app)
-                        if days.count <= 62, (e.isEmpty || Set(e.keys).isSubset(of: days)) { return days }
-                    }
-                    return span(e)
-                }
-                var covered = window(f.request, f.entries)
+                // WebPageLoader 只保留成功回放的请求和对应回复。路径自身也可能带日期，
+                // 因此不能要求下一周的 URL 签名与本周完全相同。
+                var skippedWeeks = f.request.hasDateParameter ? max(0, weeksAhead - page.replies.count) : 0
                 for (i, reply) in page.replies.enumerated() {
-                    let more = JSONScheduleExtractor.extract(reply, aliases: aliases, matcher: matcher, reference: reference)
-                    for (day, value) in more where entries[day] == nil { entries[day] = value }
-                    if i < page.replyRequests.count {
-                        // 即使某周回复中我的班次全部被清空（more 为空），只要接口返回了有效业务 JSON（排除 HTTP 200 错误包）且请求带有明确日期窗口，也纳入 covered 以同步删除旧班
-                        if !more.isEmpty || isValidScheduleJSON(reply) {
-                            covered.formUnion(window(page.replyRequests[i], more))
-                        }
-                    } else {
-                        covered.formUnion(span(more))
+                    guard i < page.replyRequests.count else {
+                        skippedWeeks += 1
+                        continue
                     }
+                    let more = ScheduleReplyPolicy.entries(reply, request: page.replyRequests[i],
+                                                           aliases: aliases, matcher: matcher, reference: reference)
+                    if more.isEmpty { skippedWeeks += 1 }
+                    entries.merge(more) { first, _ in first }
                 }
-                return Outcome(result: ParseResult(entries: entries, format: .api, coveredDays: covered),
-                               apiSignature: f.request.signature,
+                return Outcome(result: ParseResult(entries: entries, format: .api, coveredDays: Set(entries.keys)),
+                               apiSignature: f.request.signature, skippedWeeks: skippedWeeks,
                                roster: fullRoster, groupNotes: notes, restBalance: rest, apiFields: fields, site: site)
             }
             if HTMLText.looksLikeLoginPage(page.html) { throw SyncError.needsLogin }
-            return Outcome(result: try parser.parse(texts[0]), apiSignature: nil, roster: fullRoster, groupNotes: notes,
+            // “值班查看”是全员页面，不能把同事的班次误当作个人排班。
+            guard !texts[0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw SyncError.undecodable
+            }
+            var parsed = try parser.parse(texts[0])
+            parsed.coveredDays = Set(parsed.entries.keys)
+            return Outcome(result: parsed, apiSignature: nil, roster: fullRoster, groupNotes: notes,
                            restBalance: rest, apiFields: fields, site: site)
         }
         let text = try await fetchText(urlString: urlString, username: username, password: password)
         let (roster, notes, rest) = collect(texts: [text], json: [text], reference: parser.reference, matcher: matcher)
-        return Outcome(result: try parser.parse(text), apiSignature: nil, roster: roster, groupNotes: notes, restBalance: rest)
+        var parsed = try parser.parse(text)
+        if parsed.format == .json {
+            guard successfulBody(text) else { throw SyncError.undecodable }
+            parsed.coveredDays = Set(parsed.entries.keys)
+        }
+        return Outcome(result: parsed, apiSignature: nil, roster: roster, groupNotes: notes, restBalance: rest)
     }
 
     struct DesktopNotes: Sendable {

@@ -1185,6 +1185,13 @@ struct WuMindWorkDetailSheet: View {
     @State private var loadError: String?
     @State private var showsAllVersions = false
     @State private var showingVersionCompare = false
+    @State private var dramaTarget: ShotRoute?
+    @State private var showingShotConfig = false
+
+    private struct ShotRoute: Identifiable {
+        let id: UUID
+        let jobID: String?
+    }
     @State private var confirmingDeleteWork = false
     @ScaledMetric(relativeTo: .body) private var versionWidth: CGFloat = 92
 
@@ -1316,6 +1323,10 @@ struct WuMindWorkDetailSheet: View {
             } message: {
                 Text("删除后本地文件将立即移除，并同步向云端提交删除请求。")
             }
+            .sheet(item: $dramaTarget) { route in
+                WuMindShotDetailStudioSheet(initialShotID: route.id, showingAPIConfig: $showingShotConfig,
+                                           initialJobID: route.jobID)
+            }
             .sheet(isPresented: $showingVersionCompare) {
                 WuMindWorkVersionCompareSheet(versions: lineage, initialRightID: currentWork.id)
             }
@@ -1338,6 +1349,7 @@ struct WuMindWorkDetailSheet: View {
             }
             .onChange(of: worksStore.activeOwnerID) { owner in
                 if owner != currentWork.ownerID {
+                    dramaTarget = nil
                     pending = nil
                     dismiss()
                 }
@@ -1376,7 +1388,7 @@ struct WuMindWorkDetailSheet: View {
                 }
             }
             if currentWork.params["shotID"] != nil, currentWork.videoSubmission != nil, !currentWork.isFailed {
-                Text("此处仅查询原视频。请回短剧分镜页恢复原任务，将成片加入分镜。")
+                Text("打开原分镜后可查询这一镜。恢复时保留已剪辑版本。")
                     .font(DS.Font.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1492,6 +1504,18 @@ struct WuMindWorkDetailSheet: View {
             || (currentWork.hasRemoteProject && loadedProjectJSON == nil)
         let ready = !canRetry && !canQuery
         return VStack(alignment: .leading, spacing: DS.Space.xs) {
+            if currentWork.workType == .video, currentWork.params["shotID"] != nil, currentWork.params["dramaProjectID"] != nil {
+                detailButton("打开短剧原分镜", icon: "film", primary: !canQuery && !canRetry) {
+                    do {
+                        let id = try WuMindShortDramaStore.shared.openSourceShot(for: currentWork)
+                        previewPlayer?.pause()
+                        loadError = nil
+                        dramaTarget = ShotRoute(id: id, jobID: currentWork.upstreamJobID)
+                    } catch { loadError = error.localizedDescription }
+                }
+                .disabled(pending != nil)
+                .accessibilityIdentifier("wumind.works.detail.openSourceShot")
+            }
             if canQuery {
                 detailButton("查询原任务进度", icon: "arrow.triangle.2.circlepath", primary: true,
                              loading: pending?.operation == .query) { begin(.query) }

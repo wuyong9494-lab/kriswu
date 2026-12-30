@@ -50,6 +50,11 @@ struct StarExpeditionHomeView: View {
                         Spacer(); RailBrandMark(side: 48).accessibilityHidden(true)
                     }
                     ProgressView(value: Double(store.expeditions.best.count), total: 36).tint(TileTheme.mint)
+                        .accessibilityLabel("远征进度")
+                    if let notice = store.notice {
+                        Label(notice, systemImage: "externaldrive.badge.exclamationmark")
+                            .font(.callout).foregroundStyle(TileTheme.gold)
+                    }
                     Text("近岔和返航各耗 1 点能量，远岔耗 2 点。换岔前须先返回起点。")
                         .font(.subheadline).foregroundStyle(.white.opacity(0.75))
                     Button("继续远征 · \(store.expeditions.next.code)") { open(store.expeditions.next) }
@@ -57,9 +62,12 @@ struct StarExpeditionHomeView: View {
                     ForEach(0..<6, id: \.self) { template in
                         let routes = StarRail.Expedition.all.filter { $0.template == template }
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(routes[0].stage.title.components(separatedBy: " · ")[0]).font(.title3.bold()).foregroundStyle(TileTheme.mint)
-                                .accessibilityAddTraits(.isHeader)
-                            Text(routes[0].stage.lesson).font(.caption).foregroundStyle(.white.opacity(0.6))
+                            if let first = routes.first {
+                                Text(first.stage.title.components(separatedBy: " · ").first ?? first.stage.title)
+                                    .font(.title3.bold()).foregroundStyle(TileTheme.mint)
+                                    .accessibilityAddTraits(.isHeader)
+                                Text(first.stage.lesson).font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                            }
                             ForEach(routes) { route in row(route) }
                         }.padding(.top, 6)
                     }

@@ -337,6 +337,7 @@ private struct WuMindNewCharacterAssetSheet: View {
                 }
             }
             .appList()
+            .studioEditorKeyboard()
             .navigationTitle("新建角色资产")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

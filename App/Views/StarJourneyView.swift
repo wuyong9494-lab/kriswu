@@ -20,7 +20,10 @@ struct StarJourneyHomeView: View {
                         heading
                         if let run = store.journeys.active, !run.finished { activeRun(run) }
                         else { abilitySelection }
-                        if let notice = store.notice { Text(notice).font(.caption).foregroundStyle(TileTheme.gold) }
+                        if let notice = store.notice {
+                            Label(notice, systemImage: "externaldrive.badge.exclamationmark")
+                                .font(.callout).foregroundStyle(TileTheme.gold)
+                        }
                         Text("每轮三关，一项能力贯穿全程。途中可保存退出；重开当前关会恢复该关的起始能量。每种能力与路线组合只累计最佳星级。")
                             .font(.caption).foregroundStyle(.white.opacity(0.55)).lineSpacing(4)
                     }
@@ -54,6 +57,8 @@ struct StarJourneyHomeView: View {
     @ViewBuilder private func activeRun(_ run: StarJourney.Run) -> some View {
         let game=run.game
         JourneyChapterStrip(chapter:run.chapter,completed:run.completed.count)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("本轮第 \(run.chapter + 1) 关，已完成 \(run.completed.count) 关")
         Label(run.ability.title,systemImage:abilitySymbol(run.ability)).font(.headline).foregroundStyle(TileTheme.gold)
         Text(run.ability.detail).font(.subheadline).foregroundStyle(.white.opacity(0.7))
         if game.status == .won {

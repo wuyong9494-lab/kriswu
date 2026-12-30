@@ -34,7 +34,7 @@ struct WuMindSyncSheet: View {
                 offlineEncryptedBackupSection
             }
             .appList()
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle("跨设备加密同步")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

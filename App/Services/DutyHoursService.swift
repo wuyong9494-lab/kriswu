@@ -639,3 +639,90 @@ struct DutyHoursConnection: Sendable {
         return bytes
     }
 }
+
+/// A portable snapshot is never registered as an organizer task. Access to it
+/// still needs the same gateway, account and department, plus the recovery code.
+extension DutyHoursFiles {
+    struct Archive: Codable, Sendable {
+        let version: Int
+        let date: Date
+        let snapshot: DutyHoursCollection
+        let original: Data
+        let delivery: Data
+        let checksum: String
+    }
+
+    enum ArchiveError: String, LocalizedError {
+        case invalid = "归档文件、恢复码或账号不匹配。请使用原部门和原收表账号。"
+        case large = "归档过大，请单独保存原表和汇总 Excel。"
+        var errorDescription: String? { rawValue }
+    }
+
+    static func recoveryCode() -> String {
+        SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
+    }
+
+    private static func archiveKey(_ value: String) throws -> SymmetricKey {
+        let raw = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.utf8.count == 44, let bytes = Data(base64Encoded: raw), bytes.count == 32 else {
+            throw ArchiveError.invalid
+        }
+        return SymmetricKey(data: bytes)
+    }
+
+    private static func archiveContext(_ scope: String) -> Data {
+        Data(("Yong.Hours.Archive.1." + scope).utf8)
+    }
+
+    private static var archiveLimit: Int { 48 * 1024 * 1024 }
+
+    static func archive(_ item: DutyHoursCollection, scope: String, code: String) throws -> URL {
+        let copy = try item.archivalCopy()
+        let source = try Data(contentsOf: directory(scope).appendingPathComponent(item.id + ".xlsx"))
+        guard hash(source) == copy.digest else { throw HoursError.mismatch }
+        let delivery = try copy.exportWorkbook(DutyHoursWorkbook(data: source), kind: copy.exportKind)
+        let payload = Archive(version: 1, date: Date(), snapshot: copy, original: source,
+                              delivery: delivery, checksum: hash(delivery))
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let bytes = try encoder.encode(payload)
+        guard bytes.count + 28 <= archiveLimit else { throw ArchiveError.large }
+        let key = try archiveKey(code)
+        let sealed = try AES.GCM.seal(bytes, using: key, authenticating: archiveContext(scope))
+        guard let data = sealed.combined else { throw HoursError.local }
+        return try temporaryExport(data, name: "工时归档_" + item.invitationPeriod + ".yonghours")
+    }
+
+    static func restoreArchive(_ url: URL, scope: String, code: String) throws -> Archive {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard url.pathExtension.lowercased() == "yonghours",
+              let file = try? FileHandle(forReadingFrom: url) else { throw ArchiveError.invalid }
+        defer { try? file.close() }
+        guard let data = try file.read(upToCount: archiveLimit + 1), data.count <= archiveLimit else {
+            throw ArchiveError.large
+        }
+        let key = try archiveKey(code)
+        guard let sealed = try? AES.GCM.SealedBox(combined: data),
+              let payload = try? AES.GCM.open(sealed, using: key, authenticating: archiveContext(scope)),
+              let archive = try? PropertyListDecoder().decode(Archive.self, from: payload),
+              archive.version == 1, hash(archive.original) == archive.snapshot.digest,
+              hash(archive.delivery) == archive.checksum else { throw ArchiveError.invalid }
+        #if !HOURS_CLOUDBASE_TRIAL
+        guard archive.snapshot.useWeChat != true else { throw ArchiveError.invalid }
+        #endif
+        let item = try archive.snapshot.archivalCopy()
+        let book = try DutyHoursWorkbook(data: archive.original)
+        let generated = try item.exportWorkbook(book, kind: item.exportKind)
+        // Only the validated workbook can be extracted, never an arbitrary file.
+        guard generated == archive.delivery else { throw ArchiveError.invalid }
+        return Archive(version: archive.version, date: archive.date, snapshot: item,
+                       original: archive.original, delivery: generated, checksum: archive.checksum)
+    }
+
+    static func extract(_ archive: Archive, original: Bool) throws -> URL {
+        let label = original ? "原表_" : "归档汇总_"
+        return try temporaryExport(original ? archive.original : archive.delivery,
+                                   name: label + archive.snapshot.invitationPeriod + ".xlsx")
+    }
+}

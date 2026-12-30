@@ -138,7 +138,7 @@ class TestArchivePreflight(unittest.TestCase):
             open_plist.assert_not_called()
 
     def test_signed_plist_matches_the_entire_target(self):
-        info = {"CFBundleIdentifier": "com.kriswu.shiftreminder", "CFBundleShortVersionString": "1.2",
+        info = {"CFBundleIdentifier": "com.kriswu.shiftreminder", "CFBundleShortVersionString": "2.0",
                 "CFBundleVersion": "810", "WuMindGatewayURL": self.base}
 
         def check(plist, env=self.env):
@@ -172,7 +172,7 @@ class TestAppleDelivery(unittest.TestCase):
     attrs = {"version": "810", "expired": False, "processingState": "VALID"}
     build = {"id": "target", "attributes": attrs,
              "relationships": {"preReleaseVersion": {"data": {"id": "ios", "type": "preReleaseVersions"}}}}
-    ios = {"id": "ios", "type": "preReleaseVersions", "attributes": {"version": "1.2", "platform": "IOS"}}
+    ios = {"id": "ios", "type": "preReleaseVersions", "attributes": {"version": "2.0", "platform": "IOS"}}
     linked = {"data": [dict(staff, type="betaGroups"), dict(testers, type="betaGroups")]}
 
     def test_only_unique_ios_version_matches(self):

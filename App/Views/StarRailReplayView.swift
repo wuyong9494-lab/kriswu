@@ -19,7 +19,12 @@ struct StarRailReplayView: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                if dynamicTypeSize.isAccessibilitySize {
+                if !states.indices.contains(index) || states.count != game.actions.count + 1 {
+                    ScrollView {
+                        Label("这局的回放步骤不完整，请返回棋盘。现有进度不会被覆盖。", systemImage: "exclamationmark.circle")
+                            .padding(20).font(.body)
+                    }
+                } else if dynamicTypeSize.isAccessibilitySize {
                     ScrollView {
                         VStack(spacing: 16) {
                             canvas.frame(height: min(geo.size.width, 450))
@@ -57,6 +62,14 @@ struct StarRailReplayView: View {
             }.font(.headline)
             Text(index == 0 ? "初始棋盘" : game.actionDescription(at: index - 1)).font(.subheadline).foregroundStyle(TileTheme.mint)
             StarRailTray(game: game, state: states[index]).frame(height: 38)
+            if game.actions.count > 3 {
+                Slider(value: Binding(get: { Double(index) }, set: { index = min(game.actions.count, max(0, Int($0.rounded()))) }),
+                       in: 0...Double(game.actions.count), step: 1)
+                    .tint(TileTheme.mint)
+                    .accessibilityLabel("定位回放步骤")
+                    .accessibilityValue("第 \(index) 手，共 \(game.actions.count) 手")
+                    .accessibilityIdentifier("replay.scrub")
+            }
             StarAdaptiveRow {
                 Button { index = max(0, index - 1) } label: { Label("上一步", systemImage: "chevron.left").frame(minHeight: 44) }
                     .disabled(index == 0).accessibilityIdentifier("replay.previous")

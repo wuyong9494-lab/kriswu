@@ -15,6 +15,8 @@ public struct SwapRecord: Codable, Hashable, Identifiable, Sendable {
     public var settled: Bool
     /// 手动添加的
     public var manual: Bool
+    /// 由换班助手创建的一笔安排。旧版明细保持 nil，绝不按姓名和接近日期猜配对。
+    public var transactionID: UUID?
 
     public init(id: UUID = UUID(), detected: Date = Date(), day: DayKey, person: String, myOld: String, myNew: String,
                 effect: Int, settled: Bool = false, manual: Bool = false) {
@@ -70,6 +72,74 @@ public enum SwapLedger {
             let effect = coveredMe.contains(p) && iCovered.contains(p) ? 0 : (coveredMe.contains(p) ? -1 : 1)
             return SwapRecord(detected: now, day: day, person: p, myOld: myOld, myNew: myNew, effect: effect)
         }
+    }
+
+    public enum Registration: Equatable, Sendable {
+        case insert
+        case unchanged
+        case reschedule(previous: DayKey?)
+        case conflict
+    }
+
+    public static func registration(day: DayKey, person: String, returning: DayKey?,
+                                    records: [SwapRecord]) -> Registration {
+        guard day != returning else { return .conflict }
+        let samePerson = records.filter { $0.person == person }
+        let starts = samePerson.filter { $0.day == day }
+        if starts.isEmpty {
+            return samePerson.contains(where: { $0.day == returning }) ? .conflict : .insert
+        }
+        guard starts.count == 1, let start = starts.first, start.effect == -1, start.manual,
+              let id = start.transactionID, start.id == id else { return .conflict }
+        let parts = records.filter { $0.transactionID == id }
+        let returns = parts.filter { $0.effect == 1 }
+        guard parts.count == 1 + returns.count, returns.count <= 1,
+              parts.allSatisfy({ $0.manual && $0.person == person }) else { return .conflict }
+        let previous = returns.first?.day
+        if previous == returning { return .unchanged }
+        guard !parts.contains(where: \.settled),
+              !samePerson.contains(where: { $0.transactionID != id && $0.day == returning }) else { return .conflict }
+        return .reschedule(previous: previous)
+    }
+
+    /// 先检查新旧计划，再整体替换；保留原始换出记录 ID，改期沿用还班记录 ID。
+    @discardableResult
+    public static func register(day: DayKey, person: String, post: String, returning: DayKey?,
+                                returnPost: String?, expected: Registration, into records: inout [SwapRecord]) -> Bool {
+        let action = registration(day: day, person: person, returning: returning, records: records)
+        guard action == expected, action != .conflict else { return false }
+        if action == .unchanged { return true }
+        var start = records.first { $0.day == day && $0.person == person }
+            ?? SwapRecord(day: day, person: person, myOld: post, myNew: "休息", effect: -1, manual: true)
+        start.transactionID = start.id
+        let oldReturn = records.first { $0.transactionID == start.id && $0.effect == 1 }
+        var next = records.filter { $0.transactionID != start.id }
+        next.append(start)
+        if let returning {
+            var repayment = SwapRecord(id: oldReturn?.id ?? UUID(), day: returning, person: person,
+                                       myOld: "休息", myNew: returnPost ?? "班", effect: 1, manual: true)
+            repayment.transactionID = start.id
+            next.append(repayment)
+        }
+        records = next.sorted { ($0.day, $0.detected) > ($1.day, $1.detected) }
+        return true
+    }
+
+    public static func relatedIDs(_ id: UUID, in records: [SwapRecord]) -> Set<UUID> {
+        guard let entry = records.first(where: { $0.id == id }) else { return [] }
+        guard let transaction = entry.transactionID else { return [id] }
+        return Set(records.filter { $0.transactionID == transaction && $0.person == entry.person }.map(\.id))
+    }
+
+    public static func toggleSettled(_ id: UUID, in records: inout [SwapRecord]) {
+        guard let entry = records.first(where: { $0.id == id }) else { return }
+        let ids = relatedIDs(id, in: records)
+        for i in records.indices where ids.contains(records[i].id) { records[i].settled = !entry.settled }
+    }
+
+    public static func cancel(_ id: UUID, in records: inout [SwapRecord]) {
+        let ids = relatedIDs(id, in: records)
+        records.removeAll { ids.contains($0.id) }
     }
 
     /// 每个人的账：正数他欠我几天，负数我欠他几天（已还清的不算）

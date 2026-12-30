@@ -251,7 +251,7 @@ struct PassPlanRowEditor: View {
                 Text("普通计划").tag(0)
                 Text("应急计划").tag(1)
             }
-            .pickerStyle(.segmented)
+            .adaptiveChoiceStyle()
 
             if emergencyNeedsChoice {
                 Text("请对照原图选择「普通计划」或「应急计划」。")

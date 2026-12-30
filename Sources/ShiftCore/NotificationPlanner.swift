@@ -279,3 +279,19 @@ public struct NotificationPlanner: Sendable {
         return result
     }
 }
+
+
+/// 登记验收要比对标识和时间。同样的条数也可能是旧提醒，已到点的请求可能已被系统移出队列。
+public enum ReminderReceipt {
+    public static func missing(expected: [String: Date], pending: [String: Date], now: Date) -> [String] {
+        expected.compactMap { id, fire -> String? in
+            guard fire > now else { return nil }
+            guard let registered = pending[id], abs(registered.timeIntervalSince(fire)) < 1 else { return id }
+            return nil
+        }.sorted()
+    }
+
+    public static func snoozeID(for original: String) -> String {
+        original.hasPrefix("duty-snooze-") ? original : "duty-snooze-" + original
+    }
+}

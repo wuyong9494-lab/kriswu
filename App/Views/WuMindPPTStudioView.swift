@@ -1551,6 +1551,9 @@ private struct WuMindPPTSlideEditorSheet: View {
     @State private var bulletsText: String
     @State private var speakerNotes: String
     @State private var chartSeriesValues: [[String]]
+    @State private var choosingView = false
+    @State private var sceneJPEG: Data?
+    @State private var sceneSource = ""
 
     init(slide: WuMindPPTDeck.Slide, onSave: @escaping (WuMindPPTDeck.Slide) -> Void) {
         self.original = slide
@@ -1600,6 +1603,20 @@ private struct WuMindPPTSlideEditorSheet: View {
                     }
                 }
 
+                if original.table == nil && original.chart == nil && original.layout != .cover {
+                    Section("页面配图") {
+                        if let sceneJPEG, let image = UIImage(data: sceneJPEG) {
+                            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 170)
+                                .accessibilityLabel(sceneSource)
+                            Text(sceneSource).font(.footnote)
+                            Button("撤销配图") { self.sceneJPEG = nil; sceneSource = "" }
+                        }
+                        Button { choosingView = true } label: {
+                            Label(original.imageDataBase64 == nil ? "插入 3D 视角" : "用 3D 视角替换配图", systemImage: "cube")
+                        }
+                    }
+                }
+
                 Section("演讲备注（同步写入 .pptx Notes）") {
                     TextEditor(text: $speakerNotes)
                         .accessibilityLabel("演讲备注")
@@ -1608,6 +1625,12 @@ private struct WuMindPPTSlideEditorSheet: View {
             }
             .appList()
             .scrollDismissesKeyboard(.interactively)
+            .sheet(isPresented: $choosingView) {
+                WuMindSceneReferencePicker { data, source in
+                    sceneJPEG = data
+                    sceneSource = source
+                }
+            }
             .navigationTitle("编辑第 \(original.id) 页")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1617,6 +1640,10 @@ private struct WuMindPPTSlideEditorSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     AppSaveToolbarButton {
                         var updated = original
+                        if let sceneJPEG {
+                            updated.imageDataBase64 = sceneJPEG.base64EncodedString()
+                            updated.visualHint = sceneSource
+                        }
                         updated.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
                         updated.bullets = bulletsText
                             .components(separatedBy: .newlines)

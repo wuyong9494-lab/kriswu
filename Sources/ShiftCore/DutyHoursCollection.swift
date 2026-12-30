@@ -104,6 +104,62 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     private(set) var useWeChat: Bool?
     private(set) var migratedToWeChat: Bool?
 
+    /// A baseline for the most recent successful system export. Opening a share
+    /// sheet is not evidence that a recipient actually received a file.
+    struct Delivery: Codable, Sendable {
+        struct Mark: Codable, Equatable, Sendable {
+            let version: Int
+            let submittedAt: Int
+            let state: String
+            let approved: Bool
+            let review: Bool
+        }
+        let generatedAt: Date
+        let rows: [String: Mark]
+    }
+    private(set) var lastDelivery: Delivery?
+
+    private func deliveryMark(_ person: Participant) -> Delivery.Mark? {
+        guard let row = submission(person) else { return nil }
+        return .init(version: row.version, submittedAt: row.submittedAt,
+                     state: row.returned ? "returned" : row.accepted ? "accepted" : "pending",
+                     approved: isReviewed(person), review: needsReview(person))
+    }
+
+    mutating func rememberDelivery(at date: Date = Date()) {
+        guard status != nil else { return }
+        var rows = [String: Delivery.Mark]()
+        for person in participants { rows[person.id] = deliveryMark(person) }
+        lastDelivery = Delivery(generatedAt: date, rows: rows)
+    }
+
+    var updatedAfterDelivery: [Participant] {
+        guard let lastDelivery else { return [] }
+        return participants.filter { lastDelivery.rows[$0.id] != deliveryMark($0) }
+    }
+
+    /// Only finalized or expired snapshots can travel in a read-only archive.
+    /// The archival representation must never be added to the live task list.
+    func archivalCopy() throws -> Self {
+        guard let status, status.closed || expired else { throw Failure.unfinished }
+        let redacted = participants.map {
+            Invitation.Entry(ref: $0.id, proof: "", box: "", count: $0.rows.count)
+        }
+        let form = Invitation(id: id, months: months, deadline: invitation.deadline, members: redacted,
+                              format: invitation.format)
+        var archive = Self(invitation: form, participants: participants, created: created,
+                           digest: digest, originalName: originalName, useWeChat: useWeChat)
+        var summary = status
+        for i in summary.members.indices { summary.members[i].extrasBox = nil }
+        archive.status = summary
+        archive.reviewMarks = reviewMarks
+        archive.profiles = profiles
+        archive.catalogCount = catalogCount
+        archive.projectWarnings = projectWarnings
+        archive.lastSync = lastSync
+        return try archive.restored()
+    }
+
     /// A server transfer receipt alone is insufficient. Confirm that every
     /// locally known reply survived the destination readback. A newer revision
     /// can be a return or a resubmission, never an empty reset. Never overwrite

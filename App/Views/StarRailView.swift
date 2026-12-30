@@ -29,7 +29,12 @@ struct StarRailHomeView: View {
                             RailHomeArtwork(back: store.cardBack).scaleEffect(0.7).frame(width: 112, height: 110)
                         }
                     }
-                    if let notice = store.notice { Text(notice).font(.footnote).foregroundStyle(TileTheme.gold) }
+                    ProgressView(value: Double(store.save.progress.totalStars), total: 18)
+                        .tint(TileTheme.gold).accessibilityLabel("主线星章进度")
+                    if let notice = store.notice {
+                        Label(notice, systemImage: "externaldrive.badge.exclamationmark")
+                            .font(.callout).foregroundStyle(TileTheme.gold)
+                    }
                     ForEach(StarRail.stages) { stage in
                         if stage.id % 2 == 1 {
                             StarAdaptiveRow {
@@ -73,6 +78,10 @@ struct StarRailHomeView: View {
                     Text(stage.title).font(.headline)
                     Text(stage.lesson).font(.caption).foregroundStyle(.white.opacity(0.65))
                     TileStars(count: store.save.progress.stars[stage.id] ?? 0)
+                    if let run = store.save.runs[stage.id], !run.actions.isEmpty {
+                        Label("已保存 \(run.actions.count) 手", systemImage: "bookmark.fill")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(TileTheme.mint)
+                    }
                     if let old = store.save.progress.legacyStars[stage.id] {
                         Text("旧版 \(old) 星已保留").font(.caption2).foregroundStyle(.white.opacity(0.45))
                     }
@@ -93,7 +102,7 @@ struct StarRailHomeView: View {
         }
         .buttonStyle(.plain).disabled(!unlocked).accessibilityIdentifier("rails.stage.\(stage.id)")
         .accessibilityLabel("第 \(stage.id) 关，\(stage.title)，\(unlocked ? (resumed ? "继续进度" : "已解锁") : "未解锁")")
-        .accessibilityValue("\(store.save.progress.stars[stage.id] ?? 0) 星")
+        .accessibilityValue("\(store.save.progress.stars[stage.id] ?? 0) 星，已保存 \(store.save.runs[stage.id]?.actions.count ?? 0) 手")
         .accessibilityHint(Text(stage.lesson))
     }
 }

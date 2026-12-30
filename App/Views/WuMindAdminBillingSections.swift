@@ -642,7 +642,7 @@ struct WuMindAdminUserDetailPage: View {
                         Text("正式余额 (Production)").tag("production")
                         Text("沙盒测试 (Sandbox)").tag("sandbox")
                     }
-                    .pickerStyle(.segmented)
+                    .adaptiveChoiceStyle()
 
                     HStack {
                         Text("加款金额 ¥")

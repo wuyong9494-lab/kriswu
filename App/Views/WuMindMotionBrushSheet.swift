@@ -10,6 +10,7 @@ struct WuMindMotionBrushSheet: View {
     @Binding var payload: WuMindMotionBrushPayload
 
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmingClear = false
     @State private var draftStrokes: [WuMindMotionBrushStroke] = []
     @State private var draftStaticBoxes: [WuMindNormalizedRect] = []
     @State private var activeStrokePoints: [WuMindBrushPoint] = []
@@ -36,7 +37,7 @@ struct WuMindMotionBrushSheet: View {
             VStack(spacing: 12) {
                 HStack(spacing: 8) {
                     WuMindChannelStatusBadge(modelID: modelID, capabilities: officialCapabilities)
-                    Text(isNativeKlingDirect ? "将下发可灵原生 dynamic_masks 轨迹" : "当前模型将自动转译为空间运镜指令")
+                    Text(isNativeKlingDirect ? "使用可灵原生轨迹" : "转换为运镜提示词")
                         .font(.caption2)
                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                     Spacer()
@@ -48,7 +49,7 @@ struct WuMindMotionBrushSheet: View {
                         Text(m.rawValue).tag(m)
                     }
                 }
-                .pickerStyle(.segmented)
+                .studioChoiceStyle()
                 .padding(.horizontal, 16)
 
                 GeometryReader { geo in
@@ -183,17 +184,22 @@ struct WuMindMotionBrushSheet: View {
                         WuMindCinemaPill("撤销", icon: "arrow.uturn.backward")
                     }
                     .buttonStyle(.plain)
-
+                    .disabled(drawMode == .trajectory ? draftStrokes.isEmpty : draftStaticBoxes.isEmpty)
                     Button {
-                        draftStrokes.removeAll()
-                        draftStaticBoxes.removeAll()
+                        confirmingClear = true
                     } label: {
                         WuMindCinemaPill("清空", icon: "trash", tint: WuMindStudioTheme.dangerRed)
                     }
                     .buttonStyle(.plain)
-
+                    .disabled(draftStrokes.isEmpty && draftStaticBoxes.isEmpty)
+                    .confirmationDialog("清空全部轨迹和静止区？", isPresented: $confirmingClear, titleVisibility: .visible) {
+                        Button("清空", role: .destructive) {
+                            draftStrokes.removeAll()
+                            draftStaticBoxes.removeAll()
+                        }
+                        Button("取消", role: .cancel) {}
+                    }
                     Spacer()
-
                     Text("轨迹 \(draftStrokes.count)/6 · 静止区 \(draftStaticBoxes.count)/6")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)

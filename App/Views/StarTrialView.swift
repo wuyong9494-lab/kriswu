@@ -67,8 +67,12 @@ struct StarTrialHomeView: View {
                         Text("精通 \(store.trials.mastered) 项 · 三星且全程不撤回可获精通星章")
                             .font(.subheadline).foregroundStyle(TileTheme.gold)
                     }
+                    if let notice = store.notice {
+                        Label(notice, systemImage: "externaldrive.badge.exclamationmark")
+                            .font(.callout).foregroundStyle(TileTheme.gold)
+                    }
                     StarTrialDailyCard(date: now, open: open)
-                    if dynamicTypeSize.isAccessibilitySize {
+                    if dynamicTypeSize >= .xxLarge {
                         rulePicker.pickerStyle(.menu)
                     } else {
                         rulePicker.pickerStyle(.segmented)

@@ -24,20 +24,51 @@ struct DutyHoursRollover: Sendable {
         let added: Int
         let removed: Int
         let changed: Int
+        let details: [String]
+        let baseline: String
     }
 
     func compare(_ book: DutyHoursWorkbook) -> Differences {
         let baseline = Dictionary(grouping: previous.participants, by: \.employeeID)
         let next = Dictionary(grouping: book.lines, by: \.employeeID)
         let before = Set(baseline.keys), after = Set(next.keys)
-        let changed = before.intersection(after).filter { id in
-            guard let old = baseline[id]?.first, let profile = previous.profiles?[old.id],
-                  let lines = next[id], let first = lines.first else { return true }
-            return first.name != old.name || previous.departure(old) != first.departure ||
-                Set(profile.projects.map { Item.codeKey($0.code) }) != Set(lines.map { Item.codeKey($0.projectID) })
+        var details = [String]()
+        var changedCount = 0
+        for id in before.union(after).sorted() {
+            guard let old = baseline[id]?.first else {
+                if let name = next[id]?.first?.name { details.append("新增　\(name) · \(id)") }
+                continue
+            }
+            guard let lines = next[id], let first = lines.first else {
+                details.append("移出　\(old.name) · \(id)")
+                continue
+            }
+            var reasons = [String]()
+            if first.name != old.name { reasons.append("姓名") }
+            if previous.departure(old) != first.departure { reasons.append("离职日期") }
+            if let profile = previous.profiles?[old.id] {
+                if profile.joined != first.joined { reasons.append("入职日期") }
+                let prior = profile.projects
+                let projects = lines.map { Item.Project(code: $0.projectID, title: $0.projectName, start: $0.start, end: $0.end) }
+                let oldIDs = Set(prior.map { Item.codeKey($0.code) })
+                let newIDs = Set(projects.map { Item.codeKey($0.code) })
+                let additions = newIDs.subtracting(oldIDs).sorted()
+                let removals = oldIDs.subtracting(newIDs).sorted()
+                if !additions.isEmpty { reasons.append("增加 " + additions.joined(separator: "、")) }
+                if !removals.isEmpty { reasons.append("移除 " + removals.joined(separator: "、")) }
+                if additions.isEmpty && removals.isEmpty && prior != projects {
+                    reasons.append("项目名称、周期或行序")
+                }
+            } else { reasons.append("上期资料缺失") }
+            if !reasons.isEmpty {
+                changedCount += 1
+                details.append("\(first.name) · \(id)　" + reasons.joined(separator: "，"))
+            }
         }
+        let prev = previous.months[month]
         return Differences(added: after.subtracting(before).count, removed: before.subtracting(after).count,
-                           changed: changed.count)
+                           changed: changedCount, details: details,
+                           baseline: "\(prev.key) · 标准 \(prev.days) 天 · 上期 \(previous.months.count) 列，本期 \(book.months.count) 列")
     }
 
     // Only codes that are already available in the CURRENT catalog, with the same

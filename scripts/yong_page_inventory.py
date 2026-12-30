@@ -12,6 +12,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / "docs/Yong-page-inventory.csv"
 ROUTES = {
+    'WeeklyBriefView':'值班 → 部门周工作台 → 更多 → 制作周报与 PPT',
+    'CalendarShareRange':'值班 → 日历 → 分享 → 导出日历文件',
+    'ScheduleReviewView':'值班 → 今天 → 检测到大幅排班变更 → 核对变更',
+    'HoursArchiveSheet':'值班 → 部门周工作台 → 工时填报 → 打开归档',
+    'HoursReminderSheet':'值班 → 部门周工作台 → 工时填报 → 提醒同事',
+    'WuMindSceneReferencePicker':'WuMind → PPT 或短剧 → 选择 3D 视角',
     'WorkspaceLauncherHomeView':'启动',
     'RootView':'启动 → 工作区路由',
     'RootDutyWorkspaceView':'值班',
@@ -204,6 +210,23 @@ CHANGES = {
     'GamesHomeView':'精简装饰标签，放大字体时改为纵向',
 }
 # Mixed sheets/forms have more than one title in the same Swift type.
+CHANGES.update({
+    'WorkspaceLauncherHomeView':'双入口适配横屏，静态轨道与减少透明度',
+    'TodayView':'排班差异核对、登记故障、当前班次与下一项',
+    'WeeklyBriefView':'仅选授权事项，本机汇总、可编辑、脱敏确认、PPT 和 PDF',
+    'CalendarShareRange':'所选月份默认范围、逐日预览、独立日历文件',
+    'ScheduleReviewView':'逐日核对并重新验证变更',
+    'HoursArchiveSheet':'加密归档，仅授权账号可读',
+    'HoursReminderSheet':'催报名单预览与无人员信息分享',
+    'WuMindSceneReferencePicker':'3D 视角选择和来源标注',
+    'WuMindPPTSlideEditorSheet':'插入、预览与撤销场景配图',
+    'WuMindWalletSheet':'已返回流水的逐笔查找与大字排版',
+    'DayRosterView':'筛选与休假、排班人数分开',
+    'BackupView':'导入前校验、范围预览、分版本切换',
+    'WuMindWorksView':'从资产返回原分镜并核对视频任务',
+    'DutyHoursView':'导出后变更、归档、催报和节流刷新',
+    'WuMindWorkspaceView':'按账号恢复阅读位置并提示新消息',
+})
 LABELS = {
     'HoursAdminUnlock':'验证管理员', 'HoursMemberSheet':'成员填报','HoursSummarySheet':'汇总与原表',
     'HoursProjectSheet':'填报表和个人项目明细','DutyHoursView':'工时填报','HoursPreview':'核对填报任务','HoursDetail':'填报进度与汇总',
@@ -336,7 +359,7 @@ def inventory():
         if re.search(r'\b(?:isLoggedIn|isSignedIn|hasSession|managedSessionToken)\b',body): flags.append('登录分支')
         if '.preferredColorScheme(' in body: flags.append('指定主题')
         if name.startswith('WuMindAdmin') or title in ('管理员后台','管理员工具'): flags.append('管理员')
-        if name in ('HoursAdminUnlock','DutyHoursView','HoursPreview','HoursDetail','HoursMemberSheet','HoursSummarySheet','HoursProjectSheet'): flags.append('值班管理员及已批准部门账号，读取本人任务需服务授权')
+        if name in ('HoursAdminUnlock','DutyHoursView','HoursPreview','HoursDetail','HoursMemberSheet','HoursSummarySheet','HoursProjectSheet','HoursReminderSheet','HoursArchiveSheet'): flags.append('值班管理员及已批准部门账号，读取本人任务需服务授权')
         if 'WeeklyPermissions' in body: flags.append('部门权限分支')
         if src in feature_roles: flags.append('管理员' if feature_roles[src]=='admin' else '管理者及以上')
         if kind=='深链' and not path.startswith('shiftreminder://wumind/'): flags.append('内部身份')

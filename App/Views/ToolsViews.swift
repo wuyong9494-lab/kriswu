@@ -10,7 +10,6 @@ struct SwapHelperView: View {
     @State private var selectedDay: DayKey
     @State private var fallbackPost: String = ""
     @State private var selectedReturnDays: [String: DayKey?] = [:]
-    @State private var recordedCandidates: Set<String> = []
 
     init(day: DayKey) {
         _selectedDay = State(initialValue: day)
@@ -25,7 +24,6 @@ struct SwapHelperView: View {
                     Haptics.select()
                     selectedDay = d
                     selectedReturnDays = [:]
-                    recordedCandidates = []
                 }
             }
         )
@@ -112,7 +110,6 @@ struct SwapHelperView: View {
                                         withAnimation(DS.Motion.snappy) {
                                             selectedDay = item.day
                                             selectedReturnDays = [:]
-                                            recordedCandidates = []
                                         }
                                     } label: {
                                         VStack(alignment: .leading, spacing: 2) {
@@ -285,7 +282,9 @@ struct SwapHelperView: View {
             returnDay: chosenReturn,
             returnPostDisplay: returnPost
         )
-        let alreadyRecorded = recordedCandidates.contains(c.name)
+
+        let recordAction = SwapLedger.registration(day: selectedDay, person: c.name,
+                                                   returning: chosenReturn, records: store.settings.swapRecords)
 
         VStack(alignment: .leading, spacing: 8) {
             // 头部：点击头像/名字查看对方排班
@@ -427,14 +426,28 @@ struct SwapHelperView: View {
                         .accessibilityIdentifier("duty.swap.wumind.\(c.name)")
                     }
 
-                    Button {
-                        recordSwap(candidate: c.name, postDisplay: postDisplay, returnDay: chosenReturn, returnPost: returnPost)
-                    } label: {
-                        Label(alreadyRecorded ? "已记账" : "记入账本", systemImage: alreadyRecorded ? "checkmark.circle.fill" : "book.closed")
+                    Group {
+                        switch recordAction {
+                        case .unchanged:
+                            Label("已记账", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+                        case .conflict:
+                            NavigationLink("核对原记录") { SwapLedgerView() }
+                        case let .reschedule(previous):
+                            let old = previous?.description ?? "未安排"
+                            let new = chosenReturn?.description ?? "未安排"
+                            ConfirmButton(title: "更改还班", message: "与\(c.name)的还班日从\(old)改为\(new)。原换出日不变。", role: nil) {
+                                recordSwap(candidate: c.name, postDisplay: postDisplay, returnDay: chosenReturn,
+                                           returnPost: returnPost, expected: recordAction)
+                            }
+                        case .insert:
+                            Button {
+                                recordSwap(candidate: c.name, postDisplay: postDisplay, returnDay: chosenReturn,
+                                           returnPost: returnPost, expected: recordAction)
+                            } label: { Label("记入账本", systemImage: "book.closed") }
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(alreadyRecorded)
                 }
             }
             .font(.caption)
@@ -442,36 +455,17 @@ struct SwapHelperView: View {
         .padding(.vertical, 4)
     }
 
-    private func recordSwap(candidate: String, postDisplay: String, returnDay: DayKey?, returnPost: String?) {
-        Haptics.success()
+    private func recordSwap(candidate: String, postDisplay: String, returnDay: DayKey?, returnPost: String?,
+                            expected: SwapLedger.Registration) {
         var records = store.settings.swapRecords
-        let primary = SwapRecord(
-            day: selectedDay,
-            person: candidate,
-            myOld: postDisplay.isEmpty ? "班" : postDisplay,
-            myNew: "休息",
-            effect: -1,
-            manual: true
-        )
-        var toAdd = [primary]
-        if let returnDay {
-            let theirs = (returnPost?.isEmpty == false) ? returnPost! : "班"
-            toAdd.append(SwapRecord(
-                day: returnDay,
-                person: candidate,
-                myOld: "休息",
-                myNew: theirs,
-                effect: 1,
-                manual: true
-            ))
+        guard SwapLedger.register(day: selectedDay, person: candidate, post: postDisplay.isEmpty ? "班" : postDisplay,
+                                  returning: returnDay, returnPost: returnPost, expected: expected, into: &records) else {
+            ToastCenter.shared.show("账本已有变动，请重新核对", style: .error)
+            return
         }
-        SwapLedger.merge(toAdd, into: &records)
         store.settings.swapRecords = records
-        recordedCandidates.insert(candidate)
-        ToastCenter.shared.show(
-            returnDay == nil ? "已记入账本：\(candidate)替我上 \(selectedDay.dateText)" : "已记入双向互换（账本自动两清）",
-            style: .success
-        )
+        Haptics.success()
+        ToastCenter.shared.show(returnDay == nil ? "已记录代班，待还 1 天" : "换出与还班已成对记录", style: .success)
     }
 }
 
@@ -481,6 +475,7 @@ struct SwapHelperView: View {
 struct SwapLedgerView: View {
     @EnvironmentObject private var store: AppStore
     @State private var adding = false
+    @State private var removal: SwapRecord?
     @State private var filter: Filter = .unsettled
 
     enum Filter: String, CaseIterable, Identifiable {
@@ -518,7 +513,7 @@ struct SwapLedgerView: View {
                 } header: {
                     Text("待还班次")
                 } footer: {
-                    Text("同步发现变动时自动记录，也可在「找人换班」一键记账；支持左滑删除或右滑单条标为已还清。")
+                    Text("左滑撤销，右滑结清。关联的换出与还班会一起更新。旧明细请手动核对。")
                 }
             }
 
@@ -526,7 +521,7 @@ struct SwapLedgerView: View {
                 Picker("记录筛选", selection: $filter) {
                     ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .adaptiveChoiceStyle()
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
 
@@ -542,8 +537,11 @@ struct SwapLedgerView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(r.day.dateText).font(.subheadline.bold())
-                                if r.manual { Chip(text: "手动", color: .secondary) }
+                                if r.manual { Chip(text: r.transactionID == nil ? "手动" : "换班助手", color: .secondary) }
                                 if r.settled { Chip(text: "已还清", color: DS.Palette.success) }
+                            }
+                            if let id = r.transactionID, let related = records.first(where: { $0.transactionID == id && $0.id != r.id }) {
+                                Text("关联日期 · " + related.day.description).font(.caption).foregroundStyle(.secondary)
                             }
                             Text(r.summary)
                                 .font(.subheadline)
@@ -568,11 +566,11 @@ struct SwapLedgerView: View {
                         }
                         .tint(r.settled ? .orange : .green)
                     }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button(role: .destructive) {
-                            deleteRecord(r.id)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button {
+                            removal = r
                         } label: {
-                            Label("删除", systemImage: "trash")
+                            Label("撤销", systemImage: "trash")
                         }
                     }
                 }
@@ -590,6 +588,13 @@ struct SwapLedgerView: View {
             }
         }
         .sheet(isPresented: $adding) { AddSwapView() }
+        .alert(item: $removal) { record in
+            let count = SwapLedger.relatedIDs(record.id, in: records).count
+            return Alert(title: Text("撤销换班记录？"),
+                         message: Text("与\(record.person)的这笔换班将撤销 \(count) 条明细。"),
+                         primaryButton: .destructive(Text("撤销")) { deleteRecord(record.id) },
+                         secondaryButton: .cancel(Text("取消")))
+        }
     }
 
     private func settle(_ name: String) {
@@ -601,15 +606,15 @@ struct SwapLedgerView: View {
 
     private func toggleSettled(_ id: UUID) {
         var records = store.settings.swapRecords
-        if let idx = records.firstIndex(where: { $0.id == id }) {
-            records[idx].settled.toggle()
-            store.settings.swapRecords = records
-            Haptics.tap()
-        }
+        SwapLedger.toggleSettled(id, in: &records)
+        store.settings.swapRecords = records
+        Haptics.tap()
     }
 
     private func deleteRecord(_ id: UUID) {
-        store.settings.swapRecords.removeAll { $0.id == id }
+        var records = store.settings.swapRecords
+        SwapLedger.cancel(id, in: &records)
+        store.settings.swapRecords = records
     }
 }
 

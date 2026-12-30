@@ -23,6 +23,8 @@ struct WuMindSpatial3DStudioView: View {
     @State private var selectedSceneType: WuMindSpatialSceneType = .gameScene
     @State private var nodeEditInstruction = ""
     private static let metalAvailable = MTLCreateSystemDefaultDevice() != nil
+    @StateObject private var camera = WuMindSceneCamera()
+    @State private var captureResult: String?
     @State private var renderedFrame = false
     @State private var frameWaitExpired = false
     @State private var viewportAttempt = 0
@@ -291,6 +293,36 @@ struct WuMindSpatial3DStudioView: View {
 
     // MARK: - 2. Live Interactive Metal 3D Viewport + Camera Presets + Weather + Walk Pad + FPS HUD
 
+    private func saveViewpoint() {
+        let store = WuMindWorksStore.shared
+        let owner = store.currentOwnerID
+        let scene = spatialStore.scene
+        guard owner == WuMindAccountScopeRegistry.shared.activeOwnerID,
+              owner == chatStore.activeStorageOwnerID,
+              let data = camera.capture(scene: scene.id, revision: spatialStore.sceneRevision, owner: owner) else {
+            captureResult = "画面正在更新，请等场景显示后重试。"
+            return
+        }
+        let source = store.works.first { $0.ownerID == owner && $0.id == spatialStore.activeWorkID }
+        let version = source.map { "v\($0.versionNumber)" } ?? "本机"
+        let stamp = "\(version) · 视角 \(spatialStore.sceneRevision)"
+        let title = "\(scene.title.prefix(48)) · \(stamp)"
+        var params = ["sourceSceneID": scene.id.uuidString, "sourceRevision": stamp,
+                      "taskChainID": "viewpoint-\(scene.id.uuidString)"]
+        params["sourceWorkID"] = source?.id
+        let item = store.recordSubmittedTask(workType: .image, title: title, prompt: "",
+            modelID: "wumind-local-viewpoint", params: params, status: "completed", progress: 100, syncToCloud: false)
+        guard let saved = store.completeWork(id: item.id, assetData: data, assetMime: "image/jpeg",
+                                             assetExtension: "jpg", syncToCloud: false),
+              store.localAssetURL(for: saved) != nil else {
+            store.failWork(id: item.id, errorMessage: "保存失败，请检查剩余空间。", syncToCloud: false)
+            captureResult = "保存失败，请检查剩余空间后再试。"
+            return
+        }
+        captureResult = "已保存到本机资产。可在分镜或幻灯片中选取。"
+        Haptics.success()
+    }
+
     private var viewportCard: some View {
         VStack(spacing: 0) {
             ZStack {
@@ -306,6 +338,7 @@ struct WuMindSpatial3DStudioView: View {
                         cameraCommandRevision: spatialStore.cameraCommandRevision,
                         walkDeltaCommand: spatialStore.walkDeltaCommand,
                         renderContinuously: shouldRenderViewport,
+                        camera: camera,
                         onSelectNode: { uuid in
                             spatialStore.selectedNodeID = uuid
                             if uuid != nil { Haptics.tap() }
@@ -453,16 +486,22 @@ struct WuMindSpatial3DStudioView: View {
                 if !Task.isCancelled && !renderedFrame { frameWaitExpired = true }
             }
 
-            HStack {
-                Text("单指旋转 · 双指平移 · 捏合缩放 · 点建筑单独选中修改 · 设备 \(spatialStore.perfMetrics.deviceModel)")
-                    .font(.system(size: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                Button(action: saveViewpoint) {
+                    Label("保存当前视角到资产", systemImage: "camera.viewfinder")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(!renderedFrame || !shouldRenderViewport || spatialStore.isGenerating)
+                .accessibilityIdentifier("wumind.spatial.capture")
+                Text(captureResult ?? "单指旋转，双指平移，捏合缩放。视角图片可用于分镜和幻灯片。")
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+            .onChange(of: spatialStore.sceneRevision) { _ in captureResult = nil }
+            .onChange(of: chatStore.currentStorageOwnerID) { _ in captureResult = nil }
         }
         .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 0.85))
@@ -1558,3 +1597,59 @@ private struct WuMind3DTechRegistrySheet: View {
     }
 }
 
+
+/// Select a flattened copy. Editing the 3D source later cannot alter the destination.
+@MainActor
+struct WuMindSceneReferencePicker: View {
+    let onSelect: (Data, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var works = WuMindWorksStore.shared
+    @State private var error: String?
+    @State private var presentingOwner: String?
+
+    private var frames: [WuMindLocalWork] {
+        guard let owner = presentingOwner, works.activeOwnerID == owner, works.currentOwnerID == owner else { return [] }
+        return works.works.filter {
+            $0.ownerID == owner && $0.workType == .image && $0.isCompleted && $0.modelID == "wumind-local-viewpoint"
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error { Text(error).foregroundStyle(DS.Palette.danger) }
+                if frames.isEmpty {
+                    Text("先在 3D 工坊调整画面，再点「保存当前视角到资产」。").foregroundStyle(.secondary)
+                } else {
+                    ForEach(frames) { item in
+                        Button {
+                            guard item.ownerID == presentingOwner, item.ownerID == works.currentOwnerID,
+                                  item.ownerID == works.activeOwnerID,
+                                  let data = works.loadLocalAssetData(for: item), UIImage(data: data) != nil else {
+                                error = "无法读取原图，请重新保存这个视角。"
+                                return
+                            }
+                            onSelect(data, "\(item.title) · \(item.id.suffix(8))")
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                if let url = works.localThumbnailURL(for: item), let image = UIImage(contentsOfFile: url.path) {
+                                    Image(uiImage: image).resizable().scaledToFit().frame(width: 88, height: 68)
+                                }
+                                VStack(alignment: .leading) {
+                                    Text(item.title).font(.body).foregroundStyle(.primary)
+                                    Text(item.createdAt.formatted()).font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("选择 3D 视角")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .onAppear { presentingOwner = works.currentOwnerID }
+            .onChange(of: works.activeOwnerID) { _ in dismiss() }
+        }
+    }
+}
