@@ -55,3 +55,31 @@ final class SyncInputIdentityTests: XCTestCase {
                                               userInitiated: false, previousUserInitiated: false))
     }
 }
+
+final class DutySiteMigrationTests: XCTestCase {
+    func testOnlyExactLegacyRoutesAndEmptySettingsUseNewEntry() {
+        let expected = "https://cgtelemetrymobile.jl1.cn/duty/"
+        for raw in ["", " \n", "http://1.92.90.60:58961", "http://1.92.90.60:58961/#/mine", " http://1.92.90.60:58961/#/duty "] {
+            XCTAssertEqual(DutySite.effectiveAddress(raw), expected)
+        }
+        for raw in ["http://1.92.90.60:58961/export.ics", "http://1.92.90.60:58961/#/custom",
+                    "http://1.92.90.60:58961/?source=custom", "http://1.92.90.60:58962/#/duty",
+                    "http://satops.jl1.cn/", "https://custom.test/mobile/#/mine", "webcal://custom.test/roster.ics"] {
+            XCTAssertEqual(DutySite.effectiveAddress(raw), raw)
+        }
+    }
+
+    func testDesktopRouteKeepsAppSubdirectoryAndSeparatesLoginOrigins() {
+        let expected = "https://cgtelemetrymobile.jl1.cn/duty/"
+        XCTAssertEqual(DutySite.desktopURL(expected)?.absoluteString, expected)
+        XCTAssertEqual(DutySite.desktopURL(expected + "#/mine")?.absoluteString, expected)
+        XCTAssertEqual(DutySite.desktopURL("https://custom.test/mobile/#/mine")?.absoluteString,
+                       "https://custom.test/mobile/#/duty")
+        XCTAssertTrue(DutySite.sameOrigin(URL(string: "https://CGTELEMETRYMOBILE.jl1.cn:443/duty/login"), as: expected))
+        for raw in ["http://1.92.90.60:58961/#/duty", "http://cgtelemetrymobile.jl1.cn/duty/",
+                    "https://cgtelemetrymobile.jl1.cn.evil.test/", "https://user@cgtelemetrymobile.jl1.cn/",
+                    "https://cgtelemetrymobile.jl1.cn:9443/", "https://satops.jl1.cn/", "file:///tmp/sample"] {
+            XCTAssertFalse(DutySite.sameOrigin(URL(string: raw), as: expected))
+        }
+    }
+}

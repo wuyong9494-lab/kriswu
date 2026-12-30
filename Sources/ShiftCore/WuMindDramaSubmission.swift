@@ -24,7 +24,7 @@ public struct WuMindDramaSubmission: Codable, Equatable, Sendable {
 
 public extension WuMindDramaShot {
     var hasPendingVideo: Bool {
-        pendingSubmission != nil || [pendingGatewayJobID, pendingIdempotencyKey].contains {
+        pendingOwnKling != nil || pendingSubmission != nil || [pendingGatewayJobID, pendingIdempotencyKey].contains {
             $0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         }
     }
@@ -36,6 +36,7 @@ public extension WuMindDramaShot {
         pendingRequestedSeconds = nil
         pendingSubmittedAt = nil
         pendingSubmission = nil
+        pendingOwnKling = nil
     }
 }
 
@@ -49,7 +50,7 @@ public struct WuMindDramaBudget {
         let pending = project.shots.reduce(0.0) { sum, shot in
             guard shot.hasPendingVideo else { return sum }
             // No reliable price for an old in-flight job. Resolve it before spending a capped budget.
-            return sum + (shot.pendingSubmission?.estimatedYuan ?? project.budgetCapYuan ?? 0)
+            return sum + (shot.pendingSubmission?.estimatedYuan ?? shot.pendingOwnKling?.estimatedYuan ?? project.budgetCapYuan ?? 0)
         }
         return holds.values.reduce(pending) { $0 + ($1.project == project.id ? $1.amount : 0) }
     }

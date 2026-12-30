@@ -25,7 +25,7 @@ struct WuMindSmartDirectorSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         headerActionCard
-                        leaderboardSection
+                        if chatStore.channel == .managed { leaderboardSection }
                         if !routingDecisions.isEmpty {
                             decisionsSection
                         } else if hasPlanned {
@@ -46,14 +46,16 @@ struct WuMindSmartDirectorSheet: View {
                 }
             }
             .task {
-                await dramaStore.syncModelLeaderboard(using: chatStore)
+                if chatStore.channel == .managed && !chatStore.enabledManagedVideoModels.isEmpty {
+                    await dramaStore.syncModelLeaderboard(using: chatStore)
+                }
             }
         }
     }
 
     private var headerActionCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("按合格成片的预计成本选模型")
+            Text("按合格成片成本选择内置模型")
                 .font(.headline).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
             Text("按单价和合格率估算。将调整未锁定镜头的模型与分辨率，保留原方案快照，本次不提交拍摄。")
                 .font(.footnote).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
@@ -70,8 +72,13 @@ struct WuMindSmartDirectorSheet: View {
                     .background(WuMindStudioTheme.klingLimeGradient, in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
-            .disabled(dramaStore.project.shots.isEmpty)
-            if dramaStore.project.shots.isEmpty {
+            .disabled(dramaStore.project.shots.isEmpty || chatStore.channel != .managed || chatStore.enabledManagedVideoModels.isEmpty)
+            if chatStore.channel != .managed {
+                Text("当前使用自有通道。智能排程只比较内置报价。请在分镜页点「自有视频」选模型，或明确切换到内置通道。")
+                    .font(.callout)
+            } else if chatStore.enabledManagedVideoModels.isEmpty {
+                Text("暂无内置视频模型，请返回分镜页点「内置视频」刷新目录。").font(.callout)
+            } else if dramaStore.project.shots.isEmpty {
                 Text("请先在剧本页添加分镜。").font(.callout)
             }
         }
@@ -590,7 +597,7 @@ struct WuMindWaveBToolkitSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Label("实拍与生成融合（V2V 表演驱动）", systemImage: "person.and.background.dotted")
                 .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-            Text("上传手机实拍表演视频，保留真实表情动作与对白，由可灵模型替换古装/场景/特效。")
+            Text("导入实拍视频作为表演参考。能否替换场景或服装取决于所选模型的视频编辑能力。")
                 .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             Button("为当前首镜导入实拍视频") {
                 v2vTargetShotID = dramaStore.project.shots.first?.id
@@ -700,8 +707,8 @@ struct WuMindRegionEditSheet: View {
     @State private var statusMessage: String?
 
     private var capabilityCheck: WuMindCapabilityValidationResult {
-        let modelID = shot.preferredManagedModelID ?? dramaStore.project.defaultManagedModelID ?? "doubao-seedance-2-6-flash"
-        let klingDirect = chatStore.officialCapabilities?.officialChannels.klingDirect == true
+        let modelID = dramaStore.resolvedManagedVideoModel(for: shot)?.id ?? ""
+        let klingDirect = chatStore.channel == .managed && chatStore.officialCapabilities?.officialChannels.klingDirect == true
         return WuMindWaveBProduction.validateRegionEditSupport(modelID: modelID, klingOfficialDirect: klingDirect)
     }
 
@@ -714,7 +721,11 @@ struct WuMindRegionEditSheet: View {
             preserveBackground: true
         )
         let res = dramaStore.saveRegionEditSpec(shotID: shot.id, spec: spec, using: chatStore)
-        statusMessage = res.supported ? "已保存局部框选掩码配置。" : (res.reason ?? "已保存，但当前模型暂不支持原生掩码提交。")
+        if chatStore.channel == .ownAPI {
+            statusMessage = "已保存框选设置。自有通道的原生掩码能力未确认。"
+        } else {
+            statusMessage = res.supported ? "已保存局部框选掩码配置。" : (res.reason ?? "已保存，但当前模型暂不支持原生掩码提交。")
+        }
     }
 
     var body: some View {

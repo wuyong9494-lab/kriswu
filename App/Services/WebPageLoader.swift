@@ -10,7 +10,7 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
     private let username: String
     private let password: String
     /// 只把账号密码交给这个网站（HTTP 认证）
-    private var host: String?
+    private var trustedOrigin = ""
     /// 到这个时间就不再翻页、不再补发请求，尽快结束（后台只有约 30 秒）
     private var deadline: Date?
     private var outOfTime: Bool { deadline.map { Date() > $0 } ?? false }
@@ -49,7 +49,8 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
                      replay: ([CapturedRequest]) -> [CapturedRequest]) async throws -> Page {
         let loader = WebPageLoader(username: username, password: password)
         loader.deadline = timeBudget.map { Date().addingTimeInterval($0) }
-        loader.host = url.host
+        guard let origin = DutySite.origin(url.absoluteString) else { throw URLError(.badURL) }
+        loader.trustedOrigin = origin
         return try await loader.load(url, extraTabs: extraTabs, pager: pager, afterTabs: afterTabs, desktop: desktop, replay: replay)
     }
 
@@ -182,11 +183,12 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
         }
 
         var html = try await settledHTML(webView)
+        guard DutySite.sameOrigin(webView.url, as: trustedOrigin) else { throw URLError(.badServerResponse) }
 
         // 打开的是登录页：用设置里的账号密码自动登录，轮询离开登录页后再回到目标排班地址
         if HTMLText.looksLikeLoginPage(html), !username.isEmpty, !password.isEmpty {
             let submitted = (try? await webView.callAsyncJavaScript(
-                Self.autoLoginScript, arguments: ["u": username, "p": password], in: nil, contentWorld: .page)) as? Bool ?? false
+                Self.autoLoginScript, arguments: ["u": username, "p": password, "expectedOrigin": trustedOrigin], in: nil, contentWorld: .page)) as? Bool ?? false
             if submitted {
                 // 轮询等待登录跳转或表单消失（最多 6 秒，比盲等 3 秒更快且更稳）
                 for _ in 0..<15 where !outOfTime && !Task.isCancelled {
@@ -275,6 +277,8 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
 
     /// 发一个请求；网络慢时可能超时，再试一次，免得整周排班丢掉
     private func replayOne(_ request: CapturedRequest, in webView: WKWebView) async -> String? {
+        guard DutySite.sameOrigin(URL(string: request.url), as: trustedOrigin),
+              DutySite.sameOrigin(webView.url, as: trustedOrigin) else { return nil }
         for attempt in 0..<2 where attempt == 0 || !outOfRequestTime {
             let reply = try? await webView.callAsyncJavaScript(
                 Self.replayScript,
@@ -369,7 +373,8 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
     // 单个请求最多等 6 秒，卡住的请求不能把后台时间用完
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 6000);
-    const init = { method, headers, credentials: 'include', signal: ctrl.signal };
+    if (new URL(url, location.href).origin !== location.origin) return null;
+    const init = { method, headers, credentials: 'same-origin', mode: 'same-origin', redirect: 'error', signal: ctrl.signal };
     if (body !== null && method !== 'GET' && method !== 'HEAD') init.body = body;
     let r;
     try { r = await fetch(url, init); } catch (e) { return null; } finally { clearTimeout(timer); }
@@ -392,6 +397,7 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
     /// 在登录页填入账号密码并点「登录」。用原生 setter + input 事件，Vue / React 做的页面也能收到输入。
     /// 有图形验证码的网站没法自动登录，会照常提示需要手动登录。
     static let autoLoginScript = """
+    if (location.origin !== expectedOrigin) return false;
     const visible = e => e.offsetParent !== null;
     const setValue = (el, v) => {
       const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set;
@@ -401,7 +407,7 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
     };
     const pwds = [...document.querySelectorAll('input[type=password]')];
     const pwd = pwds.find(visible) || pwds[0];
-    if (!pwd) return false;
+    if (!pwd || (pwd.form && new URL(pwd.form.action, location.href).origin !== expectedOrigin)) return false;
     const skip = ['hidden', 'password', 'checkbox', 'radio', 'submit', 'button', 'file'];
     const inputs = [...document.querySelectorAll('input')].filter(e => visible(e) && !skip.includes((e.type || '').toLowerCase()));
     // 账号框 = 密码框前面最近的一个输入框
@@ -417,6 +423,9 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
       const any = [...document.querySelectorAll('a, span, div')].filter(e => visible(e) && isLogin(e));
       btn = any[any.length - 1];  // 取最里层的元素，点击会冒泡到外层按钮
     }
+    if (location.origin !== expectedOrigin) return false;
+    if (btn && btn.formAction && new URL(btn.formAction, location.href).origin !== expectedOrigin) return false;
+    if (pwd.form && new URL(pwd.form.action, location.href).origin !== expectedOrigin) return false;
     if (btn) btn.click();
     else if (pwd.form) (pwd.form.requestSubmit ? pwd.form.requestSubmit() : pwd.form.submit());
     else pwd.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
@@ -429,7 +438,18 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
         if let error { c.resume(throwing: error) } else { c.resume() }
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        guard action.targetFrame?.isMainFrame == false || DutySite.sameOrigin(action.request.url, as: trustedOrigin) else {
+            decisionHandler(.cancel)
+            finish(URLError(.redirectToNonExistentLocation))
+            return
+        }
+        decisionHandler(.allow)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard DutySite.sameOrigin(webView.url, as: trustedOrigin) else { finish(URLError(.badServerResponse)); return }
         finish(nil)
     }
 
@@ -456,8 +476,12 @@ final class WebPageLoader: NSObject, WKNavigationDelegate {
                  completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let method = challenge.protectionSpace.authenticationMethod
         if (method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest),
-           !username.isEmpty, challenge.previousFailureCount == 0, challenge.protectionSpace.host == host {
-            completionHandler(.useCredential, URLCredential(user: username, password: password, persistence: .forSession))
+           !username.isEmpty, !password.isEmpty, challenge.previousFailureCount == 0,
+           !challenge.protectionSpace.isProxy(),
+           let scheme = challenge.protectionSpace.protocol,
+           let target = URL(string: "\(scheme)://\(challenge.protectionSpace.host):\(challenge.protectionSpace.port)"),
+           DutySite.sameOrigin(target, as: trustedOrigin) {
+            completionHandler(.useCredential, URLCredential(user: username, password: password, persistence: .none))
         } else {
             completionHandler(.performDefaultHandling, nil)
         }

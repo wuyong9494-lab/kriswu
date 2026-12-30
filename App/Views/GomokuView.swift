@@ -118,32 +118,40 @@ struct GomokuHomeView: View {
                 }
             }
             ForEach(turns.matches, id: \.matchID) { match in
-                Button {
-                    opened = GomokuTurnEntry(match: match, code: GomokuTurns.record(of: match)?.code ?? 0)
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(GomokuTurns.opponent(in: match)?.player?.displayName ?? "还没人进来")
-                                .foregroundStyle(.primary)
-                            Text("第 \(GomokuTurns.game(of: match).moves.count) 手 · \(match.creationDate.formatted(date: .abbreviated, time: .omitted))")
-                                .font(DS.Font.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(GomokuTurns.summary(of: match))
-                            .font(DS.Font.caption.weight(.semibold))
-                            .foregroundStyle(GomokuTurns.isMyTurn(match) ? DS.Palette.accent : .secondary)
-                    }
-                }
-                .swipeActions {
-                    if match.status == .ended || GomokuTurns.game(of: match).isOver {
-                        Button("删除", role: .destructive) { Task { await turns.remove(match) } }
-                    }
-                }
+                savedMatch(match)
             }
         } header: {
             Text("轮流下（不用同时在线）")
         } footer: {
             Text("两个人输同一个房间号：先输的开一盘、执黑下第一步，下完对方输这个房间号就进来了。之后轮到谁，系统通知谁，有空再下。要登录 Game Center。")
+        }
+    }
+
+    private func savedMatch(_ match: GKTurnBasedMatch) -> some View {
+        let game = GomokuTurns.game(of: match)
+        let opponent = GomokuTurns.opponent(in: match)?.player?.displayName ?? "还没人进来"
+        let date = match.creationDate.formatted(date: .abbreviated, time: .omitted)
+        let detail: String = "第 \(game.moves.count) 手 · \(date)"
+        let tint: Color = GomokuTurns.isMyTurn(match) ? DS.Palette.accent : Color.secondary
+        return Button {
+            let code = GomokuTurns.record(of: match)?.code ?? 0
+            opened = GomokuTurnEntry(match: match, code: code)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(opponent).foregroundStyle(.primary)
+                    Text(verbatim: detail).font(DS.Font.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(GomokuTurns.summary(of: match))
+                    .font(DS.Font.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+            }
+        }
+        .swipeActions {
+            if match.status == .ended || game.isOver {
+                Button("删除", role: .destructive) { Task { await turns.remove(match) } }
+            }
         }
     }
 
@@ -180,70 +188,106 @@ struct GomokuBoard: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let side = min(proxy.size.width, proxy.size.height)
-            let step = side / CGFloat(Gomoku.size)
-            ZStack(alignment: .topLeading) {
-                grid(side: side, step: step)
-                ForEach(game.moves, id: \.self) { index in
-                    if let stone = game.cells[index] {
-                        stoneView(stone, diameter: step * 0.9)
-                            .position(center(index, step))
-                    }
-                }
-                if let last = game.moves.last {
-                    Circle().fill(DS.Palette.danger).frame(width: step * 0.22, height: step * 0.22)
-                        .position(center(last, step))
-                }
-                if let first = game.line.first, let end = game.line.last {
-                    Path { path in
-                        path.move(to: center(first, step))
-                        path.addLine(to: center(end, step))
-                    }
-                    .stroke(DS.Palette.danger.opacity(0.8), style: StrokeStyle(lineWidth: step * 0.14, lineCap: .round))
-                }
-                if let preview, game.cells.indices.contains(preview), game.cells[preview] == nil {
-                    stoneView(game.next, diameter: step * 0.9)
-                        .opacity(0.45)
-                        .position(center(preview, step))
-                }
-            }
-            .frame(width: side, height: side)
-            .contentShape(Rectangle())
-            .onTapGesture(coordinateSpace: .local) { location in
-                guard enabled, step > 0, location.x >= 0, location.y >= 0,
-                      location.x < side, location.y < side else { return }
-                let row = Int(location.y / step), column = Int(location.x / step)
-                guard (0..<Gomoku.size).contains(row), (0..<Gomoku.size).contains(column) else { return }
-                let index = row * Gomoku.size + column
-                guard game.cells[index] == nil else { return }
-                onTap(index)
-            }
+            board(side: min(proxy.size.width, proxy.size.height))
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityRepresentation { accessibleBoard }
+    }
+
+    private func board(side: CGFloat) -> some View {
+        let step = side / CGFloat(Gomoku.size)
+        return ZStack(alignment: .topLeading) {
+            grid(side: side, step: step)
+            stones(step: step)
+            indicators(step: step)
+        }
+        .frame(width: side, height: side)
+        .contentShape(Rectangle())
+        .onTapGesture(coordinateSpace: .local) { (location: CGPoint) in
+            tap(location, side: side, step: step)
+        }
+    }
+
+    private func tap(_ location: CGPoint, side: CGFloat, step: CGFloat) {
+        guard enabled, step > 0, location.x >= 0, location.y >= 0,
+              location.x < side, location.y < side else { return }
+        let row = Int(location.y / step)
+        let column = Int(location.x / step)
+        guard (0..<Gomoku.size).contains(row), (0..<Gomoku.size).contains(column) else { return }
+        let index = row * Gomoku.size + column
+        guard game.cells[index] == nil else { return }
+        onTap(index)
+    }
+
+    private func stones(step: CGFloat) -> some View {
+        ForEach(game.moves, id: \.self) { index in
+            if let stone = game.cells[index] {
+                stoneView(stone, diameter: step * 0.9)
+                    .position(center(index, step))
+            }
+        }
+    }
+
+    @ViewBuilder private func indicators(step: CGFloat) -> some View {
+        if let last = game.moves.last {
+            Circle().fill(DS.Palette.danger)
+                .frame(width: step * 0.22, height: step * 0.22)
+                .position(center(last, step))
+        }
+        if let first = game.line.first, let end = game.line.last {
+            Path { path in
+                path.move(to: center(first, step))
+                path.addLine(to: center(end, step))
+            }
+            .stroke(DS.Palette.danger.opacity(0.8), style: StrokeStyle(lineWidth: step * 0.14, lineCap: .round))
+        }
+        if let preview, game.cells.indices.contains(preview), game.cells[preview] == nil {
+            stoneView(game.next, diameter: step * 0.9)
+                .opacity(0.45)
+                .position(center(preview, step))
+        }
     }
 
     // 与可见棋盘逐格对齐，读屏用户可定位已有棋子，也能预选后再确认落子。
     private var accessibleBoard: some View {
         VStack(spacing: 0) {
             ForEach(0..<Gomoku.size, id: \.self) { row in
-                HStack(spacing: 0) {
-                    ForEach(0..<Gomoku.size, id: \.self) { column in
-                        let index = row * Gomoku.size + column
-                        let stone = game.cells[index]
-                        let chosen = preview == index && stone == nil
-                        Button { onTap(index) } label: {
-                            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("第 \(row + 1) 行，第 \(column + 1) 列")
-                        .accessibilityValue(stone.map { $0.title + "子" + (game.moves.last == index ? "，最后一手" : "") } ?? (chosen ? "已预选" : "空位"))
-                        .accessibilityHint(!enabled || stone != nil ? "" : chosen ? "再次激活确认落子" : "激活预选位置")
-                        .disabled(!enabled || stone != nil)
-                    }
-                }
+                accessibleRow(row)
             }
         }
+    }
+
+    private func accessibleRow(_ row: Int) -> some View {
+        HStack(spacing: 0) {
+            ForEach(0..<Gomoku.size, id: \.self) { column in
+                accessibleCell(row: row, column: column)
+            }
+        }
+    }
+
+    private func accessibleCell(row: Int, column: Int) -> some View {
+        let index: Int = row * Gomoku.size + column
+        let stone: Gomoku.Stone? = game.cells[index]
+        let canSelect: Bool = enabled && stone == nil
+        let chosen: Bool = preview == index && stone == nil
+        let value: String
+        if let stone {
+            let suffix: String = game.moves.last == index ? "，最后一手" : ""
+            value = "\(stone.title)子\(suffix)"
+        } else {
+            value = chosen ? "已预选" : "空位"
+        }
+        let action: String = chosen ? "再次激活确认落子" : "激活预选位置"
+        let hint: String = canSelect ? action : ""
+        let position: String = "第 \(row + 1) 行，第 \(column + 1) 列"
+        return Button { onTap(index) } label: {
+            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: position))
+        .accessibilityValue(Text(verbatim: value))
+        .accessibilityHint(Text(verbatim: hint))
+        .disabled(!canSelect)
     }
 
     private func center(_ index: Int, _ step: CGFloat) -> CGPoint {
@@ -593,22 +637,7 @@ struct GomokuRoomScreen: View {
             if room.phase == .ready, model.round > 0 {
                 playing
             } else {
-                NavigationStack {
-                    List {
-                        GameRoomLobby(room: room) {
-                            Section {
-                                ProgressView(room.isHost ? "正在准备对局…" : "等待房主开始…")
-                                    .frame(maxWidth: .infinity, minHeight: 64)
-                            }
-                        }
-                    }
-                    .appList()
-                    .navigationTitle(room.code == nil ? "面对面下五子棋" : "远程下五子棋")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("离开") { leave() } }
-                    }
-                }
+                lobby
             }
         }
         .onAppear { room.start() }
@@ -624,37 +653,67 @@ struct GomokuRoomScreen: View {
         }
     }
 
+    private var lobby: some View {
+        let title: String = room.code == nil ? "面对面下五子棋" : "远程下五子棋"
+        let waiting: String = room.isHost ? "正在准备对局…" : "等待房主开始…"
+        return NavigationStack {
+            List {
+                GameRoomLobby(room: room) {
+                    Section {
+                        ProgressView(waiting)
+                            .frame(maxWidth: .infinity, minHeight: 64)
+                    }
+                }
+            }
+            .appList()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("离开") { leave() } }
+            }
+        }
+    }
+
     private var playing: some View {
-        let me = room.me.name, other = model.opponent?.name ?? "对方"
-        let mine = model.myStone ?? .black
-        return GomokuFrame(title: room.code == nil ? "面对面" : "远程", close: { leave() }) {
-            GomokuHeader(black: mine == .black ? me : other, white: mine == .white ? me : other, game: model.game,
-                         status: status)
-            GomokuBoard(game: model.game, preview: preview, enabled: model.game.next == mine && !model.game.isOver) { index in
-                if preview == index {
-                    model.place(index)
-                    preview = nil
-                } else {
-                    Haptics.select()
-                    preview = index
-                }
-            }
-            .padding(.horizontal, DS.Space.s)
+        let title: String = room.code == nil ? "面对面" : "远程"
+        let mine: Gomoku.Stone = model.myStone ?? .black
+        let canPlay = model.game.next == mine && !model.game.isOver
+        return GomokuFrame(title: title, close: leave) {
+            playerHeader(mine: mine)
+            GomokuBoard(game: model.game, preview: preview, enabled: canPlay, onTap: selectPosition)
+                .padding(.horizontal, DS.Space.s)
             if let preview {
-                Button("取消预选 · 第 \(preview / Gomoku.size + 1) 行 \(preview % Gomoku.size + 1) 列") {
-                    self.preview = nil
-                }
-                .frame(minHeight: 44)
-                Text("再点同一位置落子").font(DS.Font.caption).foregroundStyle(.secondary)
+                gomokuSelection(index: preview) { self.preview = nil }
             }
-            HStack(spacing: DS.Space.s) {
-                if model.game.isOver {
-                    Button(model.opponentWantsAgain ? "对方想再来一盘：开始" : "再来一盘") { model.again() }
-                        .buttonStyle(.borderedProminent)
-                } else {
-                    Button("认输", role: .destructive) { confirmingResign = true }.buttonStyle(.bordered)
-                }
-            }
+            roomActions
+        }
+    }
+
+    private func playerHeader(mine: Gomoku.Stone) -> some View {
+        let other = model.opponent?.name ?? "对方"
+        let black = mine == .black ? room.me.name : other
+        let white = mine == .white ? room.me.name : other
+        return GomokuHeader(black: black, white: white, game: model.game, status: status)
+    }
+
+    private func selectPosition(_ index: Int) {
+        if preview == index {
+            model.place(index)
+            preview = nil
+        } else {
+            Haptics.select()
+            preview = index
+        }
+    }
+
+    @ViewBuilder private var roomActions: some View {
+        if model.game.isOver {
+            let title: String = model.opponentWantsAgain ? "对方想再来一盘：开始" : "再来一盘"
+            Button(title) { model.again() }
+                .buttonStyle(.borderedProminent)
+        } else {
+            Button("认输", role: .destructive) { confirmingResign = true }
+                .buttonStyle(.bordered)
         }
     }
 
@@ -667,6 +726,21 @@ struct GomokuRoomScreen: View {
     private func leave() {
         room.leave()
         dismiss()
+    }
+}
+
+/// 线上和面对面对局使用相同的预选坐标。
+@MainActor
+private func gomokuSelection(index: Int, cancel: @escaping () -> Void) -> some View {
+    let row: Int = index / Gomoku.size + 1
+    let column: Int = index % Gomoku.size + 1
+    let coordinates: String = "已选第 \(row) 行 \(column) 列，再点同一位置落子"
+    return VStack(spacing: DS.Space.xs) {
+        Text(verbatim: coordinates)
+            .font(DS.Font.caption)
+            .foregroundStyle(.secondary)
+        Button("取消预选", action: cancel)
+            .frame(minHeight: 44)
     }
 }
 
@@ -689,39 +763,12 @@ struct GomokuTurnScreen: View {
     private var myTurn: Bool { GomokuTurns.isMyTurn(match) && !game.isOver }
 
     var body: some View {
-        let other = GomokuTurns.opponent(in: match)?.player?.displayName ?? "等人进来"
         ScrollView {
             VStack(spacing: DS.Space.m) {
-                GomokuHeader(black: mine == .black ? "我" : other, white: mine == .white ? "我" : other, game: game,
-                             status: game.isOver || match.status == .ended ? GomokuTurns.summary(of: match) : (myTurn ? "轮到你了" : GomokuTurns.summary(of: match)))
-                GomokuBoard(game: game, preview: preview, enabled: myTurn && !sending && !reloadFailed) { index in
-                    if preview == index {
-                        Task { await play(index) }
-                    } else {
-                        Haptics.select()
-                        preview = index
-                    }
-                }
-                .padding(.horizontal, DS.Space.s)
-                if sending {
-                    ProgressView("正在发送…")
-                } else if let preview {
-                    VStack(spacing: DS.Space.xs) {
-                        Text("已选第 \(preview / Gomoku.size + 1) 行 \(preview % Gomoku.size + 1) 列，再点同一位置落子")
-                            .font(DS.Font.caption).foregroundStyle(.secondary)
-                        Button("取消预选") { self.preview = nil }
-                            .frame(minHeight: 44)
-                    }
-                } else if code > 0 {
-                    Text("房间号 \(code)").font(DS.Font.caption.monospacedDigit())
-                        .foregroundStyle(.secondary).textSelection(.enabled)
-                }
-                if reloadFailed {
-                    Label("尚未确认最新棋局，请刷新后继续。", systemImage: "wifi.exclamationmark")
-                        .foregroundStyle(DS.Palette.warning)
-                    Button("重新加载") { Task { await reload() } }
-                        .buttonStyle(.bordered).disabled(sending)
-                }
+                turnHeader
+                turnBoard
+                moveStatus
+                if reloadFailed { recovery }
             }
             .frame(maxWidth: 600).frame(maxWidth: .infinity)
             .padding(.bottom, DS.Space.m)
@@ -745,6 +792,50 @@ struct GomokuTurnScreen: View {
         }
         .task { await reload() }
         .onChange(of: turns.changes) { _ in Task { await reload() } }
+    }
+
+    private var turnHeader: some View {
+        let other = GomokuTurns.opponent(in: match)?.player?.displayName ?? "等人进来"
+        let black: String = mine == .black ? "我" : other
+        let white: String = mine == .white ? "我" : other
+        let status: String = myTurn ? "轮到你了" : GomokuTurns.summary(of: match)
+        return GomokuHeader(black: black, white: white, game: game, status: status)
+    }
+
+    private var turnBoard: some View {
+        let canPlay = myTurn && !sending && !reloadFailed
+        return GomokuBoard(game: game, preview: preview, enabled: canPlay, onTap: selectPosition)
+            .padding(.horizontal, DS.Space.s)
+    }
+
+    private func selectPosition(_ index: Int) {
+        if preview == index {
+            Task { await play(index) }
+        } else {
+            Haptics.select()
+            preview = index
+        }
+    }
+
+    @ViewBuilder private var moveStatus: some View {
+        if sending {
+            ProgressView("正在发送…")
+        } else if let preview {
+            gomokuSelection(index: preview) { self.preview = nil }
+        } else if code > 0 {
+            Text(verbatim: "房间号 \(code)")
+                .font(DS.Font.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder private var recovery: some View {
+        Label("尚未确认最新棋局，请刷新后继续。", systemImage: "wifi.exclamationmark")
+            .foregroundStyle(DS.Palette.warning)
+        Button("重新加载") { Task { await reload() } }
+            .buttonStyle(.bordered)
+            .disabled(sending)
     }
 
     private func reload() async {

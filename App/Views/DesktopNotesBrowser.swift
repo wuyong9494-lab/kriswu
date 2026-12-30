@@ -81,11 +81,11 @@ struct DesktopNotesBrowser: View {
                             if notes.isEmpty {
                                 toast = "这一页上没认出「组A」等说明" + (weekRoster.isEmpty ? "。换到「值班查看」页面再试"
                                     : "，但存下了 \(weekRoster.count) 人的本页排班")
-                                store.desktopPageText = "网址：\(model.webView.url?.absoluteString ?? "")\n\n"
+                                store.desktopPageText = "网址：\(model.stableAddress ?? "")\n\n"
                                     + String(HTMLText.toText(html).prefix(6000))
                             } else {
                                 // 记住这个地址，以后每天自动从这里读
-                                store.settings.desktopNotesURL = model.webView.url?.absoluteString ?? store.settings.desktopNotesURL
+                                store.settings.desktopNotesURL = model.stableAddress ?? store.settings.desktopNotesURL
                                 await store.applyDesktopNotes(notes)
                                 dismiss()
                             }
@@ -97,7 +97,7 @@ struct DesktopNotesBrowser: View {
                 }
             }
             .onAppear {
-                model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
+                model.credentials = (store.settings.sourceUsername, Keychain.dutyPassword(for: store.settings.sourceURL) ?? "", store.settings.sourceURL)
                 loadPage()
             }
             .onChange(of: model.currentURL) { _ in toast = nil }

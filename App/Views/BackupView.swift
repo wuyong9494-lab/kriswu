@@ -120,7 +120,7 @@ struct BackupView: View {
                     backupURL = nil
                     backupAttempt += 1
                     message = "已恢复 \(days) 天排班，正在重新同步。换了新手机的话，到「账号与同步」填网站密码，到「微信推送」填 token。"
-                        + (Keychain.get(.sourcePassword) == nil ? "\n（这台手机上没有保存的密码，需要重新填）" : "")
+                        + (Keychain.dutyPassword(for: store.settings.sourceURL) == nil ? "\n（这台手机上没有保存的密码，需要重新填）" : "")
                 } catch {
                     message = "未能恢复，请检查文件、可用空间和管理权限。原排班已保留。"
                 }

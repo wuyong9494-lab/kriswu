@@ -327,7 +327,7 @@ public struct VolcengineArkSeedanceClient: Sendable {
 
 /// Official Kling AI Open Platform (可灵开放平台) video generation client:
 /// `POST /v1/videos/text2video` or `/v1/videos/image2video` with HS256 JWT authentication.
-/// Strictly uses official AK/SK (never consumer Kling memberships) and isolates JWT from CDN downloads.
+/// Supports official bearer or legacy AK/SK credentials. Never use a consumer session or send credentials to CDN hosts.
 public struct KlingOfficialVideoClient: Sendable {
     public static let defaultBaseURL = "https://api-beijing.klingai.com"
     public static let defaultModelName = "kling-v1-6"
@@ -360,7 +360,12 @@ public struct KlingOfficialVideoClient: Sendable {
     public static func resolveBearerToken(config: Config) throws -> String {
         let trimmedAPIKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedAPIKey.isEmpty {
-            return trimmedAPIKey
+            let clean = trimmedAPIKey.lowercased().hasPrefix("bearer ")
+                ? String(trimmedAPIKey.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines) : trimmedAPIKey
+            guard !clean.isEmpty, !clean.contains(where: { $0.isWhitespace || $0.isNewline }) else {
+                throw MultiProviderAIError.invalidRequest
+            }
+            return clean
         }
         return try WuMindJWTAuth.makeKlingHS256JWT(accessKey: config.accessKey, secretKey: config.secretKey)
     }
@@ -388,107 +393,156 @@ public struct KlingOfficialVideoClient: Sendable {
         self.maxPollAttempts = maxPollAttempts
     }
 
+    public enum TaskFailure: LocalizedError, Equatable, Sendable {
+        case terminal
+        public var errorDescription: String? {
+            "可灵已确认任务失败。请核对模型权限、参考图与时长，再决定是否重新生成。"
+        }
+    }
+
+    public static func isOmni(_ name: String) -> Bool {
+        ["kling-v3-omni", "kling-video-o1"].contains(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// Accept an API origin, a version root or one of the official generation URLs.
+    /// Never reuse query parameters, fragments or a previous task ID.
+    private static func endpoint(_ config: Config, imageToVideo: Bool) throws -> URL {
+        var base = try ShortDramaVideoHTTP.validatedBaseURL(config.baseURL, defaultURL: defaultBaseURL)
+        guard base.query == nil, base.fragment == nil else { throw MultiProviderAIError.invalidRequest }
+        let path = base.path.split(separator: "/").map(String.init)
+        var suffix = path
+        if ["text2video", "image2video", "omni-video"].contains(suffix.last ?? "") { suffix.removeLast() }
+        if suffix.last == "videos" { suffix.removeLast() }
+        if suffix.last == "v1" { suffix.removeLast() }
+        guard !suffix.contains("videos"), !suffix.contains("v1") else { throw MultiProviderAIError.invalidRequest }
+        for _ in suffix.count..<path.count { base.deleteLastPathComponent() }
+        let operation = isOmni(config.modelName) ? "omni-video" : (imageToVideo ? "image2video" : "text2video")
+        return try ShortDramaVideoHTTP.join(baseURL: base, path: "/v1/videos/" + operation)
+    }
+
+    private static func checkedID(_ id: String?) throws -> String {
+        guard let id, (1...256).contains(id.utf8.count),
+              id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                                    (97...122).contains($0) || $0 == 45 || $0 == 95 }) else {
+            throw AIVideoToolError.invalidJobResponse
+        }
+        return id
+    }
+
+    private func response(url: URL, method: String, body: [String: Any]?, bearer: String) async throws -> KlingEnvelope {
+        try Task.checkCancellation()
+        let raw = try await ShortDramaVideoHTTP.sendJSON(
+            url: url, method: method, body: body, bearerToken: bearer,
+            maxBytes: Self.metadataByteLimit, transport: transport
+        )
+        let value = try decode(KlingEnvelope.self, from: raw)
+        if let code = value.code, code != 0 {
+            let hint: String
+            switch code {
+            case 1000...1009: hint = "请检查可灵开放平台的凭据和所选区域。"
+            case 1100...1109: hint = "请检查可灵账户的可用额度与该模型的权限。"
+            case 1200...1209: hint = "请核对模型、时长、画幅和参考图。"
+            default: hint = method == "GET" ? "请稍后查询原任务。" : "请在可灵控制台核对模型权限与提交记录。"
+            }
+            throw AIVideoToolError.generationFailed("可灵返回错误码 \(code)。" + hint)
+        }
+        return value
+    }
+
     public func generate(
         prompt: String,
         aspectRatio: AIVideoTool.AspectRatio = .portrait9x16,
         durationSeconds: Int = 5,
         referenceImageBase64: String? = nil,
         config: Config,
+        resumeTaskID: String? = nil,
+        onSubmitted: (@Sendable (String) async -> Void)? = nil,
         onProgress: (@Sendable (AIVideoTool.ProgressUpdate) async -> Void)? = nil
     ) async throws -> Data {
+        let cleanImage = stripDataURIPrefix(referenceImageBase64)
+        if let resumeTaskID {
+            return try await resume(taskID: resumeTaskID, imageToVideo: cleanImage != nil,
+                                    config: config, onProgress: onProgress)
+        }
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= AIVideoTool.maxPromptBytes else {
             throw AIVideoToolError.invalidPrompt
         }
-
         let jwt = try Self.resolveBearerToken(config: config)
-        let baseURL = try ShortDramaVideoHTTP.validatedBaseURL(config.baseURL, defaultURL: Self.defaultBaseURL)
-        let effectiveModel = config.modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? Self.defaultModelName : config.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveMode = config.mode == "pro" ? "pro" : "std"
-        let klingDuration = durationSeconds >= 8 ? "10" : "5"
-
-        let cleanImage = stripDataURIPrefix(referenceImageBase64)
-        let endpointPath = cleanImage != nil ? "/v1/videos/image2video" : "/v1/videos/text2video"
-        let submitURL = try ShortDramaVideoHTTP.join(baseURL: baseURL, path: endpointPath)
-
+        let submitURL = try Self.endpoint(config, imageToVideo: cleanImage != nil)
+        let model = config.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         var body: [String: Any] = [
-            "model_name": effectiveModel,
+            "model_name": model.isEmpty ? Self.defaultModelName : model,
             "prompt": text,
-            "negative_prompt": "subtitles, captions, Chinese text, burned-in text, on-screen text, watermark, logo, two heads, double face, janus face, extra head, deformed face, split screen",
-            "duration": klingDuration,
+            "duration": durationSeconds >= 8 ? "10" : "5",
             "aspect_ratio": aspectRatio.rawValue,
-            "mode": effectiveMode,
+            "mode": config.mode == "pro" ? "pro" : "std"
         ]
-        if let cleanImage {
-            body["image"] = cleanImage
+        if Self.isOmni(model) {
+            if let cleanImage { body["image_list"] = [["image_url": cleanImage, "type": "first_frame"]] }
+        } else {
+            body["negative_prompt"] = "subtitles, captions, Chinese text, burned-in text, on-screen text, watermark, logo, two heads, double face, janus face, extra head, deformed face, split screen"
+            if let cleanImage { body["image"] = cleanImage }
         }
-
         let started = Date()
-        await onProgress?(AIVideoTool.ProgressUpdate(stage: "正在提交可灵开放平台任务…", percent: 8, elapsedSeconds: 0))
+        await onProgress?(.init(stage: "正在提交可灵开放平台任务…", percent: 8, elapsedSeconds: 0))
+        let created = try await response(url: submitURL, method: "POST", body: body, bearer: jwt)
+        let taskID = try Self.checkedID(created.data?.taskID)
+        await onSubmitted?(taskID)
+        await onProgress?(.init(stage: "可灵已受理，正在查询原任务", percent: 12,
+                                elapsedSeconds: Date().timeIntervalSince(started), jobID: taskID))
+        return try await finish(initial: created, taskID: taskID, endpoint: submitURL, bearer: jwt,
+                                started: started, onProgress: onProgress)
+    }
 
-        let createdData = try await ShortDramaVideoHTTP.sendJSON(
-            url: submitURL,
-            method: "POST",
-            body: body,
-            bearerToken: jwt,
-            maxBytes: Self.metadataByteLimit,
-            transport: transport
-        )
-        let created = try decode(KlingEnvelope.self, from: createdData)
-        if let code = created.code, code != 0 {
-            throw AIVideoToolError.generationFailed(created.message ?? "可灵接口返回错误码 \(code)。")
-        }
-        guard let taskID = created.data?.taskID, !taskID.isEmpty else {
-            throw AIVideoToolError.invalidJobResponse
-        }
+    /// This entry point can only issue GETs. It must not submit again, even on 404 or timeout.
+    public func resume(
+        taskID: String, imageToVideo: Bool, config: Config,
+        onProgress: (@Sendable (AIVideoTool.ProgressUpdate) async -> Void)? = nil
+    ) async throws -> Data {
+        let id = try Self.checkedID(taskID)
+        let endpoint = try Self.endpoint(config, imageToVideo: imageToVideo)
+        let token = try Self.resolveBearerToken(config: config)
+        return try await finish(initial: nil, taskID: id, endpoint: endpoint, bearer: token,
+                                started: Date(), onProgress: onProgress)
+    }
 
-        var current = created
-        for attempt in 0..<maxPollAttempts {
-            let status = (current.data?.taskStatus ?? "").lowercased()
-            if status == "succeed" || status == "succeeded" {
-                guard let urlStr = current.data?.taskResult?.videos?.first?.url,
-                      let dlURL = URL(string: urlStr) else {
+    private func finish(
+        initial: KlingEnvelope?, taskID: String, endpoint: URL, bearer: String, started: Date,
+        onProgress: (@Sendable (AIVideoTool.ProgressUpdate) async -> Void)?
+    ) async throws -> Data {
+        let url = endpoint.appendingPathComponent(taskID)
+        var current = initial
+        var queries = 0
+        while true {
+            try Task.checkCancellation()
+            if let received = current?.data?.taskID, received != taskID {
+                throw AIVideoToolError.invalidJobResponse
+            }
+            let status = current?.data?.taskStatus?.lowercased() ?? ""
+            if ["succeed", "succeeded", "success"].contains(status) {
+                guard let raw = current?.data?.taskResult?.videos?.first?.url, let media = URL(string: raw) else {
                     throw AIVideoToolError.invalidVideoData
                 }
-                await onProgress?(AIVideoTool.ProgressUpdate(stage: "可灵渲染完成，正在下载 MP4…", percent: 94, elapsedSeconds: Date().timeIntervalSince(started)))
+                await onProgress?(.init(stage: "正在下载可灵视频", percent: 94,
+                                        elapsedSeconds: Date().timeIntervalSince(started), jobID: taskID, downloading: true))
                 let mp4 = try await ShortDramaVideoHTTP.downloadMedia(
-                    url: dlURL,
-                    apiHost: baseURL.host ?? "",
-                    bearerToken: jwt,
-                    maxBytes: Self.videoByteLimit,
-                    transport: transport
+                    url: media, apiHost: endpoint.host ?? "", bearerToken: bearer,
+                    maxBytes: Self.videoByteLimit, transport: transport
                 )
                 guard AIVideoTool.isValidMP4(mp4) else { throw AIVideoToolError.invalidVideoData }
                 return mp4
             }
-            if status == "failed" {
-                throw AIVideoToolError.generationFailed(current.data?.taskStatusMsg ?? current.message ?? "可灵视频任务失败。")
+            if ["failed", "cancelled", "canceled"].contains(status) { throw TaskFailure.terminal }
+            guard queries < maxPollAttempts else { throw MultiProviderAIError.timedOut }
+            if current != nil {
+                await onProgress?(.init(stage: "可灵正在渲染", percent: min(90, 14 + queries * 6),
+                                        elapsedSeconds: Date().timeIntervalSince(started), jobID: taskID))
+                try await Task.sleep(nanoseconds: pollIntervalNanoseconds)
             }
-
-            let pct = min(90, 14 + attempt * 6)
-            await onProgress?(AIVideoTool.ProgressUpdate(
-                stage: "可灵渲染中（\(status.isEmpty ? "submitted" : status)）…",
-                percent: pct,
-                elapsedSeconds: Date().timeIntervalSince(started)
-            ))
-            try await Task.sleep(nanoseconds: pollIntervalNanoseconds)
-
-            let pollURL = try ShortDramaVideoHTTP.join(baseURL: baseURL, path: "\(endpointPath)/\(taskID)")
-            let pollData = try await ShortDramaVideoHTTP.sendJSON(
-                url: pollURL,
-                method: "GET",
-                body: nil,
-                bearerToken: jwt,
-                maxBytes: Self.metadataByteLimit,
-                transport: transport
-            )
-            current = try decode(KlingEnvelope.self, from: pollData)
-            if let code = current.code, code != 0 {
-                throw AIVideoToolError.generationFailed(current.message ?? "可灵查询返回错误码 \(code)。")
-            }
+            queries += 1
+            current = try await response(url: url, method: "GET", body: nil, bearer: bearer)
         }
-        throw MultiProviderAIError.timedOut
     }
 
     private func stripDataURIPrefix(_ raw: String?) -> String? {
@@ -513,9 +567,7 @@ public struct KlingOfficialVideoClient: Sendable {
         struct TaskData: Decodable {
             struct TaskResult: Decodable {
                 struct VideoItem: Decodable {
-                    let id: String?
                     let url: String?
-                    let duration: String?
                 }
                 let videos: [VideoItem]?
             }
@@ -606,8 +658,14 @@ private enum ShortDramaVideoHTTP {
             throw MultiProviderAIError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            let snippet = String(data: result.0.prefix(300), encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            throw AIVideoToolError.generationFailed("HTTP \(http.statusCode): \(snippet)")
+            let message: String
+            switch http.statusCode {
+            case 401, 403: message = "请核对当前服务商凭据、区域与模型开通权限。"
+            case 404: message = method == "GET" ? "未查到原任务，请核对提交时使用的账号与区域。" : "请核对服务地址和模型接口。"
+            case 429: message = "请求过于频繁或额度不足，请在服务商平台核对。"
+            default: message = method == "GET" ? "请稍后再查询原任务。" : "请在服务商平台检查提交记录，避免重复生成。"
+            }
+            throw AIVideoToolError.generationFailed("HTTP \(http.statusCode) · " + message)
         }
         guard result.0.count <= maxBytes else {
             throw MultiProviderAIError.invalidResponse
@@ -1920,6 +1978,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var dialogueBeats: [WuMindDialogueBeat]
     public var cameraBlockingNote: String
     public var isLocked: Bool
+    public var pendingOwnKling: WuMindOwnKlingReceipt?
     public var pendingGatewayJobID: String?
     public var pendingModelID: String?
     public var pendingRequestedSeconds: Int?
@@ -1972,6 +2031,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         dialogueBeats: [WuMindDialogueBeat] = [],
         cameraBlockingNote: String = "",
         isLocked: Bool = false,
+        pendingOwnKling: WuMindOwnKlingReceipt? = nil,
         pendingGatewayJobID: String? = nil,
         pendingModelID: String? = nil,
         pendingRequestedSeconds: Int? = nil,
@@ -2028,6 +2088,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         self.dialogueBeats = dialogueBeats
         self.cameraBlockingNote = cameraBlockingNote
         self.isLocked = isLocked
+        self.pendingOwnKling = pendingOwnKling
         self.pendingGatewayJobID = pendingGatewayJobID
         self.pendingModelID = pendingModelID
         self.pendingRequestedSeconds = pendingRequestedSeconds
@@ -2053,7 +2114,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         case preferredEngine, preferredManagedModelID, preferredResolution, preferredAudioMode
         case takes, activeTakeID, subtitleEnabled, voiceoverEnabled
         case dialogueBeats, cameraBlockingNote, isLocked
-        case pendingGatewayJobID, pendingModelID, pendingRequestedSeconds, pendingSubmittedAt, pendingIdempotencyKey, pendingSubmission
+        case pendingOwnKling, pendingGatewayJobID, pendingModelID, pendingRequestedSeconds, pendingSubmittedAt, pendingIdempotencyKey, pendingSubmission
         case qaReport
         case performanceCues, cameraRig, liveActionFusion, regionEditSpec, localizedTracks, mergedSceneGroupID
         case needsVisualReview, keyframePortraitRevisions
@@ -2147,6 +2208,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             dialogueBeats: dialogueBeats,
             cameraBlockingNote: cameraBlockingNote,
             isLocked: isLocked,
+            pendingOwnKling: try c.decodeIfPresent(WuMindOwnKlingReceipt.self, forKey: .pendingOwnKling),
             pendingGatewayJobID: pendingJobID,
             pendingModelID: pendingModelID,
             pendingRequestedSeconds: pendingSec,

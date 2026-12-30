@@ -11,19 +11,16 @@ import UniformTypeIdentifiers
 /// - Tappable visual storyboard cards with real rendered video thumbnails & fullscreen director studio sheet
 /// - Full-duration zero-drop 9:16 MP4 export with A/B track transitions, exact aligned subtitles, audio mixing & album save
 private func dramaModelMenuLabel(_ model: WuMindCatalogModel, activeRes: String) -> String {
-    let lower = model.id.lowercased()
-    let hint: String
-    if lower.contains("doubao-seedance") {
-        hint = " · 文生直出"
-    } else if lower.contains("wan3.0-video")
-                || lower.contains("kling-v3-omni")
-                || lower == "happywan"
-                || lower.contains("minimax-h3") {
-        hint = " · 支持锁脸"
-    } else {
-        hint = ""
-    }
+    let reference = model.supportedParams?.supportsInputReference ?? model.supportsReferenceImage
+    let hint = reference ? " · 参考图" : ""
     return "\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))\(hint)"
+}
+
+@MainActor
+private func ownDramaModelTitle(_ store: WuMindShortDramaStore, _ engine: WuMindDramaVideoEngine) -> String {
+    let selected = store.ownVideoModelID(for: engine)
+    let options = store.ownVideoModelOptions(for: engine)
+    return options.first { $0.id == selected }?.title ?? (engine.shortBadge + " · 请选模型")
 }
 
 @MainActor
@@ -91,6 +88,7 @@ struct WuMindShortDramaView: View {
     @State private var showingNLDirectorConsoleSheet = false
     @State private var showingWaveBToolkitSheet = false
     @State private var modelPickerShotID: UUID?
+    @State private var choosingProjectModel = false
     @State private var polishMode: WuMindScriptPolishMode = .faithfulDetail
     @State private var showingScriptModelPicker = false
     @FocusState private var premiseFocused: Bool
@@ -113,6 +111,9 @@ struct WuMindShortDramaView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             seriesHeaderBar
+            if currentStep == .script {
+                projectModelButton
+            }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 142 : 80), spacing: 6)], spacing: 6) {
                 ForEach(DirectorStep.allCases) { step in
@@ -186,16 +187,23 @@ struct WuMindShortDramaView: View {
             if let sid = modelPickerShotID,
                let targetShot = dramaStore.project.shots.first(where: { $0.id == sid }) {
                 let activeRes = (targetShot.preferredResolution ?? dramaStore.project.resolution).rawValue
-                let resolvedID = dramaStore.resolvedManagedVideoModel(for: targetShot)?.id
                 WuMindShotModelPickerSheet(
-                    shotTitle: WuMindShortDramaEngine.strippedShotTitle(targetShot.title).isEmpty ? "分镜" : WuMindShortDramaEngine.strippedShotTitle(targetShot.title),
-                    activeResolution: activeRes,
-                    selectedModelID: resolvedID,
-                    models: chatStore.enabledManagedVideoModels
-                ) { newModelID in
-                    dramaStore.updateShotDetails(shotID: sid, preferredManagedModelID: newModelID)
-                }
+                    shotTitle: "当前分镜", activeResolution: activeRes,
+                    selectedModelID: dramaStore.resolvedManagedVideoModel(for: targetShot)?.id,
+                    initialEngine: targetShot.preferredEngine, projectScope: false,
+                    onManaged: { id in dramaStore.updateShotDetails(shotID: sid, preferredManagedModelID: id) },
+                    onOwn: { engine in dramaStore.updateShotDetails(shotID: sid, preferredEngine: engine) }
+                )
             }
+        }
+        .sheet(isPresented: $choosingProjectModel) {
+            WuMindShotModelPickerSheet(
+                shotTitle: "未拍镜头", activeResolution: dramaStore.project.resolution.rawValue,
+                selectedModelID: dramaStore.project.defaultManagedModelID,
+                initialEngine: dramaStore.preferredConfiguredEngine(), projectScope: true,
+                onManaged: { id in dramaStore.applyDefaultManagedModelToAllShots(id, includeRendered: false) },
+                onOwn: { engine in _ = dramaStore.applyOwnEngineToUnrenderedShots(engine) }
+            )
         }
         .sheet(item: $editingCharacter) { char in
             WuMindCharacterEditorSheet(character: char)
@@ -414,13 +422,13 @@ struct WuMindShortDramaView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(String(format: "%d 镜视频预计 ¥%.2f，准备图片和云端音频另计。请先确认通道与本集预算。", pendingBatchShotCount, pendingBatchCostYuan))
+            Text(channelName + "通道 · " + String(format: "%d 镜视频预计 ¥%.2f，准备图片和云端音频另计。请先确认通道与本集预算。", pendingBatchShotCount, pendingBatchCostYuan))
         }
         .confirmationDialog("重拍失败镜头？", isPresented: $confirmingRetry, titleVisibility: .visible) {
             Button("确认重新计费拍摄") { dramaStore.retryFailedShots() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("仅重拍已失败的镜头，待确认任务会保留。")
+            Text(channelName + "通道 · 仅重拍已失败的镜头，待确认任务会保留。")
         }
         .confirmationDialog("确认从剧本到出片", isPresented: $showingProductionConfirm, titleVisibility: .visible) {
             Button("仅生成剧本，先看分镜报价") {
@@ -435,7 +443,7 @@ struct WuMindShortDramaView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将按当前通道生成剧本、准备图片并拍摄视频。镜头数量和价格要等剧本生成后才能确定。内置通道预算含剧本与质检。自有通道仅按本机媒体预估价提示，以服务商账单为准。")
+            Text(channelName + "通道 · " + projectModelTitle + "。将生成剧本、准备图片并拍摄视频。镜头数量和价格要等剧本生成后才能确定。内置通道预算含剧本与质检。自有通道仅按本机媒体预估价提示，以服务商账单为准。")
         }
     }
 
@@ -579,13 +587,50 @@ struct WuMindShortDramaView: View {
         }
     }
 
+    private var channelName: String { chatStore.channel == .managed ? "内置" : "自有" }
+
+    private var projectModelTitle: String {
+        if chatStore.channel == .ownAPI {
+            let engine = dramaStore.preferredConfiguredEngine()
+            let title = ownDramaModelTitle(dramaStore, engine)
+            return dramaStore.ownUnavailableReason(for: engine) == nil ? title : title + " · 待配置"
+        }
+        let models = chatStore.enabledManagedVideoModels
+        guard !models.isEmpty else { return "暂无可用视频模型" }
+        if let id = dramaStore.project.defaultManagedModelID, !id.isEmpty {
+            return models.first { $0.id == id }?.displayName ?? "原模型不可用 · 重新选择"
+        }
+        return "按镜头选择 · 共 \(models.count) 个模型"
+    }
+
+    private var projectModelButton: some View {
+        Button { choosingProjectModel = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "film.stack")
+                Text(channelName + "视频").font(.subheadline.weight(.semibold))
+                Text(projectModelTitle)
+                    .font(.subheadline).multilineTextAlignment(.leading)
+                    .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.caption)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(minHeight: 48)
+            .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 14))
+            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("ai.drama.videoModel")
+        .accessibilityHint("切换计费通道，选择未拍镜头的视频模型")
+    }
+
     private var compactUtilityFooter: some View {
         VStack(spacing: 8) {
             Button {
                 showingAPIConfig = true
                 Haptics.tap()
             } label: {
-                Label("接口配置", systemImage: "key")
+                Label("自有视频 · 官方凭据", systemImage: "key")
                     .font(.subheadline)
                     .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -1587,83 +1632,9 @@ struct WuMindShortDramaView: View {
         let unrenderedCount = shots.filter { !$0.isRendered && !$0.isLocked && !$0.hasPendingVideo }.count
         let failedCount = dramaStore.shotErrorByID.keys.filter { fid in shots.contains(where: { $0.id == fid && !$0.hasPendingVideo && !$0.isLocked }) }.count
         let batchEst = dramaStore.estimatedRemainingBatchCost(using: chatStore)
-        let activeRes = dramaStore.project.resolution.rawValue
-        let activeModelName: String = {
-            if chatStore.channel == .managed,
-               let id = dramaStore.project.defaultManagedModelID,
-               let match = chatStore.enabledManagedVideoModels.first(where: { $0.id == id }) {
-                return match.displayName
-            }
-            return chatStore.enabledManagedVideoModels.first?.displayName ?? "选模型"
-        }()
-
         return VStack(alignment: .leading, spacing: 6) {
+            projectModelButton
             HStack(spacing: 6) {
-                if chatStore.channel == .managed, !chatStore.enabledManagedVideoModels.isEmpty {
-                    let allModels = chatStore.enabledManagedVideoModels
-                    let economy = allModels.filter { $0.videoCostTier == "economy" }
-                    let balanced = allModels.filter { $0.videoCostTier == "balanced" }
-                    let flagship = allModels.filter { $0.videoCostTier == "flagship" }
-                    Menu {
-                        if !economy.isEmpty {
-                            Section("极速省钱（推荐日常）") {
-                                ForEach(economy) { model in
-                                    Button {
-                                        dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
-                                    } label: {
-                                        HStack {
-                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
-                                            if dramaStore.project.defaultManagedModelID == model.id { Image(systemName: "checkmark") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if !balanced.isEmpty {
-                            Section("均衡声画") {
-                                ForEach(balanced) { model in
-                                    Button {
-                                        dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
-                                    } label: {
-                                        HStack {
-                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
-                                            if dramaStore.project.defaultManagedModelID == model.id { Image(systemName: "checkmark") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if !flagship.isEmpty {
-                            Section("电影旗舰（高价慎选）") {
-                                ForEach(flagship) { model in
-                                    Button {
-                                        dramaStore.applyDefaultManagedModelToAllShots(model.id, includeRendered: false)
-                                    } label: {
-                                        HStack {
-                                            Text(dramaModelMenuLabel(model, activeRes: activeRes))
-                                            if dramaStore.project.defaultManagedModelID == model.id { Image(systemName: "checkmark") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text(activeModelName)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8.5, weight: .bold))
-                        }
-                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
-                        .background(WuMindStudioTheme.cinemaElevated, in: Capsule())
-                        .overlay(Capsule().stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
-                    }
-                    .tint(WuMindStudioTheme.accent)
-                }
-
                 Menu {
                     ForEach(WuMindDramaResolution.allCases) { res in
                         Button {
@@ -2272,7 +2243,6 @@ struct WuMindShortDramaView: View {
 
                 if storyboardLayoutMode == .list {
                     let isManaged = chatStore.channel == .managed
-                    let hasManagedModels = !chatStore.enabledManagedVideoModels.isEmpty
                     LazyVStack(spacing: 6) {
                         ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
                             let resolvedModel = isManaged ? dramaStore.resolvedManagedVideoModel(for: shot) : nil
@@ -2281,14 +2251,13 @@ struct WuMindShortDramaView: View {
                                 if isManaged, let resolvedModel {
                                     return resolvedModel.displayName
                                 }
-                                return shot.preferredEngine.shortBadge
+                                return isManaged ? "请重新选择模型" : ownDramaModelTitle(dramaStore, shot.preferredEngine)
                             }()
                             WuMindStoryboardShotCard(
                                 shot: shot,
                                 index: index,
                                 total: shots.count,
                                 isManagedChannel: isManaged,
-                                hasEnabledManagedModels: hasManagedModels,
                                 modelBadge: shotBadge,
                                 allowedDurations: shotAllowed,
                                 isFixingPacing: dramaStore.fixingPacingShotIDs.contains(shot.id) || dramaStore.isBatchFixingPacing,
@@ -3028,7 +2997,6 @@ private struct WuMindStoryboardShotCard: View {
     let index: Int
     let total: Int
     let isManagedChannel: Bool
-    let hasEnabledManagedModels: Bool
     let modelBadge: String
     let allowedDurations: [Int]
     let isFixingPacing: Bool
@@ -3037,6 +3005,28 @@ private struct WuMindStoryboardShotCard: View {
     let onOpenLipSync: () -> Void
     let onPickModel: () -> Void
     let onAIRepairDialogue: (_ targetSeconds: Int, _ mode: WuMindDialoguePacingRepairMode) -> Void
+
+    private enum Retry: String, Identifiable {
+        case current = "按原模型重试", suggested = "换推荐模型重试", noReference = "去掉参考图重试"
+        var id: String { rawValue }
+    }
+    @State private var retry: Retry?
+
+    private func executeRetry(_ action: Retry) {
+        guard !shot.hasPendingVideo, dramaStore.activeShotGenerationID != shot.id else { return }
+        switch action {
+        case .suggested:
+            dramaStore.switchShotToRecommendedModelAndRetry(shotID: shot.id)
+        case .noReference:
+            dramaStore.retryShotWithoutReferenceImages(shotID: shot.id)
+        case .current:
+            dramaStore.shootOrReshootSingleShot(
+                shotID: shot.id, engine: shot.preferredEngine,
+                preferredManagedModelID: shot.preferredManagedModelID,
+                reshootInstruction: "", keepDialogueAndVoice: true, updatedDialogue: nil
+            )
+        }
+    }
 
     var body: some View {
         let character = dramaStore.project.character(for: shot)
@@ -3301,30 +3291,21 @@ private struct WuMindStoryboardShotCard: View {
                                 .disabled(dramaStore.isResumingPendingJobs)
                         } else if isRealPersonError && isManagedChannel {
                             Button("改用锁脸模型重试") {
-                                dramaStore.switchShotToRecommendedModelAndRetry(shotID: shot.id)
+                                retry = .suggested
                             }
                             .buttonStyle(YongPrimaryButtonStyle(compact: true))
                             Button("去人脸图直出") {
-                                dramaStore.retryShotWithoutReferenceImages(shotID: shot.id)
+                                retry = .noReference
                             }
                             .buttonStyle(YongSecondaryButtonStyle(compact: true))
                         } else {
                             if isClosedError && isManagedChannel {
                                 Button("换模型重试") {
-                                    dramaStore.switchShotToRecommendedModelAndRetry(shotID: shot.id)
+                                    retry = .suggested
                                 }
                                 .buttonStyle(YongPrimaryButtonStyle(compact: true))
                             }
-                            Button("重试") {
-                                dramaStore.shootOrReshootSingleShot(
-                                    shotID: shot.id,
-                                    engine: shot.preferredEngine,
-                                    preferredManagedModelID: shot.preferredManagedModelID,
-                                    reshootInstruction: "",
-                                    keepDialogueAndVoice: true,
-                                    updatedDialogue: nil
-                                )
-                            }
+                            Button("重试") { retry = .current }
                             .buttonStyle(YongSecondaryButtonStyle(compact: true, destructive: true))
                         }
                         Spacer()
@@ -3339,11 +3320,11 @@ private struct WuMindStoryboardShotCard: View {
 
             // Quick actions bar (lightweight Button opens shared model picker sheet instead of embedding 20+ Menu items per card!)
             HStack(spacing: 6) {
-                if isManagedChannel && hasEnabledManagedModels {
+                if !shot.hasPendingVideo && !isRenderingThisShot {
                     Button(action: onPickModel) {
                         Label("换模型", systemImage: "film.stack")
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color(red: 0.90, green: 0.90, blue: 0.92))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(WuMindStudioTheme.cinemaElevated, in: Capsule())
@@ -3424,6 +3405,14 @@ private struct WuMindStoryboardShotCard: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(isRenderingThisShot ? Color.white.opacity(0.45) : WuMindStudioTheme.cinemaBorder, lineWidth: isRenderingThisShot ? 1.0 : 0.5)
         )
+        .alert(item: $retry) { action in
+            let channel = isManagedChannel ? "内置通道" : "自有通道"
+            let model = action == .suggested ? "系统推荐模型，价格可能变化" : modelBadge
+            return Alert(title: Text(action.rawValue + "？"),
+                         message: Text(channel + " · " + model + "。将提交新的拍摄请求，可能再次产生费用。"),
+                         primaryButton: .default(Text("确认重新拍摄")) { executeRetry(action) },
+                         secondaryButton: .cancel(Text("取消")))
+        }
     }
 
     private func pillTag(_ text: String, color: Color) -> some View {
@@ -3795,6 +3784,7 @@ struct WuMindShotDetailStudioSheet: View {
     @State private var selectedEngine: WuMindDramaVideoEngine = .seedance
     @State private var selectedManagedModelID = ""
     @State private var showingDurationConfirm = false
+    @State private var choosingVideoModel = false
     @State private var pickedFirstFrame: PhotosPickerItem?
     @State private var pickedLastFrame: PhotosPickerItem?
     @State private var pickedExtraRef: PhotosPickerItem?
@@ -3881,72 +3871,14 @@ struct WuMindShotDetailStudioSheet: View {
                         }
 
                         // 3. Video Engine & Capability Check
-                        Section("视频模型与锁脸能力") {
-                            if chatStore.channel == .managed, !chatStore.enabledManagedVideoModels.isEmpty {
-                                let allModels = chatStore.enabledManagedVideoModels
-                                let economy = allModels.filter { $0.videoCostTier == "economy" }
-                                let balanced = allModels.filter { $0.videoCostTier == "balanced" }
-                                let flagship = allModels.filter { $0.videoCostTier == "flagship" }
-                                let activeRes = (shot.preferredResolution ?? dramaStore.project.resolution).rawValue
-                                Picker("视频模型", selection: $selectedManagedModelID) {
-                                    if selectedManagedModelID.isEmpty || activeManaged == nil {
-                                        Text("请重新选择可用模型").tag(selectedManagedModelID)
-                                    }
-                                    if !economy.isEmpty {
-                                        Section("极速省钱（推荐日常）") {
-                                            ForEach(economy) { model in
-                                                Text(dramaModelMenuLabel(model, activeRes: activeRes)).tag(model.id)
-                                            }
-                                        }
-                                    }
-                                    if !balanced.isEmpty {
-                                        Section("均衡声画") {
-                                            ForEach(balanced) { model in
-                                                Text(dramaModelMenuLabel(model, activeRes: activeRes)).tag(model.id)
-                                            }
-                                        }
-                                    }
-                                    if !flagship.isEmpty {
-                                        Section("电影旗舰（高价慎选）") {
-                                            ForEach(flagship) { model in
-                                                Text(dramaModelMenuLabel(model, activeRes: activeRes)).tag(model.id)
-                                            }
-                                        }
-                                    }
-                                }
-                                .accessibilityIdentifier("ai.drama.reshoot.enginePicker")
-
-                                if let m = activeManaged {
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 6) {
-                                            if m.supportedParams?.supportsInputReference == true { tagPill("锁脸图生", color: .green) }
-                                            if m.supportedParams?.supportsFirstLastFrame == true { tagPill("首尾帧", color: .blue) }
-                                            if m.supportedParams?.supportsSubjectReference == true { tagPill("主体参考", color: .purple) }
-                                            if m.supportedParams?.supportsNativeAudio == true { tagPill("原生音", color: .orange) }
-                                        }
-                                    }
-                                }
-                                if activeManaged == nil {
-                                    Text("原模型暂不可用，选择新模型后才能提交。")
-                                        .foregroundStyle(.secondary)
-                                }
-                            } else if chatStore.channel == .managed {
-                                Text("内置视频模型尚未就绪，请刷新或联系管理员。")
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                Picker("视频引擎", selection: $selectedEngine) {
-                                    ForEach(WuMindDramaVideoEngine.allCases) { engine in
-                                        Text("\(engine.displayName)\(dramaStore.isEngineConfigured(engine) ? "" : "（未配置）")").tag(engine)
-                                    }
-                                }
-                            }
-
+                        Section("视频模型与参考能力") {
+                            modelControl(selected: activeManaged, shot: shot)
                             Text(genPlan.durationSummary)
                                 .font(.caption)
                                 .foregroundStyle(genPlan.requiresUserConfirmation ? .orange : .secondary)
 
                             // Per-shot Duration Selector (prevents truncated dialogue & 6s limitation!)
-                            let allowedDurs = activeManaged?.supportedParams?.seconds ?? selectedEngine.supportedDurations
+                            let allowedDurs = chatStore.channel == .ownAPI ? dramaStore.ownSupportedDurations(for: selectedEngine) : (activeManaged?.supportedParams?.seconds ?? selectedEngine.supportedDurations)
                             let recDur = WuMindShortDramaEngine.recommendedGenerationDuration(
                                 for: liveShot,
                                 allowedDurations: allowedDurs,
@@ -4576,11 +4508,7 @@ struct WuMindShotDetailStudioSheet: View {
                             }
                             Button {
                                 persistDraftEdits(for: shot.id)
-                                if genPlan.requiresUserConfirmation {
-                                    showingDurationConfirm = true
-                                } else {
-                                    submitCurrentShot(shot: shot)
-                                }
+                                showingDurationConfirm = true
                             } label: {
                                 HStack {
                                     Spacer()
@@ -4590,7 +4518,7 @@ struct WuMindShotDetailStudioSheet: View {
                                         VStack(spacing: 2) {
                                             Text(shot.isRendered ? "重拍第 \(idx + 1) 镜" : "生成第 \(idx + 1) 镜")
                                                 .font(.subheadline.weight(.bold))
-                                            let badgeName = activeManaged?.displayName ?? selectedEngine.shortBadge
+                                            let badgeName = selectedVideoName(activeManaged)
                                             Text("\(effRes.shortLabel) · \(genPlan.generationDurationSeconds) 秒 · \(effAudio.displayName) · 预计 ¥\(String(format: "%.2f", estCost)) · \(badgeName)")
                                                 .font(.caption2)
                                                 .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
@@ -4603,7 +4531,7 @@ struct WuMindShotDetailStudioSheet: View {
                                 .frame(minHeight: 44)
                             }
                             .tint(WuMindStudioTheme.accent)
-                            .disabled(isWorking || (chatStore.channel == .managed && activeManaged == nil))
+                            .disabled(isWorking || videoBlocker(activeManaged) != nil)
                             .accessibilityIdentifier("ai.drama.reshoot.submit")
                             .disabled(shot.hasPendingVideo)
 
@@ -4667,13 +4595,13 @@ struct WuMindShotDetailStudioSheet: View {
                             .fontWeight(.semibold)
                         }
                     }
-                    .alert(genPlan.confirmationTitle ?? "确认生成时长", isPresented: $showingDurationConfirm) {
+                    .alert(genPlan.confirmationTitle ?? "确认付费拍摄", isPresented: $showingDurationConfirm) {
                         Button("取消", role: .cancel) {}
                         Button("确认按 \(genPlan.generationDurationSeconds) 秒生成（¥\(String(format: "%.2f", estCost))）") {
                             submitCurrentShot(shot: shot)
                         }
                     } message: {
-                        Text(genPlan.confirmationMessage ?? genPlan.durationSummary)
+                        Text(selectedVideoName(activeManaged) + "。 " + (genPlan.confirmationMessage ?? genPlan.durationSummary) + "。费用以实际账单为准。")
                     }
                 } else {
                     AppEmptyStateCard(icon: "film", title: "此镜头已不可用", message: "请返回当前剧集重新选择镜头。")
@@ -4923,17 +4851,19 @@ struct WuMindShotDetailStudioSheet: View {
                             .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
                     }
                     .tint(WuMindStudioTheme.accent)
-                    .disabled(shot.hasPendingVideo || dramaStore.activeShotProgressByID[shot.id] != nil)
+                    .disabled(shot.hasPendingVideo || dramaStore.activeShotProgressByID[shot.id] != nil || videoBlocker(selectedManagedModel) != nil)
                     .confirmationDialog("依次生成 \(pendingVersions) 版", isPresented: Binding(
                         get: { pendingVersions > 0 }, set: { if !$0 { pendingVersions = 0 } }
                     ), titleVisibility: .visible) {
                         let count = pendingVersions
                         Button("确认生成 \(count) 版") {
+                            guard videoBlocker(selectedManagedModel) == nil else { return }
+                            persistDraftEdits(for: shot.id)
                             dramaStore.shootBatchTakes(shotID: shot.id, count: count)
                         }
                         Button("取消", role: .cancel) {}
                     } message: {
-                        Text(String(format: "仅视频预计 ¥%.2f，准备图片和云端音频另计。失败或待确认时暂停后续版本。", estimate * Double(pendingVersions)))
+                        Text(selectedVideoName(selectedManagedModel) + " · " + String(format: "仅视频预计 ¥%.2f，准备图片和云端音频另计。失败或待确认时暂停后续版本。", estimate * Double(pendingVersions)))
                     }
 
 
@@ -5157,9 +5087,56 @@ struct WuMindShotDetailStudioSheet: View {
         return plan.estimatedCostYuan
     }
 
+    private func selectedVideoName(_ managed: WuMindCatalogModel?) -> String {
+        if chatStore.channel == .managed { return "内置 · " + (managed?.displayName ?? "请选择模型") }
+        return "自有 · " + ownDramaModelTitle(dramaStore, selectedEngine)
+    }
+
+    private func videoBlocker(_ managed: WuMindCatalogModel?) -> String? {
+        if chatStore.channel == .managed {
+            return managed == nil ? "内置模型不可用，请重新选择或刷新目录。" : nil
+        }
+        return dramaStore.ownUnavailableReason(for: selectedEngine)
+    }
+
+    @ViewBuilder
+    private func modelControl(selected: WuMindCatalogModel?, shot: WuMindDramaShot) -> some View {
+        Button { choosingVideoModel = true } label: {
+            HStack(spacing: 8) {
+                Text(selectedVideoName(selected)).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+            }.frame(minHeight: 44)
+        }
+        .disabled(shot.hasPendingVideo || dramaStore.activeShotGenerationID == shot.id)
+        .accessibilityIdentifier("ai.drama.reshoot.enginePicker")
+        .sheet(isPresented: $choosingVideoModel) {
+            WuMindShotModelPickerSheet(
+                shotTitle: "当前分镜", activeResolution: (shot.preferredResolution ?? dramaStore.project.resolution).rawValue,
+                selectedModelID: selectedManagedModelID, initialEngine: selectedEngine, projectScope: false,
+                onManaged: { selectedManagedModelID = $0 }, onOwn: { selectedEngine = $0 }
+            )
+        }
+        if let reason = videoBlocker(selected) {
+            Label(reason, systemImage: "exclamationmark.circle").foregroundStyle(.orange).font(.footnote)
+        } else if let model = selected {
+            let params = model.supportedParams
+            let features: [String] = [
+                (params?.supportsInputReference ?? model.supportsReferenceImage) ? "参考图" : nil,
+                params?.supportsFirstLastFrame == true ? "首尾帧" : nil,
+                params?.supportsSubjectReference == true ? "主体参考" : nil,
+                params?.supportsNativeAudio == true ? "原生音" : nil
+            ].compactMap { $0 }
+            if !features.isEmpty { Text(features.joined(separator: " · ")).font(.footnote) }
+        } else {
+            Text(dramaStore.ownSupportsReference(for: selectedEngine) ? "支持参考图" : "当前自有模型不支持参考图")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
     private func submitCurrentShot(shot: WuMindDramaShot) {
-        guard chatStore.channel != .managed || selectedManagedModel != nil else {
-            dramaStore.lastError = "请先重新选择可用的视频模型。"
+        if let reason = videoBlocker(selectedManagedModel) {
+            dramaStore.lastError = reason
             return
         }
         let modelOverride = (chatStore.channel == .managed && !selectedManagedModelID.isEmpty) ? selectedManagedModelID : nil
@@ -5215,10 +5192,20 @@ struct WuMindShortDramaAPISheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var dramaStore = WuMindShortDramaStore.shared
 
-    @State private var arkKeyInput = Keychain.volcengineArkAPIKey ?? ""
-    @State private var klingAPIKeyInput = Keychain.klingAPIKey ?? ""
-    @State private var klingAKInput = Keychain.klingAccessKey ?? ""
-    @State private var klingSKInput = Keychain.klingSecretKey ?? ""
+    @ObservedObject private var chat = WuMindStore.shared
+    @State private var arkKeyInput = ""
+    @State private var klingAPIKeyInput = ""
+    @State private var klingAKInput = ""
+    @State private var klingSKInput = ""
+    @State private var editingPair = false
+    @State private var showingRelay = false
+    @State private var confirmOfficial = false
+    @State private var removeCredential: Credential?
+    private enum Credential: String, Identifiable {
+        case ark = "方舟 Key", single = "可灵 API Key", pair = "可灵 AK 和 SK"
+        var id: String { rawValue }
+    }
+
     @State private var configuringProvider: AIProvider?
     @State private var savedBanner: String?
     @State private var saveFailed = false
@@ -5230,7 +5217,9 @@ struct WuMindShortDramaAPISheet: View {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "shield.lefthalf.filled")
                             .foregroundStyle(.orange)
-                        Text("内置通道登录后使用，配置问题请联系管理员。自有通道只需保存所选服务商的凭据。")
+                        Text(chat.channel == .managed
+                             ? "当前为内置通道。保存自有凭据后，请在视频模型中切换通道。"
+                             : "当前为自有通道。更换凭据将影响此设备后续请求，费用由服务商结算。")
                             .font(.caption)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -5245,7 +5234,7 @@ struct WuMindShortDramaAPISheet: View {
                     }
                 }
 
-                Section("火山方舟 · 即梦 Seedance 官方 API（没买可留空）") {
+                Section("火山方舟 · 即梦 Seedance") {
                     SecureField("Ark API Key（火山方舟控制台获取）", text: $arkKeyInput)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -5263,39 +5252,71 @@ struct WuMindShortDramaAPISheet: View {
 
                     HStack {
                         Button("保存方舟凭据") {
-                            saveFailed = !Keychain.setVolcengineArkAPIKey(arkKeyInput)
+                            let value = trimmed(arkKeyInput)
+                            guard !value.isEmpty else { return }
+                            saveFailed = !Keychain.setVolcengineArkAPIKey(value)
                             guard !saveFailed else {
                                 savedBanner = "方舟凭据未保存，请解锁设备后重试。"
                                 return
                             }
-                            savedBanner = arkKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? "已清空火山方舟 API Key。"
-                                : "已将火山方舟 Ark API Key 加密存入本机 Keychain。"
+                            arkKeyInput = ""
+                            savedBanner = "方舟 Key 已保存，未切换通道。"
+                            dramaStore.objectWillChange.send()
                             Haptics.success()
                         }
-                        .font(.subheadline.weight(.bold))
+                        .disabled(trimmed(arkKeyInput).isEmpty)
+                        .buttonStyle(.borderless)
                         Spacer()
                         if Keychain.volcengineArkAPIKey != nil {
-                            Text("已配置").font(.caption.weight(.bold)).foregroundStyle(.green)
+                            Button("移除方舟 Key", role: .destructive) { removeCredential = .ark }
+                                .buttonStyle(.borderless)
                         }
                     }
                 }
 
                 Section {
-                    SecureField("可灵 API Key（新版单密钥，推荐）", text: $klingAPIKeyInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    DisclosureGroup("旧版 AK/SK 双密钥（兼容老密钥，可不填）") {
-                        SecureField("AccessKey (AK)", text: $klingAKInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-
-                        SecureField("SecretKey (SK)", text: $klingSKInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                    Text(klingStatus).font(.callout)
+                    if let savedBanner, saveFailed {
+                        Label(savedBanner, systemImage: "exclamationmark.circle")
+                            .font(.footnote).foregroundStyle(.red)
                     }
+                    Picker("官方凭据类型", selection: $editingPair) {
+                        Text("单 API Key").tag(false)
+                        Text("AK + SK").tag(true)
+                    }.adaptiveChoiceStyle()
+                    if editingPair {
+                        SecureField("AccessKey (AK)", text: $klingAKInput)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        SecureField("SecretKey (SK)", text: $klingSKInput)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    } else {
+                        SecureField("可灵官方 API Key", text: $klingAPIKeyInput)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
+                    Button(editingPair ? "保存可灵 AK + SK" : "保存可灵 API Key") { saveKling() }
+                        .disabled(!canSaveKling)
+                        .accessibilityIdentifier("ai.drama.kling.save")
+                    if Keychain.hasKlingOfficialCredentials {
+                        Button("使用已保存的可灵官方凭据") { confirmOfficial = true }
+                            .disabled(hasKlingDraft || routingBusy)
+                            .accessibilityIdentifier("ai.drama.kling.activate")
+                        if hasKlingDraft {
+                            Text("请先保存输入内容，或清空输入框以使用原凭据。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    if !routingBusy && editingPair && hasPair {
+                        Button("移除已存 AK + SK", role: .destructive) { removeCredential = .pair }
+                    } else if !routingBusy && !editingPair && hasSingle {
+                        Button("移除已存单 Key", role: .destructive) { removeCredential = .single }
+                    }
+                } header: {
+                    Text("可灵官方 · 凭据")
+                } footer: {
+                    Text("两套凭据分开保存。单 Key 优先。空白不会覆盖原值，保存后不会自动切换通道。")
+                }
 
+                Section("可灵官方 · 后续拍摄参数") {
                     Picker("可灵模型", selection: $dramaStore.klingModelName) {
                         Text("kling-v3（旗舰全能 · 音画同出）").tag("kling-v3")
                         Text("kling-v3-omni（3.0 全能多参 · 音画）").tag("kling-v3-omni")
@@ -5309,18 +5330,18 @@ struct WuMindShortDramaAPISheet: View {
                         Text("kling-v1-6（1.6 省钱稳脸）").tag("kling-v1-6")
                     }
 
-                    TextField("自定义模型名（支持任意新模型 ID）", text: $dramaStore.klingModelName)
-                        .font(.footnote.monospaced())
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
                     Picker("画质档位", selection: $dramaStore.klingMode) {
                         Text("标准 std（成本更低）").tag("std")
                         Text("高品质 pro").tag("pro")
                     }
 
-                    DisclosureGroup("高级设置（国内 / 国际区域地址）") {
-                        HStack(spacing: 8) {
+                    DisclosureGroup("高级设置（模型与区域）") {
+                        TextField("自定义模型名（支持任意新模型 ID）", text: $dramaStore.klingModelName)
+                            .font(.footnote.monospaced())
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+
+                        AppActionRow {
                             klingRegionButton("国内北京区", url: "https://api-beijing.klingai.com")
                             klingRegionButton("国际新加坡", url: "https://api-singapore.klingai.com")
                             klingRegionButton("通用默认", url: "https://api.klingai.com")
@@ -5329,44 +5350,24 @@ struct WuMindShortDramaAPISheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
-                        Text("国内账号/资源包默认走「国内北京区」；新版单 API Key 直接 Bearer 鉴权，兼容旧版 AK/SK。")
+                        Text("请使用官方区域地址。AIHubMix 中转请单独配置。")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
 
-                    HStack {
-                        Button("保存可灵凭据") {
-                            saveFailed = !Keychain.saveKlingCredentials(apiKey: klingAPIKeyInput, access: klingAKInput, secret: klingSKInput)
-                            guard !saveFailed else {
-                                savedBanner = "可灵凭据未保存。旧版 AK、SK 需要成对填写，请核对后重试。"
-                                return
-                            }
-                            if Keychain.klingAPIKey != nil {
-                                savedBanner = "已将可灵 API Key 加密存入本机 Keychain（使用新版 Bearer 直连，默认国内北京区）。"
-                            } else if Keychain.klingAccessKey != nil && Keychain.klingSecretKey != nil {
-                                savedBanner = "已将可灵旧版 AK/SK 加密存入本机 Keychain（发请求时本地实时签发 HS256 JWT）。"
-                            } else {
-                                savedBanner = "已清空可灵开放平台凭据。"
-                            }
-                            Haptics.success()
-                        }
-                        .font(.subheadline.weight(.bold))
-                        Spacer()
-                        if Keychain.hasKlingOfficialCredentials {
-                            Text(Keychain.klingAPIKey != nil ? "已配置 (API Key)" : "已配置 (AK/SK)")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.green)
-                        }
-                    }
-                } header: {
-                    Text("可灵 开放平台官方 API（国内默认北京区）")
-                } footer: {
-                    Text("在可灵开发者平台 → API 密钥 → 新建 API 密钥，粘贴单个 API Key 即可使用（同时兼容旧版 AK/SK）。")
                 }
 
-                Section("已复用的国际视频引擎 Key") {
+                Section {
+                    Button("配置 AIHubMix 中转 Key") { showingRelay = true }
+                } header: {
+                    Text("第三方中转")
+                } footer: {
+                    Text("中转 Key 不填入官方凭据。返回「视频模型」，选择自有通道和标有 AIHubMix 的模型。")
+                }
+
+                Section("其他服务商") {
                     providerRow(title: "Grok Imagine Video (xAI)", provider: .grok)
-                    providerRow(title: "OpenAI Sora 2", provider: .openAI)
+                    providerRow(title: "OpenAI 兼容服务配置", provider: .openAI)
                     providerRow(title: "Google Veo 3 (Gemini)", provider: .gemini)
                 }
             }
@@ -5379,10 +5380,95 @@ struct WuMindShortDramaAPISheet: View {
                     Button("完成") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showingRelay) {
+                AIHubMixConnectionSheet { dramaStore.objectWillChange.send() }
+            }
+            .alert("使用可灵官方拍摄？", isPresented: $confirmOfficial) {
+                Button("取消", role: .cancel) {}
+                Button("切到自有并应用到未拍镜头") { useOfficial() }
+            } message: {
+                Text("WuMind 的对话和编剧也将切到自有通道。当前账号的可灵后续拍摄将使用官方 " + dramaStore.klingModelName + "，由服务商计费。不会立即拍摄。")
+            }
+            .alert(item: $removeCredential) { entry in
+                Alert(title: Text("移除" + entry.rawValue + "？"),
+                      message: Text("此操作会删除本机该组凭据。可灵单 Key 移除后，若有 AK 和 SK，后续官方请求将使用它们。"),
+                      primaryButton: .destructive(Text("确认移除")) { remove(entry) },
+                      secondaryButton: .cancel(Text("取消")))
+            }
             .sheet(item: $configuringProvider) { provider in
                 ProviderKeyView(provider: provider) { _ in }
             }
         }
+    }
+
+    private func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hasSingle: Bool { Keychain.klingAPIKey != nil }
+    private var hasPair: Bool { Keychain.klingAccessKey != nil && Keychain.klingSecretKey != nil }
+    private var routingBusy: Bool {
+        dramaStore.isBatchShooting || dramaStore.isRunningFullPipeline || dramaStore.activeShotGenerationID != nil
+    }
+    private var klingStatus: String {
+        if hasSingle && hasPair { return "已保存两套凭据 · 官方请求优先使用单 Key" }
+        if hasSingle { return "已保存官方单 Key" }
+        if hasPair { return "已保存官方 AK + SK" }
+        return "未配置可灵官方凭据"
+    }
+    private var hasKlingDraft: Bool {
+        !trimmed(klingAPIKeyInput).isEmpty || !trimmed(klingAKInput).isEmpty || !trimmed(klingSKInput).isEmpty
+    }
+    private var canSaveKling: Bool {
+        guard !routingBusy else { return false }
+        if editingPair { return !trimmed(klingAKInput).isEmpty && !trimmed(klingSKInput).isEmpty }
+        return !trimmed(klingAPIKeyInput).isEmpty
+    }
+
+    private func saveKling() {
+        guard canSaveKling else { return }
+        if editingPair {
+            saveFailed = !Keychain.saveKlingPairOnly(access: klingAKInput, secret: klingSKInput)
+        } else {
+            saveFailed = !Keychain.setKlingAPIKey(trimmed(klingAPIKeyInput))
+        }
+        guard !saveFailed else { savedBanner = "未能保存可灵凭据，请解锁设备后重试。"; return }
+        if editingPair { klingAKInput = ""; klingSKInput = "" } else { klingAPIKeyInput = "" }
+        savedBanner = klingStatus + "。通道未切换。"
+        dramaStore.objectWillChange.send()
+        Haptics.success()
+    }
+
+    private func useOfficial() {
+        guard !routingBusy, !hasKlingDraft, Keychain.hasKlingOfficialCredentials else { return }
+        guard WuMindOwnKlingReceipt.endpoint(dramaStore.klingBaseURL) != nil,
+              !AIProviderToolHTTP.isOpenAICompatibleRelay(dramaStore.klingBaseURL) else {
+            saveFailed = true
+            savedBanner = "请先在高级设置选择可灵官方区域地址。"
+            return
+        }
+        dramaStore.selectKlingOfficialRoute()
+        guard dramaStore.ownVideoModelID(for: .kling) == "official" else {
+            saveFailed = true
+            savedBanner = "当前拍摄尚未结束，请稍后再切换。"
+            return
+        }
+        if let reason = dramaStore.ownUnavailableReason(for: .kling) {
+            saveFailed = true
+            savedBanner = reason
+            return
+        }
+        chat.setChannel(.ownAPI)
+        _ = dramaStore.applyOwnEngineToUnrenderedShots(.kling)
+        dismiss()
+    }
+
+    private func remove(_ entry: Credential) {
+        guard !routingBusy else { return }
+        switch entry {
+        case .single: saveFailed = !Keychain.setKlingAPIKey("")
+        case .ark: saveFailed = !Keychain.setVolcengineArkAPIKey("")
+        case .pair: saveFailed = !Keychain.removeKlingPairOnly()
+        }
+        savedBanner = saveFailed ? "未能移除，请解锁设备后重试。" : "已移除" + entry.rawValue
+        dramaStore.objectWillChange.send()
     }
 
     private func klingRegionButton(_ title: String, url: String) -> some View {
@@ -5405,7 +5491,7 @@ struct WuMindShortDramaAPISheet: View {
         return HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
-                Text(configured ? "已配置本机 Key，可直接按镜头选用" : "未配置")
+                Text(configured ? "已保存本机 Key，模型权限请向服务商核对" : "未配置")
                     .font(.caption2)
                     .foregroundStyle(configured ? .green : .secondary)
             }
@@ -6388,88 +6474,238 @@ private struct WuMindBatchPacingFixBanner: View {
 
 @MainActor
 private struct WuMindShotModelPickerSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
-    private var matches: [WuMindCatalogModel] {
-        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return models }
-        return models.filter { $0.displayName.localizedCaseInsensitiveContains(term) || $0.id.localizedCaseInsensitiveContains(term) }
-    }
     let shotTitle: String
     let activeResolution: String
     let selectedModelID: String?
-    let models: [WuMindCatalogModel]
-    let onSelect: (String) -> Void
+    let initialEngine: WuMindDramaVideoEngine
+    let projectScope: Bool
+    let onManaged: (String) -> Void
+    let onOwn: (WuMindDramaVideoEngine) -> Void
 
-    var body: some View {
-        let filtered = matches
-        let economy = filtered.filter { $0.videoCostTier == "economy" }
-        let balanced = filtered.filter { $0.videoCostTier == "balanced" }
-        let flagship = filtered.filter { $0.videoCostTier == "flagship" }
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var drama = WuMindShortDramaStore.shared
+    @ObservedObject private var chat = WuMindStore.shared
+    @State private var search = ""
+    @State private var pickedEngine: WuMindDramaVideoEngine?
+    @State private var showingOfficial = false
+    @State private var showingRelay = false
+    @State private var confirmingChannel = false
+    @State private var refreshID = 0
+    @State private var loading = false
+    @State private var refreshFailed = false
+    @State private var optionID = ""
+    @State private var optionTitle = ""
+    @State private var confirmingOption = false
 
-        NavigationStack {
-            List {
-                if filtered.isEmpty {
-                    Text(models.isEmpty ? "当前没有可用的视频模型，请核对通道与模型配置。" : "没有匹配的模型，请更换关键词。")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("按 \(activeResolution) 显示参考价格。切换模型不会提交拍摄。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if !economy.isEmpty {
-                    Section("极速省钱（推荐日常）") {
-                        ForEach(economy) { modelRow($0) }
-                    }
-                }
-                if !balanced.isEmpty {
-                    Section("均衡声画") {
-                        ForEach(balanced) { modelRow($0) }
-                    }
-                }
-                if !flagship.isEmpty {
-                    Section("电影旗舰（高价慎选）") {
-                        ForEach(flagship) { modelRow($0) }
-                    }
-                }
-            }
-            .searchable(text: $search, prompt: "模型名称或 ID")
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("切换模型 · \(shotTitle)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
+    init(shotTitle: String, activeResolution: String, selectedModelID: String?,
+         initialEngine: WuMindDramaVideoEngine, projectScope: Bool,
+         onManaged: @escaping (String) -> Void, onOwn: @escaping (WuMindDramaVideoEngine) -> Void) {
+        self.shotTitle = shotTitle
+        self.activeResolution = activeResolution
+        self.selectedModelID = selectedModelID
+        self.initialEngine = initialEngine
+        self.projectScope = projectScope
+        self.onManaged = onManaged
+        self.onOwn = onOwn
     }
 
-    private func modelRow(_ model: WuMindCatalogModel) -> some View {
-        Button {
-            onSelect(model.id)
-            Haptics.tap()
-            dismiss()
-        } label: {
-            HStack {
-                Text(dramaModelMenuLabel(model, activeRes: activeResolution))
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                Spacer()
-                if selectedModelID == model.id {
-                    Image(systemName: "checkmark")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(WuMindStudioTheme.accent)
+    private var managed: Bool { chat.channel == .managed }
+    private var engine: WuMindDramaVideoEngine { pickedEngine ?? initialEngine }
+    private var busy: Bool {
+        drama.isBatchShooting || drama.isRunningFullPipeline || drama.activeShotGenerationID != nil
+    }
+    private var term: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func matches(_ title: String) -> Bool {
+        term.isEmpty || title.localizedStandardContains(term)
+    }
+    private func engineName(_ choice: WuMindDramaVideoEngine) -> String {
+        choice == .sora2 ? "兼容中转（万相等）" : choice.shortBadge
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                routeSection
+                if managed { managedModels } else { ownModels.id(refreshID) }
+            }
+            .appList()
+            .searchable(text: $search, prompt: managed ? "模型名称或 ID" : "搜索当前服务商的模型")
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .navigationTitle("视频模型 · " + shotTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
+            .sheet(isPresented: $showingOfficial, onDismiss: { refreshID += 1 }) {
+                WuMindShortDramaAPISheet()
+            }
+            .sheet(isPresented: $showingRelay, onDismiss: { refreshID += 1 }) {
+                AIHubMixConnectionSheet { refreshID += 1 }
+            }
+            .alert("切换 WuMind 计费通道？", isPresented: $confirmingChannel) {
+                Button("取消", role: .cancel) {}
+                Button(managed ? "切到自有通道" : "切到内置通道") {
+                    guard !busy else { return }
+                    chat.setChannel(managed ? .ownAPI : .managed)
+                    pickedEngine = projectScope ? drama.preferredConfiguredEngine() : initialEngine
+                    search = ""
+                }
+            } message: {
+                Text("同时影响对话、编剧和后续拍摄。内置使用 WuMind 余额，自有由所选服务商计费。切换不会提交任务。")
+            }
+            .alert("更改该引擎的模型？", isPresented: $confirmingOption) {
+                Button("取消", role: .cancel) {}
+                Button("确认更改") {
+                    guard !managed, !busy, drama.ownVideoModelOptions(for: engine).contains(where: { $0.id == optionID }) else { return }
+                    drama.selectOwnVideoModel(optionID, for: engine)
+                    refreshID += 1
+                }
+            } message: {
+                Text(optionTitle + "。当前账号所有短剧中使用该引擎的后续拍摄都会采用此模型，费用以服务商账单为准。本次不会拍摄。")
+            }
+        }
+    }
+
+    private var routeSection: some View {
+        Section {
+            LabeledContent("当前通道", value: managed ? "内置 · WuMind 余额" : "自有 · 服务商计费")
+            Button(managed ? "切换到自有通道" : "切换到内置通道") { confirmingChannel = true }
+                .disabled(busy)
+                .accessibilityIdentifier("ai.drama.video.channel")
+            if busy {
+                Text("正在拍摄，完成后再切换通道或模型。").foregroundStyle(.secondary)
+            }
+        } footer: {
+            if managed {
+                Text("已有可灵官方凭据或 AIHubMix Key？切换到自有通道选择可灵。")
+            } else {
+                Text("视频服务与编剧模型分别选择。这里只设置后续拍摄，不提交任务。")
+            }
+        }
+    }
+
+    @ViewBuilder private var managedModels: some View {
+        let models = chat.enabledManagedVideoModels
+        let filtered = models.filter { matches($0.displayName) || matches($0.id) }
+        Section {
+            Button(loading ? "刷新中…" : "刷新内置视频目录") { refreshCatalog() }
+                .disabled(loading || !chat.hasGatewayURL)
+            if !chat.hasGatewayURL {
+                Text("内置网关未配置，请联系管理员。")
+            } else if refreshFailed {
+                Text("刷新失败，请检查网络和登录状态后重试。").foregroundStyle(.orange)
+            } else if models.isEmpty {
+                Text("暂无可用视频模型，请登录并刷新目录。仍为空时请联系管理员。")
+            } else if filtered.isEmpty {
+                Text("没有匹配的模型，请更换关键词。")
+            }
+        }
+        Section {
+            ForEach(filtered) { model in
+                Button {
+                    guard managed, !busy, chat.hasGatewayURL else { return }
+                    onManaged(model.id)
+                    dismiss()
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(model.displayName).font(.headline)
+                            Text(model.id).font(.caption).foregroundStyle(.secondary)
+                            Text(model.pricingSummary(forResolution: activeResolution)).font(.footnote)
+                        }
+                        .multilineTextAlignment(.leading)
+                        Spacer()
+                        if selectedModelID == model.id { Image(systemName: "checkmark") }
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityValue(selectedModelID == model.id ? "已选" : "未选")
+                .disabled(busy || !chat.hasGatewayURL)
+            }
+        } header: {
+            Text("\(filtered.count) 个内置模型 · \(activeResolution) 参考价")
+        } footer: {
+            Text(projectScope ? "点选即应用到未拍镜头，不提交拍摄。" : "点选只调整当前分镜，不提交拍摄。")
+        }
+    }
+
+    private func refreshCatalog() {
+        guard !loading, managed, chat.hasGatewayURL else { return }
+        loading = true
+        refreshFailed = false
+        Task { @MainActor in
+            defer { loading = false }
+            do { try await chat.syncManagedGatewayConfig() }
+            catch { refreshFailed = true }
+        }
+    }
+
+    @ViewBuilder private var ownModels: some View {
+        let options = drama.ownVideoModelOptions(for: engine)
+        let filtered = options.filter { matches($0.title) }
+        let selected = drama.ownVideoModelID(for: engine)
+        let reason = drama.ownUnavailableReason(for: engine)
+        Section {
+            Picker("视频服务", selection: Binding(get: { engine }, set: { pickedEngine = $0; search = "" })) {
+                ForEach(WuMindDramaVideoEngine.allCases) { choice in
+                    Text(engineName(choice)).tag(choice)
                 }
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .accessibilityIdentifier("ai.drama.video.engine")
+            if let reason {
+                Label(reason, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.orange)
+            } else {
+                Text("本机配置已就绪 · 实际权限以服务商为准").font(.footnote).foregroundStyle(.secondary)
+            }
+            if engine != .sora2 {
+                Button(engine == .kling ? "可灵官方 · 单 Key 或 AK + SK" : "配置官方凭据") { showingOfficial = true }
+                    .disabled(busy)
+                    .accessibilityIdentifier("ai.drama.video.official")
+            }
+            if engine != .grok || options.contains(where: { $0.title.contains("AIHubMix") }) {
+                Button("AIHubMix 中转 · 独立 Key") { showingRelay = true }
+                    .disabled(busy)
+                    .accessibilityIdentifier("ai.drama.video.relay")
+            }
         }
-        .accessibilityValue(selectedModelID == model.id ? "已选" : "未选")
+        Section {
+            if filtered.isEmpty {
+                Text(term.isEmpty ? "该服务暂无可选模型，请核对凭据与服务商目录。" : "当前服务没有匹配的模型。")
+            }
+            ForEach(filtered, id: \.id) { option in
+                Button {
+                    guard !busy, option.id != selected else { return }
+                    optionID = option.id
+                    optionTitle = option.title
+                    confirmingOption = true
+                } label: {
+                    HStack {
+                        Text(option.title).multilineTextAlignment(.leading)
+                        Spacer()
+                        if selected == option.id { Image(systemName: "checkmark") }
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .disabled(busy)
+                .accessibilityValue(selected == option.id ? "已选" : "未选")
+            }
+        } header: {
+            Text("模型 · 当前账号的同一引擎共用")
+        }
+        Section {
+            Button(projectScope ? "设为默认并用于未拍镜头" : "本镜使用此服务") {
+                guard !busy, !managed, drama.ownUnavailableReason(for: engine) == nil else { return }
+                onOwn(engine)
+                dismiss()
+            }
+            .disabled(reason != nil || !options.contains { $0.id == selected } || busy)
+            .accessibilityIdentifier("ai.drama.video.apply")
+        } footer: {
+            let durations = drama.ownSupportedDurations(for: engine).map { String($0) }.joined(separator: " / ")
+            Text(ownDramaModelTitle(drama, engine))
+            if reason == nil {
+                Text(durations + " 秒 · " + (drama.ownSupportsReference(for: engine) ? "支持参考图" : "不支持参考图"))
+            }
+        }
     }
 }
 

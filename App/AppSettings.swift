@@ -137,7 +137,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var sourceUsername = ""
     /// 用 App 内置浏览器同步（沿用网页登录状态）；关掉则直接下载文件
     var syncViaWeb = true
-    /// 电脑版「值班查看」的网址（空 = 用同步网址的 #/duty）
+    /// 留空时由值班入口推导电脑版地址。
     var desktopNotesURL = ""
     /// 同步发现排班变动时推送通知
     var notifyChanges = true
@@ -350,6 +350,21 @@ struct AppSettings: Codable, Equatable, Sendable {
         let keys = (stored as? [String: Any]).map { Set($0.keys) } ?? []
         // 老用户（已经填过网址）不再弹向导
         if !keys.contains("onboardingDone") { s.onboardingDone = !s.sourceURL.isEmpty }
+        let migrated = DutySite.effectiveAddress(s.sourceURL)
+        if migrated != s.sourceURL {
+            s.sourceURL = migrated
+            s.sourceUsername = ""
+            s.syncViaWeb = true
+            s.apiSignature = nil
+            s.loginExpiredNotified = false
+            s.syncFailureCount = 0
+            s.lastSyncAttempt = nil
+            s.lastDesktopNotesFetch = nil
+            s.lastDesktopHistoryFetch = nil
+            s.lastDesktopNotesAttempt = nil
+            s.lastSync = nil
+        }
+        if DutySite.isLegacyDefault(s.desktopNotesURL) { s.desktopNotesURL = DutySite.defaultAddress }
         // 1.1 以前存的班次类型：「值班交接前」被认成值班（关键字「值」），给休息加上「交接」「交班」
         if let i = s.shiftTypes.firstIndex(where: { $0.id == "off" }), !s.shiftTypes[i].keywords.contains("交接") {
             s.shiftTypes[i].keywords += ["交接", "交班"]

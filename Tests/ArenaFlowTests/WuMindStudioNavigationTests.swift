@@ -68,6 +68,12 @@ final class WuMindStudioNavigationTests: XCTestCase {
         let advanced = app.buttons.matching(identifier: "高级设置").firstMatch
         tap(advanced)
         XCTAssertTrue(app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH %@", "模型或接入点 ID")).firstMatch.exists)
+        let saveKling = app.buttons["ai.drama.kling.save"].firstMatch
+        let klingInput = app.secureTextFields.matching(NSPredicate(format: "placeholderValue == %@", "可灵官方 API Key")).firstMatch
+        reveal(klingInput)
+        XCTAssertTrue(saveKling.waitForExistence(timeout: 5))
+        XCTAssertFalse(saveKling.isEnabled, "空白输入不得覆盖已保存的可灵凭据")
+        capture("ShortDrama-OfficialCredentials")
         api.buttons["完成"].tap()
 
         step(1)

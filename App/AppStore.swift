@@ -44,6 +44,13 @@ final class AppStore: ObservableObject {
                 }
                 guard settings != oldValue else { return }
             }
+            if DutySite.origin(settings.sourceURL) != DutySite.origin(oldValue.sourceURL) {
+                if settings.sourceUsername == oldValue.sourceUsername { settings.sourceUsername = "" }
+                settings.apiSignature = nil
+                settings.loginExpiredNotified = false
+                settings.syncFailureCount = 0
+                settings.lastSyncAttempt = nil
+            }
             if settings.aliases != oldValue.aliases { settings.nextSyncIsBaseline = true }
             if settings.shiftTypes != oldValue.shiftTypes {
                 matcher = ShiftMatcher(types: settings.shiftTypes)
@@ -400,10 +407,13 @@ final class AppStore: ObservableObject {
         }
         publishedDays = Self.published(in: roster, matcher: matcher)
         applyCustomHolidays()
-        // 打包时内置的值班网站地址（只在 TestFlight 版里有，不在公开的代码和安装包里）：还没填网址的直接用上
+        // 既有设置由 AppSettings.load 迁移，新设备直接进入新版值班站。
         if settings.sourceURL.trimmingCharacters(in: .whitespaces).isEmpty, let builtIn = Self.builtInSiteURL {
             settings.sourceURL = builtIn
             settings.syncViaWeb = true
+        }
+        if !Self.isDemo && !persistenceBlocked {
+            Keychain.bindLegacyDutyOrigin(settings.sourceURL)
         }
         if Self.isDemo {
             loadDemoData()
@@ -432,6 +442,7 @@ final class AppStore: ObservableObject {
            let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             persistenceBlocked = false
             settings = AppSettings.load(from: state["settings"])
+            Keychain.bindLegacyDutyOrigin(settings.sourceURL)
             var restored: [DayKey: String] = [:]
             for (k, v) in state["schedule"] as? [String: String] ?? [:] { if let day = DayKey(string: k) { restored[day] = v } }
             schedule = restored
@@ -492,11 +503,7 @@ final class AppStore: ObservableObject {
     static var isDemo: Bool { launchDemo || UserDefaults.standard.bool(forKey: demoKey) }
     static let demoKey = "reviewDemo"
 
-    /// 打包时写进去的值班网站地址（GitHub 机密 SITE_URL → Info.plist 的 DefaultSiteURL）；没写就是 nil
-    static var builtInSiteURL: String? {
-        let raw = (Bundle.main.object(forInfoDictionaryKey: "DefaultSiteURL") as? String ?? "").trimmingCharacters(in: .whitespaces)
-        return raw.isEmpty || raw.hasPrefix("$(") ? nil : raw
-    }
+    static var builtInSiteURL: String? { DutySite.defaultAddress }
 
     /// 进入演示：全是虚构数据，不读写手机上的文件、不联网（真实数据原样留着，退出后回来）
     func enterDemo() {
@@ -520,6 +527,8 @@ final class AppStore: ObservableObject {
         // 读回的过程中还算演示（不往手机上写），全部换回真实数据后才关掉，免得把虚构数据存进去
         let state = (try? Data(contentsOf: Self.fileURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
         settings = state.map { AppSettings.load(from: $0["settings"]) } ?? AppSettings()
+        if settings.sourceURL.isEmpty { settings.sourceURL = DutySite.defaultAddress }
+        if !persistenceBlocked { Keychain.bindLegacyDutyOrigin(settings.sourceURL) }
         var restored: [DayKey: String] = [:]
         for (k, v) in state?["schedule"] as? [String: String] ?? [:] { if let day = DayKey(string: k) { restored[day] = v } }
         schedule = restored
@@ -1252,7 +1261,7 @@ final class AppStore: ObservableObject {
             let mayLogin = userInitiated || !settings.loginExpiredNotified
             let outcome = try await SyncService.fetchSchedule(urlString: input.sourceURL,
                                                               username: input.sourceUsername,
-                                                              password: mayLogin ? (Keychain.get(.sourcePassword) ?? "") : "",
+                                                              password: mayLogin ? (Keychain.dutyPassword(for: input.sourceURL) ?? "") : "",
                                                               viaWeb: input.syncViaWeb,
                                                               // 后台和快捷指令也读全员排班，只是不一页页翻（时间有限）
                                                               includeRoster: true,
@@ -1524,11 +1533,13 @@ final class AppStore: ObservableObject {
         guard canSync, !Self.isDemo else { return false }
         let readStarted = Date()
         settings.lastDesktopNotesAttempt = readStarted
+        let source = settings.sourceURL
+        let desktop = settings.desktopNotesURL
         let fetch = Task {
             await SyncService.fetchDesktopGroupNotes(urlString: settings.sourceURL,
                                                      overrideURL: settings.desktopNotesURL,
                                                      username: settings.sourceUsername,
-                                                     password: mayLogin ? (Keychain.get(.sourcePassword) ?? "") : "",
+                                                     password: mayLogin ? (Keychain.dutyPassword(for: settings.sourceURL) ?? "") : "",
                                                      reference: .today,
                                                      matcher: matcher, weeksBack: weeksBack,
                                                      timeBudget: weeksBack == 0 ? 15 : nil)
@@ -1537,7 +1548,7 @@ final class AppStore: ObservableObject {
         let result = await fetch.value
         desktopFetch = nil
         // 同步要用网站，把这次读取让掉了：不合并读了一半的数据，过一会儿再读
-        if fetch.isCancelled || Task.isCancelled || !canSync {
+        if fetch.isCancelled || Task.isCancelled || !canSync || source != settings.sourceURL || desktop != settings.desktopNotesURL {
             settings.lastDesktopNotesAttempt = nil
             return false
         }

@@ -222,13 +222,8 @@ enum SyncService {
         var pageText: String
     }
 
-    /// 电脑版「值班查看」的地址：同一个网站的 #/duty。
     static func desktopDutyURL(from urlString: String) -> URL? {
-        guard let url = webURL(urlString), var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        c.path = "/"
-        c.query = nil
-        c.fragment = "/duty"
-        return c.url
+        DutySite.desktopURL(urlString)
     }
 
     /// 网页里的各组说明（电脑版表格 / 「组A」加说明的文字）。
@@ -254,7 +249,8 @@ enum SyncService {
         let page: WebPageLoader.Page
         do {
             // weeksBack == 0 时仅加载当前页（不翻页、不补抓历史周），几秒内即可拿回最新各组工作内容
-            page = try await WebPageLoader.load(url: dutyURL, username: username, password: password,
+            let trusted = DutySite.sameOrigin(dutyURL, as: urlString)
+            page = try await WebPageLoader.load(url: dutyURL, username: trusted ? username : "", password: trusted ? password : "",
                                                 extraTabs: weeksBack > 0 ? [""] : [],
                                                 pager: weeksBack > 0 ? [(label: "上一周", steps: weeksBack)] : [],
                                                 afterTabs: history, desktop: true, timeBudget: timeBudget, replay: { _ in [] })
@@ -335,7 +331,7 @@ enum SyncService {
 
     private static func webURL(_ urlString: String) -> URL? {
         let s = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: s), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+        guard DutySite.origin(s) != nil, let url = URL(string: s) else {
             return nil
         }
         return url
@@ -345,17 +341,17 @@ enum SyncService {
     static func fetchText(urlString: String, username: String, password: String) async throws -> String {
         var s = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.lowercased().hasPrefix("webcal://") { s = "https://" + s.dropFirst("webcal://".count) }
-        guard let url = URL(string: s), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+        guard DutySite.origin(s) != nil, let url = URL(string: s) else {
             throw SyncError.badURL
         }
 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        if !username.isEmpty {
+        if !username.isEmpty && !password.isEmpty {
             let token = Data("\(username):\(password)".utf8).base64EncodedString()
             request.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request, delegate: DutyRedirectPolicy())
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 { throw SyncError.needsLogin }
             guard (200..<300).contains(http.statusCode) else { throw SyncError.http(http.statusCode) }
@@ -387,5 +383,14 @@ enum BackgroundRefresh {
         let hour = Date(timeIntervalSinceNow: 3600)
         request.earliestBeginDate = next.map { min($0, hour) } ?? hour
         try? BGTaskScheduler.shared.submit(request)
+    }
+}
+
+private final class DutyRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        guard let source = task.originalRequest?.url?.absoluteString,
+              DutySite.sameOrigin(request.url, as: source) else { completionHandler(nil); return }
+        completionHandler(request)
     }
 }

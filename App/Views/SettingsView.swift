@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var aliasText = ""
     /// 用户在这页真的改过名字 / 密码才存（页面里的值可能是旧的，别写回去）
     @State private var aliasEdited = false
+    @State private var passwordOrigin: String?
     @State private var passwordEdited = false
     @State private var showWhatsNew = false
     @State private var password = ""
@@ -254,7 +255,7 @@ struct SettingsView: View {
             }
             .onAppear {
                 aliasText = store.settings.aliases.joined(separator: ", ")
-                password = Keychain.get(.sourcePassword) ?? ""
+                password = Keychain.dutyPassword(for: store.settings.sourceURL) ?? ""
                 pushToken = Keychain.get(.pushPlusToken) ?? ""
             }
             .task(id: scenePhase) { await refreshStatus() }
@@ -362,8 +363,8 @@ struct SettingsView: View {
 
     /// 密码：用户改过才写钥匙串；改了密码，允许重新自动登录
     private func commitPassword() {
-        guard passwordEdited, password != (Keychain.get(.sourcePassword) ?? "") else { return }
-        Keychain.set(password, for: .sourcePassword)
+        guard passwordEdited, passwordOrigin == DutySite.origin(store.settings.sourceURL), password != (Keychain.dutyPassword(for: store.settings.sourceURL) ?? "") else { return }
+        Keychain.setDutyPassword(password, for: store.settings.sourceURL)
         store.settings.loginExpiredNotified = false
         passwordEdited = false
     }
@@ -832,6 +833,17 @@ struct SettingsView: View {
             } label: {
                 Label("在值班网站登录", systemImage: "globe")
             }
+            if DutySite.origin(store.settings.sourceURL) == DutySite.origin(DutySite.defaultAddress) {
+                if store.settings.sourceUsername.isEmpty && store.settings.lastSync == nil {
+                    Label("首次使用新版值班站请登录，旧站密码不会自动带入。", systemImage: "lock.shield")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } else {
+                Button("使用新版值班系统") {
+                    store.settings.sourceURL = DutySite.defaultAddress
+                    store.settings.syncViaWeb = true
+                }
+            }
             DraftTextField("排班同步地址", value: store.settings.sourceURL) {
                 store.settings.sourceURL = $0.trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -845,11 +857,17 @@ struct SettingsView: View {
                 .autocorrectionDisabled()
             SecureField("值班网站密码（保存在钥匙串）", text: $password)
                 .onAppear {
-                    password = Keychain.get(.sourcePassword) ?? ""
+                    passwordOrigin = DutySite.origin(store.settings.sourceURL)
+                    password = Keychain.dutyPassword(for: store.settings.sourceURL) ?? ""
                     passwordEdited = false
                 }
+                .onChange(of: store.settings.sourceURL) { source in
+                    passwordOrigin = DutySite.origin(source)
+                    passwordEdited = false
+                    password = Keychain.dutyPassword(for: source) ?? ""
+                }
                 .onChange(of: password) { value in
-                    if value != (Keychain.get(.sourcePassword) ?? "") { passwordEdited = true }
+                    if value != (Keychain.dutyPassword(for: store.settings.sourceURL) ?? "") { passwordEdited = true }
                 }
                 // 停手后再写钥匙串；打完马上离开页面也要存上
                 .task(id: password) {

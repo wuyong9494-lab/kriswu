@@ -139,6 +139,7 @@ class TestArchivePreflight(unittest.TestCase):
 
     def test_signed_plist_matches_the_entire_target(self):
         info = {"CFBundleIdentifier": "com.kriswu.shiftreminder", "CFBundleShortVersionString": "2.0",
+                "DefaultSiteURL": "https://cgtelemetrymobile.jl1.cn/duty/",
                 "CFBundleVersion": "810", "WuMindGatewayURL": self.base}
 
         def check(plist, env=self.env):
@@ -158,6 +159,7 @@ class TestArchivePreflight(unittest.TestCase):
             with self.subTest(sha=plist.get("ArenaCommitSHA")), self.assertRaises(flight.FlightError):
                 check(plist, pinned)
         for field, value in (("CFBundleIdentifier", "other.app"), ("CFBundleShortVersionString", "1.1"),
+                             ("DefaultSiteURL", "https://cgtelemetrymobile.jl1.cn/"),
                              ("WuMindGatewayURL", 1),
                              ("CFBundleVersion", "811"), ("WuMindGatewayURL", self.env["WUMIND_PRODUCTION_GATEWAY_URL"])):
             with self.subTest(field=field), self.assertRaises(flight.FlightError):

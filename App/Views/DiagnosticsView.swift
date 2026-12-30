@@ -317,7 +317,7 @@ struct DiagnosticsView: View {
         let next = await NotificationService.nextReminder()
         let otherReminders = await NotificationService.otherReminderDates()
         let widget = WidgetStore.load()
-        let hasPassword = !(Keychain.get(.sourcePassword) ?? "").isEmpty
+        let hasPassword = !(Keychain.dutyPassword(for: store.settings.sourceURL) ?? "").isEmpty
         let hasToken = !(Keychain.get(.pushPlusToken) ?? "").isEmpty
         let fmt: (Date) -> String = { $0.formatted(date: .abbreviated, time: .shortened) }
         let today = ShiftDisplay.resolved(raw: store.shift(on: .today), covered: store.isCovered(.today), matcher: store.matcher)?.name ?? "无分工"

@@ -50,7 +50,7 @@ struct SiteCodeFinderView: View {
             if let scanned { SiteCodeResultsView(scripts: scanned.scripts, snippets: scanned.snippets) }
         }
         .onAppear {
-            model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
+            model.credentials = (store.settings.sourceUsername, Keychain.dutyPassword(for: store.settings.sourceURL) ?? "", store.settings.sourceURL)
             loadPage()
         }
     }

@@ -5,7 +5,7 @@ struct OnboardingView: View {
     var onReturnHome: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @State private var step = 0
-    @State private var password = Keychain.get(.sourcePassword) ?? ""
+    @State private var password = ""
     @State private var showingWebLogin = false
     @State private var showingExternalAuth = false
     @State private var query = ""
@@ -146,8 +146,13 @@ struct OnboardingView: View {
                 Text("值班网站密码").font(DS.Font.caption).foregroundStyle(.secondary)
                 SecureField("密码", text: $password)
                     .textFieldStyle(.roundedBorder)
+                    .onAppear { password = Keychain.dutyPassword(for: store.settings.sourceURL) ?? "" }
+                    .onChange(of: store.settings.sourceURL) { source in
+                        password = Keychain.dutyPassword(for: source) ?? ""
+                    }
                     .onChange(of: password) {
-                        Keychain.set($0, for: .sourcePassword)
+                        guard $0 != (Keychain.dutyPassword(for: store.settings.sourceURL) ?? "") else { return }
+                        Keychain.setDutyPassword($0, for: store.settings.sourceURL)
                         store.settings.loginExpiredNotified = false
                     }
             }

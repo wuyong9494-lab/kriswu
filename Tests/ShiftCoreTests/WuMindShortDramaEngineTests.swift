@@ -103,6 +103,98 @@ final class WuMindShortDramaEngineTests: XCTestCase {
         XCTAssertNil(captured[2].value(forHTTPHeaderField: "Authorization"))
     }
 
+    func testKlingDirectUsesSelectedOmniModelAndReturnsReceiptBeforePolling() async throws {
+        let credential = UUID().uuidString
+        for model in ["kling-v3-omni", "kling-video-o1"] {
+            let urls = LockedArray<String>()
+            let receipt = LockedArray<String>()
+            let progress = LockedArray<String>()
+            let bytes = Self.fakeValidMP4
+            let c = KlingOfficialVideoClient(pollIntervalNanoseconds: 0, maxPollAttempts: 1) { request in
+                let url = try XCTUnwrap(request.url)
+                urls.append(url.path)
+                let reply: Data
+                if request.httpMethod == "POST" {
+                    XCTAssertEqual(url.path, "/v1/videos/omni-video")
+                    XCTAssertTrue(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + credential)
+                    let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String:Any])
+                    XCTAssertEqual(payload["model_name"] as? String, model)
+                    XCTAssertEqual((payload["image_list"] as? [[String:String]])?.first?["image_url"], "BBBB")
+                    XCTAssertNil(payload["image"])
+                    reply = Data(#"{"code":0,"data":{"task_id":"k-17","task_status":"submitted"}}"#.utf8)
+                } else if url.host == "cdn.example.org" {
+                    XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                    reply = bytes
+                } else {
+                    XCTAssertEqual(receipt.snapshot(), ["k-17"])
+                    XCTAssertEqual(progress.snapshot().first, "k-17")
+                    reply = Data(#"{"code":0,"data":{"task_id":"k-17","task_status":"succeed","task_result":{"videos":[{"id":1,"url":"https://cdn.example.org/o.mp4","duration":5}]}}}"#.utf8)
+                }
+                return (reply, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            let result = try await c.generate(prompt: "城市天际线", referenceImageBase64: "data:image/png;base64,BBBB",
+                config: .init(apiKey: "Bearer " + credential, modelName: model, baseURL: "https://mock.example.org/v1/"),
+                onSubmitted: { receipt.append($0) }, onProgress: { if let id = $0.jobID { progress.append(id) } })
+            XCTAssertEqual(result, bytes)
+            XCTAssertEqual(urls.snapshot(), ["/v1/videos/omni-video", "/v1/videos/omni-video/k-17", "/o.mp4"])
+        }
+    }
+
+    func testKlingResumeAfterInterruptionDoesNotResubmit() async throws {
+        let log = LockedArray<String>()
+        let ids = LockedArray<String>()
+        let bytes = Self.fakeValidMP4
+        let config = KlingOfficialVideoClient.Config(apiKey: UUID().uuidString, modelName: "kling-v3",
+                                                     baseURL: "https://mock.example.org/v1/videos/text2video")
+        let client = KlingOfficialVideoClient(pollIntervalNanoseconds: 0) { request in
+            let url = try XCTUnwrap(request.url)
+            log.append((request.httpMethod ?? "?") + " " + url.path)
+            let reply: Data
+            switch log.snapshot().count {
+            case 1: reply = Data(#"{"code":0,"data":{"task_id":"original","task_status":"submitted"}}"#.utf8)
+            case 2: throw URLError(.networkConnectionLost)
+            case 3: reply = Data(#"{"code":0,"data":{"task_id":"original","task_status":"succeed","task_result":{"videos":[{"url":"https://cdn.example.org/out.mp4"}]}}}"#.utf8)
+            default: reply = bytes
+            }
+            return (reply, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        do {
+            _ = try await client.generate(prompt: "城市", config: config, onSubmitted: { ids.append($0) })
+            XCTFail("Expected interruption")
+        } catch let error as URLError { XCTAssertEqual(error.code, .networkConnectionLost) }
+        let id = try XCTUnwrap(ids.snapshot().first)
+        let video = try await client.resume(taskID: id, imageToVideo: false, config: config)
+        XCTAssertEqual(video, bytes)
+        XCTAssertEqual(log.snapshot(), ["POST /v1/videos/text2video", "GET /v1/videos/text2video/original",
+                                         "GET /v1/videos/text2video/original","GET /out.mp4"])
+    }
+
+    func testKlingResumeRejectsInvalidReceiptsAndNeverLeaksServerPayload() async throws {
+        let sent = LockedArray<String>()
+        let id = UUID().uuidString
+        let config = KlingOfficialVideoClient.Config(apiKey: id)
+        let client = KlingOfficialVideoClient(pollIntervalNanoseconds: 0, maxPollAttempts: 1) { req in
+            let url = try XCTUnwrap(req.url)
+            sent.append(url.path)
+            XCTAssertEqual(req.httpMethod, "GET")
+            let response = url.lastPathComponent == "denied" ? id :
+                (url.lastPathComponent == "wrong" ? #"{"code":0,"data":{"task_id":"unrelated","task_status":"failed"}}"# :
+                 #"{"code":0,"data":{"task_id":"ended","task_status":"failed"}}"#)
+            let status = url.lastPathComponent == "denied" ? 403 : 200
+            return (Data(response.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        for job in ["", "../other", "wrong", "denied", "ended"] {
+            do {
+                _ = try await client.resume(taskID: job, imageToVideo: true, config: config)
+                XCTFail("Unexpected success")
+            } catch {
+                XCTAssertEqual(error is KlingOfficialVideoClient.TaskFailure, job == "ended")
+                XCTAssertFalse(error.localizedDescription.contains(id))
+            }
+        }
+        XCTAssertEqual(sent.snapshot(), ["wrong", "denied", "ended"].map { "/v1/videos/image2video/" + $0 })
+    }
+
     func testKlingOfficialClientRoutesImage2VideoAndIsolatesJWTFromCDN() async throws {
         let state = LockedArray<URLRequest>()
         let mp4Bytes = Self.fakeValidMP4

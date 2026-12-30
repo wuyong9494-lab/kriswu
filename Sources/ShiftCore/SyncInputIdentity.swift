@@ -25,3 +25,55 @@ public struct SyncInputIdentity: Equatable, Sendable {
         previousCancelled || previous != self || (userInitiated && !previousUserInitiated)
     }
 }
+
+/// 值班站与周报是两个独立来源。这里只识别已发布的旧默认入口和它的站内页面。
+public enum DutySite {
+    public static let defaultAddress = "https://cgtelemetrymobile.jl1.cn/duty/"
+
+    public static func origin(_ source: String) -> String? {
+        let raw = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.contains("\\"), let parts = URLComponents(string: raw),
+              let scheme = parts.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              parts.user == nil, parts.password == nil, let host = parts.host?.lowercased(),
+              !host.isEmpty, !host.contains("%"), !host.contains("/") else { return nil }
+        let port = parts.port ?? (scheme == "https" ? 443 : 80)
+        guard (1...65535).contains(port) else { return nil }
+        let standard = (scheme == "https" ? 443 : 80) == port
+        return scheme + "://" + host + (standard ? "" : ":\(port)")
+    }
+
+    public static func sameOrigin(_ url: URL?, as source: String) -> Bool {
+        guard let url, let expected = origin(source) else { return false }
+        return origin(url.absoluteString) == expected
+    }
+
+    public static func isLegacyDefault(_ source: String) -> Bool {
+        let raw = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard origin(raw) == "http://1.92.90.60:58961",
+              let parts = URLComponents(string: raw), parts.query == nil,
+              ["", "/"].contains(parts.percentEncodedPath) else { return false }
+        return ["", "/", "/duty", "/duty/", "/mine", "/mine/"].contains(parts.percentEncodedFragment ?? "")
+    }
+
+    public static func effectiveAddress(_ source: String) -> String {
+        let raw = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty || isLegacyDefault(raw) ? defaultAddress : source
+    }
+
+    public static func desktopURL(_ source: String) -> URL? {
+        let raw = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        let address = effectiveAddress(raw)
+        guard origin(address) != nil, var parts = URLComponents(string: address) else { return nil }
+        parts.query = nil
+        if origin(address) == origin(defaultAddress) {
+            // 新站由 /duty/ 提供应用入口，不退回站点根路径或把旧版 hash 路由拼两次。
+            parts.path = "/duty/"
+            parts.fragment = nil
+        } else {
+            if parts.path.isEmpty { parts.path = "/" }
+            parts.fragment = "/duty"
+        }
+        return parts.url
+    }
+}

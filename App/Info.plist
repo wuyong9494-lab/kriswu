@@ -15,7 +15,7 @@
 	<key>ArenaPrivateInterfaceValidationRequired</key>
 	<true/>
 	<key>DefaultSiteURL</key>
-	<string>$(DEFAULT_SITE_URL)</string>
+	<string>https://cgtelemetrymobile.jl1.cn/duty/</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>CFBundleDevelopmentRegion</key>

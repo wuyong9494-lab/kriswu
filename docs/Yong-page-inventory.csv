@@ -416,22 +416,22 @@ StarJourneyRewardView,子视图或组件,WuMind → 工作台 → 游戏 → 经
 StarRailBoardView,全屏,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → StarRailBoardView,指定主题,入口登记,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:35
 更换能力并重开,展开面板,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → 更换能力并重开,指定主题,入口登记,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:89
 更换能力并重开整轮？,警告框,WuMind → 工作台 → 游戏 → 经典竞速 → 星际旅程 → 更换能力并重开整轮？,指定主题,入口登记,静态登记，未上机验收,StarJourneyHomeView,StarJourneyView.swift:36
-短剧,页面,WuMind → 工作台 → 短剧,继承入口条件,五步制作与媒体费用确认,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:30
+短剧,页面,WuMind → 工作台 → 短剧,继承入口条件,自有和内置通道分开，分镜拍摄与重试确认，官方可灵按原任务续查,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:27
 短剧,页内状态,WuMind → 工作台 → 短剧,继承入口条件,自适应工作台导航,静态登记，未上机验收,WuMindStudioHubView,WuMindStudioHubView.swift:5
-0,菜单,WuMind → 工作台 → 短剧 → 0,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2323
+0,菜单,WuMind → 工作台 → 短剧 → 0,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2292
 6 轴电影运镜,页面,WuMind → 工作台 → 短剧 → 6 轴电影运镜,继承入口条件,区分原生运镜和提示词,静态登记，未上机验收,WuMindCameraControlSheet,WuMindCameraControlSheet.swift:4
-60 秒（标准完整集 · 推荐）,菜单,WuMind → 工作台 → 短剧 → 60 秒（标准完整集 · 推荐）,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1996
-WuMindAsyncBase64ThumbnailView,子视图或组件,WuMind → 工作台 → 短剧 → WuMindAsyncBase64ThumbnailView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindAsyncBase64ThumbnailView,WuMindShortDramaView.swift:6136
-WuMindBatchPacingFixBanner,子视图或组件,WuMind → 工作台 → 短剧 → WuMindBatchPacingFixBanner,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindBatchPacingFixBanner,WuMindShortDramaView.swift:6319
-WuMindCameraControlSheet,面板,WuMind → 工作台 → 短剧 → WuMindCameraControlSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:240
-WuMindCharacterEditorSheet,面板,WuMind → 工作台 → 短剧 → WuMindCharacterEditorSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:200
-WuMindCharacterEditorSheet,页面,WuMind → 工作台 → 短剧 → WuMindCharacterEditorSheet,继承入口条件,角色编辑收起键盘,静态登记，未上机验收,WuMindCharacterEditorSheet,WuMindShortDramaView.swift:5424
-WuMindCharacterLightboxSheet,面板,WuMind → 工作台 → 短剧 → WuMindCharacterLightboxSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:215
+60 秒（标准完整集 · 推荐）,菜单,WuMind → 工作台 → 短剧 → 60 秒（标准完整集 · 推荐）,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1967
+WuMindAsyncBase64ThumbnailView,子视图或组件,WuMind → 工作台 → 短剧 → WuMindAsyncBase64ThumbnailView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindAsyncBase64ThumbnailView,WuMindShortDramaView.swift:6222
+WuMindBatchPacingFixBanner,子视图或组件,WuMind → 工作台 → 短剧 → WuMindBatchPacingFixBanner,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindBatchPacingFixBanner,WuMindShortDramaView.swift:6405
+WuMindCameraControlSheet,面板,WuMind → 工作台 → 短剧 → WuMindCameraControlSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:248
+WuMindCharacterEditorSheet,面板,WuMind → 工作台 → 短剧 → WuMindCharacterEditorSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:208
+WuMindCharacterEditorSheet,页面,WuMind → 工作台 → 短剧 → WuMindCharacterEditorSheet,继承入口条件,角色编辑收起键盘,静态登记，未上机验收,WuMindCharacterEditorSheet,WuMindShortDramaView.swift:5510
+WuMindCharacterLightboxSheet,面板,WuMind → 工作台 → 短剧 → WuMindCharacterLightboxSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:223
 WuMindCinemaPill,子视图或组件,WuMind → 工作台 → 短剧 → WuMindCinemaPill,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindCinemaPill,WuMindStudioTheme.swift:334
-WuMindClipThumbnail,子视图或组件,WuMind → 工作台 → 短剧 → WuMindClipThumbnail,继承入口条件,按可见区取帧，限制缓存与解码并发,静态登记，未上机验收,WuMindClipThumbnail,WuMindShortDramaView.swift:6793
-WuMindDramaLiveProgressSection,子视图或组件,WuMind → 工作台 → 短剧 → WuMindDramaLiveProgressSection,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindDramaLiveProgressSection,WuMindShortDramaView.swift:6186
-WuMindDramaSeriesManagerSheet,面板,WuMind → 工作台 → 短剧 → WuMindDramaSeriesManagerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:363
-WuMindDramaSettingsSheet,面板,WuMind → 工作台 → 短剧 → WuMindDramaSettingsSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:334
+WuMindClipThumbnail,子视图或组件,WuMind → 工作台 → 短剧 → WuMindClipThumbnail,继承入口条件,按可见区取帧，限制缓存与解码并发,静态登记，未上机验收,WuMindClipThumbnail,WuMindShortDramaView.swift:7029
+WuMindDramaLiveProgressSection,子视图或组件,WuMind → 工作台 → 短剧 → WuMindDramaLiveProgressSection,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindDramaLiveProgressSection,WuMindShortDramaView.swift:6272
+WuMindDramaSeriesManagerSheet,面板,WuMind → 工作台 → 短剧 → WuMindDramaSeriesManagerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:371
+WuMindDramaSettingsSheet,面板,WuMind → 工作台 → 短剧 → WuMindDramaSettingsSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:342
 WuMindDramaTimelineView,子视图或组件,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView,继承入口条件,延迟加载与独立字幕预览、工程打包进度和防重复操作,静态登记，未上机验收,WuMindDramaTimelineView,WuMindDramaTimelineView.swift:9
 0,菜单,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView → 0,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaTimelineView,WuMindDramaTimelineView.swift:150
 WuMindAssetSearchSheet,面板,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView → WuMindAssetSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaTimelineView,WuMindDramaTimelineView.swift:327
@@ -439,56 +439,57 @@ WuMindDramaShareSheet,面板,WuMind → 工作台 → 短剧 → WuMindDramaTime
 WuMindNLDirectorConsoleSheet,面板,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView → WuMindNLDirectorConsoleSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaTimelineView,WuMindDramaTimelineView.swift:324
 showingBGMImporter,导入,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView → showingBGMImporter,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaTimelineView,WuMindDramaTimelineView.swift:336
 导入本地音频 (.mp3/.m4a/.wav),菜单,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView → 导入本地音频 (.mp3/.m4a/.wav),继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaTimelineView,WuMindDramaTimelineView.swift:87
-素材检索,页面,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView → 素材检索,继承入口条件,跨集素材复制失败反馈、检索空态、大字号按钮重排,静态登记，未上机验收,WuMindAssetSearchSheet,WuMindDirectorHubSheets.swift:381
+素材检索,页面,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView → 素材检索,继承入口条件,跨集素材复制失败反馈、检索空态、大字号按钮重排,静态登记，未上机验收,WuMindAssetSearchSheet,WuMindDirectorHubSheets.swift:388
 菜单,菜单,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaTimelineView,WuMindDramaTimelineView.swift:369
 菜单,菜单,WuMind → 工作台 → 短剧 → WuMindDramaTimelineView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaTimelineView,WuMindDramaTimelineView.swift:381
-WuMindExportProgressButtonLabel,子视图或组件,WuMind → 工作台 → 短剧 → WuMindExportProgressButtonLabel,继承入口条件,仅盘点,静态登记，未上机验收,WuMindExportProgressButtonLabel,WuMindShortDramaView.swift:6275
-WuMindImportScriptSheet,面板,WuMind → 工作台 → 短剧 → WuMindImportScriptSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:314
-WuMindKeyframeBatchProgressRow,子视图或组件,WuMind → 工作台 → 短剧 → WuMindKeyframeBatchProgressRow,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindKeyframeBatchProgressRow,WuMindShortDramaView.swift:6257
+WuMindExportProgressButtonLabel,子视图或组件,WuMind → 工作台 → 短剧 → WuMindExportProgressButtonLabel,继承入口条件,仅盘点,静态登记，未上机验收,WuMindExportProgressButtonLabel,WuMindShortDramaView.swift:6361
+WuMindImportScriptSheet,面板,WuMind → 工作台 → 短剧 → WuMindImportScriptSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:322
+WuMindKeyframeBatchProgressRow,子视图或组件,WuMind → 工作台 → 短剧 → WuMindKeyframeBatchProgressRow,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindKeyframeBatchProgressRow,WuMindShortDramaView.swift:6343
 WuMindLipSyncExtendSheet,页面,WuMind → 工作台 → 短剧 → WuMindLipSyncExtendSheet,继承入口条件,续写时长和未知价格提示,静态登记，未上机验收,WuMindLipSyncExtendSheet,WuMindLipSyncExtendSheet.swift:8
-WuMindLipSyncExtendSheet,面板,WuMind → 工作台 → 短剧 → WuMindLipSyncExtendSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:251
-WuMindLipSyncExtendSheet,面板,WuMind → 工作台 → 短剧 → WuMindLipSyncExtendSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:281
+WuMindLipSyncExtendSheet,面板,WuMind → 工作台 → 短剧 → WuMindLipSyncExtendSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:259
+WuMindLipSyncExtendSheet,面板,WuMind → 工作台 → 短剧 → WuMindLipSyncExtendSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:289
 确认使用内置通道？,确认面板,WuMind → 工作台 → 短剧 → WuMindLipSyncExtendSheet → 确认使用内置通道？,继承入口条件,入口登记,静态登记，未上机验收,WuMindLipSyncExtendSheet,WuMindLipSyncExtendSheet.swift:140
-WuMindMasterFilmstripView,子视图或组件,WuMind → 工作台 → 短剧 → WuMindMasterFilmstripView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WuMindMasterFilmstripView,WuMindShortDramaView.swift:3475
-WuMindMotionBrushSheet,面板,WuMind → 工作台 → 短剧 → WuMindMotionBrushSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:226
-WuMindMultiPlatformPublishSheet,面板,WuMind → 工作台 → 短剧 → WuMindMultiPlatformPublishSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:311
-WuMindNLDirectorConsoleSheet,面板,WuMind → 工作台 → 短剧 → WuMindNLDirectorConsoleSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:209
-WuMindNextEpisodeSheet,面板,WuMind → 工作台 → 短剧 → WuMindNextEpisodeSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:322
-WuMindNextEpisodeSheet,页面,WuMind → 工作台 → 短剧 → WuMindNextEpisodeSheet,继承入口条件,续集编辑键盘操作,静态登记，未上机验收,WuMindNextEpisodeSheet,WuMindShortDramaView.swift:5518
-WuMindScriptModelPickerSheet,面板,WuMind → 工作台 → 短剧 → WuMindScriptModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:366
-WuMindShotDetailStudioSheet,面板,WuMind → 工作台 → 短剧 → WuMindShotDetailStudioSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:171
-WuMindShotModelPickerSheet,面板,WuMind → 工作台 → 短剧 → WuMindShotModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:182
-WuMindShotModelPickerSheet,页面,WuMind → 工作台 → 短剧 → WuMindShotModelPickerSheet,继承入口条件,选择模型可查找或处理无模型状态,静态登记，未上机验收,WuMindShotModelPickerSheet,WuMindShortDramaView.swift:6390
-WuMindSmartDirectorSheet,面板,WuMind → 工作台 → 短剧 → WuMindSmartDirectorSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:206
-WuMindStoryboardShotCard,子视图或组件,WuMind → 工作台 → 短剧 → WuMindStoryboardShotCard,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindStoryboardShotCard,WuMindShortDramaView.swift:3026
-WuMindShotLiveProgressRow,子视图或组件,WuMind → 工作台 → 短剧 → WuMindStoryboardShotCard → WuMindShotLiveProgressRow,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindShotLiveProgressRow,WuMindShortDramaView.swift:6290
-WuMindVirtualStudioSheet,面板,WuMind → 工作台 → 短剧 → WuMindVirtualStudioSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:203
-WuMindWaveBToolkitSheet,面板,WuMind → 工作台 → 短剧 → WuMindWaveBToolkitSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:212
+WuMindMasterFilmstripView,子视图或组件,WuMind → 工作台 → 短剧 → WuMindMasterFilmstripView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WuMindMasterFilmstripView,WuMindShortDramaView.swift:3464
+WuMindMotionBrushSheet,面板,WuMind → 工作台 → 短剧 → WuMindMotionBrushSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:234
+WuMindMultiPlatformPublishSheet,面板,WuMind → 工作台 → 短剧 → WuMindMultiPlatformPublishSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:319
+WuMindNLDirectorConsoleSheet,面板,WuMind → 工作台 → 短剧 → WuMindNLDirectorConsoleSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:217
+WuMindNextEpisodeSheet,面板,WuMind → 工作台 → 短剧 → WuMindNextEpisodeSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:330
+WuMindNextEpisodeSheet,页面,WuMind → 工作台 → 短剧 → WuMindNextEpisodeSheet,继承入口条件,续集编辑键盘操作,静态登记，未上机验收,WuMindNextEpisodeSheet,WuMindShortDramaView.swift:5604
+WuMindScriptModelPickerSheet,面板,WuMind → 工作台 → 短剧 → WuMindScriptModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:374
+WuMindShotDetailStudioSheet,面板,WuMind → 工作台 → 短剧 → WuMindShotDetailStudioSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:172
+WuMindShotModelPickerSheet,面板,WuMind → 工作台 → 短剧 → WuMindShotModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:183
+WuMindShotModelPickerSheet,面板,WuMind → 工作台 → 短剧 → WuMindShotModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:199
+WuMindSmartDirectorSheet,面板,WuMind → 工作台 → 短剧 → WuMindSmartDirectorSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:214
+WuMindStoryboardShotCard,子视图或组件,WuMind → 工作台 → 短剧 → WuMindStoryboardShotCard,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindStoryboardShotCard,WuMindShortDramaView.swift:2995
+WuMindShotLiveProgressRow,子视图或组件,WuMind → 工作台 → 短剧 → WuMindStoryboardShotCard → WuMindShotLiveProgressRow,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindShotLiveProgressRow,WuMindShortDramaView.swift:6376
+确认重新拍摄,警告框,WuMind → 工作台 → 短剧 → WuMindStoryboardShotCard → 确认重新拍摄,继承入口条件,入口登记,静态登记，未上机验收,WuMindStoryboardShotCard,WuMindShortDramaView.swift:3408
+WuMindVirtualStudioSheet,面板,WuMind → 工作台 → 短剧 → WuMindVirtualStudioSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:211
+WuMindWaveBToolkitSheet,面板,WuMind → 工作台 → 短剧 → WuMindWaveBToolkitSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:220
 YongDotBadge,子视图或组件,WuMind → 工作台 → 短剧 → YongDotBadge,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,YongDotBadge,WuMindStudioTheme.swift:284
-…)s,展开面板,WuMind → 工作台 → 短剧 → …)s,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:750
-…（…/3 视角）,菜单,WuMind → 工作台 → 短剧 → …（…/3 视角）,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1518
-《…》 · 共 … 集,菜单,WuMind → 工作台 → 短剧 → 《…》 · 共 … 集,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:467
-分享 MP4,分享,WuMind → 工作台 → 短剧 → 分享 MP4,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2723
+…)s,展开面板,WuMind → 工作台 → 短剧 → …)s,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:795
+…（…/3 视角）,菜单,WuMind → 工作台 → 短剧 → …（…/3 视角）,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1563
+《…》 · 共 … 集,菜单,WuMind → 工作台 → 短剧 → 《…》 · 共 … 集,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:475
+分享 MP4,分享,WuMind → 工作台 → 短剧 → 分享 MP4,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2692
 分平台发布,页面,WuMind → 工作台 → 短剧 → 分平台发布,继承入口条件,按实际平台区分提交与导出，变更重置确认，润色前确认,静态登记，未上机验收,WuMindMultiPlatformPublishSheet,WuMindMultiPlatformPublishSheet.swift:11
 WuMindDouyinAuthSheet,面板,WuMind → 工作台 → 短剧 → 分平台发布 → WuMindDouyinAuthSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindMultiPlatformPublishSheet,WuMindMultiPlatformPublishSheet.swift:95
 使用当前通道润色平台标题？,确认面板,WuMind → 工作台 → 短剧 → 分平台发布 → 使用当前通道润色平台标题？,继承入口条件,入口登记,静态登记，未上机验收,WuMindMultiPlatformPublishSheet,WuMindMultiPlatformPublishSheet.swift:143
 封面 PNG,分享,WuMind → 工作台 → 短剧 → 分平台发布 → 封面 PNG,继承入口条件,入口登记,静态登记，未上机验收,WuMindMultiPlatformPublishSheet,WuMindMultiPlatformPublishSheet.swift:339
 带成片去发布,分享,WuMind → 工作台 → 短剧 → 分平台发布 → 带成片去发布,继承入口条件,入口登记,静态登记，未上机验收,WuMindMultiPlatformPublishSheet,WuMindMultiPlatformPublishSheet.swift:329
 抖音官方接口授权,页面,WuMind → 工作台 → 短剧 → 分平台发布 → 抖音官方接口授权,继承入口条件,凭据成对校验、失败反馈与恢复,静态登记，未上机验收,WuMindDouyinAuthSheet,WuMindMultiPlatformPublishSheet.swift:619
-分镜,页内状态,WuMind → 工作台 → 短剧 → 分镜,继承入口条件,五步制作与媒体费用确认,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:30
-剧本,页内状态,WuMind → 工作台 → 短剧 → 剧本,继承入口条件,五步制作与媒体费用确认,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:30
-剪辑,页内状态,WuMind → 工作台 → 短剧 → 剪辑,继承入口条件,五步制作与媒体费用确认,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:30
-升档至 1080P 精修？,确认面板,WuMind → 工作台 → 短剧 → 升档至 1080P 精修？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:369
-取消,警告框,WuMind → 工作台 → 短剧 → 取消,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:352
-同步本集账单,菜单,WuMind → 工作台 → 短剧 → 同步本集账单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1380
-导入脚本,页面,WuMind → 工作台 → 短剧 → 导入脚本,继承入口条件,导入剧本时键盘操作,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:5787
-60 秒（标准完整集）,菜单,WuMind → 工作台 → 短剧 → 导入脚本 → 60 秒（标准完整集）,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:6024
-WuMindScriptModelPickerSheet,面板,WuMind → 工作台 → 短剧 → 导入脚本 → WuMindScriptModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:6100
-showingFileImporter,导入,WuMind → 工作台 → 短剧 → 导入脚本 → showingFileImporter,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:6103
-菜单,菜单,WuMind → 工作台 → 短剧 → 导入脚本 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:5969
-菜单,菜单,WuMind → 工作台 → 短剧 → 导入脚本 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:6004
-展开面板,展开面板,WuMind → 工作台 → 短剧 → 展开面板,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1403
-成片,页内状态,WuMind → 工作台 → 短剧 → 成片,继承入口条件,五步制作与媒体费用确认,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:30
+分镜,页内状态,WuMind → 工作台 → 短剧 → 分镜,继承入口条件,自有和内置通道分开，分镜拍摄与重试确认，官方可灵按原任务续查,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:27
+剧本,页内状态,WuMind → 工作台 → 短剧 → 剧本,继承入口条件,自有和内置通道分开，分镜拍摄与重试确认，官方可灵按原任务续查,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:27
+剪辑,页内状态,WuMind → 工作台 → 短剧 → 剪辑,继承入口条件,自有和内置通道分开，分镜拍摄与重试确认，官方可灵按原任务续查,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:27
+升档至 1080P 精修？,确认面板,WuMind → 工作台 → 短剧 → 升档至 1080P 精修？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:377
+取消,警告框,WuMind → 工作台 → 短剧 → 取消,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:360
+同步本集账单,菜单,WuMind → 工作台 → 短剧 → 同步本集账单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1425
+导入脚本,页面,WuMind → 工作台 → 短剧 → 导入脚本,继承入口条件,导入剧本时键盘操作,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:5873
+60 秒（标准完整集）,菜单,WuMind → 工作台 → 短剧 → 导入脚本 → 60 秒（标准完整集）,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:6110
+WuMindScriptModelPickerSheet,面板,WuMind → 工作台 → 短剧 → 导入脚本 → WuMindScriptModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:6186
+showingFileImporter,导入,WuMind → 工作台 → 短剧 → 导入脚本 → showingFileImporter,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:6189
+菜单,菜单,WuMind → 工作台 → 短剧 → 导入脚本 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:6055
+菜单,菜单,WuMind → 工作台 → 短剧 → 导入脚本 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindImportScriptSheet,WuMindShortDramaView.swift:6090
+展开面板,展开面板,WuMind → 工作台 → 短剧 → 展开面板,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1448
+成片,页内状态,WuMind → 工作台 → 短剧 → 成片,继承入口条件,自有和内置通道分开，分镜拍摄与重试确认，官方可灵按原任务续查,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:27
 手指运动笔刷,页面,WuMind → 工作台 → 短剧 → 手指运动笔刷,继承入口条件,核对轨迹能力、清空确认,静态登记，未上机验收,WuMindMotionBrushSheet,WuMindMotionBrushSheet.swift:6
 WuMindChannelStatusBadge,子视图或组件,WuMind → 工作台 → 短剧 → 手指运动笔刷 → WuMindChannelStatusBadge,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindChannelStatusBadge,WuMindStudioTheme.swift:387
 清空全部轨迹和静止区？,确认面板,WuMind → 工作台 → 短剧 → 手指运动笔刷 → 清空全部轨迹和静止区？,继承入口条件,入口登记,静态登记，未上机验收,WuMindMotionBrushSheet,WuMindMotionBrushSheet.swift:195
@@ -498,44 +499,50 @@ WuMindChannelStatusBadge,子视图或组件,WuMind → 工作台 → 短剧 → 
 菜单,菜单,WuMind → 工作台 → 短剧 → 智能导演工作室 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindVirtualStudioSheet,WuMindVirtualStudioView.swift:322
 菜单,菜单,WuMind → 工作台 → 短剧 → 智能导演工作室 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindVirtualStudioSheet,WuMindVirtualStudioView.swift:335
 菜单,菜单,WuMind → 工作台 → 短剧 → 智能导演工作室 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindVirtualStudioSheet,WuMindVirtualStudioView.swift:426
-清除本账号所有项目的语音缓存？,确认面板,WuMind → 工作台 → 短剧 → 清除本账号所有项目的语音缓存？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1429
-短剧全局设置,页面,WuMind → 工作台 → 短剧 → 短剧全局设置,继承入口条件,编剧通道和并行计费说明,静态登记，未上机验收,WuMindDramaSettingsSheet,WuMindShortDramaView.swift:5618
-WuMindScriptModelPickerSheet,面板,WuMind → 工作台 → 短剧 → 短剧全局设置 → WuMindScriptModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaSettingsSheet,WuMindShortDramaView.swift:5779
-确认从剧本到出片,确认面板,WuMind → 工作台 → 短剧 → 确认从剧本到出片,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:425
-确认删除当前第 … 集？,警告框,WuMind → 工作台 → 短剧 → 确认删除当前第 … 集？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:341
-确认批量拍摄,确认面板,WuMind → 工作台 → 短剧 → 确认批量拍摄,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:403
-管理全部剧集,页面,WuMind → 工作台 → 短剧 → 管理全部剧集,继承入口条件,分集进度及无历史状态,静态登记，未上机验收,WuMindDramaSeriesManagerSheet,WuMindShortDramaView.swift:6623
-确认删除整部剧《\(pendingDeleteSeries?.title ??,警告框,WuMind → 工作台 → 短剧 → 管理全部剧集 → 确认删除整部剧《\(pendingDeleteSeries?.title ??,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaSeriesManagerSheet,WuMindShortDramaView.swift:6744
-确认删除第 … 集？,警告框,WuMind → 工作台 → 短剧 → 管理全部剧集 → 确认删除第 … 集？,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaSeriesManagerSheet,WuMindShortDramaView.swift:6727
-自然语言导演台,页面,WuMind → 工作台 → 短剧 → 自然语言导演台,继承入口条件,预览变更与联网授权,静态登记，未上机验收,WuMindNLDirectorConsoleSheet,WuMindDirectorHubSheets.swift:150
-允许联网解析这条指令？,确认面板,WuMind → 工作台 → 短剧 → 自然语言导演台 → 允许联网解析这条指令？,继承入口条件,入口登记,静态登记，未上机验收,WuMindNLDirectorConsoleSheet,WuMindDirectorHubSheets.swift:220
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1607
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1667
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1987
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2008
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2024
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2492
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2508
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2524
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:652
-菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:852
-补齐未锁首帧（推荐）,菜单,WuMind → 工作台 → 短剧 → 补齐未锁首帧（推荐）,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2210
-角色场景,页内状态,WuMind → 工作台 → 短剧 → 角色场景,继承入口条件,五步制作与媒体费用确认,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:30
-角色定妆锁脸,页面,WuMind → 工作台 → 短剧 → 角色定妆锁脸,继承入口条件,定妆照隐私、导入反馈,静态登记，未上机验收,WuMindCharacterLightboxSheet,WuMindShortDramaView.swift:3569
-相册替换照片,照片选取,WuMind → 工作台 → 短剧 → 角色定妆锁脸 → 相册替换照片,继承入口条件,入口登记,静态登记，未上机验收,WuMindCharacterLightboxSheet,WuMindShortDramaView.swift:3660
-进阶制片,页面,WuMind → 工作台 → 短剧 → 进阶制片,继承入口条件,宣发导出时隔离账号、剧集和过期结果,静态登记，未上机验收,WuMindWaveBToolkitSheet,WuMindDirectorHubSheets.swift:496
-WuMindDramaShareSheet,面板,WuMind → 工作台 → 短剧 → 进阶制片 → WuMindDramaShareSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWaveBToolkitSheet,WuMindDirectorHubSheets.swift:546
-showVideoPicker,导入,WuMind → 工作台 → 短剧 → 进阶制片 → showVideoPicker,继承入口条件,入口登记,静态登记，未上机验收,WuMindWaveBToolkitSheet,WuMindDirectorHubSheets.swift:536
-分享,页面,WuMind → 工作台 → 短剧 → 进阶制片 → 分享,继承入口条件,分享文件可用性检查，丢失时可关闭并返回重试,静态登记，未上机验收,WuMindDramaShareSheet,WuMindDirectorHubSheets.swift:802
-WuMindDramaShareActivity,子视图或组件,WuMind → 工作台 → 短剧 → 进阶制片 → 分享 → WuMindDramaShareActivity,继承入口条件,仅盘点,静态登记，未上机验收,WuMindDramaShareActivity,WuMindDirectorHubSheets.swift:830
-选择编剧 / 扩写模型,页面,WuMind → 工作台 → 短剧 → 选择编剧 / 扩写模型,继承入口条件,编剧选模键盘操作,静态登记，未上机验收,WuMindScriptModelPickerSheet,WuMindShortDramaView.swift:6477
-WuMindScriptModelSearchableModifier,子视图或组件,WuMind → 工作台 → 短剧 → 选择编剧 / 扩写模型 → WuMindScriptModelSearchableModifier,继承入口条件,仅盘点,静态登记，未上机验收,WuMindScriptModelSearchableModifier,WuMindShortDramaView.swift:6609
-重拍失败镜头？,确认面板,WuMind → 工作台 → 短剧 → 重拍失败镜头？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:419
-短剧官方视频接口,页面,WuMind → 工作台 → 短剧官方视频接口,继承入口条件,内置与自有配置分开，失败提示,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5214
-ProviderKeyView,面板,WuMind → 工作台 → 短剧官方视频接口 → ProviderKeyView,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5382
-旧版 AK/SK 双密钥（兼容老密钥，可不填）,展开面板,WuMind → 工作台 → 短剧官方视频接口 → 旧版 AK/SK 双密钥（兼容老密钥，可不填）,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5289
-高级设置,展开面板,WuMind → 工作台 → 短剧官方视频接口 → 高级设置,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5253
-高级设置（国内 / 国际区域地址）,展开面板,WuMind → 工作台 → 短剧官方视频接口 → 高级设置（国内 / 国际区域地址）,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5322
+清除本账号所有项目的语音缓存？,确认面板,WuMind → 工作台 → 短剧 → 清除本账号所有项目的语音缓存？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1474
+短剧全局设置,页面,WuMind → 工作台 → 短剧 → 短剧全局设置,继承入口条件,编剧通道和并行计费说明,静态登记，未上机验收,WuMindDramaSettingsSheet,WuMindShortDramaView.swift:5704
+WuMindScriptModelPickerSheet,面板,WuMind → 工作台 → 短剧 → 短剧全局设置 → WuMindScriptModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaSettingsSheet,WuMindShortDramaView.swift:5865
+确认从剧本到出片,确认面板,WuMind → 工作台 → 短剧 → 确认从剧本到出片,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:433
+确认删除当前第 … 集？,警告框,WuMind → 工作台 → 短剧 → 确认删除当前第 … 集？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:349
+确认批量拍摄,确认面板,WuMind → 工作台 → 短剧 → 确认批量拍摄,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:411
+管理全部剧集,页面,WuMind → 工作台 → 短剧 → 管理全部剧集,继承入口条件,分集进度及无历史状态,静态登记，未上机验收,WuMindDramaSeriesManagerSheet,WuMindShortDramaView.swift:6859
+确认删除整部剧《\(pendingDeleteSeries?.title ??,警告框,WuMind → 工作台 → 短剧 → 管理全部剧集 → 确认删除整部剧《\(pendingDeleteSeries?.title ??,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaSeriesManagerSheet,WuMindShortDramaView.swift:6980
+确认删除第 … 集？,警告框,WuMind → 工作台 → 短剧 → 管理全部剧集 → 确认删除第 … 集？,继承入口条件,入口登记,静态登记，未上机验收,WuMindDramaSeriesManagerSheet,WuMindShortDramaView.swift:6963
+自然语言导演台,页面,WuMind → 工作台 → 短剧 → 自然语言导演台,继承入口条件,预览变更与联网授权,静态登记，未上机验收,WuMindNLDirectorConsoleSheet,WuMindDirectorHubSheets.swift:157
+允许联网解析这条指令？,确认面板,WuMind → 工作台 → 短剧 → 自然语言导演台 → 允许联网解析这条指令？,继承入口条件,入口登记,静态登记，未上机验收,WuMindNLDirectorConsoleSheet,WuMindDirectorHubSheets.swift:227
+菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1638
+菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1958
+菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1979
+菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:1995
+菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2461
+菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2477
+菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2493
+菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:697
+菜单,菜单,WuMind → 工作台 → 短剧 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:897
+补齐未锁首帧（推荐）,菜单,WuMind → 工作台 → 短剧 → 补齐未锁首帧（推荐）,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:2181
+视频模型 ·,页面,WuMind → 工作台 → 短剧 → 视频模型 ·,继承入口条件,查看官方与中转的实际模型，搜索、展示不可用原因和费用来源,静态登记，未上机验收,WuMindShotModelPickerSheet,WuMindShortDramaView.swift:6476
+AIHubMixConnectionSheet,面板,WuMind → 工作台 → 短剧 → 视频模型 · → AIHubMixConnectionSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotModelPickerSheet,WuMindShortDramaView.swift:6543
+WuMindShortDramaAPISheet,面板,WuMind → 工作台 → 短剧 → 视频模型 · → WuMindShortDramaAPISheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotModelPickerSheet,WuMindShortDramaView.swift:6540
+切换 WuMind 计费通道？,警告框,WuMind → 工作台 → 短剧 → 视频模型 · → 切换 WuMind 计费通道？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotModelPickerSheet,WuMindShortDramaView.swift:6546
+更改该引擎的模型？,警告框,WuMind → 工作台 → 短剧 → 视频模型 · → 更改该引擎的模型？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotModelPickerSheet,WuMindShortDramaView.swift:6557
+角色场景,页内状态,WuMind → 工作台 → 短剧 → 角色场景,继承入口条件,自有和内置通道分开，分镜拍摄与重试确认，官方可灵按原任务续查,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:27
+角色定妆锁脸,页面,WuMind → 工作台 → 短剧 → 角色定妆锁脸,继承入口条件,定妆照隐私、导入反馈,静态登记，未上机验收,WuMindCharacterLightboxSheet,WuMindShortDramaView.swift:3558
+相册替换照片,照片选取,WuMind → 工作台 → 短剧 → 角色定妆锁脸 → 相册替换照片,继承入口条件,入口登记,静态登记，未上机验收,WuMindCharacterLightboxSheet,WuMindShortDramaView.swift:3649
+进阶制片,页面,WuMind → 工作台 → 短剧 → 进阶制片,继承入口条件,宣发导出时隔离账号、剧集和过期结果,静态登记，未上机验收,WuMindWaveBToolkitSheet,WuMindDirectorHubSheets.swift:503
+WuMindDramaShareSheet,面板,WuMind → 工作台 → 短剧 → 进阶制片 → WuMindDramaShareSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWaveBToolkitSheet,WuMindDirectorHubSheets.swift:553
+showVideoPicker,导入,WuMind → 工作台 → 短剧 → 进阶制片 → showVideoPicker,继承入口条件,入口登记,静态登记，未上机验收,WuMindWaveBToolkitSheet,WuMindDirectorHubSheets.swift:543
+分享,页面,WuMind → 工作台 → 短剧 → 进阶制片 → 分享,继承入口条件,分享文件可用性检查，丢失时可关闭并返回重试,静态登记，未上机验收,WuMindDramaShareSheet,WuMindDirectorHubSheets.swift:813
+WuMindDramaShareActivity,子视图或组件,WuMind → 工作台 → 短剧 → 进阶制片 → 分享 → WuMindDramaShareActivity,继承入口条件,仅盘点,静态登记，未上机验收,WuMindDramaShareActivity,WuMindDirectorHubSheets.swift:841
+选择编剧 / 扩写模型,页面,WuMind → 工作台 → 短剧 → 选择编剧 / 扩写模型,继承入口条件,编剧选模键盘操作,静态登记，未上机验收,WuMindScriptModelPickerSheet,WuMindShortDramaView.swift:6713
+WuMindScriptModelSearchableModifier,子视图或组件,WuMind → 工作台 → 短剧 → 选择编剧 / 扩写模型 → WuMindScriptModelSearchableModifier,继承入口条件,仅盘点,静态登记，未上机验收,WuMindScriptModelSearchableModifier,WuMindShortDramaView.swift:6845
+重拍失败镜头？,确认面板,WuMind → 工作台 → 短剧 → 重拍失败镜头？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaView,WuMindShortDramaView.swift:427
+短剧官方视频接口,页面,WuMind → 工作台 → 短剧官方视频接口,继承入口条件,官方单 Key 与 AK、SK 分开保存，避免空白误删。使用前明确切换,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5191
+AIHubMixConnectionSheet,面板,WuMind → 工作台 → 短剧官方视频接口 → AIHubMixConnectionSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5383
+ProviderKeyView,面板,WuMind → 工作台 → 短剧官方视频接口 → ProviderKeyView,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5398
+使用可灵官方拍摄？,警告框,WuMind → 工作台 → 短剧官方视频接口 → 使用可灵官方拍摄？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5386
+移除,警告框,WuMind → 工作台 → 短剧官方视频接口 → 移除,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5392
+高级设置,展开面板,WuMind → 工作台 → 短剧官方视频接口 → 高级设置,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5242
+高级设置（模型与区域）,展开面板,WuMind → 工作台 → 短剧官方视频接口 → 高级设置（模型与区域）,继承入口条件,入口登记,静态登记，未上机验收,WuMindShortDramaAPISheet,WuMindShortDramaView.swift:5338
 工具,页面,WuMind → 工作台 → 空间与账户 → 全部工具,继承入口条件,共用工作台十项及统一路由,静态登记，未上机验收,AIProviderListView,AIProviderListView.swift:58
 导航,导航,WuMind → 工作台 → 空间与账户 → 全部工具 → 导航,继承入口条件,入口登记,静态登记，未上机验收,AIProviderListView,AIProviderListView.swift:61
 编程,其他入口,WuMind → 工作台 → 编程,登录分支,草稿复制和素材大小,静态登记，未上机验收,AICodeWorkToolsView,AICodeWorkToolsView.swift:6
@@ -643,19 +650,20 @@ WuMindWorksNavigationContentView,页面,WuMind → 资产 → 作品库 → WuMi
 作品详情,页面,WuMind → 资产 → 作品库 → 作品详情,继承入口条件,找回原镜头和任务,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1170
 AppSectionCard,子视图或组件,WuMind → 资产 → 作品库 → 作品详情 → AppSectionCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,AppSectionCard,WuMindDesignComponents.swift:164
 IconBadge,子视图或组件,WuMind → 资产 → 作品库 → 作品详情 → IconBadge,继承入口条件,仅盘点,静态登记，未上机验收,IconBadge,Theme.swift:346
-WuMindShotDetailStudioSheet,页面,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet,继承入口条件,字幕显示与跟随分行，独立编辑、分句台词、声音撤回和显式保存,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:3754
+WuMindShotDetailStudioSheet,页面,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet,继承入口条件,字幕显示与跟随分行，独立编辑、分句台词、声音撤回和显式保存,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:3743
 WuMindShotDetailStudioSheet,面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1326
-WuMindRegionEditSheet,面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → WuMindRegionEditSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4187
-choosingSceneReference,面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → choosingSceneReference,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4726
-pickedLastFrame,照片选取,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → pickedLastFrame,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4035
-上传首帧,照片选取,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 上传首帧,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4017
-依次生成 … 版,确认面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 依次生成 … 版,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4927
-取消,警告框,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 取消,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4670
-生成 2 版,菜单,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 生成 2 版,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4910
-确认删除第 … 镜？,警告框,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 确认删除第 … 镜？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4621
-要素…/4,照片选取,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 要素…/4,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4890
-视频局部编辑,页面,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 视频局部编辑,继承入口条件,标注掩码适用能力,静态登记，未上机验收,WuMindRegionEditSheet,WuMindDirectorHubSheets.swift:688
-选择声音处理方式,确认面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 选择声音处理方式,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4448
+WuMindRegionEditSheet,面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → WuMindRegionEditSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4119
+WuMindShotModelPickerSheet,面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → WuMindShotModelPickerSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:5113
+choosingSceneReference,面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → choosingSceneReference,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4654
+pickedLastFrame,照片选取,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → pickedLastFrame,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:3967
+上传首帧,照片选取,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 上传首帧,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:3949
+依次生成 … 版,确认面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 依次生成 … 版,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4855
+取消,警告框,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 取消,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4598
+生成 2 版,菜单,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 生成 2 版,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4838
+确认删除第 … 镜？,警告框,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 确认删除第 … 镜？,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4549
+要素…/4,照片选取,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 要素…/4,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4818
+视频局部编辑,页面,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 视频局部编辑,继承入口条件,标注掩码适用能力,静态登记，未上机验收,WuMindRegionEditSheet,WuMindDirectorHubSheets.swift:695
+选择声音处理方式,确认面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindShotDetailStudioSheet → 选择声音处理方式,继承入口条件,入口登记,静态登记，未上机验收,WuMindShotDetailStudioSheet,WuMindShortDramaView.swift:4380
 WuMindWorkStatusBadgeView,子视图或组件,WuMind → 资产 → 作品库 → 作品详情 → WuMindWorkStatusBadgeView,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWorkStatusBadgeView,WuMindWorksView.swift:1132
 WuMindWorkVersionCompareSheet,面板,WuMind → 资产 → 作品库 → 作品详情 → WuMindWorkVersionCompareSheet,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1330
 删除此作品？,确认面板,WuMind → 资产 → 作品库 → 作品详情 → 删除此作品？,继承入口条件,入口登记,静态登记，未上机验收,WuMindWorkDetailSheet,WuMindWorksView.swift:1305
@@ -772,11 +780,11 @@ WorkspaceHomeButton,子视图或组件,值班 → 今天 → WorkspaceHomeButton
 部门周工作台,其他入口,值班 → 今天 → 周工作台快捷按钮,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:113
 小游戏,其他入口,值班 → 今天 → 日期旁的游戏,继承入口条件,窄屏单列，iPad 双列入口,静态登记，未上机验收,GamesHomeView,GamesHomeView.swift:14
 核对改班,页面,值班 → 今天 → 检测到大幅排班变更 → 核对变更,继承入口条件,逐日核对并重新验证变更,静态登记，未上机验收,ScheduleReviewView,TodayView.swift:1189
-网页登录,页面,值班 → 今天 → 网页登录,继承入口条件,网址输入支持键盘前往，加载成功后才允许抓取或同步,静态登记，未上机验收,WebLoginView,WebLoginView.swift:6
-BrowserStatusNote,子视图或组件,值班 → 今天 → 网页登录 → BrowserStatusNote,继承入口条件,仅盘点,静态登记，未上机验收,BrowserStatusNote,WebLoginView.swift:198
-DutyBrowserPage,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage,继承入口条件,加载状态、失败重试、空白页与辅助功能提示,静态登记，未上机验收,DutyBrowserPage,WebLoginView.swift:158
-WebView,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage → WebView,继承入口条件,仅盘点,静态登记，未上机验收,WebView,WebLoginView.swift:374
-ImportView,面板,值班 → 今天 → 网页登录 → ImportView,继承入口条件,入口登记,静态登记，未上机验收,WebLoginView,WebLoginView.swift:129
+网页登录,页面,值班 → 今天 → 网页登录,继承入口条件,登录新站时不转交旧站凭据，保留自定义站点,静态登记，未上机验收,WebLoginView,WebLoginView.swift:6
+BrowserStatusNote,子视图或组件,值班 → 今天 → 网页登录 → BrowserStatusNote,继承入口条件,仅盘点,静态登记，未上机验收,BrowserStatusNote,WebLoginView.swift:200
+DutyBrowserPage,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage,继承入口条件,加载状态、失败重试、空白页与辅助功能提示,静态登记，未上机验收,DutyBrowserPage,WebLoginView.swift:160
+WebView,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage → WebView,继承入口条件,仅盘点,静态登记，未上机验收,WebView,WebLoginView.swift:403
+ImportView,面板,值班 → 今天 → 网页登录 → ImportView,继承入口条件,入口登记,静态登记，未上机验收,WebLoginView,WebLoginView.swift:131
 部门周工作台,页面,值班 → 今天 → 部门周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:113
 DepartmentPlannerDemo,子视图或组件,值班 → 今天 → 部门周工作台 → DepartmentPlannerDemo,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentPlannerDemo,DepartmentPlannerView.swift:159
 部门周工作台卡片,页面,值班 → 今天 → 部门周工作台卡片,继承入口条件,当前工作周和待办摘要,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:5
@@ -974,15 +982,15 @@ WorkloadRulesView,导航,值班 → 全部功能 → 规则说明 → WorkloadRu
 请假规划,页面,值班 → 全部功能 → 请假规划,继承入口条件,休假范围上限提示,静态登记，未上机验收,LeavePlannerView,MoreViews.swift:1002
 SwapHelperView,导航,值班 → 全部功能 → 请假规划 → SwapHelperView,继承入口条件,入口登记,静态登记，未上机验收,LeavePlannerView,MoreViews.swift:1114
 分享,分享,值班 → 全部功能 → 请假规划 → 分享,继承入口条件,入口登记,静态登记，未上机验收,LeavePlannerView,MoreViews.swift:1135
-读到的页面,页面,值班 → 全部功能 → 读到的页面,继承入口条件,组别识别和更新预览,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1042
-GroupNotesHistoryView,导航,值班 → 全部功能 → 读到的页面 → GroupNotesHistoryView,继承入口条件,入口登记,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1086
-ScrollView,导航,值班 → 全部功能 → 读到的页面 → ScrollView,继承入口条件,入口登记,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1092
-TextEditor,面板,值班 → 全部功能 → 读到的页面 → TextEditor,继承入口条件,入口登记,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1162
-browsing,全屏,值班 → 全部功能 → 读到的页面 → browsing,继承入口条件,入口登记,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1161
-变更历史,页面,值班 → 全部功能 → 读到的页面 → 变更历史,继承入口条件,历史筛选计数与重置,静态登记，未上机验收,GroupNotesHistoryView,SettingsView.swift:1205
-电脑版网页,页面,值班 → 全部功能 → 读到的页面 → 电脑版网页,继承入口条件,网页状态和导入反馈，键盘及失败重试,静态登记，未上机验收,DesktopNotesBrowser,DesktopNotesBrowser.swift:4
+读到的页面,页面,值班 → 全部功能 → 读到的页面,继承入口条件,组别识别和更新预览,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1060
+GroupNotesHistoryView,导航,值班 → 全部功能 → 读到的页面 → GroupNotesHistoryView,继承入口条件,入口登记,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1104
+ScrollView,导航,值班 → 全部功能 → 读到的页面 → ScrollView,继承入口条件,入口登记,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1110
+TextEditor,面板,值班 → 全部功能 → 读到的页面 → TextEditor,继承入口条件,入口登记,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1180
+browsing,全屏,值班 → 全部功能 → 读到的页面 → browsing,继承入口条件,入口登记,静态登记，未上机验收,GroupNotesView,SettingsView.swift:1179
+变更历史,页面,值班 → 全部功能 → 读到的页面 → 变更历史,继承入口条件,历史筛选计数与重置,静态登记，未上机验收,GroupNotesHistoryView,SettingsView.swift:1223
+电脑版网页,页面,值班 → 全部功能 → 读到的页面 → 电脑版网页,继承入口条件,保留新版站点的 duty 子路径,静态登记，未上机验收,DesktopNotesBrowser,DesktopNotesBrowser.swift:4
 身份,功能目录,值班 → 全部功能 → 身份,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:85
-身份,页面,值班 → 全部功能 → 身份,管理权限分支,验证防连点与隐私,静态登记，未上机验收,RoleView,SettingsView.swift:1527
+身份,页面,值班 → 全部功能 → 身份,管理权限分支,验证防连点与隐私,静态登记，未上机验收,RoleView,SettingsView.swift:1545
 部门周工作台,功能目录,值班 → 全部功能 → 部门周工作台,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:60
 部门周工作台,其他入口,值班 → 全部功能 → 部门周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:113
 地面站与运营商,页面,值班 → 发数传计划 → 地面站与运营商,继承入口条件,站名归属试查,静态登记，未上机验收,PassPlanOperatorsView,PassPlanOperatorsView.swift:6
@@ -1031,32 +1039,32 @@ MemberScheduleView,面板,值班 → 统计 → 近 30 天值班负担 → 排�
 MemberScheduleView,导航,值班 → 统计 → 近 30 天值班负担 → 排班复核 → MemberScheduleView,继承入口条件,入口登记,静态登记，未上机验收,DutyBurdenUpcomingView,DutyBurdenUpcomingView.swift:98
 展开面板,展开面板,值班 → 统计 → 近 30 天值班负担 → 排班复核 → 展开面板,继承入口条件,入口登记,静态登记，未上机验收,DutyBurdenUpcomingView,DutyBurdenUpcomingView.swift:42
 设置,页面,值班 → 设置,管理权限分支,身份、同步、锁屏详情开关与异常提示,静态登记，未上机验收,SettingsView,SettingsView.swift:6
-APIFieldsView,导航,值班 → 设置 → APIFieldsView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:334
-AllFeaturesView,导航,值班 → 设置 → AllFeaturesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:226
-AutomationGuideView,导航,值班 → 设置 → AutomationGuideView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:72
-BackupView,导航,值班 → 设置 → BackupView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:171
+APIFieldsView,导航,值班 → 设置 → APIFieldsView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:335
+AllFeaturesView,导航,值班 → 设置 → AllFeaturesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:227
+AutomationGuideView,导航,值班 → 设置 → AutomationGuideView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:73
+BackupView,导航,值班 → 设置 → BackupView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:172
 DSSpinner,子视图或组件,值班 → 设置 → DSSpinner,继承入口条件,仅盘点,静态登记，未上机验收,DSSpinner,Theme.swift:572
-DiagnosticsView,导航,值班 → 设置 → DiagnosticsView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:237
+DiagnosticsView,导航,值班 → 设置 → DiagnosticsView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:238
 DraftTextField,子视图或组件,值班 → 设置 → DraftTextField,继承入口条件,仅盘点,静态登记，未上机验收,DraftTextField,Theme.swift:1242
 DutySecondaryBanner,子视图或组件,值班 → 设置 → DutySecondaryBanner,继承入口条件,仅盘点,静态登记，未上机验收,DutySecondaryBanner,Theme.swift:282
-ExternalAuthView,面板,值班 → 设置 → ExternalAuthView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:261
-GroupNotesView,导航,值班 → 设置 → GroupNotesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:154
-HolidaysView,导航,值班 → 设置 → HolidaysView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:323
-ImportView,导航,值班 → 设置 → ImportView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:329
-RoleView,导航,值班 → 设置 → RoleView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:67
-RulesExplainView,导航,值班 → 设置 → RulesExplainView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:232
-ShiftTypesView,导航,值班 → 设置 → ShiftTypesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:425
-SiteCodeFinderView,导航,值班 → 设置 → SiteCodeFinderView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:339
-SiteNoticesView,导航,值班 → 设置 → SiteNoticesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:159
-SwapLedgerView,导航,值班 → 设置 → SwapLedgerView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:166
-TodayLayoutView,导航,值班 → 设置 → TodayLayoutView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:419
-VoicePickerView,导航,值班 → 设置 → VoicePickerView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:665
-WebLoginView,导航,值班 → 设置 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:45
-WebLoginView,全屏,值班 → 设置 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:61
-WhatsNewView,面板,值班 → 设置 → WhatsNewView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:224
-WhoAmIView,导航,值班 → 设置 → WhoAmIView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:546
-WuMindAdminBillingView,导航,值班 → 设置 → WuMindAdminBillingView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:208
-wuMindDestination,面板,值班 → 设置 → wuMindDestination,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:264
+ExternalAuthView,面板,值班 → 设置 → ExternalAuthView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:262
+GroupNotesView,导航,值班 → 设置 → GroupNotesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:155
+HolidaysView,导航,值班 → 设置 → HolidaysView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:324
+ImportView,导航,值班 → 设置 → ImportView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:330
+RoleView,导航,值班 → 设置 → RoleView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:68
+RulesExplainView,导航,值班 → 设置 → RulesExplainView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:233
+ShiftTypesView,导航,值班 → 设置 → ShiftTypesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:426
+SiteCodeFinderView,导航,值班 → 设置 → SiteCodeFinderView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:340
+SiteNoticesView,导航,值班 → 设置 → SiteNoticesView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:160
+SwapLedgerView,导航,值班 → 设置 → SwapLedgerView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:167
+TodayLayoutView,导航,值班 → 设置 → TodayLayoutView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:420
+VoicePickerView,导航,值班 → 设置 → VoicePickerView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:666
+WebLoginView,导航,值班 → 设置 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:46
+WebLoginView,全屏,值班 → 设置 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:62
+WhatsNewView,面板,值班 → 设置 → WhatsNewView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:225
+WhoAmIView,导航,值班 → 设置 → WhoAmIView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:547
+WuMindAdminBillingView,导航,值班 → 设置 → WuMindAdminBillingView,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:209
+wuMindDestination,面板,值班 → 设置 → wuMindDestination,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:265
 商业计费管理,页面,值班 → 设置 → 商业计费管理,管理员,保留原角色判断，数值完整显示,静态登记，未上机验收,WuMindAdminBillingView,WuMindBillingViews.swift:1073
 充值与支付,页面,值班 → 设置 → 商业计费管理 → 充值与支付,管理员,搜索单价与公告输入,静态登记，未上机验收,WuMindAdminPaymentsPage,WuMindBillingViews.swift:1505
 照片选取,照片选取,值班 → 设置 → 商业计费管理 → 充值与支付 → 照片选取,管理员,入口登记,静态登记，未上机验收,WuMindAdminPaymentsPage,WuMindBillingViews.swift:1754
@@ -1098,23 +1106,23 @@ WuMindScheduleEditorSheet,页面,值班 → 设置 → 定时任务中心 → Wu
 WuMindScheduleEditorSheet,面板,值班 → 设置 → 定时任务中心 → WuMindScheduleEditorSheet,登录分支,入口登记,静态登记，未上机验收,WuMindSchedulesSheet,WuMindFlagshipHubViews.swift:971
 WuMindScheduleEditorSheet,面板,值班 → 设置 → 定时任务中心 → WuMindScheduleEditorSheet,登录分支,入口登记,静态登记，未上机验收,WuMindSchedulesSheet,WuMindFlagshipHubViews.swift:974
 高级设置,展开面板,值班 → 设置 → 定时任务中心 → WuMindScheduleEditorSheet → 高级设置,继承入口条件,入口登记,静态登记，未上机验收,WuMindScheduleEditorSheet,WuMindFlagshipHubViews.swift:1427
-导航,导航,值班 → 设置 → 导航,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:112
-导航,导航,值班 → 设置 → 导航,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:130
-导航,导航,值班 → 设置 → 导航,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:177
-导航,导航,值班 → 设置 → 导航,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:90
+导航,导航,值班 → 设置 → 导航,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:113
+导航,导航,值班 → 设置 → 导航,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:131
+导航,导航,值班 → 设置 → 导航,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:178
+导航,导航,值班 → 设置 → 导航,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:91
 微信推送,页内状态,值班 → 设置 → 微信推送,管理权限分支,身份、同步、锁屏详情开关与异常提示,静态登记，未上机验收,SettingsView,SettingsView.swift:6
-我是谁,页面,值班 → 设置 → 我是谁,继承入口条件,姓名检索和无匹配恢复,静态登记，未上机验收,WhoAmIView,SettingsView.swift:1445
+我是谁,页面,值班 → 设置 → 我是谁,继承入口条件,姓名检索和无匹配恢复,静态登记，未上机验收,WhoAmIView,SettingsView.swift:1463
 接口字段查看,页面,值班 → 设置 → 接口字段查看,继承入口条件,示例字段脱敏提示,静态登记，未上机验收,APIFieldsView,APIFieldsView.swift:5
 提醒,页内状态,值班 → 设置 → 提醒,管理权限分支,身份、同步、锁屏详情开关与异常提示,静态登记，未上机验收,SettingsView,SettingsView.swift:6
-播报声音,页面,值班 → 设置 → 播报声音,继承入口条件,声音检索及未安装状态,静态登记，未上机验收,VoicePickerView,SettingsView.swift:1327
+播报声音,页面,值班 → 设置 → 播报声音,继承入口条件,声音检索及未安装状态,静态登记，未上机验收,VoicePickerView,SettingsView.swift:1345
 查找网页排班代码,页面,值班 → 设置 → 查找网页排班代码,继承入口条件,加载和失败状态，网页有效后才开放查找,静态登记，未上机验收,SiteCodeFinderView,SiteCodeFinderView.swift:6
 SiteCodeResultsView,面板,值班 → 设置 → 查找网页排班代码 → SiteCodeResultsView,继承入口条件,入口登记,静态登记，未上机验收,SiteCodeFinderView,SiteCodeFinderView.swift:49
 找到的代码,页面,值班 → 设置 → 查找网页排班代码 → 找到的代码,继承入口条件,区分脚本缺失与无匹配,静态登记，未上机验收,SiteCodeResultsView,SiteCodeFinderView.swift:84
 分享,分享,值班 → 设置 → 查找网页排班代码 → 找到的代码 → 分享,继承入口条件,入口登记,静态登记，未上机验收,SiteCodeResultsView,SiteCodeFinderView.swift:126
-班次类型,页面,值班 → 设置 → 班次类型,继承入口条件,关键词换行,静态登记，未上机验收,ShiftTypesView,SettingsView.swift:910
-编辑班次,导航,值班 → 设置 → 班次类型 → 编辑班次,继承入口条件,入口登记,静态登记，未上机验收,ShiftTypesView,SettingsView.swift:937
-编辑班次,页面,值班 → 设置 → 班次类型 → 编辑班次,继承入口条件,班次原文试匹配,静态登记，未上机验收,ShiftTypeEditor,SettingsView.swift:986
-确定清空所有排班吗？,确认面板,值班 → 设置 → 确定清空所有排班吗？,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:350
+班次类型,页面,值班 → 设置 → 班次类型,继承入口条件,关键词换行,静态登记，未上机验收,ShiftTypesView,SettingsView.swift:928
+编辑班次,页面,值班 → 设置 → 班次类型 → 编辑班次,继承入口条件,班次原文试匹配,静态登记，未上机验收,ShiftTypeEditor,SettingsView.swift:1004
+编辑班次,导航,值班 → 设置 → 班次类型 → 编辑班次,继承入口条件,入口登记,静态登记，未上机验收,ShiftTypesView,SettingsView.swift:955
+确定清空所有排班吗？,确认面板,值班 → 设置 → 确定清空所有排班吗？,管理权限分支,入口登记,静态登记，未上机验收,SettingsView,SettingsView.swift:351
 管理员工具,页内状态,值班 → 设置 → 管理员工具,管理权限分支、管理员,身份、同步、锁屏详情开关与异常提示,静态登记，未上机验收,SettingsView,SettingsView.swift:6
 账号与同步,页内状态,值班 → 设置 → 账号与同步,管理权限分支,身份、同步、锁屏详情开关与异常提示,静态登记，未上机验收,SettingsView,SettingsView.swift:6
 跨设备加密同步,页面,值班 → 设置 → 跨设备加密同步,继承入口条件,同步编辑键盘收起,静态登记，未上机验收,WuMindSyncSheet,WuMindSyncSheet.swift:6
@@ -1137,7 +1145,7 @@ RestTrendView,页面,值班 → 通知或快捷入口 → RestTrendView,继承�
 RestStepsSection,子视图或组件,值班 → 通知或快捷入口 → RestTrendView → RestStepsSection,继承入口条件,仅盘点,静态登记，未上机验收,RestStepsSection,ToolsViews.swift:1260
 逐次记录 · … 条,展开面板,值班 → 通知或快捷入口 → RestTrendView → 逐次记录 · … 条,继承入口条件,入口登记,静态登记，未上机验收,RestTrendView,ToolsViews.swift:1070
 RosterLogView,页面,值班 → 通知或快捷入口 → RosterLogView,继承入口条件,变更范围和显示上限,静态登记，未上机验收,RosterLogView,SystemViews.swift:176
-SiteView,子视图或组件,值班 → 通知或快捷入口 → SiteView,继承入口条件,仅盘点,静态登记，未上机验收,SiteView,SiteView.swift:5
+SiteView,子视图或组件,值班 → 通知或快捷入口 → SiteView,继承入口条件,新值班网址、来源校验与站内登录,静态登记，未上机验收,SiteView,SiteView.swift:5
 SiteWebContent,页面,值班 → 通知或快捷入口 → SiteView → SiteWebContent,继承入口条件,网页控制栏与同步操作分开，未完成加载不能使用旧页,静态登记，未上机验收,SiteWebContent,SiteView.swift:178
 WebLoginView,全屏,值班 → 通知或快捷入口 → SiteView → WebLoginView,继承入口条件,入口登记,静态登记，未上机验收,SiteView,SiteView.swift:55
 全员换班记录,页面,值班 → 通知或快捷入口 → 全员换班记录,继承入口条件,姓名拼音和岗位检索,静态登记，未上机验收,TeamChangesView,InsightViews.swift:229
@@ -1319,7 +1327,7 @@ RootWorkspaceLayersView,子视图或组件,启动 → 工作区路由 → RootWo
 RootWorkspaceNotificationEventsModifier,子视图或组件,启动 → 工作区路由 → RootWorkspaceNotificationEventsModifier,内外部角色分支,仅盘点,静态登记，未上机验收,RootWorkspaceNotificationEventsModifier,ShiftApp.swift:953
 RootWorkspacePresentationsModifier,子视图或组件,启动 → 工作区路由 → RootWorkspacePresentationsModifier,继承入口条件,仅盘点,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1021
 DayEditor,面板,启动 → 工作区路由 → RootWorkspacePresentationsModifier → DayEditor,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1033
-OnboardingView,子视图或组件,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,OnboardingView,OnboardingView.swift:4
+OnboardingView,子视图或组件,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView,继承入口条件,新用户使用新版值班网址,静态登记，未上机验收,OnboardingView,OnboardingView.swift:4
 OnboardingView,全屏,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView,继承入口条件,入口登记,静态登记，未上机验收,RootWorkspacePresentationsModifier,ShiftApp.swift:1045
 ExternalAuthView,面板,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView → ExternalAuthView,继承入口条件,入口登记,静态登记，未上机验收,OnboardingView,OnboardingView.swift:84
 WebLoginView,全屏,启动 → 工作区路由 → RootWorkspacePresentationsModifier → OnboardingView → WebLoginView,继承入口条件,入口登记,静态登记，未上机验收,OnboardingView,OnboardingView.swift:83
@@ -1349,18 +1357,18 @@ PassPlanView,导航,待核对父入口 → DutyWorkbenchView → PassPlanView,�
 系统分享 / 发送到微信群,分享,待核对父入口 → DutyWorkbenchView → 系统分享 / 发送到微信群,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchView,DutyWorkbenchView.swift:563
 预览交班简报,展开面板,待核对父入口 → DutyWorkbenchView → 预览交班简报,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchView,DutyWorkbenchView.swift:546
 ExplicitHideTabBarModifier,子视图或组件,待核对父入口 → ExplicitHideTabBarModifier,继承入口条件,仅盘点,静态登记，未上机验收,ExplicitHideTabBarModifier,WuMindDesignComponents.swift:132
-GomokuBoard,子视图或组件,待核对父入口 → GomokuBoard,继承入口条件,仅盘点,静态登记，未上机验收,GomokuBoard,GomokuView.swift:174
-GomokuFrame,子视图或组件,待核对父入口 → GomokuFrame,继承入口条件,仅盘点,静态登记，未上机验收,GomokuFrame,GomokuView.swift:334
-GomokuHeader,子视图或组件,待核对父入口 → GomokuHeader,继承入口条件,仅盘点,静态登记，未上机验收,GomokuHeader,GomokuView.swift:283
+GomokuBoard,子视图或组件,待核对父入口 → GomokuBoard,继承入口条件,仅盘点,静态登记，未上机验收,GomokuBoard,GomokuView.swift:182
+GomokuFrame,子视图或组件,待核对父入口 → GomokuFrame,继承入口条件,仅盘点,静态登记，未上机验收,GomokuFrame,GomokuView.swift:378
+GomokuHeader,子视图或组件,待核对父入口 → GomokuHeader,继承入口条件,仅盘点,静态登记，未上机验收,GomokuHeader,GomokuView.swift:327
 五子棋,页面,待核对父入口 → GomokuHomeView,继承入口条件,模式选择器自适应,静态登记，未上机验收,GomokuHomeView,GomokuView.swift:30
 local,全屏,待核对父入口 → GomokuHomeView → local,继承入口条件,入口登记,静态登记，未上机验收,GomokuHomeView,GomokuView.swift:82
 opened,面板,待核对父入口 → GomokuHomeView → opened,继承入口条件,入口登记,静态登记，未上机验收,GomokuHomeView,GomokuView.swift:88
 room,全屏,待核对父入口 → GomokuHomeView → room,继承入口条件,入口登记,静态登记，未上机验收,GomokuHomeView,GomokuView.swift:85
-GomokuLocalScreen,子视图或组件,待核对父入口 → GomokuLocalScreen,继承入口条件,仅盘点,静态登记，未上机验收,GomokuLocalScreen,GomokuView.swift:368
-GomokuRoomScreen,页面,待核对父入口 → GomokuRoomScreen,继承入口条件,对局准备与认输核对,静态登记，未上机验收,GomokuRoomScreen,GomokuView.swift:579
-认输将结束本局,确认面板,待核对父入口 → GomokuRoomScreen → 认输将结束本局,继承入口条件,入口登记,静态登记，未上机验收,GomokuRoomScreen,GomokuView.swift:619
-轮流下,页面,待核对父入口 → GomokuTurnScreen,继承入口条件,逐格预选与发送状态,静态登记，未上机验收,GomokuTurnScreen,GomokuView.swift:675
-认输？这一盘就结束了,确认面板,待核对父入口 → GomokuTurnScreen → 认输？这一盘就结束了,继承入口条件,入口登记,静态登记，未上机验收,GomokuTurnScreen,GomokuView.swift:743
+GomokuLocalScreen,子视图或组件,待核对父入口 → GomokuLocalScreen,继承入口条件,仅盘点,静态登记，未上机验收,GomokuLocalScreen,GomokuView.swift:412
+GomokuRoomScreen,页面,待核对父入口 → GomokuRoomScreen,继承入口条件,对局准备与认输核对,静态登记，未上机验收,GomokuRoomScreen,GomokuView.swift:623
+认输将结束本局,确认面板,待核对父入口 → GomokuRoomScreen → 认输将结束本局,继承入口条件,入口登记,静态登记，未上机验收,GomokuRoomScreen,GomokuView.swift:648
+轮流下,页面,待核对父入口 → GomokuTurnScreen,继承入口条件,逐格预选与发送状态,静态登记，未上机验收,GomokuTurnScreen,GomokuView.swift:749
+认输？这一盘就结束了,确认面板,待核对父入口 → GomokuTurnScreen → 认输？这一盘就结束了,继承入口条件,入口登记,静态登记，未上机验收,GomokuTurnScreen,GomokuView.swift:790
 PassPlanSheet,页面,待核对父入口 → PassPlanSheet,继承入口条件,数传预览标题支持大字,静态登记，未上机验收,PassPlanSheet,PassPlanRendering.swift:274
 SectionLabel,子视图或组件,待核对父入口 → SectionLabel,继承入口条件,仅盘点,静态登记，未上机验收,SectionLabel,Theme.swift:416
 ShiftApp,子视图或组件,待核对父入口 → ShiftApp,内外部角色分支,仅盘点,静态登记，未上机验收,ShiftApp,ShiftApp.swift:6
@@ -1373,12 +1381,12 @@ WuMindAdminModelCatalogSheet,页面,待核对父入口 → WuMindAdminModelCatal
 WuMindAdminUserDirectorySheet,页面,待核对父入口 → WuMindAdminUserDirectorySheet,管理员,用户目录收键盘和隐私,静态登记，未上机验收,WuMindAdminUserDirectorySheet,WuMindAdminBillingSections.swift:1343
 WuMindCinemaSectionHeader,子视图或组件,待核对父入口 → WuMindCinemaSectionHeader,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindCinemaSectionHeader,WuMindStudioTheme.swift:411
 WuMindDockContainer,子视图或组件,待核对父入口 → WuMindDockContainer,继承入口条件,仅盘点,静态登记，未上机验收,WuMindDockContainer,WuMindStudioTheme.swift:379
-WuMindGlobalModelBar,子视图或组件,待核对父入口 → WuMindGlobalModelBar,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2812
-菜单,菜单,待核对父入口 → WuMindGlobalModelBar → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2854
-菜单,菜单,待核对父入口 → WuMindGlobalModelBar → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2937
-菜单,菜单,待核对父入口 → WuMindGlobalModelBar → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2952
-菜单,菜单,待核对父入口 → WuMindGlobalModelBar → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2967
-WuMindShotReshootSheet,页面,待核对父入口 → WuMindShotReshootSheet,继承入口条件,重拍详情隐私和面板操作,静态登记，未上机验收,WuMindShotReshootSheet,WuMindShortDramaView.swift:3742
+WuMindGlobalModelBar,子视图或组件,待核对父入口 → WuMindGlobalModelBar,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2781
+菜单,菜单,待核对父入口 → WuMindGlobalModelBar → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2823
+菜单,菜单,待核对父入口 → WuMindGlobalModelBar → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2906
+菜单,菜单,待核对父入口 → WuMindGlobalModelBar → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2921
+菜单,菜单,待核对父入口 → WuMindGlobalModelBar → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WuMindGlobalModelBar,WuMindShortDramaView.swift:2936
+WuMindShotReshootSheet,页面,待核对父入口 → WuMindShotReshootSheet,继承入口条件,重拍详情隐私和面板操作,静态登记，未上机验收,WuMindShotReshootSheet,WuMindShortDramaView.swift:3731
 WuMindWelcomeScenarioCard,子视图或组件,待核对父入口 → WuMindWelcomeScenarioCard,继承入口条件,仅盘点,静态登记，未上机验收,WuMindWelcomeScenarioCard,WuMindWorkspaceSections.swift:2504
 YongObsidianCardModifier,子视图或组件,待核对父入口 → YongObsidianCardModifier,继承入口条件,引用统一主题，未逐控件验收,静态登记，未上机验收,YongObsidianCardModifier,WuMindStudioTheme.swift:305
 乱斗资源包导入,系统入口,打开 .arenapack → 乱斗资源包导入,内外部角色分支,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift

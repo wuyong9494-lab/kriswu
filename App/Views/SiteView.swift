@@ -51,7 +51,7 @@ struct SiteView: View {
                     triggerBackgroundNotesRefreshIfNeeded()
                 }
             }
-            .onChange(of: store.settings.sourceURL) { _ in openConfiguredSiteIfNeeded() }
+            .onChange(of: store.settings.sourceURL) { _ in syncCredentials(); openConfiguredSiteIfNeeded() }
             .fullScreenCover(isPresented: $showingWebLogin) { WebLoginView() }
             .onChange(of: store.settings.sourceUsername) { _ in syncCredentials() }
             .onReceive(NotificationCenter.default.publisher(for: .keychainChanged)) { _ in syncCredentials() }
@@ -59,7 +59,7 @@ struct SiteView: View {
     }
 
     private func syncCredentials() {
-        let creds = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
+        let creds = (store.settings.sourceUsername, Keychain.dutyPassword(for: store.settings.sourceURL) ?? "", store.settings.sourceURL)
         mobileModel.credentials = creds
         desktopModel?.credentials = creds
     }
@@ -67,7 +67,7 @@ struct SiteView: View {
     private func ensureDesktopModel() -> WebModel {
         if let existing = desktopModel { return existing }
         let created = WebModel(userAgent: WebPageLoader.desktopUserAgent)
-        created.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
+        created.credentials = (store.settings.sourceUsername, Keychain.dutyPassword(for: store.settings.sourceURL) ?? "", store.settings.sourceURL)
         desktopModel = created
         return created
     }

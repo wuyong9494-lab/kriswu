@@ -278,6 +278,50 @@ enum Keychain {
         ]
     }
 
+    private static let legacyDutyOrigin = "duty.legacyCredential.origin.v1"
+
+    /// 旧版单一钥匙串项只留给升级前的自定义站点，不复制其内容，也不用于新版内置站。
+    static func bindLegacyDutyOrigin(_ source: String) {
+        guard UserDefaults.standard.object(forKey: legacyDutyOrigin) == nil else { return }
+        let origin = DutySite.origin(source)
+        let legacy = origin == DutySite.origin(DutySite.defaultAddress) ? "" : (origin ?? "")
+        UserDefaults.standard.set(legacy, forKey: legacyDutyOrigin)
+    }
+
+    private static func dutyQuery(_ source: String) -> [String: Any]? {
+        guard let origin = DutySite.origin(source) else { return nil }
+        var q = query(.sourcePassword)
+        if origin == DutySite.origin(DutySite.defaultAddress) ||
+            origin != UserDefaults.standard.string(forKey: legacyDutyOrigin) {
+            q[kSecAttrAccount as String] = "duty.sourcePassword." + origin
+        }
+        return q
+    }
+
+    static func dutyPassword(for source: String) -> String? {
+        guard var q = dutyQuery(source) else { return nil }
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func setDutyPassword(_ value: String, for source: String) {
+        guard var q = dutyQuery(source) else { return }
+        defer { NotificationCenter.default.post(name: .keychainChanged, object: nil) }
+        if value.isEmpty {
+            SecItemDelete(q as CFDictionary)
+            return
+        }
+        let attrs: [String: Any] = [kSecValueData as String: Data(value.utf8),
+                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        if SecItemUpdate(q as CFDictionary, attrs as CFDictionary) == errSecItemNotFound {
+            q.merge(attrs) { _, new in new }
+            SecItemAdd(q as CFDictionary, nil)
+        }
+    }
+
     static func set(_ value: String, for key: Key) {
         if isDeviceOnly(key) {
             _ = setDeviceOnly(value, for: key)
@@ -333,6 +377,17 @@ enum Keychain {
             }
         }
         return true
+    }
+
+    static func removeKlingPairOnly() -> Bool {
+        replaceCredentialGroup([(.klingAccessKey, ""), (.klingSecretKey, "")])
+    }
+
+    static func saveKlingPairOnly(access: String, secret: String) -> Bool {
+        let access = access.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !access.isEmpty, !secret.isEmpty else { return false }
+        return replaceCredentialGroup([(.klingAccessKey, access), (.klingSecretKey, secret)])
     }
 
     static func saveKlingCredentials(apiKey: String, access: String, secret: String) -> Bool {

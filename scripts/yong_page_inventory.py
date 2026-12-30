@@ -358,6 +358,15 @@ CHANGES.update({
     'HoursProjectSheet':'按月份过滤有出勤项目并显示小计',
     'HoursAdminUnlock':'核验失败聚焦、后台清空密码',
 })
+CHANGES.update({
+    'WuMindShortDramaAPISheet':'官方单 Key 与 AK、SK 分开保存，避免空白误删。使用前明确切换',
+    'WuMindShotModelPickerSheet':'查看官方与中转的实际模型，搜索、展示不可用原因和费用来源',
+    'WuMindShortDramaView':'自有和内置通道分开，分镜拍摄与重试确认，官方可灵按原任务续查',
+    'SiteView':'新值班网址、来源校验与站内登录',
+    'WebLoginView':'登录新站时不转交旧站凭据，保留自定义站点',
+    'OnboardingView':'新用户使用新版值班网址',
+    'DesktopNotesBrowser':'保留新版站点的 duty 子路径',
+})
 LABELS = {
     'WeeklyBriefView':'制作周报与 PPT','WeeklyBriefLine':'预览可插入的摘要','WeeklyDecisionsView':'记录例会结论',
     'CalendarShareRange':'导出排班','ScheduleReviewView':'核对改班','HoursReminderSheet':'提醒同事',

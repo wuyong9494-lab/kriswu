@@ -99,7 +99,7 @@ struct WebLoginView: View {
                     Button("设为同步地址") {
                         Task {
                             await model.shareCookies()
-                            if let url = model.webView.url?.absoluteString {
+                            if let url = model.stableAddress {
                                 store.settings.sourceURL = url
                                 store.settings.syncViaWeb = true
                                 store.settings.loginExpiredNotified = false
@@ -107,6 +107,8 @@ struct WebLoginView: View {
                                 toast = "已设为自动同步地址，正在同步…"
                                 let ok = await store.sync(userInitiated: true)
                                 toast = store.settings.lastSyncMessage ?? (ok ? "同步成功" : "同步失败")
+                            } else {
+                                toast = "请先进入稳定的排班页面，不能保存临时登录回调地址。"
                             }
                         }
                     }
@@ -137,7 +139,7 @@ struct WebLoginView: View {
                 }
             }
             .onAppear {
-                model.credentials = (store.settings.sourceUsername, Keychain.get(.sourcePassword) ?? "")
+                model.credentials = (store.settings.sourceUsername, Keychain.dutyPassword(for: store.settings.sourceURL) ?? "", store.settings.sourceURL)
                 address = store.settings.sourceURL
                 if hasAddress { model.load(address) } else { editingAddress = true }
             }
@@ -176,7 +178,7 @@ struct DutyBrowserPage: View {
                         Group {
                             if model.navigationFailed {
                                 AppErrorBannerCard(
-                                    message: "网页未能打开。请核对网址和网络连接。",
+                                    message: "请核对网址和网络。若需跳转到其他登录域名，请先确认值班系统的正式入口。",
                                     retryTitle: "重试", onRetry: onRetry
                                 )
                             } else {
@@ -242,10 +244,11 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var canGoForward = false
     private var observers: [NSKeyValueObservation] = []
     /// 设置里的账号密码；打开登录页时自动填好并点「登录」
-    var credentials: (user: String, password: String)? {
+    private var requestedOrigin = ""
+    var credentials: (user: String, password: String, source: String)? {
         didSet {
             // 换了账号密码：允许再自动登录一次
-            if credentials?.user != oldValue?.user || credentials?.password != oldValue?.password { autoLoginTried = false }
+            if credentials?.source != oldValue?.source || credentials?.user != oldValue?.user || credentials?.password != oldValue?.password { autoLoginTried = false }
         }
     }
     private var autoLoginTried = false
@@ -289,13 +292,13 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
             let isIP = s.prefix(while: { $0 != "/" && $0 != ":" }).allSatisfy { $0.isNumber || $0 == "." }
             s = (isIP ? "http://" : "https://") + s
         }
-        guard let url = URL(string: s), let scheme = url.scheme?.lowercased(),
-              ["http", "https"].contains(scheme), url.host?.isEmpty == false else {
+        guard let url = URL(string: s), let origin = DutySite.origin(s) else {
             hasLoadedPage = false
             isLoading = false
             navigationFailed = true
             return
         }
+        requestedOrigin = origin
         hasRequestedPage = true
         hasLoadedPage = false
         navigationFailed = false
@@ -303,20 +306,44 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
         webView.load(URLRequest(url: url))
     }
 
+    /// 站点登录回调可能携带临时参数，不能写回自动同步地址和诊断记录。
+    var stableAddress: String? {
+        guard hasLoadedPage, let url = webView.url, DutySite.sameOrigin(url, as: requestedOrigin) else { return nil }
+        if requestedOrigin == DutySite.origin(DutySite.defaultAddress) { return DutySite.defaultAddress }
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let sensitive = ["token", "access_token", "refresh_token", "password", "session", "code", "ticket"]
+        if parts.queryItems?.contains(where: { sensitive.contains($0.name.lowercased()) }) == true { return nil }
+        if let fragment = parts.fragment?.lowercased(), sensitive.contains(where: { fragment.contains($0 + "=") }) { return nil }
+        return url.absoluteString
+    }
+
     func html() async -> String? {
-        try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String
+        guard DutySite.sameOrigin(webView.url, as: requestedOrigin), hasLoadedPage else { return nil }
+        return try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String
     }
 
     /// 把网页里的登录 Cookie 复制给 App 的网络请求，这样同步时也是已登录状态。
     func shareCookies() async {
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        for cookie in cookies { HTTPCookieStorage.shared.setCookie(cookie) }
+        guard let current = webView.url, let host = current.host?.lowercased(),
+              DutySite.sameOrigin(current, as: requestedOrigin) else { return }
+        for cookie in cookies where cookie.domain.lowercased() == host {
+            HTTPCookieStorage.shared.setCookie(cookie)
+        }
     }
 
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        guard navigationAction.targetFrame?.isMainFrame == false ||
+                DutySite.sameOrigin(navigationAction.request.url, as: requestedOrigin) else {
+            hasLoadedPage = false
+            isLoading = false
+            navigationFailed = true
+            decisionHandler(.cancel, preferences)
+            return
+        }
         preferences.preferredContentMode = isDesktopMode ? .desktop : .mobile
         decisionHandler(.allow, preferences)
     }
@@ -330,8 +357,7 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
         // WebKit can finish about:blank after rejecting a navigation without a network response.
-        guard let url = webView.url, ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
-              url.host?.isEmpty == false else {
+        guard let url = webView.url, DutySite.sameOrigin(url, as: requestedOrigin) else {
             hasLoadedPage = false
             navigationFailed = hasRequestedPage
             return
@@ -340,17 +366,20 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate {
         didVisitWebsite = true
         navigationFailed = false
         // 只在登录页、而且只自动填一次：密码错了不会每次刷新都再提交，免得账号被锁
-        if let c = credentials, !c.user.isEmpty, !c.password.isEmpty {
+        if let c = credentials, !c.user.isEmpty, !c.password.isEmpty,
+           let expected = DutySite.origin(c.source), expected == requestedOrigin {
             Task {
                 // 等前端把登录表单画出来
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 guard let html = try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String else { return }
                 // 登进去了：以后登录过期还能再自动登录一次
                 guard HTMLText.looksLikeLoginPage(html) else { autoLoginTried = false; return }
-                guard !autoLoginTried else { return }
+                guard !autoLoginTried, expected == requestedOrigin,
+                      DutySite.sameOrigin(webView.url, as: expected),
+                      credentials?.user == c.user, credentials?.password == c.password else { return }
                 autoLoginTried = true
                 _ = try? await webView.callAsyncJavaScript(
-                    WebPageLoader.autoLoginScript, arguments: ["u": c.user, "p": c.password], in: nil, contentWorld: .page)
+                    WebPageLoader.autoLoginScript, arguments: ["u": c.user, "p": c.password, "expectedOrigin": expected], in: nil, contentWorld: .page)
             }
         }
         currentURL = url.absoluteString

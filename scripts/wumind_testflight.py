@@ -12,6 +12,7 @@ from validate_wumind_gateway_build import RELEASE_HOST, address
 
 BUNDLE = "com.kriswu.shiftreminder"
 VERSION = "2.0"
+DUTY_URL = "https://cgtelemetrymobile.jl1.cn/duty/"
 WECHAT_URL = "https://causal-kiwi-d1gnar819bb5e9a9b-1302433079.ap-shanghai.app.tcloudbase.com/collect"
 TEST_ORIGIN = "https://wumind-bulling-gateway-test.wuyong9494.workers.dev"
 ENROLLED_POLICY = "enrolled-v1"
@@ -124,10 +125,11 @@ def check_archive(env, path):
     with Path(path).open("rb") as f:
         info = plistlib.load(f)
     if (info.get("CFBundleIdentifier") != BUNDLE or info.get("CFBundleShortVersionString") != VERSION
+            or info.get("DefaultSiteURL") != DUTY_URL
             or (base == TEST_ORIGIN and info.get("DutyHoursWeChatURL") != WECHAT_URL)
             or info.get("CFBundleVersion") != build or info.get("WuMindGatewayURL") not in (base, base + "/")
             or (env.get("GITHUB_SHA") and info.get("ArenaCommitSHA") != env["GITHUB_SHA"])):
-        raise FlightError("Signed archive identity or test gateway differs from the requested build.")
+        raise FlightError("Signed archive identity, duty site or test gateway differs from the requested build.")
 
 
 def find_build(asc, app_id, target):
