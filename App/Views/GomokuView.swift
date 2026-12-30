@@ -210,12 +210,40 @@ struct GomokuBoard: View {
             .frame(width: side, height: side)
             .contentShape(Rectangle())
             .onTapGesture(coordinateSpace: .local) { location in
+                guard enabled, step > 0, location.x >= 0, location.y >= 0,
+                      location.x < side, location.y < side else { return }
                 let row = Int(location.y / step), column = Int(location.x / step)
-                guard enabled, (0..<Gomoku.size).contains(row), (0..<Gomoku.size).contains(column) else { return }
-                onTap(row * Gomoku.size + column)
+                guard (0..<Gomoku.size).contains(row), (0..<Gomoku.size).contains(column) else { return }
+                let index = row * Gomoku.size + column
+                guard game.cells[index] == nil else { return }
+                onTap(index)
             }
         }
         .aspectRatio(1, contentMode: .fit)
+        .accessibilityRepresentation { accessibleBoard }
+    }
+
+    // 与可见棋盘逐格对齐，读屏用户可定位已有棋子，也能预选后再确认落子。
+    private var accessibleBoard: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<Gomoku.size, id: \.self) { row in
+                HStack(spacing: 0) {
+                    ForEach(0..<Gomoku.size, id: \.self) { column in
+                        let index = row * Gomoku.size + column
+                        let stone = game.cells[index]
+                        let chosen = preview == index && stone == nil
+                        Button { onTap(index) } label: {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("第 \(row + 1) 行，第 \(column + 1) 列")
+                        .accessibilityValue(stone.map { $0.title + "子" + (game.moves.last == index ? "，最后一手" : "") } ?? (chosen ? "已预选" : "空位"))
+                        .accessibilityHint(!enabled || stone != nil ? "" : chosen ? "再次激活确认落子" : "激活预选位置")
+                        .disabled(!enabled || stone != nil)
+                    }
+                }
+            }
+        }
     }
 
     private func center(_ index: Int, _ step: CGFloat) -> CGPoint {
@@ -253,21 +281,27 @@ struct GomokuBoard: View {
 
 /// 对局页上面一排：两边是谁、轮到谁
 struct GomokuHeader: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let black: String
     let white: String
     let game: Gomoku
     var status: String?
 
     var body: some View {
+        let playerLayout = textSize >= .xxLarge
+            ? AnyLayout(VStackLayout(spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.xs))
         VStack(spacing: DS.Space.xs) {
-            HStack {
+            playerLayout {
                 side(black, .black)
-                Spacer()
+                if textSize < .xxLarge { Spacer(minLength: 0) }
                 Text("第 \(game.moves.count) 手").font(DS.Font.caption).foregroundStyle(.secondary)
-                Spacer()
+                if textSize < .xxLarge { Spacer(minLength: 0) }
                 side(white, .white)
             }
             Text(status ?? defaultStatus).font(DS.Font.headline)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
         }
         .padding(.horizontal, DS.Space.m)
     }
@@ -286,11 +320,13 @@ struct GomokuHeader: View {
             Circle().fill(stone == .black ? Color.black : Color.white)
                 .overlay(Circle().strokeBorder(Color.black.opacity(0.3)))
                 .frame(width: 16, height: 16)
-            Text(name).font(DS.Font.callout).lineLimit(1)
+            Text(name).font(DS.Font.callout).lineLimit(textSize >= .xxLarge ? nil : 1)
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
         .background(game.next == stone && !game.isOver ? DS.Palette.accentSoft : Color.clear, in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(stone.title)方，\(name)")
     }
 }
 
@@ -304,18 +340,21 @@ private struct GomokuFrame<Content: View>: View {
         VStack(spacing: DS.Space.m) {
             HStack {
                 Button(action: close) {
-                    Image(systemName: "xmark").font(.headline).frame(width: 36, height: 36)
+                    Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44)
+                        .accessibilityLabel("离开对局")
                         .background(.ultraThinMaterial, in: Circle())
                 }
                 .buttonStyle(.plain)
                 Spacer()
                 Text(title).font(DS.Font.headline)
                 Spacer()
-                Color.clear.frame(width: 36, height: 36)
+                Color.clear.frame(width: 44, height: 44)
             }
             .padding(.horizontal, DS.Space.m)
-            content()
-            Spacer(minLength: 0)
+            ScrollView {
+                VStack(spacing: DS.Space.m) { content() }
+                    .padding(.bottom, DS.Space.s)
+            }
         }
         .padding(.top, DS.Space.xs)
         .frame(maxWidth: 600)
@@ -542,6 +581,7 @@ struct GomokuRoomScreen: View {
     @StateObject private var model: GomokuRoomGame
     @Environment(\.dismiss) private var dismiss
     @State private var preview: Int?
+    @State private var confirmingResign = false
 
     init(room: GameRoom) {
         self.room = room
@@ -556,7 +596,10 @@ struct GomokuRoomScreen: View {
                 NavigationStack {
                     List {
                         GameRoomLobby(room: room) {
-                            Section { Text(room.isHost ? "人到了，马上开始…" : "等房主开始…").foregroundStyle(.secondary) }
+                            Section {
+                                ProgressView(room.isHost ? "正在准备对局…" : "等待房主开始…")
+                                    .frame(maxWidth: .infinity, minHeight: 64)
+                            }
                         }
                     }
                     .appList()
@@ -569,6 +612,16 @@ struct GomokuRoomScreen: View {
             }
         }
         .onAppear { room.start() }
+        .onChange(of: model.round) { _ in preview = nil; confirmingResign = false }
+        .onChange(of: model.game.isOver) { ended in
+            if ended { preview = nil; confirmingResign = false }
+        }
+        .confirmationDialog("认输将结束本局", isPresented: $confirmingResign, titleVisibility: .visible) {
+            Button("确认认输", role: .destructive) {
+                if room.phase == .ready { model.resign() }
+            }
+            Button("取消", role: .cancel) {}
+        }
     }
 
     private var playing: some View {
@@ -587,13 +640,19 @@ struct GomokuRoomScreen: View {
                 }
             }
             .padding(.horizontal, DS.Space.s)
-            Text(preview == nil ? " " : "再点一下落子").font(DS.Font.caption).foregroundStyle(.secondary)
+            if let preview {
+                Button("取消预选 · 第 \(preview / Gomoku.size + 1) 行 \(preview % Gomoku.size + 1) 列") {
+                    self.preview = nil
+                }
+                .frame(minHeight: 44)
+                Text("再点同一位置落子").font(DS.Font.caption).foregroundStyle(.secondary)
+            }
             HStack(spacing: DS.Space.s) {
                 if model.game.isOver {
                     Button(model.opponentWantsAgain ? "对方想再来一盘：开始" : "再来一盘") { model.again() }
                         .buttonStyle(.borderedProminent)
                 } else {
-                    Button("认输", role: .destructive) { model.resign() }.buttonStyle(.bordered)
+                    Button("认输", role: .destructive) { confirmingResign = true }.buttonStyle(.bordered)
                 }
             }
         }
@@ -622,28 +681,52 @@ struct GomokuTurnScreen: View {
     @State private var sending = false
     @State private var confirmingResign = false
 
+    @State private var reloadFailed = false
+    @State private var requestID = 0
+
     private var game: Gomoku { GomokuTurns.game(of: match) }
     private var mine: Gomoku.Stone { GomokuTurns.myStone(in: match) ?? .black }
     private var myTurn: Bool { GomokuTurns.isMyTurn(match) && !game.isOver }
 
     var body: some View {
         let other = GomokuTurns.opponent(in: match)?.player?.displayName ?? "等人进来"
-        VStack(spacing: DS.Space.m) {
-            GomokuHeader(black: mine == .black ? "我" : other, white: mine == .white ? "我" : other, game: game,
-                         status: game.isOver || match.status == .ended ? GomokuTurns.summary(of: match) : (myTurn ? "轮到你了" : GomokuTurns.summary(of: match)))
-            GomokuBoard(game: game, preview: preview, enabled: myTurn && !sending) { index in
-                if preview == index {
-                    Task { await play(index) }
-                } else {
-                    Haptics.select()
-                    preview = index
+        ScrollView {
+            VStack(spacing: DS.Space.m) {
+                GomokuHeader(black: mine == .black ? "我" : other, white: mine == .white ? "我" : other, game: game,
+                             status: game.isOver || match.status == .ended ? GomokuTurns.summary(of: match) : (myTurn ? "轮到你了" : GomokuTurns.summary(of: match)))
+                GomokuBoard(game: game, preview: preview, enabled: myTurn && !sending && !reloadFailed) { index in
+                    if preview == index {
+                        Task { await play(index) }
+                    } else {
+                        Haptics.select()
+                        preview = index
+                    }
+                }
+                .padding(.horizontal, DS.Space.s)
+                if sending {
+                    ProgressView("正在发送…")
+                } else if let preview {
+                    VStack(spacing: DS.Space.xs) {
+                        Text("已选第 \(preview / Gomoku.size + 1) 行 \(preview % Gomoku.size + 1) 列，再点同一位置落子")
+                            .font(DS.Font.caption).foregroundStyle(.secondary)
+                        Button("取消预选") { self.preview = nil }
+                            .frame(minHeight: 44)
+                    }
+                } else if code > 0 {
+                    Text("房间号 \(code)").font(DS.Font.caption.monospacedDigit())
+                        .foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if reloadFailed {
+                    Label("尚未确认最新棋局，请刷新后继续。", systemImage: "wifi.exclamationmark")
+                        .foregroundStyle(DS.Palette.warning)
+                    Button("重新加载") { Task { await reload() } }
+                        .buttonStyle(.bordered).disabled(sending)
                 }
             }
-            .padding(.horizontal, DS.Space.s)
-            Text(sending ? "发出去…" : preview == nil ? (code > 0 ? "房间号 \(code)" : " ") : "再点一下落子")
-                .font(DS.Font.caption).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
+            .frame(maxWidth: 600).frame(maxWidth: .infinity)
+            .padding(.bottom, DS.Space.m)
         }
+        .refreshable { await reload() }
         .padding(.top, DS.Space.s)
         .appBackground()
         .navigationTitle("轮流下")
@@ -653,6 +736,7 @@ struct GomokuTurnScreen: View {
             ToolbarItem(placement: .primaryAction) {
                 if match.status != .ended && !game.isOver {
                     Button("认输", role: .destructive) { confirmingResign = true }
+                        .disabled(sending || reloadFailed)
                 }
             }
         }
@@ -664,11 +748,26 @@ struct GomokuTurnScreen: View {
     }
 
     private func reload() async {
-        if let fresh = try? await turns.reload(match) { match = fresh }
-        await turns.settleQuit(match)
+        guard !sending else { return }
+        requestID += 1
+        let id = requestID
+        do {
+            let fresh = try await turns.reload(match)
+            guard !Task.isCancelled, id == requestID else { return }
+            if GomokuTurns.game(of: fresh) != game || !GomokuTurns.isMyTurn(fresh) {
+                preview = nil
+            }
+            match = fresh
+            reloadFailed = false
+            await turns.settleQuit(fresh)
+        } catch {
+            if !Task.isCancelled && id == requestID { reloadFailed = true }
+        }
     }
 
     private func play(_ index: Int) async {
+        guard myTurn, !sending, !reloadFailed, preview == index else { return }
+        requestID += 1
         sending = true
         defer { sending = false }
         do {
@@ -676,15 +775,26 @@ struct GomokuTurnScreen: View {
             preview = nil
             Haptics.tap()
         } catch {
+            // Game Center 可能已收下落子，但随后刷新失败，先核对棋局再允许下一次操作。
+            reloadFailed = true
+            preview = nil
             ToastCenter.shared.show((error as? LocalizedError)?.errorDescription ?? GameCenter.explain(error), style: .warning)
         }
     }
 
     private func resign() async {
+        guard !sending, !reloadFailed, match.status != .ended, !game.isOver else { return }
+        requestID += 1
+        sending = true
         do {
             try await turns.resign(match)
+            sending = false
+            preview = nil
             await reload()
         } catch {
+            sending = false
+            reloadFailed = true
+            preview = nil
             ToastCenter.shared.show(GameCenter.explain(error), style: .warning)
         }
     }

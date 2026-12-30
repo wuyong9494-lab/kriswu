@@ -118,6 +118,7 @@ struct StarRailBoardView: View {
     @State private var selectedStop: Int?
     @State private var inspection = false
     @State private var inspectionShowsRules = false
+    @State private var onlyAvailable = false
     @State private var restartPrompt = false
     @State private var animationTask: Task<Void, Never>?
     @State private var trialHall = false
@@ -144,7 +145,8 @@ struct StarRailBoardView: View {
         NavigationStack {
             GeometryReader { geo in
                 let sideBySide = geo.size.width > geo.size.height * 1.3
-                if dynamicTypeSize.isAccessibilitySize || (!sideBySide && (geo.size.height < 540 || dynamicTypeSize >= .xxLarge)) {
+                if dynamicTypeSize.isAccessibilitySize ||
+                    (!sideBySide && (geo.size.height < 720 || dynamicTypeSize >= .xxLarge)) {
                     ScrollView {
                         VStack(spacing: 12) {
                             objective
@@ -330,6 +332,7 @@ struct StarRailBoardView: View {
                     }
                     .buttonStyle(.plain).disabled(!session.canInteract)
                     .accessibilityIdentifier("rails.preview.\(rail.id)")
+                    .accessibilityAddTraits(selectedRail == rail.id ? .isSelected : [])
                     .accessibilityLabel("预览\(rail.name)移层")
                     .accessibilityValue(selectedRail == rail.id ? "预览中" : "在\(rail.stopName(game.state.positions[rail.id]))")
                     .accessibilityHint("打开预览后，点确认移动才会消耗能量")
@@ -486,6 +489,10 @@ struct StarRailBoardView: View {
                 if inspectionShowsRules {
                     inspectionRules
                 } else {
+                    Section {
+                        Toggle("只看可取牌", isOn: $onlyAvailable)
+                            .accessibilityIdentifier("rails.inspect.available")
+                    }
                     inspectionCards
                 }
             }
@@ -546,27 +553,39 @@ struct StarRailBoardView: View {
     }
 
     @ViewBuilder private var inspectionCards: some View {
+        let board = game.board(in: game.state)
+        let visible = board.filter { card in
+            !onlyAvailable || game.rejection(.pick(card.id), in: game.state) == nil
+        }
+        if onlyAvailable && visible.isEmpty {
+            Label("暂无可取牌，回棋盘预览移层或撤回上一手。", systemImage: "square.3.layers.3d")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
         ForEach((0...2).reversed(), id: \.self) { layer in
-            let cards = game.board(in: game.state).filter { $0.z == layer }
+            let cards = visible.filter { $0.z == layer }
             if !cards.isEmpty {
                 Section(layer == 0 ? "底层" : "第 \(layer) 层") {
                     ForEach(cards) { card in
                         let blockers = game.blockers(of: card.id, in: game.state)
+                        let unavailable = game.rejection(.pick(card.id), in: game.state)
                         Button { act(.pick(card.id)) } label: {
                             HStack {
                                 if game.isStarCore(card.id) { RailStarCoreFace(side:36) }
                                 else { TileGlyph(kind: card.kind).frame(width: 36, height: 36) }
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("\(game.isStarCore(card.id) ? "星核（护送目标）" : StarRail.names[card.kind]) · 第 \(card.y/4+1) 行 / \(card.x/4+1) 列")
-                                    Text(game.isStarCore(card.id) ? "不可取走：移轨护送到指定岔口" : game.isAnchor(card.id, in: game.state) ? "锚牌：航线完成后才能取" : blockers.isEmpty ? "当前可取" : "被 \(names(Set(blockers))) 盖住")
+                                    Text(game.isStarCore(card.id) ? "不可取走：移轨护送到指定岔口" : game.isAnchor(card.id, in: game.state) ? "锚牌：航线完成后才能取" : blockers.isEmpty ? (unavailable ?? "当前可取") : "被 \(names(Set(blockers))) 盖住")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
-                                Spacer(); Image(systemName: "plus.circle.fill").foregroundStyle(TileTheme.mint)
+                                Spacer(minLength: 0)
+                                Image(systemName: unavailable == nil ? "plus.circle.fill" : "lock.fill")
+                                    .foregroundStyle(unavailable == nil ? TileTheme.mint : Color.secondary)
+                                    .accessibilityHidden(true)
                             }
                             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).disabled(!session.canInteract || game.rejection(.pick(card.id), in: game.state) != nil)
+                        .buttonStyle(.plain).disabled(!session.canInteract || unavailable != nil)
                         .accessibilityIdentifier("rails.listCard.\(card.id)")
                     }
                 }

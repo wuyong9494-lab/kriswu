@@ -29,16 +29,22 @@ struct WuMindRechargeGuideSheet: View {
         NavigationStack {
             List {
                 Section("费用由谁结算") {
-                    Text("内置通道使用 Yong 钱包余额。自有通道使用你的 Key，费用由所选服务商结算。")
+                    Label("内置通道使用 Yong 钱包余额。", systemImage: "wallet.pass")
+                    Label("自有通道使用个人 Key，由所选服务商结算。", systemImage: "key")
                 }
-                Section("充值") {
-                    Text("在钱包中选择当前可用的充值方式。兑换码由管理员发放，兑换后可在账单查看。")
-                    Text("TestFlight 的 Apple 沙盒交易仅增加测试余额。")
+                Section("充值与到账") {
+                    Text("在钱包中选择可用的充值方式。管理员发放的兑换码可在兑换后查看账单。")
+                    Label("TestFlight 的 Apple 沙盒交易仅增加测试余额。", systemImage: "info.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    DisclosureGroup("没有看到余额变化？") {
+                        Text("先核对账号与账单，等待原交易处理。状态未确认时请勿重复购买。")
+                    }
                 }
                 Section("核对用量") {
-                    Text("模型价格按每百万 Token 展示。消息下方列出当次用量和费用，钱包账单可查看明细。联网搜索按次计费。")
+                    Text("模型价格按每百万 Token 展示，联网搜索按次计费。消息下方显示本次用量和费用，账单可查看明细。")
                 }
-                Section("多设备") {
+                DisclosureGroup("在其他设备查看") {
                     Text("在 Yong 设置中打开跨设备同步，按提示配对此账号的其他设备。")
                 }
             }

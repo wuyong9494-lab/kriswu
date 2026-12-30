@@ -924,11 +924,15 @@ struct ScheduleICS: Transferable {
     let to: DayKey
 
     static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .calendarEvent) { item in
+        FileRepresentation(exportedContentType: .calendarEvent) { item in
             let text = ICSExport.make(schedule: item.schedule, from: item.from, to: item.to,
                                       matcher: item.matcher, calendar: .app)
-            return Data(text.utf8)
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent("我的排班-\(item.from)-\(item.to).ics")
+            try Data(text.utf8).write(to: url, options: [.atomic, .completeFileProtection])
+            return SentTransferredFile(url)
         }
-        .suggestedFileName { item in "我的排班-\(item.from)-\(item.to).ics" }
     }
 }

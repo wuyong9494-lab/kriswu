@@ -13,6 +13,8 @@ struct FairnessView: View {
     @State private var weekReport: BalanceReport?
     @State private var monthReport: BalanceReport?
 
+    private var weekLabel: String { weekOffset == 0 ? "本周" : "所选周" }
+
     private var weekDays: [DayKey] { Period.week(of: .today, offset: weekOffset) }
 
     private var monthDays: [DayKey] {
@@ -64,7 +66,7 @@ struct FairnessView: View {
                          back: { weekOffset -= 1 }, forward: { weekOffset += 1 })
                 Summary(report: weekReport, empty: week.isEmpty ? "这一周还没有全员排班数据" : (self.weekReport == nil ? "正在计算…" : nil), range: rangeText(week))
             } header: {
-                Text("本周工作量")
+                Text(weekLabel + "工作量")
             } footer: {
                 Text("和平均差 2 天以上算偏多 / 偏少；点任意成员查看其详细排班。")
             }
@@ -81,7 +83,7 @@ struct FairnessView: View {
                          back: { moveMonth(-1) }, forward: { moveMonth(1) })
                 Summary(report: monthReport, empty: monthKnown.isEmpty ? "这个月还没有全员排班数据" : (self.monthReport == nil ? "正在计算…" : nil), range: rangeText(monthKnown))
             } header: {
-                Text("本月工作量")
+                Text(year == today.year && month == today.month ? "本月工作量" : "所选月工作量")
             } footer: {
                 Text("和平均差 3 天以上算偏多 / 偏少；最多和最少差 1 天以内为均衡，3 天以内为基本均衡。")
             }
@@ -94,6 +96,10 @@ struct FairnessView: View {
             }
         }
         .task(id: "\(weekOffset)-\(year)-\(month)-\(untilToday)-\(store.dataRevision)-\(today)") {
+            self.weekReport = nil
+            self.monthReport = nil
+            csvURL = nil
+            onExportChange?(StatsHubExport())
             let roster = store.roster, matcher = store.matcher, members = store.rotationMembers
             let (w, m) = await Task.detached(priority: .userInitiated) {
                 (WorkloadBalance.analyze(roster: roster, days: week, matcher: matcher, tolerance: 2, members: members, calendar: .app),
@@ -103,7 +109,7 @@ struct FairnessView: View {
             self.weekReport = w
             self.monthReport = m
             let url = store.csvFile(named: "工作量均衡\(year)年\(month)月.csv",
-                                    text: WorkloadCSV.balance(w, title: "本周（\(rangeText(week) ?? "")）") + "\n"
+                                    text: WorkloadCSV.balance(w, title: "\(weekLabel)（\(rangeText(week) ?? "")）") + "\n"
                                         + WorkloadCSV.balance(m, title: "\(year)年\(month)月（\(rangeText(monthKnown) ?? "")）"))
             csvURL = url
             onExportChange?(StatsHubExport(text: shareText(w, m), csvURL: url))
@@ -122,6 +128,7 @@ struct FairnessView: View {
                     } label: {
                         Label("分享", systemImage: "square.and.arrow.up")
                     }
+                    .disabled(self.weekReport == nil || self.monthReport == nil)
                 }
             }
         }
@@ -152,12 +159,13 @@ struct FairnessView: View {
                 }.joined(separator: "\n")
         }
         let known = store.publishedDays
-        return block("本周工作量（\(rangeText(usable(weekDays, known: known)) ?? "")）", week) + "\n\n"
-            + block("\(year)年\(month)月工作量（\(rangeText(usable(monthDays, known: known)) ?? "")）", month)
+        return block("\(weekLabel)工作量（\(rangeText(usable(weekDays, known: known)) ?? "")）", week) + "\n\n"
+            + block("\(year)年\(self.month)月工作量（\(rangeText(usable(monthDays, known: known)) ?? "")）", month)
     }
 }
 
 private struct Summary: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: AppStore
     let report: BalanceReport
     let empty: String?
@@ -173,11 +181,14 @@ private struct Summary: View {
                 Label(range, systemImage: "calendar")
                     .font(.subheadline.bold())
             }
-            HStack(alignment: .firstTextBaseline) {
+            let summaryLayout = textSize >= .xxLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+            summaryLayout {
                 Text(report.verdict)
                     .font(DS.Font.title)
                     .foregroundStyle(color)
-                Spacer()
+                if textSize < .xxLarge { Spacer() }
                 Chip(text: "相差 \(report.spread) 天", color: color)
             }
             WorkloadBarChart(items: report.rows.map { .init(name: $0.name, value: $0.workload.workDays, highlight: store.isMe($0.name),
@@ -200,13 +211,17 @@ private struct Summary: View {
 }
 
 private struct RowView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: AppStore
     let row: BalanceReport.Row
 
     var body: some View {
         let w = row.workload
+        let rowLayout = textSize >= .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(spacing: 5))
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            rowLayout {
                 Avatar(name: row.name, size: 28)
                 Text(row.name).font(DS.Font.headline)
                     .foregroundStyle(store.isMe(row.name) ? Color.accentColor : Color.primary)
@@ -218,7 +233,7 @@ private struct RowView: View {
                         .background((rest < 0 ? DS.Palette.danger : DS.Palette.success).opacity(0.18), in: Capsule())
                         .foregroundStyle(rest < 0 ? DS.Palette.danger : DS.Palette.success)
                 }
-                Spacer()
+                if textSize < .xLarge { Spacer() }
                 if row.level != .normal {
                     Text(row.level.rawValue)
                         .font(.caption.bold())
@@ -235,7 +250,7 @@ private struct RowView: View {
                  + (w.unassignedDays > 0 ? " · 没排班 \(w.unassignedDays)" : ""))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Text(String(format: "%+.1f 天", row.diff))
+            Text(String(format: "较平均值 %+.1f 天", row.diff))
                 .font(.caption)
                 .foregroundStyle(row.level == .more ? .red : (row.level == .less ? .blue : .secondary))
         }

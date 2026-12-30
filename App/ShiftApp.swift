@@ -776,6 +776,7 @@ private struct RootWorkspaceLayersView: View {
 
 /// 内部 On Duty 值班工作区（5 大旗舰底部标签持久化：今天 · 日历 · 值班表 · 统计 · 设置，左上角返回工作区首页，右上角一键进原网站）
 private struct RootDutyWorkspaceView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var tabBarVisibility = AppTabBarVisibility.shared
     let tabs: [FloatingTabBar<RootView.Tab>.Item]
@@ -789,7 +790,10 @@ private struct RootDutyWorkspaceView: View {
         var b: [RootView.Tab: Int] = [:]
         let unreadNotices = store.unreadNewNotices.count
         if unreadNotices > 0 { b[.today] = unreadNotices }
-        if store.settings.syncState?.isFailure == true { b[.settings] = 1 }
+        if store.settings.syncState?.isFailure == true || store.dutyNotificationIssue != nil {
+            b[.settings] = 1
+        }
+        if store.pendingScheduleReview != nil { b[.today, default: 0] += 1 }
         return b
     }
 
@@ -816,7 +820,7 @@ private struct RootDutyWorkspaceView: View {
                         NotificationCenter.default.post(name: .dutyTabReselected, object: t.rawValue)
                     }
                 )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .onPreferenceChange(TabBarTopKey.self) { value in
@@ -825,7 +829,7 @@ private struct RootDutyWorkspaceView: View {
             }
         }
         .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: tab.rawValue) ? .infinity : tabBarTop)
-        .fontDesign(.rounded)
+        .fontDesign(.default)
         .onAppear {
             ScreenCatalog.scrollIfAsked()
         }
@@ -848,6 +852,7 @@ private struct RootDutyWorkspaceView: View {
 
 /// WuMind 工作区（外部账号严格保留三标签权限界限；内部账号直达全屏 WuMind；均带左上角返回首页）
 private struct RootWuMindWorkspaceView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var tabBarVisibility = AppTabBarVisibility.shared
     let isExternalRestricted: Bool
     let externalTabs: [FloatingTabBar<RootView.ExternalTab>.Item]
@@ -866,7 +871,7 @@ private struct RootWuMindWorkspaceView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !tabBarVisibility.shouldHideTabBar(for: "ext.\(externalTab.rawValue)") {
                     FloatingTabBar(items: externalTabs, selection: $externalTab)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .onPreferenceChange(TabBarTopKey.self) { value in
@@ -908,6 +913,8 @@ private struct RootGamesWorkspaceView: View {
         NavigationStack {
             GamesHomeView(onReturnHome: onReturnHome)
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(DS.Palette.background, for: .navigationBar)
+                .scrollDismissesKeyboard(.interactively)
         }
     }
 }
@@ -1059,6 +1066,13 @@ private struct RootSheetContentView: View {
     let onClose: () -> Void
 
     var body: some View {
+        destination
+            .environment(\.defaultMinListRowHeight, 50)
+            .environment(\.floatingTabBarTop, CGFloat.infinity)
+            .tint(DS.Palette.accent)
+    }
+
+    @ViewBuilder private var destination: some View {
         switch sheet {
         case .workLog:
             NavigationStack {

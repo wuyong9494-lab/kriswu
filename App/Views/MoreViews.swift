@@ -8,6 +8,7 @@ struct TaskChecklistCard: View {
     let day: DayKey
     var alwaysShowAdd: Bool = false
     @State private var addingTask = false
+    @FocusState private var newTaskFocused: Bool
     @State private var newTaskText = ""
 
     /// 兼容旧键生成（历史数据迁移）
@@ -75,6 +76,8 @@ struct TaskChecklistCard: View {
                 if addingTask {
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
                         TextField("本班临时待办", text: $newTaskText)
+                            .focused($newTaskFocused)
+                            .onAppear { newTaskFocused = true }
                             .submitLabel(.done)
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("duty.checklist.newTask")
@@ -258,6 +261,7 @@ struct WeekRosterView: View {
                                             .foregroundStyle(active ? Color.white : Color.primary)
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityAddTraits(active ? .isSelected : [])
                                 }
                                 if weekOffset != 0 {
                                     Button("回到本周") {
@@ -280,11 +284,22 @@ struct WeekRosterView: View {
                             .padding(.trailing, DS.Space.m)
                     }
 
+                    if postFilter != .all {
+                        HStack {
+                            Text("\(postFilter.rawValue) · \(names.count) 人")
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("显示全部岗位") { postFilter = .all }
+                                .frame(minHeight: 44)
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, DS.Space.m)
+                    }
                     if names.isEmpty {
                         AppEmptyStateCard(
                             icon: "tablecells",
-                            title: "本周暂无匹配排班",
-                            message: "切换周次或选择「全部」岗位查看全员矩阵。"
+                            title: postFilter == .all ? "所选周暂无排班" : "所选周没有匹配的岗位",
+                            message: postFilter == .all ? "请切换周次或同步全员排班。" : "可选择其他岗位或切换周次。"
                         )
                         .padding(.horizontal, DS.Space.m)
                     } else {
@@ -912,14 +927,30 @@ struct AutomationGuideView: View {
 // MARK: - 节假日值班统计
 
 struct HolidayDutyView: View {
+    @State private var year: Int?
     @EnvironmentObject private var store: AppStore
 
     var body: some View {
         let today = DayKey.today
-        let days = store.publishedDays.filter { $0 <= today }
+        let available = store.publishedDays.filter { $0 <= today }
+        let years = Set(available.map(\.year)).sorted(by: >)
+        let days = available.filter { year == nil || $0.year == year }
         let stats = HolidayDutyStats.count(roster: store.roster, days: days, matcher: store.matcher)
         let range = days.filter(ChinaHolidays.isHoliday)
         List {
+            if years.count > 1 || year != nil {
+                Picker("统计年份", selection: $year) {
+                    Text("全部年份").tag(Int?.none)
+                    ForEach(years, id: \.self) { value in
+                        Text(String(value) + " 年").tag(Optional(value))
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+            if days.contains(where: { !ChinaHolidays.knownYears.contains($0.year) }) {
+                Label("部分年份缺少法定假日数据，统计可能不完整。", systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(DS.Palette.warning)
+            }
             Section {
                 if stats.isEmpty {
                     AppEmptyStateCard(icon: "calendar", title: "暂无节假日排班",
@@ -964,6 +995,8 @@ struct LeavePlannerView: View {
     var body: some View {
         let from = DayKey(date: start, calendar: .app)
         let to = DayKey(date: max(start, end), calendar: .app)
+        // LeavePlanner 最多计算 120 天。超出范围时明确标示，避免分享不完整的天数。
+        let tooLong = to > from.adding(days: 119, calendar: .app)
         let plan = LeavePlanner.plan(from: from, to: to, mine: store.mySchedule, published: store.publishedDays,
                                      matcher: store.matcher, calendar: .app)
         let bridges = LeavePlanner.bridgeSuggestions(from: .today, horizonDays: 180, mine: store.mySchedule,
@@ -1038,6 +1071,13 @@ struct LeavePlannerView: View {
             }
 
             Section {
+                if tooLong {
+                    Label("日期范围超过 120 天，以下仅统计前 120 天。请缩短日期范围后分享。", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(DS.Palette.warning)
+                }
+                if !plan.unknownDays.isEmpty {
+                    LabeledContent("未发布，暂按要请假算", value: "\(plan.unknownDays.count) 天")
+                }
                 LabeledContent("要请几天", value: "\(plan.needDays.count) 天")
                 LabeledContent("本来就不用上班", value: "\(plan.freeDays.count) 天")
                 if let rest {
@@ -1083,6 +1123,7 @@ struct LeavePlannerView: View {
                 ShareLink(item: summary(plan: plan, from: from, to: to, rest: rest)) {
                     Label("分享", systemImage: "square.and.arrow.up")
                 }
+                .disabled(tooLong)
             }
         }
     }
@@ -1101,7 +1142,7 @@ struct LeavePlannerView: View {
     private func dayList(from: DayKey, to: DayKey) -> [DayKey] {
         var result: [DayKey] = []
         var d = from
-        while d <= to, result.count < 120 { result.append(d); d = d.adding(days: 1) }
+        while d <= to, result.count < 120 { result.append(d); d = d.adding(days: 1, calendar: .app) }
         return result
     }
 }

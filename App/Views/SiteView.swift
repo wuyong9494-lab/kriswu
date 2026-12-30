@@ -176,6 +176,7 @@ struct SiteView: View {
 
 /// 观察当前激活 WebModel 的发布状态（支持懒创建电脑版 WebModel 同时保持工具栏按钮响应式更新）
 private struct SiteWebContent: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @ObservedObject var model: WebModel
     let isDesktopMode: Bool
     let isSourceEmpty: Bool
@@ -225,7 +226,23 @@ private struct SiteWebContent: View {
     }
 
     private var browserControls: some View {
-        HStack(spacing: DS.Space.xxs) {
+        let stacked = textSize >= .xxLarge
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: DS.Space.xxs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.xxs))
+        return layout {
+            navigationButtons
+            if !stacked { Spacer(minLength: 0) }
+            syncControl
+        }
+        .padding(.horizontal, DS.Space.s)
+        .padding(.vertical, DS.Space.xxs)
+        .frame(maxWidth: DS.readableWidth)
+        .frame(maxWidth: .infinity)
+        .background(.thinMaterial)
+    }
+
+    private var navigationButtons: some View {
+        HStack(spacing: DS.Space.xs) {
             Button { model.webView.goBack() } label: {
                 Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
             }
@@ -241,26 +258,23 @@ private struct SiteWebContent: View {
             }
             .accessibilityLabel("刷新")
             .disabled(!model.hasLoadedPage)
-            Spacer(minLength: 0)
-            Button(action: onSyncPage) {
-                if syncingPage {
-                    ProgressView().tint(.white)
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        Label("同步本页", systemImage: "arrow.down.doc")
-                            .fixedSize(horizontal: true, vertical: false)
-                        Image(systemName: "arrow.down.doc")
-                    }
+        }
+    }
+
+    private var syncControl: some View {
+        Button(action: onSyncPage) {
+            if syncingPage {
+                ProgressView().tint(.white)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    Label("同步本页", systemImage: "arrow.down.doc")
+                        .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: "arrow.down.doc")
                 }
             }
-            .buttonStyle(DSButtonStyle(kind: .primary))
-            .accessibilityLabel(syncingPage ? "正在同步本页" : "同步本页内容")
-            .disabled(!model.hasLoadedPage || syncingPage)
         }
-        .padding(.horizontal, DS.Space.s)
-        .padding(.vertical, DS.Space.xxs)
-        .frame(maxWidth: DS.readableWidth)
-        .frame(maxWidth: .infinity)
-        .background(.thinMaterial)
+        .buttonStyle(DSButtonStyle(kind: .primary, fullWidth: textSize >= .xxLarge))
+        .accessibilityLabel(syncingPage ? "正在同步本页" : "同步本页内容")
+        .disabled(!model.hasLoadedPage || syncingPage)
     }
 }

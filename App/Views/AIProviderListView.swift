@@ -77,6 +77,7 @@ struct AIProviderListView: View {
 
 @MainActor
 struct ProviderKeyView: View {
+    @Environment(\.dynamicTypeSize) private var fieldTypeSize
     let provider: AIProvider
     var initialService: AICompatibleChatService? = nil
     let changed: (Bool) -> Void
@@ -188,7 +189,9 @@ struct ProviderKeyView: View {
                                 Image(systemName: "network")
                                     .font(.caption)
                                     .foregroundStyle(accent)
-                                Text("当前将请求域名：\(previewTargetHost)")
+                                Text("请求域名　\(previewTargetHost)")
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
                             }
@@ -233,7 +236,7 @@ struct ProviderKeyView: View {
                         .disabled(testing || (!hasKeyToSave && !stored))
                         .accessibilityIdentifier("ai.key.save")
 
-                        HStack(spacing: 10) {
+                        (fieldTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
                             Button {
                                 saveAndVerify()
                             } label: {
@@ -436,6 +439,7 @@ struct ProviderKeyView: View {
 
 @MainActor
 struct AIHubMixConnectionSheet: View {
+    @Environment(\.dynamicTypeSize) private var fieldTypeSize
     let onChanged: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -510,7 +514,7 @@ struct AIHubMixConnectionSheet: View {
                                 .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .accessibilityIdentifier("ai.aihubmix.baseURL")
 
-                            HStack(spacing: 8) {
+                            (fieldTypeSize > .large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))) {
                                 quickHostChip("aihubmix.com/v1", url: "https://aihubmix.com/v1")
                                 quickHostChip("api.inferera.com/v1", url: "https://api.inferera.com/v1")
                             }
@@ -532,7 +536,7 @@ struct AIHubMixConnectionSheet: View {
                         ) { saveAndVerify() }
                         .accessibilityIdentifier("ai.aihubmix.save")
 
-                        HStack(spacing: 10) {
+                        (fieldTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
                             Button {
                                 if persistInputs() != nil {
                                     AIProviderEndpoints.imageStudioOwnConnectionPreference = .aihubmix
@@ -599,7 +603,7 @@ struct AIHubMixConnectionSheet: View {
                 .frame(maxWidth: DS.readableWidth)
             }
             .appBackground()
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle("AIHubMix 连接")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

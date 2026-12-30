@@ -111,6 +111,7 @@ final class SatOpsAccount: ObservableObject {
 }
 
 struct DepartmentPlannerView: View {
+    @Environment(\.scenePhase) private var phase
     @EnvironmentObject private var account: SatOpsAccount
     @EnvironmentObject private var app: AppStore
     @ObservedObject private var identity = AppAccountManager.shared
@@ -118,7 +119,16 @@ struct DepartmentPlannerView: View {
     var body: some View {
         Group {
             if identity.isExternalRestricted {
-                Text("部门周工作台仅对内部人员开放。")
+                ScrollView {
+                    AppEmptyStateCard(icon: "person.crop.circle.badge.exclamationmark",
+                                      title: "部门周工作台仅对内部人员开放。",
+                                      message: "请使用已获批准的内部账号。")
+                        .padding(DS.Space.m)
+                        .frame(maxWidth: DS.readableWidth)
+                        .frame(maxWidth: .infinity)
+                }
+                .appBackground()
+                .accessibilityIdentifier("department.restricted")
             } else if AppStore.launchDemo && ProcessInfo.processInfo.arguments.contains("-departmentLoginReview") {
                 SatOpsLoginForm()
             } else if AppStore.isDemo {
@@ -132,6 +142,15 @@ struct DepartmentPlannerView: View {
             }
         }
         .hidesFloatingTabBar()
+        .privacySensitive()
+        // Keep the current draft and navigation stack alive while hiding
+        // internal work items from the app switcher.
+        .overlay {
+            if phase != .active {
+                Color(uiColor: .systemBackground).ignoresSafeArea()
+                    .overlay { Label("部门周工作台", systemImage: "lock.fill").foregroundStyle(.secondary) }
+            }
+        }
     }
 }
 
@@ -197,12 +216,16 @@ struct SatOpsLoginForm: View {
                         .textContentType(.newPassword)
                         .focused($focus, equals: .confirmation)
                         .onSubmit { submit() }
-                    if !confirmation.isEmpty && confirmation != newPassword {
-                        Text("两次输入的密码不一致").foregroundStyle(.red)
+                    if !newPassword.isEmpty && newPassword.count < 8 {
+                        Label("新密码还差 \(8 - newPassword.count) 位", systemImage: "lock")
+                            .font(.footnote).foregroundStyle(DS.Palette.warning)
+                    } else if !confirmation.isEmpty && confirmation != newPassword {
+                        Label("两次输入的密码不一致", systemImage: "exclamationmark.circle")
+                            .font(.footnote).foregroundStyle(DS.Palette.danger)
                     }
                 }
             } header: {
-                Text(account.changingPassword ? "首次登录需修改密码" : "satops.jl1.cn")
+                Text(account.changingPassword ? "首次登录需修改密码" : "部门账号 · satops.jl1.cn")
             }
             .disabled(account.busy)
             Section {
@@ -212,13 +235,13 @@ struct SatOpsLoginForm: View {
                 Text("部门服务使用 HTTP，密码和周报内容传输时未加密。请勿在公共网络使用。密码不会保存到本机。")
             }
             if let error = account.error {
-                Section { Text(error).foregroundStyle(.red) }
+                Section { AppErrorBannerCard(message: error).accessibilityIdentifier("department.error") }
             }
             Section {
                 Button(action: submit) {
                     HStack {
                         if account.busy { ProgressView() }
-                        Text(changing ? "修改密码" : "登录")
+                        Text(account.busy ? (changing ? "正在修改密码…" : "正在登录…") : (changing ? "修改密码" : "登录"))
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -232,6 +255,15 @@ struct SatOpsLoginForm: View {
         .navigationTitle(changing ? "修改密码" : "部门周工作台")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if focus != nil {
+                    Spacer()
+                    Button("收起键盘") { focus = nil }
+                        .accessibilityIdentifier("department.keyboard.dismiss")
+                }
+            }
+        }
         .onDisappear { clearPasswords() }
     }
 

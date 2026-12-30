@@ -12,6 +12,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / "docs/Yong-page-inventory.csv"
 ROUTES = {
+    'WeeklyDecisionsView':'值班 → 部门周工作台 → 周例会 → 记录例会结论',
+    'WeeklyBriefLine':'值班 → 部门周工作台 → 更多 → 制作周报与 PPT → 已选工作 → 预览摘要',
     'WeeklyBriefView':'值班 → 部门周工作台 → 更多 → 制作周报与 PPT',
     'CalendarShareRange':'值班 → 日历 → 分享 → 导出日历文件',
     'ScheduleReviewView':'值班 → 今天 → 检测到大幅排班变更 → 核对变更',
@@ -211,6 +213,16 @@ CHANGES = {
 }
 # Mixed sheets/forms have more than one title in the same Swift type.
 CHANGES.update({
+    'WeeklyDecisionsView':'按会议结论核对逐项提交，跳过已保存项并检查身份与快照',
+    'WeeklyBriefLine':'摘要预览、姓名与链接初筛、本人核对后插入',
+    'WeeklyMeetingTab':'已获授权的本周工作按项确认完成、延期或待协调',
+    'CalendarView':'按当前月份准备 ICS 日历与分享范围',
+    'SettingsView':'身份与同步摘要支持大字体，排班异常提示',
+    'StatsHubView':'切换板块时清除旧导出状态',
+    'GamesHomeView':'窄屏单列，iPad 双列入口',
+    'WuMindWorkbenchView':'缩短工具行高、增加图标区与搜索空态',
+    'WuMindProfileTabView':'账户分区标题和大字余额排版',
+    'WhatsNewView':'2.0 功能速览',
     'WorkspaceLauncherHomeView':'双入口适配横屏，静态轨道与减少透明度',
     'TodayView':'排班差异核对、登记故障、当前班次与下一项',
     'WeeklyBriefView':'仅选授权事项，本机汇总、可编辑、脱敏确认、PPT 和 PDF',
@@ -228,6 +240,9 @@ CHANGES.update({
     'WuMindWorkspaceView':'按账号恢复阅读位置并提示新消息',
 })
 LABELS = {
+    'WeeklyBriefView':'制作周报与 PPT','WeeklyBriefLine':'预览可插入的摘要','WeeklyDecisionsView':'记录例会结论',
+    'CalendarShareRange':'导出排班','ScheduleReviewView':'核对改班','HoursReminderSheet':'提醒同事',
+    'HoursArchiveSheet':'加密工时归档','WuMindSceneReferencePicker':'选择 3D 视角',
     'HoursAdminUnlock':'验证管理员', 'HoursMemberSheet':'成员填报','HoursSummarySheet':'汇总与原表',
     'HoursProjectSheet':'填报表和个人项目明细','DutyHoursView':'工时填报','HoursPreview':'核对填报任务','HoursDetail':'填报进度与汇总',
     'DepartmentPlannerView':'部门周工作台', 'WeeklyPlannerView':'工作台原生看板',

@@ -419,6 +419,7 @@ struct AIImageToolView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             generateBar
         }
+        .studioEditorKeyboard()
         .navigationTitle("画室")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(WuMindStudioTheme.cinemaBG, for: .navigationBar)
@@ -859,7 +860,7 @@ struct AIImageToolView: View {
 
     private var emptyStudioGallery: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))) {
                 Text("灵感模板")
                     .font(DS.Font.headline)
                     .accessibilityAddTraits(.isHeader)
@@ -868,7 +869,7 @@ struct AIImageToolView: View {
                     Label("中转 \(customHost)", systemImage: "network")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
             }
             .padding(.horizontal, 2)
@@ -1287,9 +1288,9 @@ struct AIImageToolView: View {
 
                     if let referencePrepNote {
                         Text(referencePrepNote)
-                            .font(.caption2)
-                            .foregroundStyle(WuMindStudioTheme.accent.opacity(0.9))
-                            .lineLimit(1)
+                            .font(.footnote)
+                            .foregroundStyle(WuMindStudioTheme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
@@ -1576,6 +1577,7 @@ struct AIImageToolView: View {
                     if seedLockEnabled {
                         TextField("输入数字 Seed（如 42）", text: $seedValueText)
                             .keyboardType(.numberPad)
+                            .accessibilityLabel("随机种子数值")
                     }
                 }
 
@@ -1591,6 +1593,7 @@ struct AIImageToolView: View {
                     .accessibilityIdentifier("ai.image.diagnostics")
                 }
             }
+            .studioEditorKeyboard()
             .navigationTitle("高级出图设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

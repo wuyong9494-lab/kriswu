@@ -3573,6 +3573,14 @@ private struct WuMindCharacterLightboxSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var dramaStore = WuMindShortDramaStore.shared
     @ObservedObject private var chatStore = WuMindStore.shared
+    @Environment(\.dynamicTypeSize) private var portraitTextSize
+    @State private var failedImport = false
+    @State private var requestedPortrait = false
+    private var portraitLayout: AnyLayout {
+        portraitTextSize > .large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+    }
     @State private var pickedItem: PhotosPickerItem?
 
     private var character: WuMindDramaCharacter? {
@@ -3589,6 +3597,8 @@ private struct WuMindCharacterLightboxSheet: View {
                                 .resizable()
                                 .scaledToFit()
                                 .frame(maxHeight: 420)
+                                .accessibilityLabel("\(char.name)的定妆照")
+                                .privacySensitive()
                                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
                         } else {
@@ -3608,7 +3618,7 @@ private struct WuMindCharacterLightboxSheet: View {
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                            portraitLayout {
                                 Text(char.name).font(.title3.weight(.bold))
                                 Text(char.roleSummary).font(.subheadline).foregroundStyle(.secondary)
                                 Spacer()
@@ -3625,10 +3635,15 @@ private struct WuMindCharacterLightboxSheet: View {
                         .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(WuMindStudioTheme.cinemaBorder, lineWidth: 0.5))
 
-                        HStack(spacing: 10) {
+                        Label("仅使用已获授权的照片。启用锁脸时，定妆照可能发送给视频服务商。", systemImage: "hand.raised")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        portraitLayout {
                             if chatStore.channel == .managed {
                                 let generating = dramaStore.generatingCharacterIDs.contains(char.id)
                                 Button {
+                                    failedImport = false
+                                    requestedPortrait = true
                                     dramaStore.generateCharacterPortrait(characterID: char.id)
                                 } label: {
                                     HStack(spacing: 5) {
@@ -3639,6 +3654,7 @@ private struct WuMindCharacterLightboxSheet: View {
                                 }
                                 .buttonStyle(YongPrimaryButtonStyle())
                                 .disabled(generating)
+                                .accessibilityHint("调用内置生图模型，可能产生费用。")
                             }
 
                             PhotosPicker(selection: $pickedItem, matching: .images) {
@@ -3646,6 +3662,21 @@ private struct WuMindCharacterLightboxSheet: View {
                                     .frame(maxWidth: .infinity, minHeight: 24)
                             }
                             .buttonStyle(YongSecondaryButtonStyle())
+                            .disabled(pickedItem != nil)
+                        }
+                        if pickedItem != nil {
+                            ProgressView("正在导入照片…")
+                        } else if failedImport {
+                            Label("未能读取照片。请确认照片已下载，再从相册重选。", systemImage: "exclamationmark.circle")
+                                .foregroundStyle(DS.Palette.danger)
+                        }
+                        if chatStore.channel == .managed {
+                            if requestedPortrait, dramaStore.lastError != nil {
+                                Text("如未生成新照片，请核对内置生图模型或从相册替换。再次重绘可能产生费用。")
+                                    .font(.callout).foregroundStyle(DS.Palette.danger)
+                            } else {
+                                Text("重绘会调用内置生图模型，可能产生费用。").font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
 
                         Button {
@@ -3656,7 +3687,11 @@ private struct WuMindCharacterLightboxSheet: View {
                         }
                         .buttonStyle(YongSecondaryButtonStyle())
                     }
+                    .frame(maxWidth: DS.readableWidth)
                     .padding(16)
+                } else {
+                    AppEmptyStateCard(icon: "person.crop.circle.badge.questionmark", title: "角色不可用", message: "请关闭预览，从当前剧集重新选择角色。")
+                        .padding()
                 }
             }
             .background(WuMindStudioTheme.cinemaBG)
@@ -3669,11 +3704,15 @@ private struct WuMindCharacterLightboxSheet: View {
             }
             .onChange(of: pickedItem) { newItem in
                 guard let newItem else { return }
+                failedImport = false
+                requestedPortrait = false
                 Task {
                     if let data = try? await newItem.loadTransferable(type: Data.self),
                        let b64 = Self.normalizePortrait(from: data) {
                         dramaStore.updateCharacterReferenceImage(characterID: characterID, jpegBase64: b64)
                         Haptics.success()
+                    } else {
+                        failedImport = true
                     }
                     pickedItem = nil
                 }
@@ -3706,6 +3745,8 @@ struct WuMindShotReshootSheet: View {
 
     var body: some View {
         WuMindShotDetailStudioSheet(initialShotID: shotID, showingAPIConfig: $showingAPIConfig)
+            .presentationDragIndicator(.visible)
+            .privacySensitive()
     }
 }
 
@@ -3817,6 +3858,7 @@ struct WuMindShotDetailStudioSheet: View {
                                 }
                                 .disabled(isWorking || dramaStore.isResumingPendingJobs)
                                 .accessibilityIdentifier("wumind.drama.querySourceShot")
+                                .accessibilityHint("仅查询已有任务，不会重新提交拍摄。")
                                 Text(dramaStore.shotErrorByID[shot.id] ?? dramaStore.lastError ?? "不重新生成。原版保留，新版可在历史中预览。")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
@@ -4213,11 +4255,16 @@ struct WuMindShotDetailStudioSheet: View {
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("电影画面提示词")
-                                    .font(.system(size: 10.5, weight: .medium))
+                                    .font(.subheadline.weight(.medium))
                                     .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                                TextField("投喂视频模型的画面描述（建议 60~120 字）", text: $draftVisualPrompt, axis: .vertical)
-                                    .lineLimit(2...6)
-                                    .font(.footnote)
+                                TextField("描述镜头主体、动作和光线（建议 60～120 字）", text: $draftVisualPrompt, axis: .vertical)
+                                    .lineLimit(3...8)
+                                    .font(.body)
+                                    .accessibilityLabel("电影画面提示词")
+                                    .privacySensitive()
+                                if draftVisualPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !shot.visualPrompt.isEmpty {
+                                    Text("留空时保留原画面描述。").font(.footnote).foregroundStyle(.secondary)
+                                }
                             }
 
                             dialogueAndCaptionFields
@@ -4519,6 +4566,14 @@ struct WuMindShotDetailStudioSheet: View {
                         Section {
                             let effRes = shot.preferredResolution ?? dramaStore.project.resolution
                             let effAudio = shot.preferredAudioMode ?? dramaStore.project.audioMode
+                            if shot.hasPendingVideo {
+                                Label("已有拍摄任务，请在顶部查询原任务。", systemImage: "clock")
+                                    .foregroundStyle(.secondary)
+                            } else if dramaStore.shotErrorByID[shot.id] != nil, !isWorking {
+                                Text("上一轮拍摄遇到问题，请先核对任务状态和账单。再次生成会提交新任务。")
+                                    .font(.callout).foregroundStyle(DS.Palette.danger)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                             Button {
                                 persistDraftEdits(for: shot.id)
                                 if genPlan.requiresUserConfirmation {
@@ -4539,7 +4594,7 @@ struct WuMindShotDetailStudioSheet: View {
                                             Text("\(effRes.shortLabel) · \(genPlan.generationDurationSeconds) 秒 · \(effAudio.displayName) · 预计 ¥\(String(format: "%.2f", estCost)) · \(badgeName)")
                                                 .font(.caption2)
                                                 .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
-                                                .lineLimit(2)
+                                                .fixedSize(horizontal: false, vertical: true)
                                                 .multilineTextAlignment(.center)
                                         }
                                     }
@@ -4583,6 +4638,7 @@ struct WuMindShotDetailStudioSheet: View {
                                 Image(systemName: "chevron.left")
                             }
                             .disabled(idx == 0)
+                            .accessibilityLabel("上一镜")
 
                             Button {
                                 navigateShot(delta: 1)
@@ -4590,6 +4646,7 @@ struct WuMindShotDetailStudioSheet: View {
                                 Image(systemName: "chevron.right")
                             }
                             .disabled(idx >= dramaStore.project.shots.count - 1)
+                            .accessibilityLabel("下一镜")
                         }
                         ToolbarItem(placement: .navigationBarTrailing) {
                             Button("保存") {
@@ -4599,6 +4656,10 @@ struct WuMindShotDetailStudioSheet: View {
                             .accessibilityIdentifier("ai.drama.shot.save")
                         }
                         ToolbarItemGroup(placement: .keyboard) {
+                            Text("第 \(idx + 1) 镜 · 台词 \(draftDialogue.count) 字")
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                             Spacer()
                             Button("完成") {
                                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -4614,6 +4675,12 @@ struct WuMindShotDetailStudioSheet: View {
                     } message: {
                         Text(genPlan.confirmationMessage ?? genPlan.durationSummary)
                     }
+                } else {
+                    AppEmptyStateCard(icon: "film", title: "此镜头已不可用", message: "请返回当前剧集重新选择镜头。")
+                        .padding()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                        }
                 }
             }
             .onAppear {
@@ -5563,12 +5630,16 @@ private struct WuMindDramaSettingsSheet: View {
                         showingScriptPicker = true
                     } label: {
                         HStack {
-                            Text("当前编剧 / 扩写模型")
-                                .foregroundStyle(.primary)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("当前编剧 / 扩写模型")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                Text(dramaStore.effectiveScriptModelDisplayName(using: chatStore))
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                             Spacer()
-                            Text(dramaStore.effectiveScriptModelDisplayName(using: chatStore))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.tertiary)
@@ -5618,6 +5689,8 @@ private struct WuMindDramaSettingsSheet: View {
                         }
                     }
 
+                    Text("多路并行会同时提交多个镜头，每个任务单独计费。")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Toggle(isOn: Binding(
                         get: { dramaStore.project.autoLockCharacterPortraits },
                         set: { dramaStore.setAutoLockCharacterPortraits($0) }
@@ -5635,8 +5708,8 @@ private struct WuMindDramaSettingsSheet: View {
                         set: { dramaStore.setAllowSilentRefFallback(!$0) }
                     )) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("严禁审核失败悄悄丢图")
-                            Text("开启后，参考图被上游拒绝时立即报错退费，绝不默默改成纯文字换脸。")
+                            Text("参考图被拒时停止拍摄")
+                            Text("开启后不自动改用纯文字生成。已提交任务的费用请以账单为准。")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -6316,6 +6389,12 @@ private struct WuMindBatchPacingFixBanner: View {
 @MainActor
 private struct WuMindShotModelPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    private var matches: [WuMindCatalogModel] {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return models }
+        return models.filter { $0.displayName.localizedCaseInsensitiveContains(term) || $0.id.localizedCaseInsensitiveContains(term) }
+    }
     let shotTitle: String
     let activeResolution: String
     let selectedModelID: String?
@@ -6323,12 +6402,20 @@ private struct WuMindShotModelPickerSheet: View {
     let onSelect: (String) -> Void
 
     var body: some View {
-        let economy = models.filter { $0.videoCostTier == "economy" }
-        let balanced = models.filter { $0.videoCostTier == "balanced" }
-        let flagship = models.filter { $0.videoCostTier == "flagship" }
+        let filtered = matches
+        let economy = filtered.filter { $0.videoCostTier == "economy" }
+        let balanced = filtered.filter { $0.videoCostTier == "balanced" }
+        let flagship = filtered.filter { $0.videoCostTier == "flagship" }
 
         NavigationStack {
             List {
+                if filtered.isEmpty {
+                    Text(models.isEmpty ? "当前没有可用的视频模型，请核对通道与模型配置。" : "没有匹配的模型，请更换关键词。")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("按 \(activeResolution) 显示参考价格。切换模型不会提交拍摄。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if !economy.isEmpty {
                     Section("极速省钱（推荐日常）") {
                         ForEach(economy) { modelRow($0) }
@@ -6345,6 +6432,10 @@ private struct WuMindShotModelPickerSheet: View {
                     }
                 }
             }
+            .searchable(text: $search, prompt: "模型名称或 ID")
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("切换模型 · \(shotTitle)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -6365,6 +6456,8 @@ private struct WuMindShotModelPickerSheet: View {
             HStack {
                 Text(dramaModelMenuLabel(model, activeRes: activeResolution))
                     .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
                     .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                 Spacer()
                 if selectedModelID == model.id {
@@ -6373,7 +6466,10 @@ private struct WuMindShotModelPickerSheet: View {
                         .foregroundStyle(WuMindStudioTheme.accent)
                 }
             }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .accessibilityValue(selectedModelID == model.id ? "已选" : "未选")
     }
 }
 
@@ -6527,6 +6623,7 @@ private struct WuMindScriptModelSearchableModifier: ViewModifier {
 private struct WuMindDramaSeriesManagerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var dramaStore: WuMindShortDramaStore
+    @Environment(\.dynamicTypeSize) private var seriesTypeSize
     @State private var pendingDeleteEpisode: WuMindShortDramaProject?
     @State private var pendingDeleteSeries: (id: UUID, title: String, count: Int)?
 
@@ -6535,9 +6632,7 @@ private struct WuMindDramaSeriesManagerSheet: View {
         NavigationStack {
             List {
                 if summaries.isEmpty {
-                    Text("暂无历史剧集")
-                        .font(.subheadline)
-                        .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    AppEmptyStateCard(icon: "film.stack", title: "暂无历史剧集", message: "创建剧集后，可在这里查看每集的拍摄进度。")
                 } else {
                     ForEach(summaries, id: \.seriesID) { item in
                         Section {
@@ -6556,12 +6651,16 @@ private struct WuMindDramaSeriesManagerSheet: View {
                                                     .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                                                 if isCurrent {
                                                     Text("当前")
-                                                        .font(.system(size: 10, weight: .bold))
+                                                        .font(.caption.weight(.bold))
                                                         .foregroundStyle(Color.black)
                                                         .padding(.horizontal, 6)
                                                         .padding(.vertical, 2)
                                                         .background(WuMindStudioTheme.klingLimeStart, in: Capsule())
                                                 }
+                                            }
+                                            if !ep.shots.isEmpty {
+                                                ProgressView(value: Double(rendered), total: Double(ep.shots.count))
+                                                    .accessibilityHidden(true)
                                             }
                                             Text("\(rendered)/\(ep.shots.count) 镜 · \(ep.updatedAt.formatted(date: .abbreviated, time: .shortened))")
                                                 .font(.caption)
@@ -6578,7 +6677,7 @@ private struct WuMindDramaSeriesManagerSheet: View {
                                         Image(systemName: "trash")
                                             .font(.subheadline)
                                             .foregroundStyle(WuMindStudioTheme.dangerRed)
-                                            .frame(width: 36, height: 36)
+                                            .frame(width: 44, height: 44)
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
@@ -6593,15 +6692,21 @@ private struct WuMindDramaSeriesManagerSheet: View {
                                 }
                             }
                         } header: {
-                            HStack {
+                            let layout = seriesTypeSize > .large
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                : AnyLayout(HStackLayout(spacing: 8))
+                            layout {
                                 Text("《\(item.title)》· 共 \(item.episodes.count) 集")
-                                    .font(.caption.weight(.semibold))
+                                    .font(.subheadline.weight(.semibold))
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                    .privacySensitive()
                                 Spacer()
                                 Button(role: .destructive) {
                                     pendingDeleteSeries = (id: item.seriesID, title: item.title, count: item.episodes.count)
                                 } label: {
                                     Label("删除整部剧", systemImage: "trash")
+                                        .frame(minHeight: 44)
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(WuMindStudioTheme.dangerRed)
                                 }

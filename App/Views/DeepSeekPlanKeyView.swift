@@ -7,6 +7,7 @@ struct DeepSeekPlanKeyView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @State private var configured = false
+    @State private var confirmingRemoval = false
     @State private var testing = false
     @State private var successMsg: String?
     @State private var failure: String?
@@ -38,6 +39,7 @@ struct DeepSeekPlanKeyView: View {
 
                 Section {
                     SecureField(configured ? "已保存，输入新的可替换" : "输入 DeepSeek API Key", text: $draft)
+                        .privacySensitive()
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     Button {
@@ -58,18 +60,24 @@ struct DeepSeekPlanKeyView: View {
                         .disabled(testing || (trimmed.isEmpty && !configured))
 
                     if configured {
-                        Button("移除本机 Key", role: .destructive) {
-                            if Keychain.setDeepSeekPlanAPIKey("") {
-                                configured = false
-                                draft = ""
-                                failure = nil
-                                successMsg = nil
-                                wumind.markProviderRemoved(.deepSeek)
-                            } else {
-                                failure = "未能移除 Key。请解锁设备后重试。"
+                        Button("移除本机 Key", role: .destructive) { confirmingRemoval = true }
+                            .disabled(testing)
+                            .confirmationDialog("移除这台设备保存的 DeepSeek Key？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                                Button("确认移除", role: .destructive) {
+                                    if Keychain.setDeepSeekPlanAPIKey("") {
+                                        configured = false
+                                        draft = ""
+                                        failure = nil
+                                        successMsg = nil
+                                        wumind.markProviderRemoved(.deepSeek)
+                                    } else {
+                                        failure = "未能移除 Key。请解锁设备后重试。"
+                                    }
+                                }
+                                Button("取消", role: .cancel) {}
+                            } message: {
+                                Text("不会删除已有对话或撤销服务商端的密钥。下次使用自有通道需要重新填写。")
                             }
-                        }
-                        .disabled(testing)
                     }
                     if let successMsg {
                         Label(successMsg, systemImage: "checkmark.seal.fill")

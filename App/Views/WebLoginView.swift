@@ -33,6 +33,13 @@ struct WebLoginView: View {
                         .submitLabel(.go)
                         .onSubmit { if hasAddress { openAddress() } }
                         .frame(minHeight: 44)
+                    if editingAddress && hasAddress {
+                        Button { address = "" } label: {
+                            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                        }
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("清空网址")
+                    }
                     Button(action: openAddress) {
                         Text("前往").fixedSize().frame(minWidth: 44, minHeight: 44)
                     }
@@ -43,10 +50,14 @@ struct WebLoginView: View {
                 DutyBrowserPage(
                     model: model,
                     emptyTitle: "输入值班网站的网址",
-                    emptyMessage: "",
+                    emptyMessage: "打开并登录后，进入需要同步的排班页。",
                     onRetry: openAddress
                 )
-                if let toast { BrowserStatusNote(text: toast) }
+                if let toast {
+                    BrowserStatusNote(text: toast)
+                } else if model.hasLoadedPage && !editingAddress && !canUsePage {
+                    BrowserStatusNote(text: "网址已更改，请点「前往」打开后再同步或抓取。")
+                }
             }
             .appBackground()
             .navigationTitle("网页登录")
@@ -74,6 +85,12 @@ struct WebLoginView: View {
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     if editingAddress {
+                        if let current = model.currentURL, address != current {
+                            Button("还原当前网址") {
+                                address = current
+                                editingAddress = false
+                            }
+                        }
                         Spacer()
                         Button("收起键盘") { editingAddress = false }
                     }
@@ -194,8 +211,10 @@ struct BrowserStatusNote: View {
             ViewThatFits(in: .vertical) {
                 message
                 ScrollView { message }.id(text)
+                    .scrollIndicators(.visible)
             }
             .frame(maxHeight: DS.Space.xxl * 2)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.xs)
             .frame(maxWidth: .infinity)

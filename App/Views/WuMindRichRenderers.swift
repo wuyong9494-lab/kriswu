@@ -669,44 +669,55 @@ private struct WuMindPieDiagramView: View {
 // MARK: - 3. Flagship Editorial Markdown Table Card (Scrollable, Zebra-Striped, 60 FPS)
 
 struct WuMindMarkdownTableView: View {
+    @Environment(\.dynamicTypeSize) private var tableSize
     let headers: [String]
     let rows: [[String]]
     let elevatedSurface: Color
     let subtleBorder: Color
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(Array(headers.enumerated()), id: \.offset) { idx, header in
-                        tableCell(header, isHeader: true)
-                            .frame(minWidth: 104, maxWidth: 220, alignment: .leading)
-                        if idx < headers.count - 1 {
-                            Rectangle()
-                                .fill(subtleBorder)
-                                .frame(width: 0.8)
+        Group {
+            if tableSize.isAccessibilitySize && !rows.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(rows.indices, id: \.self) { rowIndex in
+                        if rowIndex != 0 { Divider() }
+                        Text("第 \(rowIndex + 1) 行")
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.horizontal, 11)
+                        ForEach(headers.indices, id: \.self) { column in
+                            VStack(alignment: .leading, spacing: 0) {
+                                tableCell(headers[column], isHeader: true)
+                                tableCell(value(rowIndex, column), isHeader: false)
+                            }
+                            .accessibilityElement(children: .combine)
                         }
                     }
                 }
-                .background(DS.Palette.accent.opacity(0.11))
-
-                ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
-                    Rectangle()
-                        .fill(subtleBorder)
-                        .frame(height: 0.8)
-                    HStack(spacing: 0) {
-                        ForEach(Array(headers.indices), id: \.self) { colIdx in
-                            let val = colIdx < row.count ? row[colIdx] : ""
-                            tableCell(val, isHeader: false)
-                                .frame(minWidth: 104, maxWidth: 220, alignment: .leading)
-                            if colIdx < headers.count - 1 {
-                                Rectangle()
-                                    .fill(subtleBorder)
-                                    .frame(width: 0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 10)
+            } else {
+                ScrollView(.horizontal) {
+                    Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                        GridRow {
+                            ForEach(headers.indices, id: \.self) { column in
+                                tableCell(headers[column], isHeader: true)
+                                    .frame(minWidth: 104, maxWidth: 220, alignment: .leading)
                             }
                         }
+                        .background(DS.Palette.accent.opacity(0.11))
+                        ForEach(rows.indices, id: \.self) { rowIndex in
+                            Divider().gridCellUnsizedAxes(.horizontal)
+                            GridRow {
+                                ForEach(headers.indices, id: \.self) { column in
+                                    tableCell(value(rowIndex, column), isHeader: false)
+                                        .frame(minWidth: 104, maxWidth: 220, alignment: .leading)
+                                        .accessibilityLabel("\(headers[column])，\(value(rowIndex, column))")
+                                }
+                            }
+                            .background(rowIndex.isMultiple(of: 2) ? Color.clear : Color.secondary.opacity(0.05))
+                        }
                     }
-                    .background(rowIdx.isMultiple(of: 2) ? Color.clear : Color.secondary.opacity(0.05))
                 }
             }
         }
@@ -717,6 +728,10 @@ struct WuMindMarkdownTableView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .accessibilityIdentifier("wumind.rich.table")
+    }
+
+    private func value(_ row: Int, _ column: Int) -> String {
+        rows[row].indices.contains(column) ? rows[row][column] : ""
     }
 
     private func tableCell(_ raw: String, isHeader: Bool) -> some View {
@@ -1124,7 +1139,7 @@ struct WuMindCodeCanvasSheet: View {
                             Text(tab.rawValue).tag(tab)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .studioChoiceStyle()
                     .padding(.horizontal, DS.Space.m)
                     .padding(.vertical, DS.Space.xs)
                 }

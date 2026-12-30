@@ -5,6 +5,7 @@ import SwiftUI
 /// 每个人是什么角色（轮组别 / 不轮组别 / 调度 / 领导）、什么时候来、什么时候走。
 /// 没建档案的人按排班自动判断；管理员可以一键按自动判断建档，再逐个改。
 struct PeopleProfilesView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: AppStore
     @State private var query = ""
 
@@ -17,14 +18,18 @@ struct PeopleProfilesView: View {
         List {
             Section {
                 DutySecondaryBanner(
-                    title: "人员档案与角色规则",
-                    subtitle: "区分轮组别、不轮组别、调度与领导角色，避免统计误算。",
+                    title: "角色确认进度",
+                    subtitle: "未建档人员按近三个月排班推断角色。",
                     icon: "person.text.rectangle.fill",
                     color: DS.Palette.accent,
                     badge: "\(store.settings.profiles.count) 人已建档"
                 )
-                LabeledContent("已建档案", value: "\(store.settings.profiles.count) 人")
-                LabeledContent("还没确认（按排班认的）", value: "\(unconfirmed) 人")
+                let total = unconfirmed + store.settings.profiles.count
+                if total > 0 {
+                    ProgressView(value: Double(store.settings.profiles.count), total: Double(total))
+                        .accessibilityLabel("已建档比例")
+                    LabeledContent("待确认", value: "\(unconfirmed) 人").monospacedDigit()
+                }
                 if store.canEdit && unconfirmed > 0 {
                     Button {
                         var all = store.settings.profiles
@@ -34,7 +39,7 @@ struct PeopleProfilesView: View {
                         store.settings.profiles = all
                         ToastCenter.shared.show("已按排班认出的角色建好 \(unconfirmed) 人的档案", style: .success)
                     } label: {
-                        Label("按排班认出的角色给没建档的人建档", systemImage: "person.crop.rectangle.stack")
+                        Label("按推断角色批量建档（\(unconfirmed) 人）", systemImage: "person.crop.rectangle.stack")
                     }
                 }
                 ReadOnlyNotice()
@@ -51,10 +56,13 @@ struct PeopleProfilesView: View {
                     NavigationLink {
                         PersonProfileView(name: name)
                     } label: {
-                        HStack {
-                            Avatar(name: name, size: 30)
-                            Text(name)
-                            Spacer()
+                        let stacked = textSize >= .xxLarge
+                        let row = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                            : AnyLayout(HStackLayout(spacing: 10))
+                        row {
+                            if !stacked { Avatar(name: name, size: 30) }
+                            Text(name).font(.body.weight(.medium))
+                            if !stacked { Spacer() }
                             let today = DayKey.today
                             if let role = store.settings.profiles[name]?.role(on: today) {
                                 Chip(text: role.rawValue, color: DS.Palette.vivid(for: role.rawValue))
@@ -108,6 +116,8 @@ struct PersonProfileView: View {
                     if !fromAlways {
                         DatePicker("从这天起", selection: $fromDay, displayedComponents: .date)
                     }
+                    Label(fromAlways ? "将应用到全部日期" : "从所选日期起生效", systemImage: "calendar")
+                        .font(.footnote).foregroundStyle(.secondary)
                     AppPrimaryCTA(title: "保存角色") {
                         var p = profile ?? PersonProfile(name: name, spans: [RoleSpan(from: nil, role: suggested)])
                         p.setRole(newRole, from: fromAlways ? nil : DayKey(date: fromDay, calendar: .app))
@@ -183,12 +193,18 @@ struct RosterLogView: View {
                     }
                 }
             }
+            if list.count > 500 {
+                Text("显示最近 500 条，共 \(list.count) 条。可搜索人员或岗位缩小范围。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             ForEach(Array(list.prefix(500).enumerated()), id: \.offset) { _, e in
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    Text("\(e.day.month)/\(e.day.day) · \(e.name)")
+                    Text("\(e.day.dateText) · \(e.name)")
                         .font(DS.Font.headline)
-                    Text("\(e.old.map(store.matcher.displayName) ?? "没排") → \(e.new.map(store.matcher.displayName) ?? "没排")")
-                        .font(DS.Font.body)
+                    LabeledContent("原岗位", value: e.old.map(store.matcher.displayName) ?? "未排班")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    LabeledContent("新岗位", value: e.new.map(store.matcher.displayName) ?? "未排班")
+                        .font(DS.Font.body.weight(.semibold))
                     Text("\(e.at.formatted(date: .abbreviated, time: .shortened)) · \(Provenance(source: e.source, at: e.at).sourceTitle)")
                         .font(DS.Font.caption)
                         .foregroundStyle(.secondary)

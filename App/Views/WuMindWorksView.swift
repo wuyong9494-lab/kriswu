@@ -85,7 +85,6 @@ struct WuMindWorksView: View {
                 WuMindWorksNavigationContentView(
                     worksStore: worksStore,
                     wmStore: wmStore,
-                    initialFilter: initialFilter,
                     filteredWorks: filteredWorks,
                     isGridMode: $isGridMode,
                     selectedFilter: $selectedFilter,
@@ -353,7 +352,6 @@ private struct WuMindWorksEmbeddedContentView: View {
 private struct WuMindWorksNavigationContentView: View {
     @ObservedObject var worksStore: WuMindWorksStore
     @ObservedObject var wmStore: WuMindStore
-    let initialFilter: WuMindWorkType?
     let filteredWorks: [WuMindLocalWork]
     @Binding var isGridMode: Bool
     @Binding var selectedFilter: WuMindWorkType?
@@ -390,11 +388,13 @@ private struct WuMindWorksNavigationContentView: View {
                 onContinueInChat: onContinueInChat,
                 onRequestDelete: onRequestDelete
             )
-            .navigationTitle(initialFilter.map { "\($0.title)历史" } ?? "我的作品")
+            .navigationTitle(isSelecting ? "已选 \(selectedWorkIDs.count) 项" : (selectedFilter.map { "\($0.title)历史" } ?? "我的作品"))
             .scrollDismissesKeyboard(.interactively)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.visible, for: .navigationBar)
             .searchable(text: $searchText, prompt: "按标题、提示词或模型检索")
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("关闭", action: onDismiss)
@@ -1657,6 +1657,7 @@ struct WuMindWorkVersionCompareSheet: View {
     @ObservedObject private var worksStore = WuMindWorksStore.shared
     @State private var leftID: String
     @State private var rightID: String
+    @Environment(\.dynamicTypeSize) private var compareTextSize
     @State private var splitRatio: Double = 0.5
 
     init(versions: [WuMindLocalWork], initialRightID: String) {
@@ -1689,6 +1690,10 @@ struct WuMindWorkVersionCompareSheet: View {
                 VStack(alignment: .leading, spacing: DS.Space.l) {
                     selectorRow
                     if let left = leftWork, let right = rightWork {
+                        if left.id == right.id {
+                            Label("当前是同一版本，请在上方切换其中一项。", systemImage: "info.circle")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
                         visualCompareCard(left: left, right: right)
                         metadataCompareCard(left: left, right: right)
                     }
@@ -1709,9 +1714,12 @@ struct WuMindWorkVersionCompareSheet: View {
     }
 
     private var selectorRow: some View {
-        HStack(spacing: DS.Space.s) {
+        let stack = compareTextSize > .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+            : AnyLayout(HStackLayout(spacing: DS.Space.s))
+        return stack {
             versionMenu(title: "基准版本", selection: $leftID, idPrefix: "left")
-            Image(systemName: "arrow.left.arrow.right")
+            Image(systemName: compareTextSize > .xLarge ? "arrow.up.arrow.down" : "arrow.left.arrow.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
@@ -1726,7 +1734,7 @@ struct WuMindWorkVersionCompareSheet: View {
                 Button {
                     selection.wrappedValue = ver.id
                 } label: {
-                    let label = "v\(ver.versionNumber) · \(ver.updatedAt.formatted(date: .omitted, time: .shortened))"
+                    let label = "v\(ver.versionNumber) · \(ver.updatedAt.formatted(date: .abbreviated, time: .shortened))"
                     if ver.id == selection.wrappedValue {
                         Label(label, systemImage: "checkmark")
                     } else {
@@ -1821,12 +1829,14 @@ struct WuMindWorkVersionCompareSheet: View {
                 .aspectRatio(4 / 3, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
                 .accessibilityElement(children: .ignore)
+                .privacySensitive()
                 .accessibilityLabel("版本对比预览，左 v\(left.versionNumber)，右 v\(right.versionNumber)")
 
                 HStack(spacing: DS.Space.s) {
                     Text("v\(left.versionNumber)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Slider(value: $splitRatio, in: 0.05...0.95)
                         .accessibilityLabel("拖动对比滑块")
+                        .accessibilityValue("基准画面占 \(Int((splitRatio * 100).rounded()))%")
                     Text("v\(right.versionNumber)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
             }
@@ -1873,6 +1883,7 @@ struct WuMindWorkVersionCompareSheet: View {
             }
             if !work.prompt.isEmpty {
                 Text(work.prompt)
+                    .privacySensitive()
                     .font(.callout)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)

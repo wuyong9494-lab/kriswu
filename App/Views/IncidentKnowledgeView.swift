@@ -7,6 +7,7 @@ struct IncidentKnowledgeView: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var incidents = IncidentKnowledgeStore.shared
     @State private var query = ""
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var statusFilter: DutyIncident.Status? = nil
     @State private var editingTarget: EditorTarget?
 
@@ -24,7 +25,9 @@ struct IncidentKnowledgeView: View {
     var body: some View {
         List {
             Section {
-                HStack(spacing: 8) {
+                let layout = textSize >= .xLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 6))
+                layout {
                     statusChip(title: "全部 (\(incidents.incidents.count))", target: nil)
                     statusChip(title: "处理中 (\(incidents.openIncidents.count))", target: .open)
                     statusChip(title: "已闭环", target: .resolved)
@@ -36,11 +39,14 @@ struct IncidentKnowledgeView: View {
                 Section {
                     AppEmptyStateCard(
                         icon: "wrench.and.screwdriver",
-                        title: query.isEmpty ? "还没有故障速记" : "没有找到匹配记录",
-                        message: query.isEmpty
+                        title: incidents.incidents.isEmpty ? "还没有故障速记" : "没有找到匹配记录",
+                        message: incidents.incidents.isEmpty
                             ? "遇到设备告警或软件报错时点右上角「+」，支持语音口述、拍屏并自动沉淀为可搜知识库。"
-                            : "可以尝试更换卫星名、站点或故障现象关键词。"
+                            : "试试其他关键词，或切换处理状态。"
                     )
+                    if !incidents.incidents.isEmpty {
+                        Button("清除筛选") { statusFilter = nil; query = "" }
+                    }
                 }
             } else {
                 Section("记录列表（\(filtered.count)）") {
@@ -105,6 +111,8 @@ struct IncidentKnowledgeView: View {
                 .padding(.vertical, 6)
                 .background(active ? DS.Palette.accentFill : DS.Palette.cardElevated, in: Capsule())
                 .foregroundStyle(active ? Color.white : DS.Palette.textPrimary)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -170,6 +178,8 @@ struct IncidentEditorSheet: View {
     @State private var attachedImage: UIImage?
     @State private var existingPhotoName: String?
     @State private var photoRemoved = false
+    @State private var photoFailure = false
+    @Environment(\.dynamicTypeSize) private var editorTextSize
     @State private var showingCamera = false
     @State private var pickedPhoto: PhotosPickerItem?
 
@@ -320,7 +330,10 @@ struct IncidentEditorSheet: View {
                             photoRemoved = true
                         }
                     }
-                    HStack(spacing: 14) {
+                    if photoFailure { AppErrorBannerCard(message: "无法读取这张照片，请下载原图后重新选择。") }
+                    let photos = editorTextSize >= .xLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                        : AnyLayout(HStackLayout(spacing: 14))
+                    photos {
                         Button {
                             showingCamera = true
                         } label: {
@@ -333,6 +346,7 @@ struct IncidentEditorSheet: View {
                 }
             }
             .appList()
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(existing == nil ? "新增故障速记" : "编辑故障记录")
             .navigationBarTitleDisplayMode(.inline)
             .dutyEditorToolbar(
@@ -343,6 +357,7 @@ struct IncidentEditorSheet: View {
             )
             .fullScreenCover(isPresented: $showingCamera) {
                 CameraPicker { image in
+                    photoFailure = false
                     attachedImage = image
                     photoRemoved = false
                 }
@@ -356,6 +371,9 @@ struct IncidentEditorSheet: View {
                        let img = UIImage(data: data) {
                         attachedImage = img
                         photoRemoved = false
+                        photoFailure = false
+                    } else {
+                        photoFailure = true
                     }
                 }
             }

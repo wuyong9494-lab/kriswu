@@ -3,18 +3,33 @@ import SwiftUI
 /// 排班预演：网站还没排出来的日子，先按反推的规律推演谁值遥测、谁在休息；网站排出来后自动对比猜中了多少。
 struct RosterPreviewView: View {
     @EnvironmentObject private var store: AppStore
+    @State private var onlyMine = false
     @State private var days: [RosterPreview.Day]?
 
     var body: some View {
         List {
             if let days {
+                let visible = days.filter { day in
+                    !onlyMine || day.telemetry.map { store.isMe($0) } == true
+                        || day.away.contains { store.isMe($0) }
+                        || day.resting.contains { store.isMe($0) }
+                }
                 if days.isEmpty {
                     Section {
                         AppEmptyStateCard(icon: "calendar", title: "暂时无法预演",
                                    message: "全员排班数据太少，或者看不出遥测怎么轮。先在工作量统计页「读取今年 1 月以来全部」。")
                     }
+                } else {
+                    Section {
+                        Toggle("只看与我有关的日期", isOn: $onlyMine)
+                        if visible.isEmpty {
+                            Text("预演中没有你的遥测、休息或已申请记录。").foregroundStyle(.secondary)
+                        }
+                    } footer: {
+                        Text("显示 \(visible.count) / \(days.count) 天 · 预演仅供参考，请以网站发布为准。")
+                    }
                 }
-                ForEach(days, id: \.day) { d in
+                ForEach(visible, id: \.day) { d in
                     Section {
                         HStack {
                             Label("遥测", systemImage: "antenna.radiowaves.left.and.right")

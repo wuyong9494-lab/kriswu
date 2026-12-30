@@ -111,6 +111,7 @@ enum WuMindGlobalSearchBridge {
 /// Unified cross-module global search sheet across WUMIND conversations (FTS5),
 /// creative studio works, and (internal unlocked) Duty WorkLogs.
 struct WuMindGlobalSearchSheet: View {
+    @Environment(\.dynamicTypeSize) private var resultTextSize
     @ObservedObject var store: WuMindStore
     @ObservedObject private var worksStore = WuMindWorksStore.shared
     @ObservedObject private var workLogStore = WorkLogStore.shared
@@ -407,11 +408,14 @@ struct WuMindGlobalSearchSheet: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                let metadataLayout = resultTextSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                metadataLayout {
                     highlightedText(hit.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(resultTextSize.isAccessibilitySize ? nil : 2)
                     Spacer(minLength: 6)
                     Text(hit.domain.title)
                         .font(.caption2.weight(.semibold))
@@ -423,17 +427,17 @@ struct WuMindGlobalSearchSheet: View {
 
                 if !hit.snippet.isEmpty {
                     highlightedText(hit.snippet)
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(resultTextSize.isAccessibilitySize ? 6 : 3)
                 }
 
-                HStack(spacing: 8) {
+                metadataLayout {
                     if !hit.badge.isEmpty {
                         Text(hit.badge)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(resultTextSize.isAccessibilitySize ? nil : 2)
                     }
                     Spacer()
                     Text(hit.timestamp.formatted(date: .abbreviated, time: .shortened))

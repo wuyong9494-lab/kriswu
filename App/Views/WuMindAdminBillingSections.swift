@@ -1336,6 +1336,8 @@ struct WuMindAdminUserDirectorySheet: View {
                     }
                 }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .privacySensitive()
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
@@ -1360,6 +1362,8 @@ struct WuMindAdminModelCatalogSheet: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .privacySensitive()
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
@@ -1384,6 +1388,8 @@ struct WuMindAdminManualCreditConfirmSheet: View {
             Form {
                 Section("请二次核对加余额信息") {
                     LabeledContent("目标账号", value: target.userID)
+                        .privacySensitive()
+                        .textSelection(.enabled)
                     if !target.displayName.isEmpty {
                         LabeledContent("用户姓名", value: target.displayName)
                     }

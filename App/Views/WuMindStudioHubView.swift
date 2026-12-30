@@ -46,20 +46,22 @@ struct WuMindStudioHubView: View {
     @State private var showingDramaAPIConfig = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         VStack(spacing: 0) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4), spacing: 6) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: dynamicTypeSize > .xLarge && verticalSizeClass != .compact ? 2 : 4), spacing: 6) {
                 ForEach(StudioSection.allCases) { sec in
                     let active = selectedSection == sec
                     Button {
                         Haptics.select()
-                        withAnimation(.easeInOut(duration: 0.18)) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                             selectedSection = sec
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            if !dynamicTypeSize.isAccessibilitySize {
+                            if dynamicTypeSize <= .large && verticalSizeClass != .compact {
                                 Image(systemName: sec.icon)
                                     .font(.footnote.weight(.semibold))
                                     .accessibilityHidden(true)
@@ -84,8 +86,8 @@ struct WuMindStudioHubView: View {
                 }
             }
             .padding(.horizontal, WuMindStudioTheme.Layout.pageHorizontal)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
+            .padding(.top, verticalSizeClass == .compact ? 0 : 8)
+            .padding(.bottom, verticalSizeClass == .compact ? 4 : 10)
 
             switch selectedSection {
             case .video:
@@ -116,7 +118,7 @@ struct WuMindStudioHubView: View {
                     onStartDeepResearch: onStartDeepResearch,
                     onOpenConversation: onOpenConversation,
                     onSelectDrama: {
-                        withAnimation(.easeInOut(duration: 0.18)) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                             selectedSection = .drama
                         }
                     }

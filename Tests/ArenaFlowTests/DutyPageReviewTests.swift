@@ -133,6 +133,37 @@ final class DutyPageReviewTests: XCTestCase {
         add(shot)
     }
 
+    func testLocalWeeklyBriefRequiresReviewBeforeExport() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let entry = app.buttons["weekly.report.home"]
+        scrollToDutyControl(entry, in: app)
+        entry.tap()
+        let menu = app.buttons["工作台更多选项"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        menu.tap()
+        let open = app.buttons["weekly.brief"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 6))
+        open.tap()
+        let row = app.buttons["weekly.brief.row.101"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let draft = app.buttons["weekly.brief.draft"]
+        XCTAssertFalse(draft.isEnabled)
+        row.tap()
+        XCTAssertTrue(draft.isEnabled)
+        draft.tap()
+        let confirm = app.switches["weekly.brief.confirm"].firstMatch
+        scrollToDutyControl(confirm, in: app)
+        let export = app.buttons["weekly.brief.export"]
+        scrollToDutyControl(export, in: app)
+        XCTAssertFalse(export.isEnabled)
+        confirm.tap()
+        XCTAssertTrue(export.isEnabled)
+        export.tap()
+        XCTAssertTrue(app.buttons["weekly.brief.pdf"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+    }
+
     func testDepartmentReportFromTodayWithoutLegacyPlanner() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }

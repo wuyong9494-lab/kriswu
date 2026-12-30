@@ -55,6 +55,9 @@ struct WuMindModelHubSheet: View {
     @State private var manualModelID = ""
     @State private var refreshing = false
     @State private var refreshError: String?
+    @Environment(\.dynamicTypeSize) private var catalogTypeSize
+    @Environment(\.verticalSizeClass) private var catalogHeight
+    @State private var smokeRequest: WuMindModelOption?
     @State private var testingModelID: String?
     @State private var smokeDiagnosticBanner: String?
     @State private var showNonChatCatalog = false
@@ -115,6 +118,12 @@ struct WuMindModelHubSheet: View {
         }
     }
 
+    private var modelMetadataLayout: AnyLayout {
+        catalogTypeSize > .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 6))
+    }
+
     private var nonChatCatalogModels: [WuMindModelOption] {
         allProviderModels.filter { !$0.supportsTextChat }
     }
@@ -124,8 +133,8 @@ struct WuMindModelHubSheet: View {
             VStack(spacing: 0) {
                 // Sleek Obsidian Segmented Capability & Channel Header
                 VStack(spacing: 10) {
-                    // 3-Capability Segmented Glass Track
-                    HStack(spacing: 4) {
+                    let columns = catalogTypeSize > .xLarge && catalogHeight != .compact ? 2 : 4
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
                         ForEach(CapabilityTab.allCases) { tab in
                             let active = capabilityTab == tab
                             Button {
@@ -135,15 +144,18 @@ struct WuMindModelHubSheet: View {
                                 }
                             } label: {
                                 HStack(spacing: 5) {
-                                    Image(systemName: tab.icon)
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                    if catalogTypeSize <= .large {
+                                        Image(systemName: tab.icon)
+                                            .font(.caption.weight(.semibold))
+                                            .accessibilityHidden(true)
+                                    }
                                     Text(tab.title)
                                         .font(.caption.weight(.semibold))
-                                        .lineLimit(1)
+                                        .lineLimit(catalogTypeSize.isAccessibilitySize ? nil : 2)
                                 }
                                 .foregroundStyle(active ? (isDark ? Color.black : Color.white) : .secondary)
                                 .frame(maxWidth: .infinity)
-                                .frame(minHeight: 40)
+                                .frame(minHeight: 44)
                                 .background(
                                     active
                                         ? (isDark ? Color(red: 0.94, green: 0.95, blue: 0.98) : Color.black)
@@ -171,15 +183,18 @@ struct WuMindModelHubSheet: View {
                                     store.setChannel(ch)
                                 } label: {
                                     HStack(spacing: 5) {
-                                        Image(systemName: ch == .managed ? "bolt.shield.fill" : "key.fill")
-                                            .font(.system(size: 10.5, weight: .semibold))
+                                        if !catalogTypeSize.isAccessibilitySize {
+                                            Image(systemName: ch == .managed ? "bolt.shield.fill" : "key.fill")
+                                                .font(.caption.weight(.semibold))
+                                                .accessibilityHidden(true)
+                                        }
                                         Text(ch == .managed ? "Yong 内置" : "自有通道")
                                             .font(.caption.weight(.semibold))
-                                            .lineLimit(1)
+                                            .lineLimit(catalogTypeSize.isAccessibilitySize ? nil : 2)
                                     }
                                     .foregroundStyle(active ? .white : .secondary)
                                     .frame(maxWidth: .infinity)
-                                    .frame(minHeight: 38)
+                                    .frame(minHeight: 44)
                                     .background(
                                         active
                                             ? AnyShapeStyle(LinearGradient(
@@ -233,8 +248,8 @@ struct WuMindModelHubSheet: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 10)
-                .padding(.bottom, 12)
+                .padding(.top, catalogHeight == .compact ? 2 : 10)
+                .padding(.bottom, catalogHeight == .compact ? 4 : 12)
                 .background(pageBg)
 
                 Rectangle()
@@ -265,6 +280,16 @@ struct WuMindModelHubSheet: View {
                 .scrollDismissesKeyboard(.interactively)
                 .appBackground()
             }
+            .alert(item: $smokeRequest) { candidate in
+                Alert(title: Text("试跑 \(candidate.displayName)？"),
+                      message: Text("将向 \(candidate.provider.displayName) 发送一次短测试请求。服务商可能按实际用量计费。"),
+                      primaryButton: .default(Text("确认试跑")) {
+                          guard candidate.provider == viewingProvider, testingModelID == nil else { return }
+                          smokeTestModel(candidate)
+                      },
+                      secondaryButton: .cancel(Text("取消")))
+            }
+            .onChange(of: store.currentStorageOwnerID) { _ in smokeRequest = nil }
             .navigationTitle("Yong 模型与能力中心")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -557,7 +582,7 @@ struct WuMindModelHubSheet: View {
                         Image(systemName: isFav ? "star.fill" : "star")
                             .font(.subheadline)
                             .foregroundStyle(isFav ? DS.Palette.warning : Color.secondary.opacity(0.45))
-                            .frame(width: 28, height: 36)
+                            .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(isFav ? "取消收藏" : "收藏模型")
@@ -569,11 +594,11 @@ struct WuMindModelHubSheet: View {
                     } label: {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 6) {
+                                modelMetadataLayout {
                                     Text(item.displayName)
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.primary)
-                                        .lineLimit(1)
+                                        .lineLimit(catalogTypeSize.isAccessibilitySize ? nil : 2)
                                     Text(managedVendorLabel(item))
                                         .font(.system(size: 9.5, weight: .semibold))
                                         .foregroundStyle(.secondary)
@@ -593,7 +618,7 @@ struct WuMindModelHubSheet: View {
                                     Text(item.id)
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.tertiary)
-                                        .lineLimit(1)
+                                        .lineLimit(catalogTypeSize.isAccessibilitySize ? nil : 2)
                                 }
                                 Text("输入 ¥\(String(format: "%.2f", item.inputPricePerMillion)) · 输出 ¥\(String(format: "%.2f", item.outputPricePerMillion)) / 百万 Token")
                                     .font(.caption2.monospacedDigit())
@@ -903,7 +928,7 @@ struct WuMindModelHubSheet: View {
                                 Text(item.id)
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                    .lineLimit(catalogTypeSize.isAccessibilitySize ? nil : 2)
                                 Spacer()
                                 Text(capabilityBadgeTitle(item.capability))
                                     .font(.system(size: 10, weight: .semibold))
@@ -940,11 +965,11 @@ struct WuMindModelHubSheet: View {
                             .fill(smoke?.dotColor ?? Color.blue.opacity(0.65))
                             .frame(width: 8, height: 8)
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
+                            modelMetadataLayout {
                                 Text(model.displayName)
                                     .font(.subheadline.weight(isActive ? .bold : .medium))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                    .lineLimit(catalogTypeSize.isAccessibilitySize ? nil : 2)
                                 if isActive {
                                     Text("当前")
                                         .font(.system(size: 9.5, weight: .bold))
@@ -954,12 +979,12 @@ struct WuMindModelHubSheet: View {
                                         .background(viewingProvider.brandColor, in: Capsule())
                                 }
                             }
-                            HStack(spacing: 6) {
+                            modelMetadataLayout {
                                 if model.displayName != model.id {
                                     Text(model.id)
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                        .lineLimit(catalogTypeSize.isAccessibilitySize ? nil : 2)
                                 }
                                 Text(smoke?.badgeText ?? "待试跑")
                                     .font(.system(size: 10, weight: .semibold))
@@ -975,7 +1000,7 @@ struct WuMindModelHubSheet: View {
                 if viewingProvider.hasKey {
                     Button {
                         Haptics.tap()
-                        smokeTestModel(model)
+                        smokeRequest = model
                     } label: {
                         HStack(spacing: 4) {
                             if isTesting {

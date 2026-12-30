@@ -80,15 +80,18 @@ struct WuMindGitHubSheet: View {
                                 ForEach(ctx.attachedFiles) { file in
                                     HStack {
                                         Label(file.path, systemImage: "doc.text.fill")
-                                            .font(.caption.monospaced())
-                                            .lineLimit(1)
+                                            .font(.footnote.monospaced())
+                                            .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                                            .truncationMode(.middle)
                                         Spacer()
                                         Button {
                                             detachFile(file.path)
                                         } label: {
                                             Image(systemName: "xmark.circle.fill")
                                                 .foregroundStyle(.secondary)
+                                                .frame(minWidth: 44, minHeight: 44)
                                         }
+                                        .accessibilityLabel("取消附加 \(file.path)")
                                         .buttonStyle(.plain)
                                     }
                                 }
@@ -118,7 +121,16 @@ struct WuMindGitHubSheet: View {
                                     .padding(.vertical, 8)
                                     .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                                ForEach(filteredRepoFiles, id: \.self) { path in
+                                let matched = filteredRepoFiles
+                                if matched.isEmpty {
+                                    Text("没有匹配的文件，请缩短路径或清除筛选。")
+                                        .font(.callout).foregroundStyle(.secondary)
+                                }
+                                if !fileFilter.isEmpty {
+                                    Button("清除路径筛选") { fileFilter = "" }
+                                        .frame(minHeight: 44)
+                                }
+                                ForEach(matched, id: \.self) { path in
                                     let attached = ctx.attachedFiles.contains { $0.path == path }
                                     Button {
                                         if attached { detachFile(path) } else { attachFile(path, in: ctx) }
@@ -243,7 +255,7 @@ struct WuMindGitHubSheet: View {
                                                 }
                                             }
                                             if !repo.description.isEmpty {
-                                                Text(repo.description).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                                Text(repo.description).font(.footnote).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                             }
                                         }
                                         Spacer()

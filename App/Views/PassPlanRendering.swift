@@ -283,11 +283,18 @@ struct PassPlanSheet: View {
         let displayCaption = PassPlanCaptionStyle.formatted(caption)
         let captionUrgent = PassPlanCaptionStyle.isUrgent(caption)
         VStack(alignment: .leading, spacing: 12) {
-            Text(PassPlan.title(name: name, rows: rows)).font(.system(size: 20, weight: .bold))
+            Text(PassPlan.title(name: name, rows: rows))
+                .font(.title3.bold())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
             Grid(alignment: .center, horizontalSpacing: 18, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(table.headers.enumerated()), id: \.offset) { _, header in
-                        Text(header).font(.system(size: 14, weight: .semibold)).padding(.vertical, 10)
+                        Text(header)
+                            .font(.subheadline.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 10)
                     }
                 }
                 ForEach(Array(table.cells.enumerated()), id: \.offset) { _, cells in
@@ -296,7 +303,10 @@ struct PassPlanSheet: View {
                         ForEach(Array(cells.enumerated()), id: \.offset) { c, cell in
                             let value = cell.filter { !$0.isWhitespace }
                             let urgent = c == urgentColumn && (value == "是" || value == "应急")
-                            Text(cell).font(.system(size: 14, weight: urgent ? .bold : .regular)).monospacedDigit()
+                            Text(cell).font(.subheadline.weight(urgent ? .bold : .regular)).monospacedDigit()
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityLabel(table.headers.indices.contains(c) ? table.headers[c] + " " + cell : cell)
                                 .foregroundStyle(urgent ? Color.red : Color.black)
                                 .padding(.vertical, 10)
                         }
@@ -309,7 +319,8 @@ struct PassPlanSheet: View {
                     Color(uiColor: PassPlanCaptionStyle.stripeColor(urgent: captionUrgent))
                         .frame(width: 6)
                     Text(displayCaption)
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.title3.bold())
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(Color(uiColor: PassPlanCaptionStyle.textColor(urgent: captionUrgent)))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)

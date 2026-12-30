@@ -103,13 +103,15 @@ struct AllFeaturesView: View {
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
+        let showWuMind = q.isEmpty || "打开 WuMind".localizedCaseInsensitiveContains(q)
         let visible = groups.map { g in
             FeatureGroup(title: g.title, features: g.features.filter { f in
-                allowed(f) && (q.isEmpty || [f.title, f.note, f.keywords].contains { $0.localizedCaseInsensitiveContains(q) })
+                allowed(f) && (q.isEmpty || [g.title, f.title, f.note, f.keywords].contains { $0.localizedCaseInsensitiveContains(q) }
+                    || PinyinMatcher.matches(name: f.title, query: q))
             })
         }.filter { !$0.features.isEmpty }
         List {
-            if q.isEmpty {
+            if showWuMind {
                 Section {
                     Button {
                         Haptics.tap()
@@ -126,10 +128,11 @@ struct AllFeaturesView: View {
                     .accessibilityIdentifier("duty.features.wumind")
                 }
             }
-            if visible.isEmpty {
+            if visible.isEmpty && !showWuMind {
                 Section {
                     EmptyState(icon: "magnifyingglass", title: "没找到「\(q)」",
                                message: "账号、提醒、微信推送、外观显示这些设置可以在「设置」页找到。")
+                    Button("浏览全部功能") { query = "" }
                 }
             }
             ForEach(visible) { group in
@@ -162,6 +165,7 @@ struct AllFeaturesView: View {
         .hidesFloatingTabBar()
         .navigationTitle("全部功能")
         .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜功能，比如「请假」「欠班」")
     }
 }

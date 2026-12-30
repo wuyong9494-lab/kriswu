@@ -1779,6 +1779,7 @@ private struct WeeklyMeetingTab: View {
     @State private var hostUserID = ""
     @State private var notes = ""
     @State private var savingMeeting = false
+    @State private var reviewDraft: WeeklyDecisionsView.Draft?
     @State private var carryingNext = false
 
     @State private var selectedGroupID = ""
@@ -1944,6 +1945,18 @@ private struct WeeklyMeetingTab: View {
                 }
             }
 
+            let editable = weekWorks.filter {
+                WeeklyPermissions.canEditWork(me: me, work: $0) && $0.status != .completed && $0.status != .stopped
+            }
+            if let me, !editable.isEmpty {
+                Section {
+                    Button {
+                        reviewDraft = .init(owner: me.userID, epoch: store.weeklyPlannerSessionEpoch, works: editable)
+                    } label: {
+                        Label("记录例会结论", systemImage: "checklist")
+                    }.disabled(store.isSyncingWeeklyPlanner || savingNote || savingMeeting || expandedNoteWorkID != nil)
+                }
+            }
             // 本周逐项清单 + 现场备注编辑
             Section("逐项核对与现场备注（\(weekWorks.count) 项）") {
                 if weekWorks.isEmpty {
@@ -1957,6 +1970,7 @@ private struct WeeklyMeetingTab: View {
         }
         .appList()
         .onAppear { syncMeetingDrafts() }
+        .sheet(item: $reviewDraft) { WeeklyDecisionsView(draft: $0) }
         .onChange(of: weekKey) { _ in syncMeetingDrafts() }
         .onChange(of: store.weeklyPlanner.snapshot.meetings) { _ in syncMeetingDrafts() }
         .sheet(item: $shareFile) { file in

@@ -14,12 +14,19 @@ struct SiteCodeFinderView: View {
         VStack(spacing: 0) {
             DutyBrowserPage(model: model, onRetry: loadPage)
             if model.isLoading || model.hasLoadedPage {
-                BrowserStatusNote(text: "登录后打开「值班查看」或有「自动排班」按钮的页面。只能查找网页中的排班代码，无法查看服务器上的代码。")
+                BrowserStatusNote(text: "登录后打开「值班查看」或「自动排班」所在页面。仅检查本机打开的网页。")
                 Button {
                     Task { await search() }
                 } label: {
-                    Label(searching ? "正在查找…" : "查找排班代码", systemImage: "doc.text.magnifyingglass")
-                        .multilineTextAlignment(.center)
+                    if searching {
+                        HStack(spacing: 10) {
+                            ProgressView().tint(.white)
+                            Text("正在查找…")
+                        }
+                    } else {
+                        Label("查找排班代码", systemImage: "doc.text.magnifyingglass")
+                            .multilineTextAlignment(.center)
+                    }
                 }
                 .buttonStyle(DSButtonStyle(kind: .primary, fullWidth: true))
                 .disabled(searching || !model.hasLoadedPage)
@@ -83,16 +90,24 @@ private struct SiteCodeResultsView: View {
         NavigationStack {
             List {
                 Section {
-                    Text(snippets.isEmpty
-                         ? "看了 \(scripts) 个网页脚本，没找到和排班有关的代码：网站多半是在服务器上排班的。可以问写系统的人要排班那一段代码或需求说明。"
-                         : "看了 \(scripts) 个网页脚本，找到 \(snippets.count) 段可能和排班有关的代码，按相关程度排序。代码属于单位，发给别人前先问过写系统的人；里面要是有密码、密钥，先删掉。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    if snippets.isEmpty {
+                        AppEmptyStateCard(
+                            icon: "doc.text.magnifyingglass",
+                            title: scripts == 0 ? "没有读取到脚本" : "没有匹配结果",
+                            message: scripts == 0 ? "请确认登录成功且网页已加载完成。" : "已检查本页 \(scripts) 个脚本。需要进一步确认时请联系系统管理员。"
+                        )
+                    } else {
+                        LabeledContent("已检查 \(scripts) 个脚本", value: "\(snippets.count) 段结果")
+                            .font(.headline.monospacedDigit())
+                        Label("分享前请取得授权，检查并移除敏感信息。", systemImage: "lock")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 ForEach(Array(snippets.enumerated()), id: \.offset) { index, snippet in
                     Section {
                         Text(ScriptScanner.readable(snippet.text))
-                            .font(.system(.caption2, design: .monospaced))
+                            .font(.system(.footnote, design: .monospaced))
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     } header: {
                         VStack(alignment: .leading, spacing: 2) {

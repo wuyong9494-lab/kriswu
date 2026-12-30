@@ -51,6 +51,7 @@ extension AppSettings {
 /// 今天页的卡片：可自由开关显示、一键上下调整顺序或开启拖拽排序
 struct TodayLayoutView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var editMode: EditMode = .inactive
 
     private var cards: [TodayCard] {
@@ -58,6 +59,9 @@ struct TodayLayoutView: View {
     }
 
     var body: some View {
+        let cardLayout = textSize >= .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.s))
         List {
             Section("日期旁的快捷入口") {
                 Toggle(isOn: binding(TodayCard.gamesShortcutKey)) {
@@ -68,36 +72,40 @@ struct TodayLayoutView: View {
             Section {
                 ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
                     let shown = !store.settings.hiddenTodayCards.contains(card.rawValue)
-                    HStack(spacing: DS.Space.s) {
-                        IconBadge(icon: card.icon, color: shown ? nil : .secondary, size: 32)
-                        Text(card.title)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(shown ? Color.primary : Color.secondary)
-                        Spacer(minLength: 4)
+                    cardLayout {
+                        HStack(spacing: DS.Space.s) {
+                            IconBadge(icon: card.icon, color: shown ? nil : .secondary, size: 32)
+                            Text(card.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(shown ? Color.primary : Color.secondary)
+                        }
+                        if textSize < .xLarge { Spacer(minLength: 4) }
                         if editMode == .inactive {
-                            HStack(spacing: 4) {
-                                Button { moveCard(card, delta: -1) } label: {
-                                    Image(systemName: "chevron.up")
-                                        .accessibilityLabel("上移\(card.title)")
-                                        .font(.caption2.weight(.bold))
-                                        .frame(minWidth: 34, minHeight: 44)
-                                        .background(DS.Palette.surfaceSunken, in: Circle())
+                            HStack(spacing: 8) {
+                                HStack(spacing: 4) {
+                                    Button { moveCard(card, delta: -1) } label: {
+                                        Image(systemName: "chevron.up")
+                                            .accessibilityLabel("上移\(card.title)")
+                                            .font(.caption2.weight(.bold))
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .background(DS.Palette.surfaceSunken, in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(index == 0)
+                                    Button { moveCard(card, delta: 1) } label: {
+                                        Image(systemName: "chevron.down")
+                                            .accessibilityLabel("下移\(card.title)")
+                                            .font(.caption2.weight(.bold))
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .background(DS.Palette.surfaceSunken, in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(index >= cards.count - 1)
                                 }
-                                .buttonStyle(.plain)
-                                .disabled(index == 0)
-                                Button { moveCard(card, delta: 1) } label: {
-                                    Image(systemName: "chevron.down")
-                                        .accessibilityLabel("下移\(card.title)")
-                                        .font(.caption2.weight(.bold))
-                                        .frame(minWidth: 34, minHeight: 44)
-                                        .background(DS.Palette.surfaceSunken, in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(index >= cards.count - 1)
+                                .foregroundStyle(.secondary)
+                                Toggle("显示\(card.title)", isOn: binding(card.rawValue))
+                                    .labelsHidden()
                             }
-                            .foregroundStyle(.secondary)
-                            Toggle("显示\(card.title)", isOn: binding(card.rawValue))
-                                .labelsHidden()
                         }
                     }
                     .padding(.vertical, 2)
@@ -115,14 +123,12 @@ struct TodayLayoutView: View {
 
             if !store.settings.todayCardOrder.isEmpty || !store.settings.hiddenTodayCards.isEmpty {
                 Section {
-                    Button {
+                    ConfirmButton(title: "恢复默认顺序并全部显示",
+                                  message: "将重排今天页，并重新显示已隐藏的卡片和游戏入口。", role: nil) {
                         withAnimation(DS.Motion.snappy) {
                             store.settings.todayCardOrder = []
                             store.settings.hiddenTodayCards = []
                         }
-                    } label: {
-                        Label("恢复默认顺序并全部显示", systemImage: "arrow.counterclockwise")
-                            .frame(maxWidth: .infinity, alignment: .center)
                     }
                 }
             }

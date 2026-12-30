@@ -356,6 +356,27 @@ private struct ArenaResourceMapView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var layout: ArenaResourceMapLayout?
     @State private var error: String?
+    @State private var attempt = 0
+    @State private var totals: [Terrain: Int] = [:]
+
+    private enum Terrain: String, CaseIterable, Hashable, Sendable {
+        case open = "普通地面", wall = "阻挡移动", bush = "草丛", water = "水域", unknown = "待确认"
+
+        init(_ tile: ArenaResourceMapLayout.Legend?) {
+            guard let tile else { self = .unknown; return }
+            self = tile.water ? .water : tile.bush ? .bush : tile.blocksMovement ? .wall : .open
+        }
+
+        var color: Color {
+            switch self {
+            case .open: return Color(white: 0.82)
+            case .wall: return .brown
+            case .bush: return .green
+            case .water: return .blue
+            case .unknown: return .purple
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -366,14 +387,30 @@ private struct ArenaResourceMapView: View {
             .padding().navigationTitle(map.title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
-        .task {
+        .task(id: attempt) {
+            self.error = nil
             do {
                 guard let url = ArenaResourcePackStore.shared.url(for: map.layoutFile) else { throw CocoaError(.fileNoSuchFile) }
-                let value = try JSONDecoder().decode(ArenaResourceMapLayout.self, from: Data(contentsOf: url))
-                try value.validate(width: map.width, height: map.height)
-                guard value.id == map.id else { throw ArenaResourcePackManifest.ValidationError.invalid("地图标识不匹配") }
+                let width = map.width, height = map.height, id = map.id
+                let (value, counts) = try await Task.detached(priority: .userInitiated) {
+                    let value = try JSONDecoder().decode(ArenaResourceMapLayout.self, from: Data(contentsOf: url))
+                    try value.validate(width: width, height: height)
+                    guard value.id == id else { throw ArenaResourcePackManifest.ValidationError.invalid("地图标识不匹配") }
+                    var counts: [Terrain: Int] = [:]
+                    for row in value.rows {
+                        for symbol in row {
+                            counts[Terrain(value.legend[String(symbol)]), default: 0] += 1
+                        }
+                    }
+                    return (value, counts)
+                }.value
+                guard !Task.isCancelled else { return }
+                totals = counts
                 layout = value
-            } catch { self.error = "地图布局暂时无法显示" }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = "无法读取地图布局，请重试或重新导入完整的资源包。"
+            }
         }
     }
 
@@ -385,24 +422,36 @@ private struct ArenaResourceMapView: View {
                     let origin = CGPoint(x: (size.width - cell * CGFloat(map.width)) / 2, y: (size.height - cell * CGFloat(map.height)) / 2)
                     for (y, row) in layout.rows.enumerated() {
                         for (x, symbol) in row.enumerated() {
-                            let tile = layout.legend[String(symbol)]
-                            let color: Color
-                            if let tile {
-                                color = tile.water ? .blue : tile.bush ? .green : tile.blocksMovement ? .brown : Color(white: 0.82)
-                            } else { color = .purple }
+                            let color = Terrain(layout.legend[String(symbol)]).color
                             let rect = CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell, width: cell + 0.2, height: cell + 0.2)
                             context.fill(Path(rect), with: .color(color))
                         }
                     }
                 }
+                .aspectRatio(CGFloat(map.width) / CGFloat(map.height), contentMode: .fit)
                 .frame(minHeight: 150)
                 .accessibilityLabel("地图布局，\(map.width) 列，\(map.height) 行")
-                Text("棕色阻挡移动，绿色为草丛，蓝色为水域，紫色待确认。")
-                    .font(.caption).multilineTextAlignment(.center)
-                Text("布局预览 · \(map.unresolvedCells) 格规则待确认")
-                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)], spacing: 10) {
+                    ForEach(Terrain.allCases, id: \.self) { terrain in
+                        if let count = totals[terrain] {
+                            HStack(spacing: 6) {
+                                Circle().fill(terrain.color).frame(width: 12, height: 12)
+                                    .accessibilityHidden(true)
+                                Text("\(terrain.rawValue) \(count) 格")
+                                    .font(.subheadline).monospacedDigit()
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+                if map.unresolvedCells > 0 {
+                    Text("布局预览 · \(map.unresolvedCells) 格规则待确认")
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
             } else if let error {
                 AppErrorBannerCard(message: error)
+                Button("重新读取地图") { attempt += 1 }
+                    .buttonStyle(.bordered)
             } else {
                 ProgressView("正在读取布局…")
             }

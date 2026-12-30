@@ -15,6 +15,7 @@ struct WeeklyBriefView: View {
     @State private var issue: String?
     @State private var confirmed = false
     @State private var showRebuild = false
+    @State private var referenceIndex: Int?
 
     private struct ReportFiles {
         let pdf: URL
@@ -77,6 +78,21 @@ struct WeeklyBriefView: View {
                             }
                         }
                 }
+                if chosen == source {
+                    Section("核对来源") {
+                        DisclosureGroup("已选工作 · \(source.count) 项") {
+                            ForEach(source) { work in
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(work.title).font(.body)
+                                    Text("\(work.weekKey) · \(work.status.label)").font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                    Button("预览可插入的摘要") { referenceIndex = work.id }
+                                        .buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                    }
+                }
                 ForEach(paragraphs.indices, id: \.self) { index in
                     Section(WeeklyBrief.headings[index]) {
                         TextField("每行一条", text: $paragraphs[index], axis: .vertical)
@@ -85,9 +101,11 @@ struct WeeklyBriefView: View {
                 }
                 Section {
                     Toggle("已核对文字与脱敏内容", isOn: $confirmed)
+                        .accessibilityIdentifier("weekly.brief.confirm")
                     if let output, chosen == source, confirmed {
                         ShareLink(item: output.pptx) { Label("分享可编辑 PPT", systemImage: "rectangle.on.rectangle") }
                         ShareLink(item: output.pdf) { Label("分享 PDF", systemImage: "doc.richtext") }
+                            .accessibilityIdentifier("weekly.brief.pdf")
                     } else {
                         Button("本机生成 PPT 和 PDF") { export(source) }
                             .disabled(!confirmed || source != chosen || store.isSyncingWeeklyPlanner)
@@ -114,6 +132,7 @@ struct WeeklyBriefView: View {
                                 Image(systemName: selected.contains(work.id) ? "checkmark.circle.fill" : "circle")
                             }
                         }
+                        .accessibilityIdentifier("weekly.brief.row.\(work.id)")
                         .accessibilityValue(selected.contains(work.id) ? "已选" : "未选")
                     }
                 } header: {
@@ -130,13 +149,25 @@ struct WeeklyBriefView: View {
                     paragraphs = WeeklyBrief.summary(chosen, week: week)
                     source = chosen
                 }
-                .buttonStyle(DSButtonStyle())
+                .buttonStyle(DSButtonStyle(fullWidth: true))
+                .accessibilityIdentifier("weekly.brief.draft")
                 .disabled(chosen.isEmpty)
                 .padding().background(.regularMaterial)
             }
         }
+        .sheet(isPresented: Binding(get: { referenceIndex != nil }, set: { if !$0 { referenceIndex = nil } })) {
+            if let work = chosen.first(where: { $0.id == referenceIndex }), source == chosen, allowed {
+                let page = work.weekKey != week ? 3 : (work.status == .delayed || work.status == .stopped ? 2 : 1)
+                let names = store.weeklyPlanner.snapshot.profiles.map(\.displayName)
+                WeeklyBriefLine(work: work, names: names, heading: WeeklyBrief.headings[page]) { line in
+                    guard allowed, items.filter({ selected.contains($0.id) }) == source,
+                          paragraphs.indices.contains(page) else { return }
+                    paragraphs[page] += "\n" + line
+                }
+            }
+        }
         .onChange(of: paragraphs) { _ in clearOutput() }
-        .onChange(of: chosen) { _ in clearOutput() }
+        .onChange(of: chosen) { _ in referenceIndex = nil; clearOutput() }
         .onChange(of: confirmed) { if !$0 { clearOutput() } }
     }
 
@@ -169,5 +200,49 @@ struct WeeklyBriefView: View {
             issue = nil
             output = pair
         } catch { issue = "文件未能保存，请检查可用空间后重试。" }
+    }
+}
+
+
+private struct WeeklyBriefLine: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    let heading: String
+    let append: (String) -> Void
+
+    init(work: WeeklyWork, names: [String], heading: String, append: @escaping (String) -> Void) {
+        var title = work.title.components(separatedBy: .newlines).joined(separator: " ")
+        for name in (names + [work.ownerName ?? "", work.ownerID]).filter({ !$0.isEmpty }).sorted(by: { $0.count > $1.count }) {
+            title = title.replacingOccurrences(of: name, with: "成员")
+        }
+        for pattern in [#"(?i)(?:https?://|www\.)\S+"#, #"\S+@\S+"#, #"[0-9]{4,}"#] {
+            title = title.replacingOccurrences(of: pattern, with: "…", options: .regularExpression)
+        }
+        _text = State(initialValue: title)
+        self.heading = heading
+        self.append = append
+    }
+
+    var body: some View {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("编辑摘要", text: $text, axis: .vertical).lineLimit(2...5)
+                } footer: {
+                    Text("\(line.count) / 32 字 · 请手动核对内容，删除敏感信息。")
+                }
+            }
+            .appList()
+            .navigationTitle("加入「\(heading)」")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("加入") { append(line); dismiss() }
+                        .disabled(line.isEmpty || line.count > 32 || line.rangeOfCharacter(from: .newlines) != nil)
+                }
+            }
+        }
     }
 }

@@ -175,7 +175,13 @@ struct AISpeechToolView: View {
                     .disabled(busy || recorder != nil)
                     .accessibilityLabel("朗读文本")
                     .accessibilityIdentifier("ai.speech.script")
-                if !validScript && !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let clean = script.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    Text("\(clean.count) 字 · \(ByteCountFormatter.string(fromByteCount: Int64(clean.utf8.count), countStyle: .file))")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                if !validScript && !clean.isEmpty {
                     Text("朗读文本最多 3,000 字、12 KB。")
                         .font(DS.Font.caption)
                         .foregroundStyle(DS.Palette.danger)
@@ -202,6 +208,11 @@ struct AISpeechToolView: View {
                         .disabled(busy)
                     }
                 }
+                Label(useCloudVoice ? "合成将发送朗读文字，确认后可能计费。" : "使用系统语音，本次不调用云端合成。",
+                      systemImage: useCloudVoice ? "cloud" : "speaker.wave.2")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !busy {
                     let isManaged = store.channel == .managed
                     AppPrimaryCTA(title: useCloudVoice ? (isManaged ? "云端合成语音" : "xAI 合成") : "系统朗读",

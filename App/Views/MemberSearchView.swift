@@ -6,6 +6,7 @@ import UIKit
 struct MemberSearchView: View {
     @EnvironmentObject private var store: AppStore
     @State private var query = ""
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var filter: Filter = .all
 
     enum Filter: String, CaseIterable, Identifiable {
@@ -46,6 +47,9 @@ struct MemberSearchView: View {
 
     var body: some View {
         let matches = names
+        let memberLayout = textSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.s))
         List {
             if !store.roster.isEmpty {
                 Section {
@@ -65,11 +69,14 @@ struct MemberSearchView: View {
                                         .foregroundStyle(active ? Color.white : Color.primary)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityAddTraits(active ? .isSelected : [])
                             }
                         }
                         .padding(.vertical, 2)
                     }
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                } footer: {
+                    Text("\(filter.rawValue) · \(matches.count) / \(store.roster.count) 人")
                 }
             }
 
@@ -80,6 +87,10 @@ struct MemberSearchView: View {
                 }
             } else if matches.isEmpty {
                 AppEmptyStateCard(icon: "magnifyingglass", title: "没有匹配的成员", message: "支持输入中文、全拼或拼音首字母（如 wy）。")
+                Button("清除搜索与筛选") {
+                    query = ""
+                    filter = .all
+                }
             } else {
                 ForEach(matches, id: \.self) { name in
                     let todayRaw = store.roster[name]?[.today]
@@ -89,7 +100,7 @@ struct MemberSearchView: View {
                         NavigationLink {
                             MemberScheduleView(name: name)
                         } label: {
-                            HStack(spacing: DS.Space.s) {
+                            memberLayout {
                                 Avatar(name: name, size: 34)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(name).font(.subheadline.weight(.semibold))
@@ -99,7 +110,7 @@ struct MemberSearchView: View {
                                         Text("待休 \(rest) 天").font(.caption2).foregroundStyle(.secondary)
                                     }
                                 }
-                                Spacer(minLength: 4)
+                                if textSize < .xxLarge { Spacer(minLength: 4) }
                                 if let todayRaw {
                                     let tint = todayDisplay?.color ?? .secondary
                                     Text(todayDisplay?.name ?? store.matcher.displayName(todayRaw))
@@ -130,6 +141,7 @@ struct MemberSearchView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入姓名或拼音首字母")
         .appList()
         .navigationTitle("搜索成员")
@@ -147,20 +159,28 @@ struct MemberSearchSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成") { dismiss() }
+                            .accessibilityLabel("关闭成员搜索")
                             .accessibilityIdentifier("duty.member.done")
                     }
                     ToolbarItemGroup(placement: .keyboard) {
                         Spacer()
-                        Button("收起键盘") {
+                        Button {
                             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        } label: {
+                            Label("收起键盘", systemImage: "keyboard.chevron.compact.down")
+                                .frame(minWidth: 44, minHeight: 44)
                         }
+                        .accessibilityIdentifier("duty.member.keyboard.dismiss")
                     }
                 }
         }
+        .presentationDragIndicator(.visible)
+        .accessibilityAction(.escape) { dismiss() }
     }
 }
 
 struct MemberScheduleView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: AppStore
     let name: String
 
@@ -184,8 +204,12 @@ struct MemberScheduleView: View {
 
     var body: some View {
         let today = DayKey.today
-        let upcoming = days.filter { $0.day >= today }
-        let past = days.filter { $0.day < today }
+        let allDays = days
+        let upcoming = allDays.filter { $0.day >= today }
+        let past = allDays.filter { $0.day < today }
+        let comparisonLayout = textSize >= .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
         let showCompare = !store.isMe(name) && store.myRosterName != nil
         let compareDays = (0..<14).map { today.adding(days: $0) }
         let restBalance = store.settings.restBalance[name]
@@ -204,7 +228,7 @@ struct MemberScheduleView: View {
                                 Chip(text: "待休 \(restBalance) 天", color: DS.Palette.accent)
                             }
                         }
-                        Text("已记录 \(days.count) 天排班 · 后续 \(upcoming.count) 天")
+                        Text("已记录 \(allDays.count) 天排班 · 后续 \(upcoming.count) 天")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -258,18 +282,18 @@ struct MemberScheduleView: View {
                                 DayRosterView(day: d)
                             }
                         } label: {
-                            HStack(spacing: 8) {
+                            comparisonLayout {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("\(d.month)/\(d.day) \(d.weekdayText)")
                                         .font(.caption.weight(d == today ? .bold : .medium))
                                         .foregroundStyle(d == today ? DS.Palette.accent : .secondary)
                                     if bothOff {
-                                        Text("共同休息").font(.system(size: 9, weight: .bold)).foregroundStyle(DS.Palette.success)
+                                        Text("共同休息").font(.caption2.bold()).foregroundStyle(DS.Palette.success)
                                     } else if canSwapToThem {
-                                        Text("可找他替").font(.system(size: 9, weight: .bold)).foregroundStyle(DS.Palette.accent)
+                                        Text("可找他替").font(.caption2.bold()).foregroundStyle(DS.Palette.accent)
                                     }
                                 }
-                                .frame(width: 68, alignment: .leading)
+                                .frame(width: textSize >= .xLarge ? nil : 68, alignment: .leading)
 
                                 shiftPill(prefix: "我", raw: myRaw, covered: store.isCovered(d))
                                 shiftPill(prefix: String(name.prefix(2)), raw: theirRaw, covered: store.publishedDays.contains(d))
@@ -284,7 +308,7 @@ struct MemberScheduleView: View {
                 }
             }
 
-            if days.isEmpty {
+            if allDays.isEmpty {
                 Section {
                     EmptyState(icon: "calendar.badge.exclamationmark", title: "暂无排班记录",
                                message: "同步全员排班后会显示该成员的班次安排。")
@@ -336,7 +360,7 @@ struct MemberScheduleView: View {
             Text(display?.name ?? "—")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(display == nil ? .secondary : color)
-                .lineLimit(1)
+                .lineLimit(textSize >= .xLarge ? nil : 1)
                 .minimumScaleFactor(0.75)
         }
         .padding(.horizontal, 8)

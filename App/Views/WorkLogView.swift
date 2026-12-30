@@ -371,6 +371,7 @@ enum WorkLogThumbnails {
 }
 
 struct WorkLogRow: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let entry: WorkLogEntry
     @State private var thumbnail: UIImage?
 
@@ -392,8 +393,10 @@ struct WorkLogRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.note.isEmpty ? (entry.transcript ?? entry.kind.title) : entry.note)
                     .font(.subheadline)
-                    .lineLimit(2)
-                HStack(spacing: DS.Space.xs) {
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                let meta = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+                meta {
                     Text(entry.date.formatted(date: .omitted, time: .shortened))
                     Text(entry.kind.title)
                     if let d = entry.duration { Text(Self.time(d)) }
@@ -424,6 +427,8 @@ struct WorkLogDetailView: View {
     @State private var showingIncidentSheet = false
     /// 识别出的文字，可以手动改（关掉页面时保存）
     @State private var transcriptDraft: String?
+    private enum Editing: Hashable { case transcript, note }
+    @FocusState private var editing: Editing?
 
     private func promote(to workspace: WeeklyPlannerWorkspace) {
         guard !promotingToWeekly else { return }
@@ -499,6 +504,7 @@ struct WorkLogDetailView: View {
                         TextField("识别出的文字", text: Binding(get: { transcriptDraft ?? current.transcript ?? "" },
                                                           set: { transcriptDraft = $0 }), axis: .vertical)
                             .lineLimit(3...20)
+                            .focused($editing, equals: .transcript)
                         Button {
                             UIPasteboard.general.string = transcriptDraft ?? current.transcript
                             ToastCenter.shared.show("已复制", style: .success)
@@ -521,6 +527,7 @@ struct WorkLogDetailView: View {
             Section {
                 TextField(entry.kind == .note ? "内容" : "说明（可选）", text: $entry.note, axis: .vertical)
                     .lineLimit(3...12)
+                    .focused($editing, equals: .note)
                     .accessibilityIdentifier("worklog.detail.note")
             } header: {
                 Text(entry.kind == .note ? "内容" : "说明")
@@ -561,7 +568,16 @@ struct WorkLogDetailView: View {
         .navigationDestination(isPresented: $showingDepartment) { DepartmentPlannerView() }
         .navigationTitle(entry.kind.title)
         .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
         .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if let field = editing {
+                    if field == .transcript { Button("下一项") { editing = .note } }
+                    Spacer()
+                    Button("收起键盘") { editing = nil }
+                        .accessibilityIdentifier("worklog.detail.dismissKeyboard")
+                }
+            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 AppSaveToolbarButton(isDisabled: log.entries.first { $0.id == entry.id }?.note == entry.note && transcriptDraft == nil,
                                      accessibilityID: "worklog.detail.save") {
@@ -627,6 +643,7 @@ extension WorkLogDetailView {
 struct RecorderSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var recorder = VoiceRecorder()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var note = ""
     @State private var pending: (url: URL, duration: TimeInterval)?
     @State private var failure: String?
@@ -660,6 +677,9 @@ struct RecorderSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: DS.Space.l) {
+                    Label(pending != nil ? "录音待保存" : recorder.isRecording ? "正在录音" : starting ? "准备录音…" : "准备就绪",
+                          systemImage: recorder.isRecording ? "waveform" : "mic")
+                        .font(.headline)
                     Text(WorkLogRow.time(recorder.elapsed))
                         .font(.largeTitle.weight(.semibold).monospacedDigit())
                     // 跟着音量跳的波形
@@ -672,9 +692,9 @@ struct RecorderSheet: View {
                     }
                     .accessibilityHidden(true)
                     .frame(height: 70)
-                    .animation(.easeOut(duration: 0.1), value: recorder.level)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: recorder.level)
                     TextField("说明（可选）", text: $note)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.roundedBorder).submitLabel(.done)
                     if let error = recorder.error {
                         AppErrorBannerCard(message: error)
                     }

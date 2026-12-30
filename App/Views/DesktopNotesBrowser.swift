@@ -12,8 +12,14 @@ struct DesktopNotesBrowser: View {
         NavigationStack {
             VStack(spacing: 0) {
                 DutyBrowserPage(model: model, onRetry: loadPage)
-                if model.hasLoadedPage {
-                    BrowserStatusNote(text: toast ?? "登录后打开「值班查看」，看到各组说明后点「读取本页」。")
+                if reading {
+                    ProgressView("正在核对排班和组内说明")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(.thinMaterial)
+                        .accessibilityIdentifier("desktop.notes.reading")
+                } else if model.hasLoadedPage {
+                    BrowserStatusNote(text: toast ?? "在「值班查看」中找到组内说明，再点「读取本页」。")
                 }
             }
             .appBackground()
@@ -30,9 +36,13 @@ struct DesktopNotesBrowser: View {
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { model.webView.goBack() } label: { Image(systemName: "chevron.left").accessibilityLabel("后退") }
-                        .disabled(!model.canGoBack)
+                        .disabled(!model.canGoBack || reading)
+                    Button { model.webView.goForward() } label: {
+                        Image(systemName: "chevron.right").accessibilityLabel("前进")
+                    }
+                    .disabled(!model.canGoForward || reading)
                     Button { model.webView.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("刷新") }
-                        .disabled(!model.hasLoadedPage)
+                        .disabled(!model.hasLoadedPage || reading)
                     Spacer()
                     Button(reading ? "正在读取…" : "读取本页") {
                         reading = true
@@ -82,6 +92,7 @@ struct DesktopNotesBrowser: View {
                         }
                     }
                     .bold()
+                    .accessibilityIdentifier("desktop.notes.read")
                     .disabled(!model.hasLoadedPage || reading)
                 }
             }

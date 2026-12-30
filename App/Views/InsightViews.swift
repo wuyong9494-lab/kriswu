@@ -11,8 +11,23 @@ struct DataCheckView: View {
     var body: some View {
         List {
             if let issues {
-                if issues.isEmpty {
-                    Text("最近两个月没发现可疑的地方。").foregroundStyle(.secondary)
+                let today = DayKey.today
+                let start = today.adding(days: -60, calendar: .app)
+                let coverage = store.publishedDays.filter { $0 >= start && $0 <= today }.count
+                if coverage == 0 || store.roster.isEmpty {
+                    AppEmptyStateCard(icon: "calendar.badge.exclamationmark", title: "缺少近期全员排班",
+                                      message: "同步排班后可核对岗位、遥测后休息和每日人数。")
+                    SyncNowButton(source: "数据核对")
+                } else {
+                    Section {
+                        LabeledContent("已发布 \(coverage) 天", value: "\(issues.count) 项待核对")
+                        if issues.isEmpty {
+                            Label("现有记录未发现异常", systemImage: "checkmark.circle")
+                                .foregroundStyle(DS.Palette.success)
+                        }
+                    } footer: {
+                        Text("\(start.dateText) – \(today.dateText) · 未发布日期无法核对人数。")
+                    }
                 }
                 ForEach([DataIssue.Kind.noRestAfterDuty, .thinDay, .unknownPost], id: \.self) { kind in
                     let items = issues.filter { $0.kind == kind }
@@ -204,12 +219,17 @@ struct TeamChangesView: View {
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let list = store.settings.teamChanges.filter { q.isEmpty || $0.involves(q) || $0.from.contains(where: { $0.contains(q) })
-            || $0.to.contains(where: { $0.contains(q) }) || $0.post.contains(q) }
+        let list = store.settings.teamChanges.filter { change in
+            q.isEmpty || change.involves(q) || change.post.localizedCaseInsensitiveContains(q)
+                || change.day.dateText.contains(q) || "\(change.day)".contains(q)
+                || change.from.contains { PinyinMatcher.matches(name: $0, query: q) }
+                || change.to.contains { PinyinMatcher.matches(name: $0, query: q) }
+        }
         List {
             if list.isEmpty {
                 Text(store.settings.teamChanges.isEmpty ? "还没有记录。以后每次同步发现有人的岗位换了人就记在这里。" : "没有找到")
                     .foregroundStyle(.secondary)
+                if !q.isEmpty { Button("清除搜索") { query = "" } }
             }
             ForEach(list) { c in
                 VStack(alignment: .leading, spacing: 2) {
@@ -220,7 +240,8 @@ struct TeamChangesView: View {
                 }
             }
         }
-        .searchable(text: $query, prompt: "按名字或岗位查")
+        .scrollDismissesKeyboard(.interactively)
+        .searchable(text: $query, prompt: "姓名、拼音、日期或岗位")
         .appList()
         .navigationTitle("全员换班记录")
         .navigationBarTitleDisplayMode(.inline)
@@ -305,6 +326,7 @@ struct YearSummaryView: View {
     let year: Int
     @State private var image: Image?
     @State private var card: YearSummaryCard?
+    @State private var loaded = false
 
     var body: some View {
         ScrollView {
@@ -316,9 +338,14 @@ struct YearSummaryView: View {
                             Label("保存 / 分享图片", systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("生成图片失败，点此重试") { build() }
                     }
+                } else if !loaded {
+                    ProgressView("正在汇总年度排班…")
                 } else {
-                    Text("还没认出你在全员排班里的名字，或这一年没有数据。").foregroundStyle(.secondary).padding()
+                    AppEmptyStateCard(icon: "calendar", title: "暂无个人年度总结",
+                                      message: store.myRosterName == nil ? "请先核对设置中的本人姓名。" : "所选年份尚无可用的个人排班。")
                 }
             }
             .padding()
@@ -332,6 +359,7 @@ struct YearSummaryView: View {
 
     @MainActor
     private func build() {
+        defer { loaded = true }
         guard let me = store.myRosterName else {
             card = nil
             image = nil
@@ -376,6 +404,8 @@ struct WorkloadBarChart: View {
 
     let items: [Item]
     var average: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption) private var rowHeight: CGFloat = 32
     @State private var grown = false
 
     var body: some View {
@@ -418,9 +448,10 @@ struct WorkloadBarChart: View {
             }
         }
         .chartXScale(domain: 0...Double(max(items.map { max($0.value, $0.present ?? 0) }.max() ?? 1, Int((average ?? 0).rounded(.up)), 1)) * 1.3)
-        .frame(height: CGFloat(max(items.count, 1)) * 32 + (average == nil ? 8 : 28))
+        .frame(height: CGFloat(max(items.count, 1)) * rowHeight + (average == nil ? 8 : 28))
         .onAppear {
             guard !grown else { return }
+            if reduceMotion { grown = true; return }
             withAnimation(.spring(response: 0.8, dampingFraction: 0.85).delay(0.1)) { grown = true }
         }
     }

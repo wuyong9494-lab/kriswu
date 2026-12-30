@@ -30,8 +30,9 @@ struct ArenaSeasonSheet: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if typeSize.isAccessibilitySize {
+            if typeSize >= .xxLarge {
                 tabPicker.pickerStyle(.menu)
+                    .frame(minHeight: 44)
             } else {
                 tabPicker.pickerStyle(.segmented)
             }
@@ -63,17 +64,19 @@ struct ArenaSeasonSheet: View {
 
     private var quests: some View {
         let all = progress.quests(Date(), calendar: .current)
+        let daily = all.filter { !$0.weekly }
+        let weekly = all.filter(\.weekly)
         return VStack(alignment: .leading, spacing: 8) {
             seasonHeader
-            Text("每日")
+            Text("每日　\(daily.filter { progress.questProgress($0) >= $0.target }.count) / \(daily.count)")
                 .font(DS.Font.caption.weight(.black)).accessibilityAddTraits(.isHeader)
                 .foregroundStyle(.white.opacity(0.8))
-            ForEach(all.filter { !$0.weekly }) { questCard($0) }
-            Text("每周")
+            ForEach(daily) { questCard($0) }
+            Text("每周　\(weekly.filter { progress.questProgress($0) >= $0.target }.count) / \(weekly.count)")
                 .font(DS.Font.caption.weight(.black)).accessibilityAddTraits(.isHeader)
                 .foregroundStyle(.white.opacity(0.8))
                 .padding(.top, 4)
-            ForEach(all.filter(\.weekly)) { questCard($0) }
+            ForEach(weekly) { questCard($0) }
         }
     }
 
@@ -197,6 +200,13 @@ struct ArenaSeasonSheet: View {
 
     @ViewBuilder private var track: some View {
         seasonHeader
+        let available = (1...ArenaSeason.tiers).filter {
+            $0 <= progress.season.tier && !progress.season.claimed.contains($0)
+        }
+        if !available.isEmpty {
+            Label("可领取 \(available.count) 份奖励", systemImage: "gift.fill")
+                .font(.headline).foregroundStyle(.yellow)
+        }
         Section {
             ForEach(1...ArenaSeason.tiers, id: \.self) { tier in
                 tierRow(tier)
@@ -224,7 +234,7 @@ struct ArenaSeasonSheet: View {
             Text(prize.title).font(DS.Font.headline)
             if !typeSize.isAccessibilitySize { Spacer() }
             if claimed {
-                Label("领过了", systemImage: "checkmark").font(DS.Font.caption).foregroundStyle(.secondary)
+                Label("已领取", systemImage: "checkmark").font(DS.Font.caption).foregroundStyle(.secondary)
             } else if reached {
                 Button("领取") { ArenaSound.shared.menu(growth.claim(tier) != nil ? .uiReward : .uiError) }
                     .buttonStyle(.borderedProminent)
@@ -232,6 +242,7 @@ struct ArenaSeasonSheet: View {
                     .accessibilityLabel("领取第 \(tier) 级奖励，\(prize.title)")
             } else {
                 Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                    .accessibilityLabel("达到第 \(tier) 级后解锁")
             }
         }
     }

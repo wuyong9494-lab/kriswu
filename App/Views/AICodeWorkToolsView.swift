@@ -137,6 +137,7 @@ struct AICodeWorkToolsView: View {
                     Button {
                         UIPasteboard.general.setItems([["public.utf8-plain-text": output]], options: [.localOnly: true])
                         Haptics.success()
+                        ToastCenter.shared.show("草稿已复制到本机", style: .success)
                     } label: { Label("复制草稿", systemImage: "doc.on.doc") }
                     ShareLink(item: output) { Label("分享草稿", systemImage: "square.and.arrow.up") }
                 } header: {
@@ -156,12 +157,23 @@ struct AICodeWorkToolsView: View {
                 TextField(kind == .code ? "输入需求或粘贴代码" : "粘贴会议纪要或工作素材",
                           text: $source, axis: .vertical)
                     .font(kind == .code ? .system(.body, design: .monospaced) : DS.Font.body)
+                    .autocorrectionDisabled(kind == .code)
+                    .textInputAutocapitalization(kind == .code ? .never : .sentences)
                     .lineLimit(5...14)
                     .disabled(busy)
                     .accessibilityLabel(kind == .code ? "代码或需求" : "工作素材")
-                LabeledContent("素材大小", value: "\(trimmedSource.utf8.count) / \(sourceLimit) 字节")
+                let byteCount = trimmedSource.utf8.count
+                LabeledContent("素材大小", value: "\(byteCount) / \(sourceLimit) 字节")
                     .font(DS.Font.caption)
-                    .foregroundStyle(trimmedSource.utf8.count > sourceLimit ? DS.Palette.danger : .secondary)
+                    .foregroundStyle(byteCount > sourceLimit ? DS.Palette.danger : .secondary)
+                if byteCount > sourceLimit {
+                    Label("请减少 \(byteCount - sourceLimit) 字节，或分段处理。", systemImage: "exclamationmark.circle")
+                        .foregroundStyle(DS.Palette.danger)
+                        .font(.callout)
+                } else if byteCount > sourceLimit * 3 / 4 {
+                    ProgressView(value: Double(byteCount), total: Double(sourceLimit))
+                        .accessibilityLabel("素材容量")
+                }
             } header: {
                 Text(kind == .code ? "代码与需求" : "工作素材")
             } footer: {

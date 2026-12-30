@@ -53,9 +53,9 @@ struct StatsHubView: View {
                 Group {
                     switch segment {
                     case .workload:
-                        WorkloadView(embedded: true, onExportChange: { activeExport = $0 })
+                        WorkloadView(embedded: true, onExportChange: { if segment == .workload { activeExport = $0 } })
                     case .balance:
-                        FairnessView(embedded: true, onExportChange: { activeExport = $0 })
+                        FairnessView(embedded: true, onExportChange: { if segment == .balance { activeExport = $0 } })
                     case .radar:
                         DutyForecastView(embedded: true)
                     case .rest:
@@ -101,18 +101,22 @@ struct StatsHubView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
-                        Button { activeTool = .yearStats } label: { Label("全年统计", systemImage: "calendar") }
-                        Button { activeTool = .multiYear } label: { Label("历年对比", systemImage: "calendar.badge.clock") }
-                        Button { activeTool = .burden } label: { Label("近 30 天值班负担", systemImage: "waveform.path.ecg") }
-                        Button { activeTool = .holidayDuty } label: { Label("节假日值班", systemImage: "flag.fill") }
-                        Divider()
-                        Button { activeTool = .patterns } label: { Label("排班规律", systemImage: "wand.and.stars") }
-                        Button { activeTool = .preview } label: { Label("排班预演", systemImage: "sparkles.rectangle.stack") }
-                        Button { activeTool = .leave } label: { Label("请假与智能拼假", systemImage: "calendar.badge.minus") }
-                        Divider()
-                        Button { activeTool = .check } label: { Label("数据核对", systemImage: "checkmark.shield") }
-                        Button { activeTool = .teamChanges } label: { Label("全员换班记录", systemImage: "arrow.left.arrow.right") }
-                        Button { activeTool = .profiles } label: { Label("人员档案", systemImage: "person.text.rectangle") }
+                        Section("统计报告") {
+                            Button { activeTool = .yearStats } label: { Label("全年统计", systemImage: "calendar") }
+                            Button { activeTool = .multiYear } label: { Label("历年对比", systemImage: "calendar.badge.clock") }
+                            Button { activeTool = .burden } label: { Label("近 30 天值班负担", systemImage: "waveform.path.ecg") }
+                            Button { activeTool = .holidayDuty } label: { Label("节假日值班", systemImage: "flag.fill") }
+                        }
+                        Section("排班与请假") {
+                            Button { activeTool = .patterns } label: { Label("排班规律", systemImage: "wand.and.stars") }
+                            Button { activeTool = .preview } label: { Label("排班预演", systemImage: "sparkles.rectangle.stack") }
+                            Button { activeTool = .leave } label: { Label("请假与智能拼假", systemImage: "calendar.badge.minus") }
+                        }
+                        Section("核对与管理") {
+                            Button { activeTool = .check } label: { Label("数据核对", systemImage: "checkmark.shield") }
+                            Button { activeTool = .teamChanges } label: { Label("全员换班记录", systemImage: "arrow.left.arrow.right") }
+                            Button { activeTool = .profiles } label: { Label("人员档案", systemImage: "person.text.rectangle") }
+                        }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }

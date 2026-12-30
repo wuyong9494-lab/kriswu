@@ -42,7 +42,8 @@ private struct WuMindInlineBuildPreview: View {
                 Label("已使用 \(work.modelID)", systemImage: "square.on.square")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
                     .accessibilityIdentifier("wumind.chat.buildModel")
             }
             card
@@ -216,6 +217,16 @@ struct WuMindChatArtifactPreview: View {
                 .navigationTitle(work.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    if editingCode {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            if hasCodeChanges {
+                                Button("保存版本") { saveCodeVersion() }
+                                    .accessibilityIdentifier("wumind.code.keyboardSave")
+                            }
+                            Spacer()
+                            Button("收起键盘") { sourceFocused = false }
+                        }
+                    }
                     ToolbarItem(placement: .cancellationAction) {
                         Button("关闭") {
                             if hasCodeChanges { confirmDiscard = true } else { closePreview() }

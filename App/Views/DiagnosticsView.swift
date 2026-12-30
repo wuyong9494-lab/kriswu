@@ -6,6 +6,8 @@ struct DiagnosticsView: View {
     @EnvironmentObject private var store: AppStore
     @State private var sections: [Section] = []
     @State private var copied = false
+    @State private var issuesOnly = false
+    @Environment(\.dynamicTypeSize) private var textSize
     /// 点「全部检查一遍」当场测出来的结果（名字 → 结果），盖过按记录推断的
     @State private var tested: [String: Check] = [:]
     @State private var checking: String?
@@ -41,25 +43,31 @@ struct DiagnosticsView: View {
     var body: some View {
         let checks = selfChecks()
         let failCount = checks.filter { $0.status == .fail }.count
+        let issues = checks.filter { $0.status == .fail || $0.status == .warn }
+        let stacked = textSize >= .xxLarge
+        let checkLayout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.s))
         List {
             SwiftUI.Section {
                 DutySecondaryBanner(
-                    title: "连接自检与运行诊断",
-                    subtitle: "一页核查排班同步、系统通知、微信推送与本机状态，发现异常支持一键修复。",
+                    title: issues.isEmpty ? "没有待处理的异常" : "有 \(issues.count) 项需要关注",
+                    subtitle: checking == nil ? "上次记录和已完成的检查结果" : "正在检查 · " + (checking ?? ""),
                     icon: "stethoscope",
-                    color: failCount == 0 ? DS.Palette.success : DS.Palette.danger,
-                    badge: failCount == 0 ? "状态正常" : "\(failCount) 项异常"
+                    color: failCount > 0 ? DS.Palette.danger : (issues.isEmpty ? DS.Palette.success : DS.Palette.warning),
+                    badge: "\(checks.count) 项"
                 )
             }
             SwiftUI.Section {
-                ForEach(checks) { check in
-                    HStack(alignment: .top, spacing: DS.Space.s) {
+                Toggle("只看异常和提醒", isOn: $issuesOnly)
+                if issuesOnly && issues.isEmpty { Text("没有异常和提醒").foregroundStyle(.secondary) }
+                ForEach(issuesOnly ? issues : checks) { check in
+                    checkLayout {
                         Image(systemName: symbol(check.status)).foregroundStyle(color(check.status)).frame(width: 20)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(check.name).font(.subheadline.weight(.medium))
-                            Text(check.detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                            Text(check.detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer(minLength: 4)
+                        if !stacked { Spacer(minLength: 4) }
                         if checking == check.name {
                             ProgressView()
                         } else if let fix = check.fix {
@@ -68,7 +76,8 @@ struct DiagnosticsView: View {
                             }
                             .font(.caption.weight(.semibold))
                             .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .controlSize(.regular)
+                            .frame(minHeight: 44)
                         }
                     }
                 }
@@ -81,22 +90,23 @@ struct DiagnosticsView: View {
             } header: {
                 Text(summary(checks))
             } footer: {
-                Text("「全部检查一遍」会实测值班网站同步和系统通知权限。遇到异常可直接点右侧按钮修复。")
+                Text("全部检查会实测网站同步与通知权限。")
             }
             crashSection
             ForEach(sections) { section in
                 SwiftUI.Section(section.title) {
                     ForEach(section.rows) { row in
-                        HStack(alignment: .firstTextBaseline) {
+                        checkLayout {
                             if let ok = row.ok {
                                 Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                     .foregroundStyle(ok ? Color.green : Color.orange)
                             }
                             Text(row.label)
-                            Spacer()
+                            if !stacked { Spacer() }
                             Text(row.value)
                                 .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.trailing)
+                                .multilineTextAlignment(stacked ? .leading : .trailing)
+                                .textSelection(.enabled)
                         }
                         .font(.subheadline)
                     }
@@ -116,7 +126,7 @@ struct DiagnosticsView: View {
                 }
                 Button("重新检查") { Task { await load() } }
             } footer: {
-                Text("复制的内容不包含密码和 token，可以直接发给帮你排查问题的人。")
+                Text("复制包含全部检查结果。转发前请检查并移除个人和部门信息。")
             }
         }
         .appList()

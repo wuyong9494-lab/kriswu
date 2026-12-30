@@ -9,6 +9,13 @@ struct WuMindSmartDirectorSheet: View {
     @ObservedObject var chatStore: WuMindStore
     @Environment(\.dismiss) private var dismiss
 
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var infoLayout: AnyLayout {
+        textSize > .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 10))
+    }
+    @State private var hasPlanned = false
     @State private var routingDecisions: [WuMindShotRoutingDecision] = []
 
     var body: some View {
@@ -21,8 +28,12 @@ struct WuMindSmartDirectorSheet: View {
                         leaderboardSection
                         if !routingDecisions.isEmpty {
                             decisionsSection
+                        } else if hasPlanned {
+                            Label("暂无排程建议，请检查分镜和可用模型。", systemImage: "info.circle")
+                                .font(.callout)
                         }
                     }
+                    .frame(maxWidth: DS.readableWidth)
                     .padding(14)
                 }
             }
@@ -42,21 +53,27 @@ struct WuMindSmartDirectorSheet: View {
 
     private var headerActionCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("按「每秒合格成片成本 = 账面单价 ÷ 实测合格率」自动选模")
-                .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-            Text("系统综合每镜人数、动作难度、对白长度与同场连贯性，拒绝只看便宜单价导致反复重拍。")
-                .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+            Text("按合格成片的预计成本选模型")
+                .font(.headline).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+            Text("按单价和合格率估算。将调整未锁定镜头的模型与分辨率，保留原方案快照，本次不提交拍摄。")
+                .font(.footnote).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             Button {
                 routingDecisions = dramaStore.autoOptimizeAllShotsWithSmartDirector(using: chatStore)
+                hasPlanned = true
             } label: {
                 Label("一键全集最优排程（含回滚快照）", systemImage: "wand.and.stars")
-                    .font(.caption.weight(.bold))
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(WuMindStudioTheme.klingLimeGradient, in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
+            .disabled(dramaStore.project.shots.isEmpty)
+            if dramaStore.project.shots.isEmpty {
+                Text("请先在剧本页添加分镜。").font(.callout)
+            }
         }
         .padding(12)
         .background(WuMindStudioTheme.klingComposerFill, in: RoundedRectangle(cornerRadius: 14))
@@ -67,15 +84,15 @@ struct WuMindSmartDirectorSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("实测模型质量排行榜").font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.officialCyan)
             if dramaStore.modelLeaderboard.isEmpty {
-                Text("暂无实测样本；在时间轴运行「全片质检」后会自动累积真实合格率排行。")
-                    .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                Text("暂无实测样本。可在时间轴运行「全片质检」积累合格率数据。")
+                    .font(.footnote).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
             } else {
                 ForEach(dramaStore.modelLeaderboard.sorted { $0.effectiveQualifiedYuanPerSecond < $1.effectiveQualifiedYuanPerSecond }) { rec in
-                    HStack {
+                    infoLayout {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(rec.modelID).font(.caption.weight(.semibold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
                             Text("\(rec.sceneCategory.rawValue) · \(rec.passedCount)/\(rec.attempts) 合格 · 有效合格率 \(Int((rec.effectivePassRate * 100).rounded()))%")
-                                .font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                                .font(.footnote).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 1) {
@@ -83,7 +100,7 @@ struct WuMindSmartDirectorSheet: View {
                                 .font(.caption.weight(.bold).monospacedDigit())
                                 .foregroundStyle(WuMindStudioTheme.accent)
                             Text(String(format: "账面 ¥%.2f", rec.rawYuanPerSecond))
-                                .font(.system(size: 9).monospacedDigit())
+                                .font(.caption.monospacedDigit())
                                 .foregroundStyle(WuMindStudioTheme.cinemaTextTertiary)
                         }
                     }
@@ -101,15 +118,23 @@ struct WuMindSmartDirectorSheet: View {
             Text("最新排程结果（\(routingDecisions.count) 镜）")
                 .font(.caption.weight(.bold)).foregroundStyle(WuMindStudioTheme.accent)
             ForEach(routingDecisions) { d in
-                HStack {
+                infoLayout {
+                    if let index = dramaStore.project.shots.firstIndex(where: { $0.id == d.shotID }) {
+                        Text("第 \(index + 1) 镜" + (dramaStore.project.shots[index].isLocked ? " · 已锁定，未修改" : ""))
+                            .font(.footnote.weight(.semibold))
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(d.recommendedModelID).font(.caption.weight(.semibold)).foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                        Text(d.rationale).font(.caption2).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                        Text(d.rationale).font(.footnote).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                     }
                     Spacer()
-                    Text("\(d.recommendedResolution.shortLabel) · \(d.recommendedDurationSeconds)s")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(WuMindStudioTheme.officialCyan)
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text("\(d.recommendedResolution.shortLabel) · \(d.recommendedDurationSeconds) 秒")
+                            .foregroundStyle(WuMindStudioTheme.officialCyan)
+                        Text(String(format: "单次预估 ¥%.2f", d.rawEstimatedYuan))
+                            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+                    }
+                    .font(.footnote.monospacedDigit())
                 }
                 .padding(8)
                 .background(WuMindStudioTheme.cinemaElevated, in: RoundedRectangle(cornerRadius: 8))
@@ -782,11 +807,15 @@ struct WuMindDramaShareSheet: View {
         if let url, url.isFileURL, FileManager.default.isReadableFile(atPath: url.path) {
             WuMindDramaShareActivity(items: [url])
                 .id(url)
+                .privacySensitive()
         } else {
             NavigationStack {
                 ScrollView {
                     AppEmptyStateCard(icon: "doc", title: "分享文件不可用", message: "请返回当前剧集重新导出。")
+                        .frame(maxWidth: DS.readableWidth)
                         .padding()
+                    Button("返回剧集") { dismiss() }
+                        .buttonStyle(.borderedProminent)
                 }
                 .navigationTitle("分享")
                 .navigationBarTitleDisplayMode(.inline)
@@ -801,7 +830,17 @@ struct WuMindDramaShareSheet: View {
 private struct WuMindDramaShareActivity: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, error in
+            // Cancellation is normal. Avoid displaying file paths or app-specific error details.
+            guard let error else { return }
+            let cause = error as NSError
+            if cause.domain == NSCocoaErrorDomain && cause.code == NSUserCancelledError { return }
+            Task { @MainActor in
+                ToastCenter.shared.show("分享没有完成。请检查接收应用，或重新导出后再试。", style: .error)
+            }
+        }
+        return controller
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

@@ -1,17 +1,27 @@
 import SwiftUI
 
 /// 设置 › 接口字段查看：网站数据接口返回了哪些字段，看有没有排班顺序号、轮次这类字段。
-/// 人名只留姓、长数字只留前三位，可以放心截图。
+/// 人名只留姓、长数字只留前三位，截图前仍需核对隐私。
 struct APIFieldsView: View {
     @EnvironmentObject private var store: AppStore
     @State private var syncing = false
+    @State private var filter = ""
+
+    private func matches(_ path: String, _ name: String) -> Bool {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || path.localizedCaseInsensitiveContains(query) || name.localizedCaseInsensitiveContains(query)
+    }
 
     var body: some View {
         List {
             Section {
-                Text("App 同步时会读网站背后的数据接口。这里列出接口每张表里有哪些字段，每个字段举几个例子。名字像「顺序、序号、轮次、排序」的字段标了 ★，可能就是网站排班用的顺序。人名只留姓，手机号、工号这类长数字只留前三位，可以截图发给别人看。")
+                Text("★ 表示可能与排班顺序有关的字段。示例已做部分遮挡，复制或分享前请核对隐私。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                if !filter.isEmpty {
+                    Text("右上角会复制全部字段，包括未显示的内容。").font(.footnote)
+                    Button("清除筛选") { filter = "" }
+                }
             }
             if store.apiFields.isEmpty {
                 Section {
@@ -29,10 +39,10 @@ struct APIFieldsView: View {
                     .disabled(syncing || !store.canSync)
                 }
             } else {
-                let suspects = store.apiFields.flatMap { t in t.fields.filter(\.looksLikeOrder).map { (t.path, $0) } }
+                let suspects = store.apiFields.flatMap { t in t.fields.filter { $0.looksLikeOrder && matches(t.path, $0.name) }.map { (t.path, $0) } }
                 Section {
                     if suspects.isEmpty {
-                        Label("没看到像顺序号的字段：网站多半是在服务器上按规则排的，接口里只给结果", systemImage: "info.circle")
+                        Label(filter.isEmpty ? "未识别出排班顺序字段。" : "筛选结果中没有顺序字段。", systemImage: "info.circle")
                     } else {
                         ForEach(Array(suspects.enumerated()), id: \.offset) { _, item in
                             VStack(alignment: .leading, spacing: 2) {
@@ -47,19 +57,22 @@ struct APIFieldsView: View {
                     Text("可能是顺序的字段")
                 }
                 ForEach(Array(store.apiFields.enumerated()), id: \.offset) { _, table in
-                    Section {
-                        ForEach(table.fields, id: \.name) { field in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text((field.looksLikeOrder ? "★ " : "") + field.name)
-                                    .font(.subheadline.monospaced())
-                                    .foregroundStyle(field.looksLikeOrder ? DS.Palette.accent : Color.primary)
-                                Text(field.samples.isEmpty ? "（都是空的）" : field.samples.joined(separator: " / ") + "（\(field.distinct) 种）")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                    let visible = table.fields.filter { matches(table.path, $0.name) }
+                    if !visible.isEmpty || filter.isEmpty {
+                        Section {
+                            ForEach(visible, id: \.name) { field in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text((field.looksLikeOrder ? "★ " : "") + field.name)
+                                        .font(.subheadline.monospaced())
+                                        .foregroundStyle(field.looksLikeOrder ? DS.Palette.accent : Color.primary)
+                                    Text(field.samples.isEmpty ? "（都是空的）" : field.samples.joined(separator: " / ") + "（\(field.distinct) 种）")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
+                        } header: {
+                            Text("\(table.path) · \(table.rows) 条")
                         }
-                    } header: {
-                        Text("\(table.path) · \(table.rows) 条")
                     }
                 }
                 if let date = store.apiFieldsDate {
@@ -71,6 +84,8 @@ struct APIFieldsView: View {
             }
         }
         .appList()
+        .searchable(text: $filter, prompt: "查找接口路径或字段名")
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("接口字段查看")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -82,7 +97,7 @@ struct APIFieldsView: View {
                     Image(systemName: "doc.on.doc")
                 }
                 .disabled(store.apiFields.isEmpty)
-                .accessibilityLabel("复制")
+                .accessibilityLabel("复制全部字段")
             }
         }
     }

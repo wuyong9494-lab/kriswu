@@ -319,6 +319,7 @@ struct GroundStationRuleEditorView: View {
                     TextField("例如：喀什接收站 01", text: $exactStationsText, axis: .vertical)
                         .font(.body)
                         .lineLimit(2...5)
+                        .autocorrectionDisabled()
                         .focused($focusedField, equals: .exact)
                         .accessibilityIdentifier("groundStation.field.exactStations")
                 }
@@ -326,8 +327,23 @@ struct GroundStationRuleEditorView: View {
             } header: {
                 Text("地面站匹配规则")
             } footer: {
-                Text("前缀和完整站名至少填写一项。")
+                let draft = draftRule
+                if draft.prefixes.isEmpty && draft.exactStations?.isEmpty != false {
+                    Text("前缀和完整站名至少填写一项。")
+                } else {
+                    Text("将匹配 \(draft.prefixes.count) 个前缀、\(draft.exactStations?.count ?? 0) 个完整站名。")
+                        .monospacedDigit()
+                        .accessibilityIdentifier("groundStation.editor.summary")
+                }
             }
+
+            Section {
+                AppPrimaryCTA(title: isEditing ? "保存修改" : "保存地面站", icon: "checkmark",
+                              isLoading: isSaving, action: saveRule)
+                    .accessibilityIdentifier("groundStation.editor.formSave")
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
 
             if isEditing {
                 Section {
@@ -343,6 +359,7 @@ struct GroundStationRuleEditorView: View {
         }
         .appList()
         .hidesFloatingTabBar()
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(isEditing ? "编辑地面站" : "添加地面站")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

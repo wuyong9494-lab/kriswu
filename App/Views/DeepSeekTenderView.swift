@@ -323,6 +323,7 @@ final class TenderWorkflowStore: ObservableObject {
 /// Standalone, opt-in draft generation from one tender document. Nothing is
 /// submitted, sent to a buyer, or imported into another app automatically.
 struct DeepSeekTenderView: View {
+    @State private var confirmingDraftDiscard = false
     private typealias Client = DeepSeekTenderClient
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var workflow = TenderWorkflowStore.shared
@@ -368,6 +369,8 @@ struct DeepSeekTenderView: View {
                     Text(problem)
                         .font(DS.Font.body)
                         .foregroundStyle(DS.Palette.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                         .accessibilityIdentifier("deepSeek.tender.problem")
                 }
             }
@@ -379,12 +382,19 @@ struct DeepSeekTenderView: View {
                 requirements(result.draft.requirements)
                 chapters(result.draft.sections)
                 Section {
-                    Button("清除本机缓存草稿", role: .destructive) {
-                        sourcePreview = nil
-                        removeWordPreview()
-                        workflow.discardDraft(clearDisk: true)
-                    }
-                    .disabled(busy)
+                    Button("清除本机缓存草稿", role: .destructive) { confirmingDraftDiscard = true }
+                        .disabled(busy)
+                        .confirmationDialog("清除本机缓存草稿？", isPresented: $confirmingDraftDiscard, titleVisibility: .visible) {
+                            Button("确认清除", role: .destructive) {
+                                guard !busy else { return }
+                                sourcePreview = nil
+                                removeWordPreview()
+                                workflow.discardDraft(clearDisk: true)
+                            }
+                            Button("保留草稿", role: .cancel) {}
+                        } message: {
+                            Text("未导出的修改将无法恢复。请先确认已保存需要的版本。")
+                        }
                 }
             }
             materialSection
@@ -400,7 +410,7 @@ struct DeepSeekTenderView: View {
             }
         }
         .appList()
-        .scrollDismissesKeyboard(.interactively)
+        .studioEditorKeyboard()
         .navigationTitle("投标草稿")
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $selecting, allowedContentTypes: allowedTypes, onCompletion: pick)

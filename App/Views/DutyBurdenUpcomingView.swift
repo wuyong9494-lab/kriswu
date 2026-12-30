@@ -23,7 +23,9 @@ struct DutyBurdenUpcomingView: View {
         }.sorted { ($0.day, $0.detected) > ($1.day, $1.detected) }
         List {
             Section {
-                LabeledContent("已发布日期", value: "\(next.count - missing.count)/7 天")
+                ProgressView(value: Double(next.count - missing.count), total: Double(next.count)) {
+                    Text("未来 7 天 · 已发布 \(next.count - missing.count) 天")
+                }
                 if !missing.isEmpty {
                     Text("未见已发布排班：" + missing.map(\.dateText).joined(separator: "、"))
                         .font(.footnote).foregroundStyle(.orange)
@@ -33,7 +35,7 @@ struct DutyBurdenUpcomingView: View {
             }
             Section {
                 if runs.isEmpty {
-                    Text("现有记录未检出连续 3 天及以上的在岗安排。")
+                    Text(missing.count == next.count ? "未来 7 天暂无已发布排班，无法判断连续在岗。" : "现有记录未检出连续 3 天及以上的在岗安排。")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(runs) { run in
@@ -93,7 +95,15 @@ struct DutyBurdenUpcomingView: View {
                                 Text("现有记录不足以列出人选。").foregroundStyle(.secondary)
                             }
                             ForEach(review.candidates) { candidate in
-                                LabeledContent(candidate.name, value: "同岗记录 \(candidate.previousPostDay.dateText)")
+                                NavigationLink {
+                                    MemberScheduleView(name: candidate.name)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(candidate.name).font(.body.weight(.medium))
+                                        Text("同岗记录 \(candidate.previousPostDay.dateText)")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                             }
                         } else {
                             Text("没有可确认的单一岗位，无法列出人选。").foregroundStyle(.secondary)

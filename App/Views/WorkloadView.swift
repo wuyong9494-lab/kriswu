@@ -5,6 +5,7 @@ struct WorkloadView: View {
     var embedded: Bool = false
     var onExportChange: ((StatsHubExport) -> Void)? = nil
     @EnvironmentObject private var store: AppStore
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var year = DayKey.today.year
     @State private var month = DayKey.today.month
     @State private var reading = false
@@ -259,18 +260,29 @@ struct WorkloadView: View {
                     Picker("排序", selection: $sort) {
                         ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
                     }
+                } footer: {
+                    if !query.isEmpty {
+                        Text("筛选出 \(matches.count) / \(report.people.count) 人 · 分享与导出仍包含全员")
+                    }
                 }
             }
             if !report.people.isEmpty && matches.isEmpty {
                 AppEmptyStateCard(icon: "magnifyingglass", title: "没有找到匹配的成员", message: "支持姓名或拼音首字母搜索。")
                     .listRowBackground(Color.clear)
+                Button("显示全部成员") {
+                    query = ""
+                    searchFocused = false
+                }
             }
             ForEach(matches, id: \.name) { person in
                 Section {
                     NavigationLink {
                         WorkloadDetailView(name: person.name, days: report.days)
                     } label: {
-                        HStack {
+                        let layout = textSize >= .xLarge
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+                            : AnyLayout(HStackLayout(spacing: 6))
+                        layout {
                             Avatar(name: person.name, size: 30)
                             Text(person.name)
                                 .font(.headline)
@@ -283,7 +295,7 @@ struct WorkloadView: View {
                                     .background((rest < 0 ? DS.Palette.danger : DS.Palette.success).opacity(0.18), in: Capsule())
                                     .foregroundStyle(rest < 0 ? DS.Palette.danger : DS.Palette.success)
                             }
-                            Spacer()
+                            if textSize < .xLarge { Spacer() }
                             WorkPresentPair(work: person.workDays, present: person.presentDays)
                         }
                     }
@@ -350,6 +362,7 @@ private struct FlowChips: View {
 
 /// 某个人每一天怎么算的：日期、网站上的岗位、归到哪一类。
 struct WorkloadDetailView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: AppStore
     let name: String
     let days: [DayKey]
@@ -358,11 +371,14 @@ struct WorkloadDetailView: View {
         let explained = WorkloadCounter.explainedByMonth(name: name, history: store.roster[name] ?? [:], days: days,
                                                          matcher: store.matcher,
                                                          forced: store.rotationMembers?.contains(name) == true, calendar: .app)
+        let detailLayout = textSize >= .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 6))
         List(days.reversed()) { day in
             let raw = store.roster[name]?[day]
             let holiday = ChinaHolidays.isHoliday(day)
             let kind = explained[day]?.kind
-            HStack {
+            detailLayout {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(day.dateText)
                     Text(raw.map(store.matcher.displayName) ?? (holiday ? "网站上没排（法定假日）" : "网站上没排"))
@@ -378,7 +394,7 @@ struct WorkloadDetailView: View {
                             .font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
-                Spacer()
+                if textSize < .xLarge { Spacer() }
                 if store.override(name, day) != nil {
                     Text("手动").font(.caption2).foregroundStyle(.orange)
                 }
@@ -448,6 +464,13 @@ struct RotationMembersView: View {
 
     private var members: [String] { store.settings.scheduleOnlyMembers }
 
+    private var pastedMembers: [String] {
+        var seen = Set<String>()
+        return text.split { $0.isWhitespace || ",，、;；".contains($0) }
+            .map(String.init)
+            .filter { seen.insert($0).inserted }
+    }
+
     var body: some View {
         let zh = Locale(identifier: "zh_CN")
         let names = store.roster.keys.sorted { a, b in
@@ -458,13 +481,20 @@ struct RotationMembersView: View {
             Group {
                 Section {
                     TextField("粘贴名字，用空格、逗号或顿号隔开", text: $text, axis: .vertical)
-                    Button("设为没排班不算上班") {
-                        let parsed = text.split { " ,，、;；\n\t".contains($0) }.map(String.init).filter { !$0.isEmpty }
-                        var seen = Set<String>()
-                        store.settings.scheduleOnlyMembers = parsed.filter { seen.insert($0).inserted }
-                        text = ""
+                        .lineLimit(1...5)
+                    let pasted = pastedMembers
+                    if !pasted.isEmpty {
+                        Text("去重后 \(pasted.count) 人 · " + pasted.joined(separator: "、"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                        ConfirmButton(title: "应用这 \(pasted.count) 人",
+                                      message: "将用粘贴的名单替换现有 \(members.count) 人，调度仍自动计入。", role: nil) {
+                            store.settings.scheduleOnlyMembers = pasted
+                            text = ""
+                        }
+                        .disabled(pasted == members)
+                    } else if !text.isEmpty {
+                        Text("没有识别到姓名，现有名单未更改。").font(.footnote).foregroundStyle(.secondary)
                     }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if !members.isEmpty {
                         ConfirmButton(title: "清空（只留调度）", message: "名单会清空，改成只有调度没排班不算上班。") {
                             store.settings.scheduleOnlyMembers = []
@@ -502,6 +532,7 @@ struct RotationMembersView: View {
         }
         .appList()
         .adminOnly()
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("没排班不算上班的人")
         .navigationBarTitleDisplayMode(.inline)
     }

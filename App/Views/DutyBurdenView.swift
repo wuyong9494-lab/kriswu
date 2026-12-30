@@ -72,6 +72,12 @@ struct DutyBurdenView: View {
                     if members.isEmpty {
                         Text(report.members.isEmpty ? "这 30 天没有可用的人员排班记录。" : "没有符合筛选条件的人员。")
                             .foregroundStyle(.secondary)
+                        if !report.members.isEmpty {
+                            Button("显示所有人员") {
+                                nameQuery = ""
+                                onlyGaps = false
+                            }
+                        }
                     }
                     ForEach(members, id: \.name) { member in
                         NavigationLink {
@@ -83,7 +89,7 @@ struct DutyBurdenView: View {
                         }
                     }
                 } header: {
-                    Text("人员排班（本人置顶 · \(sort.rawValue)）")
+                    Text("人员排班 \(members.count)/\(report.members.count) · 本人置顶 · \(sort.rawValue)")
                 } footer: {
                     Text("人数和记录仅反映本机已有数据。查看个人排班明细可核对日期和原岗位。不会用这些数据评估个人表现。")
                 }
@@ -91,6 +97,7 @@ struct DutyBurdenView: View {
                 Section { SkeletonRows(rows: 6) }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .searchable(text: $nameQuery, prompt: "搜索姓名或拼音")
         .appList()
         .navigationTitle("近 30 天值班负担")
@@ -179,6 +186,7 @@ private struct DutyBurdenDetailView: View {
     let end: DayKey
     let records: [DayKey: String]
     let sources: [DayKey: Provenance]
+    @State private var onlyDuty = false
 
     var body: some View {
         let recorded = member.recordedDates.sorted(by: >)
@@ -186,6 +194,7 @@ private struct DutyBurdenDetailView: View {
         let nightUnknown = Set(member.nightUnknownDates)
         let holiday = Set(member.holidayWorkDates)
         let duty = Set(member.dutyDates)
+        let selected = onlyDuty ? recorded.filter { duty.contains($0) } : recorded
         List {
             Section {
                 LabeledContent("有排班记录", value: "\(recorded.count)/30 天")
@@ -227,10 +236,13 @@ private struct DutyBurdenDetailView: View {
                 }
             }
             Section("逐日证据 · 原始排班") {
-                if recorded.isEmpty {
-                    Text("未保留逐日记录。").foregroundStyle(.secondary)
+                if !recorded.isEmpty {
+                    Toggle("只看值班日", isOn: $onlyDuty)
                 }
-                ForEach(recorded, id: \.self) { day in
+                if selected.isEmpty {
+                    Text(recorded.isEmpty ? "未保留逐日记录。" : "现有记录中没有值班日。").foregroundStyle(.secondary)
+                }
+                ForEach(selected, id: \.self) { day in
                     evidence(day: day, night: nights.contains(day), ambiguous: nightUnknown.contains(day),
                              holiday: holiday.contains(day), duty: duty.contains(day))
                 }

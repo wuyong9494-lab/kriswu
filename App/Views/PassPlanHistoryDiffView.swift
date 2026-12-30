@@ -83,9 +83,12 @@ struct PassPlanHistoryDiffView: View {
         List {
             if let baseline = activeBaseline, let diff {
                 Section {
-                    HStack {
+                    let stacked = textSize >= .xLarge
+                    let comparison = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                        : AnyLayout(HStackLayout(spacing: 8))
+                    comparison {
                         Text("对比基准").foregroundStyle(.secondary)
-                        Spacer()
+                        if !stacked { Spacer() }
                         Picker("基准批次", selection: Binding(
                             get: { selectedBaselineID ?? baseline.id },
                             set: { selectedBaselineID = $0 }
@@ -96,7 +99,9 @@ struct PassPlanHistoryDiffView: View {
                         }
                         .labelsHidden()
                     }
-                    HStack(spacing: 10) {
+                    let columns = Array(repeating: GridItem(.flexible(), spacing: 10),
+                                        count: textSize.isAccessibilitySize ? 1 : stacked ? 2 : 4)
+                    LazyVGrid(columns: columns, spacing: 10) {
                         summaryPill("新增", diff.added.count, DS.Palette.success)
                         summaryPill("调整", diff.modified.count, DS.Palette.warning)
                         summaryPill("取消", diff.removed.count, DS.Palette.danger)
@@ -104,7 +109,10 @@ struct PassPlanHistoryDiffView: View {
                     }
                     .padding(.vertical, 4)
 
-                    if !diff.isEmpty {
+                    if diff.isEmpty {
+                        Label("与所选批次一致，无需重发", systemImage: "checkmark.circle")
+                            .foregroundStyle(DS.Palette.success)
+                    } else {
                         let affected = diff.affectedOperators(rules: rules, batchRoutes: currentBatchRoutes)
                         let sortedOps = affected.sorted()
                         Button {
@@ -166,14 +174,6 @@ struct PassPlanHistoryDiffView: View {
                         }
                     }
                 }
-
-                if diff.isEmpty {
-                    Section {
-                        Text("当前批次与基准批次内容完全一致，无需重发。")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                }
             } else {
                 Section {
                     Text("暂无可对比的历史批次。导入新的数传计划后会自动存档，下次收到调整计划时就能一键看出新增/取消/改时间圈次。")
@@ -207,7 +207,8 @@ struct PassPlanHistoryDiffView: View {
             Text(badge)
                 .font(.subheadline.weight(.heavy).monospaced())
                 .foregroundStyle(color)
-                .frame(width: 18)
+                .frame(minWidth: 18)
+                .accessibilityLabel(badge == "+" ? "新增" : badge == "-" ? "取消" : "调整")
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(row.satellite.isEmpty ? row.satelliteID : row.satellite) · \(row.station)")
                     .font(.subheadline.weight(.semibold))
@@ -216,7 +217,8 @@ struct PassPlanHistoryDiffView: View {
                     .foregroundStyle(.secondary)
                 if let detail {
                     Text(detail)
-                        .font(.caption2)
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(color)
                 }
             }

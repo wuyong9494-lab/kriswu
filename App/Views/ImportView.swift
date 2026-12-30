@@ -6,6 +6,7 @@ struct ImportView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @FocusState private var editingText: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var text: String
     @State private var showingFilePicker = false
     @State private var fileError: String?
@@ -27,18 +28,30 @@ struct ImportView: View {
                 Section {
                     TextEditor(text: $text)
                         .focused($editingText)
-                        .font(.system(.footnote, design: .monospaced))
-                        .frame(minHeight: 120)
+                        .font(.system(.callout, design: .monospaced))
+                        .frame(minHeight: textSize.isAccessibilitySize ? 190 : 132)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
                         .accessibilityLabel("排班内容")
                         .accessibilityIdentifier("duty.import.text")
-                    HStack {
+                    let stacked = textSize >= .xxLarge
+                    let actions = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+                    actions {
                         Button {
-                            if let s = UIPasteboard.general.string { text = s }
+                            guard let value = UIPasteboard.general.string,
+                                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                                fileError = "未读取到排班文字，已保留当前内容。"
+                                return
+                            }
+                            fileError = nil
+                            text = value
+                            editingText = false
                         } label: { Label("粘贴", systemImage: "doc.on.clipboard") }
-                        Spacer()
-                        Button { showingFilePicker = true } label: { Label("选择文件", systemImage: "folder") }
+                        if !stacked { Spacer() }
+                        Button { editingText = false; showingFilePicker = true } label: { Label("选择文件", systemImage: "folder") }
                     }
                     .buttonStyle(.borderless)
+                    .controlSize(.large)
                     if let fileError {
                         AppErrorBannerCard(message: fileError)
                     }
@@ -57,8 +70,10 @@ struct ImportView: View {
                         Section("导入预览") {
                             LabeledContent(result.format.rawValue, value: "\(result.entries.count) 天")
                             if let range = result.range {
-                                Text("导入后会替换 \(range.lowerBound.dateText) 至 \(range.upperBound.dateText) 的旧排班。")
-                                    .font(DS.Font.body)
+                                Label("将替换 \(range.lowerBound.dateText) 至 \(range.upperBound.dateText) 的旧排班",
+                                      systemImage: "arrow.triangle.2.circlepath")
+                                    .font(DS.Font.body).foregroundStyle(DS.Palette.warning)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             AppPrimaryCTA(title: "导入这 \(result.entries.count) 天排班", icon: "square.and.arrow.down") {
                                 store.apply(result)

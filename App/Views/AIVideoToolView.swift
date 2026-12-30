@@ -361,8 +361,8 @@ struct AIVideoToolView: View {
                                                     .fill(badge.status == "完成" ? Color.green : (badge.status == "失败" ? Color.red : DS.Palette.accent))
                                                     .frame(width: 7, height: 7)
                                                 Text("\(badge.model) · \(badge.status)")
-                                                    .font(.caption2.weight(.medium))
-                                                    .lineLimit(1)
+                                                    .font(.footnote.weight(.medium))
+                                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                             }
                                             .padding(.horizontal, 9)
                                             .padding(.vertical, 5)
@@ -422,6 +422,7 @@ struct AIVideoToolView: View {
                 .zIndex(5)
             }
         }
+        .studioEditorKeyboard()
         .navigationTitle("视频")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(WuMindStudioTheme.cinemaBG, for: .navigationBar)
@@ -736,15 +737,18 @@ struct AIVideoToolView: View {
 
                 Section("首尾帧与音效") {
                     Toggle("生成原生音效 / 环境音", isOn: $nativeAudioEnabled)
-                    TextField("尾帧画面引导（可选，如：最终定格在夕阳海面全景）", text: $tailFrameHint, axis: .vertical)
-                        .lineLimit(2...3)
+                    TextField("尾帧画面引导（可选）", text: $tailFrameHint, axis: .vertical)
+                        .lineLimit(2...6)
+                        .accessibilityHint("描述最后一个画面，例如定格在夕阳下的海面。")
                 }
 
                 Section("反向提示词（避免元素）") {
                     TextField("例如：抖动闪烁、畸形人物、水印字幕", text: $negativePrompt, axis: .vertical)
-                        .lineLimit(2...3)
+                        .lineLimit(2...6)
+                        .accessibilityLabel("画面中需要避免的元素")
                 }
             }
+            .studioEditorKeyboard()
             .navigationTitle("高级视频设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -913,7 +917,7 @@ struct AIVideoToolView: View {
                 Text("\(clip.modelName) · \(clip.aspect.displayLabel) · \(clip.duration)s · \(String(format: "%.1fs", clip.elapsedSeconds))")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 Spacer()
             }
 
@@ -2077,8 +2081,7 @@ struct WuMindVideoGenerationStage: View {
                     Text("任务号 " + jobID)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .accessibilityIdentifier("wumind.video.stage.jobID")
                 }

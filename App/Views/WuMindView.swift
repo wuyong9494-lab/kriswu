@@ -2129,6 +2129,7 @@ private struct WuMindTurnAssistantSectionView: View {
 }
 
 private struct WuMindTurnStatusRowView: View {
+    @Environment(\.dynamicTypeSize) private var statusTypeSize
     let turn: WuMindTurn
     let isGenerating: Bool
     let liveElapsedSeconds: Int
@@ -2140,10 +2141,13 @@ private struct WuMindTurnStatusRowView: View {
     var body: some View {
         // Reference-Recording Single Shared Inline Status Row (real event-driven: searching -> reading -> agent)
         if isGenerating, turn.chatBuildWorkID != nil {
-            HStack(spacing: 8) {
+            let statusLayout = statusTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 8))
+            statusLayout {
                 ProgressView().controlSize(.small)
                 Text(activeInlineText ?? "正在准备构建")
-                    .lineLimit(1)
+                    .lineLimit(statusTypeSize.isAccessibilitySize ? nil : 2)
                     .truncationMode(.tail)
                 Text("· \(max(1, liveElapsedSeconds)) 秒")
                     .monospacedDigit()
@@ -2538,6 +2542,7 @@ private struct WuMindTurnFailedFooterView: View {
 }
 
 private struct WuMindTurnComparisonCardView: View {
+    @Environment(\.dynamicTypeSize) private var comparisonSize
     let turn: WuMindTurn
     let comp: WuMindComparisonResult
     let horizontalSizeClass: UserInterfaceSizeClass?
@@ -2561,7 +2566,7 @@ private struct WuMindTurnComparisonCardView: View {
                         Text("\(comp.mode.title) · \(comp.modelLabel)")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.primary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                         if comp.adopted {
                             Text("已采纳")
                                 .font(.system(size: 9.5, weight: .bold))
@@ -2574,13 +2579,12 @@ private struct WuMindTurnComparisonCardView: View {
                     Text(comp.channelLabel + (comp.costYuan.map { String(format: " · 扣费 ¥%.4f", $0) } ?? ""))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
             }
 
-            if horizontalSizeClass == .regular && comp.mode == .independentCompare {
+            if horizontalSizeClass == .regular && !comparisonSize.isAccessibilitySize && comp.mode == .independentCompare {
                 // iPad / wide viewport: true side-by-side comparison!
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -2617,14 +2621,17 @@ private struct WuMindTurnComparisonCardView: View {
                 }
             } else {
                 if comp.mode == .independentCompare {
-                    HStack(spacing: 6) {
+                    let buttons = comparisonSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                        : AnyLayout(HStackLayout(spacing: 6))
+                    buttons {
                         Button {
                             showingPrimaryInCompactCompare = false
                         } label: {
                             Text("\(comp.modelLabel)（对比版）")
                                 .font(.caption2.weight(.bold))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
+                                .frame(minHeight: 44)
                                 .background(!showingPrimaryInCompactCompare ? compProvider.brandColor.opacity(0.16) : Color.clear, in: Capsule())
                                 .foregroundStyle(!showingPrimaryInCompactCompare ? compProvider.brandColor : .secondary)
                         }
@@ -2635,7 +2642,7 @@ private struct WuMindTurnComparisonCardView: View {
                             Text("\(turn.modelLabel)（主答）")
                                 .font(.caption2.weight(.bold))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
+                                .frame(minHeight: 44)
                                 .background(showingPrimaryInCompactCompare ? turn.provider.brandColor.opacity(0.16) : Color.clear, in: Capsule())
                                 .foregroundStyle(showingPrimaryInCompactCompare ? turn.provider.brandColor : .secondary)
                         }
@@ -3213,6 +3220,8 @@ struct WuMindCompareTurnSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var mode: WuMindComparisonResult.Mode = .crossReview
     @State private var runningTargetID: String? = nil
+    @State private var selectedTarget: WuMindStore.ComparisonTarget?
+    @Environment(\.dynamicTypeSize) private var choiceSize
     @State private var errorMessage: String? = nil
 
     private var targets: [WuMindStore.ComparisonTarget] {
@@ -3228,7 +3237,7 @@ struct WuMindCompareTurnSheet: View {
                             Text(item.title).tag(item)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .studioChoiceStyle()
                     Text(mode.subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -3248,9 +3257,12 @@ struct WuMindCompareTurnSheet: View {
                     } else {
                         ForEach(targets) { target in
                             Button {
-                                runCompare(target)
+                                selectedTarget = target
                             } label: {
-                                HStack(spacing: 10) {
+                                let layout = choiceSize.isAccessibilitySize
+                                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                    : AnyLayout(HStackLayout(spacing: 10))
+                                layout {
                                     Image(systemName: target.provider.iconName)
                                         .font(.caption.weight(.bold))
                                         .foregroundStyle(.white)
@@ -3263,8 +3275,7 @@ struct WuMindCompareTurnSheet: View {
                                         Text(target.channelLabel + (target.priceNote.map { " · \($0)" } ?? ""))
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                     Spacer()
                                     if runningTargetID == target.id {
@@ -3297,6 +3308,22 @@ struct WuMindCompareTurnSheet: View {
                 }
             }
             .appList()
+            .alert(item: $selectedTarget) { target in
+                let data = mode == .crossReview ? "本轮问题、主答和共享材料" : "本轮问题及近期对话"
+                let channel = store.destinationLabel(for: target.channel, provider: target.provider)
+                let price = target.priceNote ?? "本次调用可能产生费用。"
+                return Alert(title: Text("使用 \(target.displayName) 进行\(mode.title)？"),
+                             message: Text("将通过\(channel)发送\(data)及相关指令。\n\(price)"),
+                             primaryButton: .default(Text("确认发送")) {
+                                 guard targets.contains(target) else {
+                                     errorMessage = "模型或价格已变化，请重新选择。"
+                                     return
+                                 }
+                                 runCompare(target)
+                             },
+                             secondaryButton: .cancel(Text("取消")))
+            }
+            .onChange(of: store.currentStorageOwnerID) { _ in selectedTarget = nil; dismiss() }
             .navigationTitle("同题对比与交叉复核")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
