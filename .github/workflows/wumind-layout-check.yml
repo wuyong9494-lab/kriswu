@@ -262,7 +262,7 @@ jobs:
             tests+=(DeepSeekChatNavigationTests/testWideLauncherAndWorkbenchArrangeTheirContentSideBySide)
           fi
           python3 scripts/wumind_xctest.py --target ArenaFlowTests "${tests[@]}"
-          site_tests=(WuMindFlagshipAcceptanceTests WuMindLiveAcceptanceTests YongLiveCallLifecycleTests
+          site_tests=(YongDepartmentReadTests WuMindFlagshipAcceptanceTests WuMindLiveAcceptanceTests YongLiveCallLifecycleTests
                       WuMindViewTypeDepthTests YongEditingPackageTests)
           if [[ "$SUITE" == "chat" || "$SUITE" == "release" ]]; then
             python3 scripts/wumind_xctest.py --target SiteTests "${site_tests[@]}"

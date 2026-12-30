@@ -23,10 +23,15 @@ final class WeeklyPlannerWorkspace: ObservableObject {
     // work edit also changes lastSync, but says nothing about membership.
     private var membershipCheckedAt = Date()
 
-    func confirmHoursMembership() async -> Bool {
+    func confirmHoursMembership(refresh: Bool = false) async -> Bool {
         guard hoursDepartmentID != nil, app.dutyAdminLoginID != nil else { return false }
         let age = Date().timeIntervalSince(membershipCheckedAt)
-        if age >= 0 && age < 600 { return true }
+        if !refresh && age >= 0 && age < 600 { return true }
+        if refresh, let connection = client as? SatOpsPlannerClient {
+            guard !isSyncingWeeklyPlanner else { return false }
+            await connection.requireFreshMembership()
+            guard !Task.isCancelled, hoursDepartmentID != nil, app.dutyAdminLoginID != nil else { return false }
+        }
         guard await refreshWeeklyPlanner(silent: true) else { return false }
         return hoursDepartmentID != nil && app.dutyAdminLoginID != nil
     }

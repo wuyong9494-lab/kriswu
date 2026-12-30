@@ -12,6 +12,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / "docs/Yong-page-inventory.csv"
 ROUTES = {
+    'YongIdentityView':'WuMind → 我的 → 账号与数据',
+    'DutyCityWeather':'值班 → 今天 → 城市天气',
+    'DutyStationOverview':'值班 → 发数传计划 → 地面站与运营商 → 地面站位置',
+    'DutyTrendPanel':'值班 → 全部功能 → 全年统计 → 趋势对比',
     'WeeklyDecisionsView':'值班 → 部门周工作台 → 周例会 → 记录例会结论',
     'WeeklyBriefLine':'值班 → 部门周工作台 → 更多 → 制作周报与 PPT → 已选工作 → 预览摘要',
     'WeeklyBriefView':'值班 → 部门周工作台 → 更多 → 制作周报与 PPT',
@@ -83,6 +87,8 @@ KINDS = {
 }
 # Independent layout states rendered without a sheet or navigation link.
 STATES = {
+    'YongIdentityView':['核验当前账号','验证本人并重新连接','加密备份与设备配对'],
+    'DutyCityWeather':['关闭天气','选择城市'],
     'DutyHoursView':['历史月份','导入其他月份原表','首次连接','本机任务','创建重试'],
     'HoursProjectSheet':['已交','全部','新增项目','离职','需核对','原表预览'],
     'HoursMemberSheet':['项目明细','退回重填','核对通过','撤销核对','未交或已退回'],
@@ -384,6 +390,7 @@ LABELS = {
     'WuMindWorkbenchTaskQueueSectionView':'工作台任务', 'WuMindWorkListCardView':'作品行',
 }
 EXTRA_ROUTES = [
+    ('账号与数据','值班 → 设置 → 账号与数据','YongIdentityView'),
     ('微信试填汇总','Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总', 'HoursProjectSheet'),
     ('导出模拟 Excel','Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总 → 导出模拟 Excel', 'HoursProjectSheet'),
     ('分享试填链接','Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总 → 分享试填链接', 'HoursProjectSheet'),
@@ -415,6 +422,25 @@ TITLE = re.compile(r'\.navigationTitle\s*\(\s*"([^"\n]{1,48})"')
 def clean_text(text):
     val = re.sub(r'\\\([^)]*\)', '…', text).strip()
     return re.sub(r'\s+', ' ', val)[:54]
+
+CHANGES.update({
+    'YongIdentityView':'核验现有登录、部门审批和收表权限。仅允许验证后连接本机已有凭据',
+    'DutyCityWeather':'选择城市后才联网，按半小时缓存，不申请定位',
+    'DutyStationOverview':'手动录入本机位置，主动打开地图，坐标不随规则复制',
+    'DutyTrendPanel':'按月或季度比较两位成员，未发布月份留空',
+    'TodayView':'同步状态、交接倒计时及可排序的常用入口',
+    'CalendarView':'月、周和时间轴切换，保留班次与日期入口',
+    'HoursHistoryOverview':'全年月历、历史进度和按月导入',
+    'HoursPreview':'匹配目标月份，核对工时与跨月人员和项目变动',
+    'HoursMonthStrip':'任务月份切换和历史回看',
+    'WuMindSyncSheet':'完整导出、合并前核对账号和容量、配对前确认',
+    'WuMindTranscriptView':'超长对话按需加载，保留目录定位与上次阅读位置',
+    'WuMindShortDramaView':'配置对应服务商、费用提示和逐镜头查询原任务',
+    'WuMindPPTStudioView':'本地模板、编辑表格与导出淡入效果',
+    'WuMindSpatial3DStudioView':'三种航天场景预设与三维模型导出',
+    'AILiveCallView':'通话音频设备切换',
+    'DiagnosticsView':'仅复制检查项和结果，剪贴板限时保留',
+})
 
 def inventory():
     # project.yml excludes Duel*.swift from ShiftReminder (BladeRift target).
@@ -502,7 +528,7 @@ def inventory():
         if re.search(r'\b(?:isLoggedIn|isSignedIn|hasSession|managedSessionToken)\b',body): flags.append('登录分支')
         if '.preferredColorScheme(' in body: flags.append('指定主题')
         if name.startswith('WuMindAdmin') or title in ('管理员后台','管理员工具'): flags.append('管理员')
-        if name in ('HoursAdminUnlock','DutyHoursView','HoursPreview','HoursDetail','HoursMemberSheet','HoursSummarySheet','HoursProjectSheet','HoursReminderSheet','HoursArchiveSheet'): flags.append('值班管理员及已批准部门账号，读取本人任务需服务授权')
+        if name in ('HoursAdminUnlock','HoursHistoryOverview','HoursMonthStrip','DutyHoursView','HoursPreview','HoursDetail','HoursMemberSheet','HoursSummarySheet','HoursProjectSheet','HoursReminderSheet','HoursArchiveSheet'): flags.append('值班管理员及已批准部门账号，读取本人任务需服务授权')
         if 'WeeklyPermissions' in body: flags.append('部门权限分支')
         if src in feature_roles: flags.append('管理员' if feature_roles[src]=='admin' else '管理者及以上')
         if kind=='深链' and not path.startswith('shiftreminder://wumind/'): flags.append('内部身份')
@@ -537,6 +563,7 @@ def inventory():
         ('ShiftWidget','小组件','今日排班','主屏幕或锁屏 → 排班','锁屏收起班组，轻点打开当天'),
         ('WeekWidget','小组件','本周排班','主屏幕 → 本周排班','个人班次按系统隐私策略遮蔽'),
         ('NextDutyWidget','小组件','下次遥测','主屏幕或锁屏 → 下次遥测','锁屏收起队列详情'),
+        ('PassCountdownWidget','小组件','过境倒计时','主屏幕或锁屏 → 过境倒计时','仅同步本机计划时间，默认隐藏锁屏详情，过期提示刷新'),
         ('CaptureWidget','小组件','快捷记录','主屏幕 → 快捷记录','待办标题按系统隐私策略遮蔽'),
         ('TeamDutyWidget','小组件','团队遥测','主屏幕或锁屏 → 团队遥测','锁屏默认隐藏同事姓名'),
         ('WuMindQuickWidget','小组件','WuMind 快捷入口','主屏幕或锁屏 → WuMind','锁屏默认隐藏作品名与对话数'),
@@ -547,6 +574,8 @@ def inventory():
         ('SyncControl','控制中心','同步排班','控制中心 → 同步排班','复用变更确认与失败提示'),
     ]:
         source = 'TenderShareExtension/ShareViewController.swift' if kind=='分享扩展' else 'Widget/ShiftWidget.swift'
+        if name == 'PassCountdownWidget':
+            source = 'Widget/PassCountdownWidget.swift'
         swift = (ROOT / source).read_text()
         signature = re.search(r'\b(?:struct|class) '+name+r'\b', swift)
         if not signature:

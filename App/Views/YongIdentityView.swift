@@ -9,6 +9,7 @@ struct YongIdentityView: View {
     @Environment(\.scenePhase) private var phase
     @State private var requested = ""
     @State private var checking = false
+    @State private var reconnectTarget: String?
     @State private var status: String?
     @State private var showBackup = false
     @State private var check: Task<Void, Never>?
@@ -94,7 +95,14 @@ struct YongIdentityView: View {
         .sheet(isPresented: $showBackup) { WuMindSyncSheet(store: wallet) }
         .onDisappear { reset() }
         .onChange(of: phase) { if $0 == .background { reset() } }
-        .onChange(of: wallet.managedSessionID) { _ in reset() }
+        .onChange(of: wallet.managedSessionID) { _ in
+            if reconnectTarget == id {
+                reconnectTarget = nil
+                requested = ""
+            } else {
+                reset()
+            }
+        }
         .onChange(of: app.dutyAdminLoginID) { _ in reset() }
         .onChange(of: identity.isExternalRestricted) { _ in reset() }
     }
@@ -105,6 +113,7 @@ struct YongIdentityView: View {
         checking = false
         status = nil
         requested = ""
+        reconnectTarget = nil
     }
 
     private func verify(restore: Bool = false) {
@@ -114,6 +123,7 @@ struct YongIdentityView: View {
         let start = UUID()
         attempt = start
         let number = "WM-" + requested
+        reconnectTarget = restore && id != number ? number : nil
         check = Task { @MainActor in
             defer { if attempt == start { checking = false } }
             do {
@@ -130,8 +140,14 @@ struct YongIdentityView: View {
                     status = "内置账号已核验。请在部门周工作台登录已获批的部门账号。"
                     return
                 }
-                guard await workspace.confirmHoursMembership(), attempt == start,
-                      workspace === app.department.approvedWorkspace else { throw DutyHoursCollection.Failure.permission }
+                guard await workspace.confirmHoursMembership(refresh: true) else {
+                    if attempt == start && !Task.isCancelled {
+                        status = "内置账号已核验。部门审批未能重新确认，请刷新周工作台后重试。"
+                    }
+                    return
+                }
+                guard attempt == start, !Task.isCancelled, workspace === app.department.approvedWorkspace,
+                      workspace.hoursDepartmentID == department else { throw DutyHoursCollection.Failure.permission }
                 let connection = try DutyHoursConnection(department: department, workspace: workspace)
                 try await connection.verifyAccess()
                 try connection.validate()
@@ -139,6 +155,7 @@ struct YongIdentityView: View {
                 status = "账号、部门审批与收表权限均已通过核验。"
             } catch {
                 guard attempt == start, !Task.isCancelled else { return }
+                reconnectTarget = nil
                 if let reason = error as? DutyHoursCollection.Failure { status = reason.rawValue }
                 else if error is URLError { status = "暂时无法联网，请检查网络后重试。已保留本机数据。" }
                 else { status = "核验未完成。请解锁设备、确认账号和连接后重试。未更改原账号授权。" }

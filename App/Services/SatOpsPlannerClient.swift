@@ -34,6 +34,11 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
         checkedBootstrap = nil
     }
 
+    // Explicit permission checks must request a fresh document, even within the auto-refresh window.
+    func requireFreshMembership() {
+        invalidateBootstrap()
+    }
+
     init(protocolClasses: [AnyClass]? = nil) {
         self.protocolClasses = protocolClasses
     }
@@ -129,16 +134,20 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
         guard session === current else { throw CancellationError() }
         do {
             let snapshot = try SatOpsPayload.decodeBootstrap(data, expectedUserID: subject)
-            snapshotVerified = snapshot.currentProfile?.approved == true
+            snapshotVerified = snapshot.currentProfile.map { $0.approved && $0.active && !$0.deleted } ?? false
+            if !snapshotVerified { checkedBootstrap = nil }
             return snapshot
         } catch SatOpsPayloadError.passwordChangeRequired {
             snapshotVerified = false
+            checkedBootstrap = nil
             passwordChangeRequired = true
             throw SatOpsPayloadError.passwordChangeRequired
         } catch SatOpsPayloadError.unauthenticated {
             clearSession()
             throw WorkBuddyPlannerError.sessionExpired
         } catch {
+            snapshotVerified = false
+            checkedBootstrap = nil
             throw WorkBuddyPlannerError.decodingError("部门工作台数据格式异常，请刷新后再试")
         }
     }
@@ -324,11 +333,9 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
                 return previous.body
             }
             checkedBootstrap = nil
-            // Only retain a fully decoded response for this exact department identity.
-            if code == 200, let subject, data.count <= 4 * 1024 * 1024,
-               let validator = DutyReadPolicy.validator(http.value(forHTTPHeaderField: "ETag")),
-               let decoded = try? SatOpsPayload.decodeBootstrap(data, expectedUserID: subject),
-               let profile = decoded.currentProfile, profile.approved, profile.active, !profile.deleted {
+            // No suspension before fetchSnapshot validates the subject and approval.
+            if code == 200, data.count <= 4 * 1024 * 1024,
+               let validator = DutyReadPolicy.validator(http.value(forHTTPHeaderField: "ETag")) {
                 checkedBootstrap = (validator, data)
             }
         }

@@ -290,6 +290,7 @@ struct DutyHoursConnection: Sendable {
         guard stillAuthorized() else { throw HoursError.permission }
         guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
               WuMindStore.shared.managedSessionID == session,
+              WuMindStore.shared.managedSessionToken == token,
               WuMindStore.shared.gatewayBaseURL == origin else { throw HoursError.account }
     }
 
