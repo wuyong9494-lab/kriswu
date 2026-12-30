@@ -18,7 +18,7 @@ from wumind_testflight import (ENROLLED_POLICY, GATEWAY_ADMIN_POLICY, FlightErro
                                validate_health, validate_config)
 
 BUNDLE = Path(__file__).resolve().parents[1] / "Services/WuMindGateway/Testing-5dd01aa.txt"
-DIGEST = "4ef1f5fe96af6d7f034d63dd57ef48363ec8ad64a7057298e3a73b8a757b2d0a"
+DIGEST = "ccaeeebbac5a0b2050142748e8f9402b93c9e3a1f1697332fbf4e002a6d74bc8"
 API = "https://api.cloudflare.com/client/v4"
 TAG = "WuMind Testing " + DIGEST[:16]
 SIGNER = "DUTY_HOURS_SIGNING_KEY_V1"
@@ -35,6 +35,9 @@ def organizer_policy(target, allow_new_selector=False):
     require(len(names) == len(target.bindings), "Duplicate test Worker bindings.")
     if SELECTOR in names:
         require(names[SELECTOR] == "plain_text", "Unexpected hours policy binding type.")
+    if "DUTY_HOURS_EXTRA_ORGANIZER" in names:
+        require(names["DUTY_HOURS_EXTRA_ORGANIZER"] == "secret_text" and "DUTY_HOURS_ADMIN_IDS" in names,
+                "Additional organizer requires a secret and a primary roster.")
     if "DUTY_HOURS_ADMIN_IDS" in names:
         require(names["DUTY_HOURS_ADMIN_IDS"] == "secret_text",
                 "Hours organizers must be configured as a Secret.")

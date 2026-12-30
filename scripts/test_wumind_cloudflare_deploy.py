@@ -31,6 +31,14 @@ class DeploymentTests(unittest.TestCase):
         self.config = {"appleIAPProductionEnabled": False, "searchConfigured": True}
         self.policy = {"organizerPolicy": "enrolled-v1"}
 
+    def test_extra_organizer_requires_primary_secret_and_protected_storage(self):
+        extra = ("DUTY_HOURS_EXTRA_ORGANIZER", "secret_text")
+        valid = replace(self.target, bindings=self.target.bindings | {extra})
+        self.assertEqual(deploy.organizer_policy(valid), deploy.ENROLLED_POLICY)
+        for invalid in (frozenset({extra}), self.target.bindings | {(extra[0], "plain_text")}):
+            with self.assertRaises(FlightError):
+                deploy.organizer_policy(replace(self.target, bindings=invalid), allow_new_selector=True)
+
     def test_only_two_pinned_write_urls(self):
         path = deploy.API + deploy.script_path(self.account)
         for tail in ("/versions?bindings_inherit=strict", "/deployments"):

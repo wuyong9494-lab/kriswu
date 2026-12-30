@@ -95,6 +95,38 @@ test("hours grants require a signed-in enrolled internal account", async t => {
   assert.equal((await worker.fetch(new Request(origin + "/v1/hours/wx-issuer", { method: "POST" }), env)).status, 405);
 });
 
+test("the extra Testing organizer gets independent grants only alongside a valid primary roster", async t => {
+  const { sqlite, env, send, sha } = wxFixture(t);
+  const token = crypto.randomUUID();
+  sqlite.prepare("INSERT INTO users(id,token_hash,registered_role) VALUES(?,?,?)")
+    .run("WM-000002", sha(token), "user");
+  const extra = () => send(undefined, { authorization: "Bearer " + token });
+  const owner = async response => {
+    assert.equal(response.status, 200);
+    const { grant } = await response.json();
+    return JSON.parse(Buffer.from(grant.split(".")[0], "base64url")).owner;
+  };
+  for (const value of ["", "*", "wm-000002", "WM-000002,WM-000003", "WM-000003", ["WM-000002"]]) {
+    env.DUTY_HOURS_EXTRA_ORGANIZER = value;
+    assert.equal((await extra()).status, 403);
+    assert.equal((await send()).status, 200);
+  }
+  env.DUTY_HOURS_EXTRA_ORGANIZER = "WM-000002";
+  assert.equal(await owner(await send()), sha("hours-wx-collect:WM-000001"));
+  assert.equal(await owner(await extra()), sha("hours-wx-collect:WM-000002"));
+  sqlite.prepare("UPDATE users SET registered_role='externalUser' WHERE id='WM-000002'").run();
+  assert.equal((await extra()).status, 403);
+  env.DUTY_HOURS_AUTH_MODE = "gateway-admin-v1";
+  env.ADMIN_SECRET = crypto.randomUUID();
+  env.DUTY_HOURS_ADMIN_IDS = "*";
+  for (const missing of [false, true]) {
+    if (missing) delete env.DUTY_HOURS_ADMIN_IDS;
+    assert.deepEqual(await (await call(env, "/v1/hours/ready")).json(), { organizerPolicy: "unavailable" });
+    assert.equal((await send()).status, 503);
+    assert.equal((await extra()).status, 503);
+  }
+});
+
 test("hours grant validation bounds streamed bytes, validates fields and fails closed on signing errors", async t => {
   const { env, input, send } = wxFixture(t);
   const json = JSON.stringify(input);
@@ -337,6 +369,15 @@ test("Only the test Worker handles hours, with owner auth and no billing calls",
   const secondHash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(second));
   sqlite.prepare("INSERT INTO users(id,token_hash) VALUES(?,?)").run("WM-000002", Buffer.from(secondHash).toString("hex"));
   assert.equal((await api("status",{id},second)).status,404);
+  env.DUTY_HOURS_ADMIN_IDS = "WM-000001";
+  env.DUTY_HOURS_EXTRA_ORGANIZER = "WM-000002";
+  assert.equal((await api("access",{},second)).status,200);
+  assert.equal((await api("status",{id},second)).status,404);
+  const nextID = "e".repeat(32);
+  assert.equal((await api("create",{...invite,id:nextID},second)).status,200);
+  assert.equal((await api("status",{id:nextID},token)).status,404);
+  delete env.DUTY_HOURS_EXTRA_ORGANIZER;
+  assert.equal((await api("access",{},second)).status,403);
   const summary = await (await api("status",{id},token)).json();
   assert.deepEqual(summary.members[0].values,[[22]]);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM ledger").get().n,0);

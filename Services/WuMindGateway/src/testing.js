@@ -24,13 +24,16 @@ function hoursOrganizers(env) {
   if (typeof env.DUTY_HOURS_ADMIN_IDS !== "string") return null;
   const ids = env.DUTY_HOURS_ADMIN_IDS.split(",").map(s => s.trim());
   if (!ids.every(id => /^WM-[0-9]{6}$/.test(id))) return null;
+  // Optional single-account addition. Never replace or bypass the primary roster.
+  const extra = env.DUTY_HOURS_EXTRA_ORGANIZER;
+  if (typeof extra === "string" && /^WM-[0-9]{6}$/.test(extra)) ids.push(extra);
   return new Set(ids);
 }
 
 // Only an explicit opt-in on the isolated Worker enables administrator proofs.
 // An existing roster (including an invalid or empty one) always takes precedence.
 function hoursPolicy(env, admins) {
-  if (Object.hasOwn(env, "DUTY_HOURS_ADMIN_IDS")) return admins ? "enrolled-v1" : "unavailable";
+  if (Object.hasOwn(env, "DUTY_HOURS_ADMIN_IDS") || Object.hasOwn(env, "DUTY_HOURS_EXTRA_ORGANIZER")) return admins ? "enrolled-v1" : "unavailable";
   if (env.DUTY_HOURS_AUTH_MODE === "gateway-admin-v1" &&
       typeof env.ADMIN_SECRET === "string" && env.ADMIN_SECRET.trim().length >= 16) return "gateway-admin-v1";
   return "unavailable";
