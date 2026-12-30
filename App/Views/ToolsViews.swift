@@ -837,12 +837,42 @@ struct YearStatsView: View {
 struct DutyForecastView: View {
     var embedded: Bool = false
     @EnvironmentObject private var store: AppStore
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var onlyPublished = false
     @State private var forecastList: [DutyForecast]? = nil
     @State private var myTurn: AppStore.DutyTurn? = nil
 
     var body: some View {
         let today = DayKey.today
+        Group {
+            if embedded {
+                content(today)
+            } else {
+                // A pushed detail owns the bottom edge, including during the push animation.
+                content(today)
+                    .environment(\.floatingTabBarTop, CGFloat.infinity)
+                    .hidesFloatingTabBar()
+            }
+        }
+        .navigationTitle(embedded ? "统计与洞察" : "遥测轮转雷达")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: "\(store.dataRevision)-\(today)") { await update(today) }
+    }
+
+    @ViewBuilder private func content(_ today: DayKey) -> some View {
+        if forecastList == nil {
+            // A single stable placeholder. Avoid a self-sizing List and 15 repeating
+            // animations while the navigation bar and accessibility text are laying out.
+            Label("正在核对轮转顺序…", systemImage: "clock")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AppBackground())
+        } else {
+            forecast(today)
+        }
+    }
+
+    private func forecast(_ today: DayKey) -> some View {
         List {
             if let turn = myTurn {
                 Section {
@@ -850,7 +880,10 @@ struct DutyForecastView: View {
                         HStack(spacing: DS.Space.s) {
                             IconBadge(icon: "antenna.radiowaves.left.and.right", color: DS.Palette.vivid[1], size: 42)
                             VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
+                                let labels = textSize.isAccessibilitySize
+                                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                    : AnyLayout(HStackLayout(spacing: 6))
+                                labels {
                                     Text(turn.scheduled ? "网站已正式排班" : "遥测轮转雷达推算")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.secondary)
@@ -941,8 +974,6 @@ struct DutyForecastView: View {
                             }
                         }
                     }
-                } else {
-                    SkeletonRows(rows: 5)
                 }
             } header: {
                 Text("全员轮转队列（按预计日期排序）")
@@ -951,31 +982,31 @@ struct DutyForecastView: View {
             }
         }
         .appList()
-        .navigationTitle(embedded ? "统计与洞察" : "遥测轮转雷达")
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(store.dataRevision)-\(today)") {
-            await store.warmRotation()
-            guard !Task.isCancelled else { return }
-            let rot = store.dutyRotation(forecastDays: 60)
-            let roster = store.roster
-            let matcher = store.matcher
-            let turn = store.myDutyTurn(computeIfNeeded: true)
-            let computed = await Task.detached(priority: .userInitiated) {
-                var next: [String: DayKey] = [:]
-                for f in rot?.forecast ?? [] where f.day >= today && next[f.name] == nil { next[f.name] = f.day }
-                let rawList = DutyForecaster.forecast(roster: roster, today: today, matcher: matcher, calendar: .app)
-                    .map { f -> DutyForecast in
-                        var copy = f
-                        copy.predicted = copy.scheduled ?? next[copy.name]
-                        return copy
-                    }
-                let never = DayKey(year: 9999, month: 12, day: 31)
-                return rawList.sorted { ($0.predicted ?? never, $0.name) < ($1.predicted ?? never, $1.name) }
-            }.value
-            guard !Task.isCancelled else { return }
-            self.myTurn = turn
-            self.forecastList = computed
-        }
+        .accessibilityIdentifier("duty.forecast.ready")
+    }
+
+    private func update(_ today: DayKey) async {
+        await store.warmRotation()
+        guard !Task.isCancelled else { return }
+        let rot = store.rotationReady ? store.dutyRotation(forecastDays: 60) : nil
+        let roster = store.roster
+        let matcher = store.matcher
+        let turn = store.myDutyTurn(computeIfNeeded: false)
+        let computed = await Task.detached(priority: .userInitiated) {
+            var next: [String: DayKey] = [:]
+            for f in rot?.forecast ?? [] where f.day >= today && next[f.name] == nil { next[f.name] = f.day }
+            let rawList = DutyForecaster.forecast(roster: roster, today: today, matcher: matcher, calendar: .app)
+                .map { f -> DutyForecast in
+                    var copy = f
+                    copy.predicted = copy.scheduled ?? next[copy.name]
+                    return copy
+                }
+            let never = DayKey(year: 9999, month: 12, day: 31)
+            return rawList.sorted { ($0.predicted ?? never, $0.name) < ($1.predicted ?? never, $1.name) }
+        }.value
+        guard !Task.isCancelled else { return }
+        self.myTurn = turn
+        self.forecastList = computed
     }
 
     private func upcomingAwayTag(for name: String, from today: DayKey) -> String? {
@@ -992,8 +1023,11 @@ struct DutyForecastView: View {
 
     private func row(_ f: DutyForecast, today: DayKey) -> some View {
         let isMe = store.isMe(f.name)
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
         return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+            layout {
                 Avatar(name: f.name, size: 28)
                 Text(f.name)
                     .font(DS.Font.headline)
@@ -1001,7 +1035,7 @@ struct DutyForecastView: View {
                 if isMe {
                     Chip(text: "我", color: DS.Palette.accent)
                 }
-                Spacer()
+                if !textSize.isAccessibilitySize { Spacer() }
                 if let s = f.scheduled {
                     Text(s == today ? "今天已排" : "已排 \(s.dateText)")
                         .font(.subheadline.weight(.semibold))

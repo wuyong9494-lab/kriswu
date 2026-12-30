@@ -99,6 +99,13 @@ final class DutyPageReviewTests: XCTestCase {
         add(shot)
         app.buttons["today.metrics.next"].tap()
         XCTAssertTrue(app.navigationBars["遥测轮转雷达"].waitForExistence(timeout: 8))
+        let radar = app.descendants(matching: .any).matching(identifier: "duty.forecast.ready").firstMatch
+        XCTAssertTrue(radar.waitForExistence(timeout: 10), "雷达列表仍停留在加载状态")
+        XCTAssertFalse(app.buttons["app.tab.设置"].isHittable)
+        let ready = XCTAttachment(screenshot: app.screenshot())
+        ready.name = "today-accessibility-radar-loaded"
+        ready.lifetime = .keepAlways
+        add(ready)
     }
 
     func testTodayGamesVisibleWithoutScrolling() {

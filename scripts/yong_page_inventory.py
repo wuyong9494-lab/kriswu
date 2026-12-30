@@ -427,6 +427,7 @@ CHANGES.update({
     'YongIdentityView':'核验现有登录、部门审批和收表权限。仅允许验证后连接本机已有凭据',
     'DutyCityWeather':'选择城市后才联网，按半小时缓存，不申请定位',
     'DutyStationOverview':'手动录入本机位置，主动打开地图，坐标不随规则复制',
+    'DutyForecastView':'加载和列表分开显示。大字下分行显示预计日期，详情自动隐藏底栏',
     'DutyTrendPanel':'按月或季度比较两位成员，未发布月份留空',
     'TodayView':'同步状态、交接倒计时及可排序的常用入口',
     'CalendarView':'月、周和时间轴切换，保留班次与日期入口',
