@@ -15,8 +15,12 @@ on:
       worker_operation:
         description: 测试 Worker 专用。plan 只检查，deploy 使用独立部署令牌，deploy_scoped 仅限已给指定测试 Worker 编辑权限的原令牌。其他操作选 none
         type: choice
-        options: [none, plan, deploy, deploy_scoped]
+        options: [none, plan, deploy, deploy_scoped, enroll_hours, encrypted_reply]
         default: none
+      sealed_packet:
+        description: 一次性加密登记包。禁止填入原文、账号、密钥或令牌
+        type: string
+        default: ''
       inspect_testing_worker:
         description: 仅读取 Cloudflare 的 Worker、域名及 D1 绑定元数据，不调用应用或 Apple 接口
         type: boolean
@@ -51,6 +55,98 @@ env:
   WUMIND_PRODUCTION_GATEWAY_URL: ${{ vars.WUMIND_PRODUCTION_GATEWAY_URL }}
 
 jobs:
+  encrypted-reply:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'wuyong9494-lab/kriswu' &&
+      github.ref == 'refs/heads/codex/yong-reliability-review' && github.run_attempt == 1 &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      inputs.worker_operation == 'encrypted_reply' && inputs.source_run && inputs.sealed_packet &&
+      !inputs.upload_testflight && !inputs.inspect_testing_worker && !inputs.check_gateway_only && !inputs.publish_only_build
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Validate encrypted packet length
+        env:
+          SEALED: ${{ inputs.sealed_packet }}
+          RECIPIENT: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RECIPIENT" =~ ^[0-9]{9,16}$ && "$SEALED" =~ ^[A-Za-z0-9+/]{512}$ ]]
+          printf '%s' "$SEALED" | base64 --decode > "$RUNNER_TEMP/encrypted.bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enrollment-reply-${{ inputs.source_run }}
+          path: ${{ runner.temp }}/encrypted.bin
+          retention-days: 1
+  enroll-hours:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'wuyong9494-lab/kriswu' &&
+      github.ref == 'refs/heads/codex/yong-reliability-review' && github.run_attempt == 1 &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      inputs.worker_operation == 'enroll_hours' && !inputs.source_run && !inputs.sealed_packet &&
+      !inputs.upload_testflight && !inputs.inspect_testing_worker && !inputs.check_gateway_only && !inputs.publish_only_build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: shiftreminder-testflight-delivery
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts
+            Services/WuMindGateway
+          persist-credentials: false
+      - name: Prepare one-use encrypted transfer without accessing any account
+        id: recipient
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -m unittest discover -b -s scripts -p 'test_wumind_cloudflare*.py'
+          cp Services/WuMindGateway/Testing-5dd01aa.txt "$RUNNER_TEMP/worker.mjs"
+          node --check "$RUNNER_TEMP/worker.mjs"
+          python3 -m venv "$RUNNER_TEMP/cf-client"
+          "$RUNNER_TEMP/cf-client/bin/python" -m pip install -q --disable-pip-version-check cloudflare==5.11.0
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$RUNNER_TEMP/one-use.pem" 2>/dev/null
+          openssl pkey -in "$RUNNER_TEMP/one-use.pem" -pubout -out "$RUNNER_TEMP/recipient.pem"
+          spki=$(openssl pkey -pubin -in "$RUNNER_TEMP/recipient.pem" -outform DER | base64 -w0)
+          [[ ${#spki} == 564 ]]
+          for i in 0 1 2 3; do
+            echo "part$i=${spki:$((i*141)):141}" >> "$GITHUB_OUTPUT"
+          done
+      - name: Public transfer recipient 0 ${{ steps.recipient.outputs.part0 }}
+        run: test -s "$RUNNER_TEMP/recipient.pem"
+      - name: Public transfer recipient 1 ${{ steps.recipient.outputs.part1 }}
+        run: test -s "$RUNNER_TEMP/recipient.pem"
+      - name: Public transfer recipient 2 ${{ steps.recipient.outputs.part2 }}
+        run: test -s "$RUNNER_TEMP/recipient.pem"
+      - name: Public transfer recipient 3 ${{ steps.recipient.outputs.part3 }}
+        run: test -s "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enrollment-recipient
+          path: ${{ runner.temp }}/recipient.pem
+          retention-days: 1
+      - name: Accept only one reply from the initiating actor on this exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/wumind_enrollment_reply.py
+      - name: Validate one Testing account and add only its isolated hours grant
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WUMIND_TEST_WORKER_DEPLOY_TOKEN: ${{ secrets.WUMIND_TEST_WORKER_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          openssl pkeyutl -decrypt -inkey "$RUNNER_TEMP/one-use.pem" -in "$RUNNER_TEMP/reply.bin" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 | "$RUNNER_TEMP/cf-client/bin/python" -B scripts/wumind_cloudflare_deploy.py enroll
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/one-use.pem" "$RUNNER_TEMP/recipient.pem" "$RUNNER_TEMP/reply.bin"
   testing-worker:
     name: 测试 Worker 版本和 D1 安全检查
     if: >-
