@@ -3,7 +3,7 @@ import SwiftUI
 /// 「这次更新了什么」：更新后第一次打开弹出来，设置里也能再看。新版本加了功能就改 id 和 items。
 enum WhatsNew {
     /// 换成新的 id，所有人下次打开都会再弹一次
-    static let id = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.1"
+    static let id = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3"
     static let seenKey = "whatsNewSeen"
 
     struct Item: Identifiable {
