@@ -23,9 +23,18 @@ struct DutyCSVFile: Transferable, Equatable, Sendable {
     }
 
     static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .commaSeparatedText) { (file: DutyCSVFile) in
-            file.encoded()
+        FileRepresentation(exportedContentType: .commaSeparatedText) { (file: DutyCSVFile) in
+            let manager = FileManager.default
+            let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent(file.name)
+            do {
+                try file.encoded().write(to: url, options: [.atomic, .completeFileProtection])
+                return SentTransferredFile(url)
+            } catch {
+                try? manager.removeItem(at: directory)
+                throw error
+            }
         }
-        .suggestedFileName { $0.name }
     }
 }
