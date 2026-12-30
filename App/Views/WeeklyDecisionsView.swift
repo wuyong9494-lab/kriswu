@@ -15,6 +15,7 @@ struct WeeklyDecisionsView: View {
     let draft: Draft
     @EnvironmentObject private var store: WeeklyPlannerWorkspace
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var account = AppAccountManager.shared
     @State private var decisions = [Int: Decision]()
     @State private var errors = [Int: String]()
     @State private var saved = Set<Int>()
@@ -26,7 +27,7 @@ struct WeeklyDecisionsView: View {
         guard let me = store.weeklyPlannerMe else { return false }
         return store.weeklyPlannerSessionEpoch == draft.epoch && store.isWeeklyPlannerSignedIn
           && !store.weeklyPlannerNeedsRelogin && me.userID == draft.owner
-          && me.approved && me.active && !me.deleted && !AppAccountManager.shared.isExternalRestricted
+          && me.approved && me.active && !me.deleted && !account.isExternalRestricted
     }
 
     var body: some View {
@@ -79,6 +80,7 @@ struct WeeklyDecisionsView: View {
                     }
                 }
             }
+            .onChange(of: valid) { if !$0 { dismiss() } }
             .interactiveDismissDisabled(busy || (valid && !decisions.isEmpty))
         }
     }

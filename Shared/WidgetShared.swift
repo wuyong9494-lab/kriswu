@@ -68,6 +68,11 @@ enum WidgetStore {
     // MARK: - External account boundary (shared by App, Widget and extensions)
 
     private static let externalRestrictedKey = "widget.externalAccountRestricted.v1"
+    static let lockDetailsKey = "widget.showLockDetails.v1"
+    static var showsLockDetails: Bool {
+        !isExternalRestricted && groupDefaults?.bool(forKey: lockDetailsKey) == true
+    }
+
     private static var groupDefaults: UserDefaults? { UserDefaults(suiteName: groupID) }
 
     /// True while an external / guest account is active in the main App. Internal duty
@@ -83,6 +88,7 @@ enum WidgetStore {
         let changed = isExternalRestricted != restricted
         groupDefaults?.set(restricted, forKey: externalRestrictedKey)
         if restricted {
+            groupDefaults?.removeObject(forKey: lockDetailsKey)
             clearDutyData()
         }
         if changed || restricted {

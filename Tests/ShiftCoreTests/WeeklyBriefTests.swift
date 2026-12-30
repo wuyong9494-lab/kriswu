@@ -35,6 +35,26 @@ final class WeeklyBriefTests: XCTestCase {
         XCTAssertNotNil(pptx.range(of: Data("ppt/slides/slide4.xml".utf8)))
     }
 
+    func testChangedOwnershipOrPeriodNeverRevivesAnOlderReportItem() {
+        let me = WeeklyProfile(id: 1, userID: "self", displayName: "sample", role: .member)
+        var old = work(5, .delayed)
+        old.updatedAt = "2026-01-01"
+        var changed = old
+        changed.ownerID = "someone"
+        for stamp in [old.updatedAt, "2026-01-02"] {
+            changed.updatedAt = stamp
+            for rows in [[old, changed], [changed, old]] {
+                XCTAssertTrue(WeeklyBrief.candidates(rows, week: week, me: me).isEmpty)
+            }
+        }
+        changed.ownerID = old.ownerID
+        changed.weekKey = WeeklyWeek.shift(week, by: 2)
+        XCTAssertTrue(WeeklyBrief.candidates([old, changed], week: week, me: me).isEmpty)
+        var unambiguous = old
+        unambiguous.updatedAt = "2026-01-03"
+        XCTAssertEqual(WeeklyBrief.candidates([old, changed, unambiguous], week: week, me: me), [unambiguous])
+    }
+
     func testEditingRejectsTruncation() {
         XCTAssertNil(WeeklyBrief.deck(week: week, paragraphs: ["Title"]))
         for invalid in [" ", "1\n2\n3\n4\n5\n6", String(repeating: "文", count: 33)] {

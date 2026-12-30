@@ -28,13 +28,19 @@ enum WhatsNew {
 struct WhatsNewView: View {
     @Environment(\.dismiss) private var dismiss
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
-        NavigationStack {
+        let itemLayout = textSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.s))
+        return NavigationStack {
             List {
                 Section {
                     ForEach(WhatsNew.items) { item in
-                        HStack(alignment: .top, spacing: DS.Space.s) {
+                        itemLayout {
                             IconBadge(icon: item.icon, size: 36)
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.title).font(DS.Font.headline)
                                 Text(item.detail).font(DS.Font.body).foregroundStyle(.secondary)
@@ -43,6 +49,7 @@ struct WhatsNewView: View {
                         }
                         .padding(.vertical, DS.Space.xs)
                         .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
                     }
                 } header: {
                     Text("版本 \(WhatsNew.id)")
@@ -57,6 +64,7 @@ struct WhatsNewView: View {
                 }
             }
         }
+        .accessibilityAction(.escape) { dismiss() }
         .onDisappear { UserDefaults.standard.set(WhatsNew.id, forKey: WhatsNew.seenKey) }
     }
 }

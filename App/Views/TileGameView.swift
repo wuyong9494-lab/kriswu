@@ -220,6 +220,8 @@ struct TileRaceLobbyView: View {
     @ObservedObject private var room: GameRoom
     @StateObject private var race: TileRaceGame
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var replacingRound = false
     @State private var level = TileGame.Level.normal
 
     init(room: GameRoom) {
@@ -233,25 +235,42 @@ struct TileRaceLobbyView: View {
                 GameRoomLobby(room: room) {
                     if room.isHost {
                         Section {
-                            Picker("难度", selection: $level) {
+                            let picker = Picker("难度", selection: $level) {
                                 ForEach(TileGame.Level.allCases, id: \.self) { Text($0.title).tag($0) }
                             }
-                            .pickerStyle(.segmented)
+                            if textSize >= .xxLarge {
+                                picker.pickerStyle(.menu)
+                            } else {
+                                picker.pickerStyle(.segmented)
+                            }
                             Button {
-                                race.begin(level: level)
+                                if race.roundInProgress {
+                                    replacingRound = true
+                                } else {
+                                    race.begin(level: level)
+                                }
                             } label: {
                                 Label("开始（\(room.members.count) 个人）", systemImage: "play.fill")
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
+                            .confirmationDialog("上一局仍有人在玩，确定让全员进入新局？", isPresented: $replacingRound, titleVisibility: .visible) {
+                                Button("开始新局", role: .destructive) {
+                                    if room.phase == .ready && room.isHost { race.begin(level: level) }
+                                }
+                                Button("继续等待", role: .cancel) {}
+                            }
                         } footer: {
                             if race.roundInProgress { Text("开始新局后，仍在上一局的玩家也会进入新局。") }
                         }
                     } else {
-                        Section { Text("等待房主开始，随后会自动进入牌局。").foregroundStyle(.secondary) }
+                        Section {
+                            ProgressView("已加入 \(room.members.count) 人 · 等待房主开始")
+                                .frame(maxWidth: .infinity, minHeight: 64)
+                        }
                     }
                     if race.round != nil {
-                        Section("上一局") { TileRaceStandings(race: race, compact: false) }
+                        Section(race.roundInProgress ? "本局进度" : "上一局") { TileRaceStandings(race: race, compact: false) }
                     }
                 }
             }

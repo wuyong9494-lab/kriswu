@@ -157,7 +157,9 @@ final class DutyPageReviewTests: XCTestCase {
         let export = app.buttons["weekly.brief.export"]
         scrollToDutyControl(export, in: app)
         XCTAssertFalse(export.isEnabled)
-        confirm.tap()
+        scrollToDutyControl(confirm, in: app)
+        confirm.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        scrollToDutyControl(export, in: app)
         XCTAssertTrue(export.isEnabled)
         export.tap()
         XCTAssertTrue(app.buttons["weekly.brief.pdf"].firstMatch.waitForExistence(timeout: 10))

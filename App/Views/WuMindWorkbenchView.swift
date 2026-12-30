@@ -77,7 +77,8 @@ struct WuMindWorkbenchView: View {
     var body: some View {
         GeometryReader { geometry in
             let wide = geometry.size.width >= 760 && !dynamicTypeSize.isAccessibilitySize
-            let columns = dynamicTypeSize.isAccessibilitySize || geometry.size.width < 340 ? 1 : (geometry.size.width >= 940 ? 3 : 2)
+            let narrowCards = geometry.size.width < 340 || (geometry.size.width < 460 && dynamicTypeSize > .xLarge)
+            let columns = dynamicTypeSize.isAccessibilitySize || narrowCards ? 1 : (geometry.size.width >= 940 ? 3 : 2)
             let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
                               : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
             // Let the header scroll away when large type or the keyboard leaves little room.
@@ -96,9 +97,14 @@ struct WuMindWorkbenchView: View {
                     VStack(alignment: .leading, spacing: WuMindStudioTheme.Layout.space3) {
                         if !pinHeader { header }
                         WuMindWorkbenchSearchBarView(toolQuery: $toolQuery, searchFocused: $searchFocused)
+                        let results = matchedDirectoryEntries
+                        if !searchTerm.isEmpty && !results.isEmpty {
+                            Text("找到 \(results.count) 项").font(.footnote).foregroundStyle(.secondary)
+                                .accessibilityAddTraits(.isHeader)
+                        }
                         layout {
                             WuMindWorkbenchDirectoryView(
-                                matches: matchedDirectoryEntries,
+                                matches: results,
                                 columns: columns,
                                 toolIconSize: toolIconSize,
                                 dynamicTypeSize: dynamicTypeSize,

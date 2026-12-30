@@ -785,6 +785,7 @@ struct WuMindPPTStudioView: View {
                 TextField("例如：季度经营复盘与下一步计划", text: $workflow.topicPrompt, axis: .vertical)
                     .font(DS.Font.body)
                     .focused($promptFocused)
+                    .privacySensitive()
                     .lineLimit(3...8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("演示主题")
@@ -801,6 +802,13 @@ struct WuMindPPTStudioView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
                 .accessibilityIdentifier("ai.ppt.openMaterials")
+                if workflow.importingAttachment {
+                    ProgressView("正在读取参考资料…")
+                } else if !workflow.sourceAttachments.isEmpty {
+                    Label("模型生成可能发送参考资料并按用量计费，请先核对文件。", systemImage: "hand.raised")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             VStack(alignment: .leading, spacing: 0) {
@@ -1107,10 +1115,16 @@ struct WuMindPPTStudioView: View {
                     Text(bullet)
                 }
                 Text(slide.layout.title).font(DS.Font.caption).foregroundStyle(.secondary)
+                Divider()
+                Text("讲者备注").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Text(slide.speakerNotes.isEmpty ? "尚无讲者备注" : slide.speakerNotes)
+                    .privacySensitive()
+                    .textSelection(.enabled)
                 if let citations = slide.citations {
                     ForEach(Array(citations.enumerated()), id: \.offset) { _, citation in
                         Label(citation, systemImage: "link")
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if let pending = slide.pendingItems {
@@ -1851,7 +1865,7 @@ enum WuMindPPTPDFRenderer {
                     .font: UIFont.systemFont(ofSize: 22, weight: .medium),
                     .foregroundColor: palette.uiSubText.withAlphaComponent(0.65),
                 ]
-                ("WUMIND AI PPT Studio · \(deck.title)" as NSString).draw(at: CGPoint(x: 110, y: 1005), withAttributes: footAttrs)
+                ("WuMind · \(deck.title)" as NSString).draw(at: CGPoint(x: 110, y: 1005), withAttributes: footAttrs)
             }
         }
 

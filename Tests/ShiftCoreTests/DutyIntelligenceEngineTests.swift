@@ -25,7 +25,29 @@ final class DutyIntelligenceEngineTests: XCTestCase {
             shiftLabel: "组D",
             windowText: "12/01"
         ))
-        XCTAssertTrue(clean.contains("常规运行正常"))
+        XCTAssertFalse(clean.contains("常规运行正常"))
+        XCTAssertFalse(clean.contains("无未闭环异常"))
+        XCTAssertTrue(clean.contains("请与接班人核对实际情况"))
+    }
+
+    func testHandoverShowsFullIncidentCountAndDisclosesOmittedDetails() {
+        let brief = DutyIntelligenceEngine.buildWeChatHandoverBrief(.init(
+            shiftLabel: "遥测", windowText: "12/01",
+            openIncidents: ["甲站掉线", "乙站告警", "丙站断电", "丁站弱信号", "戊站待核对"]
+        ))
+        XCTAssertTrue(brief.contains("未闭环故障（5）：甲站掉线；乙站告警；丙站断电"))
+        XCTAssertTrue(brief.contains("另有 2 条未列出"))
+        XCTAssertFalse(brief.contains("丁站"))
+        XCTAssertFalse(brief.contains("无未闭环异常"))
+    }
+
+    func testHandoverDoesNotContradictIncidentOnlyInLog() {
+        let brief = DutyIntelligenceEngine.buildWeChatHandoverBrief(.init(
+            shiftLabel: "遥测", windowText: "12/01", workLogHighlights: ["甲站掉线未恢复"]
+        ))
+        XCTAssertTrue(brief.contains("甲站掉线未恢复"))
+        XCTAssertFalse(brief.contains("常规运行正常"))
+        XCTAssertFalse(brief.contains("无未闭环异常"))
     }
 
     func testSwapAdvisorRanksFairnessAndBuildsPoliteMessage() {

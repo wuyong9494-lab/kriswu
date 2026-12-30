@@ -204,6 +204,11 @@ struct WuMindAdminUsersPage: View {
                     Label(errorMsg, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("重新加载用户列表") {
+                        Task { await loadUsers(page: 1, reset: true) }
+                    }
+                    .disabled(isLoading || isLoadingMore)
                 }
             }
 
@@ -225,7 +230,7 @@ struct WuMindAdminUsersPage: View {
                                 }
                             )
                         } label: {
-                            userRow(u)
+                            userRow(u).privacySensitive()
                         }
                         .accessibilityIdentifier("wumind.admin.userRow.\(u.userID)")
                     }
@@ -247,7 +252,7 @@ struct WuMindAdminUsersPage: View {
                             Spacer()
                         }
                     }
-                    .disabled(isLoadingMore)
+                    .disabled(isLoadingMore || isLoading)
                     .accessibilityIdentifier("wumind.admin.users.loadMore")
                 }
             } header: {
@@ -261,6 +266,8 @@ struct WuMindAdminUsersPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
         .searchable(text: $searchQuery, prompt: "按昵称或 WM- 账号 ID 搜索")
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
         .onSubmit(of: .search) {
             Task { await loadUsers(page: 1, reset: true) }
         }
@@ -290,7 +297,7 @@ struct WuMindAdminUsersPage: View {
     }
 
     private func userRow(_ u: WuMindAdminUserRecord) -> some View {
-        let layout = typeSize.isAccessibilitySize
+        let layout = typeSize > .large
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: DS.Space.s))
         return VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -884,12 +891,16 @@ struct WuMindAdminPricingPage: View {
                     .accessibilityIdentifier("wumind.admin.catalog.enableAllVerified")
                 }
                 if !selectedIDs.isEmpty {
+                    Text("已选 \(selectedIDs.count) / 12。试跑会发出实际请求，服务商可能收费。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Button {
                         Task { await probeSelected() }
                     } label: {
                         Label("测试所选的 \(selectedIDs.count) 个模型", systemImage: "waveform.path.ecg")
                     }
                     .accessibilityIdentifier("wumind.admin.catalog.probe")
+                    Button("清除测试选择") { selectedIDs.removeAll() }
                 }
             } footer: {
                 Text("按官方美元价 × 汇率 × 1.50 计算。待定价模型须先定价才能启用。自有通道按服务商计费。")
@@ -916,8 +927,11 @@ struct WuMindAdminPricingPage: View {
             if let errorMsg {
                 Section {
                     Label(errorMsg, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption.weight(.semibold))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("先刷新目录核对当前状态，再决定是否重试操作。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
 
@@ -960,6 +974,8 @@ struct WuMindAdminPricingPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
         .searchable(text: $searchText, prompt: "搜索模型 ID、名称或厂商")
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
         .onSubmit(of: .search) {
             Task { await loadCatalog(page: 1, reset: true) }
         }
@@ -1002,6 +1018,8 @@ struct WuMindAdminPricingPage: View {
             Text("\(model.id) · \(model.resolvedVendor) · \(model.probeStatusTitle)")
                 .font(DS.Font.caption.monospaced())
                 .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             if model.isCallable {
                 Label("已上架", systemImage: "checkmark.circle")
             } else if model.isPendingPricing {

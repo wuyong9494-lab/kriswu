@@ -61,8 +61,11 @@ struct AIProviderListView: View {
             NavigationLink { studio.destination.page } label: {
                 Label(studio.title, systemImage: studio.icon)
                     .font(DS.Font.body)
-                    .padding(.vertical, DS.Space.xxs)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
+            .accessibilityHint(studio.keywords)
             .accessibilityIdentifier("ai.tools." + studio.id)
         }
         .scrollContentBackground(.hidden)

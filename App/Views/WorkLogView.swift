@@ -138,7 +138,7 @@ struct WorkLogView: View {
 
                         \(summary)
                         """
-                        WuMindStore.shared.handoffDutyDraftToWuMind(prompt)
+                        WuMindStore.shared.handoffDutyDraftToWuMind(DutyHandoffView.redactedForShare(prompt))
                     } label: {
                         Image(systemName: "sparkles")
                     }
@@ -151,7 +151,8 @@ struct WorkLogView: View {
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                 }
-                .accessibilityLabel("分享这天的全部留痕")
+                .accessibilityLabel("分享当前记录及当天的清单")
+                .accessibilityHint("会包含所选范围内的原始照片、录音和文件")
             }
         }
     }
@@ -171,7 +172,8 @@ struct WorkLogView: View {
         }
         var items: [URL] = []
         let summary = FileManager.default.temporaryDirectory.appendingPathComponent("\(day) 工作留痕.txt")
-        if (try? lines.joined(separator: "\n").data(using: .utf8)?.write(to: summary, options: .atomic)) != nil {
+        let exportText = DutyHandoffView.redactedForShare(lines.joined(separator: "\n"))
+        if (try? exportText.data(using: .utf8)?.write(to: summary, options: .atomic)) != nil {
             items.append(summary)
         }
         for e in sorted {
@@ -191,6 +193,12 @@ struct WorkLogView: View {
         }
         let days = Set(groups.keys).union(taskDays).sorted(by: >)
         return List {
+            if filter != nil || !query.isEmpty {
+                Section {
+                    LabeledContent(filter?.title ?? "全部类型", value: "\(shown.count) 条留痕 · \(days.count) 天")
+                    Button("清除搜索与筛选") { filter = nil; query = "" }
+                }
+            }
             Section {
                 DisclosureGroup(isExpanded: $showGuide) {
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -214,7 +222,8 @@ struct WorkLogView: View {
                     } else if let filter {
                         AppEmptyStateCard(icon: filter.symbol, title: "还没有\(filter.title)记录", message: "")
                     } else {
-                        AppEmptyStateCard(icon: "tray", title: "还没有记录", message: "拍照、录音、记一笔，都会按日期和当天的班次存好。")
+                        AppEmptyStateCard(icon: "tray", title: "还没有记录", message: "拍照、录音、记一笔，都会按日期和当天的班次存好。",
+                                          actionTitle: "记一笔") { writing = true }
                     }
                 }
             }
@@ -247,6 +256,7 @@ struct WorkLogView: View {
             }
             Button("取消", role: .cancel) { pendingDelete = [] }
         }
+        .scrollDismissesKeyboard(.interactively)
         .searchable(text: $query, prompt: "搜说明、录音文字、班次、清单")
         .sheet(item: $sharing) { ActivityView(items: $0.urls) }
         .appList()
@@ -774,6 +784,7 @@ struct NoteSheet: View {
     @StateObject private var dictation = WuMindDictationController()
     @State private var dictationPrefix = ""
     @State private var text = ""
+    @State private var discard = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -804,11 +815,20 @@ struct NoteSheet: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .appList()
             .navigationTitle("记一笔")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        if text.isEmpty && !dictation.isListening { dismiss() } else { discard = true }
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") { focused = false }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     AppSaveToolbarButton(isDisabled: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                                          accessibilityID: "worklog.note.save") {
@@ -822,9 +842,14 @@ struct NoteSheet: View {
                     }
                 }
             }
+            .confirmationDialog("放弃这条尚未保存的记录？", isPresented: $discard, titleVisibility: .visible) {
+                Button("放弃记录", role: .destructive) { dismiss() }
+                Button("继续编辑", role: .cancel) {}
+            }
             .onAppear { focused = true }
             .onDisappear { dictation.stop() }
         }
+        .interactiveDismissDisabled(!text.isEmpty || dictation.isListening)
         .presentationDetents([.medium, .large])
     }
 }

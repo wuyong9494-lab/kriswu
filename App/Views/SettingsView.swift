@@ -1,8 +1,11 @@
 import AVFoundation
 import SwiftUI
 import UserNotifications
+import WidgetKit
 
 struct SettingsView: View {
+    @AppStorage(WidgetStore.lockDetailsKey, store: UserDefaults(suiteName: WidgetStore.groupID))
+    private var showLockDetails = false
     var onReturnHome: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @StateObject private var wumindBilling = WuMindBillingSliceObserver()
@@ -636,6 +639,14 @@ struct SettingsView: View {
                 }
             }
             Toggle("值遥测时锁屏显示倒计时", isOn: $store.settings.liveActivity)
+            Toggle(isOn: $showLockDetails) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("锁屏显示详细内容")
+                    Text("显示班组、同事姓名、任务和作品名。小组件和实时活动下次刷新时生效。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .onChange(of: showLockDetails) { _ in WidgetCenter.shared.reloadAllTimelines() }
         } header: {
             Text("接班提醒")
         } footer: {
@@ -899,8 +910,27 @@ struct SettingsView: View {
 struct ShiftTypesView: View {
     @EnvironmentObject private var store: AppStore
 
+    @State private var sample = ""
+
     var body: some View {
         List {
+            Section {
+                TextField("试填原始排班，例如 D 或组A", text: $sample)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.done)
+                if !sample.isEmpty {
+                    if let type = ShiftMatcher(types: store.settings.shiftTypes).match(sample) {
+                        Label(type.name, systemImage: type.symbol)
+                            .foregroundStyle(Color(hex: type.colorHex))
+                    } else {
+                        Label("没有匹配的班次类型", systemImage: "questionmark.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("试查班次")
+            }
             Group {
                 Section {
                     ForEach($store.settings.shiftTypes) { $type in
@@ -912,9 +942,16 @@ struct ShiftTypesView: View {
                                     .foregroundStyle(Color(hex: type.colorHex)).frame(width: 20)
                                 AppActionRow {
                                     Text(type.name)
-                                    Text((type.keywords + type.codes).joined(separator: " "))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        if !type.codes.isEmpty {
+                                            Text("代码 · " + type.codes.joined(separator: "、"))
+                                        }
+                                        if !type.keywords.isEmpty {
+                                            Text("关键字 · " + type.keywords.joined(separator: "、"))
+                                        }
+                                        if type.keywords.isEmpty && type.codes.isEmpty { Text("仅按名称匹配") }
+                                    }
+                                    .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -937,6 +974,7 @@ struct ShiftTypesView: View {
             // 只读时按钮、输入框不能用，但页面照样能滚动（整个列表 disabled 会连滚动都禁掉）
             .disabled(!store.canEdit)
         }
+        .scrollDismissesKeyboard(.interactively)
         .appList()
         .adminOnly()
         .navigationTitle("班次类型")
@@ -948,8 +986,23 @@ struct ShiftTypesView: View {
 private struct ShiftTypeEditor: View {
     @Binding var type: ShiftType
 
+    @State private var sample = ""
+
     var body: some View {
         Form {
+            Section("预览本条规则") {
+                Label(type.name.isEmpty ? "未命名班次" : type.name, systemImage: type.symbol)
+                    .font(.headline).foregroundStyle(Color(hex: type.colorHex))
+                TextField("输入排班原文试匹配", text: $sample)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !sample.isEmpty {
+                    let matches = ShiftMatcher(types: [type]).match(sample) != nil
+                    Label(matches ? "符合这条规则" : "未匹配这条规则",
+                          systemImage: matches ? "checkmark.circle" : "minus.circle")
+                        .foregroundStyle(matches ? DS.Palette.success : Color.secondary)
+                }
+            }
             Section("名称") {
                 DraftTextField("名称", value: type.name) { type.name = $0 }
                 DraftTextField("图标（emoji）", value: type.emoji) { type.emoji = $0 }
@@ -973,8 +1026,9 @@ private struct ShiftTypeEditor: View {
                 Text("排班文字完全等于其中一个才算，适合 D / N 这样的单字母。")
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .appList()
-        .navigationTitle(type.name)
+        .navigationTitle(type.name.isEmpty ? "编辑班次" : type.name)
     }
 
     static func split(_ s: String) -> [String] {
@@ -1091,6 +1145,7 @@ struct GroupNotesView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .appList()
         .navigationTitle("各组工作内容")
         .toolbar {
@@ -1106,25 +1161,38 @@ struct GroupNotesView: View {
         .fullScreenCover(isPresented: $browsing) { DesktopNotesBrowser() }
         .sheet(isPresented: $pasting) {
             NavigationStack {
+                let parsed = GroupNotes.fromPaste(pasteText)
                 Form {
                     Section {
+                        if parsed.isEmpty {
+                            Text("尚未识别组别，请核对每组开头的名称。").foregroundStyle(.secondary)
+                        } else {
+                            LabeledContent("将更新 \(parsed.count) 个组", value: parsed.keys.sorted().joined(separator: "、"))
+                            let replaced = parsed.keys.filter { store.settings.manualGroupNotes[$0] != nil }
+                            if !replaced.isEmpty {
+                                Text("将覆盖手写说明：" + replaced.sorted().joined(separator: "、"))
+                                    .font(.footnote).foregroundStyle(DS.Palette.warning)
+                            }
+                        }
                         TextEditor(text: $pasteText)
-                            .frame(minHeight: 320)
+                            .frame(minHeight: 180)
+                            .accessibilityLabel("各组工作内容")
                     } footer: {
                         Text("每个组用「组A：」开头，下面几行都算这个组的内容，直到下一个「组B：」。会替换这些组现在的说明。")
                     }
                 }
                 .appList()
+                .scrollDismissesKeyboard(.interactively)
                 .navigationTitle("粘贴各组工作内容")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { pasting = false } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") {
-                            store.settings.manualGroupNotes.merge(GroupNotes.fromPaste(pasteText)) { _, n in n }
+                            store.settings.manualGroupNotes.merge(parsed) { _, n in n }
                             pasting = false
                         }
-                        .disabled(GroupNotes.fromPaste(pasteText).isEmpty)
+                        .disabled(parsed.isEmpty || !store.canEdit)
                     }
                 }
             }
@@ -1174,6 +1242,13 @@ struct GroupNotesHistoryView: View {
                         .padding(.vertical, 2)
                     }
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    if !query.isEmpty || onlyHighPriority || selectedGroup != nil {
+                        Button("清除筛选 · 当前 \(items.count) 条") {
+                            query = ""
+                            selectedGroup = nil
+                            onlyHighPriority = false
+                        }
+                    }
                 }
             }
 
@@ -1224,6 +1299,7 @@ struct GroupNotesHistoryView: View {
             }
         }
         .searchable(text: $query, prompt: "搜关键词（如 卫星/新星规划/发射/双岗）")
+        .scrollDismissesKeyboard(.interactively)
         .appList()
         .navigationTitle("变更历史")
         .navigationBarTitleDisplayMode(.inline)
@@ -1237,11 +1313,12 @@ struct GroupNotesHistoryView: View {
             Text(title)
                 .font(.caption.weight(active ? .bold : .medium))
                 .padding(.horizontal, 11)
-                .padding(.vertical, 6)
+                .frame(minHeight: 44)
                 .background(active ? tint : DS.Palette.surfaceSunken, in: Capsule())
                 .foregroundStyle(active ? Color.white : Color.primary)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -1250,6 +1327,17 @@ struct GroupNotesHistoryView: View {
 struct VoicePickerView: View {
     @EnvironmentObject private var store: AppStore
     @State private var voices: [AVSpeechSynthesisVoice] = []
+    @State private var query = ""
+
+    private var visibleVoices: [AVSpeechSynthesisVoice] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return voices }
+        return voices.filter {
+            $0.name.localizedCaseInsensitiveContains(needle)
+                || VoiceSound.languageText($0).localizedCaseInsensitiveContains(needle)
+                || VoiceSound.qualityText($0).localizedCaseInsensitiveContains(needle)
+        }
+    }
 
     static func sample(_ store: AppStore) -> String {
         let name = ShiftDisplay.resolved(raw: store.shift(on: .today), covered: store.isCovered(.today), matcher: store.matcher)?.name ?? "无分工"
@@ -1266,7 +1354,12 @@ struct VoicePickerView: View {
                     store.settings.voiceIdentifier = ""
                     VoiceSound.speakNow(Self.sample(store), voice: VoiceSound.automaticVoice)
                 }
-                ForEach(voices, id: \.identifier) { voice in
+                let results = visibleVoices
+                if results.isEmpty {
+                    Text(voices.isEmpty ? "没有检测到已安装的中文声音。可在系统设置中下载。" : "没有匹配的声音，请试试其他名称或音质。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(results, id: \.identifier) { voice in
                     row(title: voice.name,
                         detail: "\(VoiceSound.languageText(voice)) · \(VoiceSound.qualityText(voice))",
                         checked: selected == voice.identifier) {
@@ -1293,6 +1386,8 @@ struct VoicePickerView: View {
                     } onEditingChanged: { editing in
                         if !editing { VoiceSound.speakNow(Self.sample(store)) }
                     }
+                    .accessibilityValue(rateText)
+                    .accessibilityHint("调整结束后会试听当前语速。")
                 }
             }
             Section {
@@ -1308,6 +1403,8 @@ struct VoicePickerView: View {
             }
         }
         .appList()
+        .searchable(text: $query, prompt: "查找名称、语言或音质")
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("播报声音")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { voices = VoiceSound.chineseVoices }
@@ -1336,8 +1433,10 @@ struct VoicePickerView: View {
                     Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold)
                 }
             }
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
+        .accessibilityAddTraits(checked ? .isSelected : [])
     }
 }
 
@@ -1346,14 +1445,16 @@ struct VoicePickerView: View {
 struct WhoAmIView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var identitySize
     @State private var query = ""
     var onPick: (String) -> Void = { _ in }
 
     var body: some View {
         let zh = Locale(identifier: "zh_CN")
         let today = DayKey.today
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let names = store.roster.keys
-            .filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
+            .filter { term.isEmpty || $0.localizedCaseInsensitiveContains(term) }
             .sorted { $0.compare($1, locale: zh) == .orderedAscending }
         List {
             if store.roster.isEmpty {
@@ -1372,6 +1473,10 @@ struct WhoAmIView: View {
                 }
             } else {
                 Section {
+                    if names.isEmpty {
+                        Label("没有匹配的姓名", systemImage: "person.crop.circle.badge.questionmark")
+                        Button("显示全部人员") { query = "" }
+                    }
                     ForEach(names, id: \.self) { name in
                         Button {
                             Haptics.tap()
@@ -1382,16 +1487,26 @@ struct WhoAmIView: View {
                         } label: {
                             HStack(spacing: DS.Space.s) {
                                 Avatar(name: name, size: 30)
-                                Text(name).foregroundStyle(Color.primary)
-                                Spacer()
-                                if let post = store.roster[name]?[today] {
-                                    Text("今天 " + store.matcher.displayName(post)).font(.caption).foregroundStyle(.secondary)
+                                let layout = identitySize > .large
+                                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+                                    : AnyLayout(HStackLayout(spacing: DS.Space.s))
+                                layout {
+                                    Text(name).foregroundStyle(Color.primary)
+                                    if identitySize <= .large { Spacer() }
+                                    if let post = store.roster[name]?[today] {
+                                        Text("今天 " + store.matcher.displayName(post)).font(.caption).foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                                 if store.myRosterName == name {
                                     Image(systemName: "checkmark").foregroundStyle(DS.Palette.accent).fontWeight(.semibold)
                                 }
                             }
+                            .frame(minHeight: 44)
+                            .privacySensitive()
                         }
+                        .accessibilityAddTraits(store.myRosterName == name ? .isSelected : [])
                     }
                 } footer: {
                     Text("选好后提醒、工作量、遥测预测、排班预警都会换成这个人的，并马上重新同步一次。")
@@ -1399,6 +1514,8 @@ struct WhoAmIView: View {
             }
         }
         .searchable(text: $query, prompt: "搜名字")
+        .autocorrectionDisabled()
+        .scrollDismissesKeyboard(.interactively)
         .appList()
         .navigationTitle("我是谁")
         .navigationBarTitleDisplayMode(.inline)
@@ -1410,7 +1527,8 @@ struct WhoAmIView: View {
 struct RoleView: View {
     @EnvironmentObject private var store: AppStore
     @State private var password = ""
-    @State private var checking = false
+    @State private var authenticatingRole: UserRole?
+    private var checking: Bool { authenticatingRole != nil }
     @State private var error: String?
     @FocusState private var focused: Bool
 
@@ -1428,6 +1546,9 @@ struct RoleView: View {
                         .keyboardType(.numberPad)
                         .textContentType(.password)
                         .focused($focused)
+                        .privacySensitive()
+                        .disabled(checking)
+                        .onChange(of: password) { _ in error = nil }
                     loginButton(.manager, "登录为管理者")
                     loginButton(.admin, "登录为管理员")
                     if let error {
@@ -1455,16 +1576,20 @@ struct RoleView: View {
                 Button("收起键盘") { focused = false }
             }
         }
+        .onDisappear { password = ""; error = nil }
         .navigationTitle("身份")
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private func loginButton(_ role: UserRole, _ title: String) -> some View {
         Button {
+            guard !checking, !password.isEmpty else { return }
+            focused = false
+            authenticatingRole = role
+            let entered = password
             Task { @MainActor in
-                checking = true
-                let ok = await store.login(password: password, as: role)
-                checking = false
+                let ok = await store.login(password: entered, as: role)
+                authenticatingRole = nil
                 if ok {
                     error = nil
                     password = ""
@@ -1477,7 +1602,7 @@ struct RoleView: View {
         } label: {
             HStack {
                 Label(title, systemImage: role.symbol)
-                if checking { Spacer(); DSSpinner() }
+                if authenticatingRole == role { Spacer(); DSSpinner() }
             }
         }
         .disabled(password.isEmpty || checking)

@@ -625,6 +625,9 @@ private struct AddSwapView: View {
     @State private var person = ""
     @State private var swapMode: Int = 1   // 1 = 我替他, -1 = 他替我, 0 = 当天互换两清
     @State private var customPost = ""
+    @FocusState private var editingPerson: Bool
+
+    private var cleanName: String { person.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private let commonPosts = ["", "遥测", "调度", "组A", "组B", "组C", "组D", "组E"]
 
@@ -635,12 +638,16 @@ private struct AddSwapView: View {
                     .environment(\.locale, Locale(identifier: "zh_CN"))
                 HStack {
                     TextField("同事名字", text: $person)
+                        .focused($editingPerson)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit { editingPerson = false }
                         .accessibilityIdentifier("duty.swap.person")
                     if !store.roster.isEmpty {
                         Menu {
                             ForEach(store.roster.keys.filter { !store.isMe($0) }
                                 .sorted { $0.compare($1, locale: Locale(identifier: "zh_CN")) == .orderedAscending }, id: \.self) { name in
-                                Button(name) { person = name }
+                                Button(name) { person = name; editingPerson = false }
                             }
                         } label: {
                             Image(systemName: "person.crop.circle.badge.plus").accessibilityLabel("从名单里选")
@@ -659,6 +666,20 @@ private struct AddSwapView: View {
                     Text("当天互换岗位（两清）").tag(0)
                 }
                 .pickerStyle(.inline)
+                if !cleanName.isEmpty {
+                    Section("记账预览") {
+                        let day = DayKey(date: date, calendar: .app)
+                        let post = customPost.isEmpty ? (store.shift(on: day).map(store.matcher.displayName) ?? "班") : customPost
+                        LabeledContent(day.dateText, value: post)
+                        if store.isMe(cleanName) {
+                            Label("姓名与本人相同，请核对后再记账。", systemImage: "person.crop.circle.badge.exclamationmark")
+                                .foregroundStyle(DS.Palette.warning)
+                        } else {
+                            Text(swapMode == 0 ? "与 \(cleanName) 当天两清" : swapMode == 1 ? "\(cleanName) 欠我 1 天" : "我欠 \(cleanName) 1 天")
+                                .font(.headline)
+                        }
+                    }
+                }
             }
             .appList()
             .scrollDismissesKeyboard(.interactively)
@@ -667,7 +688,7 @@ private struct AddSwapView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    AppSaveToolbarButton(isDisabled: person.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    AppSaveToolbarButton(isDisabled: cleanName.isEmpty,
                                          accessibilityID: "duty.swap.save") {
                         let day = DayKey(date: date, calendar: .app)
                         let name = person.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -697,11 +718,13 @@ private struct AddSwapView: View {
 struct YearStatsView: View {
     @EnvironmentObject private var store: AppStore
     @State private var year = DayKey.today.year
+    @State private var query = ""
     @State private var file: URL?
     @State private var report: AppStore.Workload?
 
     var body: some View {
         let report = self.report ?? AppStore.Workload(days: [], people: [], text: "")
+        let matches = report.people.filter { PinyinMatcher.matches(name: $0.name, query: query) }
         List {
             Section {
                 PeriodPager(title: "\(String(year))年全年", canGoForward: year < DayKey.today.year,
@@ -737,7 +760,11 @@ struct YearStatsView: View {
                 }
             }
             GroupAttendanceSection(people: report.people)
-            ForEach(report.people, id: \.name) { p in
+            if !query.isEmpty && !report.people.isEmpty {
+                LabeledContent("成员筛选", value: "\(matches.count) / \(report.people.count) 人")
+                if matches.isEmpty { Button("清除搜索") { query = "" } }
+            }
+            ForEach(matches, id: \.name) { p in
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
                     HStack(alignment: .center) {
                         Avatar(name: p.name, size: 30)
@@ -763,13 +790,17 @@ struct YearStatsView: View {
             }
         }
         .appList()
+        .scrollDismissesKeyboard(.interactively)
+        .searchable(text: $query, prompt: "按姓名或拼音筛选成员")
         .navigationTitle("全年统计")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(year)-\(store.dataRevision)") {
+        .task(id: "\(year)-\(store.dataRevision)-\(DayKey.today)") {
+            self.report = nil
+            file = nil
             let r = await store.workloadInBackground(year: year, month: nil)
             guard !Task.isCancelled else { return }
             self.report = r
-            file = store.workloadCSVFile(year: year, month: nil, report: r)
+            file = r.days.isEmpty ? nil : store.workloadCSVFile(year: year, month: nil, report: r)
         }
     }
 }
@@ -779,6 +810,7 @@ struct YearStatsView: View {
 struct DutyForecastView: View {
     var embedded: Bool = false
     @EnvironmentObject private var store: AppStore
+    @State private var onlyPublished = false
     @State private var forecastList: [DutyForecast]? = nil
     @State private var myTurn: AppStore.DutyTurn? = nil
 
@@ -866,8 +898,15 @@ struct DutyForecastView: View {
                 if let list = forecastList {
                     if list.isEmpty {
                         AppEmptyStateCard(icon: "antenna.radiowaves.left.and.right", title: "暂无遥测记录", message: "同步全员排班后即可自动生成轮转顺序。")
+                        SyncNowButton(source: "遥测雷达")
                     } else {
-                        ForEach(list, id: \.name) { item in
+                        let published = list.filter { $0.scheduled != nil }
+                        Toggle("只看网站已排（\(published.count) 人）", isOn: $onlyPublished)
+                        if onlyPublished && published.isEmpty {
+                            Text("暂无网站已排的遥测日期，关闭筛选可查看推算结果。")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(onlyPublished ? published : list, id: \.name) { item in
                             NavigationLink {
                                 MemberScheduleView(name: item.name)
                             } label: {
@@ -889,6 +928,7 @@ struct DutyForecastView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(store.dataRevision)-\(today)") {
             await store.warmRotation()
+            guard !Task.isCancelled else { return }
             let rot = store.dutyRotation(forecastDays: 60)
             let roster = store.roster
             let matcher = store.matcher
@@ -970,11 +1010,12 @@ struct RestTrendView: View {
     var body: some View {
         let zh = Locale(identifier: "zh_CN")
         let me = store.myRosterName
-        let names = store.settings.restBalance.keys.sorted { a, b in
-            a == me ? true : (b == me ? false : a.compare(b, locale: zh) == .orderedAscending)
+        let names = Set(store.settings.restBalance.keys).union(store.settings.restHistory.keys).sorted { a, b in
+            if a == b { return false }
+            return a == me ? true : (b == me ? false : a.compare(b, locale: zh) == .orderedAscending)
         }
         let mine: String? = me.flatMap { names.contains($0) ? $0 : nil }
-        let selected = name ?? mine ?? names.first
+        let selected = name.flatMap { names.contains($0) ? $0 : nil } ?? mine ?? names.first
         let points = selected.flatMap { store.settings.restHistory[$0] } ?? []
         let audit = store.restBalanceAudit()
         let discrepancies = audit?.rows.filter { $0.diff != 0 } ?? []
@@ -1014,6 +1055,7 @@ struct RestTrendView: View {
 
                     if points.count >= 2 {
                         restChart(points: points, activePoint: activePoint)
+                        if activePoint != nil { Button("回到当前余额") { scrubbedDate = nil } }
                     } else {
                         Text("数字变过两次以上才画得出趋势。App 每次同步读到人名后面的括号数字时记一笔。")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -1024,9 +1066,19 @@ struct RestTrendView: View {
                     }
                 }
 
+                if !points.isEmpty {
+                    DisclosureGroup("逐次记录 · \(points.count) 条") {
+                        ForEach(Array(points.reversed().enumerated()), id: \.offset) { _, point in
+                            LabeledContent(point.day.dateText, value: "\(point.value) 天 · \(point.live == false ? "历史周表" : "实时记录")")
+                                .font(.subheadline.monospacedDigit())
+                        }
+                    }
+                }
                 RestStepsSection(name: selected)
             } else {
-                Text("还没读到待休天数（人名后面括号里的数字）。").foregroundStyle(.secondary)
+                AppEmptyStateCard(icon: "clock.arrow.circlepath", title: "尚无待休记录",
+                                  message: "同步时会读取排班表中姓名后的待休天数。")
+                SyncNowButton(source: "待休账本")
             }
 
             // 全员待休对账异常审计
@@ -1151,8 +1203,18 @@ struct HolidaysView: View {
                     2月14日 上班
                     """, text: $text, axis: .vertical)
                     .lineLimit(5...12)
+                    let preview = HolidayInput.parse(text, reference: DayKey(year: year, month: 7, day: 1), calendar: .app)
+                    if !text.isEmpty {
+                        LabeledContent("导入预览", value: "放假 \(preview.off.count) 天 · 补班 \(preview.work.count) 天")
+                        if !preview.skipped.isEmpty {
+                            DisclosureGroup("\(preview.skipped.count) 行暂未识别") {
+                                Text(preview.skipped.joined(separator: "\n")).font(.footnote).textSelection(.enabled)
+                            }
+                            .foregroundStyle(DS.Palette.warning)
+                        }
+                    }
                     Button("加入") { add() }
-                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(preview.off.isEmpty && preview.work.isEmpty)
                     if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
                 } header: {
                     Text("自己补充")
@@ -1174,6 +1236,7 @@ struct HolidaysView: View {
             // 只读时按钮、输入框不能用，但页面照样能滚动（整个列表 disabled 会连滚动都禁掉）
             .disabled(!store.canEdit)
         }
+        .scrollDismissesKeyboard(.interactively)
         .appList()
         .adminOnly()
         .navigationTitle("法定节假日")

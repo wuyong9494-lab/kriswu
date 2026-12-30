@@ -33,6 +33,60 @@ final class DutyHoursWorkbookTests: XCTestCase {
         ])
     }
 
+    func testThirtyNineColleaguesTwoMonthsCorrectionAndOriginalFormat() throws {
+        typealias File = DutyHoursCollection
+        var sheet = String(sample.prefix(upTo: try XCTUnwrap(sample.range(of: #"<row r="4""#)).lowerBound))
+        var participants = [File.Participant]()
+        var members = [File.Invitation.Entry]()
+        var submissions = [File.Submission]()
+        for index in 1...39 {
+            let id = String(format: "%04d", index)
+            let first = 4 + (index - 1) * 2
+            for offset in 0...1 {
+                let row = first + offset
+                sheet += """
+                <row r="\(row)"><c r="B\(row)" t="s"><v>5</v></c><c r="C\(row)" t="inlineStr"><is><t>\(id)</t></is></c><c r="D\(row)" t="s"><v>\(7+offset*3)</v></c><c r="E\(row)" t="s"><v>\(8+offset*3)</v></c><c r="J\(row)" s="21"/><c r="K\(row)" s="23"/><c r="L\(row)"><f>SUM(J\(row):K\(row))</f></c></row>
+                """
+            }
+            participants.append(.init(id: id, name: "同名测试", employeeID: id, rows: [first, first+1]))
+            members.append(.init(ref: id, proof: "", box: "", count: 2))
+            submissions.append(.init(ref: id, version: 1, submittedAt: 1, returned: false, values: [[21, 23], [0, 0]]))
+        }
+        sheet += #"</sheetData><autoFilter ref="A3:K81"/><mergeCells><mergeCell ref="A2:A3"/></mergeCells></worksheet>"#
+        let original = archive(sheet)
+        let book = try Book(data: original)
+        let deadline = Int(Date().timeIntervalSince1970) + 86400
+        var task = File(invitation: .init(id: "demo", months: book.months, deadline: deadline, members: members),
+                        participants: participants, created: Date(), digest: "demo", originalName: "两个月.xlsx")
+        func snapshot() -> File.Status {
+            .init(id: "demo", deadline: deadline, closed: false, members: submissions.reversed())
+        }
+        submissions[0] = .init(ref: "0001", version: 1, submittedAt: 1, returned: false, values: [[21, 23], [0, 1]])
+        try task.receive(snapshot())
+        XCTAssertThrowsError(try task.exportWorkbook(book, kind: .full))
+        submissions[0] = .init(ref: "0001", version: 2, submittedAt: 0, returned: true, values: [[21, 23], [0, 1]])
+        try task.receive(snapshot())
+        XCTAssertEqual(task.count, 38)
+        let partial = try task.exportWorkbook(book, kind: .progress)
+        let partialXML = try XCTUnwrap(XLSXReader.unzip(partial, wanted: { $0 == main })?[main])
+        XCTAssertTrue(String(decoding: partialXML, as: UTF8.self).contains(#"<c r="J4" s="21"/>"#))
+        submissions[0] = .init(ref: "0001", version: 3, submittedAt: 3, returned: false, values: [[1.25, 0], [19.75, 23]])
+        try task.receive(snapshot())
+        XCTAssertEqual(task.count, 39)
+        XCTAssertEqual(task.total(0), 39 * 21)
+        XCTAssertEqual(task.total(1), 39 * 23)
+        let output = try task.exportWorkbook(book, kind: .full)
+        var expected = try XCTUnwrap(XLSXReader.unzip(original, wanted: { _ in true }))
+        let parts = try XCTUnwrap(XLSXReader.unzip(output, wanted: { _ in true }))
+        let xml = String(decoding: try XCTUnwrap(parts[main]), as: UTF8.self)
+        XCTAssertEqual(xml.components(separatedBy: "<f>SUM(").count - 1, 78)
+        XCTAssertTrue(xml.contains(#"<c r="J5" s="21"><v>19.75</v></c>"#))
+        XCTAssertTrue(xml.contains(#"<c r="K81" s="23"><v>0</v></c>"#))
+        expected[main] = parts[main]
+        XCTAssertEqual(parts, expected)
+        XCTAssertFalse(task.closed)
+    }
+
     func testHiddenRowsRepeatedNamesAndLeadingZeroIDs() throws {
         let book = try Book(data: archive(sample))
         XCTAssertEqual(book.months, [.init(key: "2026-11", days: 21), .init(key: "2026-12", days: 23)])

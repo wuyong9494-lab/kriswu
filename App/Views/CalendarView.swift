@@ -839,7 +839,7 @@ struct DayEditor: View {
                     }
                     if current != nil {
                         Section {
-                            Button("清除这一天", role: .destructive) {
+                            ConfirmButton(title: "清除这一天", message: "确认清除 \(day.dateText) 的班次？") {
                                 store.setShift(nil, on: day)
                                 dismiss()
                             }
@@ -847,10 +847,17 @@ struct DayEditor: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .appList()
             .navigationTitle(day.dateText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("收起键盘") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { saveMemo(); dismiss() }
                 }

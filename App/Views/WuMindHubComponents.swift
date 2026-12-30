@@ -71,6 +71,9 @@ struct WuMindAdminSetupGuideSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    Label("以下命令为示例。执行前核对目标环境，勿在测试中使用正式数据库或正式凭据。", systemImage: "exclamationmark.shield")
+                        .font(.callout.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
                     adminStepCard(
                         step: "1",
                         title: "部署 Cloudflare Workers + D1 云端计费网关",
@@ -137,7 +140,7 @@ struct WuMindAdminSetupGuideSheet: View {
                         step: "6",
                         title: "随时查看总营收、用户余额与定时巡检",
                         color: .purple,
-                        summary: "在本页第 1 区点击「拉取云端」，底部第 6 区会实时展示：",
+                        summary: "返回「商业计费管理」，点右上角刷新。核对用户明细和网关账务快照时，请留意最后一次刷新是否成功。",
                         commands: [],
                         note: "总注册用户数、累计收款入账、累计真实 Token 扣费、全员剩余余额以及最近活跃用户明细。提醒：若把你的个人 Key 存在 Cloudflare Secrets，请定期到厂商后台检查额度余额，避免上游欠费。"
                     )
@@ -185,7 +188,7 @@ struct WuMindAdminSetupGuideSheet: View {
             if !commands.isEmpty {
                 DisclosureGroup("查看命令") {
                     ForEach(commands, id: \.self) { cmd in
-                        HStack(spacing: 8) {
+                        layout {
                             Text(cmd)
                                 .font(.footnote.monospaced())
                                 .foregroundStyle(Color(red: 0.90, green: 0.94, blue: 1.0))
@@ -197,7 +200,7 @@ struct WuMindAdminSetupGuideSheet: View {
                             } label: {
                                 Image(systemName: "doc.on.doc")
                                     .font(.body.weight(.semibold))
-                                    .accessibilityLabel("复制命令")
+                                    .accessibilityLabel("复制命令 \(cmd)")
                                     .frame(minWidth: 44, minHeight: 44)
                                     .foregroundStyle(.white.opacity(0.85))
                                     .padding(6)
@@ -214,7 +217,8 @@ struct WuMindAdminSetupGuideSheet: View {
 
             if !note.isEmpty {
                 Text(note)
-                    .font(.caption)
+                    .textSelection(.enabled)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)

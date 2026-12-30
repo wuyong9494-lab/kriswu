@@ -594,6 +594,7 @@ struct WuMindProjectsSheet: View {
 
     @State private var editingProject: WuMindProject? = nil
     @State private var creatingProject = false
+    @State private var projectToRemove: WuMindProject?
 
     var body: some View {
         NavigationStack {
@@ -652,7 +653,8 @@ struct WuMindProjectsSheet: View {
                                     Text("知识库 \(project.knowledgeDocs.count) 份 · 对话 \(convoCount) 条" + (project.attachedRepoFullName.map { " · \($0)" } ?? ""))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .privacySensitive()
                                 }
                                 Spacer()
                                 Button {
@@ -665,6 +667,8 @@ struct WuMindProjectsSheet: View {
                                         .background(Color.secondary.opacity(0.12), in: Circle())
                                 }
                                 .buttonStyle(.plain)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .accessibilityLabel("编辑项目 \(project.name)")
                             }
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -672,9 +676,9 @@ struct WuMindProjectsSheet: View {
                                 store.selectProject(project.id, startFreshChat: true)
                                 dismiss()
                             }
-                            .swipeActions(edge: .trailing) {
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
-                                    store.deleteProject(project.id)
+                                    projectToRemove = project
                                 } label: {
                                     Label("删除", systemImage: "trash")
                                 }
@@ -684,6 +688,12 @@ struct WuMindProjectsSheet: View {
                 }
             }
             .appList()
+            .alert(item: $projectToRemove) { project in
+                Alert(title: Text("删除项目「\(project.name)」？"),
+                      message: Text("项目包含 \(project.knowledgeDocs.count) 份资料，请先确认已保存需要的内容。"),
+                      primaryButton: .destructive(Text("删除")) { store.deleteProject(project.id) },
+                      secondaryButton: .cancel(Text("取消")))
+            }
             .navigationTitle("项目空间")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -885,6 +895,13 @@ struct WuMindSchedulesSheet: View {
     @ObservedObject var store: WuMindStore
     @Environment(\.dismiss) private var dismiss
 
+    @Environment(\.dynamicTypeSize) private var scheduleSize
+    private var scheduleLayout: AnyLayout {
+        scheduleSize > .large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+    }
+
     @State private var creating = false
     @State private var editingTask: WuMindScheduledTask? = nil
     @State private var pullingCloud = false
@@ -913,7 +930,7 @@ struct WuMindSchedulesSheet: View {
                                 Text(pullingCloud ? "正在同步云端定时执行记录…" : "刷新云端状态与执行记录")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)
-                                Text("拉取锁屏期间 Cloudflare Cron 的独立执行记录与结果")
+                                Text(store.hasGatewayURL ? "查看锁屏期间的执行结果和费用" : "云端网关未配置，请联系管理员。")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -928,7 +945,7 @@ struct WuMindSchedulesSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("只有服务端返回确认后才会显示「已安排」；单次任务最多执行 1 次并自动结束，绝不重复触发或重复扣费。自有 Key 模式不会悄悄切到内置付费通道，暂不支持云端锁屏执行。")
+                    Text("「已安排」表示云端已确认。自有 Key 任务仅在本机执行。手动试跑模型会发起实际请求，可能产生费用。")
                 }
 
                 Section("已配置定时任务（\(store.scheduledTasks.count)）") {
@@ -1010,7 +1027,7 @@ struct WuMindSchedulesSheet: View {
                     }
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
             }
@@ -1032,7 +1049,7 @@ struct WuMindSchedulesSheet: View {
             }
 
             if let syncError = task.syncError {
-                HStack(spacing: 8) {
+                scheduleLayout {
                     Text(syncError)
                         .font(.caption2)
                         .foregroundStyle(.red)
@@ -1042,17 +1059,18 @@ struct WuMindSchedulesSheet: View {
                     }
                     .font(.caption2.weight(.bold))
                     .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .controlSize(.regular)
                 }
             }
 
             Text(task.prompt)
+                .privacySensitive()
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
 
             // Action Controls: Pause / Resume, Cancel, Edit, Manual Test Run
-            HStack(spacing: 8) {
+            scheduleLayout {
                 if task.serverStatus != "completed" && task.serverStatus != "cancelled" {
                     Button {
                         Haptics.tap()
@@ -1127,7 +1145,7 @@ struct WuMindSchedulesSheet: View {
                         .foregroundStyle(.secondary)
                     ForEach(task.runs.prefix(5)) { run in
                         VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
+                            scheduleLayout {
                                 Text(run.status.badgeLabel)
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(run.status.isFailure ? Color.red : (run.status == .reminderSent ? Color.blue : Color.green))
@@ -1145,7 +1163,8 @@ struct WuMindSchedulesSheet: View {
                                     .foregroundStyle(.red)
                             } else if let preview = run.answerPreview, !preview.isEmpty {
                                 Text(preview)
-                                    .font(.caption2)
+                                    .privacySensitive()
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
                             }

@@ -127,23 +127,36 @@ struct WorkloadRulesView: View {
         Form {
             if !store.canEdit { Section { ReadOnlyNotice() } }
             Section {
-                Toggle("只改以后，以前的日子还按原来的规则", isOn: $onlyFuture)
+                Toggle("周六是正常工作日（法定节假日除外）", isOn: $store.settings.saturdayIsWorkday)
+            } header: {
+                Text("工作日设置")
+            } footer: {
+                Text("周六设置立即影响所有日期，不受下方生效日期限制。")
+            }
+            .disabled(!store.canEdit)
+
+            Section {
+                Toggle("保留生效日前的计算规则", isOn: $onlyFuture)
                 if onlyFuture {
                     DatePicker("从这天起生效", selection: $effective, displayedComponents: .date)
                 }
             } header: {
                 Text("改动生效时间")
             } footer: {
-                Text("单位规则变了时用：比如从下个月 1 号起换计算方法，以前月份的统计不受影响。关掉后所有日子都按新规则重算。")
+                if onlyFuture {
+                    let day = DayKey(date: effective, calendar: .app)
+                    Text("调整下方规则时，将从 \(day.dateText) 起生效。该日期之后已有的规则分段会被替代。")
+                } else {
+                    Text("直接更新现行规则，不新增分段。已保存的历史分段仍然有效。")
+                }
             }
             .disabled(!store.canEdit)
 
             Section {
-                Toggle("周六是正常工作日（法定节假日除外）", isOn: $store.settings.saturdayIsWorkday)
                 Toggle("工作日没排岗位、也没写休息算上班", isOn: rule(\.blankWorkdayIsWork))
                 Toggle("调度只算排班表上有名字的日子", isOn: rule(\.dispatchScheduleOnly))
             } footer: {
-                Text("工作日是周一到周六（周六可以关掉），法定节假日除外，调休上班的周日也算。工作日没排岗位、也没写休息的日子：除了调度，不管轮不轮组别都是正常上班，算工作量；调度只算排班表上有名字的日子。谁是调度看「人员档案」，没建档案的按最近三个月的排班认。「没排岗位算上班」关掉后，这些日子都显示「没排班」，不算上班也不算工作量。")
+                ExpandableText(text: "工作日是周一到周六（周六可以关掉），法定节假日除外，调休上班的周日也算。工作日没排岗位、也没写休息的日子：除了调度，不管轮不轮组别都是正常上班，算工作量；调度只算排班表上有名字的日子。谁是调度看「人员档案」，没建档案的按最近三个月的排班认。「没排岗位算上班」关掉后，这些日子都显示「没排班」，不算上班也不算工作量。")
             }
             .disabled(!store.canEdit)
 

@@ -81,12 +81,12 @@ struct ShiftWidgetView: View {
     var body: some View {
         switch family {
         case .accessoryInline:
-            Text("今天：\(todayTitle)")
+            Text(WidgetStore.showsLockDetails ? "今天 · \(todayTitle)" : "查看今日排班").privacySensitive(WidgetStore.showsLockDetails)
                 .widgetBackground(Color.clear)
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
-                Text(todayTitle)
+                Text(WidgetStore.showsLockDetails ? todayTitle : "排班").privacySensitive(WidgetStore.showsLockDetails)
                     .font(.system(size: 20, weight: .bold))
                     .minimumScaleFactor(0.4)
                     .lineLimit(1)
@@ -96,8 +96,8 @@ struct ShiftWidgetView: View {
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Text(staleText ?? "今天 \(weekday)").font(.caption2)
-                Text(todayTitle).font(.headline).lineLimit(1).minimumScaleFactor(0.5)
-                Text("明天：\(tomorrowTitle)").font(.caption2).lineLimit(1)
+                Text(WidgetStore.showsLockDetails ? todayTitle : "排班").privacySensitive(WidgetStore.showsLockDetails).font(.headline).lineLimit(1).minimumScaleFactor(0.5)
+                Text(WidgetStore.showsLockDetails ? "明天 · \(tomorrowTitle)" : "轻点查看今天和明天").privacySensitive(WidgetStore.showsLockDetails).font(.caption2).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .widgetBackground(Color.clear)
@@ -237,9 +237,9 @@ struct DutyLiveActivity: Widget {
                             .foregroundStyle(accent)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(context.isStale ? "\(context.attributes.post) · 已下班" : "\(context.attributes.post)值班中")
+                        Text(!WidgetStore.showsLockDetails ? (context.isStale ? "已下班" : "值班中") : context.isStale ? "\(context.attributes.post) · 已下班" : "\(context.attributes.post)值班中")
                             .font(.headline)
-                        Text(context.state.after)
+                        Text(WidgetStore.showsLockDetails ? context.state.after : "轻点查看交接与任务").privacySensitive(WidgetStore.showsLockDetails)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -266,7 +266,7 @@ struct DutyLiveActivity: Widget {
                         Image(systemName: "paperplane.fill")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(accent)
-                        Text("\(sat) · \(context.state.nextPassStation ?? "")")
+                        Text(WidgetStore.showsLockDetails ? "\(sat) · \(context.state.nextPassStation ?? "")" : "下次过境").privacySensitive(WidgetStore.showsLockDetails)
                             .font(.caption.weight(.medium))
                             .lineLimit(1)
                         Spacer(minLength: 4)
@@ -292,9 +292,9 @@ struct DutyLiveActivity: Widget {
                     .padding(.vertical, 4)
                     .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                if let tasks = context.state.tasksLine {
+                if WidgetStore.showsLockDetails, let tasks = context.state.tasksLine {
                     HStack(spacing: 8) {
-                        Text(tasks)
+                        Text(tasks).privacySensitive()
                             .font(.caption)
                             .lineLimit(1)
                         Spacer(minLength: 4)
@@ -322,7 +322,7 @@ struct DutyLiveActivity: Widget {
             let accent = Color(hex: "#17A2B8")
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label(context.attributes.post, systemImage: context.isStale ? "checkmark.seal.fill" : "antenna.radiowaves.left.and.right")
+                    Label(WidgetStore.showsLockDetails ? context.attributes.post : "值班", systemImage: context.isStale ? "checkmark.seal.fill" : "antenna.radiowaves.left.and.right")
                         .font(.headline)
                         .foregroundStyle(accent)
                 }
@@ -347,7 +347,7 @@ struct DutyLiveActivity: Widget {
                         if !context.isStale, let sat = context.state.nextPassSatellite {
                             HStack(spacing: 5) {
                                 Image(systemName: "paperplane.fill").font(.caption2).foregroundStyle(accent)
-                                Text("\(sat) · \(context.state.nextPassStation ?? "")")
+                                Text(WidgetStore.showsLockDetails ? "\(sat) · \(context.state.nextPassStation ?? "")" : "下次过境").privacySensitive(WidgetStore.showsLockDetails)
                                     .font(.caption.weight(.medium))
                                     .lineLimit(1)
                                 Spacer(minLength: 4)
@@ -363,10 +363,10 @@ struct DutyLiveActivity: Widget {
                                 }
                             }
                         }
-                        Text(context.state.after).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        if let tasks = context.state.tasksLine {
+                        Text(WidgetStore.showsLockDetails ? context.state.after : "轻点查看交接与任务").privacySensitive(WidgetStore.showsLockDetails).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        if WidgetStore.showsLockDetails, let tasks = context.state.tasksLine {
                             HStack(spacing: 6) {
-                                Text(tasks).font(.caption).lineLimit(1)
+                                Text(tasks).privacySensitive().font(.caption).lineLimit(1)
                                 Spacer(minLength: 4)
                                 if #available(iOSApplicationExtension 17.0, *),
                                    !context.isStale,
@@ -437,7 +437,7 @@ struct WuMindJobLiveActivity: Widget {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        Text(context.attributes.title)
+                        Text(WidgetStore.showsLockDetails ? context.attributes.title : (isDone ? "任务已完成" : (isFailed ? "任务未完成" : "正在生成"))).privacySensitive(WidgetStore.showsLockDetails)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                     }
@@ -456,7 +456,7 @@ struct WuMindJobLiveActivity: Widget {
                     ProgressView(value: Double(max(0, min(100, context.state.progress))), total: 100)
                         .tint(accent)
                 }
-                Text(context.state.statusText)
+                Text(WidgetStore.showsLockDetails ? context.state.statusText : "轻点查看任务").privacySensitive(WidgetStore.showsLockDetails)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -492,14 +492,14 @@ struct WuMindJobLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(context.attributes.title)
+                        Text(WidgetStore.showsLockDetails ? context.attributes.title : (isDone ? "任务已完成" : (isFailed ? "任务未完成" : "正在生成"))).privacySensitive(WidgetStore.showsLockDetails)
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                         if !isFailed {
                             ProgressView(value: Double(max(0, min(100, context.state.progress))), total: 100)
                                 .tint(accent)
                         }
-                        Text(context.state.statusText)
+                        Text(WidgetStore.showsLockDetails ? context.state.statusText : "轻点查看任务").privacySensitive(WidgetStore.showsLockDetails)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -602,6 +602,7 @@ struct WeekWidget: Widget {
                         )
                     }
                     .accessibilityElement(children: .ignore)
+                    .privacySensitive()
                     .accessibilityLabel(Text("\(d.dayNumber)日 \(d.label)，\(d.day?.title ?? "暂无排班数据")"))
                 }
             }
@@ -739,7 +740,7 @@ struct NextDutyView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("📡 下次遥测").font(.caption2)
                 Text(entry.next.map { $0.days == 0 ? "今天" : "\($0.days) 天后" } ?? "—").font(.headline)
-                Text(queueBadge ?? dateText).font(.caption2).lineLimit(1)
+                Text(WidgetStore.showsLockDetails ? (queueBadge ?? dateText) : "轻点查看安排").privacySensitive(WidgetStore.showsLockDetails).font(.caption2).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .widgetBackground(Color.clear)
@@ -863,7 +864,7 @@ struct CaptureWidgetView: View {
         let label = HStack(spacing: 6) {
             Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(task.done ? Color.green : Color.secondary)
-            Text(task.title)
+            Text(task.title).privacySensitive()
                 .font(.caption)
                 .strikethrough(task.done)
                 .foregroundStyle(task.done ? Color.secondary : Color.primary)
@@ -995,13 +996,13 @@ struct TeamDutyView: View {
     var body: some View {
         switch family {
         case .accessoryInline:
-            Text("📡 今天 \(todayText)")
+            Text(WidgetStore.showsLockDetails ? "今天 · \(todayText)" : "查看团队排班").privacySensitive(WidgetStore.showsLockDetails)
                 .widgetBackground(Color.clear)
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
-                Text("📡 谁值遥测").font(.caption2)
-                Text("今天 \(todayText)").font(.headline).lineLimit(1).minimumScaleFactor(0.6)
-                Text("明天 \(tomorrowText)").font(.caption2).lineLimit(1)
+                Label("遥测值班", systemImage: "antenna.radiowaves.left.and.right").font(.caption2)
+                Text(WidgetStore.showsLockDetails ? "今天 \(todayText)" : "团队排班").privacySensitive(WidgetStore.showsLockDetails).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
+                Text(WidgetStore.showsLockDetails ? "明天 \(tomorrowText)" : "轻点查看今天和明天").privacySensitive(WidgetStore.showsLockDetails).font(.caption2).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .widgetBackground(Color.clear)
@@ -1107,13 +1108,13 @@ struct WuMindQuickWidgetView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Image(systemName: "sparkles").font(.caption2)
-                    Text("WuMind AI").font(.caption2.weight(.semibold))
+                    Text("WuMind").font(.caption2.weight(.semibold))
                 }
                 if snap.activeJobCount > 0 {
                     Text("\(snap.activeJobCount) 项任务生成中")
                         .font(.headline)
                         .lineLimit(1)
-                } else if let title = snap.latestWorkTitle, !title.isEmpty {
+                } else if WidgetStore.showsLockDetails, let title = snap.latestWorkTitle, !title.isEmpty {
                     Text(title)
                         .font(.headline)
                         .lineLimit(1)
@@ -1121,7 +1122,7 @@ struct WuMindQuickWidgetView: View {
                     Text("点此快速提问")
                         .font(.headline)
                 }
-                Text(snap.conversationCount > 0 ? "历史对话 \(snap.conversationCount) 段" : "新对话 · 语音 · 创作")
+                Text(WidgetStore.showsLockDetails && snap.conversationCount > 0 ? "历史对话 \(snap.conversationCount) 段" : "新对话 · 语音 · 创作")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -1162,7 +1163,7 @@ struct WuMindQuickWidgetView: View {
                     Text("快速提问")
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.white)
-                    Text("AI 对话 · 生图 · PPT")
+                    Text("对话 · 生图 · PPT")
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.72))
                 }
@@ -1178,7 +1179,7 @@ struct WuMindQuickWidgetView: View {
                     Image(systemName: "sparkles")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color(red: 0.66, green: 0.74, blue: 1.0))
-                    Text("WuMind AI 快捷入口")
+                    Text("WuMind 快捷入口")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
                     Spacer()

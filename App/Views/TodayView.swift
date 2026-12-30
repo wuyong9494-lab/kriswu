@@ -5,6 +5,7 @@ struct TodayView: View {
     var onOpenSite: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing: DayKey?
     @State private var searching = false
     /// 登录页独立于同步提示，避免同步成功时提示消失导致登录中断。
@@ -41,6 +42,10 @@ struct TodayView: View {
                             ForEach(store.settings.todayCards.filter { !hidden.contains($0.rawValue) }) { card in
                                 todayCard(card, today: today, width: width)
                             }
+                            if store.settings.todayCards.allSatisfy({ hidden.contains($0.rawValue) }) {
+                                AppEmptyStateCard(icon: "rectangle.stack", title: "已隐藏全部可选卡片",
+                                                  message: "在下方调整卡片，可重新显示任务、工作台或后续排班。")
+                            }
                             NavigationLink { TodayLayoutView() } label: {
                                 Label("调整今天页的卡片", systemImage: "slider.horizontal.3")
                                     .frame(minHeight: 44)
@@ -54,9 +59,10 @@ struct TodayView: View {
                         .frame(maxWidth: wide ? 1000 : DS.readableWidth)
                         .frame(maxWidth: .infinity)
                     }
+                    .scrollDismissesKeyboard(.interactively)
                     .onReceive(NotificationCenter.default.publisher(for: .dutyTabReselected)) { note in
                         if (note.object as? String) == "today" {
-                            withAnimation(DS.Motion.spring) { proxy.scrollTo("today.top", anchor: .top) }
+                            withAnimation(reduceMotion ? nil : DS.Motion.spring) { proxy.scrollTo("today.top", anchor: .top) }
                         }
                     }
                     .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
@@ -70,7 +76,11 @@ struct TodayView: View {
                 }
             }
             .refreshable {
-                guard store.canSync, !store.isSyncing else { return }
+                guard !store.isSyncing else { return }
+                guard store.canSync else {
+                    ToastCenter.shared.show("当前无法同步，请在设置中核对排班来源和登录状态。", style: .info)
+                    return
+                }
                 let syncTask = Task { @MainActor in
                     await store.sync(userInitiated: true)
                 }

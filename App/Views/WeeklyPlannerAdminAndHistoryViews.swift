@@ -17,7 +17,33 @@ struct WeeklyHistoryAndLogsView: View {
     @State private var selectedOwnerID: String = ""
     @State private var selectedItemType: WeeklyItemType? = nil
     @State private var selectedStatus: WeeklyWorkStatus? = nil
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var selectedMonth = ""
     @State private var query = ""
+    @State private var logQuery = ""
+    private var activeQuery: Binding<String> { mode == .history ? $query : $logQuery }
+    private var stacked: Bool { textSize >= .xLarge }
+
+    // Work belongs to a week, not necessarily to a delivery date.
+    // Index each distinct week once; a cross-month week is visible in both months.
+    private var monthsByWeek: [String: Set<String>] {
+        var index: [String: Set<String>] = [:]
+        for key in Set(snap.works.map(\.weekKey)) {
+            guard let range = WeeklyWeek.range(of: key),
+                  WeeklyWeek.weekKey(ofISO: range.start) == key else { continue }
+            index[key] = [String(range.start.prefix(7)), String(range.end.prefix(7))]
+        }
+        return index
+    }
+
+    private func resetFilters() {
+        selectedMonth = ""
+        selectedGroupID = ""
+        selectedOwnerID = ""
+        selectedItemType = nil
+        selectedStatus = nil
+        query = ""
+    }
     @State private var shareFile: WeeklyShareFile?
 
     private var snap: WeeklyPlannerSnapshot { store.weeklyPlanner.snapshot }
@@ -31,16 +57,40 @@ struct WeeklyHistoryAndLogsView: View {
         }
     }
 
-    private var filteredWorks: [WeeklyWork] {
+    // Keep historical owners selectable even when the current directory no
+    // longer contains their profile. Only use names actually stored on work.
+    private var historicalOwners: [(id: String, name: String)] {
+        let known = Set(snap.profiles.map(\.userID))
+        var names: [String: Set<String>] = [:]
+        for work in snap.works where !work.ownerID.isEmpty && !known.contains(work.ownerID) {
+            guard let name = work.ownerName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty else { continue }
+            names[work.ownerID, default: []].insert(name)
+        }
+        var owners: [(id: String, name: String)] = []
+        for (id, entries) in names {
+            owners.append((id, entries.sorted().joined(separator: " / ")))
+        }
+        owners.sort { lhs, rhs in
+            if lhs.name == rhs.name { return lhs.id < rhs.id }
+            return lhs.name < rhs.name
+        }
+        return owners
+    }
+
+    private func filteredWorks(_ index: [String: Set<String>]) -> [WeeklyWork] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let weeks: Set<String>? = selectedMonth.isEmpty ? nil :
+            Set(index.filter { $0.value.contains(selectedMonth) }.keys)
         return snap.works.filter { w in
+            if let weeks, !weeks.contains(w.weekKey) { return false }
             let effGroup = w.groupID ?? snap.profile(for: w.ownerID)?.groupID ?? ""
             if !selectedGroupID.isEmpty && effGroup != selectedGroupID { return false }
             if !selectedOwnerID.isEmpty && w.ownerID != selectedOwnerID { return false }
             if let selectedItemType, w.itemType != selectedItemType { return false }
             if let selectedStatus, w.status != selectedStatus { return false }
             if !q.isEmpty {
-                let hay = [
+                let hay: [String] = [
                     w.title,
                     w.description ?? "",
                     w.meetingNote ?? "",
@@ -59,19 +109,45 @@ struct WeeklyHistoryAndLogsView: View {
         }
     }
 
-    private var groupedWeeks: [(weekKey: String, items: [WeeklyWork])] {
+    private func groupedWeeks(_ filteredWorks: [WeeklyWork]) -> [(weekKey: String, items: [WeeklyWork])] {
         let dict = Dictionary(grouping: filteredWorks, by: \.weekKey)
         return dict.keys.sorted(by: >).map { ($0, dict[$0] ?? []) }
     }
 
     private var hasActiveFilters: Bool {
-        !selectedGroupID.isEmpty || !selectedOwnerID.isEmpty || selectedItemType != nil || selectedStatus != nil || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !selectedMonth.isEmpty || !selectedGroupID.isEmpty || !selectedOwnerID.isEmpty || selectedItemType != nil || selectedStatus != nil || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func exportMenu(matches: [WeeklyWork]) -> some View {
+        Menu {
+            Button {
+                let label = selectedOwnerID.isEmpty ? "筛选结果" : (snap.profile(for: selectedOwnerID)?.displayName ?? "个人")
+                exportCSV(works: matches, label: label)
+            } label: {
+                Label("导出匹配的 \(matches.count) 项工作（22 列 CSV）", systemImage: "tablecells")
+            }
+            .disabled(matches.isEmpty)
+            Button {
+                exportCSV(works: snap.works, label: "部门全量")
+            } label: {
+                Label("导出全部历史（22 列 CSV）", systemImage: "square.and.arrow.up")
+            }
+            .disabled(snap.works.isEmpty)
+        } label: {
+            Label(embedded ? "导出" : "导出 CSV", systemImage: "square.and.arrow.up")
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        }
     }
 
     var body: some View {
+        let index = monthsByWeek
+        let matches = filteredWorks(index)
         let listView = List {
             Section {
-                HStack(spacing: DS.Space.s) {
+                let modes = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+                    : AnyLayout(HStackLayout(spacing: DS.Space.s))
+                modes {
                     Picker("视图", selection: $mode) {
                         ForEach(Mode.allCases, id: \.self) { m in
                             Text(m.rawValue).tag(m)
@@ -79,30 +155,7 @@ struct WeeklyHistoryAndLogsView: View {
                     }
                     .adaptiveChoiceStyle()
 
-                    if embedded {
-                        Menu {
-                            Button {
-                                exportCSV(works: filteredWorks, label: selectedOwnerID.isEmpty ? "筛选结果" : (snap.profile(for: selectedOwnerID)?.displayName ?? "个人"))
-                            } label: {
-                                Label("导出当前筛选（22 列 CSV）", systemImage: "tablecells")
-                            }
-                            .disabled(filteredWorks.isEmpty)
-
-                            Button {
-                                exportCSV(works: snap.works, label: "部门全量")
-                            } label: {
-                                Label("导出全部历史（22 列 CSV）", systemImage: "square.and.arrow.up")
-                            }
-                            .disabled(snap.works.isEmpty)
-                        } label: {
-                            Label("导出", systemImage: "square.and.arrow.up")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(DS.Palette.accentSoft, in: Capsule())
-                                .foregroundStyle(DS.Palette.accent)
-                        }
-                    }
+                    if embedded { exportMenu(matches: matches) }
                 }
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 .listRowBackground(Color.clear)
@@ -113,12 +166,13 @@ struct WeeklyHistoryAndLogsView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(.secondary)
-                        TextField(mode == .history ? "搜工作内容、人员、分组或周次" : "搜操作人、动作或目标", text: $query)
+                        TextField(mode == .history ? "搜工作内容、人员、分组或周次" : "搜操作人、动作或目标", text: activeQuery)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled(true)
-                        if !query.isEmpty {
+                            .accessibilityIdentifier(mode == .history ? "weekly.history.query" : "weekly.logs.query")
+                        if !activeQuery.wrappedValue.isEmpty {
                             Button {
-                                query = ""
+                                activeQuery.wrappedValue = ""
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.secondary)
@@ -131,7 +185,7 @@ struct WeeklyHistoryAndLogsView: View {
             }
 
             if mode == .history {
-                historyContent
+                historyContent(matches: matches, index: index)
             } else {
                 logsContent
             }
@@ -148,39 +202,50 @@ struct WeeklyHistoryAndLogsView: View {
             listView
         } else {
             listView
-                .searchable(text: $query, prompt: mode == .history ? "搜工作内容、人员、分组或周次" : "搜操作人、动作或目标")
+                .searchable(text: activeQuery, prompt: mode == .history ? "搜工作内容、人员、分组或周次" : "搜操作人、动作或目标")
                 .hidesFloatingTabBar()
                 .navigationTitle("历史与记录")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        Menu {
-                            Button {
-                                exportCSV(works: filteredWorks, label: selectedOwnerID.isEmpty ? "筛选结果" : (snap.profile(for: selectedOwnerID)?.displayName ?? "个人"))
-                            } label: {
-                                Label("导出当前筛选（22 列 CSV）", systemImage: "tablecells")
-                            }
-                            .disabled(filteredWorks.isEmpty)
-
-                            Button {
-                                exportCSV(works: snap.works, label: "部门全量")
-                            } label: {
-                                Label("导出全部历史（22 列 CSV）", systemImage: "square.and.arrow.up")
-                            }
-                            .disabled(snap.works.isEmpty)
-                        } label: {
-                            Label("导出 CSV", systemImage: "square.and.arrow.up")
-                        }
+                        exportMenu(matches: matches)
                     }
                 }
         }
     }
 
     @ViewBuilder
-    private var historyContent: some View {
-        let kpi = WeeklyPlannerAnalytics.kpi(for: filteredWorks, todayISO: todayISO)
+    private func historyContent(matches: [WeeklyWork], index: [String: Set<String>]) -> some View {
+        let weeks = groupedWeeks(matches)
+        let kpi = WeeklyPlannerAnalytics.kpi(for: matches, todayISO: todayISO)
+        let months = Set(index.values.flatMap { $0 }).sorted(by: >)
 
         Section {
+            Picker("工作月份", selection: $selectedMonth) {
+                Text("全部月份").tag("")
+                ForEach(months, id: \.self) { month in Text(month).tag(month) }
+                if !selectedMonth.isEmpty && !months.contains(selectedMonth) {
+                    Text(selectedMonth + "（暂无记录）").tag(selectedMonth)
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("weekly.history.month")
+            Picker("负责人", selection: $selectedOwnerID) {
+                Text("全部人员").tag("")
+                ForEach(allMembers) { m in
+                    let suffix: String? = m.deleted ? "已移出" : snap.groupName(for: m.groupID)
+                    Text(m.displayName + (suffix.map { "（" + $0 + "）" } ?? "")).tag(m.userID)
+                }
+                ForEach(historicalOwners, id: \.id) { owner in
+                    Text(owner.name + "（历史记录）").tag(owner.id)
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("weekly.history.owner")
+            if !selectedMonth.isEmpty {
+                Text("按工作周筛选，跨月周在两个月均可查看。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             // 分组筛选
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DS.Space.xs) {
@@ -208,31 +273,12 @@ struct WeeklyHistoryAndLogsView: View {
                 .padding(.vertical, 2)
             }
 
-            HStack {
-                Picker("人员筛选", selection: $selectedOwnerID) {
-                    Text("全部人员").tag("")
-                    ForEach(allMembers) { m in
-                        Text(m.deleted ? "\(m.displayName)（已移出）" : m.displayName).tag(m.userID)
-                    }
-                }
-                .pickerStyle(.menu)
-
-                Spacer()
-
-                if hasActiveFilters {
-                    Button("重置筛选") {
-                        selectedGroupID = ""
-                        selectedOwnerID = ""
-                        selectedItemType = nil
-                        selectedStatus = nil
-                        query = ""
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
-                }
+            if hasActiveFilters {
+                Button("重置筛选", action: resetFilters)
+                    .accessibilityIdentifier("weekly.history.reset")
             }
-
-            HStack(spacing: DS.Space.m) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: stacked ? 126 : 72), spacing: DS.Space.s)],
+                      alignment: .leading, spacing: DS.Space.s) {
                 statPill(label: "匹配总数", value: "\(kpi.total)", color: DS.Palette.accent)
                 statPill(label: "已完成", value: "\(kpi.done)", color: DS.Palette.success)
                 statPill(label: "计划中", value: "\(kpi.planningCount)", color: DS.Palette.info)
@@ -241,16 +287,16 @@ struct WeeklyHistoryAndLogsView: View {
             .padding(.vertical, 2)
         }
 
-        if groupedWeeks.isEmpty {
+        if weeks.isEmpty {
             Section {
                 AppEmptyStateCard(
                     icon: "clock.arrow.circlepath",
                     title: "没有匹配的历史工作",
-                    message: "调整分组、人员、类型、状态或关键词后再试。"
+                    message: "检查月份、负责人或关键词，也可重置筛选。"
                 )
             }
         } else {
-            ForEach(groupedWeeks, id: \.weekKey) { section in
+            ForEach(weeks, id: \.weekKey) { section in
                 Section {
                     ForEach(section.items) { w in
                         if let onEditWork, WeeklyPermissions.canEditWork(me: store.weeklyPlannerMe, work: w) {
@@ -278,9 +324,11 @@ struct WeeklyHistoryAndLogsView: View {
         let grp = snap.groupName(for: w.groupID ?? snap.profile(for: w.ownerID)?.groupID) ?? "未分组"
         let timing = WeeklyPlannerAnalytics.timingLabel(for: w, todayISO: todayISO)
         let dateText = WeeklyPlannerAnalytics.dateDisplayText(for: w)
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.xs))
 
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: DS.Space.xs) {
+            layout {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(owner)
                         .font(DS.Font.callout.weight(.semibold))
@@ -311,7 +359,7 @@ struct WeeklyHistoryAndLogsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            HStack(spacing: DS.Space.xs) {
+            layout {
                 WeeklyTagPill(text: w.itemType.shortLabel, color: WeeklyPlannerStyle.color(for: w.itemType))
                 WeeklyStatusBadge(status: w.status)
                 Text("\(w.progress)%")
@@ -320,8 +368,8 @@ struct WeeklyHistoryAndLogsView: View {
                 Text("· \(timing)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+                    .lineLimit(stacked ? nil : 1)
+                if !stacked { Spacer(minLength: 4) }
                 Text(dateText)
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -337,7 +385,7 @@ struct WeeklyHistoryAndLogsView: View {
 
     @ViewBuilder
     private var logsContent: some View {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = logQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let filteredLogs = q.isEmpty ? snap.logs : snap.logs.filter { log in
             [log.actorName ?? "", log.action, log.target ?? "", log.detail ?? ""]
                 .contains { $0.localizedCaseInsensitiveContains(q) }
@@ -345,7 +393,9 @@ struct WeeklyHistoryAndLogsView: View {
 
         if filteredLogs.isEmpty {
             Section {
-                AppEmptyStateCard(icon: "list.bullet.clipboard", title: "暂无操作记录", message: "新增、更新、顺延及组织调整都会自动留痕。")
+                AppEmptyStateCard(icon: "list.bullet.clipboard",
+                                  title: q.isEmpty ? "暂无操作记录" : "没有匹配的操作记录",
+                                  message: q.isEmpty ? "下拉刷新以获取最新记录。" : "可按操作人、动作或目标重新查找。")
             }
         } else {
             Section("最近 \(filteredLogs.count) 条审计记录") {
@@ -385,8 +435,10 @@ struct WeeklyHistoryAndLogsView: View {
                 .padding(.vertical, 5)
                 .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
                 .foregroundStyle(active ? Color.white : Color.primary)
+                .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func statPill(label: String, value: String, color: Color) -> some View {
@@ -424,6 +476,32 @@ struct WeeklyAdminView: View {
     var onEditWork: ((WeeklyWork) -> Void)? = nil
 
     @EnvironmentObject private var store: WeeklyPlannerWorkspace
+
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var memberQuery = ""
+    private var nameFilter: String { memberQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var matchedMembers: [WeeklyProfile] {
+        let filter = nameFilter
+        guard !filter.isEmpty else { return activeMembers }
+        return activeMembers.filter { person in
+            [person.displayName, person.role.label, snap.groupName(for: person.groupID) ?? "未分组"]
+                .contains { $0.localizedStandardContains(filter) }
+        }
+    }
+
+    private var memberSearch: some View {
+        HStack(spacing: DS.Space.s) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("查找在职成员、职务或分组", text: $memberQuery)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("weekly.organization.search")
+            if !memberQuery.isEmpty {
+                Button { memberQuery = "" } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                }.buttonStyle(.plain).accessibilityLabel("清除成员搜索")
+            }
+        }.frame(minHeight: 44)
+    }
 
     @State private var expandedGroupIDs: Set<String> = []
     @State private var editingGroup: WeeklyGroup?
@@ -502,9 +580,9 @@ struct WeeklyAdminView: View {
                             .foregroundStyle(DS.Palette.accent)
                             .padding(.top, 2)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("当前身份：吴庸（全员内容修改权已开启）")
+                            Text("\(me?.displayName ?? "当前账号") · 可编辑全员工作")
                                 .font(DS.Font.callout.weight(.semibold))
-                            Text("点击任意分组可查看组内人员；可直接编辑全员工作、代录任务与管理组织。若云端同步提示行级权限拦截，请在网页端由管理员将您的云端角色同步设为「管理员 / 主任」。")
+                            Text("同步提示权限不足时，请联系部门管理员核对账号权限。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -520,7 +598,7 @@ struct WeeklyAdminView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("当前角色：\(me?.role.label ?? "未建档")（只读查看组织架构）")
                                 .font(DS.Font.callout)
-                            Text("点击下方任意分组可展开查看组内人员；分组调整、角色授权与新成员审批由管理员 / 主任 / 副主任操作。")
+                            Text("可查找成员和查看分组。组织变更请联系管理员。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -529,11 +607,15 @@ struct WeeklyAdminView: View {
                 }
             }
 
+            Section { memberSearch }
             // 1. 待审批成员（管理员可见）
-            if canApprove && !pendingMembers.isEmpty {
+            if nameFilter.isEmpty && canApprove && !pendingMembers.isEmpty {
                 Section {
                     ForEach(pendingMembers) { p in
-                        HStack(spacing: DS.Space.s) {
+                        let stacked = textSize >= .xLarge
+                        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+                            : AnyLayout(HStackLayout(spacing: DS.Space.s))
+                        layout {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(p.displayName)
                                     .font(DS.Font.callout)
@@ -541,19 +623,21 @@ struct WeeklyAdminView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer()
-                            Button("拒绝", role: .destructive) {
-                                Task { await store.approveWeeklyMember(p, pass: false) }
-                            }
-                            .buttonStyle(.bordered)
-                            .font(.caption.weight(.semibold))
+                            if !stacked { Spacer() }
+                            HStack(spacing: DS.Space.s) {
+                                Button("拒绝", role: .destructive) {
+                                    Task { await store.approveWeeklyMember(p, pass: false) }
+                                }
+                                .buttonStyle(.bordered)
+                                .font(.caption.weight(.semibold))
 
-                            Button("批准") {
-                                Task { await store.approveWeeklyMember(p, pass: true) }
+                                Button("批准") {
+                                    Task { await store.approveWeeklyMember(p, pass: true) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(DS.Palette.success)
+                                .font(.caption.weight(.semibold))
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(DS.Palette.success)
-                            .font(.caption.weight(.semibold))
                         }
                         .padding(.vertical, 2)
                     }
@@ -564,162 +648,168 @@ struct WeeklyAdminView: View {
             }
 
             // 2. 部门分组（点击每个组即可展开查看组内全部人员与分管领导；管理员可增删改）
-            Section {
-                ForEach(snap.groups) { g in
-                    let groupMembers = members(in: g)
-                    let groupSupervisors = supervisors(of: g)
-                    let isExpanded = expandedGroupIDs.contains(g.idString)
+            if nameFilter.isEmpty {
+                Section {
+                    ForEach(snap.groups) { g in
+                        let groupMembers = members(in: g)
+                        let groupSupervisors = supervisors(of: g)
+                        let isExpanded = expandedGroupIDs.contains(g.idString)
 
-                    HStack(spacing: DS.Space.s) {
+                        HStack(spacing: DS.Space.s) {
+                            Button {
+                                Haptics.select()
+                                toggleGroup(g.idString)
+                            } label: {
+                                HStack(spacing: DS.Space.s) {
+                                    Image(systemName: isExpanded ? "chevron.down.circle.fill" : "chevron.right.circle")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(isExpanded ? DS.Palette.accent : .secondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(g.name)
+                                            .font(DS.Font.callout.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                        if let desc = g.description, !desc.isEmpty {
+                                            Text(desc)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                    Text("\(groupMembers.count) 人")
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(isExpanded ? DS.Palette.accent : .secondary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("weekly.org.group.\(g.idString)")
+
+                            if canManage {
+                                Button {
+                                    editingGroup = g
+                                } label: {
+                                    Image(systemName: "pencil.circle")
+                                        .font(.title3)
+                                        .foregroundStyle(DS.Palette.accent)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("编辑分组\(g.name)")
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if canManage {
+                                Button(role: .destructive) {
+                                    groupToDelete = g
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+
+                        if isExpanded {
+                            if !groupSupervisors.isEmpty {
+                                ForEach(groupSupervisors) { sup in
+                                    expandedGroupMemberRow(
+                                        member: sup,
+                                        badgeText: "分管本组",
+                                        badgeColor: DS.Palette.warning
+                                    )
+                                }
+                            }
+                            if groupMembers.isEmpty {
+                                Text("该分组暂无在职成员")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.leading, 26)
+                            } else {
+                                ForEach(groupMembers) { member in
+                                    expandedGroupMemberRow(member: member, badgeText: nil, badgeColor: nil)
+                                }
+                            }
+                            if let onOpenGroupWorks {
+                                Button {
+                                    onOpenGroupWorks(g)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "list.bullet.rectangle")
+                                            .font(.caption.weight(.semibold))
+                                        Text("查看「\(g.name)」全组工作")
+                                            .font(.caption.weight(.semibold))
+                                        Spacer()
+                                        Image(systemName: "arrow.right")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(DS.Palette.accent)
+                                    .padding(.leading, 26)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    if !unassignedMembers.isEmpty {
+                        let isExpanded = expandedGroupIDs.contains("__unassigned__")
                         Button {
                             Haptics.select()
-                            toggleGroup(g.idString)
+                            toggleGroup("__unassigned__")
                         } label: {
                             HStack(spacing: DS.Space.s) {
                                 Image(systemName: isExpanded ? "chevron.down.circle.fill" : "chevron.right.circle")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(isExpanded ? DS.Palette.accent : .secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(g.name)
-                                        .font(DS.Font.callout.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    if let desc = g.description, !desc.isEmpty {
-                                        Text(desc)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer(minLength: 4)
-                                Text("\(groupMembers.count) 人")
+                                Text("未分组")
+                                    .font(DS.Font.callout.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(unassignedMembers.count) 人")
                                     .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(isExpanded ? DS.Palette.accent : .secondary)
+                                    .foregroundStyle(.secondary)
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityIdentifier("weekly.org.group.\(g.idString)")
 
-                        if canManage {
-                            Button {
-                                editingGroup = g
-                            } label: {
-                                Image(systemName: "pencil.circle")
-                                    .font(.title3)
-                                    .foregroundStyle(DS.Palette.accent)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("编辑分组\(g.name)")
-                        }
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if canManage {
-                            Button(role: .destructive) {
-                                groupToDelete = g
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                        }
-                    }
-
-                    if isExpanded {
-                        if !groupSupervisors.isEmpty {
-                            ForEach(groupSupervisors) { sup in
-                                expandedGroupMemberRow(
-                                    member: sup,
-                                    badgeText: "分管本组",
-                                    badgeColor: DS.Palette.warning
-                                )
-                            }
-                        }
-                        if groupMembers.isEmpty {
-                            Text("该分组暂无在职成员")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .padding(.leading, 26)
-                        } else {
-                            ForEach(groupMembers) { member in
+                        if isExpanded {
+                            ForEach(unassignedMembers) { member in
                                 expandedGroupMemberRow(member: member, badgeText: nil, badgeColor: nil)
                             }
                         }
-                        if let onOpenGroupWorks {
-                            Button {
-                                onOpenGroupWorks(g)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "list.bullet.rectangle")
-                                        .font(.caption.weight(.semibold))
-                                    Text("查看「\(g.name)」全组工作")
-                                        .font(.caption.weight(.semibold))
-                                    Spacer()
-                                    Image(systemName: "arrow.right")
-                                        .font(.caption2.weight(.semibold))
+                    }
+
+                    if canManage {
+                        Button {
+                            addingGroup = true
+                        } label: {
+                            Label("新建分组", systemImage: "plus.circle.fill")
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("部门分组（\(snap.groups.count)）")
+                        Spacer()
+                        if !allExpandableGroupKeys.isEmpty {
+                            let allOpen = allExpandableGroupKeys.allSatisfy { expandedGroupIDs.contains($0) }
+                            Button(allOpen ? "全部收起" : "全部展开") {
+                                withAnimation(DS.Motion.snappy) {
+                                    expandedGroupIDs = allOpen ? [] : Set(allExpandableGroupKeys)
                                 }
-                                .foregroundStyle(DS.Palette.accent)
-                                .padding(.leading, 26)
                             }
-                            .buttonStyle(.plain)
+                            .font(.caption.weight(.semibold))
+                            .textCase(nil)
                         }
                     }
+                } footer: {
+                    Text("展开分组查看成员和工作记录。")
                 }
-
-                if !unassignedMembers.isEmpty {
-                    let isExpanded = expandedGroupIDs.contains("__unassigned__")
-                    Button {
-                        Haptics.select()
-                        toggleGroup("__unassigned__")
-                    } label: {
-                        HStack(spacing: DS.Space.s) {
-                            Image(systemName: isExpanded ? "chevron.down.circle.fill" : "chevron.right.circle")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(isExpanded ? DS.Palette.accent : .secondary)
-                            Text("未分组")
-                                .font(DS.Font.callout.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Text("\(unassignedMembers.count) 人")
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    if isExpanded {
-                        ForEach(unassignedMembers) { member in
-                            expandedGroupMemberRow(member: member, badgeText: nil, badgeColor: nil)
-                        }
-                    }
-                }
-
-                if canManage {
-                    Button {
-                        addingGroup = true
-                    } label: {
-                        Label("新建分组", systemImage: "plus.circle.fill")
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("部门分组（\(snap.groups.count)）")
-                    Spacer()
-                    if !allExpandableGroupKeys.isEmpty {
-                        let allOpen = allExpandableGroupKeys.allSatisfy { expandedGroupIDs.contains($0) }
-                        Button(allOpen ? "全部收起" : "全部展开") {
-                            withAnimation(DS.Motion.snappy) {
-                                expandedGroupIDs = allOpen ? [] : Set(allExpandableGroupKeys)
-                            }
-                        }
-                        .font(.caption.weight(.semibold))
-                        .textCase(nil)
-                    }
-                }
-            } footer: {
-                Text("点击任意分组即可展开查看该组全部成员；点击成员可查看并修改其工作内容" + (canManage ? "或调整职务与分组。" : "。"))
             }
 
             // 3. 在职成员（全员可见，点击查看成员工作与修改权限；管理员可编辑与移出）
             Section {
-                ForEach(activeMembers) { member in
+                if matchedMembers.isEmpty {
+                    Text(nameFilter.isEmpty ? "暂无在职成员" : "没有匹配的在职成员")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(matchedMembers) { member in
                     let isSelf = member.userID == me?.userID
                     let groupName = snap.groupName(for: member.groupID) ?? "未分组"
                     let managedLabel = WeeklyPermissions.managedGroupsLabel(for: member, groups: snap.groups)
@@ -758,15 +848,15 @@ struct WeeklyAdminView: View {
                     }
                 }
             } header: {
-                Text("在职成员（\(activeMembers.count)）")
+                Text(nameFilter.isEmpty ? "在职成员（\(activeMembers.count)）" : "找到 \(matchedMembers.count) 位在职成员")
             } footer: {
                 if canManage {
-                    Text("点击成员可查看并直接修改其工作内容；点右侧调节图标可修改姓名、职务、所属分组及分管分组；左滑可软删除移出，历史工作完整保留。")
+                    Text("点右侧图标调整职务与分组。移出成员后仍保留历史工作。")
                 }
             }
 
             // 4. 已移出成员（管理员可见）
-            if canApprove && !deletedMembers.isEmpty {
+            if nameFilter.isEmpty && canApprove && !deletedMembers.isEmpty {
                 Section("已移出成员（\(deletedMembers.count)）") {
                     ForEach(deletedMembers) { member in
                         HStack {
@@ -990,8 +1080,15 @@ private struct WeeklyMemberDetailSheet: View {
     private var me: WeeklyProfile? { store.weeklyPlannerMe }
     private var todayISO: String { WeeklyWeek.todayISO() }
 
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var workQuery = ""
     private var memberWorksByWeek: [(weekKey: String, items: [WeeklyWork])] {
-        let owned = snap.works.filter { $0.ownerID == member.userID }
+        let filter = workQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let owned = snap.works.filter { work in
+            guard work.ownerID == member.userID else { return false }
+            return filter.isEmpty || [work.title, work.description ?? "", work.meetingNote ?? "", work.weekKey]
+                .contains { $0.localizedStandardContains(filter) }
+        }
         let grouped = Dictionary(grouping: owned, by: \.weekKey)
         return grouped.keys.sorted(by: >).map { wk in
             let sorted = (grouped[wk] ?? []).sorted { $0.id > $1.id }
@@ -1002,6 +1099,7 @@ private struct WeeklyMemberDetailSheet: View {
     var body: some View {
         let groupName = snap.groupName(for: member.groupID) ?? "未分组"
         let managed = WeeklyPermissions.managedGroupsLabel(for: member, groups: snap.groups)
+        let weeks = memberWorksByWeek
 
         NavigationStack {
             List {
@@ -1066,14 +1164,14 @@ private struct WeeklyMemberDetailSheet: View {
                     }
                 }
 
-                if memberWorksByWeek.isEmpty {
+                if weeks.isEmpty {
                     Section("工作记录") {
-                        Text("暂无已同步的周工作内容")
+                        Text(workQuery.isEmpty ? "暂无已同步的周工作内容" : "没有匹配的工作，请更换关键词。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    ForEach(memberWorksByWeek, id: \.weekKey) { section in
+                    ForEach(weeks, id: \.weekKey) { section in
                         Section {
                             ForEach(section.items) { work in
                                 let editable = WeeklyPermissions.canEditWork(me: me, work: work) && onEditWork != nil
@@ -1098,6 +1196,7 @@ private struct WeeklyMemberDetailSheet: View {
                 }
             }
             .appList()
+            .searchable(text: $workQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: "工作、周次或例会备注")
             .navigationTitle("\(member.displayName)的工作")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1129,13 +1228,19 @@ private struct WeeklyMemberDetailSheet: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
             }
-            HStack(spacing: DS.Space.xs) {
+            if let note = w.meetingNote, !note.isEmpty {
+                Label(note, systemImage: "text.bubble").font(.footnote).foregroundStyle(.secondary)
+            }
+            let stacked = textSize >= .xLarge
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+            layout {
                 WeeklyTagPill(text: w.itemType.shortLabel, color: WeeklyPlannerStyle.color(for: w.itemType))
                 WeeklyStatusBadge(status: w.status)
                 Text("\(w.progress)%")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
+                if !stacked { Spacer(minLength: 4) }
                 Text(WeeklyPlannerAnalytics.dateDisplayText(for: w))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -1155,6 +1260,15 @@ private struct WeeklyGroupEditorSheet: View {
     @State private var desc: String
     @State private var saving = false
 
+    @FocusState private var editingDescription: Bool
+    private var duplicateName: Bool {
+        let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !text.isEmpty && store.weeklyPlanner.snapshot.groups.contains {
+            $0.idString != group?.idString &&
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(text) == .orderedSame
+        }
+    }
+
     init(group: WeeklyGroup?) {
         self.group = group
         _name = State(initialValue: group?.name ?? "")
@@ -1166,7 +1280,17 @@ private struct WeeklyGroupEditorSheet: View {
             Form {
                 Section("分组信息") {
                     TextField("分组名称（必填）", text: $name)
+                        .submitLabel(.next)
+                        .onSubmit { editingDescription = true }
+                        .accessibilityIdentifier("weekly.group.name")
+                    if duplicateName {
+                        Label("已有同名分组，请核对名称。", systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(DS.Palette.warning)
+                    }
+                }
+                Section("分组职责") {
                     TextField("职责说明（选填）", text: $desc, axis: .vertical)
+                        .focused($editingDescription)
                         .lineLimit(2...5)
                 }
             }
@@ -1207,6 +1331,17 @@ private struct WeeklyMemberEditorSheet: View {
     @State private var managedGroupIDs: Set<String>
     @State private var saving = false
 
+    private var assignmentsChanged: Bool {
+        role != member.role || groupID != (member.groupID ?? "") ||
+            managedGroupIDs != Set(member.managedGroupIDs)
+    }
+
+    private func restoreAssignments() {
+        role = member.role
+        groupID = member.groupID ?? ""
+        managedGroupIDs = Set(member.managedGroupIDs)
+    }
+
     init(member: WeeklyProfile) {
         self.member = member
         _displayName = State(initialValue: member.displayName)
@@ -1221,6 +1356,7 @@ private struct WeeklyMemberEditorSheet: View {
             Form {
                 Section("成员信息") {
                     TextField("姓名", text: $displayName)
+                        .accessibilityIdentifier("weekly.member.name")
                     Picker("角色职务", selection: $role) {
                         ForEach(WeeklyRole.allCases, id: \.self) { r in
                             Text(r.label).tag(r)
@@ -1257,9 +1393,29 @@ private struct WeeklyMemberEditorSheet: View {
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     } header: {
-                        Text("额外分管分组（多选）")
+                        Text("额外分管分组 · 已选 \(groups.filter { managedGroupIDs.contains($0.idString) }.count) 项")
                     } footer: {
-                        Text("主任未勾选项时默认管理全部分组；副主任 / 组长可勾选具体分管的小组。")
+                        if role == .chief && managedGroupIDs.isEmpty {
+                            Label("主任未勾选时默认管理全部分组。", systemImage: "info.circle")
+                        } else {
+                            Text("可选择多个分管分组。")
+                        }
+                    }
+                }
+
+                if assignmentsChanged {
+                    Section("本次调整") {
+                        if role != member.role {
+                            LabeledContent("职务", value: member.role.label + " → " + role.label)
+                        }
+                        if groupID != (member.groupID ?? "") {
+                            let before = store.weeklyPlanner.snapshot.groupName(for: member.groupID) ?? ((member.groupID ?? "").isEmpty ? "未分组" : "原分组不可用")
+                            let after = store.weeklyPlanner.snapshot.groupName(for: groupID) ?? "未分组"
+                            LabeledContent("分组", value: before + " → " + after)
+                        }
+                        Button("撤销职务与分组调整", action: restoreAssignments)
+                            .disabled(saving)
+                            .accessibilityIdentifier("weekly.member.restoreAssignments")
                     }
                 }
             }

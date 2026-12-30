@@ -7,12 +7,24 @@ public enum WeeklyBrief {
         guard let me, me.active, me.approved, !me.deleted else { return [] }
         let next = WeeklyWeek.shift(week, by: 1)
         var unique = [Int: WeeklyWork]()
-        for item in works where item.weekKey == week || item.weekKey == next {
-            guard WeeklyPermissions.canEditWork(me: me, work: item) else { continue }
-            if let previous = unique[item.id], previous.updatedAt >= item.updatedAt { continue }
+        // A newer revision may have moved out of this week or changed owners.
+        // Discard stale and ambiguous revisions before deciding who can export.
+        var conflicts = Set<Int>()
+        for item in works {
+            if let previous = unique[item.id] {
+                if previous.updatedAt > item.updatedAt { continue }
+                if previous.updatedAt == item.updatedAt {
+                    if previous != item { conflicts.insert(item.id) }
+                    continue
+                }
+            }
+            conflicts.remove(item.id)
             unique[item.id] = item
         }
-        return unique.values.sorted { a, b in
+        return unique.values.filter { item in
+            !conflicts.contains(item.id) && (item.weekKey == week || item.weekKey == next)
+                && WeeklyPermissions.canEditWork(me: me, work: item)
+        }.sorted { a, b in
             if a.weekKey != b.weekKey { return a.weekKey < b.weekKey }
             if a.status != b.status && (a.status == .delayed || b.status == .delayed) { return a.status == .delayed }
             return a.id < b.id

@@ -457,9 +457,17 @@ struct SchedulePatternsView: View {
 struct SiteNoticesView: View {
     @EnvironmentObject private var store: AppStore
 
+    @State private var query = ""
+    @State private var onlyUnread = false
+
     var body: some View {
         let unread = Set(store.unreadNewNotices)
         let fresh = Set(store.settings.siteNoticesNew)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shown = store.settings.siteNotices.enumerated().filter { entry in
+            (!onlyUnread || unread.contains(entry.element)) &&
+                (q.isEmpty || entry.element.localizedCaseInsensitiveContains(q))
+        }
         List {
             if store.settings.siteNotices.isEmpty {
                 AppEmptyStateCard(icon: "pin", title: "还没读到网站公告", message: "同步一次后会显示值班网站公告。")
@@ -467,7 +475,14 @@ struct SiteNoticesView: View {
             }
             if !store.settings.siteNotices.isEmpty {
                 Section {
-                    ForEach(Array(store.settings.siteNotices.enumerated()), id: \.offset) { _, text in
+                    if !unread.isEmpty || onlyUnread {
+                        Toggle("只看未读", isOn: $onlyUnread)
+                    }
+                    if shown.isEmpty {
+                        AppEmptyStateCard(icon: "magnifyingglass", title: "没有符合条件的公告", message: "可清除搜索或查看已读公告。")
+                        Button("显示全部公告") { query = ""; onlyUnread = false }
+                    }
+                    ForEach(shown, id: \.offset) { _, text in
                         let isUnread = unread.contains(text)
                         let isFresh = fresh.contains(text)
                         VStack(alignment: .leading, spacing: 5) {
@@ -504,13 +519,16 @@ struct SiteNoticesView: View {
             }
         }
         .appList()
+        .scrollDismissesKeyboard(.interactively)
+        .searchable(text: $query, prompt: "搜索公告正文")
         .navigationTitle("网站公告")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !unread.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("标为已读") {
+                    Button("全部标为已读") {
                         Haptics.success()
+                        onlyUnread = false
                         store.markNoticesRead()
                         ToastCenter.shared.show("已全部标为已读", style: .success)
                     }

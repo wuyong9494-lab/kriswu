@@ -1335,6 +1335,8 @@ private struct WuMindSpatialProjectLibrarySheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var spatialStore = WuMindSpatial3DStore.shared
 
+    @State private var pendingDeleteIDs: [UUID] = []
+
     var body: some View {
         NavigationStack {
             List {
@@ -1351,6 +1353,8 @@ private struct WuMindSpatialProjectLibrarySheet: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .privacySensitive()
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.primary)
                                     Text("\(item.sceneType.displayName) · \(item.updatedAt.formatted(date: .abbreviated, time: .shortened))")
@@ -1364,15 +1368,14 @@ private struct WuMindSpatialProjectLibrarySheet: View {
                                 }
                             }
                         }
+                        .deleteDisabled(spatialStore.scene.id == item.id)
                         .accessibilityIdentifier("ai.spatial3d.project.\(item.id.uuidString)")
                         .accessibilityValue(spatialStore.scene.id == item.id ? "当前" : "")
                     }
                     .onDelete { offsets in
                         let items = spatialStore.savedProjectSummaries
                         let ids = offsets.filter { items.indices.contains($0) }.map { items[$0].id }
-                        for id in ids where id != spatialStore.scene.id {
-                            spatialStore.deleteSavedProject(id: id)
-                        }
+                        pendingDeleteIDs = ids.filter { $0 != spatialStore.scene.id }
                     }
                 }
 
@@ -1386,6 +1389,19 @@ private struct WuMindSpatialProjectLibrarySheet: View {
                 }
             }
             .appList()
+            .confirmationDialog("删除所选工程？", isPresented: Binding(
+                get: { !pendingDeleteIDs.isEmpty },
+                set: { if !$0 { pendingDeleteIDs = [] } }
+            ), titleVisibility: .visible, presenting: pendingDeleteIDs) { ids in
+                Button("删除工程", role: .destructive) {
+                    for id in ids where id != spatialStore.scene.id {
+                        spatialStore.deleteSavedProject(id: id)
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { ids in
+                Text(spatialStore.savedProjectSummaries.filter { ids.contains($0.id) }.map { $0.title }.joined(separator: "、"))
+            }
             .navigationTitle("工程库")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1419,9 +1435,13 @@ private struct WuMindSpatialTripoSheet: View {
 
                 Section("生成自由造型道具（可选）") {
                     SecureField("Tripo API Key (tsk_...)", text: $tripoKeyInput)
+                        .privacySensitive()
+                        .onChange(of: tripoKeyInput) { _ in savedBanner = nil }
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    HStack {
+                    Text("使用 Tripo 生成道具可能产生费用。清空输入后保存会移除本机 Key。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    AppActionRow {
                         Button("保存 Tripo Key") {
                             saveFailed = !Keychain.setTripoAPIKey(tripoKeyInput)
                             guard !saveFailed else {
@@ -1442,7 +1462,7 @@ private struct WuMindSpatialTripoSheet: View {
                 }
             }
             .appList()
-            .scrollDismissesKeyboard(.interactively)
+            .studioEditorKeyboard()
             .navigationTitle("Tripo 自由造型道具接口")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1515,7 +1535,10 @@ private struct WuMind3DTechRegistrySheet: View {
                         Section(category.displayName) {
                             ForEach(items) { entry in
                                 VStack(alignment: .leading, spacing: 6) {
-                                    HStack(alignment: .top, spacing: 8) {
+                                    let labels = textSize > .xLarge
+                                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                        : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+                                    labels {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(entry.name)
                                                 .font(.subheadline.weight(.bold))
@@ -1540,9 +1563,11 @@ private struct WuMind3DTechRegistrySheet: View {
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
 
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("代码许可：\(entry.codeLicense)")
-                                        Text("权重/资产许可：\(entry.weightsOrAssetLicense)")
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        DisclosureGroup("代码与资产许可") {
+                                            Text("代码许可：\(entry.codeLicense)")
+                                            Text("权重/资产许可：\(entry.weightsOrAssetLicense)")
+                                        }
                                         Text("商用：\(entry.commercialUseAllowed ? "允许（须遵守条款）" : "受限") · 原始资产再分发：\(entry.redistributionAllowed ? "允许" : "禁止/受限")")
                                     }
                                     .font(.caption2)
@@ -1560,7 +1585,8 @@ private struct WuMind3DTechRegistrySheet: View {
                                         Link(destination: url) {
                                             Label(entry.officialURL, systemImage: "safari")
                                                 .font(.caption2.weight(.medium))
-                                                .lineLimit(1)
+                                                .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                                                .truncationMode(.middle)
                                         }
                                     }
                                 }

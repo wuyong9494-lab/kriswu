@@ -76,7 +76,11 @@ public enum DutyIntelligenceEngine: Sendable {
             lines.append("计划变更：\(plan)")
         }
         if !input.openIncidents.isEmpty {
-            lines.append("未闭环故障（\(input.openIncidents.count)）：\(input.openIncidents.prefix(3).joined(separator: "；"))")
+            let shown = input.openIncidents.prefix(3)
+            lines.append("未闭环故障（\(input.openIncidents.count)）：\(shown.joined(separator: "；"))")
+            if input.openIncidents.count > shown.count {
+                lines.append("另有 \(input.openIncidents.count - shown.count) 条未列出，请查看故障知识库。")
+            }
         }
         let anom = input.anomaliesMemo.trimmingCharacters(in: .whitespacesAndNewlines)
         if !anom.isEmpty {
@@ -95,7 +99,8 @@ public enum DutyIntelligenceEngine: Sendable {
             }
         }
         if input.todoTasks.isEmpty && out.isEmpty && plan.isEmpty && anom.isEmpty && input.openIncidents.isEmpty {
-            lines.append("本班状态：常规运行正常，无未闭环异常。")
+            // 留痕与周会记录并非完整的值班确认，不能据此承诺无异常。
+            lines.append("本班状态：请与接班人核对实际情况。")
         }
         return lines.joined(separator: "\n")
     }

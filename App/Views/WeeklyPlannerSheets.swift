@@ -143,6 +143,9 @@ struct WeeklyWorkEditorSheet: View {
     @State private var hasCompletedDate: Bool
     @State private var completedDate: Date
     @State private var saving = false
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .caption) private var presetWidth: CGFloat = 60
+    private var originalWeek: String { editing?.weekKey ?? defaultWeekKey }
 
     init(editing: WeeklyWork? = nil, defaultWeekKey: String,
          defaultItemType: WeeklyItemType = .plan, defaultOwnerID: String? = nil) {
@@ -188,7 +191,15 @@ struct WeeklyWorkEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("基本属性") {
+                Section("工作内容") {
+                    TextField("工作标题（必填）", text: $title, axis: .vertical)
+                        .lineLimit(1...3)
+                        .accessibilityIdentifier("weekly.work.title")
+                    TextField("完成情况 / 进展备注（选填）", text: $detailText, axis: .vertical)
+                        .lineLimit(3...8)
+                }
+
+                Section("安排") {
                     Picker("类型", selection: $itemType) {
                         ForEach(WeeklyItemType.allCases, id: \.self) { t in
                             Text(t.fullLabel).tag(t)
@@ -196,8 +207,7 @@ struct WeeklyWorkEditorSheet: View {
                     }
                     .pickerStyle(.menu)
 
-                    HStack {
-                        Spacer(minLength: 0)
+                    HStack(spacing: textSize.isAccessibilitySize ? 0 : DS.Space.xs) {
                         Button {
                             weekKey = WeeklyWeek.shift(weekKey, by: -1)
                         } label: {
@@ -218,7 +228,8 @@ struct WeeklyWorkEditorSheet: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .frame(minWidth: 96)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .combine)
 
                         Button {
                             weekKey = WeeklyWeek.shift(weekKey, by: 1)
@@ -230,7 +241,11 @@ struct WeeklyWorkEditorSheet: View {
                         .buttonStyle(.plain)
                         .frame(minWidth: 44, minHeight: 44)
                         .accessibilityLabel("下一周")
-                        Spacer(minLength: 0)
+                    }
+
+                    if weekKey != originalWeek {
+                        Button("回到原选周 · " + originalWeek) { weekKey = originalWeek }
+                            .accessibilityIdentifier("weekly.work.restoreWeek")
                     }
 
                     if canPickOwner {
@@ -244,13 +259,6 @@ struct WeeklyWorkEditorSheet: View {
                     } else if let owner = effectiveOwner {
                         LabeledContent("负责人", value: owner.displayName)
                     }
-                }
-
-                Section("工作内容") {
-                    TextField("工作标题（必填）", text: $title, axis: .vertical)
-                        .lineLimit(1...3)
-                    TextField("完成情况 / 进展备注（选填）", text: $detailText, axis: .vertical)
-                        .lineLimit(3...8)
                 }
 
                 Section("状态与进度") {
@@ -298,7 +306,7 @@ struct WeeklyWorkEditorSheet: View {
                                     hasCompletedDate = false
                                 }
                             }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 60), spacing: DS.Space.xs)], spacing: DS.Space.xs) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: presetWidth), spacing: DS.Space.xs)], spacing: DS.Space.xs) {
                             ForEach([0, 30, 50, 80, 100], id: \.self) { preset in
                                 Button("\(preset)%") {
                                     progress = Double(preset)
@@ -316,6 +324,8 @@ struct WeeklyWorkEditorSheet: View {
                                 .font(.caption.weight(.semibold))
                                 .buttonStyle(.bordered)
                                 .tint(Int(progress) == preset ? DS.Palette.accent : .secondary)
+                                .frame(minHeight: 44)
+                                .accessibilityAddTraits(Int(progress) == preset ? .isSelected : [])
                             }
                         }
                     }
@@ -340,7 +350,13 @@ struct WeeklyWorkEditorSheet: View {
                 } header: {
                     Text("时间节点")
                 } footer: {
-                    Text("计划完成率规则：完成率 = 实际完成（完成时间 ≤ 今天） ÷ 应统计，计划时间晚于今天的不计入。")
+                    if hasPlannedDate && hasCompletedDate &&
+                        WeeklyPlannerStyle.dateToISO(completedDate) > WeeklyPlannerStyle.dateToISO(plannedDate) {
+                        Label("实际完成日晚于计划日，请核对日期。", systemImage: "calendar.badge.exclamationmark")
+                            .foregroundStyle(DS.Palette.warning)
+                    } else {
+                        Text("计划完成日晚于今天的工作，暂不计入计划完成率。")
+                    }
                 }
             }
             .navigationTitle(editing == nil ? "新增\(itemType.shortLabel)" : "编辑工作项")

@@ -605,6 +605,12 @@ struct WuMindWorkspaceView: View {
             }
         ))
         .toolbarBackground(WuMindStudioTheme.cinemaBG, for: .navigationBar)
+        .onChange(of: drawerOpen) { opened in
+            if opened { dismissKeyboard() }
+        }
+        .onChange(of: selectedMainTab) { tab in
+            if tab != .chat && composerFocused { dismissKeyboard() }
+        }
     }
 
     private func applyPendingDutyHandoffIfNeeded() {
@@ -2254,6 +2260,7 @@ private struct WuMindTurnCompleteFooterView: View {
     let onQuoteFollowUp: ((String) -> Void)?
     let onEditAndBranch: (() -> Void)?
 
+    @Environment(\.dynamicTypeSize) private var footerSize
     @State private var showTurnDetails = false
 
     private var hasDetails: Bool {
@@ -2264,90 +2271,100 @@ private struct WuMindTurnCompleteFooterView: View {
             || turn.costYuan != nil
     }
 
+    @ViewBuilder
+    private var actions: some View {
+        Button { onCopy(turn.answer) } label: {
+            Label("复制", systemImage: "doc.on.doc")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+                .background(elevatedSurface, in: Capsule())
+                .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
+        }
+        .buttonStyle(.plain)
+
+        if let onQuoteFollowUp, !turn.answer.isEmpty {
+            Button { onQuoteFollowUp(turn.answer) } label: {
+                Label("追问", systemImage: "quote.bubble")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(elevatedSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("wumind.turn.quote")
+        }
+
+        if let onCompare {
+            Button(action: onCompare) {
+                Label("对比", systemImage: "rectangle.split.2x1")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DS.Palette.accent)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(DS.Palette.accent.opacity(0.11), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("对比/复核")
+            .accessibilityIdentifier("wumind.turn.compare")
+        }
+
+        if let onEditAndBranch {
+            Button(action: onEditAndBranch) {
+                Label("改问", systemImage: "pencil.line")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(elevatedSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("wumind.turn.editBranch")
+        }
+
+        if isLast {
+            Button(action: onRegenerate) {
+                Label("重答", systemImage: "arrow.clockwise")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(elevatedSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("重新发送请求，可能产生费用。")
+        }
+
+        if hasDetails {
+            Button {
+                showTurnDetails = true
+            } label: {
+                Label("详情", systemImage: "info.circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(elevatedSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("查看回复详情与用量")
+            .accessibilityIdentifier("wumind.turn.details")
+        }
+    }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
-                Button { onCopy(turn.answer) } label: {
-                    Label("复制", systemImage: "doc.on.doc")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 44)
-                        .background(elevatedSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
-                }
-                .buttonStyle(.plain)
-
-                if let onQuoteFollowUp, !turn.answer.isEmpty {
-                    Button { onQuoteFollowUp(turn.answer) } label: {
-                        Label("追问", systemImage: "quote.bubble")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .background(elevatedSurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("wumind.turn.quote")
-                }
-
-                if let onCompare {
-                    Button(action: onCompare) {
-                        Label("对比", systemImage: "rectangle.split.2x1")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(DS.Palette.accent)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .background(DS.Palette.accent.opacity(0.11), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("对比/复核")
-                    .accessibilityIdentifier("wumind.turn.compare")
-                }
-
-                if let onEditAndBranch {
-                    Button(action: onEditAndBranch) {
-                        Label("改问", systemImage: "pencil.line")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .background(elevatedSurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("wumind.turn.editBranch")
-                }
-
-                if isLast {
-                    Button(action: onRegenerate) {
-                        Label("重答", systemImage: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .background(elevatedSurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if hasDetails {
-                    Button {
-                        showTurnDetails = true
-                    } label: {
-                        Label("详情", systemImage: "info.circle")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .background(elevatedSurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(subtleBorder, lineWidth: 0.85))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("查看回复详情与用量")
-                    .accessibilityIdentifier("wumind.turn.details")
+        Group {
+            if footerSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) { actions }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) { actions }
                 }
             }
         }
@@ -3366,6 +3383,8 @@ struct WuMindSharedMaterialsSheet: View {
     let conversation: WuMindConversation
     @Environment(\.dismiss) private var dismiss
 
+    @State private var pendingRemoval: WuMindThreadMaterial?
+
     private var materials: [WuMindThreadMaterial] {
         store.conversations.first(where: { $0.id == conversation.id })?.sharedMaterials ?? []
     }
@@ -3385,6 +3404,8 @@ struct WuMindSharedMaterialsSheet: View {
                                     .foregroundStyle(.indigo)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.filename)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .privacySensitive()
                                         .font(.subheadline.weight(.semibold))
                                     Text("\(item.summaryBadge) · \(item.extractedText.count) 字已提取")
                                         .font(.caption2)
@@ -3392,7 +3413,7 @@ struct WuMindSharedMaterialsSheet: View {
                                 }
                                 Spacer()
                                 Button(role: .destructive) {
-                                    store.removeSharedMaterial(item.id, from: conversation.id)
+                                    pendingRemoval = item
                                 } label: {
                                     Image(systemName: "trash")
                                         .foregroundStyle(.secondary)
@@ -3411,6 +3432,17 @@ struct WuMindSharedMaterialsSheet: View {
                 }
             }
             .appList()
+            .confirmationDialog("移除共享资料？", isPresented: Binding(
+                get: { pendingRemoval != nil },
+                set: { if !$0 { pendingRemoval = nil } }
+            ), titleVisibility: .visible, presenting: pendingRemoval) { item in
+                Button("移除", role: .destructive) {
+                    store.removeSharedMaterial(item.id, from: conversation.id)
+                }
+                Button("取消", role: .cancel) {}
+            } message: { item in
+                Text("「\(item.filename)」将不再随本对话后续请求发送。已发送的内容无法撤回。")
+            }
             .navigationTitle("对话共享资料")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3429,6 +3461,12 @@ struct WuMindArchivedConversationsSheet: View {
     @ObservedObject var store: WuMindStore
     let onOpenConversation: (UUID) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var archiveSize
+    private var rowLayout: AnyLayout {
+        archiveSize > .large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+    }
     @State private var searchText = ""
 
     private var filteredArchived: [WuMindConversation] {
@@ -3469,7 +3507,8 @@ struct WuMindArchivedConversationsSheet: View {
                                             Text(convo.title)
                                                 .font(.subheadline.weight(.semibold))
                                                 .foregroundStyle(.primary)
-                                                .lineLimit(2)
+                                                .privacySensitive()
+                                                .lineLimit(archiveSize.isAccessibilitySize ? nil : 2)
                                             HStack(spacing: 6) {
                                                 Text(convo.modelDisplayName)
                                                 Text("·")
@@ -3482,7 +3521,7 @@ struct WuMindArchivedConversationsSheet: View {
                                             }
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
-                                            HStack(spacing: 8) {
+                                            rowLayout {
                                                 Text("原更新 \(convo.updatedAt.formatted(date: .abbreviated, time: .shortened))")
                                                 if let archivedAt = convo.archivedAt {
                                                     Text("· 归档于 \(archivedAt.formatted(date: .abbreviated, time: .shortened))")
@@ -3494,7 +3533,7 @@ struct WuMindArchivedConversationsSheet: View {
                                         Spacer(minLength: 6)
                                     }
 
-                                    HStack(spacing: 8) {
+                                    rowLayout {
                                         Button {
                                             Haptics.tap()
                                             onOpenConversation(convo.id)
@@ -3543,6 +3582,7 @@ struct WuMindArchivedConversationsSheet: View {
                 }
             }
             .searchable(text: $searchText, prompt: "搜索已归档对话")
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("已归档对话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3564,11 +3604,26 @@ struct WuMindConversationOutlineSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    @State private var term = ""
+    @Environment(\.dynamicTypeSize) private var outlineSize
+    private var matches: [(offset: Int, element: WuMindTurn)] {
+        let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        return turns.enumerated().filter { row in
+            query.isEmpty || row.element.question.localizedCaseInsensitiveContains(query)
+                || row.element.modelLabel.localizedCaseInsensitiveContains(query)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(Array(turns.enumerated()), id: \.element.id) { idx, turn in
+                    let rows = matches
+                    if rows.isEmpty {
+                        Text(turns.isEmpty ? "当前对话还没有提问。" : "没有匹配的提问或模型。")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(rows, id: \.element.id) { idx, turn in
                         Button {
                             Haptics.select()
                             onSelectTurn(turn.id)
@@ -3577,13 +3632,15 @@ struct WuMindConversationOutlineSheet: View {
                                 Text("\(idx + 1)")
                                     .font(.caption.weight(.bold).monospacedDigit())
                                     .foregroundStyle(.indigo)
-                                    .frame(width: 24, height: 24)
-                                    .background(Color.indigo.opacity(0.12), in: Circle())
+                                    .padding(.horizontal, 4)
+                                    .frame(minWidth: 28, minHeight: 28)
+                                    .background(Color.indigo.opacity(0.12), in: Capsule())
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(turn.question)
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.primary)
-                                        .lineLimit(2)
+                                        .privacySensitive()
+                                        .lineLimit(outlineSize.isAccessibilitySize ? nil : 3)
                                     HStack(spacing: 6) {
                                         Text(turn.modelLabel)
                                             .font(.caption2)
@@ -3614,6 +3671,8 @@ struct WuMindConversationOutlineSheet: View {
                 }
             }
             .appList()
+            .searchable(text: $term, prompt: "查找提问或模型")
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("对话目录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

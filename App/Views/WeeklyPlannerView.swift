@@ -4,30 +4,45 @@ import UIKit
 
 struct WeeklyPlannerHomeCard: View {
     @EnvironmentObject private var department: SatOpsAccount
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
-            NavigationLink { DepartmentPlannerView() } label: {
-                HStack(spacing: DS.Space.s) {
+        let stacked = textSize >= .xLarge
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.s))
+        NavigationLink { DepartmentPlannerView() } label: {
+            HStack(spacing: DS.Space.s) {
+                if !stacked {
                     IconBadge(icon: "rectangle.3.group.bubble", size: 40)
-                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    layout {
                         Text("部门周工作台").font(DS.Font.headline).foregroundStyle(.primary)
-                        if let session = department.approvedWorkspace {
-                            DepartmentWeekSummary(workspace: session)
-                        } else {
-                            Text("我的工作 · 部门看板 · 周例会")
-                                .font(DS.Font.caption).foregroundStyle(.secondary)
+                        if let week = WeeklyWeek.range(of: WeeklyWeek.weekKey(of: Date())) {
+                            Text(week.label)
+                                .font(DS.Font.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    if let session = department.approvedWorkspace {
+                        DepartmentWeekSummary(workspace: session).privacySensitive()
+                    } else if department.busy {
+                        Label("正在登录部门账号", systemImage: "clock")
+                            .font(DS.Font.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("我的工作 · 部门看板 · 周例会")
+                            .font(DS.Font.caption).foregroundStyle(.secondary)
+                    }
                 }
-                .frame(minHeight: 52)
-                .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
             }
-            .buttonStyle(PressableStyle())
-            .accessibilityIdentifier("weekly.report.home")
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(PressableStyle())
+        .accessibilityIdentifier("weekly.report.home")
         .card()
     }
 }

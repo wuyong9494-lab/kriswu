@@ -64,6 +64,9 @@ final class ShareViewController: UIViewController {
 
     private func buildInterface() {
         heading.text = "招标收件箱"
+        heading.accessibilityTraits.insert(.header)
+        status.accessibilityIdentifier = "tender.share.status"
+        saveButton.accessibilityHint = "仅保存在本机，随后可在工作台的标书中选用"
         heading.font = UIFont.preferredFont(forTextStyle: .title2)
         heading.adjustsFontForContentSizeCategory = true
         heading.numberOfLines = 0
@@ -78,6 +81,9 @@ final class ShareViewController: UIViewController {
         spinner.hidesWhenStopped = true
 
         var saveConfiguration = UIButton.Configuration.filled()
+        saveConfiguration.image = UIImage(systemName: "tray.and.arrow.down")
+        saveConfiguration.imagePadding = 6
+        saveConfiguration.cornerStyle = .large
         saveConfiguration.title = "保存到收件箱"
         saveButton.configuration = saveConfiguration
         saveButton.addTarget(self, action: #selector(save), for: .touchUpInside)
@@ -128,9 +134,16 @@ final class ShareViewController: UIViewController {
         }
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutActions()
+    }
+
     private func layoutActions() {
-        let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        actions.axis = largeText ? .vertical : .horizontal
+        let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory || view.bounds.width < 360
+        let axis: NSLayoutConstraint.Axis = largeText ? .vertical : .horizontal
+        guard actions.axis != axis || actions.distribution != (largeText ? .fill : .equalSpacing) else { return }
+        actions.axis = axis
         actions.alignment = largeText ? .fill : .center
         actions.distribution = largeText ? .fill : .equalSpacing
     }
@@ -161,12 +174,19 @@ final class ShareViewController: UIViewController {
     }
 
     @objc private func save() {
-        guard let candidate, !saving, !saved, !TenderShareInbox.isExternalAccountRestricted() else { return }
+        guard let candidate, !saving, !saved else { return }
+        guard !TenderShareInbox.isExternalAccountRestricted() else {
+            saveButton.isEnabled = false
+            status.text = TenderShareInbox.Failure.externalAccountRestricted.errorDescription
+            UIAccessibility.post(notification: .layoutChanged, argument: status)
+            return
+        }
         saving = true
         dismissButton.isEnabled = false
         saveButton.isEnabled = false
         spinner.startAnimating()
         status.text = "正在读取并校验文件…"
+        UIAccessibility.post(notification: .announcement, argument: status.text)
 
         let provider = candidate.provider
         let suggested = candidate.suggestedName

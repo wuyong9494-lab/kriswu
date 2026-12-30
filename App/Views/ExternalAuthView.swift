@@ -185,15 +185,25 @@ struct ExternalAccountProfileView: View {
                 Section("账号") {
                     Text(account.externalProfile?.nickname ?? "外部用户")
                         .font(DS.Font.title)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .privacySensitive()
                     LabeledContent("登录方式", value: account.externalProfile?.methodDisplayTitle ?? "本机访客")
                     if let phone = account.externalProfile?.phoneMasked, !phone.isEmpty {
                         LabeledContent("手机号", value: phone)
+                            .privacySensitive()
                     }
                     if let wallet = account.externalProfile?.wumindUserID, !wallet.isEmpty {
                         LabeledContent("Yong 账号", value: wallet)
+                            .monospacedDigit()
+                            .privacySensitive()
                             .textSelection(.enabled)
+                            .accessibilityHint("可长按选择并复制账号编号。")
                     }
-                    Button("绑定或切换账号") { showingExternalAuth = true }
+                    Button { showingExternalAuth = true } label: {
+                        Label("绑定或切换账号", systemImage: "person.crop.circle.badge.plus")
+                            .frame(minHeight: 44)
+                    }
                         .accessibilityIdentifier("external.profile.bindAccount")
                 }
 

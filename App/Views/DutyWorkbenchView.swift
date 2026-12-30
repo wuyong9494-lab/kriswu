@@ -212,14 +212,25 @@ struct DutyWorkbenchCard: View {
 }
 
 private struct DutyChecklistView: View {
+    @EnvironmentObject private var store: AppStore
     let day: DayKey
 
     var body: some View {
         ScrollView {
-            TaskChecklistCard(day: day, alwaysShowAdd: true)
-                .padding(DS.Space.m)
-                .frame(maxWidth: DS.readableWidth)
-                .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                let entries = store.taskEntries(on: day)
+                let remaining = entries.filter { !store.isTaskDone($0, on: day) }.count
+                LabeledContent(day.dateText, value: entries.isEmpty ? "尚无任务" : remaining == 0 ? "全部完成" : "待办 \(remaining) 项")
+                    .font(.subheadline.weight(.medium))
+                if !entries.isEmpty {
+                    ProgressView(value: Double(entries.count - remaining), total: Double(entries.count))
+                        .accessibilityLabel("当班任务进度")
+                }
+                TaskChecklistCard(day: day, alwaysShowAdd: true)
+            }
+            .padding(DS.Space.m)
+            .frame(maxWidth: DS.readableWidth)
+            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .hidesFloatingTabBar()
@@ -253,7 +264,8 @@ struct DutyHandoffView: View {
     }
 
     private var workLogHighlights: [String] {
-        workLog.entries
+        guard !store.settings.workLogLock || workLog.unlocked else { return [] }
+        return workLog.entries
             .filter { DayKey(date: $0.date, calendar: .app) == window.day }
             .prefix(5)
             .compactMap { entry -> String? in
@@ -261,6 +273,28 @@ struct DutyHandoffView: View {
                 let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 return clean.isEmpty ? nil : "\(entry.kind.title)：\(String(clean.prefix(40)))"
             }
+    }
+
+    private static let sensitive = try? NSRegularExpression(
+        pattern: #"(?i)(?:bearer[ \t]+[a-z0-9._\-+/=]+|(?:sk-|xai-|AIza|gh[pousr]_)[a-z0-9_\-]{8,}|(?:密码|口令|密钥|令牌|验证码|password|token|api[_ -]?key|authorization)["']?[ \t]*(?:[:：=]|为|是)[ \t]*["']?(?:(?:bearer|basic)[ \t]+)?[^"'\s，；,;]+)"#
+    )
+
+    static func redactedForShare(_ text: String) -> String {
+        Self.sensitive?.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
+                                                withTemplate: "［凭据已隐藏］") ?? text
+    }
+
+    private var overview: some View {
+        let tasks = store.taskEntries(on: window.day)
+        let todo = tasks.filter { !store.isTaskDone($0, on: window.day) }.count
+        let changes = DutyWorkbench.changes(store.rosterLog.filter { store.isMe($0.name) }, in: window, now: Date())
+        let edited = store.passPlan.changesRecordedAt.map { window.contains($0) && $0 <= Date() } == true
+        return Section("交接核对") {
+            LabeledContent("清单未完成", value: tasks.isEmpty ? "无清单" : "\(todo) 项")
+            LabeledContent("未闭环故障", value: "\(incidentStore.openIncidents.count) 条")
+            LabeledContent("本人排班变动", value: "\(changes.count) 条")
+            LabeledContent("数传计划", value: edited ? "本班有编辑" : passPlanSnapshotForWindow == nil ? "暂无记录" : "有归档可核对")
+        }
     }
 
     var body: some View {
@@ -273,6 +307,7 @@ struct DutyHandoffView: View {
             } footer: {
                 Text("时间来自本机排班和接班设置，实际签到请以值班记录为准。")
             }
+            overview
             outstanding
             nextSection
             planSection
@@ -442,6 +477,7 @@ struct DutyHandoffView: View {
     private func dictationRow(placeholder: String, field: DictationField, text: Binding<String>) -> some View {
         HStack(alignment: .top, spacing: 8) {
             TextField(placeholder, text: text, axis: .vertical).lineLimit(1...4)
+                .privacySensitive()
             Button {
                 Haptics.tap()
                 if dictation.isListening && activeDictationField == field {
@@ -505,10 +541,18 @@ struct DutyHandoffView: View {
     }
 
     private var wumindHandoffSection: some View {
-        let brief = buildInstantWeChatBrief()
+        let brief = Self.redactedForShare(buildInstantWeChatBrief())
         return Section {
+            DisclosureGroup("预览交班简报") {
+                Text(brief).font(.subheadline).textSelection(.enabled).privacySensitive()
+            }
+            if store.settings.workLogLock && !workLog.unlocked {
+                Label("工作留痕已锁定，简报不含留痕正文。", systemImage: "lock.fill")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Button {
-                UIPasteboard.general.string = brief
+                UIPasteboard.general.setItems([["public.utf8-plain-text": brief]],
+                                             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
                 Haptics.success()
                 ToastCenter.shared.show("已复制微信交班简报，可直接粘贴发送", style: .success)
             } label: {
@@ -533,7 +577,7 @@ struct DutyHandoffView: View {
 
             Button {
                 Haptics.tap()
-                WuMindStore.shared.handoffDutyDraftToWuMind(handoffDraftText())
+                WuMindStore.shared.handoffDutyDraftToWuMind(Self.redactedForShare(handoffDraftText()))
             } label: {
                 Label("交给 Yong 生成交班摘要", systemImage: "sparkles")
             }
@@ -541,7 +585,7 @@ struct DutyHandoffView: View {
         } header: {
             Text("交班输出与归档")
         } footer: {
-            Text("「复制/分享交班简报」完全在本地按事实汇总，零外发；「交给 Yong」仅填入输入框作为草稿。")
+            Text("发送前请核对简报中的人名与敏感内容。复制仅限本机，有效期 10 分钟。交给 Yong 后先生成草稿。")
         }
     }
 
@@ -572,13 +616,23 @@ struct DutyHandoffView: View {
             workLogSummary: workLogSummary,
             myOpenMeetingItems: openMeetings,
             workLogHighlights: workLogHighlights,
-            openIncidents: incidentStore.openIncidents.prefix(3).map { item in
+            openIncidents: incidentStore.openIncidents.map { item in
                 let head = [item.satellite, item.station].filter { !$0.isEmpty }.joined(separator: " ")
                 return head.isEmpty ? item.symptom : "\(head)：\(item.symptom)"
             },
             passPlanSummary: passSummary
         )
-        return DutyIntelligenceEngine.buildWeChatHandoverBrief(input)
+        var brief = DutyIntelligenceEngine.buildWeChatHandoverBrief(input)
+        if let changes = shiftChangesText { brief += "\n" + changes }
+        return brief
+    }
+
+    private var shiftChangesText: String? {
+        let items = DutyWorkbench.changes(store.rosterLog.filter { store.isMe($0.name) }, in: window, now: Date())
+        guard !items.isEmpty else { return nil }
+        let summary = items.prefix(3).map { "\($0.day.dateText) \($0.old ?? "空白") → \($0.new ?? "空白")" }
+        let extra = items.count > 3 ? "（仅列 3 条）" : ""
+        return "同步发现本人排班变动 \(items.count) 条\(extra)：" + summary.joined(separator: "；")
     }
 
     private func handoffDraftText() -> String {
@@ -592,6 +646,7 @@ struct DutyHandoffView: View {
         if let tasks = store.taskRecord(on: window.day), !tasks.todo.isEmpty {
             lines.append("- 未完成清单：" + tasks.todo.joined(separator: "；"))
         }
+        if let changes = shiftChangesText { lines.append("- " + changes) }
         if !activeMemo.outstanding.isEmpty {
             lines.append("- 补记未完成事项：\(activeMemo.outstanding)")
         }

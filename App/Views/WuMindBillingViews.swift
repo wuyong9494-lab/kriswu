@@ -1119,6 +1119,7 @@ struct WuMindAdminBillingView: View {
                         }
                     }
                     .disabled(isLoading)
+                    .accessibilityLabel(isLoading ? "正在刷新管理数据" : "刷新上游余额与账单汇总")
                     .accessibilityIdentifier("wumind.admin.refreshAll")
                 }
             }
@@ -1135,7 +1136,7 @@ struct WuMindAdminBillingView: View {
             // Top: 4 Crisp Operational Status Cards (2×2 Grid)
             Section {
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: dynamicTypeSize > .xLarge ? 1 : 2),
                     spacing: 10
                 ) {
                     upstreamBalanceCard
@@ -1188,10 +1189,12 @@ struct WuMindAdminBillingView: View {
                         missingGatewayPromptView
                     }
                 } label: {
-                    let multText = String(format: "%.2f×", summary?.markupMultiplier ?? 1.50)
+                    let multiplier = summary?.markupMultiplier.map { String(format: "统一倍率 %.2f×", $0) }
+                    let version = summary?.priceVersion.map { "v\($0)" }
+                    let priceLabel = [multiplier, version].compactMap { $0 }.joined(separator: " · ")
                     entryRow(
                         title: "模型定价",
-                        subtitle: "统一倍率 \(multText) · v\(summary?.priceVersion ?? 1) · 聊天 / 生图 / 视频 / 语音",
+                        subtitle: priceLabel.isEmpty ? "尚未获取定价版本" : "\(priceLabel) · 聊天 / 生图 / 视频 / 语音",
                         icon: "cpu.fill",
                         color: .indigo
                     )
@@ -1387,9 +1390,9 @@ struct WuMindAdminBillingView: View {
                 .foregroundStyle(tint == .secondary ? .primary : tint)
                 .fixedSize(horizontal: false, vertical: true)
             Text(detail)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize > .xLarge ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
@@ -1406,6 +1409,7 @@ struct WuMindAdminBillingView: View {
                     lineWidth: 0.85
                 )
         )
+        .privacySensitive()
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(id)
     }
@@ -1507,6 +1511,13 @@ private struct WuMindAdminPaymentsPage: View {
     let onUpdated: () -> Void
 
     @State private var configDraft: WuMindCommercialConfig
+    @Environment(\.dynamicTypeSize) private var paymentTextSize
+    @State private var revealedCodes = false
+    private var fieldLayout: AnyLayout {
+        paymentTextSize > .large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+    }
     @State private var showingInactiveQR = false
     @State private var wechatPickerItem: PhotosPickerItem?
     @State private var alipayPickerItem: PhotosPickerItem?
@@ -1555,7 +1566,7 @@ private struct WuMindAdminPaymentsPage: View {
                 }
                 .accessibilityIdentifier("wumind.admin.billingMode")
 
-                HStack {
+                fieldLayout {
                     Text("联网搜索单次计费 (¥/次)")
                     Spacer()
                     TextField("0.03", value: Binding(
@@ -1564,7 +1575,8 @@ private struct WuMindAdminPaymentsPage: View {
                     ), format: .number)
                     .keyboardType(.decimalPad)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 82)
+                    .frame(minWidth: 82, idealWidth: 94, maxWidth: 144)
+                    .accessibilityLabel("联网搜索单价，元每次")
                 }
             } header: {
                 Text("收款合规与搜索单价")
@@ -1573,7 +1585,8 @@ private struct WuMindAdminPaymentsPage: View {
             }
 
             Section("钱包公告") {
-                TextField("钱包顶部公告（选填）", text: $configDraft.announcement)
+                TextField("钱包顶部公告（选填）", text: $configDraft.announcement, axis: .vertical)
+                    .lineLimit(1...4)
             }
 
             Section("站外收款") {
@@ -1603,35 +1616,13 @@ private struct WuMindAdminPaymentsPage: View {
                 }
             }
 
-            Section("发放充值兑换码") {
-                HStack(spacing: 8) {
-                    Text("面额 ¥")
-                    TextField("30", text: $voucherAmount)
-                        .keyboardType(.decimalPad)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 80)
-                    Stepper("张数：\(voucherCount)", value: $voucherCount, in: 1...20)
-                }
-                TextField("备注", text: $voucherNote).font(.footnote)
-                Button("生成云端兑换码") { createVouchers() }
-                    .disabled(busy)
-
-                ForEach(generatedVouchers) { v in
-                    HStack {
-                        Text(v.code).font(.caption.monospaced().weight(.semibold))
-                        Spacer()
-                        Text("¥\(String(format: "%.2f", v.amountYuan))").font(.caption.weight(.bold)).foregroundStyle(.green)
-                        Button("复制") {
-                            UIPasteboard.general.setItems([["public.utf8-plain-text": v.code]], options: [.localOnly: true])
-                            ToastCenter.shared.show("已复制兑换码", style: .success)
-                        }
-                        .font(.caption2.weight(.semibold))
-                    }
-                }
-            }
+            voucherSection
         }
         .appList()
-        .scrollDismissesKeyboard(.interactively)
+        .studioEditorKeyboard()
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            revealedCodes = false
+        }
         .hidesFloatingTabBar()
         .navigationTitle("充值与支付")
         .navigationBarTitleDisplayMode(.inline)
@@ -1670,9 +1661,50 @@ private struct WuMindAdminPaymentsPage: View {
         }
     }
 
+    private var voucherSection: some View {
+        Section("发放充值兑换码") {
+            fieldLayout {
+                Text("面额 ¥")
+                TextField("30", text: $voucherAmount)
+                    .keyboardType(.decimalPad)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 80, idealWidth: 90, maxWidth: 144)
+                    .accessibilityLabel("单张面额，元")
+                Stepper("张数：\(voucherCount)", value: $voucherCount, in: 1...20)
+            }
+            TextField("备注", text: $voucherNote).font(.footnote)
+            if let amount = Double(voucherAmount), amount.isFinite, amount >= 0.10 {
+                LabeledContent("本批总面额", value: String(format: "¥%.2f", amount * Double(voucherCount)))
+                    .monospacedDigit()
+            } else {
+                Text("单张面额至少为 ¥0.10。").font(.footnote).foregroundStyle(DS.Palette.danger)
+            }
+            Button("生成云端兑换码") { createVouchers() }
+                .disabled(busy)
+
+            if !generatedVouchers.isEmpty {
+                Toggle("显示完整兑换码", isOn: $revealedCodes)
+            }
+            ForEach(generatedVouchers) { v in
+                fieldLayout {
+                    Text(revealedCodes ? v.code : "•••• " + String(v.code.suffix(4)))
+                        .font(.footnote.monospaced().weight(.semibold))
+                        .privacySensitive()
+                    Spacer()
+                    Text("¥\(String(format: "%.2f", v.amountYuan))").font(.caption.weight(.bold)).foregroundStyle(.green)
+                    Button("复制") {
+                        UIPasteboard.general.setItems([["public.utf8-plain-text": v.code]], options: [.localOnly: true])
+                        ToastCenter.shared.show("已复制兑换码", style: .success)
+                    }
+                    .font(.caption2.weight(.semibold))
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private var qrFields: some View {
-        HStack(spacing: 16) {
+        fieldLayout {
             qrSlot(
                 title: configDraft.wechatQRBase64 == nil ? "上传微信码" : "更换微信码",
                 base64: configDraft.wechatQRBase64,
@@ -1709,6 +1741,7 @@ private struct WuMindAdminPaymentsPage: View {
             if let img = WuMindAttachmentHelper.decodeBase64Image(base64) {
                 Image(uiImage: img)
                     .resizable()
+                    .privacySensitive()
                     .scaledToFit()
                     .frame(width: 106, height: 106)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1844,6 +1877,8 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
 
             Section {
                 LabeledContent("当前版本的网关", value: routing.hasGatewayURL ? routing.gatewayBaseURL : "待管理员配置构建地址")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
                     .accessibilityIdentifier("wumind.admin.gatewayURL")
 
                 SecureField(
@@ -1852,11 +1887,13 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
                 )
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                .privacySensitive()
                 .accessibilityIdentifier("wumind.admin.secret")
 
                 Button("保存管理凭据", action: saveConnection)
                     .disabled(!routing.hasGatewayURL || adminSecretDraft.isEmpty)
-                .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityHint("请先核对上方网关地址，避免覆盖其他环境的凭据。")
             } header: {
                 Text("云端计费网关凭据")
             } footer: {
@@ -1865,7 +1902,7 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
                      : "管理员密钥仅保存在本机钥匙串，切换网关不会沿用其他地址的密钥。")
             }
 
-            Section("健康驾驶舱") {
+            Section("模型与入账状态") {
                 LabeledContent("文字模型已启用", value: "\(wumind.enabledManagedModels.count) 个")
                 LabeledContent("生图模型已启用", value: "\(wumind.enabledManagedImageModels.count) 个")
                 LabeledContent("视频模型已启用", value: "\(wumind.enabledManagedVideoModels.count) 个")
@@ -1893,7 +1930,7 @@ private struct WuMindAdminGatewayDiagnosticsPage: View {
             }
         }
         .appList()
-        .scrollDismissesKeyboard(.interactively)
+        .studioEditorKeyboard()
         .hidesFloatingTabBar()
         .navigationTitle("网关与诊断")
         .navigationBarTitleDisplayMode(.inline)

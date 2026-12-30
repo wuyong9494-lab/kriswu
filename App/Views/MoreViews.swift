@@ -872,9 +872,17 @@ struct AutomationGuideView: View {
         List {
             Section("最近 24 小时") {
                 LabeledContent("快捷指令同步", value: "\(runs.count) 次")
-                if let last = runs.first {
+                if let last = runs.max(by: { $0.date < $1.date }) {
+                    let successful = runs.filter { $0.ok }.count
+                    ProgressView(value: Double(successful), total: Double(runs.count)) {
+                        Text("成功 \(successful) 次 · 失败 \(runs.count - successful) 次")
+                    }
+                    .tint(successful < runs.count ? DS.Palette.warning : DS.Palette.success)
                     LabeledContent(last.ok ? "最近一次成功" : "最近一次失败",
-                                   value: last.date.formatted(date: .omitted, time: .shortened))
+                                   value: last.date.formatted(date: .abbreviated, time: .shortened))
+                } else {
+                    Text("没有运行记录。设置完成后可在快捷指令中手动运行一次，再回到这里核对。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             Section("第一步：每天定时同步排班") {
@@ -903,7 +911,11 @@ struct AutomationGuideView: View {
             }
             Section {
                 Button {
-                    if let url = URL(string: "shortcuts://") { openURL(url) }
+                    if let url = URL(string: "shortcuts://") {
+                        openURL(url) { opened in
+                            if !opened { ToastCenter.shared.show("请确认已安装「快捷指令」，再从主屏幕打开。", style: .warning) }
+                        }
+                    }
                 } label: {
                     Label("打开快捷指令", systemImage: "arrow.up.forward.app")
                 }

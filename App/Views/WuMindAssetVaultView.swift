@@ -16,6 +16,8 @@ struct WuMindAssetVaultView: View {
 
     @ObservedObject private var vault = WuMindCharacterVaultStore.shared
     @ObservedObject private var dramaStore = WuMindShortDramaStore.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var characterSearch = ""
     @State private var selectedTab: VaultTab = .works
     @State private var showingCreateCharacter = false
     @State private var pendingDeleteCharacter: WuMindCharacterAsset?
@@ -44,7 +46,7 @@ struct WuMindAssetVaultView: View {
                         let active = selectedTab == tab
                         Button {
                             Haptics.select()
-                            withAnimation(.easeInOut(duration: 0.18)) {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                                 selectedTab = tab
                             }
                         } label: {
@@ -55,6 +57,7 @@ struct WuMindAssetVaultView: View {
                                 .background(active ? WuMindStudioTheme.klingLimeStart : Color.clear, in: Capsule(style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
                 .padding(4)
@@ -164,9 +167,26 @@ struct WuMindAssetVaultView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 60)
                 } else {
+                    let query = characterSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let results = vault.assets.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.roleSummary.localizedCaseInsensitiveContains(query) }
+                    HStack {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("搜索角色名或身份", text: $characterSearch)
+                            .autocorrectionDisabled()
+                            .privacySensitive()
+                        if !characterSearch.isEmpty {
+                            Button { characterSearch = "" } label: {
+                                Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                            }.accessibilityLabel("清除角色筛选")
+                        }
+                    }
+                    .frame(minHeight: 44)
+                    if results.isEmpty {
+                        Text("没有匹配的角色，请试试其他关键词。").foregroundStyle(.secondary)
+                    }
                     let columns = typeSize >= .xxLarge ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 212), spacing: 12)]
                     LazyVGrid(columns: columns, spacing: 12) {
-                        ForEach(vault.assets) { asset in
+                        ForEach(results) { asset in
                             characterCard(asset)
                         }
                     }
@@ -174,6 +194,7 @@ struct WuMindAssetVaultView: View {
             }
             .padding(16)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func characterCard(_ asset: WuMindCharacterAsset) -> some View {
@@ -184,6 +205,7 @@ struct WuMindAssetVaultView: View {
                 viewThumb(asset.sidePortraitBase64, label: "侧")
                 viewThumb(asset.fullBodyPortraitBase64, label: "身")
             }
+            .privacySensitive()
 
             HStack(spacing: 6) {
                 Text(asset.name)

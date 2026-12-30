@@ -6,6 +6,8 @@ import SwiftUI
 struct PassPlanOperatorsView: View {
     @EnvironmentObject private var store: AppStore
     @State private var editMode: EditMode = .inactive
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var sampleStation = ""
     @State private var confirmingPaste = false
     @State private var pasted: [PassPlan.OperatorRule] = []
     @State private var activeEditorRoute: EditorRoute = .add
@@ -30,6 +32,35 @@ struct PassPlanOperatorsView: View {
 
     var body: some View {
         List {
+            if !store.settings.passPlanOperators.isEmpty && editMode == .inactive {
+                Section {
+                    TextField("输入站名，检查归属运营商", text: $sampleStation)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                    if !sampleStation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let matches = PassPlan.stationCandidates(of: sampleStation, rules: store.settings.passPlanOperators)
+                        if matches.isEmpty {
+                            Label("当前规则没有匹配项", systemImage: "questionmark.circle")
+                                .foregroundStyle(.secondary)
+                        } else if matches.count == 1 {
+                            Label(matches[0], systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(DS.Palette.success)
+                        } else {
+                            Label("存在多家匹配，请核对规则", systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(DS.Palette.warning)
+                        }
+                        ForEach(Array(store.settings.passPlanOperators.enumerated()), id: \.offset) { index, rule in
+                            if matches.contains(rule.name) {
+                                Button("编辑「" + rule.name + "」") { openEditor(.edit(index: index)) }
+                            }
+                        }
+                        Button("清除试查") { sampleStation = "" }
+                    }
+                } header: {
+                    Text("试查站名")
+                }
+            }
             Section {
                 if store.settings.passPlanOperators.isEmpty {
                     AppEmptyStateCard(
@@ -103,6 +134,7 @@ struct PassPlanOperatorsView: View {
             }
         }
         .environment(\.editMode, $editMode)
+        .scrollDismissesKeyboard(.interactively)
         .appList()
         .hidesFloatingTabBar()
         .navigationTitle("地面站与运营商")
@@ -137,7 +169,7 @@ struct PassPlanOperatorsView: View {
             }
         }
         .confirmationDialog("读到 \(pasted.count) 家运营商", isPresented: $confirmingPaste, titleVisibility: .visible) {
-            Button("替换现有列表") {
+            Button("替换现有列表", role: .destructive) {
                 store.settings.passPlanOperators = pasted
                 store.flushSave(wait: false)
             }
@@ -151,7 +183,13 @@ struct PassPlanOperatorsView: View {
     }
 
     private func stationRuleRow(_ rule: PassPlan.OperatorRule, index i: Int) -> some View {
-        HStack(spacing: 10) {
+        let layout = textSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 10))
+        let arrows = textSize >= .xxLarge
+            ? AnyLayout(HStackLayout(spacing: 8))
+            : AnyLayout(VStackLayout(spacing: 4))
+        return layout {
             Button {
                 Haptics.tap()
                 openEditor(.edit(index: i))
@@ -173,13 +211,13 @@ struct PassPlanOperatorsView: View {
                             Text("前缀：\(rule.prefixes.joined(separator: "、"))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                                .lineLimit(textSize >= .xxLarge ? nil : 2)
                         }
                         if let exact = rule.exactStations, !exact.isEmpty {
                             Text("完整站：\(exact.joined(separator: "、"))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                                .lineLimit(textSize >= .xxLarge ? nil : 2)
                         }
                         if rule.prefixes.isEmpty && (rule.exactStations?.isEmpty ?? true) {
                             Text("点击补全地面站前缀或完整站名")
@@ -200,7 +238,7 @@ struct PassPlanOperatorsView: View {
             .accessibilityIdentifier("groundStation.row.\(i)")
 
             if editMode == .inactive {
-                VStack(spacing: 4) {
+                arrows {
                     Button {
                         moveRule(from: i, offset: -1)
                     } label: {

@@ -2903,12 +2903,16 @@ private struct ImageStudioDiagnosticsSheet: View {
     let entries: [AIImageRequestDiagnostic]
     @Environment(\.dismiss) private var dismiss
 
+    @State private var failuresOnly = false
+
     var body: some View {
         NavigationStack {
             List {
                 Section("当前画室路由") {
                     LabeledContent("当前路由", value: routeBadge)
                     LabeledContent("当前模型", value: activeModelID)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("脱敏诊断仅保留 requestID、模型、路由、HTTP 状态码与计费结果，绝不记录 API Key、提示词或参考图。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -2920,13 +2924,19 @@ private struct ImageStudioDiagnosticsSheet: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(entries) { entry in
+                        Toggle("只看失败请求", isOn: $failuresOnly)
+                        let visible = failuresOnly ? entries.filter { !$0.succeeded } : entries
+                        if visible.isEmpty {
+                            Text("本次会话没有失败请求。").foregroundStyle(.secondary)
+                        }
+                        ForEach(visible) { entry in
                             VStack(alignment: .leading, spacing: 5) {
                                 let header = textSize.isAccessibilitySize
                                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                                     : AnyLayout(HStackLayout(spacing: 8))
                                 header {
                                     Text(entry.requestID)
+                                        .privacySensitive()
                                         .font(.footnote.monospaced().weight(.semibold))
                                         .textSelection(.enabled)
                                         .fixedSize(horizontal: false, vertical: true)
