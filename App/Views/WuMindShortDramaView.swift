@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// - Tappable visual storyboard cards with real rendered video thumbnails & fullscreen director studio sheet
 /// - Full-duration zero-drop 9:16 MP4 export with A/B track transitions, exact aligned subtitles, audio mixing & album save
 private func dramaModelMenuLabel(_ model: WuMindCatalogModel, activeRes: String) -> String {
-    let reference = model.supportedParams?.supportsInputReference ?? model.supportsReferenceImage
+    let reference = model.supportedParams?.supportsInputReference ?? model.supportsReferenceImage ?? false
     let hint = reference ? " · 参考图" : ""
     return "\(model.displayName) · \(model.pricingSummary(forResolution: activeRes))\(hint)"
 }
@@ -5122,7 +5122,7 @@ struct WuMindShotDetailStudioSheet: View {
         } else if let model = selected {
             let params = model.supportedParams
             let features: [String] = [
-                (params?.supportsInputReference ?? model.supportsReferenceImage) ? "参考图" : nil,
+                (params?.supportsInputReference ?? model.supportsReferenceImage ?? false) ? "参考图" : nil,
                 params?.supportsFirstLastFrame == true ? "首尾帧" : nil,
                 params?.supportsSubjectReference == true ? "主体参考" : nil,
                 params?.supportsNativeAudio == true ? "原生音" : nil
