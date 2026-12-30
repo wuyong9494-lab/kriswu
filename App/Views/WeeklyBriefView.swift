@@ -118,6 +118,19 @@ struct WeeklyBriefView: View {
             } else {
                 Section {
                     if options.isEmpty { Text("这两周暂无可选工作。") }
+                    else {
+                        let mine = options.filter { $0.ownerID == owner }
+                        Menu {
+                            Button("仅选我的工作") { selected = Set(mine.map(\.id)) }.disabled(mine.isEmpty)
+                            Button("仅选本周工作") { selected = Set(options.filter { $0.weekKey == week }.map(\.id)) }
+                            Button("全选可见工作") { selected = Set(options.map(\.id)) }
+                            Button("清空选择") { selected = [] }
+                        } label: {
+                            Label("快速选择 · 已选 \(chosen.count) / \(options.count)", systemImage: "checklist")
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .accessibilityIdentifier("weekly.brief.select")
+                    }
                     ForEach(options) { work in
                         Button {
                             if !selected.insert(work.id).inserted { selected.remove(work.id) }

@@ -21,7 +21,7 @@ struct MultiYearStatsView: View {
     var body: some View {
         let archives = store.records.yearArchives
         let mine = myYears(archives)
-        let shownYear = year ?? archives.first?.year
+        let shownYear = archives.first(where: { $0.year == year })?.year ?? archives.first?.year
         List {
             Section {
                 if mine.count >= 2 {
@@ -77,8 +77,12 @@ struct MultiYearStatsView: View {
         .appList()
         .navigationTitle("历年统计")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: store.dataRevision) {
-            current = await store.workloadInBackground(year: DayKey.today.year, month: nil)
+        .task(id: "\(store.dataRevision)-\(DayKey.today)") {
+            current = nil
+            let stamp = DayKey.today
+            let fresh = await store.workloadInBackground(year: stamp.year, month: nil)
+            guard !Task.isCancelled, stamp == DayKey.today else { return }
+            current = fresh
         }
     }
 

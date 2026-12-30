@@ -19,6 +19,11 @@ struct WidgetTask: Codable, Hashable {
     var done: Bool
 }
 
+struct WidgetPassWindow: Codable {
+    let start: Date
+    let end: Date?
+}
+
 struct WidgetSnapshot: Codable {
     var days: [WidgetDay]
     var updated: Date
@@ -37,6 +42,7 @@ struct WidgetSnapshot: Codable {
     var restBalance: Int? = nil
     /// 每天谁值遥测（yyyy-MM-dd → 「张三、李四」），给「谁值遥测」小组件用
     var teamDuty: [String: String]? = nil
+    var passWindows: [WidgetPassWindow]? = nil
 }
 
 enum WidgetStore {

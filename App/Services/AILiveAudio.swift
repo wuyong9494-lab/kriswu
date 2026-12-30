@@ -1,6 +1,12 @@
 import AVFoundation
 import Foundation
 
+struct AILiveRouteOption: Identifiable, Equatable {
+    enum ID: Hashable { case system, speaker, bluetooth(String) }
+    let id: ID
+    let title: String
+}
+
 @MainActor
 protocol AILiveAudioIO: AnyObject {
     var activeOutputRouteDescription: String { get }
@@ -14,7 +20,14 @@ protocol AILiveAudioIO: AnyObject {
     func resetPlayback()
     func ownsEngine(_ candidate: Any?) -> Bool
     func reconfigureForRouteChange() async -> Bool
+    var routeOptions: [AILiveRouteOption] { get }
+    func selectRoute(_ route: AILiveRouteOption.ID) throws
     func stop()
+}
+
+extension AILiveAudioIO {
+    var routeOptions: [AILiveRouteOption] { [] }
+    func selectRoute(_ route: AILiveRouteOption.ID) throws { throw AILiveAudio.Issue.unavailable }
 }
 
 /// A foreground, caller-owned duplex engine. Wire format is 24 kHz mono PCM16 little-endian.
@@ -44,6 +57,7 @@ final class AILiveAudio: AILiveAudioIO {
     private var captureHandler: (@Sendable (Data) -> Void)?
     private var activeHardwareSampleRate: Double = 0
     private var activeHardwareChannels: AVAudioChannelCount = 0
+    private var routeWasChanged = false
     private var previousCategory: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
     private(set) var isReconfiguring = false
     private var epoch = UUID()
@@ -90,6 +104,37 @@ final class AILiveAudio: AILiveAudioIO {
     var onPlaybackStarted: (@MainActor () -> Void)?
     var onPlaybackDrained: (@MainActor () -> Void)?
     var hasPendingPlayback: Bool { pendingFrames > 0 }
+
+    var routeOptions: [AILiveRouteOption] {
+        guard captureHandler != nil else { return [] }
+        var options = [AILiveRouteOption(id: .system, title: "跟随系统"),
+                       AILiveRouteOption(id: .speaker, title: "扬声器")]
+        for port in AVAudioSession.sharedInstance().availableInputs ?? [] where port.portType == .bluetoothHFP {
+            options.append(.init(id: .bluetooth(port.uid), title: port.portName))
+        }
+        return options
+    }
+
+    func selectRoute(_ route: AILiveRouteOption.ID) throws {
+        guard captureHandler != nil, !isReconfiguring else { throw Issue.unavailable }
+        let session = AVAudioSession.sharedInstance()
+        let preferred: AVAudioSessionPortDescription?
+        let override: AVAudioSession.PortOverride
+        switch route {
+        case .bluetooth(let uid):
+            guard let port = session.availableInputs?.first(where: { $0.uid == uid && $0.portType == .bluetoothHFP })
+            else { throw Issue.unavailable }
+            preferred = port
+            override = .none
+        case .system, .speaker:
+            preferred = nil
+            override = route == .speaker ? .speaker : .none
+        }
+        routeWasChanged = true
+        try session.overrideOutputAudioPort(.none)
+        try session.setPreferredInput(preferred)
+        if override == .speaker { try session.overrideOutputAudioPort(.speaker) }
+    }
 
     var activeOutputRouteDescription: String {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
@@ -292,6 +337,11 @@ final class AILiveAudio: AILiveAudioIO {
         teardownEngineOnly()
         if let saved = previousCategory {
             let session = AVAudioSession.sharedInstance()
+            if routeWasChanged {
+                try? session.overrideOutputAudioPort(.none)
+                try? session.setPreferredInput(nil)
+                routeWasChanged = false
+            }
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             try? session.setCategory(saved.0, mode: saved.1, options: saved.2)
             previousCategory = nil

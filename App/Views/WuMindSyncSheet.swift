@@ -8,6 +8,7 @@ struct WuMindSyncSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var passphrase = ""
+    @State private var confirmPairing = false
     @State private var pairingCodeDraft = ""
     @State private var generatedPairCode: WuMindSyncPairingCode? = nil
     @State private var offlineEnvelopeDraft = ""
@@ -44,6 +45,19 @@ struct WuMindSyncSheet: View {
             }
         }
         .accessibilityIdentifier("wumind.sync.sheet")
+        .alert("确认使用配对设备的账号？", isPresented: $confirmPairing) {
+            Button("取消", role: .cancel) {}
+            Button("确认绑定") { runClaimPairCode() }
+        } message: {
+            Text("这会替换本机当前登录。两个账号的余额、工时和历史记录不会合并。请先确认原账号可重新登录。")
+        }
+        .onChange(of: store.managedSessionID) { _ in
+            confirmPairing = false
+            pairingCodeDraft = ""
+            generatedPairCode = nil
+            passphrase = ""
+            offlineEnvelopeDraft = ""
+        }
     }
 
     private var cloudVaultSection: some View {
@@ -132,11 +146,11 @@ struct WuMindSyncSheet: View {
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                 Button("绑定") {
-                    runClaimPairCode()
+                    confirmPairing = true
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.indigo)
-                .disabled(busy || !store.hasGatewayURL || pairingCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(busy || store.isGenerating || store.isSyncingCloud || !store.hasGatewayURL || pairingCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         } header: {
             Text("设备配对")
@@ -150,7 +164,7 @@ struct WuMindSyncSheet: View {
             Button {
                 do {
                     let envelope = try store.exportEncryptedBackupEnvelope(passphrase: passphrase)
-                    UIPasteboard.general.setItems([["public.utf8-plain-text": envelope]], options: [.localOnly: true])
+                    UIPasteboard.general.setItems([["public.utf8-plain-text": envelope]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
                     statusBanner = "已生成 AES-256-GCM 离线加密备份包并复制到剪贴板（无需网关也可跨设备转移）。"
                     ToastCenter.shared.show("已复制加密备份包", style: .success)
                 } catch {
@@ -182,7 +196,7 @@ struct WuMindSyncSheet: View {
         } header: {
             Text("离线备份")
         } footer: {
-            Text("即使尚未部署 Cloudflare 网关，也可用上方同一口令在 iPhone 与 iPad 之间通过隔空投送/备忘录安全迁移全套对话、项目与长期记忆。")
+            Text("保存全部对话、项目与记忆。内置账号的新备份需登录原账号并输入口令，旧备份仍可使用原口令。剪贴板 5 分钟后清空。")
         }
     }
 

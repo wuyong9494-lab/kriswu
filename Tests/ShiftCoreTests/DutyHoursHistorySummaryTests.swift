@@ -60,4 +60,39 @@ final class DutyHoursHistorySummaryTests: XCTestCase {
         XCTAssertNil(year.reportedHundredths)
         XCTAssertEqual(year.reportedMonths, 0)
     }
+
+    func testCalendarDistinguishesMissingZeroAndAmbiguousMonths() throws {
+        let first = try file("a", ["2026-02","2026-05","2026-12"], [0, 21, 18])
+        let second = try file("b", ["2026-05"], [22])
+        let year = Summary(DutyHoursHistory([first, second]), year: "2026")
+        XCTAssertEqual(year.calendar.count, 12)
+        XCTAssertEqual(year.calendar.first?.id, "2026-01")
+        XCTAssertEqual(year.calendar.first?.state, .missing)
+        XCTAssertEqual(year.calendar[1].reportedHundredths, 0)
+        XCTAssertEqual(year.calendar[4].state, .multiple(2))
+        XCTAssertEqual(year.calendar.last?.reportedHundredths, 1800)
+        XCTAssertEqual(year.reportedMonths, 2)
+        XCTAssertEqual(year.reportedHundredths, 1800)
+        let empty = Summary(DutyHoursHistory([]), year: "2025")
+        XCTAssertTrue(empty.calendar.allSatisfy { $0.state == .missing })
+        XCTAssertNil(empty.reportedHundredths)
+    }
+
+    func testImportMatchesSelectedMonthWithoutRenamingOrSplittingWorkbook() throws {
+        let book = try file("a", ["2027-01","2026-12"])
+        XCTAssertTrue(Summary.allowsImport(months: book.months, requested: nil))
+        XCTAssertTrue(Summary.allowsImport(months: book.months, requested: "2026-12"))
+        XCTAssertTrue(Summary.allowsImport(months: book.months, requested: "2027-01"))
+        XCTAssertFalse(Summary.allowsImport(months: book.months, requested: "2027-12"))
+        XCTAssertFalse(Summary.allowsImport(months: book.months, requested: "2026-01"))
+    }
+
+    func testYearSelectorUsesBeijingTimeAndKeepsOldYearsDiscoverable() throws {
+        let boundary = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-31T16:00:00Z"))
+        XCTAssertEqual(Summary.currentMonth(at: boundary), "2027-01")
+        XCTAssertEqual(Summary.currentMonth(at: boundary.addingTimeInterval(-1)), "2026-12")
+        XCTAssertEqual(Summary.yearChoices(known: ["2019", "2026"], selected: "2099", today: boundary),
+                       ["2099", "2098", "2028", "2027", "2026", "2019"])
+        XCTAssertFalse(Summary.yearChoices(known: [], selected: "2000", today: boundary).contains("1999"))
+    }
 }

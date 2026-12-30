@@ -271,7 +271,10 @@ struct SwapHelperView: View {
     private func swapCandidateCard(advice: DutyIntelligenceEngine.SwapAdvice, postDisplay: String) -> some View {
         let c = advice.candidate
         let chosenReturn: DayKey? = {
-            if let explicit = selectedReturnDays[c.name] { return explicit }
+            if let explicit = selectedReturnDays[c.name] {
+                // A roster refresh can invalidate a previously selected day.
+                return explicit.flatMap { c.returnDays.contains($0) ? $0 : nil }
+            }
             return c.returnDays.first
         }()
         let returnPost = chosenReturn.flatMap { store.roster[c.name]?[$0].map(store.matcher.displayName) }
@@ -342,6 +345,18 @@ struct SwapHelperView: View {
                     .background(DS.Palette.warning.opacity(0.14), in: Capsule())
             }
 
+            if let requested = selectedReturnDays[c.name] ?? nil, !c.returnDays.contains(requested) {
+                Label("原选还班日已不可用，请核对后重新选择。", systemImage: "calendar.badge.exclamationmark")
+                    .font(.footnote).foregroundStyle(DS.Palette.warning)
+            }
+            if let chosenReturn, store.settings.swapRecords.contains(where: {
+                $0.day == chosenReturn && $0.person != c.name && !$0.settled
+            }) {
+                NavigationLink { SwapLedgerView() } label: {
+                    Label("还班日另有未结清记录，先核对账本", systemImage: "exclamationmark.circle")
+                        .font(.footnote).foregroundStyle(DS.Palette.warning)
+                }
+            }
             // 双向互换日芯片选择器
             if !c.returnDays.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -719,8 +734,14 @@ struct YearStatsView: View {
     @EnvironmentObject private var store: AppStore
     @State private var year = DayKey.today.year
     @State private var query = ""
-    @State private var file: URL?
+    @State private var file: DutyCSVFile?
     @State private var report: AppStore.Workload?
+
+    private func changeYear(_ delta: Int) {
+        report = nil
+        file = nil
+        year += delta
+    }
 
     var body: some View {
         let report = self.report ?? AppStore.Workload(days: [], people: [], text: "")
@@ -728,13 +749,17 @@ struct YearStatsView: View {
         List {
             Section {
                 PeriodPager(title: "\(String(year))年全年", canGoForward: year < DayKey.today.year,
-                            back: { year -= 1 }, forward: { year += 1 })
+                            back: { changeYear(-1) }, forward: { changeYear(1) })
                 if let file {
-                    ShareLink(item: file) { Label("导出表格（Excel 能打开）", systemImage: "tablecells") }
+                    ShareLink(item: file, preview: SharePreview(file.name)) { Label("导出表格（Excel 能打开）", systemImage: "tablecells") }
                 }
                 NavigationLink { YearSummaryView(year: year) } label: {
                     Label("我的 \(String(year)) 年度总结（可存图片）", systemImage: "star.circle")
                 }
+                NavigationLink { DutyTrendPanel(year: year) } label: {
+                    Label("月度与季度趋势", systemImage: "chart.xyaxis.line")
+                }
+                .accessibilityIdentifier("stats.periodTrend")
                 NavigationLink { MultiYearStatsView() } label: {
                     Label("历年对比", systemImage: "calendar.badge.clock")
                 }
@@ -800,7 +825,9 @@ struct YearStatsView: View {
             let r = await store.workloadInBackground(year: year, month: nil)
             guard !Task.isCancelled else { return }
             self.report = r
-            file = r.days.isEmpty ? nil : store.workloadCSVFile(year: year, month: nil, report: r)
+            if !r.days.isEmpty {
+                file = DutyCSVFile(name: "工作量\(year)年全年.csv", contents: .workload(r.people, store.settings.restBalance))
+            }
         }
     }
 }

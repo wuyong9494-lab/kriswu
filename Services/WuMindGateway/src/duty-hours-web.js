@@ -162,7 +162,17 @@ h2:focus {outline:none;}
 #returned {margin-bottom:.8rem;}
 #filters {display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.35rem;}
 #filters button {padding:.4rem .85rem; font-size:.88rem; border-radius:24px; color:var(--muted); background:var(--surface);}
-#filters [aria-pressed=true] {color:var(--accent); background:var(--soft); outline:1px solid var(--accent);}
+#filters #splitToggle {color:var(--accent); background:var(--soft);}
+#filters #splitToggle[aria-expanded=true], #filters [aria-pressed=true] {color:var(--accent); background:var(--soft); outline:1px solid var(--accent);}
+#splitPlan {margin:.55rem 0; padding:.65rem .9rem 1rem; background:var(--surface); border-radius:18px;}
+#splitPlan h2 {font-size:1.02rem;}
+#splitChoices {max-height:16rem; max-height:min(32dvh,20rem); overflow-y:auto; margin:.45rem 0; overscroll-behavior:contain;}
+#splitChoices label {min-height:52px; display:flex; align-items:center; gap:.7rem; padding:.5rem 0; border-bottom:1px solid var(--line); cursor:pointer;}
+#splitChoices input {margin:0;}
+#splitChoices label>span {flex:1; font-size:.93rem;}
+#splitChoices small {display:block; color:var(--muted); font-size:.79rem;}
+#splitChoices b {font-variant-numeric:tabular-nums; font-weight:600; color:var(--accent); white-space:nowrap;}
+#splitPlan .primary {font-size:.96rem; margin-top:.4rem; min-height:46px;}
 #suggestions button {display:flex; gap:.8rem; align-items:center; justify-content:space-between;
   width:100%; margin-top:.5rem; background:var(--soft); text-align:left;}
 #suggestions span:first-child {flex:1; font-size:.94rem; color:var(--ink);}
@@ -363,7 +373,14 @@ body.typing .dock {position:static;}
   <div id="filters" hidden>
    <button id="recentOnly" aria-pressed="false">常用项目</button>
    <button id="enteredOnly" aria-pressed="false">只看已填</button>
+   <button id="splitToggle" hidden aria-expanded="false" aria-controls="splitPlan">均分剩余</button>
   </div>
+  <section id="splitPlan" aria-labelledby="splitTitle" hidden>
+   <div class="row"><h2 id="splitTitle" tabindex="-1">均分剩余天数</h2><button id="splitCancel">取消</button></div>
+   <p>仅列出当前筛选中本月有效的空白项目，已填写的数值和 0 天均保留。</p>
+   <div id="splitChoices"></div>
+   <button id="splitApply" class="primary" aria-live="polite"></button>
+  </section>
   <div id="suggestions" hidden></div>
   <p id="legacy" hidden>如需新增项目或填写离职时间，请发起人在原任务点「启用新项目与离职填报」，然后重新打开原链接。</p>
   <div id="entries"></div>
@@ -791,6 +808,8 @@ const employeeClient = String.raw`
     previousLabel = "";
     draftNotice();
     submissionState = "ready";
+    closeSplit();
+    $("splitTitle").textContent = "";
     $("departure").value = "";
     $("catalogSearch").value = "";
     $("custom").reset();
@@ -911,6 +930,7 @@ const employeeClient = String.raw`
     date.setAttribute("aria-invalid", String(invalid));
     alertUser();
     calculate();
+    filterProjects();
   }
 
   function showPicker() {
@@ -1028,13 +1048,100 @@ const employeeClient = String.raw`
 
   function undoEntry() {
     if (!lastEdit || lastEdit.month !== month || editIndex !== -1 || pending) return;
-    const {index,before} = lastEdit;
+    const {index,before,batch} = lastEdit;
     resetUndo();
-    inputs[index][month] = before;
+    if (batch) {
+      for (const entry of batch) inputs[entry.index][month] = entry.before;
+    } else inputs[index][month] = before;
     changed();
     calculate();
     filterProjects();
     focusEntry(index);
+  }
+
+  function splitCandidates() {
+    const key = record.months[month].key;
+    const remaining = target(month) - total(month);
+    const date = $("departure");
+    if (absent(key) || !(remaining > 0) || (!date.hidden && (!date.value || !date.validity.valid))) return [];
+    const indices = [];
+    for (const [i,p] of projects.entries()) {
+      if (!$("entries").children[i].hidden && !inputs[i][month].trim() && !outside(key,p.start,p.end))
+        indices.push(i);
+    }
+    return indices;
+  }
+
+  function closeSplit() {
+    if (!$("splitPlan").hidden) $("review").textContent = "核对全部月份";
+    $("splitPlan").hidden = true;
+    $("splitToggle").setAttribute("aria-expanded","false");
+    $("splitChoices").replaceChildren();
+    $("splitApply").textContent = "";
+  }
+
+  // Integer hundredths, including the remainder, stay exact for every project count.
+  function splitPreview() {
+    const eligible = new Set(splitCandidates());
+    const choices = [...$("splitChoices").children];
+    const selected = choices.filter(row => eligible.has(row.index) && row.querySelector("input").checked);
+    const remaining = target(month) - total(month);
+    const count = selected.length;
+    const portions = [];
+    for (const row of choices) row.querySelector("b").textContent = "—";
+    const valid = count >= 2 && remaining >= count;
+    if (valid) {
+      const base = Math.floor(remaining/count);
+      selected.forEach((row,i) => {
+        const value = days(base + (i < remaining % count ? 1 : 0));
+        row.querySelector("b").textContent = value + " 天";
+        portions.push({index:row.index,value,before:inputs[row.index][month]});
+      });
+    }
+    $("splitApply").disabled = !valid;
+    $("splitApply").textContent = count < 2 ? "请至少选 2 项" : !valid ? "每项至少 0.01 天，请减少勾选" :
+      "将 " + days(remaining) + " 天分给 " + count + " 个项目";
+    return portions;
+  }
+
+  function openSplit() {
+    if (pending || editIndex !== -1 || !$("splitPlan").hidden) return closeSplit();
+    const candidates = splitCandidates();
+    if (candidates.length < 2) return;
+    $("splitChoices").replaceChildren();
+    for (const index of candidates) {
+      const row = node("label"), check = node("input"), p = projects[index];
+      row.index = index;
+      check.type = "checkbox";
+      check.checked = true;
+      check.onchange = splitPreview;
+      const caption = node("span",p.title);
+      caption.append(node("small",p.code));
+      row.append(check,caption,node("b"));
+      $("splitChoices").append(row);
+    }
+    $("splitTitle").textContent = shortMonth(record.months[month]) + " · 均分剩余天数";
+    $("splitPlan").hidden = false;
+    $("review").textContent = "请先确认或取消均分";
+    $("splitToggle").setAttribute("aria-expanded","true");
+    splitPreview();
+    $("splitTitle").focus({preventScroll:true});
+    $("splitPlan").scrollIntoView({block:"nearest"});
+  }
+
+  function applySplit() {
+    if (pending || editIndex !== -1 || $("splitPlan").hidden || $("edit").hidden) return;
+    const batch = splitPreview();
+    if (!batch.length) return;
+    for (const item of batch) inputs[item.index][month] = item.value;
+    lastEdit = {month,index:batch[0].index,batch};
+    $("undo").hidden = false;
+    $("undo").setAttribute("aria-label","撤销本月 " + batch.length + " 个项目的均分");
+    alertUser();
+    changed();
+    calculate();
+    filterProjects();
+    focusEntry(lastEdit.index);
   }
 
   function focusEntry(i) {
@@ -1294,7 +1401,7 @@ const employeeClient = String.raw`
         if (!active.has(code)) suggested.push(p);
       }
     }
-    $("filters").hidden = !recentCodes.size && projects.length < 3;
+    $("enteredOnly").hidden = !recentCodes.size && projects.length < 3;
     $("recentOnly").hidden = !recentCodes.size;
     $("recentOnly").textContent = previousLabel + " · " + recentCodes.size + " 项";
     $("suggestions").replaceChildren();
@@ -1317,6 +1424,10 @@ const employeeClient = String.raw`
       $("entries").children[i].hidden = !visible;
       if (visible) count++;
     });
+    closeSplit();
+    const remaining = target(month) - total(month);
+    $("splitToggle").hidden = remaining < 2 || splitCandidates().length < 2;
+    $("filters").hidden = $("enteredOnly").hidden && $("splitToggle").hidden;
     $("suggestions").hidden = !recentOnly || !suggested.length;
     if (recentOnly) suggested.forEach((p,i) => {
       const visible = matchesProject(p,q);
@@ -1456,6 +1567,11 @@ const employeeClient = String.raw`
   }
 
   function showReview(saved) {
+    if (!saved && !$("splitPlan").hidden) {
+      $("splitTitle").focus({preventScroll:true});
+      $("splitPlan").scrollIntoView({block:"nearest"});
+      return;
+    }
     if (!saved && (pending || !readyForReview())) return;
     alertUser();
     $("edit").hidden = true;
@@ -1533,7 +1649,9 @@ const employeeClient = String.raw`
     reviewControls();
     if (saved) {
       $("receipt").textContent = record.months.length + " 个月的工时已计入部门汇总。";
-      $("receipt").append(node("br"), node("span",stamp(record.submittedAt) + "（北京时间）","sub"));
+      const totalDays = record.months.reduce((n,_,i) => n + total(i),0);
+      $("receipt").append(node("br"), node("span","合计 " + days(totalDays) + " 天 · 提交版本 " + record.version,"sub"),
+        node("br"), node("span",stamp(record.submittedAt) + "（北京时间）","sub"));
       $("done").querySelector("h2").focus();
     } else {
       $("reviewTitle").focus();
@@ -1669,6 +1787,9 @@ const employeeClient = String.raw`
   };
   $("filter").oninput = filterProjects;
   $("undo").onclick = undoEntry;
+  $("splitToggle").onclick = openSplit;
+  $("splitCancel").onclick = () => { closeSplit(); $("splitToggle").focus(); };
+  $("splitApply").onclick = applySplit;
   $("daySheet").oncancel = e => { e.preventDefault(); closeDay(); };
   $("daySheet").onkeydown = e => {
     if (e.key === "Escape") { e.preventDefault(); closeDay(); }

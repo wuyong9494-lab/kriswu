@@ -255,22 +255,39 @@ private struct DateHeader: View {
     }
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
+        let layout = typeSize >= .xLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
-            : AnyLayout(HStackLayout(spacing: DS.Space.s))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: DS.Space.xs))
         layout {
             dateBlock
-            if !store.settings.hiddenTodayCards.contains(TodayCard.gamesShortcutKey) {
-                NavigationLink { GamesHomeView().hidesFloatingTabBar() } label: {
-                    Label("游戏", systemImage: "gamecontroller")
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, DS.Space.m)
-                        .frame(minHeight: 44)
-                        .background(DS.Palette.accentSoft, in: Capsule())
+            HStack(spacing: DS.Space.s) {
+                DutyCityWeather(now: date)
+                if !store.settings.hiddenTodayCards.contains(TodayCard.gamesShortcutKey) {
+                    NavigationLink { GamesHomeView().hidesFloatingTabBar() } label: {
+                        Image(systemName: "gamecontroller")
+                            .font(.headline.weight(.medium))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(DS.Palette.accentSoft, in: Circle())
+                    }
+                    .accessibilityLabel("游戏")
+                    .buttonStyle(PressableStyle())
+                    .accessibilityIdentifier("today.games")
                 }
-                .buttonStyle(PressableStyle())
-                .accessibilityIdentifier("today.games")
+            }
+        }
+    }
+
+    @ViewBuilder private var syncLine: some View {
+        if store.isSyncing {
+            Label("正在同步", systemImage: "arrow.triangle.2.circlepath")
+        } else if store.syncLooksBroken || store.pendingScheduleReview != nil {
+            Label(store.pendingScheduleReview == nil ? "同步待检查" : "新班表待确认", systemImage: "exclamationmark.circle")
+                .foregroundStyle(DS.Palette.warning)
+        } else if let sync = store.settings.lastSync {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark.circle")
+                Text("已同步")
+                Text(sync.formatted(date: Calendar.app.isDate(sync, inSameDayAs: date) ? .omitted : .abbreviated, time: .shortened))
             }
         }
     }
@@ -286,6 +303,8 @@ private struct DateHeader: View {
                 .foregroundStyle(DS.Palette.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+            syncLine
+                .font(DS.Font.caption).foregroundStyle(DS.Palette.textSecondary)
         }
         .accessibilityElement(children: .combine)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,6 +321,8 @@ private struct ShiftOrbit: View {
     var body: some View {
         ZStack {
             Circle().fill(.white.opacity(0.08)).padding(DS.Space.xs)
+            Circle().stroke(.white.opacity(0.32), style: StrokeStyle(lineWidth: 2.5, dash: [1, 6.85]))
+                .padding(6)
             Image(systemName: symbol)
                 .font(.title2.weight(.medium))
                 .foregroundStyle(.white)
@@ -508,10 +529,14 @@ private struct TodayHero: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             let shape = RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-            let dusk = Color(light: 0x263E75, dark: 0x192B52)
-            let midnight = Color(light: 0x162343, dark: 0x101A32)
-            shape.fill(LinearGradient(colors: [dusk, dusk.blended(with: color, 0.19), midnight],
+            let dusk = Color(light: 0x243E7C, dark: 0x192C59)
+            let midnight = Color(light: 0x101F40, dark: 0x0D152B)
+            shape.fill(LinearGradient(colors: [dusk, midnight],
                                       startPoint: .topTrailing, endPoint: .bottomLeading))
+                .overlay {
+                    shape.fill(RadialGradient(colors: [color.blended(with: .blue, 0.5).opacity(0.36), .clear],
+                                              center: .topTrailing, startRadius: 4, endRadius: 250))
+                }
                 .overlay(shape.strokeBorder(.white.opacity(0.15), lineWidth: 0.75))
         }
         .contentShape(Rectangle())
@@ -578,10 +603,10 @@ private struct MonthKPIStrip: View {
     @ScaledMetric(relativeTo: .caption) private var itemWidth: CGFloat = 74
     let today: DayKey
     let width: CGFloat
+    @State private var report: AppStore.Workload?
 
     var body: some View {
-        let report = store.workload(year: today.year, month: today.month)
-        let me = report.people.first { store.isMe($0.name) }
+        let me = report?.people.first { store.isMe($0.name) }
         let rest = store.myRosterName.flatMap { store.settings.restBalance[$0] }
         let turn = store.myDutyTurn(computeIfNeeded: false)
         let nextDutyShort: String = {
@@ -621,6 +646,11 @@ private struct MonthKPIStrip: View {
         .card(padding: DS.Space.xs)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("today.kpiStrip")
+        .task(id: "\(today)-\(store.dataRevision)") {
+            report = nil
+            let fresh = await store.workloadInBackground(year: today.year, month: today.month)
+            if !Task.isCancelled { report = fresh }
+        }
     }
 
     private func kpiCell(value: String, unit: String, label: String, color: Color = DS.Palette.textPrimary) -> some View {
@@ -649,6 +679,7 @@ private struct MonthKPIStrip: View {
 private struct QuickActionDock: View {
     let today: DayKey
     let width: CGFloat
+    @AppStorage("duty.quick.order.v1") private var order = ""
     @ScaledMetric(relativeTo: .caption) private var itemWidth: CGFloat = 56
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -657,21 +688,47 @@ private struct QuickActionDock: View {
         let count = typeSize.isAccessibilitySize ? 1 : (available >= 5 * itemWidth ? 5 : 3)
         let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: count)
         LazyVGrid(columns: columns, spacing: DS.Space.m) {
-            dockLink("找人换班", "arrow.triangle.2.circlepath", DS.Palette.accent) { NextWorkSwapView(today: today) }
-            dockLink("周工作台", "checklist.checked", DS.Palette.vivid[2]) { DepartmentPlannerView() }
-                .accessibilityIdentifier("weekly.report.shortcut")
-            dockLink("请假拼假", "calendar.badge.minus", DS.Palette.vivid[6]) { LeavePlannerView() }
-            dockLink("换班账本", "book.closed", DS.Palette.vivid[4]) { SwapLedgerView() }
-            dockLink("全部功能", "square.grid.2x2", DS.Palette.iconSecondary) { AllFeaturesView() }
+            ForEach(DutyShortcut.read(order)) { item in
+                NavigationLink { destination(item) } label: {
+                    dockLabel(item.label, item.symbol, tint(item))
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityIdentifier(item == .department ? "weekly.report.shortcut" : "today.shortcut.\(item.rawValue)")
+                .contextMenu {
+                    Button {
+                        var arranged = DutyShortcut.read(order)
+                        arranged.removeAll { $0 == item }
+                        arranged.insert(item, at: 0)
+                        order = arranged.map(\.rawValue).joined(separator: ",")
+                        Haptics.select()
+                    } label: {
+                        Label("移到最前", systemImage: "pin")
+                    }
+                    Button("恢复默认顺序") { order = "" }
+                }
+            }
         }
         .card(padding: DS.Space.s)
     }
 
-    private func dockLink<D: View>(_ title: String, _ icon: String, _ color: Color,
-                                   @ViewBuilder destination: @escaping () -> D) -> some View {
-        NavigationLink(destination: destination) { dockLabel(title, icon, color) }
-            .buttonStyle(PressableStyle())
-            .simultaneousGesture(TapGesture().onEnded { Haptics.tap() })
+    @ViewBuilder private func destination(_ action: DutyShortcut) -> some View {
+        switch action {
+        case .swap: NextWorkSwapView(today: today)
+        case .department: DepartmentPlannerView()
+        case .leave: LeavePlannerView()
+        case .ledger: SwapLedgerView()
+        case .all: AllFeaturesView()
+        }
+    }
+
+    private func tint(_ action: DutyShortcut) -> Color {
+        switch action {
+        case .swap: return DS.Palette.accent
+        case .department: return DS.Palette.vivid[2]
+        case .leave: return DS.Palette.vivid[6]
+        case .ledger: return DS.Palette.vivid[4]
+        case .all: return DS.Palette.iconSecondary
+        }
     }
 
     private func dockLabel(_ title: String, _ icon: String, _ color: Color) -> some View {
@@ -682,6 +739,8 @@ private struct QuickActionDock: View {
             Image(systemName: icon)
                 .font(.title3.weight(.medium))
                 .foregroundStyle(color.blended(with: DS.Palette.textPrimary, 0.22))
+                .frame(width: 38, height: 38)
+                .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             Text(title)
                 .font(DS.Font.caption)
                 .foregroundStyle(DS.Palette.textPrimary)
@@ -997,6 +1056,13 @@ private struct DutyInsightCard: View {
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                         }
                     }
+                    if let turn, turn.scheduled, let day = turn.day,
+                       let window = DutyWorkbench.window(on: day, schedule: store.mySchedule, matcher: store.matcher,
+                                                        handover: store.settings.dutyStart, calendar: .app) {
+                        TimelineView(.everyMinute) { tick in
+                            TelemetryRunway(now: tick.date, window: window)
+                        }
+                    }
                     ForEach(warnings.prefix(3), id: \.key) { w in
                         Label {
                             Text(w.text).font(DS.Font.caption).foregroundStyle(.primary).multilineTextAlignment(.leading)
@@ -1019,6 +1085,52 @@ private struct DutyInsightCard: View {
         }
         let ahead = t.ahead == 0 ? "下一个就是你" : "前面还有 \(t.ahead) 人"
         return (t.day.map { "大约 \($0.dateText) · " } ?? "") + ahead
+    }
+}
+
+/// A moving marker tracks the week before handover, then the active shift.
+private struct TelemetryRunway: View {
+    let now: Date
+    let window: DutyWorkbench.Window
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder var body: some View {
+        if now < window.end {
+            let active = window.contains(now)
+            let target = active ? window.end : window.start
+            let seconds = target.timeIntervalSince(now)
+            let horizon = active ? window.end.timeIntervalSince(window.start) : 7 * 86400.0
+            let progress = min(1, max(0, 1 - seconds / max(horizon, 1)))
+            VStack(alignment: .leading, spacing: 5) {
+                Label((active ? "距交班 " : "距接班 ") + remaining(seconds), systemImage: "clock")
+                    .foregroundStyle(DS.Palette.textPrimary)
+                    .font(.subheadline.weight(.medium).monospacedDigit())
+                if seconds <= horizon {
+                    GeometryReader { proxy in
+                        let width = max(0, proxy.size.width - 20)
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(DS.Palette.accentSoft).frame(height: 3)
+                            Capsule().fill(DS.Palette.accent).frame(width: 10 + CGFloat(progress) * width, height: 3)
+                            Image(systemName: "paperplane.fill").font(.caption.weight(.bold))
+                                .foregroundStyle(DS.Palette.accent)
+                                .frame(width: 20, height: 20)
+                                .background(DS.Palette.cardSurface, in: Circle())
+                                .offset(x: CGFloat(progress) * width)
+                        }
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: progress)
+                    }
+                    .frame(height: 20)
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    private func remaining(_ seconds: TimeInterval) -> String {
+        let min = Int(ceil(seconds / 60))
+        if min >= 1440 { return "\(min / 1440) 天 \(min / 60 % 24) 小时" }
+        if min >= 60 { return "\(min / 60) 小时 \(min % 60) 分" }
+        return "\(min) 分钟"
     }
 }
 

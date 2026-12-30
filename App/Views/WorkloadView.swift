@@ -9,7 +9,13 @@ struct WorkloadView: View {
     @State private var year = DayKey.today.year
     @State private var month = DayKey.today.month
     @State private var reading = false
-    @State private var monthFile: URL?
+    @State private var result: AppStore.Workload?
+    @State private var loadedPeriod = ""
+    @State private var monthFile: DutyCSVFile?
+
+    private var period: String {
+        "\(year)-\(month)-\(store.dataRevision)-\(DayKey.today)"
+    }
     @State private var toolIndex: Int?
     @State private var sort: Sort = .work
     @State private var query = ""
@@ -74,14 +80,23 @@ struct WorkloadView: View {
     var body: some View {
         let today = DayKey.today
         let canGoForward = (year, month) < (today.year, today.month)
-        let report = store.workload(year: year, month: month)
+        let request = period
+        let report = (loadedPeriod == request ? result : nil) ?? AppStore.Workload(days: [], people: [], text: "")
         let matches = people(report)
         listContent(report: report, matches: matches, canGoForward: canGoForward)
             .scrollDismissesKeyboard(.immediately)
-            .task(id: "\(year)-\(month)-\(store.dataRevision)-\(today)") {
-                let file = store.workloadCSVFile(year: year, month: month)
+            .task(id: request) {
+                monthFile = nil
+                onExportChange?(StatsHubExport())
+                let value = await store.workloadInBackground(year: year, month: month)
+                guard !Task.isCancelled, request == period else { return }
+                result = value
+                loadedPeriod = request
+                guard !value.days.isEmpty else { return }
+                let file = DutyCSVFile(name: "工作量\(year)年\(month)月.csv",
+                                       contents: .workload(value.people, store.settings.restBalance))
                 monthFile = file
-                onExportChange?(StatsHubExport(text: report.text, csvURL: file))
+                onExportChange?(StatsHubExport(text: value.text, csvFile: file))
             }
             .modifier(ConditionalSearchable(enabled: !embedded, text: $query, prompt: "搜姓名或拼音"))
             .appList()
@@ -108,6 +123,7 @@ struct WorkloadView: View {
                     }
                     ToolbarItem(placement: .primaryAction) {
                         ShareLink(item: report.text) { Label("分享", systemImage: "square.and.arrow.up") }
+                            .disabled(report.days.isEmpty)
                     }
                 }
             }
@@ -140,7 +156,10 @@ struct WorkloadView: View {
                     ExpandableText(text: "只算到今天，网站上能看到的日子才算得进来。「工作量」= 值班（遥测）+ 日常（各组、调度等岗位）+ 出差；假期里值完遥测的第二天休息算上班、算节假日上班，不算工作量。工作日网站上没排岗位、也没写休息的日子：除了调度，不管轮不轮组别都是正常上班，算日常、算工作量。写了休息、调休、请假的不管节假日还是平时都算休息；调度没排班的日子既不算工作量也不算上班。点开某个人可以看每一天怎么算的。")
                 }
             }
-            if report.days.isEmpty {
+            if loadedPeriod != period {
+                SkeletonRows(rows: 3)
+                    .accessibilityLabel("正在计算本月工作量")
+            } else if report.days.isEmpty {
                 AppEmptyStateCard(icon: "calendar", title: "本月暂无已读取的排班", message: "可切换月份或在下方「补读电脑版历史排班」补读历史排班。")
                     .listRowBackground(Color.clear)
             }
@@ -176,8 +195,8 @@ struct WorkloadView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                if let monthFile {
-                    ShareLink(item: monthFile) {
+                if let monthFile, loadedPeriod == period {
+                    ShareLink(item: monthFile, preview: SharePreview(monthFile.name)) {
                         HStack(spacing: DS.Space.s) {
                             IconBadge(icon: "tablecells", color: DS.Palette.success, size: 30)
                             Text("导出本月表格（Excel 能打开）").font(.subheadline.weight(.medium))
@@ -321,6 +340,7 @@ struct WorkloadView: View {
     }
 
     private func move(_ delta: Int) {
+        onExportChange?(StatsHubExport())
         (year, month) = Period.shiftMonth(year: year, month: month, by: delta)
     }
 }

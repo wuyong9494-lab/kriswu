@@ -351,7 +351,14 @@ enum SyncService {
             request.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request, delegate: DutyRedirectPolicy())
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request, delegate: DutyRedirectPolicy())
+        } catch let failure as URLError where DutyReadPolicy.retry(method: "GET", path: "schedule-file", attempt: 0, errorCode: failure.code) {
+            try await Task.sleep(nanoseconds: 600_000_000)
+            (data, response) = try await URLSession.shared.data(for: request, delegate: DutyRedirectPolicy())
+        }
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 { throw SyncError.needsLogin }
             guard (200..<300).contains(http.statusCode) else { throw SyncError.http(http.statusCode) }

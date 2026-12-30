@@ -34,6 +34,12 @@ struct PassPlanOperatorsView: View {
         List {
             if !store.settings.passPlanOperators.isEmpty && editMode == .inactive {
                 Section {
+                    NavigationLink {
+                        DutyStationOverview()
+                    } label: {
+                        Label("地面站位置", systemImage: "map")
+                    }
+                    .accessibilityIdentifier("groundStation.list.map")
                     TextField("输入站名，检查归属运营商", text: $sampleStation)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -77,7 +83,9 @@ struct PassPlanOperatorsView: View {
                         stationRuleRow(rule, index: i)
                     }
                     .onDelete { offsets in
+                        let old = store.settings.passPlanOperators
                         store.settings.passPlanOperators.remove(atOffsets: offsets)
+                        DutyStationPinStore.discard(old, keeping: store.settings.passPlanOperators)
                         store.flushSave(wait: false)
                     }
                     .onMove { from, to in
@@ -170,11 +178,11 @@ struct PassPlanOperatorsView: View {
         }
         .confirmationDialog("读到 \(pasted.count) 家运营商", isPresented: $confirmingPaste, titleVisibility: .visible) {
             Button("替换现有列表", role: .destructive) {
-                store.settings.passPlanOperators = pasted
+                applyRules(pasted)
                 store.flushSave(wait: false)
             }
             Button("合并进去（保留原有规则）") {
-                store.settings.passPlanOperators = merged(pasted)
+                applyRules(merged(pasted))
                 store.flushSave(wait: false)
             }
         } message: {
@@ -277,6 +285,22 @@ struct PassPlanOperatorsView: View {
             store.settings.passPlanOperators.swapAt(index, target)
         }
         store.flushSave(wait: false)
+    }
+
+    private func applyRules(_ rules: [PassPlan.OperatorRule]) {
+        let old = store.settings.passPlanOperators
+        let grouped = Dictionary(grouping: old, by: \.name)
+        var assigned = Set<UUID>()
+        let updated = rules.map { rule in
+            var result = rule
+            if let matching = grouped[rule.name], matching.count == 1,
+               let id = matching.first?.localMapReference, assigned.insert(id).inserted {
+                result.localMapReference = id
+            }
+            return result
+        }
+        store.settings.passPlanOperators = updated
+        DutyStationPinStore.discard(old, keeping: updated)
     }
 
     private func merged(_ new: [PassPlan.OperatorRule]) -> [PassPlan.OperatorRule] {
@@ -469,7 +493,8 @@ struct GroundStationRuleEditorView: View {
     private func deleteRule() {
         guard !isSaving, let index = editingIndex, stillEditingOriginal(at: index) else { return }
         isSaving = true
-        store.settings.passPlanOperators.remove(at: index)
+        let removed = store.settings.passPlanOperators.remove(at: index)
+        DutyStationPinStore.discard([removed], keeping: store.settings.passPlanOperators)
         store.flushSave(wait: true)
         ToastCenter.shared.show("已删除地面站规则", style: .info)
         dismiss()
@@ -507,7 +532,8 @@ struct GroundStationRuleEditorView: View {
         guard !isSaving else { return }
         if let index = editingIndex, !stillEditingOriginal(at: index) { return }
         attemptedSave = true
-        let newRule = draftRule
+        var newRule = draftRule
+        newRule.localMapReference = originalRule?.localMapReference
         if let issue = validationIssue(for: newRule) {
             focusedField = issue.field
             Haptics.warning()

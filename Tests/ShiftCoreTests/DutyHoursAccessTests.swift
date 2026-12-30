@@ -2,6 +2,18 @@ import XCTest
 @testable import ShiftCore
 
 final class DutyHoursAccessTests: XCTestCase {
+    func testAuthorizationFailuresLockTheDeskWithDistinctRecoveryInstructions() {
+        typealias Failure = DutyHoursCollection.Failure
+        let locked: [Failure] = [.permission, .account, .organizer, .server]
+        XCTAssertTrue(locked.allSatisfy { $0.requiresReauthorization })
+        XCTAssertEqual(Set(locked.map(\.rawValue)).count, locked.count)
+        XCTAssertTrue(Failure.organizer.rawValue.contains("收表"))
+        XCTAssertTrue(Failure.permission.rawValue.contains("部门"))
+        XCTAssertFalse(locked.contains { $0.rawValue.contains("自动时间") || $0.rawValue.contains("管理凭据") })
+        XCTAssertFalse(Failure.network.requiresReauthorization)
+        XCTAssertFalse(Failure.local.requiresReauthorization)
+    }
+
     private var member: WeeklyProfile {
         var profile = WeeklyProfile(id: 10, userID: "dept-member", displayName: "成员", role: .member,
                                     groupID: nil, managedGroupIDs: [], active: true, approved: true)

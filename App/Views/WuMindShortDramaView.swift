@@ -1372,33 +1372,41 @@ struct WuMindShortDramaView: View {
         }
     }
 
+    private var pendingJobs: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("原任务 · \(dramaStore.pendingCloudJobCount)", systemImage: "icloud.and.arrow.down")
+                    .font(.headline)
+                Spacer()
+                if dramaStore.isResumingPendingJobs { ProgressView() }
+                Button("恢复原任务") { dramaStore.resumeAllPendingCloudJobs() }
+                    .buttonStyle(.bordered)
+            }
+            DisclosureGroup("按镜头查询 · 不重新提交") {
+                ForEach(dramaStore.project.shots.filter(\.hasPendingVideo)) { shot in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(shot.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                            Text(shot.pendingVideoDescription).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("查询") { dramaStore.resumeAllPendingCloudJobs(only: shot.id) }
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .font(.subheadline)
+        }
+        .disabled(dramaStore.isResumingPendingJobs || dramaStore.isBatchShooting ||
+                  dramaStore.isRunningFullPipeline || dramaStore.activeShotGenerationID != nil)
+        .yongObsidianCard(cornerRadius: 14, padding: 12)
+    }
+
     private var shootStepView: some View {
         VStack(alignment: .leading, spacing: 14) {
             if dramaStore.pendingCloudJobCount > 0 {
-                HStack(spacing: 8) {
-                    Image(systemName: "icloud.and.arrow.down.fill")
-                        .foregroundStyle(WuMindStudioTheme.accent)
-                    Text("发现 \(dramaStore.pendingCloudJobCount) 个未完成云端任务，可直接取回原任务。")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
-                    Spacer()
-                    Button {
-                        dramaStore.resumeAllPendingCloudJobs()
-                    } label: {
-                        HStack(spacing: 3) {
-                            if dramaStore.isResumingPendingJobs { ProgressView().controlSize(.mini) }
-                            Text("恢复原任务")
-                                .font(.system(size: 10.5, weight: .bold))
-                        }
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(WuMindStudioTheme.klingLimeGradient, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(dramaStore.isResumingPendingJobs)
-                }
-                .yongObsidianCard(cornerRadius: 14, padding: 10)
+                pendingJobs
             }
 
             if !dramaStore.project.shots.isEmpty {
@@ -5189,6 +5197,12 @@ struct WuMindShotDetailStudioSheet: View {
 
 @MainActor
 struct WuMindShortDramaAPISheet: View {
+    private let focusedEngine: WuMindDramaVideoEngine?
+
+    init(focusedEngine: WuMindDramaVideoEngine? = nil) {
+        self.focusedEngine = focusedEngine
+    }
+
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var dramaStore = WuMindShortDramaStore.shared
 
@@ -5234,146 +5248,150 @@ struct WuMindShortDramaAPISheet: View {
                     }
                 }
 
-                Section("火山方舟 · 即梦 Seedance") {
-                    SecureField("Ark API Key（火山方舟控制台获取）", text: $arkKeyInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    DisclosureGroup("高级设置") {
-                        TextField("模型或接入点 ID（如 doubao-seedance-1-0-pro-250528 / ep-...）", text: $dramaStore.arkModelID)
+                if focusedEngine == nil || focusedEngine == .seedance {
+                    Section("火山方舟 · 即梦 Seedance") {
+                        SecureField("Ark API Key（火山方舟控制台获取）", text: $arkKeyInput)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
 
-                        TextField("自定义 HTTPS 地址（留空默认 ark.cn-beijing.volces.com）", text: $dramaStore.arkBaseURL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                    }
+                        DisclosureGroup("高级设置") {
+                            TextField("模型或接入点 ID（如 doubao-seedance-1-0-pro-250528 / ep-...）", text: $dramaStore.arkModelID)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
 
-                    HStack {
-                        Button("保存方舟凭据") {
-                            let value = trimmed(arkKeyInput)
-                            guard !value.isEmpty else { return }
-                            saveFailed = !Keychain.setVolcengineArkAPIKey(value)
-                            guard !saveFailed else {
-                                savedBanner = "方舟凭据未保存，请解锁设备后重试。"
-                                return
+                            TextField("自定义 HTTPS 地址（留空默认 ark.cn-beijing.volces.com）", text: $dramaStore.arkBaseURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                        }
+
+                        HStack {
+                            Button("保存方舟凭据") {
+                                let value = trimmed(arkKeyInput)
+                                guard !value.isEmpty else { return }
+                                saveFailed = !Keychain.setVolcengineArkAPIKey(value)
+                                guard !saveFailed else {
+                                    savedBanner = "方舟凭据未保存，请解锁设备后重试。"
+                                    return
+                                }
+                                arkKeyInput = ""
+                                savedBanner = "方舟 Key 已保存，未切换通道。"
+                                dramaStore.objectWillChange.send()
+                                Haptics.success()
                             }
-                            arkKeyInput = ""
-                            savedBanner = "方舟 Key 已保存，未切换通道。"
-                            dramaStore.objectWillChange.send()
-                            Haptics.success()
-                        }
-                        .disabled(trimmed(arkKeyInput).isEmpty)
-                        .buttonStyle(.borderless)
-                        Spacer()
-                        if Keychain.volcengineArkAPIKey != nil {
-                            Button("移除方舟 Key", role: .destructive) { removeCredential = .ark }
-                                .buttonStyle(.borderless)
+                            .disabled(trimmed(arkKeyInput).isEmpty)
+                            .buttonStyle(.borderless)
+                            Spacer()
+                            if Keychain.volcengineArkAPIKey != nil {
+                                Button("移除方舟 Key", role: .destructive) { removeCredential = .ark }
+                                    .buttonStyle(.borderless)
+                            }
                         }
                     }
                 }
-
-                Section {
-                    Text(klingStatus).font(.callout)
-                    if let savedBanner, saveFailed {
-                        Label(savedBanner, systemImage: "exclamationmark.circle")
-                            .font(.footnote).foregroundStyle(.red)
-                    }
-                    Picker("官方凭据类型", selection: $editingPair) {
-                        Text("单 API Key").tag(false)
-                        Text("AK + SK").tag(true)
-                    }.adaptiveChoiceStyle()
-                    if editingPair {
-                        SecureField("AccessKey (AK)", text: $klingAKInput)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        SecureField("SecretKey (SK)", text: $klingSKInput)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    } else {
-                        SecureField("可灵官方 API Key", text: $klingAPIKeyInput)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    }
-                    Button(editingPair ? "保存可灵 AK + SK" : "保存可灵 API Key") { saveKling() }
-                        .disabled(!canSaveKling)
-                        .accessibilityIdentifier("ai.drama.kling.save")
-                    if Keychain.hasKlingOfficialCredentials {
-                        Button("使用已保存的可灵官方凭据") { confirmOfficial = true }
-                            .disabled(hasKlingDraft || routingBusy)
-                            .accessibilityIdentifier("ai.drama.kling.activate")
-                        if hasKlingDraft {
-                            Text("请先保存输入内容，或清空输入框以使用原凭据。")
-                                .font(.footnote).foregroundStyle(.secondary)
+                if focusedEngine == nil || focusedEngine == .kling {
+                    Section {
+                        Text(klingStatus).font(.callout)
+                        if let savedBanner, saveFailed {
+                            Label(savedBanner, systemImage: "exclamationmark.circle")
+                                .font(.footnote).foregroundStyle(.red)
                         }
-                    }
-                    if !routingBusy && editingPair && hasPair {
-                        Button("移除已存 AK + SK", role: .destructive) { removeCredential = .pair }
-                    } else if !routingBusy && !editingPair && hasSingle {
-                        Button("移除已存单 Key", role: .destructive) { removeCredential = .single }
-                    }
-                } header: {
-                    Text("可灵官方 · 凭据")
-                } footer: {
-                    Text("两套凭据分开保存。单 Key 优先。空白不会覆盖原值，保存后不会自动切换通道。")
-                }
-
-                Section("可灵官方 · 后续拍摄参数") {
-                    Picker("可灵模型", selection: $dramaStore.klingModelName) {
-                        Text("kling-v3（旗舰全能 · 音画同出）").tag("kling-v3")
-                        Text("kling-v3-omni（3.0 全能多参 · 音画）").tag("kling-v3-omni")
-                        Text("kling-3.0-turbo（3.0 极速 · 音画）").tag("kling-3.0-turbo")
-                        Text("kling-video-o1（O1 全能编辑 · 音画）").tag("kling-video-o1")
-                        Text("kling-v2-6（2.6 音画同出）").tag("kling-v2-6")
-                        Text("kling-v2-5-turbo（2.5 高性价比）").tag("kling-v2-5-turbo")
-                        Text("kling-v2-1-master（2.1 大师电影感）").tag("kling-v2-1-master")
-                        Text("kling-v2-1（2.1 高清运动）").tag("kling-v2-1")
-                        Text("kling-v2-master（2.0 大师电影感）").tag("kling-v2-master")
-                        Text("kling-v1-6（1.6 省钱稳脸）").tag("kling-v1-6")
-                    }
-
-                    Picker("画质档位", selection: $dramaStore.klingMode) {
-                        Text("标准 std（成本更低）").tag("std")
-                        Text("高品质 pro").tag("pro")
-                    }
-
-                    DisclosureGroup("高级设置（模型与区域）") {
-                        TextField("自定义模型名（支持任意新模型 ID）", text: $dramaStore.klingModelName)
-                            .font(.footnote.monospaced())
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-
-                        AppActionRow {
-                            klingRegionButton("国内北京区", url: "https://api-beijing.klingai.com")
-                            klingRegionButton("国际新加坡", url: "https://api-singapore.klingai.com")
-                            klingRegionButton("通用默认", url: "https://api.klingai.com")
+                        Picker("官方凭据类型", selection: $editingPair) {
+                            Text("单 API Key").tag(false)
+                            Text("AK + SK").tag(true)
+                        }.adaptiveChoiceStyle()
+                        if editingPair {
+                            SecureField("AccessKey (AK)", text: $klingAKInput)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            SecureField("SecretKey (SK)", text: $klingSKInput)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        } else {
+                            SecureField("可灵官方 API Key", text: $klingAPIKeyInput)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
                         }
-                        TextField("自定义 HTTPS 地址（留空默认 api-beijing.klingai.com）", text: $dramaStore.klingBaseURL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                        Text("请使用官方区域地址。AIHubMix 中转请单独配置。")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        Button(editingPair ? "保存可灵 AK + SK" : "保存可灵 API Key") { saveKling() }
+                            .disabled(!canSaveKling)
+                            .accessibilityIdentifier("ai.drama.kling.save")
+                        if Keychain.hasKlingOfficialCredentials {
+                            Button("使用已保存的可灵官方凭据") { confirmOfficial = true }
+                                .disabled(hasKlingDraft || routingBusy)
+                                .accessibilityIdentifier("ai.drama.kling.activate")
+                            if hasKlingDraft {
+                                Text("请先保存输入内容，或清空输入框以使用原凭据。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        if !routingBusy && editingPair && hasPair {
+                            Button("移除已存 AK + SK", role: .destructive) { removeCredential = .pair }
+                        } else if !routingBusy && !editingPair && hasSingle {
+                            Button("移除已存单 Key", role: .destructive) { removeCredential = .single }
+                        }
+                    } header: {
+                        Text("可灵官方 · 凭据")
+                    } footer: {
+                        Text("两套凭据分开保存。单 Key 优先。空白不会覆盖原值，保存后不会自动切换通道。")
                     }
 
-                }
+                    Section("可灵官方 · 后续拍摄参数") {
+                        Picker("可灵模型", selection: $dramaStore.klingModelName) {
+                            Text("kling-v3（旗舰全能 · 音画同出）").tag("kling-v3")
+                            Text("kling-v3-omni（3.0 全能多参 · 音画）").tag("kling-v3-omni")
+                            Text("kling-3.0-turbo（3.0 极速 · 音画）").tag("kling-3.0-turbo")
+                            Text("kling-video-o1（O1 全能编辑 · 音画）").tag("kling-video-o1")
+                            Text("kling-v2-6（2.6 音画同出）").tag("kling-v2-6")
+                            Text("kling-v2-5-turbo（2.5 高性价比）").tag("kling-v2-5-turbo")
+                            Text("kling-v2-1-master（2.1 大师电影感）").tag("kling-v2-1-master")
+                            Text("kling-v2-1（2.1 高清运动）").tag("kling-v2-1")
+                            Text("kling-v2-master（2.0 大师电影感）").tag("kling-v2-master")
+                            Text("kling-v1-6（1.6 省钱稳脸）").tag("kling-v1-6")
+                        }
 
-                Section {
-                    Button("配置 AIHubMix 中转 Key") { showingRelay = true }
-                } header: {
-                    Text("第三方中转")
-                } footer: {
-                    Text("中转 Key 不填入官方凭据。返回「视频模型」，选择自有通道和标有 AIHubMix 的模型。")
-                }
+                        Picker("画质档位", selection: $dramaStore.klingMode) {
+                            Text("标准 std（成本更低）").tag("std")
+                            Text("高品质 pro").tag("pro")
+                        }
 
-                Section("其他服务商") {
-                    providerRow(title: "Grok Imagine Video (xAI)", provider: .grok)
-                    providerRow(title: "OpenAI 兼容服务配置", provider: .openAI)
-                    providerRow(title: "Google Veo 3 (Gemini)", provider: .gemini)
+                        DisclosureGroup("高级设置（模型与区域）") {
+                            TextField("自定义模型名（支持任意新模型 ID）", text: $dramaStore.klingModelName)
+                                .font(.footnote.monospaced())
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+
+                            AppActionRow {
+                                klingRegionButton("国内北京区", url: "https://api-beijing.klingai.com")
+                                klingRegionButton("国际新加坡", url: "https://api-singapore.klingai.com")
+                                klingRegionButton("通用默认", url: "https://api.klingai.com")
+                            }
+                            TextField("自定义 HTTPS 地址（留空默认 api-beijing.klingai.com）", text: $dramaStore.klingBaseURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                            Text("请使用官方区域地址。AIHubMix 中转请单独配置。")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                    }
+                }
+                if focusedEngine == nil {
+                    Section {
+                        Button("配置 AIHubMix 中转 Key") { showingRelay = true }
+                    } header: {
+                        Text("第三方中转")
+                    } footer: {
+                        Text("中转 Key 不填入官方凭据。返回「视频模型」，选择自有通道和标有 AIHubMix 的模型。")
+                    }
+
+                    Section("其他服务商") {
+                        providerRow(title: "Grok Imagine Video (xAI)", provider: .grok)
+                        providerRow(title: "OpenAI 兼容服务配置", provider: .openAI)
+                        providerRow(title: "Google Veo 3 (Gemini)", provider: .gemini)
+                    }
                 }
             }
             .appList()
             .studioEditorKeyboard()
-            .navigationTitle("短剧官方视频接口")
+            .navigationTitle(focusedEngine.map { $0.shortBadge + " · 官方接口" } ?? "短剧官方视频接口")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -6538,7 +6556,11 @@ private struct WuMindShotModelPickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
             }
             .sheet(isPresented: $showingOfficial, onDismiss: { refreshID += 1 }) {
-                WuMindShortDramaAPISheet()
+                switch engine {
+                case .grok: ProviderKeyView(provider: .grok) { _ in }
+                case .veo3: ProviderKeyView(provider: .gemini) { _ in }
+                default: WuMindShortDramaAPISheet(focusedEngine: engine)
+                }
             }
             .sheet(isPresented: $showingRelay, onDismiss: { refreshID += 1 }) {
                 AIHubMixConnectionSheet { refreshID += 1 }
@@ -6652,6 +6674,12 @@ private struct WuMindShotModelPickerSheet: View {
                 }
             }
             .accessibilityIdentifier("ai.drama.video.engine")
+            if let route = drama.selectedOwnRoute(engine) {
+                let lengths = drama.ownSupportedDurations(for: engine).map { String($0) }.joined(separator: " / ")
+                LabeledContent("当前模型", value: route.title)
+                if !lengths.isEmpty { LabeledContent("时长", value: lengths + " 秒") }
+                LabeledContent("生成方式", value: drama.ownSupportsReference(for: engine) ? "文生视频 · 图生视频" : "文生视频")
+            }
             if let reason {
                 Label(reason, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.orange)
             } else {

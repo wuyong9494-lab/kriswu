@@ -654,3 +654,63 @@ extension WuMindPPTEngine {
         return nil
     }
 }
+
+/// Offline report outlines. Every claim comes from an excerpt or a marked blank.
+public enum WuMindBriefingTemplate: String, CaseIterable, Identifiable, Sendable {
+    case department = "部门周报"
+    case review = "技术评审"
+    case defense = "科研答辩"
+
+    public var id: String { rawValue }
+    private var structure: [String] {
+        switch self {
+        case .department: return ["本周交付", "值班与异常处置", "工作量对比", "下周排期", "需要协调的事项"]
+        case .review: return ["需求与设计约束", "实现方案与取舍", "验证指标", "风险与回退措施", "评审决策"]
+        case .defense: return ["研究问题与背景", "研究方法", "实验结果", "局限与改进", "结论与展望"]
+        }
+    }
+    public func makeDeck(title: String, theme: WuMindPPTTheme, extracts: [(filename: String, text: String)],
+                         sheets: [WuMindExcelSheetProvenance], workbook: String?) -> WuMindPPTDeck {
+        let names = structure
+        let topic = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let heading = topic.isEmpty ? rawValue : topic
+        let source = extracts.compactMap { document -> (String, [String])? in
+            let excerpts = document.text.split(whereSeparator: \.isNewline).lazy
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }.prefix(4)
+            return excerpts.isEmpty ? nil : (document.filename, excerpts.map { String($0.prefix(90)) })
+        }
+        var slides: [WuMindPPTDeck.Slide] = [
+            .init(id: 1, title: heading, layout: .cover, bullets: [rawValue], speakerNotes: "介绍汇报范围与听众需要做出的决定。"),
+            .init(id: 2, title: "汇报提纲", layout: .agenda, bullets: names, speakerNotes: "先讲问题，再展示依据和下一步计划。")
+        ]
+        if !source.isEmpty {
+            let snippets = source.flatMap { name, texts in texts.map { name + " · " + $0 } }
+            slides.append(.init(id: slides.count + 1, title: "原文摘录", bullets: Array(snippets.prefix(4)),
+                                speakerNotes: "核对摘录与上下文，按汇报目标提炼结论。", citations: source.map { $0.0 }))
+        }
+        for (i, name) in names.enumerated() {
+            let id = slides.count + 1
+            if i == 2, let chart = sheets.lazy.compactMap({ $0.extractChartData(title: name) }).first {
+                let origin = [workbook, chart.sourceRange].compactMap { $0 }.joined(separator: " · ")
+                slides.append(.init(id: id, title: name, layout: .chart, bullets: [origin],
+                                    speakerNotes: "核对单位、统计范围与缺失值。图表最多显示前 8 行。", chart: chart, citations: [origin]))
+            } else if i == 3 {
+                let headers = self == .department ? ["事项", "负责人", "截止日期"] : ["问题", "应对措施", "验证方法"]
+                let row = ["【待补】", "【待补】", "【待补】"]
+                slides.append(.init(id: id, title: name, layout: .table, bullets: [],
+                                    speakerNotes: "逐项确认责任分工与完成条件。", table: .init(headers: headers, rows: [row, row]),
+                                    pendingItems: [name]))
+            } else {
+                slides.append(.init(id: id, title: name, layout: i == names.count - 1 ? .summary : .bullets,
+                                    bullets: ["【待补】主要结论", "【待补】依据与影响"],
+                                    speakerNotes: "用可核实的材料说明「" + name + "」，标明信息来源。", pendingItems: [name]))
+            }
+        }
+        var draft = WuMindPPTDeck(title: heading, subtitle: rawValue, theme: theme, slides: slides,
+                                 audience: self == .department ? .executive : .technical,
+                                 sourceFiles: source.map { $0.0 } + [workbook].compactMap { $0 }, webSearchUsed: false)
+        draft.fadeBetweenSlides = true
+        return WuMindPPTEngine.inspectAndRepair(draft, hasSourceMaterials: !source.isEmpty || !sheets.isEmpty)
+    }
+}

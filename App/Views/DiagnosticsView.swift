@@ -113,20 +113,19 @@ struct DiagnosticsView: View {
                 }
             }
             SwiftUI.Section {
-                Button(copied ? "已复制" : "复制全部诊断信息") {
-                    let checkBlock = "【自检结果】\n" + checks.map { "[\($0.status)] \($0.name)：\($0.detail)" }.joined(separator: "\n")
-                    let crashes = store.records.crashes.prefix(10).map {
-                        "\($0.date.formatted(date: .abbreviated, time: .shortened)) \($0.kind)：\($0.summary)（build \($0.build)）"
-                    }
-                    let blocks = [checkBlock]
-                        + sections.map { s in "【\(s.title)】\n" + s.rows.map { "\($0.label)：\($0.value)" }.joined(separator: "\n") }
-                        + (crashes.isEmpty ? [] : ["【闪退和卡顿】\n" + crashes.joined(separator: "\n")])
-                    UIPasteboard.general.string = blocks.joined(separator: "\n\n")
+                Button(copied ? "已复制诊断摘要" : "复制脱敏诊断摘要") {
+                    let release = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+                    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+                    let lines = ["Yong \(release) (\(build))", "异常 \(failCount) 项 · 提醒 \(issues.count - failCount) 项",
+                                 "本机异常记录 \(store.records.crashes.count) 条"] +
+                        checks.enumerated().map { "检查 \($0.offset + 1)  ·  \($0.element.name)  ·  \(reportStatus($0.element.status))" }
+                    UIPasteboard.general.setItems([["public.utf8-plain-text": lines.joined(separator: "\n")]],
+                                                 options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(180)])
                     copied = true
                 }
                 Button("重新检查") { Task { await load() } }
             } footer: {
-                Text("复制包含全部检查结果。转发前请检查并移除个人和部门信息。")
+                Text("摘要只含版本、检查项和状态，3 分钟后从本机剪贴板清除。")
             }
         }
         .appList()
@@ -210,6 +209,15 @@ struct DiagnosticsView: View {
     }
 
     // MARK: - 自检
+
+    private func reportStatus(_ status: Check.Status) -> String {
+        switch status {
+        case .ok: return "正常"
+        case .warn: return "需留意"
+        case .fail: return "异常"
+        case .off: return "未开启"
+        }
+    }
 
     private func symbol(_ s: Check.Status) -> String {
         switch s {

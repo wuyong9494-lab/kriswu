@@ -281,7 +281,12 @@ public enum WuMindSpatialGLBExporter {
                 prims.append(makeCylinderPrimitive(cx: 0, baseY: h * 0.62, cz: 0, radius: min(w, d) * 0.28, height: h * 0.36, segments: 12, materialIndex: scene.weather == .snowy ? snowMatIdx : bodyMatIdx))
 
             default:
-                prims.append(makeBoxPrimitive(cx: 0, cy: h / 2, cz: 0, w: w, h: h, d: d, materialIndex: bodyMatIdx))
+                if let surface = WuMindMissionSurface(node) {
+                    prims.append(RawPrimitive(positions: surface.positions, normals: surface.normals,
+                                              indices: surface.indices, materialIndex: bodyMatIdx))
+                } else {
+                    prims.append(makeBoxPrimitive(cx: 0, cy: h / 2, cz: 0, w: w, h: h, d: d, materialIndex: bodyMatIdx))
+                }
             }
 
             let meshIdx = buildMesh(name: node.name, primitives: prims)

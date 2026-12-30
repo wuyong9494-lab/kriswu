@@ -3,7 +3,7 @@ import SwiftUI
 /// 「这次更新了什么」：更新后第一次打开弹出来，设置里也能再看。新版本加了功能就改 id 和 items。
 enum WhatsNew {
     /// 换成新的 id，所有人下次打开都会再弹一次
-    static let id = "2.0"
+    static let id = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.1"
     static let seenKey = "whatsNewSeen"
 
     struct Item: Identifiable {
@@ -14,14 +14,14 @@ enum WhatsNew {
     }
 
     static let items: [Item] = [
-        Item(icon: "calendar.badge.clock", title: "改班先核对",
-             detail: "遇到大幅变更，「今天」会列出前后差异。日历可先预览本月排班再分享。"),
-        Item(icon: "rectangle.on.rectangle", title: "把周报做成汇报稿",
-             detail: "在部门周工作台的更多菜单选取工作，在本机编辑和导出 PPT 与 PDF。"),
-        Item(icon: "tray.full", title: "工时归档",
-             detail: "获授权的管理员可核对导出后改填的记录，为已封存任务保存加密归档。"),
-        Item(icon: "film", title: "继续上次的创作",
-             detail: "从资产回到短剧镜头，或把保存的 3D 视角放进幻灯片。"),
+        Item(icon: "person.crop.circle.badge.checkmark", title: "先核验，再连接",
+             detail: "在「设置」或 Yong「我的」打开「账号与数据」，检查登录、收表权限和备份。"),
+        Item(icon: "calendar", title: "看本周，查整月",
+             detail: "在日历切换月、周和时间轴，按需要调整今天页的常用入口。"),
+        Item(icon: "tray.full", title: "按月核对工时",
+             detail: "获授权的收表人可以按月查找任务，核对导出后又有变动的记录。"),
+        Item(icon: "cube", title: "用本地素材制作汇报",
+             detail: "从任务模板开始，制作演示稿、轨道场景和短剧分镜。"),
     ]
 }
 

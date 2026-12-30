@@ -259,7 +259,7 @@ jobs:
           NEXT_BUILD=$(python3 -B scripts/wumind_apple_delivery.py next)
           [[ "$NEXT_BUILD" =~ ^[1-9][0-9]*$ ]]
           echo "TARGET_BUILD=$NEXT_BUILD" >> "$GITHUB_ENV"
-          echo "ShiftReminder 2.0 ($NEXT_BUILD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "ShiftReminder 1.2.1 ($NEXT_BUILD)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sign and upload Testing once
         if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight
@@ -285,7 +285,7 @@ jobs:
               -archivePath "$ARCHIVE" \
               DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
               CODE_SIGN_STYLE=Automatic \
-              MARKETING_VERSION="2.0" \
+              MARKETING_VERSION="1.2.1" \
               CURRENT_PROJECT_VERSION="$TARGET_BUILD" > "$RUNNER_TEMP/archive.log" 2>&1
           }
           # The hosted runner has no persistent Development identity. For the

@@ -29,6 +29,7 @@ final class WuMindPPTWorkflowStore: ObservableObject {
     @Published var sourceAttachments: [WuMindAttachment] = []
     @Published var importingAttachment: Bool = false
     @Published var companyLogoBase64: String? = nil
+    private var workbookAttachmentID: UUID?
     @Published var rawExcelData: Data? = nil
     @Published var rawExcelFilename: String? = nil
 
@@ -69,6 +70,7 @@ final class WuMindPPTWorkflowStore: ObservableObject {
         sourceAttachments = []
         importingAttachment = false
         companyLogoBase64 = nil
+        workbookAttachmentID = nil
         rawExcelData = nil
         rawExcelFilename = nil
         generating = false
@@ -90,10 +92,11 @@ final class WuMindPPTWorkflowStore: ObservableObject {
 
     func addAttachment(_ doc: WuMindAttachmentParser.ExtractedDocument, rawData: Data? = nil) {
         if sourceAttachments.count >= 6 {
-            sourceAttachments.removeFirst()
+            removeAttachment(sourceAttachments[0].id)
         }
         sourceAttachments.append(WuMindAttachment(document: doc))
         if doc.kind == .excel, let rawData, !rawData.isEmpty {
+            workbookAttachmentID = sourceAttachments.last?.id
             rawExcelData = rawData
             rawExcelFilename = doc.filename
         }
@@ -101,6 +104,11 @@ final class WuMindPPTWorkflowStore: ObservableObject {
 
     func removeAttachment(_ id: UUID) {
         sourceAttachments.removeAll { $0.id == id }
+        if workbookAttachmentID == id {
+            workbookAttachmentID = nil
+            rawExcelData = nil
+            rawExcelFilename = nil
+        }
     }
 
     func loadExternalDeck(_ loaded: WuMindPPTDeck, workID: String? = nil) {
@@ -112,6 +120,32 @@ final class WuMindPPTWorkflowStore: ObservableObject {
         selectedSlideIndex = 0
         lastSurgicalEditSummary = nil
         commitDeck(loaded, restored: true)
+    }
+
+    func buildBriefing(_ template: WuMindBriefingTemplate) {
+        guard !generating, !importingAttachment, regeneratingSlideID == nil else { return }
+        let materials = sourceAttachments.filter {
+            $0.document.kind == .word || $0.document.kind == .pdf || $0.document.kind == .text
+        }.map { (filename: $0.document.filename, text: $0.document.extractedText) }
+        let sheets = rawExcelData.map { WuMindExcelProvenanceParser.parseXLSX($0) } ?? []
+        let draft = template.makeDeck(title: topicPrompt, theme: theme, extracts: materials,
+                                      sheets: sheets, workbook: rawExcelFilename)
+        let oldWork = currentWorkID
+        currentWorkID = nil
+        guard commitDeck(draft, restored: false, asNewVersion: false, revisedTopic: draft.title) else {
+            currentWorkID = oldWork
+            return
+        }
+        slideCount = draft.slides.count
+        audience = draft.audience ?? audience
+        selectedSlideIndex = 0
+        lastSurgicalEditSummary = nil
+    }
+
+    func setPageFade(_ value: Bool) {
+        guard var current = deck, !generating, regeneratingSlideID == nil else { return }
+        current.fadeBetweenSlides = value
+        commitDeck(current, restored: false, asNewVersion: true, revisedTopic: topicPrompt)
     }
 
     /// Deterministically builds a 10-slide executive Chinese report (8-min pacing, conclusion-first,
@@ -824,6 +858,22 @@ struct WuMindPPTStudioView: View {
                 .disabled(workflow.generating)
                 .accessibilityIdentifier("ai.ppt.buildExecutiveReport")
                 Divider()
+                DisclosureGroup("本地汇报模板") {
+                    ForEach(WuMindBriefingTemplate.allCases) { template in
+                        Button {
+                            promptFocused = false
+                            workflow.buildBriefing(template)
+                        } label: {
+                            Label(template.rawValue, systemImage: "rectangle.on.rectangle")
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Text("在本机提取原文与 Excel 图表，缺少的内容标为待补。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .disabled(workflow.generating || workflow.importingAttachment || workflow.regeneratingSlideID != nil)
+                Divider()
                 DisclosureGroup("主题示例") {
                     ForEach(Self.starters) { starter in
                         Button {
@@ -1044,6 +1094,11 @@ struct WuMindPPTStudioView: View {
 
     private func documentActions(_ deck: WuMindPPTDeck, index: Int) -> some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
+            Toggle("PowerPoint 淡入切页", isOn: Binding(
+                get: { deck.fadeBetweenSlides == true },
+                set: { workflow.setPageFade($0) }
+            ))
+            .disabled(workflow.generating || workflow.regeneratingSlideID != nil)
             if let pptx = workflow.exportedPPTXURL {
                 ShareLink(item: pptx) {
                     Label("导出 PowerPoint", systemImage: "square.and.arrow.up")
@@ -1565,6 +1620,8 @@ private struct WuMindPPTSlideEditorSheet: View {
     @State private var bulletsText: String
     @State private var speakerNotes: String
     @State private var chartSeriesValues: [[String]]
+    @State private var cells: [[String]]
+    @State private var invalidNumber = false
     @State private var choosingView = false
     @State private var sceneJPEG: Data?
     @State private var sceneSource = ""
@@ -1582,6 +1639,7 @@ private struct WuMindPPTSlideEditorSheet: View {
             }
         }
         _chartSeriesValues = State(initialValue: rows)
+        _cells = State(initialValue: slide.table?.rows ?? [])
     }
 
     var body: some View {
@@ -1594,6 +1652,19 @@ private struct WuMindPPTSlideEditorSheet: View {
                         .frame(minHeight: 110)
                 }
 
+                if let table = original.table {
+                    Section("可编辑表格") {
+                        ForEach(cells.indices, id: \.self) { row in
+                            DisclosureGroup("第 \(row + 1) 行") {
+                                ForEach(cells[row].indices, id: \.self) { column in
+                                    let field = table.headers.indices.contains(column) ? table.headers[column] : "第 \(column + 1) 列"
+                                    TextField(field, text: $cells[row][column], axis: .vertical)
+                                        .accessibilityLabel(field)
+                                }
+                            }
+                        }
+                    }
+                }
                 if let chart = original.chart {
                     Section("可编辑图表数据（\(chart.title)）") {
                         ForEach(Array(chart.series.enumerated()), id: \.offset) { sIdx, ser in
@@ -1645,6 +1716,9 @@ private struct WuMindPPTSlideEditorSheet: View {
                     sceneSource = source
                 }
             }
+            .alert("请输入有效数值，或留空表示缺失", isPresented: $invalidNumber) {
+                Button("继续编辑", role: .cancel) {}
+            }
             .navigationTitle("编辑第 \(original.id) 页")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1654,6 +1728,7 @@ private struct WuMindPPTSlideEditorSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     AppSaveToolbarButton {
                         var updated = original
+                        updated.table?.rows = cells
                         if let sceneJPEG {
                             updated.imageDataBase64 = sceneJPEG.base64EncodedString()
                             updated.visualHint = sceneSource
@@ -1668,10 +1743,14 @@ private struct WuMindPPTSlideEditorSheet: View {
                             for sIdx in ch.series.indices where chartSeriesValues.indices.contains(sIdx) {
                                 for cIdx in ch.series[sIdx].values.indices where chartSeriesValues[sIdx].indices.contains(cIdx) {
                                     let raw = chartSeriesValues[sIdx][cIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if let old = ch.series[sIdx].values[cIdx], WuMindPPTEngine.formatChartNumber(old) == raw { continue }
                                     if raw.isEmpty {
                                         ch.series[sIdx].values[cIdx] = nil
-                                    } else if let v = Double(raw.replacingOccurrences(of: ",", with: "")) {
+                                    } else if let v = Double(raw.replacingOccurrences(of: ",", with: "")), v.isFinite {
                                         ch.series[sIdx].values[cIdx] = v
+                                    } else {
+                                        invalidNumber = true
+                                        return
                                     }
                                 }
                             }

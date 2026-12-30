@@ -335,6 +335,37 @@ async function employeeWorkflow(t,engine,executablePath,android,monthCount) {
     await page.click("#finishDay");
   };
   const amount = row => row.locator(".value b").textContent();
+  // Batch allocation excludes explicit zero and filled rows. Integer remainders
+  // are visible before confirming, and a single undo restores the full month.
+  await edit(fields.first(),"0");
+  await edit(fields.nth(1),"1.01");
+  await page.tap("#splitToggle");
+  await fits();
+  const choices = page.locator("#splitChoices label");
+  assert.equal(await choices.count(),5);
+  assert.deepEqual(await page.locator("#splitChoices b").allTextContents(),
+    ["4 天","4 天","4 天","4 天","3.99 天"]);
+  await page.tap("#review");
+  assert.ok(await page.isHidden("#reviewPane"));
+  assert.equal(await page.innerText("#dialTotal"),"1.01");
+  await choices.nth(4).tap();
+  assert.match(await page.innerText("#splitApply"),/19.99 天分给 4 个项目/);
+  await page.tap("#splitApply");
+  assert.equal(await page.innerText("#dialTotal"),"21");
+  assert.deepEqual(await page.locator("#entries .value b").allTextContents(),["0","1.01","5","5","5","4.99","0"]);
+  assert.ok(await page.isHidden("#splitToggle"));
+  await page.tap("#undo");
+  assert.equal(await page.innerText("#dialTotal"),"1.01");
+  assert.equal(await amount(fields.first()),"0");
+  assert.equal(await amount(fields.nth(1)),"1.01");
+  assert.equal(await amount(fields.nth(2)),"—");
+  await edit(fields.first(),"");
+  await edit(fields.nth(1),"");
+  await page.tap("#splitToggle");
+  await tabs.last().tap();
+  assert.ok(await page.isHidden("#splitPlan"));
+  assert.equal(await page.innerText("#dialTotal"),"0");
+  await tabs.first().tap();
   const initialColor = await page.locator("#review").evaluate(el => getComputedStyle(el).backgroundColor);
   await page.emulateMedia({colorScheme:"dark"});
   assert.notEqual(await page.locator("#review").evaluate(el => getComputedStyle(el).backgroundColor),initialColor);
@@ -454,6 +485,7 @@ async function employeeWorkflow(t,engine,executablePath,android,monthCount) {
   assert.equal(submissions,0);
   await page.click("#send");
   await page.waitForSelector("#done");
+  assert.match(await page.innerText("#receipt"),/合计 .* 天 · 提交版本 [1-9]/);
   const reviewTabs = page.locator("#reviewMonths button");
   assert.equal(await reviewTabs.count(),2);
   const submittedBeforeJump = submissions;
@@ -712,8 +744,16 @@ async function androidEmployee({page,wechat,fits,stored,draftCount}) {
   await page.tap("#cancelDay");
   assert.ok(await page.locator("main").evaluate(el=>!el.inert && !el.hasAttribute("aria-hidden")));
 
+  await page.tap("#splitToggle");
+  await page.tap("#splitApply");
+  assert.equal(await page.innerText("#dialTotal"),"21");
+  await page.tap("#undo");
+  assert.equal(await page.innerText("#dialTotal"),"0");
   await page.tap("#changeDeparture");
   await page.fill("#departure","2026-11-23");
+  await page.tap("#monthStrip button:last-child");
+  assert.ok(await page.isHidden("#splitToggle"));
+  await page.tap("#monthStrip button:first-child");
   await page.tap("#addProject");
   await page.tap("#showCustom");
   await page.fill("#customCode","001-test");

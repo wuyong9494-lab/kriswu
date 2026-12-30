@@ -25,6 +25,14 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
     private var subject: String?
     private var passwordChangeRequired = false
     private var snapshotVerified = false
+    // Private to a single authenticated session, never cached to disk.
+    private var checkedBootstrap: (validator: String, body: Data)?
+    private var bootstrapGeneration = 0
+
+    private func invalidateBootstrap() {
+        bootstrapGeneration &+= 1
+        checkedBootstrap = nil
+    }
 
     init(protocolClasses: [AnyClass]? = nil) {
         self.protocolClasses = protocolClasses
@@ -48,6 +56,7 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
     private func clearSession() {
         session?.invalidateAndCancel()
         session = nil
+        invalidateBootstrap()
         subject = nil
         snapshotVerified = false
         passwordChangeRequired = false
@@ -100,6 +109,7 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
         let old = session
         let wasSignedIn = subject != nil
         session = nil
+        invalidateBootstrap()
         subject = nil
         snapshotVerified = false
         passwordChangeRequired = false
@@ -113,7 +123,9 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
 
     func fetchSnapshot() async throws -> WeeklyPlannerSnapshot {
         guard let current = session, let subject else { throw WorkBuddyPlannerError.notSignedIn }
+        let previous = bootstrapGeneration
         let data = try await request("GET", "/bootstrap")
+        guard previous == bootstrapGeneration else { throw CancellationError() }
         guard session === current else { throw CancellationError() }
         do {
             let snapshot = try SatOpsPayload.decodeBootstrap(data, expectedUserID: subject)
@@ -280,11 +292,22 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
                 guard snapshotVerified || path == "/bootstrap" else { throw WorkBuddyPlannerError.notSignedIn }
             }
         }
-        let req = try makeRequest(method, path, body: body)
+        var req = try makeRequest(method, path, body: body)
+        let isRead = method == "GET" && path == "/bootstrap"
+        if method != "GET" { invalidateBootstrap() }
+        let generation = bootstrapGeneration
+        let previous = isRead ? checkedBootstrap : nil
+        if let previous { req.setValue(previous.validator, forHTTPHeaderField: "If-None-Match") }
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await current.data(for: req)
+            do {
+                (data, response) = try await current.data(for: req)
+            } catch let failure as URLError where DutyReadPolicy.retry(method: method, path: path, attempt: 0, errorCode: failure.code) {
+                try await Task.sleep(nanoseconds: 600_000_000)
+                guard session === current, generation == bootstrapGeneration else { throw CancellationError() }
+                (data, response) = try await current.data(for: req)
+            }
         } catch {
             guard session === current, !Task.isCancelled else { throw CancellationError() }
             throw WorkBuddyPlannerError.networkError("无法访问部门工作台，请核对可信网络后重试")
@@ -294,6 +317,21 @@ actor SatOpsPlannerClient: WeeklyPlannerService {
             throw WorkBuddyPlannerError.invalidEndpoint
         }
         let code = http.statusCode
+        if isRead {
+            guard generation == bootstrapGeneration, !Task.isCancelled else { throw CancellationError() }
+            if code == 304, let previous,
+               http.value(forHTTPHeaderField: "ETag").map({ $0 == previous.validator }) ?? true {
+                return previous.body
+            }
+            checkedBootstrap = nil
+            // Only retain a fully decoded response for this exact department identity.
+            if code == 200, let subject, data.count <= 4 * 1024 * 1024,
+               let validator = DutyReadPolicy.validator(http.value(forHTTPHeaderField: "ETag")),
+               let decoded = try? SatOpsPayload.decodeBootstrap(data, expectedUserID: subject),
+               let profile = decoded.currentProfile, profile.approved, profile.active, !profile.deleted {
+                checkedBootstrap = (validator, data)
+            }
+        }
         if path == "/login", [400, 401, 403].contains(code) {
             throw WorkBuddyPlannerError.serverError(code, "登录失败，请核对部门账号和密码")
         }

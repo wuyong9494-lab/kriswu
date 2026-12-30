@@ -447,7 +447,7 @@ final class WuMindShortDramaStore: ObservableObject {
         return options
     }
 
-    private func selectedOwnRoute(_ engine: WuMindDramaVideoEngine) -> WuMindDramaRoute? {
+    func selectedOwnRoute(_ engine: WuMindDramaVideoEngine) -> WuMindDramaRoute? {
         let selected = ownVideoModelID(for: engine)
         return ownRoutes(engine).first(where: { $0.id == selected })
     }

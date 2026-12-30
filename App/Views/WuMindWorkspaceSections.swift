@@ -1670,6 +1670,7 @@ private struct WuMindTranscriptView: View {
     let onOpenVideoStage: (String) -> Void
 
     @State private var detachedAtCount: Int?
+    @State private var firstRenderedTurn: Int?
     @Environment(\.scenePhase) private var readingPhase
 
     private var readingScope: WuMindReadingScope? {
@@ -1680,14 +1681,21 @@ private struct WuMindTranscriptView: View {
 
     private func restoreReading(_ scope: WuMindReadingScope?, using scroller: ScrollViewProxy) {
         detachedAtCount = nil
+        firstRenderedTurn = WuMindTranscriptWindow.initial(count: lazyTranscriptTurns.count)
         guard let scope, let turn = WuMindReadingHistory.shared.anchor(owner: scope.owner, conversation: scope.conversation),
-              turns.contains(where: { $0.id == turn }) else {
+              let target = turns.firstIndex(where: { $0.id == turn }) else {
             scrollFollow.jumpToLatest()
             return
         }
         detachedAtCount = turns.count
         scrollFollow.pauseFollow()
-        scroller.scrollTo(turn, anchor: .top)
+        firstRenderedTurn = WuMindTranscriptWindow.start(count: lazyTranscriptTurns.count,
+                                                          retainedStart: nil, target: target)
+        Task { @MainActor in
+            await Task.yield()
+            guard readingScope == scope, scrollFollow.userDetached else { return }
+            scroller.scrollTo(turn, anchor: .top)
+        }
     }
 
     var body: some View {
@@ -1697,6 +1705,7 @@ private struct WuMindTranscriptView: View {
                     let scope = readingScope
                     WuMindTranscriptScrollArea(
                         readingScope: scope,
+                        firstRenderedTurn: $firstRenderedTurn,
                         store: store,
                         draftState: draftState,
                         isStandaloneFullScreen: isStandaloneFullScreen,
@@ -1794,6 +1803,7 @@ private struct WuMindReadingScope: Equatable {
 
 private struct WuMindTranscriptScrollArea: View {
     let readingScope: WuMindReadingScope?
+    @Binding var firstRenderedTurn: Int?
     @ObservedObject var store: WuMindStore
     let draftState: WuMindComposerDraftState
 
@@ -1850,6 +1860,22 @@ private struct WuMindTranscriptScrollArea: View {
     var body: some View {
         anchorTranscriptGrowth(
             ScrollView {
+                let start = WuMindTranscriptWindow.start(count: lazyTranscriptTurns.count, retainedStart: firstRenderedTurn)
+                if start > 0 {
+                    Button {
+                        let previous = lazyTranscriptTurns[lazyTranscriptTurns.startIndex + start].id
+                        scrollFollow.pauseFollow()
+                        firstRenderedTurn = max(0, start - WuMindTranscriptWindow.page)
+                        Task { @MainActor in
+                            await Task.yield()
+                            if scrollFollow.userDetached { scroller.scrollTo(previous, anchor: .top) }
+                        }
+                    } label: {
+                        Label("加载更早的对话（剩余 \(start) 条）", systemImage: "arrow.up.circle")
+                            .font(.callout).frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("wumind.transcript.earlier")
+                }
                 WuMindTranscriptColumnStack(
                     readingScope: readingScope,
                     store: store,
@@ -1858,7 +1884,7 @@ private struct WuMindTranscriptScrollArea: View {
                     elevatedSurface: elevatedSurface,
                     subtleBorder: subtleBorder,
                     turns: turns,
-                    lazyTranscriptTurns: lazyTranscriptTurns,
+                    lazyTranscriptTurns: lazyTranscriptTurns.dropFirst(start),
                     liveTranscriptTail: liveTranscriptTail,
                     generating: generating,
                     generatingInCurrentConversation: generatingInCurrentConversation,
@@ -1925,10 +1951,17 @@ private struct WuMindTranscriptScrollArea: View {
             } else {
                 scrollFollow.jumpToLatest()
             }
-            withAnimation(.easeInOut(duration: 0.25)) {
-                scroller.scrollTo(targetID, anchor: .top)
+            let target = turns.firstIndex { $0.id == targetID }
+            firstRenderedTurn = WuMindTranscriptWindow.start(count: lazyTranscriptTurns.count,
+                                                               retainedStart: firstRenderedTurn, target: target)
+            Task { @MainActor in
+                await Task.yield()
+                guard scrollToTurnID == targetID else { return }
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    scroller.scrollTo(targetID, anchor: .top)
+                }
+                scrollToTurnID = nil
             }
-            scrollToTurnID = nil
         }
     }
 }

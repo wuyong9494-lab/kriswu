@@ -1532,6 +1532,8 @@ public enum PassPlan {
         public var prefixes: [String]
         /// 缺省兼容原有存档。只有提供的完整站名可触发精确匹配，不会把前缀当成别名补全。
         public var exactStations: [String]?
+        /// An opaque reference only. Positions are device-local and never part of a rule export.
+        public var localMapReference: UUID?
 
         public init(name: String, prefixes: [String], exactStations: [String]? = nil) {
             self.name = name

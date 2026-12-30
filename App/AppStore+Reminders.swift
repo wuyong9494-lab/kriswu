@@ -333,13 +333,17 @@ extension AppStore {
             + widgetTasks(for: today)
             + widgetTasks(for: today.adding(days: 1))
         )
+        // Only share dates. Satellite, station, operator and orbit stay inside the app.
+        let windows = PassPlanSchedule.extractUpcomingPasses(from: activeOrRecentPassPlanRows(),
+            referenceDate: Date(), calendar: .app).prefix(12).map { WidgetPassWindow(start: $0.start, end: $0.end) }
         WidgetStore.save(WidgetSnapshot(days: days, updated: Date(),
                                         tasks: exportedTasks,
                                         nextDuty: turn?.day?.description, nextDutyPredicted: turn.map { !$0.scheduled },
                                         nextDutyAhead: turn?.ahead, nextDutyLine: turn?.line,
                                         lastSync: settings.lastSync,
                                         restBalance: myRosterName.flatMap { settings.restBalance[$0] },
-                                        teamDuty: teamDutyForWidget(from: today)))
+                                        teamDuty: teamDutyForWidget(from: today),
+                                        passWindows: windows))
     }
 
     /// 昨天到 8 天后，每天谁值遥测（覆盖第 7 天 timeline 条目显示的「明天」即第 8 天）

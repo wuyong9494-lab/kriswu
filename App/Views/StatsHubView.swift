@@ -2,8 +2,8 @@ import SwiftUI
 
 struct StatsHubExport: Equatable {
     var text: String?
-    var csvURL: URL?
-    var isEmpty: Bool { text == nil && csvURL == nil }
+    var csvFile: DutyCSVFile?
+    var isEmpty: Bool { text == nil && csvFile == nil }
 }
 
 /// 统计中心（Tab 4 根页面）：四段式顶部导航（工作量 · 均衡负担 · 遥测雷达 · 待休账本）
@@ -89,8 +89,8 @@ struct StatsHubView: View {
                             if let text = activeExport.text, !text.isEmpty {
                                 ShareLink(item: text) { Label("分享文字", systemImage: "text.alignleft") }
                             }
-                            if let csvURL = activeExport.csvURL {
-                                ShareLink(item: csvURL) { Label("导出表格（Excel 能打开）", systemImage: "tablecells") }
+                            if let csvFile = activeExport.csvFile {
+                                ShareLink(item: csvFile, preview: SharePreview(csvFile.name)) { Label("导出表格（Excel 能打开）", systemImage: "tablecells") }
                             }
                         } label: {
                             Image(systemName: "square.and.arrow.up")

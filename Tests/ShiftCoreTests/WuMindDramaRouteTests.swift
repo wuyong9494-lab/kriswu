@@ -29,9 +29,11 @@ final class WuMindDramaRouteTests: XCTestCase {
         shot.pendingOwnKling = receipt
         var loaded = try JSONDecoder().decode(WuMindDramaShot.self, from: JSONEncoder().encode(shot))
         XCTAssertEqual(loaded.pendingOwnKling, receipt)
+        XCTAssertEqual(loaded.pendingVideoDescription, "自有 · 可灵 · kling-v3-omni · 原预估 ¥3.00")
         XCTAssertTrue(loaded.hasPendingVideo)
         XCTAssertNil(loaded.pendingGatewayJobID)
         loaded.clearPendingVideo()
         XCTAssertFalse(loaded.hasPendingVideo)
+        XCTAssertEqual(loaded.pendingVideoDescription, "")
     }
 }

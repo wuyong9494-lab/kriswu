@@ -1,0 +1,85 @@
+import SwiftUI
+import WidgetKit
+
+private struct PassEntry: TimelineEntry {
+    let date: Date
+    let window: WidgetPassWindow?
+    let stale: Bool
+
+    var active: Bool { window.map { $0.start <= date } ?? false }
+    var boundary: Date? { active ? window?.end : window?.start }
+}
+
+private struct PassProvider: TimelineProvider {
+    func placeholder(in context: Context) -> PassEntry {
+        let now = Date()
+        return PassEntry(date: now, window: WidgetPassWindow(start: now.addingTimeInterval(900), end: nil), stale: false)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (PassEntry) -> Void) {
+        completion(context.isPreview ? placeholder(in: context) : entry(at: Date(), snapshot: WidgetStore.load()))
+    }
+
+    private func entry(at date: Date, snapshot: WidgetSnapshot?) -> PassEntry {
+        let stale = snapshot.map { date.timeIntervalSince($0.updated) >= 86400 } ?? false
+        let next = snapshot?.passWindows?.first { ($0.end ?? $0.start) > date }
+        return PassEntry(date: date, window: stale ? nil : next, stale: stale)
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<PassEntry>) -> Void) {
+        let snapshot = WidgetStore.load()
+        let now = Date()
+        let horizon = now.addingTimeInterval(86400)
+        var times: Set<Date> = [now]
+        if let snapshot {
+            let expiry = snapshot.updated.addingTimeInterval(86400)
+            if expiry > now { times.insert(expiry) }
+            for window in snapshot.passWindows ?? [] {
+                for date in [window.start, window.end].compactMap({ $0 }) where date > now && date < min(expiry, horizon) {
+                    times.insert(date)
+                }
+            }
+        }
+        let entries = times.sorted().map { entry(at: $0, snapshot: snapshot) }
+        completion(Timeline(entries: entries, policy: .atEnd))
+    }
+}
+
+private struct PassClock: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: PassEntry
+
+    var body: some View {
+        let locked = family == .accessoryRectangular
+        VStack(alignment: .leading, spacing: 4) {
+            Label("过境计划", systemImage: "antenna.radiowaves.left.and.right").font(.caption.bold())
+            if WidgetStore.isExternalRestricted || (locked && !WidgetStore.showsLockDetails) {
+                Text("打开值班查看").font(.callout)
+            } else if let date = entry.boundary, date > entry.date {
+                if !locked { Spacer(minLength: 0) }
+                Text(entry.active ? "距结束" : "距开始").font(.caption2).foregroundStyle(.secondary)
+                Text(timerInterval: entry.date...date, countsDown: true)
+                    .font(locked ? .headline : .title2.bold()).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.65).privacySensitive()
+                if !locked {
+                    Text(date, style: .time).font(.caption).foregroundStyle(.secondary).privacySensitive()
+                }
+            } else {
+                Text(entry.stale ? "请刷新计划" : "暂无过境安排").font(.callout)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .widgetPadding()
+        .widgetBackground(locked ? Color.clear : Color.indigo.opacity(0.12))
+        .widgetURL(URL(string: "shiftreminder://day/\(WidgetStore.key(for: entry.window?.start ?? entry.date))"))
+    }
+}
+
+struct PassCountdownWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "PassCountdownWidget", provider: PassProvider()) { PassClock(entry: $0) }
+            .configurationDisplayName("过境倒计时")
+            .description("按本机计划显示下一次过境开始或结束时间。")
+            .supportedFamilies([.systemSmall, .accessoryRectangular])
+    }
+}

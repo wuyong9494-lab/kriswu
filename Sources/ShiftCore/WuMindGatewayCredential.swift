@@ -6,6 +6,12 @@ struct WuMindGatewayCredential: Codable {
     private let accountID: String
     private let token: String
 
+    // Absence of a matching bearer can also mean the device is locked, the
+    // gateway changed, or the settings and Keychain belong to different users.
+    static func permitsFirstRegistration(accountID: String, slotIsMissing: Bool) -> Bool {
+        slotIsMissing && (accountID.isEmpty || accountID.hasPrefix("WM-LOC-"))
+    }
+
     init?(gateway: String, accountID: String, token: String) {
         guard let address = try? WuMindGatewayConfiguration.address(gateway),
               !accountID.isEmpty, !token.isEmpty else { return nil }

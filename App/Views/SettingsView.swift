@@ -218,6 +218,12 @@ struct SettingsView: View {
 
                 // 5. 帮助与诊断
                 Section("帮助与诊断") {
+                    NavigationLink {
+                        YongIdentityView()
+                    } label: {
+                        row("账号与数据", icon: "person.badge.shield.checkmark", detail: "核验账号、备份与设备")
+                    }
+                    .accessibilityIdentifier("settings.identity.data")
                     Button { showWhatsNew = true } label: {
                         row("这次更新了什么", icon: "sparkles", detail: WhatsNew.id)
                     }

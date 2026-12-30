@@ -9,6 +9,7 @@ extension WuMindStore {
     // MARK: - Cross-Device Zero-Knowledge Encrypted Cloud Sync, Pairing & Cloud Cron Pull
 
     private struct SyncVaultPayload: Codable {
+        var owner: String?
         var exportedAt: Date
         var conversations: [WuMindConversation]
         var projects: [WuMindProject]
@@ -20,11 +21,14 @@ extension WuMindStore {
     }
 
     func exportEncryptedBackupEnvelope(passphrase: String) throws -> String {
-        let activeBatch = Array(activeConversations.prefix(60))
-        let archivedBatch = Array(archivedConversations.prefix(60))
+        let managed = WuMindIdentityPolicy.isWallet(managedAccountID)
+        guard currentStorageOwnerID == activeStorageOwnerID, !managed || managedSessionToken != nil else {
+            throw WuMindGatewayClient.GatewayError.unauthorized
+        }
         let vault = SyncVaultPayload(
+            owner: managed ? backupOwner : nil,
             exportedAt: Date(),
-            conversations: activeBatch + archivedBatch,
+            conversations: conversations,
             projects: projects,
             memories: memories,
             preferences: preferences,
@@ -40,6 +44,17 @@ extension WuMindStore {
     func importEncryptedBackupEnvelope(_ envelope: String, passphrase: String) throws -> Int {
         let plaintext = try WuMindSyncCrypto.decrypt(envelope, passphrase: passphrase)
         let vault = try JSONDecoder().decode(SyncVaultPayload.self, from: plaintext)
+
+        guard !isGenerating, currentStorageOwnerID == activeStorageOwnerID,
+              WuMindIdentityPolicy.canMergeBackup(savedOwner: vault.owner, currentOwner: backupOwner,
+                                                   hasSession: managedSessionToken != nil) else {
+            throw WuMindGatewayClient.GatewayError.serverMessage("请在原内置账号中完成当前生成，再恢复备份。")
+        }
+        guard WuMindIdentityPolicy.safeMergeCount(local: conversations.map(\.id),
+                                                  incoming: vault.conversations.map(\.id),
+                                                  limit: maxStoredConversations) else {
+            throw WuMindGatewayClient.GatewayError.serverMessage("合并将超过本机对话上限，已停止，未覆盖任何对话。")
+        }
 
         // Non-destructive merge by ID: content follows newest updatedAt/turns, archive state follows newest archiveStateUpdatedAt.
         var addedOrUpdated = 0
@@ -81,9 +96,6 @@ extension WuMindStore {
                 conversations.append(incoming)
                 addedOrUpdated += 1
             }
-        }
-        if conversations.count > maxStoredConversations {
-            conversations = Array(sortedConversations.prefix(maxStoredConversations))
         }
 
         for incomingProj in vault.projects {
@@ -131,6 +143,9 @@ extension WuMindStore {
         defer { isSyncingCloud = false }
         let request = try await managedRequest()
         let encrypted = try exportEncryptedBackupEnvelope(passphrase: passphrase)
+        guard encrypted.utf8.count <= 3_500_000 else {
+            throw WuMindGatewayClient.GatewayError.serverMessage("完整备份超过云端 3.5 MB 限制。请使用离线加密备份，云端原备份未改动。")
+        }
         let nextVersion = cloudSyncVersion + 1
         let devName = UIDevice.current.name
         let ack = try await WuMindGatewayClient().pushCloudSyncSnapshot(
@@ -179,7 +194,11 @@ extension WuMindStore {
         let sessionID = managedSessionID
         let reg = try await WuMindGatewayClient().claimPairingCode(gatewayURL: gateway, code: code)
         guard !Task.isCancelled, sessionID == managedSessionID, gatewayBaseURL == gateway, owner == currentStorageOwnerID,
-              Keychain.setWuMindGatewayUserToken(reg.userToken, gateway: gateway, accountID: reg.userID) else {
+              WuMindIdentityPolicy.isWallet(reg.userID), !isGenerating, !isSyncingCloud else {
+            throw WuMindGatewayClient.GatewayError.unauthorized
+        }
+        if managedAccountID != reg.userID { saveNow() }
+        guard Keychain.setWuMindGatewayUserToken(reg.userToken, gateway: gateway, accountID: reg.userID) else {
             throw WuMindGatewayClient.GatewayError.unauthorized
         }
         if managedAccountID == reg.userID { invalidateManagedSession() }
@@ -200,6 +219,7 @@ extension WuMindStore {
         } else {
             WuMindWorksStore.shared.reloadForCurrentAccount()
         }
+        saveSettingsOnly()
         scheduleSave()
         try? await refreshManagedAccount()
         guard gateway == gatewayBaseURL, reg.userID == managedAccountID, reg.userToken == managedSessionToken else {

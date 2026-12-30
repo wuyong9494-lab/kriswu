@@ -214,6 +214,14 @@ final class WuMindSpatial3DStore: ObservableObject {
         }
     }
 
+    func loadMission(_ preset: WuMindMissionPreset) {
+        guard !isGenerating else { return }
+        clearTransientExports()
+        lastWalkabilityReport = nil
+        let built = preset.scene()
+        commitNewScene(built, notice: built.disclaimerBanner)
+    }
+
     /// Loads one of the official acceptance scenarios directly through the real parametric compiler.
     func loadAcceptanceCase(_ caseIndex: Int) {
         switch caseIndex {

@@ -24,6 +24,7 @@ final class WuMindDramaSubmissionTests: XCTestCase {
         XCTAssertTrue(shot.hasPendingVideo)
         XCTAssertNil(shot.pendingGatewayJobID)
         XCTAssertEqual(shot.pendingSubmission, try receipt())
+        XCTAssertEqual(shot.pendingVideoDescription, "内置 · 原预估 ¥3.50")
         let origin = try XCTUnwrap(shot.pendingSubmission?.origin)
         XCTAssertFalse(origin.matches(gateway: origin.gateway, accountID: "user-b", idempotencyKey: shot.pendingIdempotencyKey))
         XCTAssertFalse(origin.matches(gateway: "https://other.example", accountID: origin.accountID, idempotencyKey: shot.pendingIdempotencyKey))

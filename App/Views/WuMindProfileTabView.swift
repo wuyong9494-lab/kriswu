@@ -9,6 +9,7 @@ struct WuMindProfileTabView: View {
     @EnvironmentObject private var appStore: AppStore
     @ObservedObject private var account = AppAccountManager.shared
     @State private var showingAdmin = false
+    @State private var showingIdentity = false
     @ObservedObject var store: WuMindStore
     let onOpenWallet: () -> Void
     let onOpenModelHub: () -> Void
@@ -44,6 +45,8 @@ struct WuMindProfileTabView: View {
                 accountHeroCard
 
                 settingsGroup(title: "账户与钱包") {
+                    settingsRow("账号与数据", icon: "person.crop.circle.badge.checkmark") { showingIdentity = true }
+                    rowDivider
                     settingsRow("充值与账单", icon: "wallet.bifold", action: onOpenWallet)
                 }
 
@@ -78,6 +81,13 @@ struct WuMindProfileTabView: View {
         }
         .background(WuMindStudioTheme.cinemaBG.ignoresSafeArea())
         .fontDesign(.default)
+        .sheet(isPresented: $showingIdentity) {
+            NavigationStack {
+                YongIdentityView().toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("完成") { showingIdentity = false } }
+                }
+            }
+        }
         .sheet(isPresented: $showingAdmin) {
             NavigationStack {
                 if hasAdminAccess {

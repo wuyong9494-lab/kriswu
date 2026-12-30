@@ -125,6 +125,29 @@ enum Keychain {
         return session.token(for: gateway, accountID: accountID)
     }
 
+    /// Probe for absence without retrieving the credential. Every error except
+    /// item-not-found must stop account creation, including a locked Keychain.
+    static func permitsWuMindRegistration(accountID: String) -> Bool {
+        var q = query(.wumindGatewayUserToken)
+        q[kSecAttrSynchronizable as String] = false
+        let status = SecItemCopyMatching(q as CFDictionary, nil)
+        return WuMindGatewayCredential.permitsFirstRegistration(
+            accountID: accountID, slotIsMissing: status == errSecItemNotFound
+        )
+    }
+
+    /// Only an explicit login, pairing, or legacy migration may replace an
+    /// existing session. Registration must not win a race against another login.
+    static func addFirstWuMindSession(_ token: String, gateway: String, accountID: String) -> Bool {
+        guard let session = WuMindGatewayCredential(gateway: gateway, accountID: accountID, token: token),
+              let data = try? JSONEncoder().encode(session) else { return false }
+        var q = query(.wumindGatewayUserToken)
+        q[kSecAttrSynchronizable as String] = false
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        q[kSecValueData as String] = data
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    }
+
     static func setWuMindGatewayUserToken(_ token: String, gateway: String, accountID: String) -> Bool {
         guard let session = WuMindGatewayCredential(gateway: gateway, accountID: accountID, token: token),
               let data = try? JSONEncoder().encode(session) else { return false }

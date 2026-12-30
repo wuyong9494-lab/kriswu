@@ -990,6 +990,21 @@ struct WuMindSpatial3DStudioView: View {
             .accessibilityIdentifier("ai.spatial3d.generate")
 
             Divider()
+            Menu {
+                ForEach(WuMindMissionPreset.allCases) { preset in
+                    Button {
+                        selectedSceneType = .modernPavilion
+                        spatialStore.loadMission(preset)
+                    } label: {
+                        Label(preset.rawValue, systemImage: preset.icon)
+                    }
+                }
+            } label: {
+                Label("本地航天模型", systemImage: "globe.asia.australia")
+                    .frame(minHeight: 44)
+            }
+            .disabled(spatialStore.isGenerating)
+            .accessibilityIdentifier("ai.spatial3d.mission")
             DisclosureGroup("示例场景") {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
                     Button("赤河镇（可步行）") {

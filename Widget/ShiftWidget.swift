@@ -207,6 +207,7 @@ struct ShiftWidgetBundle: WidgetBundle {
         ShiftWidget()
         WeekWidget()
         NextDutyWidget()
+        PassCountdownWidget()
         TeamDutyWidget()
         WuMindQuickWidget()
         DutyLiveActivity()
@@ -732,14 +733,14 @@ struct NextDutyView: View {
                 AccessoryWidgetBackground()
                 VStack(spacing: 0) {
                     Image(systemName: "antenna.radiowaves.left.and.right").font(.caption2)
-                    Text(big).font(.system(size: 18, weight: .bold)).minimumScaleFactor(0.5)
+                    Text(WidgetStore.showsLockDetails ? big : "遥测").privacySensitive().font(.system(size: 18, weight: .bold)).minimumScaleFactor(0.5)
                 }
             }
             .widgetBackground(Color.clear)
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Text("📡 下次遥测").font(.caption2)
-                Text(entry.next.map { $0.days == 0 ? "今天" : "\($0.days) 天后" } ?? "—").font(.headline)
+                Text(WidgetStore.showsLockDetails ? (entry.next.map { $0.days == 0 ? "今天" : "\($0.days) 天后" } ?? "—") : "值班日历").privacySensitive().font(.headline)
                 Text(WidgetStore.showsLockDetails ? (queueBadge ?? dateText) : "轻点查看安排").privacySensitive(WidgetStore.showsLockDetails).font(.caption2).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -9,7 +9,7 @@ struct FairnessView: View {
     @State private var year = DayKey.today.year
     @State private var month = DayKey.today.month
     @State private var untilToday = true
-    @State private var csvURL: URL?
+    @State private var csvFile: DutyCSVFile?
     @State private var weekReport: BalanceReport?
     @State private var monthReport: BalanceReport?
 
@@ -98,7 +98,7 @@ struct FairnessView: View {
         .task(id: "\(weekOffset)-\(year)-\(month)-\(untilToday)-\(store.dataRevision)-\(today)") {
             self.weekReport = nil
             self.monthReport = nil
-            csvURL = nil
+            csvFile = nil
             onExportChange?(StatsHubExport())
             let roster = store.roster, matcher = store.matcher, members = store.rotationMembers
             let (w, m) = await Task.detached(priority: .userInitiated) {
@@ -108,11 +108,13 @@ struct FairnessView: View {
             guard !Task.isCancelled else { return }
             self.weekReport = w
             self.monthReport = m
-            let url = store.csvFile(named: "工作量均衡\(year)年\(month)月.csv",
-                                    text: WorkloadCSV.balance(w, title: "\(weekLabel)（\(rangeText(week) ?? "")）") + "\n"
-                                        + WorkloadCSV.balance(m, title: "\(year)年\(month)月（\(rangeText(monthKnown) ?? "")）"))
-            csvURL = url
-            onExportChange?(StatsHubExport(text: shareText(w, m), csvURL: url))
+            guard !w.rows.isEmpty || !m.rows.isEmpty else { return }
+            let export = DutyCSVFile(name: "工作量均衡\(year)年\(month)月.csv", contents: .balance(
+                w, "\(weekLabel)（\(rangeText(week) ?? "")）",
+                m, "\(year)年\(month)月（\(rangeText(monthKnown) ?? "")）"
+            ))
+            csvFile = export
+            onExportChange?(StatsHubExport(text: shareText(w, m), csvFile: export))
         }
         .appList()
         .navigationTitle(embedded ? "统计与洞察" : "工作量均衡")
@@ -122,8 +124,8 @@ struct FairnessView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         ShareLink(item: shareText(weekReport, monthReport)) { Label("分享文字", systemImage: "text.alignleft") }
-                        if let csvURL {
-                            ShareLink(item: csvURL) { Label("导出表格（Excel 能打开）", systemImage: "tablecells") }
+                        if let csvFile {
+                            ShareLink(item: csvFile, preview: SharePreview(csvFile.name)) { Label("导出表格（Excel 能打开）", systemImage: "tablecells") }
                         }
                     } label: {
                         Label("分享", systemImage: "square.and.arrow.up")

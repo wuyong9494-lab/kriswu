@@ -29,6 +29,17 @@ public extension WuMindDramaShot {
         }
     }
 
+    /// Describe the original submission even after a channel or model change.
+    var pendingVideoDescription: String {
+        guard hasPendingVideo else { return "" }
+        var fields = [pendingOwnKling == nil ? "内置" : "自有 · 可灵"]
+        if let model = pendingOwnKling?.modelID ?? pendingModelID, !model.isEmpty { fields.append(model) }
+        if let cost = pendingOwnKling?.estimatedYuan ?? pendingSubmission?.estimatedYuan, cost.isFinite, cost > 0 {
+            fields.append(String(format: "原预估 ¥%.2f", cost))
+        }
+        return fields.joined(separator: " · ")
+    }
+
     mutating func clearPendingVideo() {
         pendingGatewayJobID = nil
         pendingIdempotencyKey = nil

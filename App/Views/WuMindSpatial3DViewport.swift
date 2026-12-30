@@ -568,6 +568,20 @@ private enum SpatialGeometryFactory {
         let roofHex = spec.material.roofHex ?? spec.material.roofPreset?.hexColor ?? WuMindSpatialMaterialPreset.glazedGoldTile.hexColor
         let roofColor = uiColor(hex: roofHex)
 
+        if let surface = WuMindMissionSurface(spec) {
+            func vectors(_ values: [Float]) -> [SCNVector3] {
+                stride(from: 0, to: values.count, by: 3).map {
+                    SCNVector3(values[$0], values[$0 + 1], values[$0 + 2])
+                }
+            }
+            let geometry = SCNGeometry(
+                sources: [SCNGeometrySource(vertices: vectors(surface.positions)), SCNGeometrySource(normals: vectors(surface.normals))],
+                elements: [SCNGeometryElement(indices: surface.indices, primitiveType: .triangles)])
+            geometry.materials = [pbrMaterial(color: bodyColor, roughness: spec.material.preset.roughness,
+                                              metalness: spec.material.preset.metalness, opacity: spec.material.opacity)]
+            container.addChildNode(SCNNode(geometry: geometry))
+            return container
+        }
         switch spec.category {
         case .palaceHall:
             buildPalaceHall(

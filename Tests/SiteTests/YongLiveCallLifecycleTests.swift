@@ -58,6 +58,12 @@ private final class OfflineCallAudio: AILiveAudioIO {
     var playbackLog: [Data] = []
     var playedMS = 0
     var stops = 0
+    let routeOptions = [AILiveRouteOption(id: .bluetooth("device"), title: "测试耳机")]
+    var selection: AILiveRouteOption.ID?
+    func selectRoute(_ route: AILiveRouteOption.ID) throws {
+        guard routeOptions.contains(where: { $0.id == route }) else { throw AILiveAudio.Issue.unavailable }
+        selection = route
+    }
 
     func start(onCapture: @escaping @Sendable (Data) -> Void) throws { capture = onCapture }
     func play(_ pcm16: Data) throws { output.append(pcm16); playbackLog.append(pcm16); onPlaybackStarted?() }
@@ -112,13 +118,21 @@ final class YongLiveCallLifecycleTests: XCTestCase {
         try await waitUntil { call.telemetry.audioSent && audio.output == Data([2, 0]) }
         call.toggleMute()
         audio.capture?(Data([3, 0]))
-        call.handleAudioRouteRecovery()
+        XCTAssertEqual(call.routeOptions, audio.routeOptions)
+        call.selectRoute(.bluetooth("disconnected"))
+        XCTAssertNil(audio.selection)
+        XCTAssertTrue(call.connected)
+        call.selectRoute(.bluetooth("device"))
         try await waitUntil { call.telemetry.outputRoute == "蓝牙" }
+        XCTAssertEqual(audio.selection, .bluetooth("device"))
+        XCTAssertTrue(call.muted)
+        call.handleAudioRouteRecovery()
         XCTAssertEqual(socket.writes.filter { $0 == "input_audio_buffer.append" }.count, 1)
         XCTAssertEqual(socket.writes.filter { $0 == "response.create" }.count, 1)
         socket.disconnect()
         try await waitUntil { call.callPhase == .disconnected }
         XCTAssertFalse(call.active)
+        XCTAssertTrue(call.routeOptions.isEmpty)
         XCTAssertFalse(call.muted)
         XCTAssertNil(audio.capture)
         XCTAssertNil(audio.onPlaybackStarted)

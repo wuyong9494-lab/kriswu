@@ -246,6 +246,7 @@ public struct WuMindPPTDeck: Codable, Equatable, Identifiable, Sendable {
     public var webSearchUsed: Bool?
     public var logoDataBase64: String?
     public var targetDurationMinutes: Int?
+    public var fadeBetweenSlides: Bool?
 
     public init(
         id: UUID = UUID(),

@@ -2,6 +2,18 @@ import XCTest
 @testable import ShiftCore
 
 final class WuMindGatewayCredentialTests: XCTestCase {
+    func testAutomaticRegistrationRequiresBothFreshIdentityAndMissingKeychainItem() {
+        for account in ["", "WM-LOC-123456"] {
+            XCTAssertTrue(WuMindGatewayCredential.permitsFirstRegistration(accountID: account, slotIsMissing: true))
+            XCTAssertFalse(WuMindGatewayCredential.permitsFirstRegistration(accountID: account, slotIsMissing: false))
+        }
+        for saved in ["WM-123456", "unrecognized", " "] {
+            for missing in [true, false] {
+                XCTAssertFalse(WuMindGatewayCredential.permitsFirstRegistration(accountID: saved, slotIsMissing: missing))
+            }
+        }
+    }
+
     func testManagedResponseRequiresOriginalWalletTokenAndLoginEvenAfterSwitchingBack() {
         let generation = UUID()
         let request = WuMindManagedRequest(gateway: "https://a.example", accountID: "alice",

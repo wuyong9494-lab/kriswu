@@ -76,8 +76,9 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         case mismatch = "汇总结果和原表不一致，已停止导出。请刷新并核对原表。"
         case badFile = "请使用上级下发的空白 .xlsx 文件，大小不要超过 8 MB。"
         case limit = "超出填报范围，请按部门分表。每份最多 200 人、3000 行，每人 200 行。"
-        case account = "请先在 WuMind 登录本机内置通道，再用原部门账号打开。"
-        case permission = "请核对值班管理员身份和部门审批。若已通过，请在 WuMind「网关与诊断」检查当前测试网关的管理凭据，并开启系统自动时间。"
+        case account = "无法验证内置账号。请解锁设备后重试，或在 Yong 恢复原收表账号。"
+        case permission = "请以值班管理员身份登录，并确认原部门账号仍已获批。"
+        case organizer = "收表服务未授权当前内置账号。请核对账号 ID，若与原收表账号一致，请联系管理员核对授权。"
         case server = "当前版本未连接工时填报服务，请联系管理员。"
         case local = "本机原表或凭据不可用，请解锁设备并检查剩余空间。"
         case network = "暂时无法确认结果，请检查网络并刷新。重试创建会沿用同一任务。"
@@ -85,6 +86,9 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         case staleReview = "这条填报记录已变化或无法核对，请刷新后重新查看。"
         case deadline = "请选择未来 180 天内的截止时间。"
         case upgrade = "项目清单尚未启用，请刷新后在原任务中重试。原链接和已交数据不变。"
+        var requiresReauthorization: Bool {
+            self == .permission || self == .account || self == .server || self == .organizer
+        }
         var errorDescription: String? { rawValue }
     }
 

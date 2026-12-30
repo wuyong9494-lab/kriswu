@@ -1108,6 +1108,22 @@ struct LeavePlannerView: View {
                 Text("排了岗位的日子要请；周末、法定假日、本来就休息的、网站排了班但没给你排的日子不用请。网站还没排到的工作日先按要请算。")
             }
 
+            let existing = store.settings.swapRecords.filter {
+                !$0.settled && $0.day >= from && $0.day <= to
+            }.sorted { $0.day < $1.day }
+            if !existing.isEmpty {
+                Section("与换班账本重叠") {
+                    ForEach(existing) { record in
+                        NavigationLink { SwapLedgerView() } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(record.day.dateText).font(.subheadline.weight(.semibold))
+                                Text(record.summary).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
             if !plan.dutyDays.isEmpty {
                 Section("这几天有遥测，建议先找人换班") {
                     ForEach(plan.dutyDays, id: \.self) { d in
@@ -1148,6 +1164,8 @@ struct LeavePlannerView: View {
         if let rest { lines.append("目前待休 \(rest) 天" + (plan.needDays.count > rest ? "，不够 \(plan.needDays.count - rest) 天" : "，够用")) }
         if !plan.dutyDays.isEmpty { lines.append("其中 \(list(plan.dutyDays)) 有遥测，我会先找人换好") }
         if !plan.unknownDays.isEmpty { lines.append("\(list(plan.unknownDays)) 网站还没排班") }
+        let overlaps = Set(store.settings.swapRecords.filter { !$0.settled && $0.day >= from && $0.day <= to }.map(\.day))
+        if !overlaps.isEmpty { lines.append("\(list(overlaps.sorted())) 有换班记录待核对") }
         return lines.joined(separator: "\n")
     }
 

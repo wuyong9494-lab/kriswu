@@ -640,6 +640,7 @@ public enum WuMindPPTXExporter {
             </p:spTree>
           </p:cSld>
           <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
+          \(deck.fadeBetweenSlides == true && slideNumber > 1 ? "<p:transition spd=\"fast\"><p:fade/></p:transition>" : "")
         </p:sld>
         """
     }

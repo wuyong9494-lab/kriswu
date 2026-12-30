@@ -59,7 +59,7 @@ private final class HoursDesk: ObservableObject {
 
     func handle(_ error: Error) {
         if error is CancellationError { return }
-        if let reason = error as? Item.Failure, reason == .permission || reason == .account || reason == .server {
+        if let reason = error as? Item.Failure, reason.requiresReauthorization {
             invalidate()
         }
         problem = (error as? LocalizedError)?.errorDescription ?? Item.Failure.network.rawValue
@@ -107,7 +107,7 @@ private final class HoursDesk: ObservableObject {
             connection = client
             tasks = saved.items
             loaded = true
-            problem = saved.unavailable > 0 ? "有 \(saved.unavailable) 份本机任务暂时无法读取，原文件已保留。请解锁后重新打开，勿重复建表。" : nil
+            problem = saved.unavailable > 0 ? "有 \(saved.unavailable) 份本机记录不完整或暂时无法读取。请解锁后重新打开，勿重复建表。" : nil
         } catch { if session == loading { handle(error) } }
     }
 
@@ -131,7 +131,7 @@ private final class HoursDesk: ObservableObject {
         }
     }
 
-    func inspect(_ url: URL) async {
+    func inspect(_ url: URL, requestedMonth: String? = nil) async {
         guard !busy, let client = connection else { return }
         let importing = session
         busy = true
@@ -141,6 +141,11 @@ private final class HoursDesk: ObservableObject {
             let parsed = try await Task.detached(priority: .userInitiated) { try DutyHoursImport(url: url) }.value
             guard session == importing else { return }
             try client.validate()
+            if let requestedMonth, !DutyHoursHistorySummary.allowsImport(months: parsed.workbook.months, requested: requestedMonth) {
+                let found = parsed.workbook.months.map(\.key).joined(separator: "、")
+                problem = "所选原表包含 " + found + "，没有 " + requestedMonth + "。请换一份原表或切换月份。"
+                return
+            }
             if let prior = tasks.first(where: { !$0.closed && $0.digest == parsed.digest }) {
                 activeID = prior.id
                 if prior.awaitingTransfer {
@@ -488,12 +493,24 @@ struct DutyHoursView: View {
 
     @State private var viewingHistory = false
     @State private var historyMonth: String?
+    @State private var pickerMonth: String?
+
+    private var selectedHistoryMonth: String {
+        historyMonth ?? DutyHoursHistory(desk.tasks).keys.first ?? DutyHoursHistorySummary.currentMonth()
+    }
+
+    private var emptyMonth: String? {
+        guard viewingHistory, desk.activeID == nil else { return nil }
+        let key = selectedHistoryMonth
+        return desk.tasks.contains(where: { $0.monthIndex(key) != nil }) ? nil : key
+    }
     @State private var openedMonth: String?
 
     private func importWorkbook() {
         guard desk.loaded, !desk.busy, !AppStore.isDemo else { return }
         // Keep the selected month and task intact if the picker is cancelled.
         pickerSession = desk.session
+        pickerMonth = emptyMonth
         picking = true
     }
 
@@ -513,7 +530,7 @@ struct DutyHoursView: View {
                 Label("工时填报", systemImage: "calendar.badge.clock")
                     .font(.title2.bold())
                 if desk.loaded && desk.tasks.isEmpty {
-                    Text("选择上级发来的空白 Excel，核对后分享给同事。")
+                    Text("当前内置账号和部门下暂无任务。找不到旧表时，先核对收表账号，避免重复导入。")
                         .foregroundStyle(HoursInk.muted)
                 } else if desk.loaded {
                     Text("本机任务 · \(desk.tasks.count) 份").foregroundStyle(HoursInk.muted)
@@ -527,27 +544,30 @@ struct DutyHoursView: View {
             if desk.busy {
                 ProgressView(desk.loaded ? "正在核对原表…" : "正在验证权限…").hoursRow(20, vertical: 12)
             } else if !desk.loaded {
-                Button("连接填报服务") {
-                    Task {
-                        do {
-                            let store = WuMindStore.shared
-                            guard workspace.hoursDepartmentID == department,
-                                  workspace.app.dutyAdminLoginID != nil,
-                                  store.gatewayBaseURL == WuMindGatewayConfiguration.bundledAddress()
-                            else { throw DutyHoursCollection.Failure.server }
-                            if store.managedAccountID.isEmpty {
-                                _ = try await store.ensureManagedAccount(displayName: "部门填报人")
-                            } else {
-                                await desk.load(department, workspace: workspace)
-                            }
-                        } catch { desk.handle(error) }
+                let account = WuMindStore.shared.managedAccountID
+                let hasAccount = !account.isEmpty && !account.hasPrefix("WM-LOC-")
+                VStack(alignment: .leading, spacing: 12) {
+                    if hasAccount {
+                        Label("内置账号  \(account)", systemImage: "person.crop.circle")
+                            .font(.headline.monospacedDigit())
+                            .accessibilityIdentifier("hours.access.account")
                     }
+                    Text(hasAccount
+                         ? "旧表仅在原收表账号和原部门账号下显示。若账号已变，请先保留本机数据。"
+                         : "请先在 Yong 登录原收表账号。这里不会为你创建新账号。")
+                        .foregroundStyle(HoursInk.muted).fixedSize(horizontal: false, vertical: true)
+                    Button("重新验证收表权限") {
+                        Task { await desk.load(department, workspace: workspace) }
+                    }
+                    .buttonStyle(HoursPrimary())
+                    .disabled(!hasAccount)
+                    .accessibilityIdentifier("hours.access.retry")
                 }
-                .buttonStyle(HoursPrimary()).hoursRow(20, vertical: 8)
-                HoursNotice(text: "使用原 WuMind 内置账号连接。未获授权时请联系工时服务管理员。")
+                .hoursRow(20, vertical: 12)
+                HoursNotice(text: "原账号仍在其他设备登录时，可在 Yong 侧边栏的「跨设备加密同步」中配对。绑定会替换当前登录，请先确认新账号的内容和余额。", icon: "lock")
                     .hoursRow(20, vertical: 8)
             }
-            if !desk.tasks.isEmpty {
+            if desk.loaded {
                 Picker("浏览方式", selection: $viewingHistory) {
                     Text("全部任务").tag(false)
                     Text("历史月份").tag(true)
@@ -594,26 +614,31 @@ struct DutyHoursView: View {
                 .hoursRow(20, vertical: 10).disabled(desk.busy)
                 .accessibilityIdentifier("hours.archive.open")
             }
-            HoursNotice(text: "原表保存在本机。换机前请结束收集，在任务菜单保存加密归档。", icon: "lock")
-                .hoursRow(20, vertical: 14)
+            if desk.loaded {
+                HoursNotice(text: "原表保存在本机。换机前请结束收集，在任务菜单保存加密归档。", icon: "lock")
+                    .hoursRow(20, vertical: 14)
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button(action: importWorkbook) {
-                Label(viewingHistory ? "导入其他月份原表" : "导入上级原表", systemImage: "square.and.arrow.down")
+            if desk.loaded {
+                Button(action: importWorkbook) {
+                    Label(emptyMonth.map { "导入 " + $0 + " 原表" } ??
+                          (viewingHistory ? "导入其他月份原表" : "导入上级原表"), systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(HoursPrimary())
+                .disabled(desk.busy || AppStore.isDemo)
+                .accessibilityIdentifier("hours.import")
+                .hoursDock()
             }
-            .buttonStyle(HoursPrimary())
-            .disabled(!desk.loaded || desk.busy || AppStore.isDemo)
-            .accessibilityIdentifier("hours.import")
-            .hoursDock()
         }
     }
 
     @ViewBuilder private var history: some View {
         let archive = DutyHoursHistory(desk.tasks)
-        let valid = historyMonth.flatMap { archive.keys.contains($0) ? $0 : nil }
-        if let key = valid ?? archive.keys.first {
+        let key = selectedHistoryMonth
+        if desk.loaded {
             let year = String(key.prefix(4))
             let matches = archive.tasks(in: key)
             let summary = DutyHoursHistorySummary(archive, year: year)
@@ -623,8 +648,10 @@ struct DutyHoursView: View {
                     AnyLayout(HStackLayout(spacing: 8))
                 layout {
                     Menu {
-                        ForEach(archive.years, id: \.self) { value in
-                            Button(value + " 年") { historyMonth = archive.months(in: value).first }
+                        ForEach(DutyHoursHistorySummary.yearChoices(known: archive.years, selected: year), id: \.self) { value in
+                            Button(value + " 年") {
+                                historyMonth = archive.months(in: value).first ?? (value + "-" + String(key.suffix(2)))
+                            }
                         }
                     } label: {
                         HStack(spacing: 5) {
@@ -646,6 +673,10 @@ struct DutyHoursView: View {
             }
             .buttonStyle(.borderless)
             .hoursRow(20, vertical: 6)
+            if matches.isEmpty {
+                HoursNotice(text: key + " 暂无任务。请选择含本月的原表，多月原表只需导入一次。", icon: "calendar.badge.plus")
+                    .hoursRow(20, vertical: 8)
+            }
             ForEach(matches) { task in taskRow(task, month: key) }
         }
     }
@@ -712,6 +743,7 @@ struct DutyHoursView: View {
         .onReceive(NotificationCenter.default.publisher(for: .hoursAccountChanged)) { _ in
             desk.invalidate()
             pickerSession = nil
+            pickerMonth = nil
             picking = false
             #if HOURS_CLOUDBASE_TRIAL
             pickingTrial = false
@@ -729,11 +761,12 @@ struct DutyHoursView: View {
             guard let pickerSession, pickerSession == desk.session else { return }
             switch result {
             case .success(let url):
+                let requestedMonth = pickerMonth
                 Task {
                     guard pickerSession == desk.session else { return }
-                    await desk.inspect(url)
+                    await desk.inspect(url, requestedMonth: requestedMonth)
                     guard pickerSession == desk.session else { return }
-                    if desk.preview != nil { openedMonth = nil }
+                    if desk.preview != nil { openedMonth = requestedMonth }
                 }
             case .failure: desk.problem = "无法打开原表，请先下载到「文件」再选择。"
             }
@@ -858,32 +891,40 @@ private struct HoursHistoryOverview: View {
         let title = String(Int(month.id.suffix(2)) ?? 0) + "月"
         let detail: String
         let value: String
+        let tone: Color
         switch month.state {
+        case .missing:
+            detail = "未建表"
+            value = "可导入原表"
+            tone = HoursInk.muted
         case .multiple(let count):
             detail = "\(count) 份原表"
             value = "分开查看"
+            tone = HoursInk.warning
         case .unsynced:
             detail = "未刷新"
             value = "暂无快照"
+            tone = HoursInk.warning
         case let .snapshot(sent, people, amount):
-            detail = "已交 \(sent)/\(people)"
+            detail = sent == people ? "已收齐" : "已交 \(sent)/\(people)"
             value = sent == 0 ? "暂无提交" : (Double(amount) / 100).formatted() + " 人天"
+            tone = sent == people ? HoursInk.success : HoursInk.accent
         }
         return Button { select(month.id) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) :
-                    AnyLayout(HStackLayout(spacing: 12))
-                layout {
-                    Text(title).font(.footnote.bold())
-                    Text(detail)
-                        .font(.caption)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline.bold())
+                Text(detail).font(.caption.weight(.medium))
+                    .foregroundStyle(chosen ? HoursInk.onAction : tone)
+                if summary.reportedMonths > 0 {
+                    Text(month.reportedHundredths == nil ? " " : value)
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(chosen ? HoursInk.onAction : HoursInk.muted)
                 }
-                Text(value).font(.subheadline.weight(.semibold))
             }
             .monospacedDigit()
-            .fixedSize()
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
             .foregroundStyle(chosen ? HoursInk.onAction : HoursInk.text)
             .background(chosen ? HoursInk.action : HoursInk.wash, in: RoundedRectangle(cornerRadius: 14))
             .contentShape(Rectangle())
@@ -893,25 +934,18 @@ private struct HoursHistoryOverview: View {
         .accessibilityLabel(String(month.id.prefix(4)) + "年" + title)
         .accessibilityValue(detail + "，" + value)
         .accessibilityIdentifier("hours.month." + month.id)
-        .id(month.id)
     }
 
-    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .caption) private var columnWidth: CGFloat = 88
 
     var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: columnWidth), spacing: 8)], spacing: 8) {
+            ForEach(summary.calendar) { month in item(month) }
+        }
         Text(basis)
             .font(.footnote)
             .foregroundStyle(HoursInk.muted)
             .fixedSize(horizontal: false, vertical: true)
-        ScrollViewReader { reader in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(summary.months) { month in item(month) }
-                }
-            }
-            .onAppear { reader.scrollTo(selected, anchor: .center) }
-            .onChange(of: selected) { key in reader.scrollTo(key, anchor: .center) }
-        }
     }
 }
 
@@ -2380,7 +2414,7 @@ private struct HoursArchiveSheet: View {
         } catch {
             if let generated { try? FileManager.default.removeItem(at: generated.deletingLastPathComponent()) }
             if let failure = error as? DutyHoursCollection.Failure,
-               failure == .permission || failure == .account || failure == .server {
+               failure.requiresReauthorization {
                 if request.id == desk.archive?.id { desk.handle(failure) }
                 return
             }

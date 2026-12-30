@@ -124,10 +124,21 @@ struct AILiveCallView: View {
                         .accessibilityIdentifier("ai.live.status")
 
                     if call.connected {
-                        Label(call.telemetry.outputRoute, systemImage: "speaker.wave.2")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("ai.live.currentRoute")
+                        Menu {
+                            ForEach(call.routeOptions) { item in
+                                Button(item.title) { call.selectRoute(item.id) }
+                            }
+                        } label: {
+                            Label(call.telemetry.outputRoute, systemImage: "speaker.wave.2")
+                                .font(.subheadline)
+                                .frame(minHeight: 44)
+                        }
+                        .disabled(call.routeOptions.isEmpty)
+                        .accessibilityLabel("通话设备")
+                        .accessibilityValue(call.telemetry.outputRoute)
+                        .accessibilityIdentifier("ai.live.currentRoute")
+                        Text("对话 \(call.telemetry.speechTurns) 轮 · 打断 \(call.telemetry.interruptions) 次")
+                            .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                         Button(action: { call.toggleMute() }) {
                             Label(call.muted ? "取消静音" : "麦克风静音",
                                   systemImage: call.muted ? "mic.slash.fill" : "mic.fill")
@@ -340,7 +351,7 @@ struct AILiveCallView: View {
             guard let value = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   call.connected else { return }
             let reason = AVAudioSession.RouteChangeReason(rawValue: value)
-            if reason == .oldDeviceUnavailable || reason == .newDeviceAvailable || reason == .override {
+            if reason == .oldDeviceUnavailable || reason == .newDeviceAvailable || reason == .override || reason == .routeConfigurationChange {
                 call.handleAudioRouteRecovery()
             }
         }
@@ -1010,6 +1021,20 @@ final class AILiveCallController: ObservableObject {
         scheduleAudioRecovery(generation: generation)
     }
 
+    var routeOptions: [AILiveRouteOption] { connected ? audio.routeOptions : [] }
+
+    func selectRoute(_ route: AILiveRouteOption.ID) {
+        guard connected, let generation = id, !audio.isReconfiguring else { return }
+        do {
+            try audio.selectRoute(route)
+            status = "正在切换通话设备…"
+            scheduleAudioRecovery(generation: generation)
+        } catch {
+            telemetry.outputRoute = audio.activeOutputRouteDescription
+            status = "未能切换设备，请先连接支持通话的蓝牙耳机，或选择跟随系统。"
+        }
+    }
+
     func handleAudioRouteRecovery() {
         guard connected, let generation = id, !audio.isReconfiguring else { return }
         scheduleAudioRecovery(generation: generation)
@@ -1029,7 +1054,7 @@ final class AILiveCallController: ObservableObject {
                 self.telemetry.micCaptured = false
                 self.telemetry.audioSent = false
                 self.awaitCapture(generation)
-                self.callPhase = .listening
+                self.callPhase = self.audio.hasPendingPlayback ? .speaking : .listening
                 self.status = self.muted ? "麦克风已静音（音频路由已恢复）" : "音频设备已切换（\(self.telemetry.outputRoute)）· 请继续说话"
             } else {
                 self.fail(generation, "音频设备切换后未能恢复麦克风，请点击重新连接。")

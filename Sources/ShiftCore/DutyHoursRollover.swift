@@ -44,20 +44,40 @@ struct DutyHoursRollover: Sendable {
                 continue
             }
             var reasons = [String]()
-            if first.name != old.name { reasons.append("姓名") }
-            if previous.departure(old) != first.departure { reasons.append("离职日期") }
+            func compareField(_ label: String, _ from: String, _ to: String) {
+                guard from != to else { return }
+                reasons.append("\(label) \(from.isEmpty ? "未填" : from) → \(to.isEmpty ? "未填" : to)")
+            }
+            compareField("姓名", old.name, first.name)
+            compareField("离职日期", previous.departure(old), first.departure)
             if let profile = previous.profiles?[old.id] {
-                if profile.joined != first.joined { reasons.append("入职日期") }
-                let prior = profile.projects
+                compareField("入职日期", profile.joined, first.joined)
+                // Compare against the sealed export. Returned or unreadable rows
+                // have no accepted additions and must not alter the baseline.
+                let prior = profile.projects + (previous.submission(old)?.additions ?? [])
                 let projects = lines.map { Item.Project(code: $0.projectID, title: $0.projectName, start: $0.start, end: $0.end) }
-                let oldIDs = Set(prior.map { Item.codeKey($0.code) })
-                let newIDs = Set(projects.map { Item.codeKey($0.code) })
+                let priorGroups = Dictionary(grouping: prior, by: { Item.codeKey($0.code) })
+                let currentGroups = Dictionary(grouping: projects, by: { Item.codeKey($0.code) })
+                let oldIDs = Set(priorGroups.keys)
+                let newIDs = Set(currentGroups.keys)
                 let additions = newIDs.subtracting(oldIDs).sorted()
                 let removals = oldIDs.subtracting(newIDs).sorted()
                 if !additions.isEmpty { reasons.append("增加 " + additions.joined(separator: "、")) }
                 if !removals.isEmpty { reasons.append("移除 " + removals.joined(separator: "、")) }
-                if additions.isEmpty && removals.isEmpty && prior != projects {
-                    reasons.append("项目名称、周期或行序")
+                for key in oldIDs.intersection(newIDs).sorted() {
+                    guard let earlier = priorGroups[key], let later = currentGroups[key], earlier != later else { continue }
+                    guard earlier.count == 1, later.count == 1, let a = earlier.first, let b = later.first else {
+                        reasons.append("\(key) 编号重复，请核对各行")
+                        continue
+                    }
+                    compareField("项目编号", a.code, b.code)
+                    compareField("\(key) 项目名称", a.title, b.title)
+                    compareField("\(key) 开始日期", a.start, b.start)
+                    compareField("\(key) 结束日期", a.end, b.end)
+                }
+                if additions.isEmpty && removals.isEmpty &&
+                    prior.map({ Item.codeKey($0.code) }) != projects.map({ Item.codeKey($0.code) }) {
+                    reasons.append("项目行序")
                 }
             } else { reasons.append("上期资料缺失") }
             if !reasons.isEmpty {

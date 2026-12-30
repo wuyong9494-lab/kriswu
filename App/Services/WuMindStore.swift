@@ -522,35 +522,11 @@ final class WuMindStore: ObservableObject {
                 WuMindWorksStore.shared.reloadForCurrentAccount()
                 return existingToken
             }
-            if let profile = AppAccountManager.shared.externalProfile, profile.loginMethod != "guest" {
-                throw WuMindGatewayClient.GatewayError.serverMessage("请重新登录 Yong，以连接当前网关的账号。")
-            }
-            let gateway = gatewayBaseURL
-            let owner = currentStorageOwnerID
-            let sessionID = managedSessionID
-            let reg = try await WuMindGatewayClient().registerAccount(
-                gatewayURL: gateway,
-                displayName: cleanName,
-                registeredRole: resolvedRole
-            )
-            guard !Task.isCancelled, sessionID == managedSessionID, gatewayBaseURL == gateway, owner == currentStorageOwnerID,
-                  Keychain.setWuMindGatewayUserToken(reg.userToken, gateway: gateway, accountID: reg.userID) else {
-                throw WuMindGatewayClient.GatewayError.unauthorized
-            }
-            managedAccountID = reg.userID
-            managedBalanceYuan = reg.balanceYuan
-            registeredDisplayName = cleanName
-            registeredRole = reg.registeredRole ?? resolvedRole
-            if activeStorageOwnerID != currentStorageOwnerID {
-                reloadForCurrentAccount()
-            } else {
-                WuMindWorksStore.shared.reloadForCurrentAccount()
-            }
-            scheduleSave()
+            let token = try await activateManagedAccount(displayName: cleanName, registrationRole: resolvedRole)
             Task { @MainActor in
                 await WuMindIAPManager.shared.recoverUnfinishedTransactions(store: self, silent: true)
             }
-            return reg.userToken
+            return token
         }
 
         // Offline / gateway-not-yet-configured fallback: create local registration profile so user can use Own API
@@ -600,17 +576,36 @@ final class WuMindStore: ObservableObject {
         if let existing = managedSessionToken, !existing.isEmpty {
             return existing
         }
+        return try await activateManagedAccount(displayName: displayName, registrationRole: nil)
+    }
+
+    private var registeringManagedAccount = false
+
+    /// Called only after looking for an existing session. Do not silently
+    /// replace the identity that owns this device's wallet or hours files.
+    private func activateManagedAccount(displayName: String, registrationRole: String?) async throws -> String {
+        if let token = managedSessionToken, !token.isEmpty { return token }
+        guard !registeringManagedAccount else {
+            throw WuMindGatewayClient.GatewayError.serverMessage("正在连接内置账号，请稍后重试。")
+        }
         if let profile = AppAccountManager.shared.externalProfile, profile.loginMethod != "guest" {
             throw WuMindGatewayClient.GatewayError.serverMessage("请重新登录 Yong，以连接当前网关的账号。")
         }
+        guard Keychain.permitsWuMindRegistration(accountID: managedAccountID) else {
+            throw WuMindGatewayClient.GatewayError.serverMessage(
+                "无法确认原内置账号，已暂停创建新账号。请解锁设备后重试，或从原设备通过「跨设备加密同步」配对。"
+            )
+        }
+        registeringManagedAccount = true
+        defer { registeringManagedAccount = false }
         let requestedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedName = registeredDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let externalName = (AppAccountManager.shared.externalProfile?.nickname ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let rosterName = (AppStore.shared.myRosterName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveName = [requestedName, savedName, externalName, rosterName].first(where: { !$0.isEmpty }) ?? "Yong 用户"
-        let role = registeredRole.isEmpty
+        let role = registrationRole ?? (registeredRole.isEmpty
             ? (AppAccountManager.shared.isExternalRestricted ? "external" : "internal_duty")
-            : registeredRole
+            : registeredRole)
         let gateway = gatewayBaseURL
         let owner = currentStorageOwnerID
         let sessionID = managedSessionID
@@ -620,15 +615,15 @@ final class WuMindStore: ObservableObject {
             registeredRole: role
         )
         guard !Task.isCancelled, sessionID == managedSessionID, gatewayBaseURL == gateway, owner == currentStorageOwnerID,
-              Keychain.setWuMindGatewayUserToken(reg.userToken, gateway: gateway, accountID: reg.userID) else {
+              Keychain.addFirstWuMindSession(reg.userToken, gateway: gateway, accountID: reg.userID) else {
             throw WuMindGatewayClient.GatewayError.unauthorized
         }
         managedAccountID = reg.userID
         managedBalanceYuan = reg.balanceYuan
-        if registeredDisplayName.isEmpty && !effectiveName.isEmpty {
+        if registrationRole != nil || registeredDisplayName.isEmpty {
             registeredDisplayName = effectiveName
         }
-        if registeredRole.isEmpty {
+        if registrationRole != nil || registeredRole.isEmpty {
             registeredRole = reg.registeredRole ?? role
         }
         if activeStorageOwnerID != currentStorageOwnerID {
@@ -636,6 +631,7 @@ final class WuMindStore: ObservableObject {
         } else {
             WuMindWorksStore.shared.reloadForCurrentAccount()
         }
+        saveSettingsOnly()
         scheduleSave()
         return reg.userToken
     }

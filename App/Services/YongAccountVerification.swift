@@ -1,0 +1,65 @@
+import Foundation
+import LocalAuthentication
+import CryptoKit
+
+@MainActor
+extension WuMindStore {
+    /// This action never calls ensureManagedAccount, charges a model or writes a credential.
+    func verifyExistingWallet() async throws {
+        let id = managedAccountID
+        guard let token = managedSessionToken, !token.isEmpty,
+              WuMindIdentityPolicy.isWallet(id), gatewayBaseURL == WuMindGatewayConfiguration.bundledAddress()
+        else { throw WuMindGatewayClient.GatewayError.unauthorized }
+        let request = WuMindManagedRequest(gateway: gatewayBaseURL, accountID: id, sessionID: managedSessionID, token: token)
+        let status = try await WuMindGatewayClient().fetchAccountStatus(gatewayURL: request.gateway, userToken: token)
+        try validateManagedRequest(request, responseUserID: status.userID)
+        managedAccountStatus = status
+        managedBalanceYuan = status.balanceYuan
+    }
+
+    /// Repair a missing local settings pointer, never a lost token. Both device
+    /// authentication and a live server match are required before opening any data.
+    func reconnectExistingWallet(_ id: String) async throws {
+        let generation = managedSessionID
+        let owner = currentStorageOwnerID
+        let gateway = gatewayBaseURL
+        func validate() throws {
+            try Task.checkCancellation()
+            guard generation == managedSessionID, owner == currentStorageOwnerID, gateway == gatewayBaseURL,
+                  WuMindIdentityPolicy.mayReconnect(savedID: managedAccountID, requestedID: id,
+                    gateway: gateway, bundled: WuMindGatewayConfiguration.bundledAddress(),
+                    external: AppAccountManager.shared.isExternalRestricted, demo: AppStore.isDemo,
+                    busy: isGenerating || isSyncingCloud)
+            else { throw WuMindGatewayClient.GatewayError.unauthorized }
+        }
+        try validate()
+        let context = LAContext()
+        guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "验证本人并重新连接本机已有的内置账号") else {
+            throw WuMindGatewayClient.GatewayError.unauthorized
+        }
+        try validate()
+        guard let token = Keychain.wuMindGatewayUserToken(for: gateway, accountID: id), !token.isEmpty,
+              !token.hasPrefix("wm_ext_") else { throw WuMindGatewayClient.GatewayError.unauthorized }
+        let status = try await WuMindGatewayClient().fetchAccountStatus(gatewayURL: gateway, userToken: token)
+        try validate()
+        guard status.userID == id, status.registeredRole != "externalUser",
+              Keychain.wuMindGatewayUserToken(for: gateway, accountID: id) == token else {
+            throw WuMindGatewayClient.GatewayError.unauthorized
+        }
+        if managedAccountID != id {
+            saveNow()
+            managedAccountID = id
+            reloadForCurrentAccount()
+        }
+        managedAccountStatus = status
+        managedBalanceYuan = status.balanceYuan
+        registeredDisplayName = status.displayName ?? registeredDisplayName
+        registeredRole = status.registeredRole ?? registeredRole
+        saveSettingsOnly()
+    }
+
+    var backupOwner: String {
+        SHA256.hash(data: Data([gatewayBaseURL, managedAccountID].joined(separator: "\u{0}").utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+}

@@ -53,6 +53,7 @@ struct TodayLayoutView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var editMode: EditMode = .inactive
+    @AppStorage("duty.quick.order.v1") private var shortcuts = ""
 
     private var cards: [TodayCard] {
         store.settings.todayCards
@@ -121,11 +122,27 @@ struct TodayLayoutView: View {
                 Text("点上下箭头可微调顺序，或点右上角「拖拽排序」快速重排。")
             }
 
-            if !store.settings.todayCardOrder.isEmpty || !store.settings.hiddenTodayCards.isEmpty {
+            Section {
+                ForEach(DutyShortcut.read(shortcuts)) { item in
+                    Label(item.label, systemImage: item.symbol)
+                }
+                .onMove { from, to in
+                    var arranged = DutyShortcut.read(shortcuts)
+                    arranged.move(fromOffsets: from, toOffset: to)
+                    shortcuts = arranged.map(\.rawValue).joined(separator: ",")
+                }
+            } header: {
+                Text("常用功能顺序")
+            } footer: {
+                Text("轻点右上角「拖拽排序」，或在首页长按快捷入口置顶。")
+            }
+
+            if !shortcuts.isEmpty || !store.settings.todayCardOrder.isEmpty || !store.settings.hiddenTodayCards.isEmpty {
                 Section {
                     ConfirmButton(title: "恢复默认顺序并全部显示",
                                   message: "将重排今天页，并重新显示已隐藏的卡片和游戏入口。", role: nil) {
                         withAnimation(DS.Motion.snappy) {
+                            shortcuts = ""
                             store.settings.todayCardOrder = []
                             store.settings.hiddenTodayCards = []
                         }

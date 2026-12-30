@@ -152,10 +152,11 @@ enum DutyHoursFiles {
 
     static func keyID(_ scope: String, _ id: String) -> String { "department.hours." + scope + "." + id }
 
-    private static func directory(_ scope: String) throws -> URL {
+    private static func directory(_ scope: String, create: Bool = true) throws -> URL {
         let fm = FileManager.default
         var url = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                             appropriateFor: nil, create: true).appendingPathComponent("DutyHours/" + scope, isDirectory: true)
+                             appropriateFor: nil, create: create).appendingPathComponent("DutyHours/" + scope, isDirectory: true)
+        guard create else { return url }
         try fm.createDirectory(at: url, withIntermediateDirectories: true)
         var attr = URLResourceValues()
         attr.isExcludedFromBackup = true
@@ -164,9 +165,23 @@ enum DutyHoursFiles {
     }
 
     static func load(_ scope: String) throws -> (items: [DutyHoursCollection], unavailable: Int) {
-        let names = try FileManager.default.contentsOfDirectory(at: directory(scope), includingPropertiesForKeys: nil)
+        // Only examine the authenticated scope. Checking history must not
+        // create an empty account directory or hide a file protection error.
+        let names: [URL]
+        do {
+            names = try FileManager.default.contentsOfDirectory(
+                at: directory(scope, create: false), includingPropertiesForKeys: nil
+            )
+        } catch CocoaError.fileReadNoSuchFile {
+            return ([], 0)
+        } catch {
+            throw HoursError.local
+        }
         var items: [DutyHoursCollection] = []
-        var unavailable = 0
+        let records = Set(names.filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent })
+        var unavailable = names.filter {
+            $0.pathExtension == "xlsx" && !records.contains($0.deletingPathExtension().lastPathComponent)
+        }.count
         for url in names where url.pathExtension == "json" {
             do {
                 let item = try JSONDecoder().decode(DutyHoursCollection.self, from: Data(contentsOf: url))
@@ -488,13 +503,25 @@ struct DutyHoursConnection: Sendable {
         return next
     }
 
+    // The scoped receipt is informational only. It never unlocks a task or
+    // replaces live server verification for a subsequent connection.
+    var verifiedAt: Date? { UserDefaults.standard.object(forKey: "hours.lastVerified." + scope) as? Date }
+
+    @MainActor
+    private func rememberVerification() throws {
+        try Task.checkCancellation()
+        try validate()
+        UserDefaults.standard.set(Date(), forKey: "hours.lastVerified." + scope)
+    }
+
     /// Confirm the organizer grant before opening any local history or workbook.
     func verifyAccess() async throws {
         let request = try gatewayRequest("access", body: Data("{}".utf8), timeout: 12)
         let bytes = try await send(request, action: "access")
         guard (try? JSONDecoder().decode([String: Bool].self, from: bytes))?["organizer"] == true else {
-            throw HoursError.permission
+            throw HoursError.server
         }
+        try await rememberVerification()
     }
 
     private enum RequestFailure: Error { case missing }
@@ -625,7 +652,7 @@ struct DutyHoursConnection: Sendable {
         case 200...299: break
         case 400 where action == "extend": throw HoursError.deadline
         case 401: throw HoursError.account
-        case 403: throw HoursError.permission
+        case 403: throw HoursError.organizer
         case 404 where action == "access": throw HoursError.server
         case 503 where action == "access": throw HoursError.server
         case 404: throw RequestFailure.missing
