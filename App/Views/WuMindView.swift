@@ -1121,7 +1121,13 @@ struct WuMindWorkspaceView: View {
                knownPeople: Array(AppStore.shared.roster.keys)
            ) != nil {
             selectedChatBuild = nil
-            beginRequest()
+            guard let result = WuMindDutyBridge.tryExecuteLocalDutyQuery(
+                prompt: cleanedDraft, activeModelLabel: headerModelTitle
+            ) else {
+                ToastCenter.shared.show("本机排班暂时无法读取，请刷新值班数据后重试。", style: .warning)
+                return
+            }
+            performRequest(localDuty: result)
             return
         }
         if isTemporaryChat && store.webSearchEnabled && !temporaryOfflineApproved {
@@ -1243,13 +1249,17 @@ struct WuMindWorkspaceView: View {
     }
 
     private func beginRequest() {
+        performRequest(localDuty: nil)
+    }
+
+    private func performRequest(localDuty: WuMindDutyQueryEngine.DutyQueryExecution?) {
         let sendStarted = Date()
         dictation.stop()
         let userText = cleanedDraft
         let attachments = store.pendingAttachments
         guard !generating, (!userText.isEmpty || !attachments.isEmpty), userText.utf8.count <= questionLimit else { return }
 
-        if store.channel == .managed, store.activeManagedModel == nil,
+        if localDuty == nil, store.channel == .managed, store.activeManagedModel == nil,
            selectedChatBuild == nil || isTemporaryChat {
             ToastCenter.shared.show("请选择对话模型，草稿和附件已保留。", style: .info)
             showingModelHub = true
@@ -1293,7 +1303,7 @@ struct WuMindWorkspaceView: View {
                 displayQuestion: displayQuestion,
                 outgoingPrompt: outgoingPrompt,
                 attachmentNames: attachmentNames,
-                imageAttachments: imageAttachments
+                imageAttachments: imageAttachments, localDuty: localDuty
             )
             return
         }
@@ -1307,7 +1317,8 @@ struct WuMindWorkspaceView: View {
             outgoingPrompt: outgoingPrompt,
             attachmentNames: attachmentNames,
             imageAttachments: imageAttachments,
-            autoRepoName: autoRepoName, sendTriggeredAt: sendStarted, attachmentPrepMs: attachmentPrepMs
+            autoRepoName: autoRepoName, sendTriggeredAt: sendStarted, attachmentPrepMs: attachmentPrepMs,
+            localDuty: localDuty
         )
     }
 
@@ -1317,7 +1328,8 @@ struct WuMindWorkspaceView: View {
         displayQuestion: String,
         outgoingPrompt: String,
         attachmentNames: [String]?,
-        imageAttachments: [AIProviderMessage.ImageAttachment]
+        imageAttachments: [AIProviderMessage.ImageAttachment],
+        localDuty: WuMindDutyQueryEngine.DutyQueryExecution?
     ) {
         let turnID = UUID()
         let provider = store.activeProviderForDisplay
@@ -1350,7 +1362,7 @@ struct WuMindWorkspaceView: View {
         temporaryTurns.append(turn)
 
         if imageAttachments.isEmpty,
-           let dutyExec = WuMindDutyBridge.tryExecuteLocalDutyQuery(prompt: displayQuestion, activeModelLabel: modelLabel) {
+           let dutyExec = localDuty ?? WuMindDutyBridge.tryExecuteLocalDutyQuery(prompt: displayQuestion, activeModelLabel: modelLabel) {
             if let idx = temporaryTurns.firstIndex(where: { $0.id == turnID }) {
                 temporaryTurns[idx].modelLabel = "本机内网直查 · 零外发（临时）"
                 temporaryTurns[idx].actualChannelLabel = "App 内网只读引擎（独立于 \(modelLabel)）"

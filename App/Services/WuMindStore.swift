@@ -1542,10 +1542,14 @@ final class WuMindStore: ObservableObject {
         forceNewConversationInProject: UUID? = nil,
         sendTriggeredAt: Date = Date(),
         attachmentPrepMs: Int = 0,
-        replacingTurnID: UUID? = nil
+        replacingTurnID: UUID? = nil,
+        localDuty: WuMindDutyQueryEngine.DutyQueryExecution? = nil
     ) {
         guard !isGenerating else { return }
-        guard channel != .managed || activeManagedModel != nil else {
+        let direct = imageAttachments.isEmpty
+            ? (localDuty ?? WuMindDutyBridge.tryExecuteLocalDutyQuery(prompt: displayQuestion, activeModelLabel: activeModelDisplayName))
+            : nil
+        guard direct != nil || channel != .managed || activeManagedModel != nil else {
             ToastCenter.shared.show("请在模型中心选择当前目录中的对话模型。", style: .info)
             return
         }
@@ -1723,8 +1727,7 @@ final class WuMindStore: ObservableObject {
         // Programmatic-first intranet Duty query path:
         // Only triggers on Duty App questions (normal chat returns nil and never touches internal data).
         // Executes 100% deterministically on-device regardless of selected model and NEVER sends intranet data to external LLMs.
-        if imageAttachments.isEmpty,
-           let dutyExec = WuMindDutyBridge.tryExecuteLocalDutyQuery(prompt: displayQuestion, activeModelLabel: modelLabel) {
+        if let dutyExec = direct {
             pendingAgentSteps = dutyExec.toolCalls.enumerated().map { idx, call in
                 WuMindAgentStep(
                     stepIndex: idx + 1,
