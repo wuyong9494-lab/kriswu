@@ -127,7 +127,7 @@ struct DutyGlobeStations: View {
                 if frame.focus != nil {
                     Menu {
                         Picker("最低仰角", selection: $minimum) {
-                            ForEach([0.0, 5, 10, 15, 20, 25, 30], id: \.self) { value in
+                            ForEach(Array(Set([0.0, 5, 10, 15, 20, 25, 30, minimum])).sorted(), id: \.self) { value in
                                 Text("\(Int(value))°").tag(value)
                             }
                         }

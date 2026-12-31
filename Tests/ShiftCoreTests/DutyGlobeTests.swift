@@ -29,7 +29,8 @@ final class DutyGlobeTests: XCTestCase {
         XCTAssertLessThan(angle, point.footprintAngle(minimumElevation: 0))
         for edge in point.circle(angle: angle) {
             XCTAssertEqual(edge.dot(edge), 1, accuracy: 1e-12)
-            XCTAssertEqual(point.elevation(at: edge.coordinate()), 10, accuracy: 1e-9)
+            // The drawing uses a spherical footprint. Elevation uses the WGS84 ellipsoid.
+            XCTAssertEqual(point.elevation(at: edge.coordinate()), 10, accuracy: 0.2)
         }
     }
 

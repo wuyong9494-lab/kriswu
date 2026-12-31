@@ -1,6 +1,6 @@
 import Foundation
 
-/// Unquoted UTF-8 CSV, with a WGS84-like geodetic ground track and altitude above the surface.
+/// Unquoted UTF-8 CSV, with a WGS84 geodetic ground track and ellipsoidal heights in km.
 /// kind,name,utc,latitude,longitude,altitude_km
 /// station,示例站,,36,110,
 /// satellite,示例星,2026-01-01T00:00:00Z,32,111,520
@@ -38,7 +38,7 @@ enum DutyGlobeCSV {
     }
 
     /// ISO UTC only. Conversion of the same day many thousands of times dominates a large import.
-    private struct UTCParser {
+    struct UTCParser {
         private var calendar: Calendar = {
             var result = Calendar(identifier: .gregorian)
             result.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
@@ -78,12 +78,16 @@ enum DutyGlobeCSV {
     }
 
     static func parse(_ data: Data) throws -> DutyGlobe.Dataset {
-        guard data.count <= limit else { throw Problem("文件超过 8 MB，请按日期分出较小的 CSV。") }
-        guard let text = String(data: data, encoding: .utf8) else { throw Problem("请使用 UTF-8 编码的 CSV。") }
+        guard data.count <= limit else { throw Problem("文件超过 8 MB，请按日期分成较小的文件。") }
+        guard let text = String(data: data, encoding: .utf8) else { throw Problem("请使用 UTF-8 编码的 CSV 或 OEM。") }
         let lines = text.drop(while: { $0 == "\u{feff}" })
             .split(maxSplits: maxRows + 2, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        if let first = lines.first(where: { !$0.allSatisfy(\.isWhitespace) }),
+           first.drop(while: \.isWhitespace).hasPrefix("CCSDS_OEM_VERS") {
+            return try DutyGlobeOEM.parse(lines)
+        }
         guard lines.first?.trimmingCharacters(in: .whitespaces).lowercased() == header else {
-            throw Problem("表头与模板不同，请下载示例 CSV 核对。")
+            throw Problem("文件头无法识别，请核对 CSV 模板或使用 CCSDS OEM 键值文本。")
         }
         guard lines.count <= maxRows + 2 else { throw Problem("一次最多导入 60,000 行。") }
         var utcParser = UTCParser()
@@ -108,13 +112,14 @@ enum DutyGlobeCSV {
             }
             switch fields[0].lowercased() {
             case "station":
-                guard fields[2].isEmpty, fields[5].isEmpty else {
-                    throw Problem("地面站的时间和高度两列请留空。", line: row)
+                guard fields[2].isEmpty, let height = Double(fields[5].isEmpty ? "0" : fields[5]),
+                      (-0.5...10).contains(height) else {
+                    throw Problem("地面站时间请留空，高度可留空或填写 −0.5 至 10 千米。", line: row)
                 }
                 guard stations.count < 64, !stations.contains(where: { $0.name == name }) else {
                     throw Problem("地面站重名或超过 64 个。", line: row)
                 }
-                stations.append(.init(name: name, point: .init(latitude: lat, longitude: lon)))
+                stations.append(.init(name: name, point: .init(latitude: lat, longitude: lon, altitude: height)))
             case "satellite":
                 guard samples[name] != nil || samples.count < 64 else { throw Problem("一次最多导入 64 颗卫星。") }
                 guard let altitude = Double(fields[5]), (80...50_000).contains(altitude) else {

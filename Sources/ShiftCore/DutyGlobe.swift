@@ -32,10 +32,9 @@ enum DutyGlobe {
             return Vector(x: cos(lat) * sin(lon), y: sin(lat), z: cos(lat) * cos(lon))
         }
 
-        /// Topocentric geometric elevation above a sea-level station on a spherical Earth.
+        /// Geometric elevation above the station's local WGS84 tangent plane.
         func elevation(at station: Point) -> Double {
-            let c = min(1, max(-1, normal.dot(station.normal)))
-            return atan2(c - radius / (radius + altitude), sqrt(1 - c * c)) / radians
+            DutyGlobeAccess.Observer(station).look(at: ecef).elevation
         }
 
         func footprintAngle(minimumElevation: Double) -> Double {
@@ -64,6 +63,29 @@ enum DutyGlobe {
     struct Sample: Sendable {
         let date: Date
         let point: Point
+        var state: DutyGlobeOEM.State?
+
+        func canInterpolate(to next: Sample) -> Bool {
+            let span = next.date.timeIntervalSince(date)
+            guard span > 0, span <= 300 else { return false }
+            if let state { return state.segment == next.state?.segment }
+            return next.state == nil && point.normal.dot(next.point.normal) > -1 + 1e-14
+        }
+
+        func interpolated(to next: Sample, at instant: Date) -> Point? {
+            guard instant >= date, instant <= next.date, canInterpolate(to: next) else { return nil }
+            let span = next.date.timeIntervalSince(date)
+            let t = instant.timeIntervalSince(date) / span
+            if let state, let end = next.state {
+                return state.interpolated(to: end, fraction: t, span: span)
+            }
+
+            // CSV positions follow the shortest great circle, including antimeridian crossings.
+            let a = point.normal, b = next.point.normal
+            let arc = acos(min(1, max(-1, a.dot(b))))
+            let p = arc < 1e-7 ? a : a * (sin((1 - t) * arc) / sin(arc)) + b * (sin(t * arc) / sin(arc))
+            return p.coordinate(altitude: point.altitude + (next.point.altitude - point.altitude) * t)
+        }
     }
 
     struct Track: Identifiable, Sendable {
@@ -89,6 +111,7 @@ enum DutyGlobe {
         let name: String
         let samples: [Sample]
         var simulation: Circular?
+        var isOEM: Bool { samples.first?.state != nil }
 
         /// Lower bound for irregular or sparse observations.
         func index(at date: Date) -> Int {
@@ -107,42 +130,50 @@ enum DutyGlobe {
             let right = samples[i]
             if date == right.date { return right.point }
             guard i > 0 else { return nil }
-            let left = samples[i - 1]
-            let span = right.date.timeIntervalSince(left.date)
-            guard span > 0, span <= 300 else { return nil }
-
-            // Shortest great circle, including antimeridian crossings. Opposite endpoints are ambiguous.
-            let t = date.timeIntervalSince(left.date) / span
-            let a = left.point.normal, b = right.point.normal
-            let arc = acos(min(1, max(-1, a.dot(b))))
-            guard arc < Double.pi - 1e-7 else { return nil }
-            let p = arc < 1e-7 ? a : a * (sin((1 - t) * arc) / sin(arc)) + b * (sin(t * arc) / sin(arc))
-            return p.coordinate(altitude: left.point.altitude + (right.point.altitude - left.point.altitude) * t)
+            return samples[i - 1].interpolated(to: right, at: date)
         }
 
-        /// Break the drawing at gaps and include the endpoints of short imported segments.
         func path(around date: Date, span: TimeInterval = 6_000) -> [[Point]] {
-            var result: [[Point]] = [], run: [Point] = []
+            sampledPath(around: date, span: span).map { $0.map(\.point) }
+        }
+
+        /// Keep timestamps for picking a moment on the map. Never draw across segment boundaries.
+        func sampledPath(around date: Date, span: TimeInterval = 6_000) -> [[Sample]] {
+            guard span > 0, span.isFinite else { return [] }
             let start = date.addingTimeInterval(-span / 2), end = start.addingTimeInterval(span)
             if let simulation {
-                return [(0...240).map { simulation.point(at: start.addingTimeInterval(Double($0) * span / 240)) }]
+                return [(0...240).map { i in
+                    let time = start.addingTimeInterval(Double(i) * span / 240)
+                    return Sample(date: time, point: simulation.point(at: time))
+                }]
             }
             let first = max(0, index(at: start) - 1), last = min(samples.count, index(at: end) + 1)
-            var previous: Sample?
-            var drawn: Date?
-            for i in first..<last {
-                let current = samples[i]
-                if let previous, current.date.timeIntervalSince(previous.date) > 300 ||
-                    current.point.normal.dot(previous.point.normal) <= -1 + 1e-14 {
+            guard first + 1 < last else { return [] }
+            var result: [[Sample]] = [], run: [Sample] = []
+            for i in (first + 1)..<last {
+                let a = samples[i - 1], b = samples[i]
+                let from = max(start, a.date), to = min(end, b.date)
+                guard from < to, a.canInterpolate(to: b) else {
                     if run.count > 1 { result.append(run) }
-                    run.removeAll(keepingCapacity: true)
-                    drawn = nil
+                    run = []
+                    continue
                 }
-                previous = current
-                if let drawn, current.date.timeIntervalSince(drawn) < 10, i + 1 < last,
-                   samples[i + 1].date.timeIntervalSince(current.date) <= 300 { continue }
-                run.append(current.point)
-                drawn = current.date
+                if run.isEmpty {
+                    if from == a.date { run.append(a) }
+                    else if let point = a.interpolated(to: b, at: from) { run.append(.init(date: from, point: point)) }
+                }
+                // A curved Hermite arc can deviate substantially from a chord between sparse OEM epochs.
+                if a.state != nil {
+                    var time = from.addingTimeInterval(20)
+                    while time < to {
+                        if let point = a.interpolated(to: b, at: time) { run.append(.init(date: time, point: point)) }
+                        time = time.addingTimeInterval(20)
+                    }
+                }
+                if let drawn = run.last, to.timeIntervalSince(drawn.date) < 10, to < end,
+                   i + 1 < last, b.canInterpolate(to: samples[i + 1]) { continue }
+                if to == b.date { run.append(b) }
+                else if let point = a.interpolated(to: b, at: to) { run.append(.init(date: to, point: point)) }
             }
             if run.count > 1 { result.append(run) }
             return result

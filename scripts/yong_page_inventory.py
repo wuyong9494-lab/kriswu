@@ -554,6 +554,21 @@ STATES['DutyMonitorView'] = ['未接入', '无权限', '本次授权', '读取�
 CHANGES['DutyMonitorView'] = '预留部门前台只读监控，默认断开，授权后可按级别汇总播报'
 
 
+for name, title, change in [
+    ("DutyGlobeSearch", "双向过境查询", "卫星查点和点位查星，设置高度、时段与最低仰角"),
+    ("DutyGlobeMap", "实景地图", "同意后加载 Apple 地图，长按选点、星下点跟随和一公里视图"),
+    ("DutyOrbitSamples", "星下点轨迹", "采样经纬度、星高和跳转"),
+    ("DutyOrbitResults", "过境窗口", "可见范围和截断提示，按时间、仰角和峰值斜距排序回看"),
+    ("DutyOrbitPaste", "粘贴星历", "限本机按 CSV 或地固系 OEM 格式读取")
+]:
+    ROUTES[name] = "值班 → 今天 → 三维地球 → " + title
+    LABELS[name] = title
+    CHANGES[name] = change
+STATES["DutyGlobeView"] += ["双向查询", "地球选点", "地图授权", "卫星影像", "地固系 OEM", "结果回看"]
+CHANGES["DutyGlobeView"] = "球面选点、轨道与实景联动，WGS84 正反查与时间回看"
+CHANGES["DutyGlobeHelp"] = "补充地固系星历、过境约束和实景地图隐私说明"
+
+
 def inventory():
     # project.yml excludes Duel*.swift from ShiftReminder (BladeRift target).
     files = [ROOT / 'App/ShiftApp.swift']

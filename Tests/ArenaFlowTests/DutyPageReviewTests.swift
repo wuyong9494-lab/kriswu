@@ -177,6 +177,75 @@ final class DutyPageReviewTests: XCTestCase {
         add(shot)
     }
 
+    func testGlobeBidirectionalAccessAndReplay() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        app.buttons["today.mission.globe"].tap()
+        let next = app.buttons["duty.orbit.forward"]
+        XCTAssertTrue(next.waitForExistence(timeout: 15))
+        next.tap()
+        let run = app.buttons["duty.orbit.calculate"]
+        XCTAssertTrue(run.waitForExistence(timeout: 12))
+        run.tap()
+        let peak = app.buttons.matching(identifier: "duty.orbit.peak").firstMatch
+        XCTAssertTrue(peak.waitForExistence(timeout: 15))
+        let forward = XCTAttachment(screenshot: app.screenshot())
+        forward.name = "orbit-forward"
+        forward.lifetime = .keepAlways
+        add(forward)
+        peak.tap()
+        let target = app.buttons["duty.orbit.fromPin"]
+        XCTAssertTrue(target.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["duty.orbit.last"].exists)
+        let back = app.buttons["duty.orbit.reverse"]
+        XCTAssertTrue(back.waitForExistence(timeout: 12))
+        back.tap()
+        XCTAssertTrue(run.waitForExistence(timeout: 12))
+        let nadir = app.buttons["duty.orbit.nadir"]
+        XCTAssertTrue(nadir.waitForExistence(timeout: 10))
+        nadir.tap()
+        let reverse = XCTAttachment(screenshot: app.screenshot())
+        reverse.name = "orbit-reverse"
+        reverse.lifetime = .keepAlways
+        add(reverse)
+        run.tap()
+        XCTAssertTrue(peak.waitForExistence(timeout: 12))
+        peak.tap()
+        XCTAssertTrue(app.buttons["duty.orbit.last"].waitForExistence(timeout: 10))
+    }
+
+    func testGlobeMapConsentAndPointSelection() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        app.buttons["today.mission.globe"].tap()
+        let change = app.buttons["duty.globe.map"]
+        XCTAssertTrue(change.waitForExistence(timeout: 15))
+        let detail = app.buttons["duty.globe.map.detail"]
+        XCTAssertFalse(detail.exists)
+        change.tap()
+        let no = app.buttons["继续使用离线地球"]
+        XCTAssertTrue(no.waitForExistence(timeout: 8))
+        no.tap()
+        XCTAssertFalse(detail.exists)
+        change.tap()
+        let yes = app.buttons["开启实景地图"]
+        XCTAssertTrue(yes.waitForExistence(timeout: 8))
+        yes.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 15))
+        let map = app.descendants(matching: .any).matching(identifier: "duty.globe.map.canvas").firstMatch
+        XCTAssertTrue(map.waitForExistence(timeout: 10))
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.45)).press(forDuration: 1)
+        XCTAssertTrue(app.buttons["duty.orbit.fromPin"].waitForExistence(timeout: 10))
+        detail.tap()
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "orbit-local-map"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["duty.globe.earth"].tap()
+        XCTAssertTrue(app.buttons["duty.orbit.fromPin"].exists)
+        XCTAssertFalse(detail.exists)
+    }
+
     func testDutyMissionTimelineSwapAndLocalQuestion() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }

@@ -47,6 +47,7 @@ struct DutyGlobeCanvas: View {
     let center: DutyGlobe.Point?
     let centerRevision: Int
     let select: (String) -> Void
+    let pickGround: (DutyGlobe.Point) -> Void
     private static let hasGPU = MTLCreateSystemDefaultDevice() != nil
 
     var body: some View {
@@ -64,7 +65,7 @@ struct DutyGlobeCanvas: View {
             }
             if Self.hasGPU {
                 DutyGlobeRenderer(frame: frame, following: $following, center: center,
-                                  centerRevision: centerRevision, select: select)
+                                  centerRevision: centerRevision, select: select, pickGround: pickGround)
             } else {
                 VStack {
                     Image("DutyGlobe-earth").resizable().aspectRatio(2, contentMode: .fit)
@@ -110,6 +111,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
     let center: DutyGlobe.Point?
     let centerRevision: Int
     let select: (String) -> Void
+    let pickGround: (DutyGlobe.Point) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -128,6 +130,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.stopFollowing = { if following { following = false } }
         coordinator.select = select
+        coordinator.pickGround = pickGround
         coordinator.update(self)
     }
 
@@ -152,11 +155,13 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         private let contact = UIColor(red: 0.23, green: 1, blue: 0.66, alpha: 1)
         var stopFollowing: (() -> Void)?
         var select: ((String) -> Void)?
+        var pickGround: ((DutyGlobe.Point) -> Void)?
 
         func attach(to view: SCNView) {
             self.view = view
             let root = scene.rootNode
             let earth = SCNNode(geometry: mesh())
+            earth.name = "surface"
             root.addChildNode(earth)
             for (r, alpha) in [(1.008, 0.35), (1.022, 0.10), (1.042, 0.045)] {
                 let glow = sphere(r, color: sea.withAlphaComponent(alpha))
@@ -185,6 +190,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             let pan = UIPanGestureRecognizer(target: self, action: #selector(rotate(_:)))
             pan.maximumNumberOfTouches = 1
             view.addGestureRecognizer(pan)
+            view.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(pin(_:))))
             view.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(zoom(_:))))
             view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(pick(_:))))
             moveCamera()
@@ -279,6 +285,16 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             distance = min(6, max(1.55, 1 + (distance - 1) / max(0.1, Double(pinch.scale))))
             pinch.scale = 1
             moveCamera()
+        }
+
+        @objc private func pin(_ press: UILongPressGestureRecognizer) {
+            guard press.state == .began, let view else { return }
+            let hits = view.hitTest(press.location(in: view), options: [
+                .searchMode: SCNHitTestSearchMode.all.rawValue, .backFaceCulling: true
+            ])
+            guard let hit = hits.filter({ $0.node.name == "surface" }).min(by: { $0.distance < $1.distance }) else { return }
+            let p = hit.worldCoordinates
+            pickGround?(DutyGlobe.Vector(x: Double(p.x), y: Double(p.y), z: Double(p.z)).coordinate())
         }
 
         @objc private func pick(_ tap: UITapGestureRecognizer) {

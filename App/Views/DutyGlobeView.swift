@@ -45,6 +45,13 @@ private struct DutyGlobeExplorer: View {
     @State private var sceneRevision = 0
     @State private var playing = false
     @State private var speed = 60
+    @State private var mapVisible = false
+    @State private var allowTiles = false
+    @State private var askForTiles = false
+    @State private var tool: DutyOrbitTool?
+    @State private var target: DutyGlobe.Station?
+    @State private var lastResult: DutyOrbitResult?
+    @State private var resume = false
     @State private var showingHelp = false
     @State private var picking = false
     @State private var pending: URL?
@@ -56,7 +63,7 @@ private struct DutyGlobeExplorer: View {
 
     private var sampleFile: Bool {
         guard let imported else { return false }
-        return !imported.tracks.isEmpty && imported.tracks.allSatisfy { $0.name.hasPrefix("模拟星") }
+        return imported.tracks.contains { $0.name.hasPrefix("模拟星") || $0.name.hasPrefix("SIM-") }
     }
     private var useLocal: Bool { !demo && !sampleFile && !AppStore.isDemo }
     private var wide: Bool { width == .regular && !textSize.isAccessibilitySize }
@@ -67,37 +74,49 @@ private struct DutyGlobeExplorer: View {
     private var source: String {
         if demo { return "模拟数据" }
         if sampleFile { return "示例导入" }
-        return imported == nil ? "本机站点" : "本机星历"
+        if imported?.tracks.first?.isOEM == true { return "本机 OEM" }
+        return imported == nil ? "本机站点" : "本机 CSV"
+    }
+
+    private var sceneData: DutyGlobe.Dataset {
+        guard let target else { return data }
+        return data.addingStations([target])
     }
 
     var body: some View {
-        let frame = DutyGlobeFrame(data: data, name: selected, date: clock.date, minimum: minimum)
+        let frame = DutyGlobeFrame(data: sceneData, name: selected, date: clock.date, minimum: minimum)
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.m) {
-                    sourceBar.id("start")
+                    modeBar.id("start")
+                    actions
+                    if pending != nil { ProgressView("读取星历中") }
+                    if let target { selection(target) }
                     let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.m)) :
                         AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
                     layout {
                         globe(frame)
                         transport
                     }
+                    sourceBar
                     if useLocal || !frame.contacts.isEmpty {
                         DutyGlobeStations(frame: frame, minimum: $minimum, local: useLocal) { point in
-                            following = false
-                            center(point)
+                            choose(point)
                             reader.scrollTo("start", anchor: .top)
                         }
                     }
                     if useLocal {
                         localPlans(reader)
                     }
-                    Text("离线推演 · 仅供参考，轨道高度按显示范围缩放。")
+                    Text("可见性按 WGS84 估算，未计地形和折射。三维轨道高度已缩放。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .padding(DS.Space.m)
                 .frame(maxWidth: wide ? 1_180 : DS.readableWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
+            }
+            .sheet(item: $tool) { active in
+                sheet(active, reader: reader)
             }
         }
         .toolbar {
@@ -108,20 +127,26 @@ private struct DutyGlobeExplorer: View {
             }
         }
         .sheet(isPresented: $showingHelp) { DutyGlobeHelp(source: source) }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
+        .alert("开启 Apple 地图？", isPresented: $askForTiles) {
+            Button("继续使用离线地球", role: .cancel) {}
+            Button("开启实景地图") { allowTiles = true; mapVisible = true }
+        } message: {
+            Text("地图服务会收到浏览区域的图块请求。星历文件不上传。只在允许联网查看的区域开启，敏感区域请使用离线地球。")
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
             switch result {
             case .success(let url): pending = url
             case .failure: failure = "无法打开所选文件，请重试。"
             }
         }
-        .alert("导入失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .alert("星历", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("知道了") { failure = nil }
         } message: { Text(failure ?? "") }
         .task(id: pending) { if let pending { await load(pending) } }
         .task(id: playing) { if playing { await playback() } }
         .task(id: planStamp) { await loadLocal() }
         .onChange(of: store.settings.passPlanOperators) { _ in
-            if useLocal { refreshPins() }
+            if useLocal { lastResult = nil; target = nil; refreshPins() }
         }
         .onChange(of: phase) { if $0 != .active { playing = false } }
         .onDisappear { playing = false }
@@ -136,6 +161,7 @@ private struct DutyGlobeExplorer: View {
                     DutyGlobePlans(passes: passes, history: history, now: now, tracks: data.tracks) { pass, track in
                         guard DutyExecutionSource.active(store, now: Date())?.stamp == batch.stamp else { return }
                         playing = false
+                        target = nil
                         selected = track?.id ?? ""
                         following = true
                         clock.seek(pass.start)
@@ -151,6 +177,147 @@ private struct DutyGlobeExplorer: View {
                     Label("暂无有效计划，查看数传执行", systemImage: "calendar.badge.clock")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }.buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var modeBar: some View {
+        HStack(spacing: 4) {
+            modeButton("三维轨道", "globe.asia.australia.fill", map: false)
+            modeButton("实景地图", "map.fill", map: true)
+        }
+        .padding(4)
+        .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func modeButton(_ title: String, _ icon: String, map: Bool) -> some View {
+        let active = mapVisible == map
+        return Button {
+            playing = false
+            if map && !allowTiles { askForTiles = true }
+            else { mapVisible = map }
+        } label: {
+            Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
+                .foregroundStyle(active ? Color.white : DS.Palette.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(active ? DS.Palette.accentFill : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier(map ? "duty.globe.map" : "duty.globe.earth")
+    }
+
+    private var actions: some View {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 4))
+        return VStack(spacing: 0) {
+            layout {
+                action(.forward, "dot.radiowaves.left.and.right")
+                action(.reverse, "scope")
+                if !AppStore.isDemo {
+                    Menu {
+                        Button("从文件导入") { playing = false; picking = true }
+                        Button("粘贴星历") { open(.paste) }
+                        Button("格式与示例") { showingHelp = true }
+                    } label: { toolLabel("导入轨道", "square.and.arrow.down") }
+                        .disabled(pending != nil)
+                } else { action(.samples, "point.3.connected.trianglepath.dotted") }
+            }
+            if let lastResult {
+                Divider()
+                Button {
+                    open(lastResult.mode, resumeResult: true)
+                } label: {
+                    Label("上次查询 · \(lastResult.report.windows.count) 个窗口", systemImage: "clock.arrow.circlepath")
+                        .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
+                }.accessibilityIdentifier("duty.orbit.last")
+            }
+        }
+        .padding(.vertical, 4)
+        .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.l))
+    }
+
+    private func toolLabel(_ title: String, _ icon: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon).font(.title3)
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 54).contentShape(Rectangle())
+    }
+
+    private func action(_ item: DutyOrbitTool, _ icon: String) -> some View {
+        Button { open(item) } label: { toolLabel(item.title, icon) }
+            .accessibilityIdentifier("duty.orbit." + item.id)
+            .disabled(pending != nil)
+    }
+
+    private func open(_ item: DutyOrbitTool, resumeResult: Bool = false) {
+        playing = false
+        resume = resumeResult
+        if item != .paste, data.tracks.isEmpty {
+            failure = "请先从文件导入或粘贴 CSV、地固系 OEM 星历。"
+            return
+        }
+        tool = item
+    }
+
+    private func selection(_ site: DutyGlobe.Station) -> some View {
+        HStack {
+            Button { open(.reverse) } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("从此处查星", systemImage: "mappin.circle.fill")
+                    Text(site.point.orbitLabel).monospacedDigit().font(.footnote)
+                }
+            }.accessibilityIdentifier("duty.orbit.fromPin")
+            Spacer()
+            Button { target = nil; following = true; center(nil) } label: {
+                Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+            }.accessibilityLabel("清除选点并跟随卫星")
+        }.padding(.horizontal, 8)
+    }
+
+    private func choose(_ point: DutyGlobe.Point) {
+        playing = false
+        target = data.stations.first { $0.point.latitude == point.latitude && $0.point.longitude == point.longitude }
+            ?? .init(name: "选定点 · " + point.orbitLabel, point: point)
+        following = false
+        center(point)
+    }
+
+    private func seek(_ time: Date) {
+        playing = false
+        clock.seek(time)
+        following = true
+        target = nil
+        center(data.tracks.first(where: { $0.id == selected })?.position(at: time))
+    }
+
+    @ViewBuilder private func sheet(_ active: DutyOrbitTool, reader: ScrollViewProxy) -> some View {
+        switch active {
+        case .forward, .reverse:
+            DutyGlobeSearch(mode: active, data: data, source: source, selected: selected,
+                            time: clock.date, target: target, minimum: minimum, last: $lastResult, resume: resume) { window, date, angle in
+                selected = window.track
+                minimum = angle
+                clock.seek(date)
+                choose(window.station.point)
+                reader.scrollTo("start", anchor: .top)
+            }
+        case .samples:
+            if let track = data.tracks.first(where: { $0.id == selected }) ?? data.tracks.first {
+                DutyOrbitSamples(track: track, source: source, date: clock.date) { time in
+                    selected = track.id
+                    seek(time)
+                    reader.scrollTo("start", anchor: .top)
+                }
+            }
+        case .paste:
+            if !AppStore.isDemo {
+                DutyOrbitPaste { dataset in
+                    guard !AppAccountManager.shared.isExternalRestricted else { return }
+                    imported = dataset
+                    switchSource(demo: false)
+                    reader.scrollTo("start", anchor: .top)
+                }
             }
         }
     }
@@ -183,19 +350,28 @@ private struct DutyGlobeExplorer: View {
 
     private func globe(_ frame: DutyGlobeFrame) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            DutyGlobeCanvas(frame: frame, following: $following, center: cameraTarget,
-                            centerRevision: cameraRevision, select: select)
+            Group {
+                if mapVisible, allowTiles {
+                    DutyGlobeMap(frame: frame, target: target?.point, revision: cameraRevision, pick: choose, seek: seek)
+                } else {
+                    DutyGlobeCanvas(frame: frame, following: $following, center: cameraTarget,
+                                    centerRevision: cameraRevision, select: select, pickGround: choose)
+                }
+            }
                 .id(sceneRevision)
                 .frame(maxWidth: .infinity)
-                .frame(height: wide ? 360 : 300)
+                .frame(height: wide ? 420 : (mapVisible ? 380 : 320))
+                .clipped()
                 .overlay(alignment: .topLeading) {
-                    Text(source).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                    Text(source).font(.caption.weight(.semibold)).foregroundStyle(.white).allowsHitTesting(false)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.black.opacity(0.5), in: Capsule()).padding(12)
                         .accessibilityIdentifier(demo ? "duty.globe.demo" : "duty.globe.local")
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    Button {
+                    if !mapVisible {
+                        Button {
+                        target = nil
                         following = !following && frame.focus != nil
                         center(frame.focus ?? frame.contacts.first?.station.point)
                     } label: {
@@ -205,20 +381,31 @@ private struct DutyGlobeExplorer: View {
                     }
                     .accessibilityLabel(following && frame.focus != nil ? "停止跟随" : "回到目标")
                     .padding(10)
+                    }
                 }
             VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text(mapVisible ? "长按地图选点 · 点轨迹回看 · 右上角切换卫星影像" : "长按球面选点 · 双指缩放 · 点卫星跟随")
+                    .font(.caption).foregroundStyle(.secondary)
                 if data.tracks.isEmpty {
                     Text("尚未载入卫星轨迹").font(.headline)
                     Button("查看格式并下载示例") { playing = false; showingHelp = true }
                         .frame(minHeight: 44)
                 } else {
                     satellitePicker(frame)
+                    Button {
+                        open(.samples)
+                    } label: {
+                        HStack {
+                            Text(clock.date, format: .dateTime.month().day().hour().minute().second())
+                            Spacer()
+                            Label("星下点轨迹", systemImage: "list.bullet")
+                        }.font(.subheadline.monospacedDigit()).frame(minHeight: 44)
+                    }.accessibilityIdentifier("duty.orbit.coordinates")
                     if let position = frame.focus {
                         let daylight = position.normal.dot(frame.sunlight.normal) > 0
                         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
                         layout {
-                            Text(String(format: "%.2f°%@  %.2f°%@", abs(position.latitude), position.latitude < 0 ? "S" : "N",
-                                        abs(position.longitude), position.longitude < 0 ? "W" : "E"))
+                            Text(position.orbitLabel)
                             Spacer(minLength: 0)
                             Label(daylight ? "地面白昼" : "地面夜晚", systemImage: daylight ? "sun.max" : "moon.stars")
                         }
@@ -282,6 +469,7 @@ private struct DutyGlobeExplorer: View {
     }
 
     private func select(_ name: String) {
+        target = nil
         selected = name
         following = true
         center(nil)
@@ -290,6 +478,10 @@ private struct DutyGlobeExplorer: View {
     private func switchSource(demo next: Bool) {
         playing = false
         demo = next
+        target = nil
+        lastResult = nil
+        mapVisible = false
+        allowTiles = false
         let now = Date()
         if next {
             data = .demo(epoch: now)
