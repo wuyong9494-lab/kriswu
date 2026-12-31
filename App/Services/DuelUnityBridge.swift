@@ -378,6 +378,12 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
     var standoffPhase: Int = 0
     var p1AutoPilotActive: Bool = false
     var p1SynergyMask: Int = 0
+    var p2PerilousKind: Int = 0
+    var p2PerilousSeq: Int = 0
+    var deflectStreakP1: Int = 0
+    var p1CombatArtReady: Bool = false
+    var deathblowScreenX: Double = 0.5
+    var deathblowScreenY: Double = 0.45
     init(
         p1Hp: Int,
         p1MaxHp: Int,
@@ -509,6 +515,7 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         case weatherAct, riftExecutions, whiffPunishes, sweetspotHits, tutorialBeat
         case cinematicLetterbox, p1PostureBroken, p2PostureBroken, standoffActive, standoffPhase
         case p1AutoPilotActive, p1SynergyMask
+        case p2PerilousKind, p2PerilousSeq, deflectStreakP1, p1CombatArtReady, deathblowScreenX, deathblowScreenY
     }
 
     init(from decoder: Decoder) throws {
@@ -612,6 +619,12 @@ struct DuelUnityHudSnapshot: Decodable, Equatable, Sendable {
         standoffPhase = try c.decodeIfPresent(Int.self, forKey: .standoffPhase) ?? 0
         p1AutoPilotActive = try c.decodeIfPresent(Bool.self, forKey: .p1AutoPilotActive) ?? false
         p1SynergyMask = try c.decodeIfPresent(Int.self, forKey: .p1SynergyMask) ?? 0
+        p2PerilousKind = try c.decodeIfPresent(Int.self, forKey: .p2PerilousKind) ?? 0
+        p2PerilousSeq = try c.decodeIfPresent(Int.self, forKey: .p2PerilousSeq) ?? 0
+        deflectStreakP1 = try c.decodeIfPresent(Int.self, forKey: .deflectStreakP1) ?? 0
+        p1CombatArtReady = try c.decodeIfPresent(Bool.self, forKey: .p1CombatArtReady) ?? false
+        deathblowScreenX = try c.decodeIfPresent(Double.self, forKey: .deathblowScreenX) ?? 0.5
+        deathblowScreenY = try c.decodeIfPresent(Double.self, forKey: .deathblowScreenY) ?? 0.45
     }
 }
 
@@ -2080,6 +2093,74 @@ private struct UnityMoveListQuickOverlay: View {
     }
 }
 
+private struct DuelPerilousKanjiOverlay: View {
+    let kind: Int
+    let seq: Int
+    @State private var pulse = false
+
+    private var cueText: String {
+        switch kind {
+        case 1: return "突刺 · 前+垫步看破"
+        case 2: return "下扫 · 跳跃踩头"
+        case 3: return "危投 · 后撤闪避"
+        default: return ""
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text("危")
+                .font(.system(size: 72, weight: .black, design: .serif))
+                .foregroundStyle(Color(red: 1.0, green: 0.16, blue: 0.12))
+                .shadow(color: Color(red: 1.0, green: 0.08, blue: 0.06).opacity(0.95), radius: 18)
+                .shadow(color: .black.opacity(0.85), radius: 6, y: 3)
+                .scaleEffect(pulse ? 1.08 : 0.94)
+            Text(cueText)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.86))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color(red: 0.52, green: 0.04, blue: 0.04).opacity(0.88)))
+                .overlay(Capsule().stroke(Color(red: 1.0, green: 0.25, blue: 0.18).opacity(0.9), lineWidth: 1.2))
+        }
+        .id(seq)
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.18).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+private struct DuelDeathblowReticleOverlay: View {
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color(red: 1.0, green: 0.18, blue: 0.12).opacity(0.95), lineWidth: 3)
+                .frame(width: 68, height: 68)
+                .scaleEffect(pulse ? 1.16 : 0.92)
+            Circle()
+                .fill(Color(red: 0.96, green: 0.10, blue: 0.08))
+                .frame(width: 24, height: 24)
+                .shadow(color: Color(red: 1.0, green: 0.12, blue: 0.08), radius: 14)
+            Text("忍殺")
+                .font(.system(size: 12, weight: .black, design: .serif))
+                .foregroundStyle(Color.white)
+                .offset(y: 48)
+                .shadow(color: .black.opacity(0.9), radius: 4)
+        }
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.22).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
 /// Live SwiftUI HUD mirror driven by Unity `SF4CombatEngine` snapshots when Unity URP is active.
 /// Features zero-GeometryReader GPU-scaled SF4 drain bars with white hit-flash, radial screen-edge impact
 /// strobe, slanted katana-slash cinematic callout banners, 1.5s lingering tiered combo counters, guard
@@ -2340,6 +2421,20 @@ struct DuelUnityHudOverlay: View {
                         .position(
                             x: geo.size.width * item.normX,
                             y: geo.size.height * item.normY
+                        )
+                }
+                if snap.courtRules && snap.p2PostureBroken && !snap.matchOver {
+                    DuelDeathblowReticleOverlay()
+                        .position(
+                            x: geo.size.width * CGFloat(snap.deathblowScreenX),
+                            y: geo.size.height * CGFloat(snap.deathblowScreenY)
+                        )
+                }
+                if snap.courtRules && snap.p2PerilousKind > 0 && !snap.matchOver {
+                    DuelPerilousKanjiOverlay(kind: snap.p2PerilousKind, seq: snap.p2PerilousSeq)
+                        .position(
+                            x: geo.size.width * 0.5,
+                            y: geo.size.height * 0.30
                         )
                 }
             }
@@ -3451,21 +3546,22 @@ struct DuelUnityHudOverlay: View {
     // Both this cue and the weapon badge read the same authoritative reply clock.
     // Keep the prompt out of the combat area and never draw an extra action button.
     private var courtHint: String {
-        if snap.p2PostureBroken { return "敌已崩架  ·  靠近按武器处决" }
+        if snap.p2PerilousKind == 1 { return "危 · 突刺！前+垫步或前+御发动看破" }
+        if snap.p2PerilousKind == 2 { return "危 · 下扫！起跳按踢踏首破势" }
+        if snap.p2PerilousKind == 3 { return "危 · 危投！后撤垫步闪避反打" }
+        if snap.p2PostureBroken { return "敌已崩架 · 靠近按武器发动「忍杀」！" }
         if snap.p1PostureBroken { return "架势崩解" }
         if snap.courtReplyTenths > 0 {
             let result = unity.exchangeFeedback.cue(snap)
             return "\(result)  ·  按武器追击  0.\(snap.courtReplyTenths)秒"
         }
+        if snap.deflectStreakP1 >= 2 { return "连弹 ×\(snap.deflectStreakP1) · 紧跟节奏打铁" }
         if let receipt = courtReceipt { return receipt }
-        let catchState = DuelCourtCatchState(snap)
-        if catchState.active { return catchState.label }
         if lastCourtBlock > 0 && lastCourtBlock == snap.blockP1 {
-            return snap.p1Guard < 260 ? "格挡  ·  势危，退守回势" : "格挡  ·  落刃时点御可弹刀"
+            return snap.p1Guard < 260 ? "格挡  ·  势危，退守回势" : "格挡  ·  落刃前点御12帧弹刀"
         }
         if snap.p1Guard < 260 { return "架势告急  ·  脱离压制后长按御回势" }
         if snap.p2Guard < 260 { return "敌方架势将尽  ·  继续施压" }
-        if !catchState.ready { return catchState.label }
         if let trial = setup.courtTrial, trial.progress(snap) < trial.target {
             switch trial {
             case .precision: return "落刃前点御  ·  每次松开再按"
@@ -3473,8 +3569,8 @@ struct DuelUnityHudOverlay: View {
             case .fracture: return "敌守用重击  ·  敌攻点御"
             }
         }
-        if catchState.enhanced { return "影已满  ·  点影强化接刃" }
-        return "御  ·  点按弹刀   长按格挡"
+        if snap.p1CombatArtReady { return "气势已满 · 前+影施放「不死斩」 / 中性「一文字」" }
+        return "点按「御」12帧弹刀 · 「影」流派一文字 · 危招看破/踩头"
     }
 
     private var courtHintColor: Color {

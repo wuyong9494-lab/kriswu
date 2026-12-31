@@ -26,6 +26,14 @@ namespace BladeRift.SF4
         Low = 2
     }
 
+    public enum PerilousKind
+    {
+        None = 0,
+        Thrust = 1,
+        Sweep = 2,
+        Grab = 3
+    }
+
     public enum MoveId
     {
         None = 0,

@@ -158,6 +158,13 @@ namespace BladeRift.SF4
             public int standoffPhase;          // 0=off, 1=holdReady/feinting, 2=trueLungeFlash, 3=win, 4=fail
             public bool p1AutoPilotActive;     // ABD Pillar D: AI Sword-Soul Auto-Invasion active (tap to live takeover!)
             public int p1SynergyMask;          // ABD Pillar A: active 4-bit build school resonance mask (Thunder/Flame/Blood/Shadow)
+            // Sekiro core additions (Swift uses decodeIfPresent -> 100% backward compatible)
+            public int p2PerilousKind;         // 0=None, 1=Thrust(危·突刺), 2=Sweep(危·下扫), 3=Grab(危·危投)
+            public int p2PerilousSeq;          // increments on each new perilous attack telegraph
+            public int deflectStreakP1;        // consecutive clean deflects for rhythm feedback
+            public bool p1CombatArtReady;      // true when Mortal Draw (不死斩) energy >= 50
+            public float deathblowScreenX;     // normalized 0..1 screen coords for red-dot Deathblow reticle
+            public float deathblowScreenY;
         }
 
         // ── Plan C staggered SFX / Taptic scheduler (preallocated ring, ZERO per-frame GC) ──

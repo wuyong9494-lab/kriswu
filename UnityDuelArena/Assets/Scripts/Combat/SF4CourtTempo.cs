@@ -5,10 +5,25 @@ namespace BladeRift.SF4
     internal enum CourtCrossing { Even, Press, Yield, Hold, HeavyPress }
 
     // One clock per fighter. Called once per live combat tick, never on hit stop.
+    // Pure C# (no UnityEngine dependency) so all Sekiro timing and posture rules are unit-testable.
     public struct SF4CourtTempo
     {
         public const int ReplyTicks = 24;
-        public const int BreakTicks = 66;
+        public const int BreakTicks = 90; // 1.50s Sekiro Deathblow window
+        public const int SpamWindowTicks = 24;
+
+        // Sekiro combat tuning constants
+        public const int MikiriPostureDamage = 380;
+        public const int JumpStompPostureDamage = 340;
+        public const int IchimonjiPostureDamage = 320;
+        public const int IchimonjiSelfPostureGain = 220;
+        public const int MortalDrawPostureDamage = 290;
+        public const int MortalDrawEnergyCost = 50;
+        public const int DeathblowMinDamage = 2600;
+        public const int DeathblowExecutePercent = 42;
+        public const int DeathblowChipPercent = 38;
+        public const int DeflectStreakCap = 4; // +15 * 4 = +60 max bonus posture damage
+
         private int recentPress, repeat, recoveryDelay;
 
         public void Tick()
@@ -35,14 +50,56 @@ namespace BladeRift.SF4
             }
         }
 
+        // Authentic Sekiro deflect window: 12f (200ms) -> 8f -> 5f -> 4f on rapid re-press spam.
+        // A clean deflect resets repeat/recentPress so chained rhythmic deflects stay full 12f.
         public int GuardPress()
         {
-            repeat = recentPress > 0 ? Math.Min(2, repeat + 1) : 0;
-            recentPress = 24;
-            return 7 - 2 * repeat;
+            repeat = recentPress > 0 ? Math.Min(3, repeat + 1) : 0;
+            recentPress = SpamWindowTicks;
+            return repeat switch
+            {
+                0 => 12,
+                1 => 8,
+                2 => 5,
+                _ => 4
+            };
         }
 
         public void Pressure() => recoveryDelay = 42;
+
+        // Attack-to-Deflect cancel: players can abort normal attack startup into an instant deflect.
+        public static bool CanCancelStartupToDeflect(MoveId move, int age, int startup)
+        {
+            if (age < 0) return false;
+            int maxCancel = Math.Min(Math.Max(0, startup - 2), 10);
+            if (age > maxCancel) return false;
+            return move switch
+            {
+                MoveId.Jab => true,
+                MoveId.Cross => true,
+                MoveId.Finisher => true,
+                MoveId.Heavy => true,
+                MoveId.WeaponForward => true,
+                MoveId.WeaponUp => true,
+                MoveId.WeaponDown => true,
+                MoveId.WeaponBack => true,
+                MoveId.Kick => true,
+                MoveId.KickForward => true,
+                MoveId.KickUp => true,
+                MoveId.KickDown => true,
+                MoveId.KickBack => true,
+                _ => false
+            };
+        }
+
+        public static int ComputeDeathblowDamage(int currentHp, int maxHp)
+        {
+            if (currentHp <= 0) return 0;
+            int safeMax = Math.Max(1, maxHp);
+            if (currentHp * 100 <= safeMax * DeathblowExecutePercent)
+                return currentHp;
+            return Math.Min(currentHp, Math.Max(DeathblowMinDamage, safeMax * DeathblowChipPercent / 100));
+        }
 
         // Read the direction held during the swing, before the shared freeze.
         // Press spends posture to drive a stationary blade. Yield turns that
@@ -137,24 +194,46 @@ namespace BladeRift.SF4
             return braced ? rate : rate / 2;
         }
 
-        // Posture is taken on steel contact. The attacks are earned separately:
-        // no teleport, bonus hit or unconditional health damage on a successful guard.
+        // Backward-compatible 11-argument finisher deflect signature.
         public void Deflected(HeroId hero, bool heavy, bool assisted, bool strong, int own, int other,
                               out int gain, out int damage, out int stun, out float push, out string label)
         {
+            Deflected(hero, heavy, assisted, strong, own, other, midChain: false, streak: 0,
+                      out gain, out damage, out stun, out push, out label);
+        }
+
+        // Sekiro-tuned deflect resolution:
+        // - midChain == true: keeps attacker's multi-hit combo flowing (stun=0, push=0.22f) for "叮-叮-叮-当!" rhythm.
+        // - midChain == false: heavy finisher deflect that staggers attacker and opens ReplyTicks riposte window.
+        public void Deflected(HeroId hero, bool heavy, bool assisted, bool strong, int own, int other,
+                              bool midChain, int streak,
+                              out int gain, out int damage, out int stun, out float push, out string label)
+        {
             recentPress = repeat = 0;
-            damage = Math.Min(other, (heavy ? 270 : 220) - (assisted ? 55 : 0) + (strong ? 100 : 0));
-            gain = Math.Min(Math.Max(0, 1000-own), assisted ? 25 : 60);
+            int clampedStreak = Math.Max(0, Math.Min(DeflectStreakCap, streak));
+            int streakBonus = clampedStreak * 15;
+            if (midChain)
+            {
+                damage = Math.Min(other, 180 + streakBonus);
+                gain = Math.Min(Math.Max(0, 1000 - own), 55);
+                stun = 0;
+                push = 0.22f;
+                label = "招架";
+                return;
+            }
+            int baseDmg = (heavy ? 310 : 250) + streakBonus - (assisted ? 45 : 0) + (strong ? 90 : 0);
+            damage = Math.Min(other, Math.Max(0, baseDmg));
+            gain = Math.Min(Math.Max(0, 1000 - own), assisted ? 40 : 80);
             switch (hero)
             {
                 case HeroId.WuYong:
-                    label = "断潮"; stun = 19; push = .85f; break;
+                    label = "断潮"; stun = 24; push = .85f; break;
                 case HeroId.XuXiao:
-                    label = "沉山"; stun = 16; push = 1.6f; break;
+                    label = "沉山"; stun = 20; push = 1.40f; break;
                 case HeroId.SunDeng:
-                    label = "回澜"; stun = 16; push = 3.6f; break;
+                    label = "回澜"; stun = 20; push = 1.85f; break;
                 default:
-                    label = "贴身"; stun = 14; push = .35f; break;
+                    label = "贴身"; stun = 20; push = .45f; break;
             }
         }
 
@@ -166,12 +245,12 @@ namespace BladeRift.SF4
             {
                 case HeroId.WuYong: return .86f;
                 case HeroId.XuXiao: return 1.10f;
-                case HeroId.SunDeng: return .70f + .57f*Math.Min(1f,Math.Max(0f,(gap-.95f)/.75f));
+                case HeroId.SunDeng: return .70f + .57f * Math.Min(1f, Math.Max(0f, (gap - .95f) / .75f));
                 default: return .84f;
             }
         }
 
         public static int TakePosture(int own, int other) =>
-            Math.Max(0, Math.Min(130, Math.Min(1000-own,other-1)));
+            Math.Max(0, Math.Min(130, Math.Min(1000 - own, other - 1)));
     }
 }

@@ -37,6 +37,10 @@ namespace BladeRift.SF4
         public int catchTicks, catchCooldown, replyWindow;
         public bool manualGuard, strongCatch, courtReply, replyLanded;
         public bool courtBladeRecoil;
+        public PerilousKind activePerilous;
+        public bool isCombatArtActive;
+        public bool isDeathblowActive;
+        public int chainPressureRemaining;
     }
 
     [Serializable]
@@ -47,6 +51,7 @@ namespace BladeRift.SF4
         public SF4CourtOpponent planP1, planP2;
         public bool armedP1, armedP2;
         public int deflections, blocks, breaks, crossings, precise, replyHits;
+        public int deflectStreakP1, deflectStreakP2, p2PerilousSeq;
         public int roundNumber;
         public int roundTimerTicks;
         public int hitStopTicks;
@@ -69,6 +74,9 @@ namespace BladeRift.SF4
                 Mix((int)rngState);
                 Mix(p1Wins);
                 Mix(p2Wins);
+                Mix(deflectStreakP1);
+                Mix(deflectStreakP2);
+                Mix(p2PerilousSeq);
                 Mix(Math.Sign(p1.facing));
                 Mix((int)(p1.posX * 1000f));
                 Mix((int)(p1.posY * 1000f));
@@ -78,6 +86,8 @@ namespace BladeRift.SF4
                 Mix((int)p1.currentMove);
                 Mix(p1.moveAge);
                 Mix(p1.stunTicks);
+                Mix((int)p1.activePerilous);
+                Mix(p1.chainPressureRemaining);
                 Mix(Math.Sign(p2.facing));
                 Mix((int)(p2.posX * 1000f));
                 Mix((int)(p2.posY * 1000f));
@@ -87,6 +97,8 @@ namespace BladeRift.SF4
                 Mix((int)p2.currentMove);
                 Mix(p2.moveAge);
                 Mix(p2.stunTicks);
+                Mix((int)p2.activePerilous);
+                Mix(p2.chainPressureRemaining);
                 return h;
             }
         }

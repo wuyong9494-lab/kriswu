@@ -61,6 +61,10 @@ namespace BladeRift.SF4
         public int CatchTicks { get; set; }
         internal bool UseCourtGuard { get; set; }
         internal bool CourtReply, ReplyLanded, StrongCatch;
+        public PerilousKind ActivePerilous { get; set; }
+        public bool IsCombatArtActive { get; set; }
+        public bool IsDeathblowActive { get; set; }
+        public int ChainPressureRemaining { get; set; }
 #if UNITY_EDITOR
         public bool CourtReplyForTest => CourtReply;
         public bool ReplyLandedForTest => ReplyLanded;
@@ -156,6 +160,10 @@ namespace BladeRift.SF4
             weaponSettleAngle = 0f;
             weaponSettleVel = 0f;
             lastWeaponImpulseMoveAge = -1;
+            ActivePerilous = PerilousKind.None;
+            IsCombatArtActive = false;
+            IsDeathblowActive = false;
+            ChainPressureRemaining = 0;
         }
 
         // Human Liu Quanwei must awaken Shadow Beast before casting his Phase-2 Beast Ultimate!
@@ -331,24 +339,39 @@ namespace BladeRift.SF4
             public float contact;
         }
 
-        // The visible arms and the body are baked on one timeline. A second
-        // sampler for the arms fights the animated clavicles, especially on turns.
+        // Unified local-space Sekiro pose driver for Wu Yong.
+        // Because DuelChar_wuYong.glb now shares identical canonical/WuView_* tracks across
+        // all 36 clips, locomotion, attacks, kicks, rolls, and hit reactions animate naturally
+        // from pelvis -> spine -> chest -> clavicle -> arm -> forearm -> hand -> blade.
+        // This driver adds only clean, torso-relative local-space refinements:
+        //   1. Subtle Chudan-no-Kamae forward blade poise during idle/walk.
+        //   2. Crisp 3-frame diagonal chest deflect/guard pose with reactive blade-give.
+        //   3. Clean overhead jodan (Ichimonji/Iaido) & low forward Mikiri pose accents.
+        //   4. Smooth proportional twist distribution on biceps_twist_r / forearm_twist_r.
+        //   5. Single smooth off-hand shoulder clearance while defending.
         private sealed class WuDisplayPose
         {
             readonly WuDisplayClips clips;
             public readonly Transform blade;
             readonly Transform arm, hand, sleeve, fore, cuff;
             public Transform SwordArm => arm;
-            readonly Transform freeArm, freeFore, freeHand;
-            readonly Vector3 freeSocket, swordSocket;
-            float restWeight;
-            float retraction, freeFold, stepFold, openHandTurn, stepExit;
-            bool usedStepCut, carryBladeHome;
-            float lineWeight;
-            Quaternion freeSource, freeResult;
-            bool folded;
-            Quaternion previous, previousHand, previousFore;
-            bool tracking;
+            readonly Transform freeArm;
+            public const float RecoilLift = 6f / 60f;
+
+            public bool LeavingFinisher { get; private set; }
+            public bool LeavingRise { get; private set; }
+            public bool LeavingCrossing => recoilReturn > 0f;
+            public float RiseFacing => LeavingRise ? priorFacing : 0f;
+            public float StepExitFacing => usedStepCut ? priorFacing : 0f;
+
+            float brace;
+            float poiseWeight;
+            float artWeight;
+            float mikiriWeight;
+            float recoilReturn;
+            float priorFacing;
+            bool usedStepCut;
+            MoveId lastMove;
 
             public WuDisplayPose(Transform root, WuDisplayClips source)
             {
@@ -356,1204 +379,143 @@ namespace BladeRift.SF4
                 foreach (var node in root.GetComponentsInChildren<Transform>(true))
                 {
                     if (node.name == "WuView_weapon_r") blade = node;
-                    if (node.name == "WuView_arm_r")
-                    {
-                        arm = node;
-                        swordSocket = node.localPosition;
-                    }
-                    if (node.name == "WuView_arm_l")
-                    {
-                        freeArm = node;
-                        freeSocket = node.localPosition;
-                    }
-                    if (node.name == "WuView_forearm_l") freeFore = node;
-                    if (node.name == "WuView_hand_l") freeHand = node;
-                    if (node.name == "WuView_forearm_r") fore = node;
-                    if (node.name == "WuView_forearm_twist_r") cuff = node;
-                    if (node.name == "WuView_hand_r") hand = node;
-                    if (node.name == "WuView_biceps_twist_r") sleeve = node;
+                    else if (node.name == "WuView_arm_r") arm = node;
+                    else if (node.name == "WuView_forearm_r") fore = node;
+                    else if (node.name == "WuView_hand_r") hand = node;
+                    else if (node.name == "WuView_biceps_twist_r") sleeve = node;
+                    else if (node.name == "WuView_forearm_twist_r") cuff = node;
+                    else if (node.name == "WuView_arm_l") freeArm = node;
                 }
             }
 
             static float Twist(Quaternion q) =>
-                Mathf.DeltaAngle(0f, 2f * Mathf.Atan2(q.y,q.w) * Mathf.Rad2Deg);
+                Mathf.DeltaAngle(0f, 2f * Mathf.Atan2(q.y, q.w) * Mathf.Rad2Deg);
 
-            // Use the existing shoulder and socket. Do not let a source clip's
-            // retreat into its old back carry override a live low or high guard.
-            Quaternion priorWorld;
-            bool frontActive, leavingCarry;
-            float priorFacing;
-            float brace;
-            float finisherReturn, recoilReturn;
-            public bool LeavingCrossing => recoilReturn > 0f;
-            public const float RecoilLift = 6f / 60f;
-            MoveId startingCut, lastFormMove;
-            bool turningFromCross, stepToCross, riseFromReady;
-            float cutDrop;
-            bool linkedLift, socketGuided, lowPass;
-            int joinAge;
-            SF4WuSwordForm.Pose cutOrigin, releaseOrigin;
-            float releaseSeconds;
-            bool rearLanding;
-
-            // Capture the solved joints, including any local roll limits, in
-            // the same facing space used by the authored poses.
-            SF4WuSwordForm.Pose LastGrip()
-            {
-                Quaternion upper = priorFacing < 0f
-                    ? Quaternion.AngleAxis(180f, Vector3.up) * priorWorld : priorWorld;
-                return new SF4WuSwordForm.Pose(0, upper, previousFore, previousHand);
-            }
-
-            // These tracks end on a grip different
-            // from ready. Bring that grip home with the torso, never during
-            // a live strike, a guard, a clash or a hit response.
-            SF4WuSwordForm.Pose ReleaseGrip(SF4FighterController f, SF4WuSwordForm.Pose target,
-                                            bool defending, float dt)
-            {
-                if (f.CurrentMove != MoveId.None || !tracking || !frontActive || defending ||
-                    f.StunTicks > 0 || f.DizzyTicks > 0 || f.desiredLocomotionClip != "idle")
-                {
-                    releaseSeconds = 0f;
-                    return target;
-                }
-                const float duration = 9f / 60f;
-                if (carryBladeHome || lastFormMove == MoveId.KickForward || lastFormMove == MoveId.Kick ||
-                    lastFormMove == MoveId.KickBack ||
-                    lastFormMove == MoveId.KickUp || lastFormMove == MoveId.WeaponForward ||
-                    lastFormMove == MoveId.WeaponBack || lastFormMove == MoveId.WeaponDown)
-                {
-                    rearLanding = lastFormMove == MoveId.KickBack;
-                    releaseOrigin = LastGrip();
-                    releaseSeconds = duration;
-                }
-                if (releaseSeconds <= 0f) return target;
-                if (!f.hitStopFrozenNow)
-                    releaseSeconds = Mathf.Max(0f, releaseSeconds - Mathf.Max(0f, dt));
-                float u = Mathf.SmoothStep(0f, 1f, 1f - releaseSeconds / duration);
-                // The rear kick lands with the chest still turning. Spread the
-                // return over the same nine samples, with less peak angular speed.
-                if (rearLanding) u = Mathf.Lerp(u,1f-releaseSeconds/duration,.36f);
-                return releaseOrigin.Blend(target, u);
-            }
-
-            // Take one snapshot per input, including buffered second/third
-            // cuts. Store it in the facing-independent space used by Sample.
-            // Return the torso blend duration, never the strike timing.
             public float BeginCut(MoveId move, float fallback)
             {
-                bracedFinish = move == MoveId.Finisher && lastFormMove == MoveId.None && brace > 0f;
-                bracedLow = move == MoveId.WeaponDown && lastFormMove == MoveId.None && brace > 0f;
-                linkedLift = move == MoveId.Finisher && stepToCross && lastFormMove == MoveId.Cross;
-                lowPass = lowPass && linkedLift;
-                startingCut = MoveId.None;
-                turningFromCross = stepToCross = riseFromReady = false;
-                if (!tracking || !frontActive) return fallback;
-                int bodyTicks;
-                switch (move)
+                usedStepCut = move == MoveId.Jab;
+                LeavingFinisher = lastMove == MoveId.Finisher && move == MoveId.None;
+                lastMove = move;
+                // Natural local-space clip blending keeps torso & arm on one kinetic chain.
+                return move switch
                 {
-                    case MoveId.Jab:      joinAge = 2; bodyTicks = 8; break;
-                    case MoveId.Cross:
-                        stepToCross = lastFormMove == MoveId.Jab && usedStepCut;
-                        joinAge = stepToCross ? 16 : 6;
-                        bodyTicks = 9;
-                        break;
-                    // Grounded entries. The old 3-4 tick torso fade took
-                    // almost the whole shoulder turn in two samples. Lead
-                    // from the last grip, then let the original clip finish
-                    // the lift well before the first possible live frame.
-                    // Carry the trunk into the planted leg over twelve steps.
-                    // Let the hilt rise with it, with ten steps to spare before
-                    // the active frame. Accelerated ripostes retain their fade.
-                    case MoveId.Heavy:         joinAge = 6; bodyTicks = 12; break;
-                    // Give the shoulder time to travel with the chest. The
-                    // arm rejoins the lift early, before the body settles.
-                    case MoveId.WeaponForward: joinAge = 2; bodyTicks = 9; break;
-                    case MoveId.WeaponDown:    joinAge = 3; bodyTicks = 9; break;
-                    // The rear pivot already has a complete opening track.
-                    // Blend only the body, leaving the first grip key intact.
-                    case MoveId.WeaponBack: return 6f / 60f;
-                    // A catch leaves the sword upright. Carry that actual
-                    // grip through the dip instead of snapping to the low
-                    // entry used by an ordinary rising cut. The engine sets
-                    // CourtReply after StartMove, so read the prior brace.
-                    case MoveId.WeaponUp:
-                        if (lastFormMove != MoveId.None) return fallback;
-                        // Keep the immediate reply from a high catch on its own
-                        // eight-step track. The low grip has room for a full dip.
-                        riseFromReady = brace <= 0f;
-                        joinAge = riseFromReady ? SF4WuSwordForm.RiseTicks : 8;
-                        bodyTicks = 9;
-                        break;
-                    // The rear pivot and low sweep pass through their own
-                    // intermediate grips before rejoining the contact pose.
-                    case MoveId.Kick:
-                        // A short recoil can end with the rib cage still
-                        // turning. Keep that grip through the pivot and finish
-                        // the chest turn before the foot becomes active.
-                        if (!LeavingCrossing) return fallback;
-                        joinAge = 7;
-                        bodyTicks = 8;
-                        break;
-                    case MoveId.KickForward:   joinAge = 4; bodyTicks = 6; break;
-                    case MoveId.KickDown:      joinAge = 3; bodyTicks = 8; break;
-                    case MoveId.KickBack:      joinAge = 3; bodyTicks = 9; break;
-                    case MoveId.Finisher:
-                        turningFromCross = lastFormMove == MoveId.Cross;
-                        joinAge = turningFromCross ? SF4WuSwordForm.TurnTicks : 5;
-                        bodyTicks = 9;
-                        break;
-                    default: return fallback;
-                }
-                // From an unbraced idle the fitted entries already start
-                // at the carried grip. A straight blend skips the clearance
-                // keys around the front knee on the way into the sweep.
-                if (lastFormMove == MoveId.None && brace <= 0f &&
-                    (move == MoveId.Heavy || move == MoveId.WeaponForward || move == MoveId.WeaponDown ||
-                     move == MoveId.KickForward || move == MoveId.KickDown || move == MoveId.KickBack))
-                    return bodyTicks / 60f;
-                cutOrigin = LastGrip();
-                startingCut = move;
-                return bodyTicks / 60f;
-            }
-
-            SF4WuSwordForm.Pose SwordPose(MoveId move, int age, float follow, bool stepCut)
-            {
-                // Posture break starts at the high catch, unlike the third
-                // cut of a combo. Rejoin at the frame before contact.
-                if (bracedFinish && move == MoveId.Finisher && age < 15)
-                    return SF4WuSwordForm.BreakFromGuard(age);
-                if (startingCut != MoveId.None && startingCut == move && age < joinAge)
-                {
-                    if (riseFromReady) return SF4WuSwordForm.RiseFromReady(age);
-                    if (turningFromCross) return SF4WuSwordForm.TurnFromCross(cutOrigin, age);
-                    if (stepToCross && move == MoveId.Cross) return SF4WuSwordForm.LinkStepCut(cutOrigin, age);
-                    if (move == MoveId.Kick)
-                    {
-                        // Follow each key in order. The later upper-arm
-                        // keys pass 180 degrees from ready, so interpolating
-                        // straight to one of them can wind the wrong way.
-                        if (age >= 4) return SF4WuSwordForm.RecoilPivot(age);
-                        var pivot = SF4WuSwordForm.Sample(move, age, 0f, 0f, 0f);
-                        return cutOrigin.Blend(pivot, (age + 1f) / 5f);
-                    }
-                    if (move == MoveId.KickDown || move == MoveId.KickBack)
-                        return SF4WuSwordForm.PivotGrip(move, cutOrigin, age, joinAge);
-                    // Ages 0 through joinAge lead directly into the authored
-                    // upswing. The contact, edge alignment and exit stay intact.
-                    var lift = SF4WuSwordForm.Sample(move, joinAge, 0f, 0f, 0f, stepCut);
-                    float t = (age + 1f) / (joinAge + 1f);
-                    float eased = Mathf.SmoothStep(0f, 1f, t);
-                    // Preserve momentum from the deflection. Rejoin the
-                    // rising arc seven ticks before its live contact.
-                    return cutOrigin.Blend(lift, move == MoveId.WeaponUp ? .5f * (t + eased) : eased);
-                }
-                startingCut = MoveId.None;
-                turningFromCross = riseFromReady = false;
-                return SF4WuSwordForm.Sample(move, age, brace, restWeight, follow, stepCut);
+                    MoveId.Jab => 6f / 60f,
+                    MoveId.Cross => 7f / 60f,
+                    MoveId.Heavy => 9f / 60f,
+                    MoveId.WeaponForward => 7f / 60f,
+                    MoveId.WeaponUp => 6f / 60f,
+                    MoveId.WeaponDown => 7f / 60f,
+                    MoveId.WeaponBack => 6f / 60f,
+                    MoveId.Finisher => 7f / 60f,
+                    _ => fallback
+                };
             }
 
             public void WindChest(SF4FighterController f)
             {
-                // The planted knee fixes the lower body. Let the rib cage lead
-                // the arm around it, unwinding completely by the first hit.
-                // Facing is a half turn around Y, so this signed yaw is shared.
-                if (!turningFromCross || f.CurrentMove != MoveId.Finisher ||
-                    f.MoveAge <= 6 || f.MoveAge >= 16 || f.StunTicks > 0 ||
-                    f.KnockdownTicks > 0 || f.IsGrappleVictim || f.IsDefeatedNow) return;
-                float u = (f.MoveAge - 6f) / 10f;
-                float wind = -12f * (1f - Mathf.Cos(2f * Mathf.PI * u));
-                ApplyWorldDeltaRotation(f.chestBone, wind, Vector3.up);
-            }
-
-            public bool LeavingFinisher => finisherReturn > 0f;
-            // The parry rise can cancel twenty-seven steps earlier than an
-            // ordinary attack. Its last active frame is already a high grip.
-            public bool LeavingRise { get; private set; }
-            public float RiseFacing => LeavingRise ? priorFacing : 0f;
-            public float StepExitFacing => usedStepCut && carryBladeHome ? priorFacing : 0f;
-            // Wu's display arm shares clavicle_r with the combat rig. Swing
-            // only its socket on the bind radius. The idle clip lifts the
-            // outer end much higher than the brace, so follow the actual
-            // clavicle slope through turns instead of offsetting world Y.
-            void SettleShoulder(SF4FighterController f, float dt, bool defending)
-            {
-                bool atRest = f.CurrentMove == MoveId.None && (defending ||
-                    (f.desiredLocomotionClip == "idle" && f.StunTicks == 0 && !f.IsCrouching));
-                float target = atRest ? 1f : 0f;
-                if (!tracking) restWeight = target;
-                else if (!f.hitStopFrozenNow)
-                    restWeight = Mathf.MoveTowards(restWeight, target, Mathf.Max(0f, dt) *
-                        (f.CurrentMove == MoveId.None ? 10f : 20f));
-                // Lower the socket on its original arc while drawing the hand
-                // under the guard. On interruption release it over three ticks.
-                if (turningFromCross && f.CurrentMove == MoveId.Finisher)
+                if (f.chestBone == null || f.StunTicks > 0 || f.KnockdownTicks > 0 || f.IsDefeatedNow) return;
+                // Subtle torso windup accent for Ichimonji / Iaido overhead draw.
+                if ((f.IaidoChargeTicks > 0 || (f.IsCombatArtActive && f.CurrentMove == MoveId.ShogunDespotism))
+                    && f.MoveAge < 16)
                 {
-                    float fold = Mathf.Clamp01((f.MoveAge + 1f) / 4.5f);
-                    float rise = Mathf.Clamp01((f.MoveAge - 4f) / 6f);
-                    cutDrop = 4.5f * (1f - Mathf.Cos(Mathf.PI * fold)) * (1f + Mathf.Cos(Mathf.PI * rise));
-                }
-                else if (f.CurrentMove == MoveId.WeaponForward && !f.MoveStartedAirborne &&
-                         f.StunTicks == 0 && !f.hitStopFrozenNow)
-                {
-                    // The clavicle hikes up as the torso straightens. Let the
-                    // display shoulder settle before the elbow folds in. Use
-                    // recovery age so misses need no hit-stop compensation.
-                    var move = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
-                    int elapsed = f.MoveAge - move.startup - move.active;
-                    float lower = Mathf.SmoothStep(0f, 1f, elapsed / 7f);
-                    float release = Mathf.SmoothStep(0f, 1f, (move.recovery - 1 - elapsed) / 13f);
-                    cutDrop = 12f * lower * release;
-                }
-                else if (!f.hitStopFrozenNow)
-                    cutDrop = Mathf.MoveTowards(cutDrop, 0f, Mathf.Max(0f, dt) * 360f);
-                if (restWeight <= 0f && cutDrop <= 0f)
-                {
-                    arm.localPosition = swordSocket;
-                    return;
-                }
-                float slope = (arm.parent.rotation * swordSocket.normalized).y;
-                float angle = Mathf.Clamp(11f + 26f * slope, 8f, 26f);
-                arm.localPosition = Quaternion.AngleAxis(Mathf.Max(angle * restWeight, cutDrop),
-                    Vector3.forward) * swordSocket;
-            }
-
-            // Solve in the current rig, not against an idealized fixed arm
-            // length. The two segment lengths fix a circle for the elbow. Transport the
-            // original bend plane so neither facing can pick the other elbow.
-            bool GuideLinkedShoulder(SF4FighterController f)
-            {
-                bool second = stepToCross && f.CurrentMove == MoveId.Cross;
-                bool third = linkedLift && turningFromCross && f.CurrentMove == MoveId.Finisher;
-                if ((!second && !third) || f.MoveStartedAirborne || f.StunTicks > 0) return false;
-                // Commit only on the first recovery sample of a connected
-                // second cut. Late input still follows the regular transition.
-                if (second && f.MoveAge == 19)
-                {
-                    var cut = SF4HeroCatalog.FrameData(f.Hero, f.CurrentMove, f.IsBeastForm, f.MoveChargeTicks);
-                    lowPass = f.MoveConnected && f.QueuedNextCombo && f.MoveAge == cut.startup + cut.active;
-                }
-                if (lowPass && SF4WuSwordForm.TryLowPass(third, f.MoveAge, out var pass, out var offset))
-                {
-                    // These keys already contain the elbow and palm solution.
-                    // Sample instead of banking the wrist a second time.
-                    arm.localPosition = Quaternion.AngleAxis(offset.magnitude,
-                        new Vector3(offset.x, 0f, offset.y)) * arm.localPosition;
-                    arm.rotation = f.Facing < 0f ? Quaternion.AngleAxis(180f, Vector3.up) * pass.arm : pass.arm;
-                    fore.localRotation = pass.elbow;
-                    hand.localRotation = pass.wrist;
-                    return true;
-                }
-                Vector3 key = SF4WuSwordForm.LinkedShoulder(third, f.MoveAge);
-                if (key == Vector3.zero) return false;
-
-                Vector3 axis = new Vector3(key.x, 0f, key.y);
-                Vector3 socket = Quaternion.AngleAxis(axis.magnitude, axis) * arm.localPosition;
-                // The second wind-up is keyed relative to this moving socket.
-                // Solving for the old wrist here would fold the elbow back in.
-                if (second && f.MoveAge < SF4WuSwordForm.CrossContact)
-                {
-                    arm.localPosition = socket;
-                    return true;
-                }
-                Vector3 shoulder = arm.parent.TransformPoint(socket);
-                Vector3 upper = fore.position - arm.position;
-                Vector3 lower = hand.position - fore.position;
-                Vector2 roll = SF4WuSwordForm.LinkedRoll(third, f.MoveAge);
-                // Move the wrist and palm together about the actual displayed
-                // segment. The grip stays local to the palm, including on a turn.
-                Vector3 wrist = hand.position;
-                Quaternion gripWorld = hand.rotation;
-                if (roll.x != 0f)
-                {
-                    f.SampleDisplayBlade(out Vector3 guard, out Vector3 point);
-                    Quaternion bank = Quaternion.AngleAxis(roll.x, point - guard);
-                    wrist = guard + bank * (wrist - guard);
-                    gripWorld = bank * gripWorld;
-                }
-                Vector3 aim = wrist - shoulder;
-                float distance = aim.magnitude;
-                Vector3 normal = Vector3.Cross(upper, lower);
-                if (distance < .001f || normal.sqrMagnitude < 1e-8f) return false;
-                float along = (upper.sqrMagnitude - lower.sqrMagnitude + aim.sqrMagnitude) / (2f * distance);
-                float radiusSq = upper.sqrMagnitude - along * along;
-                if (radiusSq <= 1e-6f) return false;
-
-                Vector3 direction = aim / distance;
-                Vector3 bend = Quaternion.AngleAxis(key.z, direction) *
-                    (Quaternion.FromToRotation(upper + lower, aim) * normal.normalized);
-                Vector3 nextUpper = direction * along + Vector3.Cross(direction, bend) * Mathf.Sqrt(radiusSq);
-                Quaternion swing = Quaternion.LookRotation(bend, nextUpper) *
-                    Quaternion.Inverse(Quaternion.LookRotation(normal, upper));
-                Quaternion foreWorld = Quaternion.FromToRotation(lower, aim - nextUpper) * fore.rotation;
-                foreWorld = Quaternion.AngleAxis(roll.y, nextUpper - aim) * foreWorld;
-                arm.localPosition = socket;
-                arm.rotation = swing * arm.rotation;
-                fore.rotation = foreWorld;
-                hand.rotation = gripWorld;
-                return true;
-            }
-
-            void FrontForm(SF4FighterController f, float dt, bool defending)
-            {
-                // The finisher leaves the trailing shoulder in front. Carry the
-                // longer torso turn only into an immediate return to guard.
-                finisherReturn = f.CurrentMove == MoveId.Finisher && !f.MoveStartedAirborne ? .10f :
-                    f.CurrentMove == MoveId.None && f.StunTicks == 0 ? Mathf.Max(0f,finisherReturn-dt) : 0f;
-                // Only the displayed arm needs a little more time after
-                // a grounded blade crossing. Do not extend stun or guard
-                // lockout. A confirmed block still takes the fast path below.
-                // At eight or more stun steps the lead-in to the next kick
-                // starts from a settled chest. Its authored turn is shorter.
-                if (f.CourtBladeRecoil)
-                    recoilReturn = f.StunInitialTicks < 8 ? .10f : 0f;
-                else if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.DizzyTicks > 0)
-                    recoilReturn = 0f;
-                else if (!f.hitStopFrozenNow)
-                    recoilReturn = Mathf.Max(0f, recoilReturn - dt);
-                // Reversing a tap continues from the current grip. An attack takes
-                // its own track immediately. Never play a release over a counter.
-                if (f.CurrentMove != MoveId.None || !frontActive || !tracking)
-                    brace = 0f;
-                if (f.CurrentMove == MoveId.None)
-                {
-                    // A last-instant block can be confirmed before the next draw.
-                    // Retain the existing per-joint limits even on that frame.
-                    if (defending && (f.RiposteWindowTicks == SF4CourtTempo.ReplyTicks || f.StunTicks > 0))
-                        brace = 1f;
-                    else
-                    {
-                        float lift = LeavingCrossing && f.CatchTicks == 0 ? RecoilLift : SF4WuSwordForm.BraceSeconds;
-                        brace = Mathf.MoveTowards(brace, defending ? 1f : 0f, Mathf.Max(0f,dt) /
-                            (defending ? lift : SF4WuSwordForm.LowerSeconds));
-                    }
-                }
-                if (f.CurrentMove != MoveId.None || defending || f.StunTicks > 0 ||
-                    f.desiredLocomotionClip != "idle" || !tracking)
-                    stepSettle = 0f;
-                else if (lastFormMove == MoveId.DashBack || lastFormMove == MoveId.DashForward)
-                {
-                    settlingDash = lastFormMove;
-                    stepSettle = 6f / 60f;
-                }
-                else if (!f.hitStopFrozenNow)
-                    stepSettle = Mathf.Max(0f,stepSettle-dt);
-                if (LeavingRise && f.CurrentMove == MoveId.None && defending && f.StunTicks == 0)
-                    brace = Mathf.Max(brace,.76f);
-                LeavingRise = f.CourtReply && f.CurrentMove==MoveId.WeaponUp && f.ReplyLanded;
-                SettleShoulder(f, dt, defending);
-                // Follow the torso's existing poise cycle and the actual
-                // contact spring. No autonomous timer or extra impact event.
-                float poise = Mathf.Sin(f.statePulseTime * (2.05f * .82f) + .7f);
-                float give = Mathf.Min(4f, .65f * f.physicsRig.ActiveWeaponDeflectDeg);
-                float follow = restWeight * Mathf.Lerp(1.55f * poise, give, brace);
-                usedStepCut = f.CurrentMove == MoveId.Jab && f.UseStepCut;
-                var pose = f.CourtReply && f.CurrentMove == MoveId.WeaponUp
-                    ? SF4WuSwordForm.HighReply(f.MoveAge)
-                    : SwordPose(f.CurrentMove, f.MoveAge, follow, usedStepCut);
-                // Only the display track anticipates the held line. Reversing
-                // goes through neutral. A stop cannot advance the preparation.
-                if (!usedStepCut || f.MoveAge < 2 || f.MoveAge >= 10 ||
-                    f.StunTicks > 0 || f.CourtReply || f.RiposteArmed)
-                    lineWeight = 0f;
-                else
-                {
-                    if (!f.hitStopFrozenNow)
-                    {
-                        if (lineWeight * f.courtSwingLine < 0f) lineWeight = 0f;
-                        else lineWeight = Mathf.MoveTowards(lineWeight, f.courtSwingLine, Mathf.Max(0f, dt) * 36f);
-                    }
-                    pose = SF4WuSwordForm.ShowLine(pose, f.MoveAge, lineWeight);
-                }
-                pose = ReleaseGrip(f, pose, defending, dt);
-                if (stepSettle > 0f)
-                    pose = SF4WuSwordForm.StepEnd(settlingDash, 26f-stepSettle*60f, pose);
-                Quaternion world=f.Facing<0f ? Quaternion.AngleAxis(180f,Vector3.up)*pose.arm : pose.arm;
-                // Free the pommel from the rising thigh on either side of a
-                // throw. Keep following the player's guard input during this
-                // small shoulder opening. An attack or hit takes over at once.
-                if (throwRecovery > 0f)
-                {
-                    if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.DizzyTicks > 0)
-                        throwRecovery = 0f;
-                    else
-                    {
-                        if (!f.hitStopFrozenNow) throwRecovery = Mathf.Max(0f,throwRecovery-dt);
-                        float ticks = 60f * throwRecovery;
-                        float release = Mathf.SmoothStep(0f,1f,Mathf.Min(ticks,26f-ticks)/7f);
-                        Vector3 arc = new Vector3(10f*f.Facing,0f,9f*f.Facing);
-                        world = Quaternion.AngleAxis(arc.magnitude * release,arc) * world;
-                    }
-                }
-                float time=Mathf.Clamp(dt*60f,.25f,1.5f);
-                // Use the last solved shoulder on the first step out of a
-                // tumble too. A new round resets tracking independently.
-                bool live=(frontActive || leavingCarry) && tracking;
-                float shoulderStep=0f;
-                if (live)
-                {
-                    if (f.Facing*priorFacing<0f) priorWorld=Quaternion.AngleAxis(180f,Vector3.up)*priorWorld;
-                    // A quick torso turn changes the local basis even for a hand
-                    // at rest. Allow the shoulder to follow that turn, without
-                    // increasing wrist or elbow speeds.
-                    shoulderStep=Quaternion.Angle(arm.parent.rotation*previous,priorWorld);
-                    world=Quaternion.RotateTowards(priorWorld,world,Mathf.Min(46f*time,24f*time+.56f*shoulderStep));
-                }
-                // Limit anatomical roll locally, independent of the direction of play.
-                Quaternion q=Quaternion.Inverse(arm.parent.rotation)*world;
-                float twist=Twist(q);
-                q*=Quaternion.AngleAxis(Mathf.Clamp(twist,-66f,66f)-twist,Vector3.up);
-                if (live)
-                {
-                    float localLimit = Mathf.Min(68f*time,43f*time+.5f*shoulderStep);
-                    if (rearLanding && releaseSeconds > 0f && f.CurrentMove == MoveId.None)
-                        localLimit = Mathf.Min(localLimit,33f*time);
-                    q=Quaternion.RotateTowards(previous,q,localLimit);
-                    // Limited-arc interpolation near an overhead pose can
-                    // introduce an additional axial turn. Bound the result too.
-                    twist=Twist(q);
-                    q*=Quaternion.AngleAxis(Mathf.Clamp(twist,-72f,72f)-twist,Vector3.up);
-                }
-                arm.localRotation=q;
-                fore.localRotation=live ? Quaternion.RotateTowards(previousFore,pose.elbow,22f*time) : pose.elbow;
-                hand.localRotation=live ? Quaternion.RotateTowards(previousHand,pose.wrist,23f*time) : pose.wrist;
-                SettleAfterPivot(f,dt,defending);
-
-                // The next grip and the speed limits use the authored line.
-                // Never accumulate the socket solution over a hit stop.
-                previous=arm.localRotation; previousFore=fore.localRotation; previousHand=hand.localRotation;
-                // The step cut ends extended and the rise ends with a turned
-                // palm. Remember that grounded exit before the engine clears
-                // the airborne flag. A queued strike still takes its own path.
-                carryBladeHome = (usedStepCut || (f.CurrentMove == MoveId.WeaponUp && !f.MoveStartedAirborne))
-                    && f.StunTicks == 0 && f.DizzyTicks == 0;
-                lastFormMove = f.CurrentMove;
-                priorWorld=arm.rotation; priorFacing=f.Facing;
-                socketGuided = GuideLinkedShoulder(f);
-                GuideReply(f,dt);
-                // The thigh rises as the first post-throw guard comes up.
-                // Guide the hilt out on the lift and lead with the elbow on
-                // release. Both corrections vanish at either planted pose.
-                // As with the linked lift, do not accumulate this socket
-                // solution in the next step's angular velocity limit.
-                if (throwRecovery > 0f && brace > 0f && brace < 1f)
-                {
-                    float reach = 4f * brace * (1f - brace);
-                    Vector3 guide = defending ? new Vector3(6f*f.Facing,0f,5f*f.Facing)
-                                              : new Vector3(0f,7f,0f);
-                    arm.rotation = Quaternion.AngleAxis(guide.magnitude*reach,guide)*arm.rotation;
-                }
-                if (sleeve!=null) sleeve.localRotation=Quaternion.AngleAxis(-.45f*Twist(arm.localRotation),Vector3.up);
-                if (cuff!=null) cuff.localRotation=Quaternion.AngleAxis(.5f*(Twist(hand.localRotation)+25f),Vector3.up);
-                tracking=frontActive=true;
-            }
-
-            // On the second cut the left deltoid folds across the right glove.
-            // Retract only the display socket on a constant-radius clavicle arc.
-            // Its local axis mirrors with the rig. Leave the shared clavicle and
-            // the captured upper arm, elbow and wrist rotations untouched.
-            void ClearFreeShoulder(SF4FighterController f, float dt)
-            {
-                if (freeArm == null) return;
-                bool cross = f.UseCourtGuard && f.CurrentMove == MoveId.Cross && !f.MoveStartedAirborne &&
-                    !f.IsGrappleVictim && f.KnockdownTicks == 0 && !f.IsDefeatedNow && f.StunTicks == 0;
-                if (!cross && retraction == 0f) return;
-                float target = cross ? Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(2f,9f,f.MoveAge)) *
-                    Mathf.SmoothStep(1f,0f,Mathf.InverseLerp(17f,21f,f.MoveAge)) : 0f;
-                // Ease out through an interrupted swing. Re-sampling during hit
-                // stop always uses the socket origin, never the previous offset.
-                retraction = cross ? target : Mathf.MoveTowards(retraction,0f,15f*dt);
-                // Sweep toward the trailing hip. A second, lateral component
-                // pushed the pauldron back in front of the grip on the near side.
-                freeArm.localPosition = cross && stepToCross && f.MoveAge >= 16 && f.MoveAge <= 20
-                    ? SF4WuSwordForm.FreeShoulderArc(freeSocket, f.MoveAge, 23f * retraction)
-                    : Quaternion.AngleAxis(23f * retraction, Vector3.right) * freeSocket;
-            }
-
-            void RemoveFreeFold()
-            {
-                // A paused/repeated sample may still contain our previous pose.
-                // Never overwrite a fresh upper-arm key from the animator.
-                if (folded && freeArm!=null &&
-                    Mathf.Abs(Quaternion.Dot(freeArm.localRotation,freeResult)) > .9999999f)
-                    freeArm.localRotation = freeSource;
-                folded = false;
-            }
-
-            void TuckFreeArm(SF4FighterController f, float dt, bool defending)
-            {
-                RemoveFreeFold();
-                if (freeArm == null) return;
-                // Bring the loose sleeve to the ribs before the wrists cross.
-                // Rotate at the shoulder, preserving the clavicle, elbow bend
-                // and the entire weapon arm. Do not anticipate an unqueued cut.
-                bool exit = f.CurrentMove == MoveId.Cross && f.MoveConnected && f.QueuedNextCombo;
-                bool enter = f.CurrentMove == MoveId.Finisher && turningFromCross;
-                bool link = (exit || enter) && !f.MoveStartedAirborne && f.StunTicks == 0;
-                float tick = exit ? f.MoveAge - 18f : f.MoveAge + 3f;
-                float angle = link && tick > 0f && tick < 8f
-                    ? 18f * (1f - Mathf.Cos(Mathf.PI * .25f * tick)) : 0f;
-                if (!f.hitStopFrozenNow)
-                    freeFold = Mathf.MoveTowards(freeFold,angle,Mathf.Max(0f,dt)*840f);
-                // The free forearm passes the hilt as the torso turns away.
-                // Lead the retreat with the empty hand for eight samples.
-                // Preserve its elbow bend, the shoulder socket and wrist.
-                float step = f.CurrentMove == MoveId.DashBack && f.StunTicks == 0 ? f.MoveAge : 0f;
-                float lead = step > 0f && step < 8f
-                    ? 12.5f * (1f - Mathf.Cos(Mathf.PI * .25f * step)) : 0f;
-                if (!f.hitStopFrozenNow)
-                    stepFold = Mathf.MoveTowards(stepFold, lead, Mathf.Max(0f, dt) * 600f);
-                // The original lunge reaches across the new hilt with the
-                // empty sleeve. Open the left elbow toward the trailing hip
-                // before the glove passes. The half turn mirrors the hinge.
-                float open = f.CurrentMove == MoveId.Jab && f.UseStepCut && f.StunTicks == 0
-                    ? Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(15f, 24f, f.MoveAge)) : 0f;
-                if (!f.hitStopFrozenNow)
-                    openHandTurn = Mathf.MoveTowards(openHandTurn,open,Mathf.Max(0f,dt)*(open > 0f ? 12f : 9f));
-                // Clear the hilt on the linked second cut. Let the empty
-                // elbow drop before it crosses the grip in the far camera.
-                bool second = stepToCross && f.CurrentMove == MoveId.Cross &&
-                    f.StunTicks == 0 && !f.MoveStartedAirborne;
-                float phase = f.MoveAge < 3 ? (f.MoveAge + 1f) / 3f : (7f - f.MoveAge) / 4f;
-                float dip = second && f.MoveAge < 7 ? 14f * (1f - Mathf.Cos(phase * Mathf.PI)) : 0f;
-                // The near forearm used to cross the hilt a tick before
-                // the second lift. Lead with the empty elbow on a confirmed
-                // buffer only. The lateral axis follows the half-turn of the
-                // fighter. Leave the animated forearm hinge alone.
-                bool preparing = f.CurrentMove == MoveId.Jab && f.UseStepCut && f.MoveConnected &&
-                    f.QueuedNextCombo && f.StunTicks == 0 && !f.MoveStartedAirborne;
-                float lower = preparing && f.MoveAge == 17 ? 8f : 0f;
-                if (second && f.MoveAge < 3)
-                    lower = f.MoveAge == 0 ? 31f : f.MoveAge == 1 ? 24f : 10f;
-                // As the hilt comes back, lead the empty shoulder away from
-                // the crossing. Keep the blade and the struck point fixed.
-                float clear = second ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 6f, f.MoveAge)) *
-                    Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(12f, 18f, f.MoveAge)) : 0f;
-                // On a planted heavy the empty elbow leads the wrist.
-                // Keep the sleeve forward until the grip starts to pass it,
-                // then bring it back with the chest, easing out by age eight.
-                float trail = 0f;
-                if (f.CurrentMove == MoveId.Heavy && !f.MoveStartedAirborne && !f.RiposteArmed &&
-                    f.StunTicks == 0 && f.MoveAge > 1 && f.MoveAge < 8)
-                {
-                    trail = f.MoveAge == 2 ? -8f : f.MoveAge == 3 ? 13f :
-                        Mathf.SmoothStep(16f, 0f, Mathf.InverseLerp(4f, 8f, f.MoveAge));
-                }
-                // On the rear cut the loose elbow passes the hilt as the
-                // rear leg takes the weight. Lead the last part of the pivot
-                // with the elbow, then let the sleeve settle with the chest.
-                float pivot = 0f;
-                if (f.CurrentMove == MoveId.WeaponBack && !f.MoveStartedAirborne &&
-                    f.StunTicks == 0 && f.MoveAge > 1 && f.MoveAge < 7)
-                {
-                    pivot = f.MoveAge == 2 ? 3f :
-                        Mathf.SmoothStep(17f, 0f, Mathf.InverseLerp(3f, 7f, f.MoveAge));
-                }
-                float leadSleeve = second ? SF4WuSwordForm.FreeElbowLead(f.MoveAge) :
-                    link && enter && linkedLift ? SF4WuSwordForm.FreeElbowLead(21 + f.MoveAge) : 0f;
-                // Match the empty sleeve to the returning steel. Keep the
-                // correction in the facing plane and leave the elbow hinge free.
-                Vector3 clearSleeve = Vector3.zero;
-                if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || defending) stepExit = 0f;
-                else if (usedStepCut && carryBladeHome) stepExit = 4f/60f;
-                else if (!f.hitStopFrozenNow) stepExit = Mathf.Max(0f,stepExit-dt);
-                if (f.StunTicks == 0 && !f.IsGrappleVictim)
-                {
-                    int age = f.MoveAge;
-                    if (second)
-                    {
-                        float arc = age switch { 4 => .54f, 5 or 6 => 1f, 7 => .64f, 8 => .26f, _ => 0f };
-                        clearSleeve = arc * new Vector3(-10f, 5f, -5f);
-                        if (age == 19 || age == 20) clearSleeve.x = age == 19 ? -4f : -8f;
-                    }
-                    else if (enter && age == 0) clearSleeve.x = -4f;
-                    else if (f.CurrentMove == MoveId.KickDown && !f.MoveStartedAirborne)
-                        clearSleeve = new Vector3(5f,5f,10f) * (age == 1 ? 1f : age == 2 ? .25f : 0f);
-                    else if (f.CurrentMove == MoveId.None)
-                    {
-                        // ReleaseGrip consumes the first tick later in FrontForm.
-                        if (stepExit > 0f)
-                            clearSleeve = new Vector3(-8f,-20f,0f) * Mathf.SmoothStep(0f,1f,
-                                Mathf.Clamp01(stepExit*30f));
-                        else if (!defending && brace > 0f && brace < .8f)
-                            clearSleeve.x = -7f * Mathf.SmoothStep(0f,1f,Mathf.Min(brace,.8f-brace)*3.33f);
-                    }
-                }
-                // Let the off hand clear the upright guard, then pass
-                // behind the advancing blade. Roll the whole loose sleeve
-                // from the shoulder, retaining the authored wrist and elbow.
-                if (!f.hitStopFrozenNow)
-                {
-                    // The confirmed rise can be cancelled already raised.
-                    // Follow the high grip through a one-tick guard tap, even
-                    // if the input is released before the next rendered frame.
-                    if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || (!defending && brace <= .22f))
-                        highGuardExit = false;
-                    else if (defending && LeavingRise)
-                        highGuardExit = true;
-                    float fold = 0f;
-                    if (f.CurrentMove == MoveId.None && (defending || highGuardExit ||
-                        (f.StunTicks == 0 && f.RiposteWindowTicks > 0 && brace > .30f))) fold = 25f;
-                    else if (f.CourtReply && f.MoveAge <= 9 && guardFold > 0f)
-                        fold = 27f * Mathf.SmoothStep(1f,0f,(f.MoveAge-5f)/5f);
-                    float foldRate = fold > guardFold ? (highGuardExit ? 1200f : 600f) : 390f;
-                    guardFold = Mathf.MoveTowards(guardFold,fold,foldRate*Mathf.Max(0f,dt));
-                }
-                clearSleeve.y -= guardFold;
-                if (freeFold <= 0f && stepFold <= 0f && openHandTurn <= 0f && dip <= 0f &&
-                    lower <= 0f && clear <= 0f && trail == 0f && pivot == 0f && leadSleeve == 0f && clearSleeve == Vector3.zero) return;
-                freeSource = freeArm.localRotation;
-                ApplyWorldDeltaRotation(freeArm, freeFold, new Vector3(0f,1f,-f.Facing));
-                ApplyWorldDeltaRotation(freeArm, stepFold, new Vector3(.62f*f.Facing,0f,f.Facing));
-                ApplyWorldDeltaRotation(freeArm, -112f * openHandTurn - 38f * clear, Vector3.up);
-                if (dip > 0f) ApplyWorldDeltaRotation(freeArm, -dip, Vector3.forward * f.Facing);
-                if (lower > 0f) ApplyWorldDeltaRotation(freeArm, lower, Vector3.right * f.Facing);
-                // Couple the pull to the turn so the hand lags the elbow.
-                // The yaw is shared and the bend mirrors with the facing.
-                if (trail != 0f) ApplyWorldDeltaRotation(freeArm, trail, new Vector3(0f,-1f,-f.Facing));
-                if (pivot > 0f) ApplyWorldDeltaRotation(freeArm, pivot, new Vector3(0f,-.5f,-f.Facing));
-                // Tuck the cuff through the narrowest part of the pass,
-                // before the opposite forearm extends toward its contact.
-                // At age six the clavicle is already pulling back. Carrying
-                // the extra elbow turn into it would scoop the cuff back up.
-                if (second && (f.MoveAge == 4 || f.MoveAge == 5))
-                {
-                    float tuck = (f.MoveAge - 3) * .5f;
-                    ApplyWorldDeltaRotation(freeArm, -24f * tuck, Vector3.up);
-                    ApplyWorldDeltaRotation(freeArm, -26f * tuck, Vector3.forward * f.Facing);
-                }
-                // Sweep the free hand under the grip before opening out.
-                // On the far view the two gloves otherwise share a silhouette.
-                if (f.CurrentMove == MoveId.Jab && f.UseStepCut && f.MoveAge < 8)
-                {
-                    float low = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(3f, 8f, f.MoveAge));
-                    ApplyWorldDeltaRotation(freeArm, -54f * low * openHandTurn, Vector3.forward * f.Facing);
-                }
-                if (leadSleeve > 0f)
-                {
-                    Vector3 arc = new Vector3(-41f * f.Facing, 18f, -32f * f.Facing);
-                    ApplyWorldDeltaRotation(freeArm, leadSleeve * arc.magnitude, arc);
-                }
-                if (clearSleeve != Vector3.zero)
-                {
-                    clearSleeve.x *= f.Facing;
-                    clearSleeve.z *= f.Facing;
-                    ApplyWorldDeltaRotation(freeArm, clearSleeve.magnitude, clearSleeve);
-                }
-                // Fan the empty hand around the pommel as the second
-                // stroke turns. Preserve both clavicle and elbow lengths.
-                if (second && f.MoveAge >= 4 && f.MoveAge <= 8)
-                {
-                    float u = f.MoveAge switch { 4 => .18f, 5 => .5f, 6 => 1f, 7 => .6f, _ => .2f };
-                    Vector3 sweep = new Vector3(0f,10f,-9f*f.Facing);
-                    ApplyWorldDeltaRotation(freeArm,sweep.magnitude*u,sweep);
-                }
-                freeResult = freeArm.localRotation;
-                folded = true;
-            }
-
-            // The roll and throw clips turn the body away from the fixed
-            // fighting plane. Check the curved blade in the shoulder parent's
-            // frame instead of steering towards a screen-space direction.
-            readonly struct CarrySpace
-            {
-                // All candidates share the same body segments in the shoulder
-                // parent's frame. Expand their boxes once, outside the search.
-                readonly struct Zone
-                {
-                    readonly Vector3 from, to, lo, hi;
-                    readonly float edge, tail, rim;
-
-                    public Zone(Vector3 from, Vector3 to, float radius, float extra = 0f)
-                    {
-                        this.from = from;
-                        this.to = to;
-                        edge = radius + extra;
-                        tail = radius + .013f;
-                        rim = radius - .015f;
-                        Vector3 pad = Vector3.one * Mathf.Max(edge,tail);
-                        lo = Vector3.Min(from,to) - pad;
-                        hi = Vector3.Max(from,to) + pad;
-                    }
-
-                    float Depth(Vector3 a, Vector3 b, float radius, float best)
-                    {
-                        if (radius <= best ||
-                            (a.x < lo.x && b.x < lo.x) || (a.x > hi.x && b.x > hi.x) ||
-                            (a.y < lo.y && b.y < lo.y) || (a.y > hi.y && b.y > hi.y) ||
-                            (a.z < lo.z && b.z < lo.z) || (a.z > hi.z && b.z > hi.z))
-                            return best;
-                        float d = SF4Collision.SegmentToSegmentDistSq(a,b,from,to,out _,out _);
-                        float limit = radius - best;
-                        return d >= limit * limit ? best : radius - Mathf.Sqrt(Mathf.Max(0f,d));
-                    }
-
-                    public float Check(Vector3 a, Vector3 b, Vector3 c, Vector3 butt,
-                                       Vector3 lip, Vector3 spur, float best)
-                    {
-                        if (edge == 0f) return best;
-                        best = Depth(a,b,edge,best);
-                        best = Depth(b,c,edge,best);
-                        best = Depth(butt,a,tail,best);
-                        best = Depth(a,lip,rim,best);
-                        return Depth(a,spur,rim,best);
-                    }
-                }
-
-                readonly Vector3 heel, bend, tip, pommel, flange, quillon;
-                readonly Zone trunk, mask, thighL, thighR, shinL, shinR, upper, lower;
-                readonly bool enabled;
-
-                public CarrySpace(SF4FighterController f, Transform arm, Transform blade, Vector3 point)
-                {
-                    this = default;
-                    if (!f.UseCourtGuard || f.IsDefeatedNow || f.PelvisTransform == null ||
-                        f.ChestTransform == null || f.HeadTransform == null) return;
-                    enabled = true;
-                    Quaternion local = Quaternion.Inverse(arm.rotation);
-                    Quaternion parent = Quaternion.Inverse(arm.parent.rotation);
-                    Vector3 origin = arm.position;
-                    Vector3 OnSword(float x, float y, float z) =>
-                        local * (blade.TransformPoint(new Vector3(x,y,z)) - origin);
-                    Vector3 OnBody(Transform bone) => parent * (bone.position - origin);
-                    // The rim, pommel and blade all rotate with one grip.
-                    heel = OnSword(-.005f, -.0033f, -.14f);
-                    bend = OnSword(-.062f, -.0033f, -.94f);
-                    tip = local * (point - origin);
-                    pommel = OnSword(-.1017f, -.0032f, .512f);
-                    flange = OnSword(.16847f, .01147f, -.10061f);
-                    quillon = OnSword(-.07026f, -.09424f, -.13562f);
-                    Vector3 head = OnBody(f.HeadTransform);
-                    Vector3 neck = Vector3.Lerp(OnBody(f.ChestTransform),head,.57f);
-                    // Preserve the previous edge-to-torso and helmet clearances.
-                    trunk = new Zone(OnBody(f.PelvisTransform),neck,.236f,.025f);
-                    mask = new Zone(neck,head,.198f,.025f);
-                    if (f.ThighLeftTransform != null && f.KneeLeftTransform != null && f.FootLeftTransform != null)
-                    {
-                        Vector3 knee = OnBody(f.KneeLeftTransform);
-                        thighL = new Zone(OnBody(f.ThighLeftTransform),knee,.201f);
-                        shinL = new Zone(knee,OnBody(f.FootLeftTransform),.119f);
-                    }
-                    if (f.ThighRightTransform != null && f.KneeRightTransform != null && f.FootRightTransform != null)
-                    {
-                        Vector3 knee = OnBody(f.KneeRightTransform);
-                        thighR = new Zone(OnBody(f.ThighRightTransform),knee,.201f);
-                        shinR = new Zone(knee,OnBody(f.FootRightTransform),.119f);
-                    }
-                    WuDisplayPose rig = f.wuDisplay;
-                    if (rig != null && rig.freeArm != null && rig.freeFore != null && rig.freeHand != null)
-                    {
-                        Vector3 elbow = OnBody(rig.freeFore);
-                        upper = new Zone(OnBody(rig.freeArm),elbow,.125f);
-                        lower = new Zone(elbow,OnBody(rig.freeHand),.120f);
-                    }
-                }
-
-                public float Intrusion(Quaternion q)
-                {
-                    if (!enabled) return 0f;
-                    Vector3 a = q * heel, b = q * bend, c = q * tip;
-                    Vector3 butt = q * pommel, lip = q * flange, spur = q * quillon;
-                    float best = trunk.Check(a,b,c,butt,lip,spur,0f);
-                    best = mask.Check(a,b,c,butt,lip,spur,best);
-                    best = thighL.Check(a,b,c,butt,lip,spur,best);
-                    best = thighR.Check(a,b,c,butt,lip,spur,best);
-                    best = shinL.Check(a,b,c,butt,lip,spur,best);
-                    best = shinR.Check(a,b,c,butt,lip,spur,best);
-                    best = upper.Check(a,b,c,butt,lip,spur,best);
-                    return lower.Check(a,b,c,butt,lip,spur,best);
+                    float u = Mathf.Clamp01(f.MoveAge / 12f);
+                    float yaw = -10f * Mathf.Sin(u * Mathf.PI);
+                    ApplyWorldDeltaRotation(f.chestBone, yaw, Vector3.up);
                 }
             }
 
-            // The hips keep rising for several steps after a roll or a throw.
-            // Ease the loaded hilt past the knee before releasing the guard.
-            float pivotExit, throwRecovery;
-            float guardFold, stepSettle;
-            bool highGuardExit;
-            MoveId settlingDash;
-            bool bracedFinish, bracedLow;
-            float stepRecovery;
-            // Sink through the returning thigh with the hilt outside it.
-            // Follow the actual guard on entry, including a delayed reply.
-            void GuideReply(SF4FighterController f, float dt)
-            {
-                if (f.CurrentMove == MoveId.WeaponForward && f.CourtReply) stepRecovery = .10f;
-                else if (f.CurrentMove != MoveId.None || f.StunTicks > 0) stepRecovery = 0f;
-                else if (!f.hitStopFrozenNow) stepRecovery = Mathf.Max(0f,stepRecovery-dt);
-                if (f.IsGrappleVictim || f.MoveStartedAirborne) return;
-                if (f.IsGuarding && f.CurrentMove == MoveId.None && f.BlockSlideTicks > 0)
-                {
-                    float recoil = Mathf.SmoothStep(0f,1f,Mathf.Min(f.BlockSlideTicks,12-f.BlockSlideTicks)/3f);
-                    arm.rotation = Quaternion.AngleAxis(7f*recoil,new Vector3(f.Facing,0f,.38f*f.Facing))*arm.rotation;
-                }
-                if (f.StunTicks > 0) return;
-                float arc = 0f;
-                if (f.CurrentMove == MoveId.WeaponDown && bracedLow && f.CourtReply)
-                {
-                    float age = f.MoveAge;
-                    arc = 11f * Mathf.SmoothStep(0f,1f,(age+1f)/3f) *
-                        Mathf.SmoothStep(1f,0f,(age-3f)/4f);
-                }
-                else if (f.CurrentMove == MoveId.None)
-                {
-                    if (stepRecovery > 0f && brace > 0f)
-                        arc = 16f * Mathf.SmoothStep(0f,1f,stepRecovery*24f);
-                    else if (f.RiposteWindowTicks > 0)
-                    {
-                        // The cloak rises as the body straightens. Sweep
-                        // around the belt on a delayed release, not through it.
-                        arc = 16f * Mathf.SmoothStep(0f,1f,(1f-brace)/.4f) *
-                            Mathf.SmoothStep(0f,1f,(brace-.12f)/.38f);
-                    }
-                }
-                if (arc > 0f)
-                    arm.rotation = Quaternion.AngleAxis(arc, new Vector3(f.Facing,0f,.38f*f.Facing)) * arm.rotation;
-            }
-
-            void SettleAfterPivot(SF4FighterController f, float dt, bool defending)
-            {
-                if (leavingCarry) pivotExit = throwRecovery > 0f ? 0f : .45f;
-                leavingCarry = false;
-                if (f.CurrentMove != MoveId.None || f.StunTicks > 0 || f.IsGrappleVictim)
-                    pivotExit = 0f;
-                bool lifted = f.CurrentMove == MoveId.None && f.StunTicks == 0 &&
-                    (defending || brace > 0f) && f.RiposteWindowTicks>0;
-                if (pivotExit <= 0f && !lifted) return;
-                if (!f.hitStopFrozenNow) pivotExit = Mathf.Max(0f, pivotExit - dt);
-                Vector3 point = blade.TransformPoint(new Vector3(-.2541094f, -.003329f, -1.5455f));
-                var room = new CarrySpace(f, arm, blade, point);
-                var authored = arm.localRotation;
-                float first = room.Intrusion(authored);
-                if (first <= 0f) return;
-                var best = authored;
-                float cost = first*first*3600f + .18f*(1f-Mathf.Abs(Quaternion.Dot(previous,authored)));
-                void Fit(Quaternion key)
-                {
-                    float twist = Twist(key);
-                    key *= Quaternion.AngleAxis(Mathf.Clamp(twist,-66f,66f)-twist,Vector3.up);
-                    float gap = room.Intrusion(key);
-                    float change = 1f - Mathf.Abs(Quaternion.Dot(previous,key));
-                    float excess = Mathf.Max(0f,change - .050f);
-                    float c = 3600f*gap*gap + 1f-Mathf.Abs(Quaternion.Dot(authored,key))
-                              + .18f*change + 520f*excess*excess;
-                    if (c < cost) { best=key; cost=c; }
-                }
-                Fit(previous);
-                for (float step=24f; step>=.37f; step*=.5f)
-                {
-                    Quaternion centre=best;
-                    for (int j=0; j<3; ++j)
-                    {
-                        Vector3 axis=j==0 ? Vector3.right : j==1 ? Vector3.forward : Vector3.up;
-                        Fit(centre*Quaternion.AngleAxis(step,axis));
-                        Fit(centre*Quaternion.AngleAxis(-step,axis));
-                    }
-                }
-                arm.localRotation = best;
-            }
+            public void RestoreHit() { }
+            public void FollowHit(SF4FighterController f, float dt) { }
 
             public void CarryClearance(SF4FighterController f, float dt, bool fastCounter, bool defending)
             {
-                ClearFreeShoulder(f,dt);
-                if (arm == null || hand == null || blade == null || fore == null) return;
-                if (f.UseCourtGuard && !f.IsDefeatedNow && f.KnockdownTicks==0 && !f.IsGrappleVictim &&
-                    f.CurrentMove!=MoveId.RollForward && f.CurrentMove!=MoveId.RollBack &&
-                    f.CurrentMove!=MoveId.ThrowForward && f.CurrentMove!=MoveId.ThrowBack)
+                if (arm == null || fore == null || hand == null) return;
+                if (f.IsDefeatedNow || f.KnockdownTicks > 0 || f.IsGrappleVictim)
                 {
-                    TuckFreeArm(f,dt,defending);
-                    FrontForm(f,dt,defending);
+                    brace = poiseWeight = artWeight = mikiriWeight = recoilReturn = 0f;
                     return;
                 }
-                if (frontActive) RestoreShoulder();
-                throwRecovery = 0f;
-                leavingCarry = f.UseCourtGuard && !f.IsDefeatedNow;
-                frontActive=false;
-                finisherReturn=0f;
-                // Stay on the fitted side of the torso throughout the pivot.
-                // Re-solving each frame independently can jump between two
-                // equally clear paths on opposite sides of the rolling body.
-                if (leavingCarry && !f.IsGrappleVictim && f.KnockdownTicks == 0 &&
-                    SF4WuSwordForm.TryCarry(f.CurrentMove, f.MoveAge, out var carry))
+
+                float safeDt = Mathf.Clamp(dt, 0f, 0.035f);
+                priorFacing = f.Facing;
+                LeavingRise = f.CourtReply && f.CurrentMove == MoveId.WeaponUp && f.ReplyLanded;
+                LeavingFinisher = f.CurrentMove == MoveId.None && lastMove == MoveId.Finisher;
+                if (f.CourtBladeRecoil && f.StunTicks > 0) recoilReturn = RecoilLift;
+                else if (!f.hitStopFrozenNow) recoilReturn = Mathf.Max(0f, recoilReturn - safeDt);
+
+                bool isIdleOrWalk = f.CurrentMove == MoveId.None && f.StunTicks == 0 && !f.IsCrouching && !defending;
+                bool isGuard = f.CurrentMove == MoveId.None && defending && f.StunTicks == 0;
+                bool isJodanWindup = (f.IaidoChargeTicks > 0) ||
+                    (f.IsCombatArtActive && f.CurrentMove == MoveId.ShogunDespotism && f.MoveAge < 18);
+                bool isMikiri = f.CurrentMove == MoveId.DashForward && f.MoveAge < 14;
+
+                if (!f.hitStopFrozenNow)
                 {
-                    if (f.CurrentMove == MoveId.ThrowForward || f.CurrentMove == MoveId.ThrowBack)
-                        throwRecovery = 26f/60f;
-                    arm.rotation = f.Facing < 0f ? Quaternion.AngleAxis(180f,Vector3.up)*carry.arm : carry.arm;
-                    fore.localRotation = carry.elbow;
-                    hand.localRotation = carry.wrist;
-                    previous = arm.localRotation;
-                    previousFore = fore.localRotation;
-                    previousHand = hand.localRotation;
+                    float braceRate = isGuard ? 1f / SF4WuSwordForm.BraceSeconds : 1f / SF4WuSwordForm.LowerSeconds;
+                    brace = Mathf.MoveTowards(brace, isGuard ? 1f : 0f, safeDt * braceRate);
+                    poiseWeight = Mathf.MoveTowards(poiseWeight, isIdleOrWalk ? 1f : 0f, safeDt * 8f);
+                    artWeight = Mathf.MoveTowards(artWeight, isJodanWindup ? 1f : 0f, safeDt * 12f);
+                    mikiriWeight = Mathf.MoveTowards(mikiriWeight, isMikiri ? 1f : 0f, safeDt * 18f);
+                }
+
+                // 1. Subtle breathing cadence on top of the unified GLB idle/walk clip.
+                if (poiseWeight > 0.001f)
+                {
+                    float breath = Mathf.Sin(f.statePulseTime * 1.65f) * 1.4f;
+                    arm.localRotation *= Quaternion.Euler(breath * poiseWeight, 0f, 0f);
+                }
+
+                // 2. Unified "guard" GLB clip already drives the diagonal chest guard silhouette.
+                //    Add only crisp reactive blade-give on deflect recoil and tiny elbow brace.
+                float give = Mathf.Clamp(f.physicsRig != null ? f.physicsRig.ActiveWeaponDeflectDeg : 0f, -14f, 14f);
+                if (brace > 0.001f)
+                {
+                    float w = Mathf.SmoothStep(0f, 1f, brace);
+                    fore.localRotation *= Quaternion.Euler(-4f * w, 0f, 0f);
+                    hand.localRotation *= Quaternion.Euler(0f, give * 0.65f * w, 0f);
+                    if (freeArm != null && w > 0.05f)
+                    {
+                        freeArm.localRotation *= Quaternion.Euler(-4f * w, 6f * w, 0f);
+                    }
+                }
+
+                // 3. Gentle overhead Jodan accent for Ichimonji / Iaido windup (<= 8 deg).
+                if (artWeight > 0.001f)
+                {
+                    float w = Mathf.SmoothStep(0f, 1f, artWeight);
+                    arm.localRotation *= Quaternion.Euler(-8f * w, 3f * w, -4f * w);
+                    fore.localRotation *= Quaternion.Euler(-6f * w, 0f, 0f);
+                }
+
+                // 4. Gentle low forward Mikiri accent during forward step (<= 8 deg).
+                if (mikiriWeight > 0.001f)
+                {
+                    float w = Mathf.SmoothStep(0f, 1f, mikiriWeight);
+                    arm.localRotation *= Quaternion.Euler(6f * w, -6f * w, 0f);
+                }
+
+                // 5. Delta twist on top of authored WuView_biceps_twist_r / WuView_forearm_twist_r tracks.
+                if (Mathf.Abs(give) > 0.1f)
+                {
                     if (sleeve != null)
-                        sleeve.localRotation = Quaternion.AngleAxis(-.45f * Twist(previous),Vector3.up);
+                        sleeve.localRotation *= Quaternion.AngleAxis(-0.22f * give, Vector3.up);
                     if (cuff != null)
-                        cuff.localRotation = Quaternion.AngleAxis(.5f * (Twist(previousHand)+25f),Vector3.up);
-                    priorWorld = arm.rotation;
-                    priorFacing = f.Facing;
-                    tracking = true;
-                    return;
-                }
-                // Guard outcomes, airborne attacks and the ragdoll hand-off can
-                // skip normal clip blending. Limit only a discontinuous joint.
-                // Store local rotations so a flash step never twists the wrist.
-                float speed = Mathf.Clamp(dt * 60f, .25f, 1.5f);
-                if (tracking)
-                {
-                    fore.localRotation = Quaternion.RotateTowards(previousFore, fore.localRotation, 38f * speed);
-                    var target = hand.localRotation;
-                    hand.localRotation = Quaternion.RotateTowards(previousHand, target, 40f * speed);
-                    if (cuff != null)
-                        cuff.localRotation *= Quaternion.AngleAxis(.5f*Mathf.DeltaAngle(Twist(target),Twist(hand.localRotation)),Vector3.up);
-                }
-                previousHand=hand.localRotation;
-                previousFore=fore.localRotation;
-                // A riposte has only five ticks to clear the parry pose.
-                float limit = (fastCounter ? 54f : 43f) * speed;
-                float permitted = 1f - Mathf.Cos(limit*.5f*Mathf.Deg2Rad);
-                Vector3 origin = arm.position;
-                Vector3 point = blade.TransformPoint(new Vector3(-.2541094f, -.003329f, -1.5455f));
-                Vector3 h = hand.position;
-                var room = new CarrySpace(f, arm, blade, point);
-                if (room.Intrusion(arm.localRotation) <= 0f &&
-                    (!tracking || Quaternion.Angle(previous,arm.localRotation) <= limit)
-                    && point.y > .09f && (h.y < origin.y + .025f || point.y > h.y + .12f || origin.y < .82f))
-                {
-                    priorWorld=arm.rotation;
-                    priorFacing=f.Facing;
-                    previous=arm.localRotation;
-                    tracking=true;
-                    return;
-                }
-                Quaternion parent = arm.parent.rotation;
-                Quaternion local = arm.localRotation;
-                Quaternion inv = Quaternion.Inverse(arm.rotation);
-                Vector3 wristVec = inv * (h - origin);
-                Vector3 tipVec = inv * (point - origin);
-                Vector3 up = Quaternion.Inverse(parent) * Vector3.up;
-                var best = local;
-                float cost = float.MaxValue;
-                float start = Twist(local);
-                void Try(Quaternion q)
-                {
-                    float twist = Twist(q);
-                    q *= Quaternion.AngleAxis(Mathf.Clamp(twist,-66f,66f)-twist,Vector3.up);
-                    Vector3 axis = Quaternion.Inverse(q)*up;
-                    float yTip = Vector3.Dot(tipVec,axis);
-                    float yWrist = Vector3.Dot(wristVec,axis);
-                    float floorError = Mathf.Max(0f, .07f - origin.y - yTip);
-                    float carryError = origin.y < .82f ? 0f :
-                        Mathf.Max(0f, Mathf.Min(yWrist-.024f,.11f+yWrist-yTip));
-                    float distance = 1f - Mathf.Abs(Quaternion.Dot(q,local));
-                    float change = tracking ? 1f-Mathf.Abs(Quaternion.Dot(q,previous)) : 0f;
-                    float excess = Mathf.Max(0f,change-permitted);
-                    float value = 1200f*(floorError*floorError+carryError*carryError)
-                        +distance+.05f*change+520f*excess*excess;
-                    if (value >= cost) return;
-                    float intrusion = room.Intrusion(q);
-                    value += 3600f * intrusion * intrusion;
-                    if (value < cost) { cost=value; best=q; }
-                }
-                Try(local);
-                if (tracking)
-                {
-                    Try(previous);
-                    Try(Quaternion.RotateTowards(previous,local,limit));
-                }
-                // Coarse shoulder directions followed by a small local search.
-                Vector3 tangent = Vector3.Cross(up,Mathf.Abs(up.x)<.8f ? Vector3.right : Vector3.forward).normalized;
-                for (int n=0;n<16;n++)
-                {
-                    float a=n*Mathf.PI/8f;
-                    Vector3 axis = tangent*Mathf.Cos(a) + Vector3.Cross(up,tangent)*Mathf.Sin(a);
-                    for (int angle=10;angle<=120;angle+=10)
-                    {
-                        Quaternion swing=Quaternion.AngleAxis(angle,axis);
-                        Try(swing*local);
-                        if (tracking && angle<=70) Try(swing*previous);
-                    }
-                }
-                for(float d=12f;d>=.35f;d*=.5f)
-                {
-                    var q=best;
-                    for(int j=0;j<3;j++)
-                    {
-                        Vector3 axis=j==0 ? Vector3.right : j==1 ? Vector3.forward : Vector3.up;
-                        Try(q*Quaternion.AngleAxis(d,axis));
-                        Try(q*Quaternion.AngleAxis(-d,axis));
-                    }
-                }
-                previous = best;
-                tracking = true;
-                arm.localRotation = best;
-                priorWorld=arm.rotation;
-                priorFacing=f.Facing;
-                if (sleeve != null)
-                    sleeve.localRotation *= Quaternion.AngleAxis(-.45f*Mathf.DeltaAngle(start,Twist(best)), Vector3.up);
-            }
-
-            // Keep the exact contact spring for simulation. In a light body
-            // hit the three-step clip blend finishes before the sword arm
-            // can absorb the chest turn. Follow the same pose over eight
-            // steps, starting from the last frozen sample. No extra impulse.
-            struct HitJoint
-            {
-                Quaternion held, source, displayed;
-                Transform joint;
-
-                public void Capture(Transform node, bool world = false)
-                {
-                    if (node != null) held = world ? node.rotation : node.localRotation;
+                        cuff.localRotation *= Quaternion.AngleAxis(0.32f * give, Vector3.up);
                 }
 
-                public void Follow(Transform node, float weight, bool world = false)
-                {
-                    if (node == null) return;
-                    joint = node;
-                    source = node.localRotation;
-                    if (world) node.rotation = Quaternion.Slerp(node.rotation, held, weight);
-                    else node.localRotation = Quaternion.Slerp(source, held, weight);
-                    displayed = node.localRotation;
-                }
-
-                public void Aim(Quaternion world)
-                {
-                    if (joint == null) return;
-                    joint.rotation = world;
-                    displayed = joint.localRotation;
-                }
-
-                public void Restore()
-                {
-                    // A fresh clip sample may already have replaced this pose.
-                    if (joint != null && Mathf.Abs(Quaternion.Dot(joint.localRotation, displayed)) > .999999f)
-                        joint.localRotation = source;
-                    joint = null;
-                }
-            }
-
-            HitJoint hitSpine, hitChest, hitArm, hitSleeve, hitHand;
-            HitJoint hitFreeArm, hitFreeFore, hitFreeHand;
-            float hitFacing, followTime;
-            bool showingHit;
-
-            public void RestoreHit()
-            {
-                if (!showingHit) return;
-                showingHit = false;
-                hitSpine.Restore();
-                hitChest.Restore();
-                hitArm.Restore();
-                hitHand.Restore();
-                hitSleeve.Restore();
-                hitFreeArm.Restore();
-                hitFreeFore.Restore();
-                hitFreeHand.Restore();
-            }
-
-            public void FollowHit(SF4FighterController f, float dt)
-            {
-                if (!f.UseCourtGuard || f.StunTicks <= 0 || f.recoilZone != 1 ||
-                    f.spineBone == null || f.chestBone == null || f.spineBone == f.chestBone ||
-                    f.CurrentMove != MoveId.None || f.desiredLocomotionClip != "hit" ||
-                    f.IsGuarding || f.CourtBladeRecoil || f.transform.position.y > .04f ||
-                    f.IsGrappleVictim || f.IsDefeatedNow || f.KnockdownTicks > 0 || f.introPoseActive)
-                {
-                    hitFacing = 0f;
-                    return;
-                }
-                if (f.hitStopFrozenNow)
-                {
-                    followTime = 0f;
-                    hitFacing = f.Facing;
-                    // The hips and planted legs retain their own motion.
-                    hitSpine.Capture(f.spineBone, true);
-                    hitChest.Capture(f.chestBone);
-                    hitArm.Capture(arm);
-                    hitHand.Capture(hand);
-                    hitSleeve.Capture(sleeve);
-                    hitFreeArm.Capture(freeArm);
-                    hitFreeFore.Capture(freeFore);
-                    hitFreeHand.Capture(freeHand);
-                    return;
-                }
-                const float catchUp = 8f / 60f, settle = 14f / 60f;
-                followTime += Mathf.Clamp(dt, 0f, .035f);
-                if (hitFacing * f.Facing <= 0f || followTime >= 23f/60f)
-                {
-                    hitFacing = 0f;
-                    return;
-                }
-                // The target is already part-way through its clip blend.
-                // Compensate for that blend rather than easing the pose twice.
-                float clip = Mathf.SmoothStep(0f, 1f, followTime / f.poseBlendDuration);
-                float progress = Mathf.SmoothStep(0f, 1f, followTime / catchUp);
-                float weight = clip > 0f ? 1f - Mathf.Clamp01(progress / clip) : 1f;
-                showingHit = true;
-                hitSpine.Follow(f.spineBone, weight, true);
-                hitChest.Follow(f.chestBone, weight);
-                hitArm.Follow(arm, weight);
-                hitSleeve.Follow(sleeve, weight);
-                // The unarmed hand must travel with this chest turn. Advancing
-                // the original short clip here lets it cut across the hilt.
-                hitFreeArm.Follow(freeArm, weight);
-                hitFreeFore.Follow(freeFore, weight);
-                hitFreeHand.Follow(freeHand, weight);
-                // Keep the hand just ahead of the recoiling chest. The point
-                // retains its line as the shoulder yields. Restore both local
-                // channels before the next combat sample, including on turn.
-                // Retract the empty sleeve with the ribs. The initial lift
-                // clears the hip, then the arm settles past the guard.
-                float ticks = 60f * followTime;
-                if (freeArm != null)
-                {
-                    float fold = Mathf.Clamp01(Mathf.Min(ticks,23f-ticks)/6f);
-                    float lift = 7f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(ticks/6f));
-                    var bend = new Vector3(-33f*f.Facing*fold,-29f*fold,(8f*fold+lift)*f.Facing);
-                    hitFreeArm.Aim(Quaternion.AngleAxis(bend.magnitude,bend)*freeArm.rotation);
-                }
-                if (arm != null && hand != null && followTime < settle)
-                {
-                    hitHand.Follow(hand, 0f);
-                    Quaternion line = hand.rotation;
-                    float lead = Mathf.Sin(Mathf.PI * followTime / settle);
-                    Vector3 axis = new Vector3(-1.13f*f.Facing, -7.08f, 5.89f*f.Facing);
-                    hitArm.Aim(Quaternion.AngleAxis(axis.magnitude * lead * lead,axis) * arm.rotation);
-                    hitHand.Aim(line);
-                }
-            }
-
-            void RestoreShoulder()
-            {
-                RemoveFreeFold();
-                freeFold = stepFold = recoilReturn = openHandTurn = stepExit = 0f;
-                carryBladeHome = usedStepCut = stepToCross = false;
-                if (arm != null && (restWeight > 0f || cutDrop > 0f || socketGuided)) arm.localPosition = swordSocket;
-                lowPass = linkedLift = socketGuided = false;
-                lineWeight = restWeight = cutDrop = 0f;
-                lastFormMove = MoveId.None;
-                releaseSeconds = 0f;
-                turningFromCross = riseFromReady = false;
-                startingCut = MoveId.None;
+                lastMove = f.CurrentMove;
             }
 
             public void Reset()
             {
-                RestoreHit();
-                hitFacing = 0f;
-                RestoreShoulder();
-                throwRecovery = pivotExit = guardFold = 0f;
-                bracedFinish = bracedLow = LeavingRise = highGuardExit = false;
-                stepRecovery = stepSettle = 0f;
-                settlingDash = MoveId.None;
-                leavingCarry = frontActive = false;
-                tracking=false;
-                finisherReturn=0f;
-                if (freeArm!=null && retraction>0f) freeArm.localPosition=freeSocket;
-                retraction=0f;
+                brace = poiseWeight = artWeight = mikiriWeight = recoilReturn = 0f;
+                LeavingFinisher = LeavingRise = usedStepCut = false;
+                lastMove = MoveId.None;
             }
 
             public float Contact(string key)
             {
-                if (blade == null) return 0f;
+                if (blade == null || clips == null) return 0f;
                 WuClip clip = key switch
                 {
                     "light1" => clips.light1, "light2" => clips.light2,
@@ -6548,18 +5510,34 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                     : "");
 
             // STRICT 2-PASS PRIORITY: weapon_socket_r ALWAYS wins over parent hand_r (fixes ~92-110 deg off-axis weapon trails!)
+            // On dual-tree rigs (e.g. DuelChar_wuYong.glb), live skinned WuView_* bones always take priority over legacy nodes.
             Transform exactRightWeapon = null;
+            Transform wvRightWeapon = null;
             Transform socketRightWeapon = null;
+            Transform wvRightHand = null;
             Transform fallbackRightHand = null;
             Transform exactLeftWeapon = null;
+            Transform wvLeftWeapon = null;
             Transform socketLeftWeapon = null;
+            Transform wvLeftHand = null;
             Transform fallbackLeftHand = null;
+            Transform wvUpperArmL = null, wvForearmL = null, wvUpperArmR = null, wvForearmR = null, wvBicepsTwistR = null;
             Transform fallbackKneeLeft = null;
             Transform fallbackKneeRight = null;
 
             foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
             {
                 string n = t.name.ToLowerInvariant();
+                if (n == "wuview_arm_l") wvUpperArmL = t;
+                else if (n == "wuview_forearm_l") wvForearmL = t;
+                else if (n == "wuview_hand_l") wvLeftHand = t;
+                else if (n == "wuview_arm_r") wvUpperArmR = t;
+                else if (n == "wuview_forearm_r") wvForearmR = t;
+                else if (n == "wuview_hand_r") wvRightHand = t;
+                else if (n == "wuview_biceps_twist_r") wvBicepsTwistR = t;
+                else if (n == "wuview_weapon_r") wvRightWeapon = t;
+                else if (n == "wuview_weapon_l") wvLeftWeapon = t;
+
                 if (cache.pelvisBone == null && (n == "pelvis" || n == "hips")) cache.pelvisBone = t;
                 if (cache.scapularLeftBone == null && n == "scapular_l") cache.scapularLeftBone = t;
                 if (cache.scapularRightBone == null && n == "scapular_r") cache.scapularRightBone = t;
@@ -6585,19 +5563,27 @@ public Transform RightWeaponTransform => weaponBaseBone != null ? weaponBaseBone
                 if (cache.footLeftBone == null && (n == "foot_l" || n == "foot.l" || n == "leftfoot")) cache.footLeftBone = t;
 
                 if (!string.IsNullOrEmpty(requestedRightBone) && n == requestedRightBone) exactRightWeapon = t;
+                if (!string.IsNullOrEmpty(requestedRightBone) && n == "wuview_" + requestedRightBone) wvRightWeapon = t;
                 if (socketRightWeapon == null && (n == "weapon_socket_r" || n == "weapon_r")) socketRightWeapon = t;
                 if (fallbackRightHand == null && (n == "hand_r" || n == "hand.r" || n == "righthand")) fallbackRightHand = t;
 
                 if (!string.IsNullOrEmpty(requestedLeftBone) && n == requestedLeftBone) exactLeftWeapon = t;
+                if (!string.IsNullOrEmpty(requestedLeftBone) && n == "wuview_" + requestedLeftBone) wvLeftWeapon = t;
                 if (socketLeftWeapon == null && (n == "weapon_socket_l" || n == "weapon_l")) socketLeftWeapon = t;
                 if (fallbackLeftHand == null && (n == "hand_l" || n == "hand.l" || n == "lefthand")) fallbackLeftHand = t;
             }
+            if (wvUpperArmL != null) cache.upperArmLeftBone = wvUpperArmL;
+            if (wvForearmL != null) cache.forearmLeftBone = wvForearmL;
+            if (wvLeftHand != null) cache.handLeftBone = wvLeftHand;
+            if (wvUpperArmR != null) cache.upperArmRightBone = wvUpperArmR;
+            if (wvForearmR != null) cache.forearmRightBone = wvForearmR;
+            if (wvBicepsTwistR != null) cache.bicepsTwistRightBone = wvBicepsTwistR;
             if (cache.spineBone == null) cache.spineBone = cache.chestBone;
             if (cache.kneeLeftBone == null) cache.kneeLeftBone = fallbackKneeLeft;
             if (cache.kneeRightBone == null) cache.kneeRightBone = fallbackKneeRight;
 
-            cache.weaponBaseBone = exactRightWeapon ?? socketRightWeapon ?? fallbackRightHand;
-            cache.leftWeaponBaseBone = exactLeftWeapon ?? (isBeast ? fallbackLeftHand : (Hero == HeroId.LiuQuanwei ? (fallbackLeftHand ?? socketLeftWeapon) : socketLeftWeapon));
+            cache.weaponBaseBone = wvRightWeapon ?? exactRightWeapon ?? socketRightWeapon ?? wvRightHand ?? fallbackRightHand;
+            cache.leftWeaponBaseBone = wvLeftWeapon ?? exactLeftWeapon ?? (isBeast ? (wvLeftHand ?? fallbackLeftHand) : (Hero == HeroId.LiuQuanwei ? (wvLeftHand ?? fallbackLeftHand ?? socketLeftWeapon) : socketLeftWeapon));
 
             if (cache.weaponBaseBone != null)
             {

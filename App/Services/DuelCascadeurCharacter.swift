@@ -211,20 +211,20 @@ final class DuelCascadeurCharacterAsset {
         "pelvis", "Pelvis", "hips", "Hips", "mixamorig:Hips", "Bip001 Pelvis", "J_Bip_C_Hips"
     ]
     static let rightHandCandidates = [
-        "weapon_socket_r", "weapon_r", "Weapon_R", "RightHand", "mixamorig:RightHand",
-        "hand_r", "hand.R", "Hand_R", "R_Hand", "Bip001 R Hand", "J_Bip_R_Hand", "wrist_r", "Wrist_R"
+        "WuView_weapon_r", "weapon_socket_r", "weapon_r", "Weapon_R", "RightHand", "mixamorig:RightHand",
+        "WuView_hand_r", "hand_r", "hand.R", "Hand_R", "R_Hand", "Bip001 R Hand", "J_Bip_R_Hand", "wrist_r", "Wrist_R"
     ]
     static let leftHandCandidates = [
-        "hand_l", "hand.L", "Hand_L", "L_Hand", "LeftHand", "mixamorig:LeftHand",
-        "Bip001 L Hand", "J_Bip_L_Hand", "wrist_l", "Wrist_L", "weapon_socket_l", "weapon_l", "Weapon_L"
+        "WuView_hand_l", "hand_l", "hand.L", "Hand_L", "L_Hand", "LeftHand", "mixamorig:LeftHand",
+        "Bip001 L Hand", "J_Bip_L_Hand", "wrist_l", "Wrist_L", "WuView_weapon_l", "weapon_socket_l", "weapon_l", "Weapon_L"
     ]
     static let rightForearmCandidates = [
-        "forearm_r", "Forearm_R", "forearm.R", "RightForeArm", "mixamorig:RightForeArm",
-        "Bip001 R Forearm", "J_Bip_R_LowerArm", "hand_r", "Hand_R"
+        "WuView_forearm_r", "forearm_r", "Forearm_R", "forearm.R", "RightForeArm", "mixamorig:RightForeArm",
+        "Bip001 R Forearm", "J_Bip_R_LowerArm", "WuView_hand_r", "hand_r", "Hand_R"
     ]
     static let leftForearmCandidates = [
-        "forearm_l", "Forearm_L", "forearm.L", "LeftForeArm", "mixamorig:LeftForeArm",
-        "Bip001 L Forearm", "J_Bip_L_LowerArm", "hand_l", "Hand_L"
+        "WuView_forearm_l", "forearm_l", "Forearm_L", "forearm.L", "LeftForeArm", "mixamorig:LeftForeArm",
+        "Bip001 L Forearm", "J_Bip_L_LowerArm", "WuView_hand_l", "hand_l", "Hand_L"
     ]
     static let leftFootCandidates = [
         "LeftFoot", "mixamorig:LeftFoot", "foot_l", "foot.L", "Foot_L", "L_Foot", "Bip001 L Foot", "J_Bip_L_Foot"
@@ -2741,24 +2741,15 @@ final class DuelCascadeurCharacterInstance {
         } else {
             sample(.idle, progress: progress, into: &pose, alternate: false)
             sanitizeRigPose(&pose, role: .idle, model: asset.model)
-            if let lift = lobbyLift, let upper = wuSalute.first {
-                // Rotate the shoulder socket along the clavicle's original
-                // radius, starting from the newly sampled idle each frame.
-                let settle = simd_quatf(angle: -23 * Float.pi / 180, axis: SIMD3<Float>(0, 0, 1))
-                pose.translation[upper.index] = settle.act(pose.translation[upper.index])
-                for joint in wuSalute {
-                    pose.rotation[joint.index] = simd_slerp(joint.rest, joint.lift, lift)
+            if let lift = lobbyLift, lift > 0.001, !wuSalute.isEmpty {
+                // Gentle local-space blade salute lift on top of the unified GLB idle pose.
+                let w = max(0, min(1, lift))
+                let armIdx = wuSalute[0].index
+                pose.rotation[armIdx] = pose.rotation[armIdx] * simd_quatf(angle: -0.22 * w, axis: SIMD3<Float>(1, 0, 0))
+                if wuSalute.count > 1 {
+                    let foreIdx = wuSalute[1].index
+                    pose.rotation[foreIdx] = pose.rotation[foreIdx] * simd_quatf(angle: -0.18 * w, axis: SIMD3<Float>(1, 0, 0))
                 }
-                if let grip = wuLobbyGrip {
-                    // Blade points down local -Z. Seat the hilt nearer the
-                    // guard using the freshly sampled socket on every frame.
-                    let seat = SIMD3<Float>(0, 0, 0.053)
-                    pose.translation[grip.socket] += pose.rotation[grip.socket].act(seat)
-                    let curl = simd_quatf(angle: 9 * Float.pi / 180, axis: SIMD3<Float>(0, 0, 1))
-                    pose.rotation[grip.thumb] = asset.model.restPose.rotation[grip.thumb] * curl
-                }
-            } else {
-                for joint in wuSalute { pose.rotation[joint.index] = joint.portrait }
             }
             for nodeIndex in asset.model.animated {
                 instance.nodes[nodeIndex].simdTransform = pose.transform(nodeIndex)

@@ -5386,6 +5386,8 @@ struct DuelWeaponControls: UIViewRepresentable {
         mix(catchState.recovering ? 1 : 0)
         mix(replyTicks)
         mix(finisher ? 1 : 0)
+        mix(snap?.p2PerilousKind ?? 0)
+        mix(snap?.p2PerilousSeq ?? 0)
         mix(catchState.tenths)
         mix(1001) // Distinguish Unity mode from SceneKit mode
         switch hero {
@@ -5458,12 +5460,12 @@ struct DuelWeaponControls: UIViewRepresentable {
         var dynamicWeaponProgress: CGFloat = 1.0
         if !matchOver {
             if finisher {
-                dynamicWeaponBadge = "处决"
-                dynamicWeaponDesc = "敌方架势崩解，靠近按武器处决"
+                dynamicWeaponBadge = "忍杀"
+                dynamicWeaponDesc = "敌方崩架！靠近按武器发动「忍杀」处决"
                 dynamicWeaponAccent = legionCrimsonGold
             } else if replyTicks > 0 {
                 let art = DuelCourtArt.route(hero)
-                dynamicWeaponBadge = art.name
+                dynamicWeaponBadge = "反斩"
                 dynamicWeaponDesc = "弹刀成功，按武器追击。\(art.name) · \(art.effect)"
                 dynamicWeaponAccent = shadowIceCyan
                 dynamicWeaponProgress = CGFloat(replyTicks) / 24
@@ -5501,41 +5503,46 @@ struct DuelWeaponControls: UIViewRepresentable {
             badgeText: dynamicWeaponBadge
         ), for: .weapon)
 
+        let p2Perilous = courtRules ? (snap?.p2PerilousKind ?? 0) : 0
+        let stompCue = !matchOver && p2Perilous == 2
         let kickWakeupActive = wakeupReady && !matchOver
         view.setState(.init(
             enabled: !matchOver,
             ready: !matchOver,
-            description: kickWakeupActive ? "倒地受身反击踢就绪！" : "八方向踢击 / 破防突踢",
-            accessibilityLabel: kickWakeupActive ? "起身反击踢" : "八方向踢击",
-            accentColor: kickWakeupActive ? monkeyGold : nil,
+            description: stompCue ? "危·下扫！起跳按踢踏首破势" : (kickWakeupActive ? "倒地受身反击踢就绪！" : "八方向踢击 / 破防突踢"),
+            accessibilityLabel: stompCue ? "踏首破势" : (kickWakeupActive ? "起身反击踢" : "八方向踢击"),
+            accentColor: stompCue ? iaidoGold : (kickWakeupActive ? monkeyGold : nil),
             progress: 1.0,
-            badgeText: kickWakeupActive ? "起身踢" : "踢技"
+            badgeText: stompCue ? "踩头!" : (kickWakeupActive ? "起身踢" : "踢技")
         ), for: .kick)
 
         if courtRules {
-            // This slot uses normal movement recovery, never the ranged cooldown.
+            let mikiriCue = !matchOver && p2Perilous == 1
+            // Step / Mikiri Counter slot (zero cooldown).
             view.setState(.init(
                 enabled: !matchOver,
                 ready: !matchOver,
-                description: "轻按前冲，按住后方向再点按可后撤",
-                accessibilityLabel: "探步",
+                description: mikiriCue ? "危·突刺！前+垫步发动看破踩刀" : "轻按前冲垫步 / 迎击突刺看破",
+                accessibilityLabel: mikiriCue ? "看破踩刀" : "垫步看破",
                 accentColor: matchOver ? nil : iaidoGold,
                 progress: 1,
-                badgeText: "探步"
+                badgeText: mikiriCue ? "看破!" : "垫步"
             ), for: .ranged)
 
-            let available = !matchOver && catchState.ready
-            let enhanced = available && catchState.enhanced
+            let mortalReady = !matchOver && energy >= 50
+            let artCd = catchState.cooldown
+            let artReady = !matchOver && (mortalReady || artCd == 0)
+            let artProgress: CGFloat = mortalReady ? 1.0 : (1.0 - CGFloat(min(28, artCd)) / 28.0)
             view.setState(.init(
                 enabled: !matchOver,
-                ready: available,
-                description: catchState.hint,
-                accessibilityLabel: enhanced ? "强化接刃" : "接刃",
-                accentColor: available ? shadowIceCyan : nil,
-                progress: 1 - CGFloat(min(65, catchState.cooldown)) / 65,
-                badgeText: catchState.badge,
-                ultimateReady: enhanced,
-                ultimateAccent: enhanced ? iaidoGold : nil
+                ready: artReady,
+                description: mortalReady ? "中性:一文字 / 前或下+影:不死斩" : "流派战技 · 一文字（回势重劈）",
+                accessibilityLabel: mortalReady ? "不死斩" : "一文字",
+                accentColor: mortalReady ? legionCrimsonGold : (artReady ? shadowIceCyan : nil),
+                progress: artProgress,
+                badgeText: mortalReady ? "不死斩" : "一文字",
+                ultimateReady: mortalReady,
+                ultimateAccent: mortalReady ? legionCrimsonGold : nil
             ), for: .shadow)
             return
         }
