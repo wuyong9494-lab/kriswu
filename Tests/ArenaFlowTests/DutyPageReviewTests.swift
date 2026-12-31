@@ -108,6 +108,49 @@ final class DutyPageReviewTests: XCTestCase {
         add(ready)
     }
 
+    func testAnnualRotationAndTelemetryOrdering() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-screen", "year", "-rails.testDomain", UUID().uuidString]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.navigationBars["全年统计"].waitForExistence(timeout: 18))
+        let first = app.buttons["year.rotation.row.0"]
+        scrollToDutyControl(first, in: app)
+        XCTAssertTrue(first.label.contains("遥测"))
+        XCTAssertTrue(first.label.contains("没排岗位"))
+        let group = XCTAttachment(screenshot: app.screenshot())
+        group.name = "annual-rotation-metrics"
+        group.lifetime = .keepAlways
+        add(group)
+        let collapse = app.buttons["year.rotation.toggle"]
+        scrollToDutyControl(collapse, in: app)
+        collapse.tap()
+        let sort = app.buttons["year.all.sort"]
+        scrollToDutyControl(sort, in: app)
+        sort.tap()
+        let metric = app.buttons["遥测"].firstMatch
+        XCTAssertTrue(metric.waitForExistence(timeout: 8))
+        metric.tap()
+        let applied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "遥测"), object: sort)
+        XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: 8), .completed)
+        let row = app.buttons["year.all.row.0"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let before = row.label
+        let direction = app.buttons["year.all.direction"]
+        XCTAssertEqual(direction.value as? String, "降序")
+        direction.tap()
+        let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "升序"), object: direction)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed)
+        XCTAssertNotEqual(row.label, before)
+        let people = XCTAttachment(screenshot: app.screenshot())
+        people.name = "annual-all-telemetry"
+        people.lifetime = .keepAlways
+        add(people)
+        scrollToDutyControl(row, in: app)
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "手动改")).firstMatch.waitForExistence(timeout: 8))
+    }
+
     func testMissionGlobeShowsSimulationWithoutImport() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }

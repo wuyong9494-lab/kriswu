@@ -5,7 +5,6 @@ struct WorkloadView: View {
     var embedded: Bool = false
     var onExportChange: ((StatsHubExport) -> Void)? = nil
     @EnvironmentObject private var store: AppStore
-    @Environment(\.dynamicTypeSize) private var textSize
     @State private var year = DayKey.today.year
     @State private var month = DayKey.today.month
     @State private var reading = false
@@ -17,35 +16,9 @@ struct WorkloadView: View {
         "\(year)-\(month)-\(store.dataRevision)-\(DayKey.today)"
     }
     @State private var toolIndex: Int?
-    @State private var sort: Sort = .work
+    @State private var order = DutyWorkloadOrder(pinMe: true)
     @State private var query = ""
     @FocusState private var searchFocused: Bool
-
-    /// 名单怎么排
-    enum Sort: String, CaseIterable, Identifiable {
-        case work = "工作量", present = "上班天数", rest = "待休", holiday = "节假日上班", name = "姓名"
-        var id: String { rawValue }
-    }
-
-    /// 按选的方式排好；搜索时支持中文或拼音；我自己固定在最前面
-    private func people(_ report: AppStore.Workload) -> [PersonWorkload] {
-        let zh = Locale(identifier: "zh_CN")
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rest = store.settings.restBalance
-        func byName(_ a: PersonWorkload, _ b: PersonWorkload) -> Bool { a.name.compare(b.name, locale: zh) == .orderedAscending }
-        func value(_ p: PersonWorkload) -> Int {
-            switch sort {
-            case .work: return p.workDays
-            case .present: return p.presentDays
-            case .rest: return rest[p.name] ?? Int.min
-            case .holiday: return p.holidayWorkedDays
-            case .name: return 0
-            }
-        }
-        let list = report.people.filter { q.isEmpty || PinyinMatcher.matches(name: $0.name, query: q) }
-            .sorted { a, b in value(a) != value(b) ? value(a) > value(b) : byName(a, b) }
-        return list.filter { store.isMe($0.name) } + list.filter { !store.isMe($0.name) }
-    }
 
     private var tools: [ToolGrid.Item] {
         [
@@ -82,7 +55,7 @@ struct WorkloadView: View {
         let canGoForward = (year, month) < (today.year, today.month)
         let request = period
         let report = (loadedPeriod == request ? result : nil) ?? AppStore.Workload(days: [], people: [], text: "")
-        let matches = people(report)
+        let matches = order.members(report.people, store: store, query: query)
         listContent(report: report, matches: matches, canGoForward: canGoForward)
             .scrollDismissesKeyboard(.immediately)
             .task(id: request) {
@@ -163,7 +136,7 @@ struct WorkloadView: View {
                 AppEmptyStateCard(icon: "calendar", title: "本月暂无已读取的排班", message: "可切换月份或在下方「补读电脑版历史排班」补读历史排班。")
                     .listRowBackground(Color.clear)
             }
-            GroupAttendanceSection(people: report.people)
+            GroupAttendanceSection(people: report.people, days: report.days, query: query, scope: "month.rotation")
             Section {
                 NavigationLink {
                     DutyBurdenView()
@@ -284,9 +257,8 @@ struct WorkloadView: View {
                             }
                         }
                     }
-                    Picker("排序", selection: $sort) {
-                        ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
-                    }
+                    DutyWorkloadSortBar(order: $order, people: report.people, count: matches.count,
+                                        scope: "month.all", allowPin: true)
                 } footer: {
                     if !query.isEmpty {
                         Text("筛选出 \(matches.count) / \(report.people.count) 人 · 分享与导出仍包含全员")
@@ -301,50 +273,16 @@ struct WorkloadView: View {
                     searchFocused = false
                 }
             }
-            ForEach(matches, id: \.name) { person in
+            ForEach(Array(matches.enumerated()), id: \.element.name) { index, person in
                 Section {
-                    NavigationLink {
-                        WorkloadDetailView(name: person.name, days: report.days)
-                    } label: {
-                        let layout = textSize >= .xLarge
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
-                            : AnyLayout(HStackLayout(spacing: 6))
-                        layout {
-                            Avatar(name: person.name, size: 30)
-                            Text(person.name)
-                                .font(.headline)
-                                .foregroundStyle(store.isMe(person.name) ? Color.accentColor : Color.primary)
-                            if let rest = store.settings.restBalance[person.name] {
-                                Text("待休 \(rest)")
-                                    .font(.caption)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background((rest < 0 ? DS.Palette.danger : DS.Palette.success).opacity(0.18), in: Capsule())
-                                    .foregroundStyle(rest < 0 ? DS.Palette.danger : DS.Palette.success)
-                            }
-                            if textSize < .xLarge { Spacer() }
-                            WorkPresentPair(work: person.workDays, present: person.presentDays)
-                        }
+                    DutyWorkloadMemberRow(person: person, order: order, days: report.days, scope: "month.all",
+                                          index: index, includeBalance: true)
+                    if !person.posts.isEmpty {
+                        FlowChips(items: AppStore.sortedPosts(person).map { (text: "\($0.post) ×\($0.count)", raw: $0.post) })
                     }
-                    Text(summary(person))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    FlowChips(items: AppStore.sortedPosts(person).map { (text: "\($0.post) ×\($0.count)", raw: $0.post) })
                 }
             }
         }
-    }
-
-    /// 「值班 2 · 日常 8 · 休息 3 · 节假日放假 7」：只写不是 0 的（节假日上班和节假日放假分开算，不是其中的一部分）
-    private func summary(_ p: PersonWorkload) -> String {
-        let parts: [(label: String, value: Int, note: String)] = [
-            ("值班", p.dutyDays, ""), ("值班调休", p.dutyRestDays, ""),
-            ("日常", p.regularDays, p.blankWorkDays > 0 ? "（其中没排岗位 \(p.blankWorkDays)）" : ""), ("出差", p.tripDays, ""),
-            ("上班", p.attendanceDays, "（不算工作量）"), ("休息", p.offDays, ""), ("节假日放假", p.holidayDays, ""),
-            ("没排班", p.unassignedDays, ""), ("节假日上班", p.holidayWorkedDays, ""),
-        ]
-        let shown = parts.filter { $0.value > 0 }.map { "\($0.label) \($0.value)\($0.note)" }
-        return shown.isEmpty ? "这个月没有记录" : shown.joined(separator: " · ")
     }
 
     private func move(_ delta: Int) {
@@ -563,40 +501,5 @@ struct RotationMembersView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("没排班不算上班的人")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-
-/// 轮组别的人单独看：上了多少天班，其中多少天网站上没给排岗位（没排岗位、没写休息照常算上班、算工作量）
-struct GroupAttendanceSection: View {
-    @EnvironmentObject private var store: AppStore
-    let people: [PersonWorkload]
-
-    var body: some View {
-        let zh = Locale(identifier: "zh_CN")
-        let members = people.filter(\.isGroupMember).sorted { a, b in
-            a.presentDays != b.presentDays ? a.presentDays > b.presentDays : a.name.compare(b.name, locale: zh) == .orderedAscending
-        }
-        if !members.isEmpty {
-            Section {
-                ForEach(members, id: \.name) { p in
-                    HStack {
-                        Text(p.name)
-                            .foregroundStyle(store.isMe(p.name) ? Color.accentColor : Color.primary)
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text("上班 \(p.presentDays) 天").font(.body.monospacedDigit())
-                            Text("其中没排班 \(p.blankWorkDays) 天")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(p.blankWorkDays > 0 ? Color.orange : Color.secondary)
-                        }
-                    }
-                }
-            } header: {
-                Text("轮组别的人（\(members.count) 人）")
-            } footer: {
-                Text("上班天数 = 工作量 + 假期里值完遥测后休息的那天。「没排班」是工作日网站上没给排岗位、也没写休息的日子：照常算上班、算工作量，这里单独数出来。谁轮组别看「人员档案」，没建档案的按最近三个月的排班认。")
-            }
-        }
     }
 }

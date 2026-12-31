@@ -91,6 +91,7 @@ KINDS = {
 }
 # Independent layout states rendered without a sheet or navigation link.
 STATES = {
+    'YearStatsView':['轮组别的人','全员 → 选择类别','全员 → 具体岗位','全员 → 切换升降序','搜索成员'],
     'DutyGlobeView':['模拟数据','本机星历与地面站','星历导入及错误','时间轴与可见圈','数传计划定位'],
     'DutyPlannerView':['时间线','换班推演','交接稿','问班表'],
     'DepartmentToolDetail':['本机登记','离线空表及回执','测试链接','历史版本','审批及统计','导出 Excel'],
@@ -307,13 +308,16 @@ CHANGES.update({
     'MemberScheduleView':'排班覆盖区间和共同休息日',
     'SwapHelperView':'核对原记录及更改还班',
     'FairnessView':'周月范围和工作量',
-    'WorkloadView':'成员筛选计数与重置',
+    'WorkloadView':'月度全员与轮组成员明细、具体岗位和十四种分类排序',
     'WorkloadDetailView':'工作量明细布局',
     'RotationMembersView':'粘贴名单去重预览',
     'PeopleProfilesView':'角色确认进度与推断说明',
     'PersonProfileView':'标明生效日期',
     'TodayLayoutView':'卡片顺序与读屏动作',
-    'YearStatsView':'年度成员检索',
+    'YearStatsView':'轮组和全员共用明细、逐日核对、独立分类与岗位排序',
+    'GroupAttendanceSection':'轮组明细、折叠与独立排序',
+    'DutyWorkloadMemberRow':'同一份工作量结果展示各类天数，点入日明细',
+    'DutyWorkloadSortBar':'按类别或具体岗位升降序',
     'MultiYearStatsView':'跨年选择器自适应',
     'PassPlanView':'数传选项自适应',
     'ImportView':'导入失败保留当前内容',

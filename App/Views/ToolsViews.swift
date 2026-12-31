@@ -734,6 +734,7 @@ struct YearStatsView: View {
     @EnvironmentObject private var store: AppStore
     @State private var year = DayKey.today.year
     @State private var query = ""
+    @State private var order = DutyWorkloadOrder()
     @State private var file: DutyCSVFile?
     @State private var report: AppStore.Workload?
 
@@ -745,7 +746,7 @@ struct YearStatsView: View {
 
     var body: some View {
         let report = self.report ?? AppStore.Workload(days: [], people: [], text: "")
-        let matches = report.people.filter { PinyinMatcher.matches(name: $0.name, query: query) }
+        let matches = order.members(report.people, store: store, query: query)
         List {
             Section {
                 PeriodPager(title: "\(String(year))年全年", canGoForward: year < DayKey.today.year,
@@ -784,34 +785,22 @@ struct YearStatsView: View {
                     ExpandableText(text: "统计 \(report.days.first!.dateText) – \(report.days.last!.dateText) 共 \(report.days.count) 天（只算到今天），规则和每月统计一样。前面缺的月份点上面的按钮，用电脑版「值班查看」一周周往前翻着读（翻几十周要 1–2 分钟，读的时候别离开 App）。")
                 }
             }
-            GroupAttendanceSection(people: report.people)
-            if !query.isEmpty && !report.people.isEmpty {
-                LabeledContent("成员筛选", value: "\(matches.count) / \(report.people.count) 人")
-                if matches.isEmpty { Button("清除搜索") { query = "" } }
-            }
-            ForEach(matches, id: \.name) { p in
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    HStack(alignment: .center) {
-                        Avatar(name: p.name, size: 30)
-                        Text(p.name).font(DS.Font.headline)
-                            .foregroundStyle(store.isMe(p.name) ? DS.Palette.accent : Color.primary)
-                        Spacer()
-                        WorkPresentPair(work: p.workDays, present: p.presentDays)
+            GroupAttendanceSection(people: report.people, days: report.days, query: query, scope: "year.rotation")
+            if !report.people.isEmpty {
+                Section {
+                    DutyWorkloadSortBar(order: $order, people: report.people, count: matches.count, scope: "year.all")
+                    if matches.isEmpty {
+                        Button("清除搜索") { query = "" }
                     }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: DS.Space.xxs) {
-                            Chip(text: "遥测 \(p.dutyDays)", color: DS.Palette.accent)
-                            Chip(text: "节假日上班 \(p.holidayWorkedDays)", color: .secondary)
-                            Chip(text: "日常 \(p.regularDays)", color: .secondary)
-                            if p.blankWorkDays > 0 { Chip(text: "其中没排岗位 \(p.blankWorkDays)", color: .orange) }
-                            if p.dutyRestDays > 0 { Chip(text: "值班调休 \(p.dutyRestDays)", color: .secondary) }
-                            if p.tripDays > 0 { Chip(text: "出差 \(p.tripDays)", color: .secondary) }
-                            Chip(text: "休息 \(p.offDays)", color: .secondary)
-                            Chip(text: "节假日放假 \(p.holidayDays)", color: .secondary)
-                        }
+                    ForEach(Array(matches.enumerated()), id: \.element.name) { index, person in
+                        DutyWorkloadMemberRow(person: person, order: order, days: report.days,
+                                              scope: "year.all", index: index)
+                    }
+                } footer: {
+                    if !query.isEmpty {
+                        Text("筛选出 \(matches.count) / \(report.people.count) 人，导出仍包含全员。")
                     }
                 }
-                .padding(.vertical, DS.Space.xxs)
             }
         }
         .appList()
