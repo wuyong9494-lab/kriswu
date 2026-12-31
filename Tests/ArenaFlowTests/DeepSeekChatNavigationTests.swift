@@ -925,14 +925,7 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         }
     }
 
-    func testProviderChooserOpensWithoutContactingAI() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-screen", "wumind"]
-        app.launch()
-        ensurePortrait(app)
-        defer { app.terminate() }
-
+    private func checkModelCenterRoundTrip(_ app: XCUIApplication) {
         // 1. Open the model and capability center using the header, without crowding the composer.
         let composerModel = app.buttons["wumind.model.picker"]
         XCTAssertTrue(composerModel.waitForExistence(timeout: 15) && composerModel.isHittable)
@@ -947,8 +940,37 @@ final class DeepSeekChatNavigationTests: XCTestCase {
         modelCenterShot.name = "WuMind-model-center"
         modelCenterShot.lifetime = .keepAlways
         add(modelCenterShot)
-        app.navigationBars["WUMIND 模型与能力中心"].buttons["完成"].tap()
-        usleep(300_000)
+        let center = app.navigationBars["Yong 模型与能力中心"]
+        XCTAssertTrue(center.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["wumind.provider.menu"].waitForExistence(timeout: 6))
+        let done = center.buttons["完成"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5) && done.isHittable)
+        done.tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: center)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 8), .completed)
+        XCTAssertTrue(composerModel.waitForExistence(timeout: 6) && composerModel.isHittable)
+    }
+
+    func testModelCenterSwitchChannelAndReturnToChat() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-screen", "wumind"]
+        app.launch()
+        ensurePortrait(app)
+        defer { app.terminate() }
+
+        checkModelCenterRoundTrip(app)
+    }
+
+    func testProviderChooserOpensWithoutContactingAI() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-screen", "wumind"]
+        app.launch()
+        ensurePortrait(app)
+        defer { app.terminate() }
+
+        checkModelCenterRoundTrip(app)
 
         // 2. Switch to Unified Workbench tab -> Open Flagship AI Capability Workshop (全部工坊)
         let workbenchTab = app.buttons["wumind.tab.workbench"]

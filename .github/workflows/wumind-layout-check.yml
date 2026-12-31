@@ -37,7 +37,7 @@ on:
         required: false
         default: ''
       suites:
-        description: JSON array of suites. Use release for focused checks, typecheck for a single unsigned iOS compilation check
+        description: JSON array of suites. Use release for focused checks, typecheck for unsigned compilation, selected-pair with just the iPhone family to reuse one build on iPad
         required: false
         default: '["chat","navigation","tools","games","directory","appearance"]'
 
@@ -234,7 +234,7 @@ jobs:
                 tests+=(DutyPageReviewTests/testStatisticsAndWorkPagesFromSettingsDirectory)
               fi
               ;;
-            selected|selected-alternate)
+            selected|selected-alternate|selected-pair)
               tests=()
               while IFS= read -r name; do
                 [[ "$name" =~ ^[[:space:]]*$ ]] && continue
@@ -359,7 +359,24 @@ jobs:
           if [[ "$status" != 0 ]]; then
             grep -E '\.swift:[0-9]+(:[0-9]+)?: (fatal )?error:' wumind-layout.log | cut -c 1-260 | sort -u | head -n 30 || true
           fi
-          check_result wumind-layout ArenaFlowTests "${tests[@]}"
+          check_result wumind-layout ArenaFlowTests "${tests[@]}" || status=1
+          # For a small follow-up selection, reuse exactly the same simulator build.
+          if [[ "$SUITE" == selected-pair && "$DEVICE_FAMILY" == iPhone && -s wumind-layout-proof/ArenaFlowTests.md ]]; then
+            cp wumind-layout-proof/ArenaFlowTests.md wumind-layout-proof/iPhone.md
+            xcrun simctl shutdown "$DEVICE"
+            PAD=$(xcrun simctl list devices available -j |
+              python3 scripts/wumind_xctest.py --device iPad 2>>wumind-layout-proof/device.txt)
+            xcrun simctl boot "$PAD" || true
+            xcrun simctl bootstatus "$PAD" -b
+            xcrun simctl ui "$PAD" appearance dark
+            echo "Replaying selected tests on iPad in dark mode" >> "$GITHUB_STEP_SUMMARY"
+            xcodebuild test-without-building -project ShiftReminder.xcodeproj -scheme ArenaFlow \
+              -destination "id=$PAD" -parallel-testing-enabled NO "${selectors[@]}" \
+              -resultBundlePath wumind-pad.xcresult "${signing[@]}" \
+              | tee wumind-layout-proof/wumind-pad.log | tail -n 65 || status=$?
+            check_result wumind-pad ArenaFlowTests "${tests[@]}"
+            cp wumind-layout-proof/ArenaFlowTests.md wumind-layout-proof/iPad.md
+          fi
           exit "$status"
       - name: Keep test receipts available separately from large screenshot exports
         uses: actions/upload-artifact@v4
@@ -379,6 +396,9 @@ jobs:
           if [ -f wumind-acceptance.log ]; then cp wumind-acceptance.log wumind-layout-proof/; fi
           if [ -f wumind-layout.log ]; then cp wumind-layout.log wumind-layout-proof/; fi
           if [ -d wumind-hang-samples ]; then cp -R wumind-hang-samples wumind-layout-proof/; fi
+          if [ -d wumind-pad.xcresult ]; then
+            xcrun xcresulttool export attachments --path wumind-pad.xcresult --output-path wumind-layout-proof/pad
+          fi
           if [ -d wumind-layout.xcresult ]; then
             xcrun xcresulttool export attachments --path wumind-layout.xcresult --output-path wumind-layout-proof/screens
           fi

@@ -56,7 +56,7 @@ final class WuMindChatReviewTests: XCTestCase {
         XCTAssertTrue(modelAction.isHittable)
         modelAction.tap()
 
-        let hub = app.navigationBars["WUMIND 模型与能力中心"]
+        let hub = app.navigationBars["Yong 模型与能力中心"]
         XCTAssertTrue(hub.waitForExistence(timeout: 8))
         let builtin = app.buttons["wumind.channel.managed"]
         let own = app.buttons["wumind.channel.ownAPI"]
