@@ -1673,6 +1673,9 @@ private struct HoursDetail: View {
             task.readyForDelivery ? (canArchive ? "可归档" : "已核齐") : "查看差异"
         return DisclosureGroup(isExpanded: $showChecklist) {
             VStack(alignment: .leading, spacing: 2) {
+                if showChecklist {
+                    HoursBriefPreview(value: DutyHoursBrief(task: task, history: DutyHoursHistory(desk.timeline)))
+                }
                 checkRow(.pending, task.pending.count)
                 checkRow(.review, task.exceptions.count)
                 checkRow(.overLimit, task.overLimitPeople.count)
@@ -2884,5 +2887,33 @@ private struct HoursReminderSheet: View {
             }
         }
         .tint(HoursInk.accent)
+    }
+}
+
+private struct HoursBriefPreview: View {
+    let value: DutyHoursBrief
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(value.step.rawValue, systemImage: "arrow.right.circle.fill")
+                .font(.headline).foregroundStyle(HoursInk.accent)
+            DisclosureGroup("月报草稿") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(value.report).font(.callout.monospacedDigit())
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    ShareLink(item: value.report) {
+                        Label("分享月报", systemImage: "square.and.arrow.up").frame(minHeight: 44)
+                    }
+                    if let reminder = value.reminder {
+                        Divider()
+                        Text(reminder).font(.callout).textSelection(.enabled)
+                        ShareLink(item: reminder) {
+                            Label("分享催办文字", systemImage: "bell").frame(minHeight: 44)
+                        }
+                    }
+                }.padding(.vertical, 8)
+            }
+            .accessibilityIdentifier("hours.brief")
+            Divider()
+        }.padding(.top, 6)
     }
 }

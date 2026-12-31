@@ -20,6 +20,35 @@ final class DutyHoursHistorySummaryTests: XCTestCase {
         return task
     }
 
+    func testBriefDistinguishesBlankZeroAndPartialWithoutNamesOrLinks() throws {
+        let blank = try file("no-receipt", ["2026-03"])
+        let zero = try file("one", ["2026-03"], [0])
+        let partial = try file("two", ["2026-03"], [2.05])
+        let history = DutyHoursHistory([blank, zero, partial])
+        XCTAssertFalse(DutyHoursBrief(task: blank, history: history).report.contains("0 人天"))
+        XCTAssertTrue(DutyHoursBrief(task: zero, history: history).report.contains("已报 0 人天"))
+        let value = DutyHoursBrief(task: partial, history: history)
+        XCTAssertTrue(value.report.contains("2.05 人天"))
+        XCTAssertTrue(value.report.contains("待交 1 人"))
+        XCTAssertFalse(value.report.contains("上月"))
+        XCTAssertFalse(value.report.contains("甲"))
+        XCTAssertFalse(value.report.contains("https"))
+        XCTAssertNil(value.reminder)
+    }
+
+    func testBriefComparesOnlyCompleteSealedUnambiguousMonths() throws {
+        var task = try file("t", ["2026-12", "2027-01"])
+        let members: [TaskFile.Submission] = ["a","b"].map {
+            .init(ref: $0, version: 1, submittedAt: 1, returned: false, values: [[22,22]])
+        }
+        try task.receive(.init(id: task.id, deadline: 500, closed: true, members: members))
+        let value = DutyHoursBrief(task: task, history: DutyHoursHistory([task]))
+        XCTAssertTrue(value.report.contains("与上月持平"))
+        XCTAssertEqual(value.step, .export)
+        let duplicate = try file("d", ["2026-12"], [22])
+        XCTAssertFalse(DutyHoursBrief(task: task, history: DutyHoursHistory([task,duplicate])).report.contains("上月"))
+    }
+
     func testColumnOrderYearBoundaryAndExactRounding() throws {
         let task = try file("one", ["2027-01", "2026-01", "2026-11"], [3.75, 0.1, 0.2])
         let history = DutyHoursHistory([task])

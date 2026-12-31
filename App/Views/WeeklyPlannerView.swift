@@ -100,6 +100,11 @@ struct WeeklyPlannerView: View {
     private var canUseHours: Bool {
         !identity.isExternalRestricted && app.role == .admin && store.hoursDepartmentID != nil
     }
+    @State private var showDepartmentTools = false
+    private var canUseTools: Bool {
+        canUseHours && app.dutyAdminLoginID != nil && !AppStore.isDemo
+            && me?.approved == true && store.isWeeklyPlannerSignedIn
+    }
     private var availableTabs: [PlannerTab] {
         PlannerTab.allCases.filter { $0 != .hours || canUseHours }
     }
@@ -145,6 +150,7 @@ struct WeeklyPlannerView: View {
     }
 
     private func closePrivateViews() {
+        showDepartmentTools = false
         editorContext = nil
         workToDelete = nil
         showingWorkLogImport = false
@@ -177,6 +183,14 @@ struct WeeklyPlannerView: View {
             }
         }
         .hidesFloatingTabBar()
+        .sheet(isPresented: $showDepartmentTools) {
+            if canUseTools {
+                DepartmentToolsView(workspace: store)
+                    .environment(\.usesDutySurface, true)
+            }
+        }
+        .onChange(of: canUseTools) { if !$0 { showDepartmentTools = false } }
+        .onChange(of: app.dutyAdminLoginID) { _ in showDepartmentTools = false }
         .onAppear { enforceHoursAccess() }
         .onChange(of: canUseHours) { _ in enforceHoursAccess() }
         .onChange(of: store.weeklyPlannerSessionEpoch) { _ in closePrivateViews() }
@@ -211,6 +225,11 @@ struct WeeklyPlannerView: View {
                     }
 
                     if store.isWeeklyPlannerSignedIn && me?.approved == true {
+                        if canUseTools {
+                            Button { showDepartmentTools = true } label: {
+                                Label("部门小应用", systemImage: "square.grid.2x2")
+                            }.accessibilityIdentifier("weekly.tools.menu")
+                        }
                         if activeTab != .hours {
                             Button { makingBrief = true } label: {
                                 Label("制作周报与 PPT", systemImage: "rectangle.on.rectangle")
@@ -552,6 +571,7 @@ struct WeeklyPlannerView: View {
                 startWeekKey: $dashboardStartWeekKey,
                 endWeekKey: $dashboardEndWeekKey,
                 focus: $dashboardFocus,
+                openTools: canUseTools ? { showDepartmentTools = true } : nil,
                 makeBrief: {
                     guard store.isWeeklyPlannerSignedIn, me?.approved == true else { return }
                     makingBrief = true
@@ -699,6 +719,7 @@ private struct WeeklyDashboardTab: View {
     @Binding var focus: WeeklyWorkFocus?
     @State private var showingRange = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    let openTools: (() -> Void)?
     let makeBrief: () -> Void
     let onDrillDownGroup: (String, String) -> Void
     let onDrillDownOwner: (String, String) -> Void
@@ -820,6 +841,19 @@ private struct WeeklyDashboardTab: View {
                         if store.isWeeklyPlannerSignedIn && store.weeklyPlannerMe?.approved == true {
                             Divider()
                             reportAction
+                            if let openTools {
+                                Divider()
+                                Button(action: openTools) {
+                                    HStack {
+                                        Label("部门小应用", systemImage: "square.grid.2x2")
+                                            .font(.headline)
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.caption)
+                                    }
+                                    .frame(minHeight: 46)
+                                    .contentShape(Rectangle())
+                                }.accessibilityIdentifier("weekly.tools")
+                            }
                         }
                     }
                     .card()

@@ -264,9 +264,12 @@ struct DutyLiveActivity: Widget {
                 }
                 if !context.isStale, let sat = context.state.nextPassSatellite {
                     HStack(spacing: 6) {
-                        Image(systemName: "paperplane.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(accent)
+                        if let link = URL(string: "shiftreminder://duty-plan"), !WidgetStore.isExternalRestricted {
+                            Link(destination: link) {
+                                Image(systemName: "calendar.badge.clock")
+                                    .foregroundStyle(accent).frame(width: 32, height: 32)
+                            }.accessibilityLabel("打开值班推演")
+                        }
                         Text(WidgetStore.showsLockDetails ? "\(sat) · \(context.state.nextPassStation ?? "")" : "下次过境").privacySensitive(WidgetStore.showsLockDetails)
                             .font(.caption.weight(.medium))
                             .lineLimit(1)

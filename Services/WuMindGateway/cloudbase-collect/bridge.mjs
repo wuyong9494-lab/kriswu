@@ -2,6 +2,7 @@
 // to its owner, task and exact body. Browser requests cannot access this path.
 import {createHash,createPublicKey,verify} from "node:crypto";
 import {processHours,transferHours,deadlineLimit} from "./storage.mjs";
+import {toolsRoute} from "./tools.mjs";
 import {createServer} from "node:http";
 import {dutyHoursPage,dutyHoursCoverPath} from "../src/duty-hours-web.js";
 import {coverPNG} from "../src/duty-hours-cover.js";
@@ -154,7 +155,9 @@ function authorize(key,token,action,task,bytes) {
   } catch { return null; }
 }
 
-async function handle(req,origin,store,key) {
+async function handle(req,origin,store,key,tools) {
+  if (req.url.startsWith("/collect/tools/"))
+    return toolsRoute(req,origin,tools,authorize.bind(null,key),readBody);
   if (!/^\/collect\//.test(req.url)) return error(404,"未找到填报入口。");
   const path=req.url.split("?")[0];
   if (req.method==="GET" || req.method==="HEAD") {
@@ -195,13 +198,13 @@ async function handle(req,origin,store,key) {
   return response;
 }
 
-export function server({origin,store,issuer}) {
+export function server({origin,store,issuer,tools}) {
   const key=createPublicKey({key:Buffer.from(issuer,"base64"),type:"spki",format:"der"});
   if (key.asymmetricKeyType!=="ec" || key.asymmetricKeyDetails.namedCurve!=="prime256v1" || !store)
     throw Error("Expected a P-256 Testing issuer and test-only storage");
   return createServer(async (req,res)=>{
     try {
-      const response=await handle(req,origin,store,key);
+      const response=await handle(req,origin,store,key,tools);
       const content=req.method==="HEAD"?null:Buffer.from(await response.arrayBuffer());
       res.writeHead(response.status,Object.fromEntries(response.headers));
       res.end(content);

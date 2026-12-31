@@ -14,14 +14,6 @@ extension DutyHoursCollection {
         return "本版微信收表最晚可选北京时间 2027 年 5 月 28 日 23:59。请核对腾讯云实际期限，提前备份已结束的任务。"
     }
     #endif
-
-    var awaitingTransfer: Bool {
-        #if HOURS_CLOUDBASE_TRIAL
-        return useWeChat != true
-        #else
-        return false
-        #endif
-    }
 }
 
 #if HOURS_CLOUDBASE_TRIAL
@@ -407,6 +399,44 @@ struct DutyHoursConnection: Sendable {
               WuMindStore.shared.gatewayBaseURL == origin else { throw HoursError.account }
     }
 
+    /// Only isolated Testing builds can request an online form. Probe without
+    /// credentials or form fields first, since older collectors have no tools table.
+    func departmentToolRequest(_ operation: String, id: UUID, body: Data) async throws -> Data {
+        let unavailable = Problem(errorDescription: "小应用微信测试服务尚未就绪。可在本机填写，或分享离线表单并导入回执。")
+        #if HOURS_CLOUDBASE_TRIAL
+        try await validate()
+        guard passwordSession != nil else { throw HoursError.permission }
+        let task = id.uuidString.lowercased()
+        let base = try DutyHoursWeChat.base() + "/tools/"
+        guard let url = URL(string: base + "ready"),
+              let action = ["publish":"create", "list":"status", "close":"close"][operation],
+              body.count <= 262144,
+              let input = try JSONSerialization.jsonObject(with: body) as? [String:Any],
+              input["id"] as? String == task else { throw HoursError.local }
+        let message: [String:Any] = ["kind":"department-tool-v1", "operation":operation, "payload":input]
+        let data = try JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])
+        var probe = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        probe.httpShouldHandleCookies = false
+        do {
+            let result = try await transport(probe, action: "tool-ready", collecting: true)
+            guard result.count < 128, (try? JSONDecoder().decode([String:String].self, from: result))?["kind"] == "department-tool-v1"
+            else { throw unavailable }
+        } catch {
+            try Task.checkCancellation()
+            try await validate()
+            throw unavailable
+        }
+        let result = try await collect(action: action, id: task.replacingOccurrences(of: "-", with: ""),
+                                       body: data, tool: operation)
+        guard result.count <= 8388608, let reply = try JSONSerialization.jsonObject(with: result) as? [String:Any],
+              reply["id"] as? String == task,
+              operation != "publish" || reply["url"] as? String == base + task else { throw unavailable }
+        return result
+        #else
+        throw unavailable
+        #endif
+    }
+
     @MainActor
     func invitationAddress(_ item: DutyHoursCollection, secret: String) throws -> String {
         try validate()
@@ -670,9 +700,10 @@ struct DutyHoursConnection: Sendable {
 
     /// Bind the grant to these exact bytes. In particular, never encrypt or
     /// encode a second copy of an enhancement after requesting its grant.
-    private func collect(action: String, id: String, body: Data) async throws -> Data {
+    private func collect(action: String, id: String, body: Data, tool: String? = nil) async throws -> Data {
         let base = try DutyHoursWeChat.base()
-        guard let url = URL(string: base + "/manage/" + action) else { throw HoursError.server }
+        let path = tool.map { "/tools/manage/" + $0 } ?? ("/manage/" + action)
+        guard let url = URL(string: base + path) else { throw HoursError.server }
         let payload = DutyHoursWeChat.Authorization(action: action, id: id, digest: DutyHoursFiles.hash(body))
         let proof = try gatewayRequest("wx-grant", body: JSONEncoder().encode(payload), timeout: 12)
         let response = try await send(proof, action: "wx-grant")
@@ -687,7 +718,7 @@ struct DutyHoursConnection: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(ticket.grant, forHTTPHeaderField: "X-Hours-Grant")
         request.httpBody = body
-        return try await transport(request, action: action, collecting: true)
+        return try await transport(request, action: tool.map { "tool-" + $0 } ?? action, collecting: true)
     }
 
     // Bind each request to this installation's Testing gateway. Do not attach
@@ -765,6 +796,12 @@ struct DutyHoursConnection: Sendable {
             if action == "admin-session" && http.statusCode != 200 { throw HoursError.server }
         }
         if collecting {
+            if action.hasPrefix("tool-") {
+                guard http.value(forHTTPHeaderField: "X-Department-Tools") == "v1" else {
+                    throw Problem(errorDescription: "无法确认小应用结果，可稍后重试原表。")
+                }
+                if http.statusCode == 400 { throw Problem(errorDescription: "请核对表单字段和截止时间。") }
+            }
             if http.statusCode == 401 || http.statusCode == 403 {
                 throw Problem(errorDescription: "微信收表授权失效，请刷新任务后重试。")
             }

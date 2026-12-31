@@ -201,6 +201,7 @@ private struct TodaySummary: View {
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
         VStack(spacing: DS.Space.m) {
             DateHeader(date: now)
+            DutyMissionLinks()
             ScheduleReviewLink()
             TodayAlerts(stale: store.syncLooksBroken || (store.canSync && store.settings.syncState?.isFailure == true), onLogin: onLogin)
             layout {
@@ -709,6 +710,11 @@ private struct TodayHero: View {
                     shape.fill(RadialGradient(colors: [color.blended(with: .blue, 0.5).opacity(0.36), .clear],
                                               center: .topTrailing, startRadius: 4, endRadius: 250))
                 }
+                .overlay(alignment: .topTrailing) {
+                    DutyHorizon().frame(height: 124).opacity(0.29)
+                        .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
+                }
+                .clipShape(shape)
                 .overlay(shape.strokeBorder(.white.opacity(0.15), lineWidth: 0.75))
         }
         .contentShape(Rectangle())
@@ -1326,6 +1332,7 @@ struct ManagerHomeView: View {
                     TimelineView(.everyMinute) { context in
                         DateHeader(date: context.date)
                     }
+                    DutyMissionLinks()
                     ScheduleReviewLink()
                     Label("管理者 · 只读", systemImage: "eye")
                         .font(DS.Font.caption)

@@ -51,6 +51,33 @@ private struct PassClock: View {
 
     var body: some View {
         let locked = family == .accessoryRectangular
+        HStack(spacing: 12) {
+            clock(locked)
+            if family == .systemMedium && !WidgetStore.isExternalRestricted {
+                Divider()
+                VStack(alignment: .leading, spacing: 5) {
+                    shortcut("三维地球", "globe.asia.australia.fill", "globe")
+                    shortcut("值班推演", "calendar.badge.clock", "duty-plan")
+                }
+            }
+        }
+        .widgetPadding()
+        .widgetBackground(locked ? Color.clear : Color.indigo.opacity(0.12))
+        .widgetURL(URL(string: "shiftreminder://day/\(WidgetStore.key(for: entry.window?.start ?? entry.date))"))
+    }
+
+    @ViewBuilder
+    private func shortcut(_ title: String, _ symbol: String, _ host: String) -> some View {
+        if let url = URL(string: "shiftreminder://" + host) {
+            Link(destination: url) {
+                Label(title, systemImage: symbol).font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+        }
+    }
+
+    private func clock(_ locked: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Label("过境计划", systemImage: "antenna.radiowaves.left.and.right").font(.caption.bold())
             if WidgetStore.isExternalRestricted || (locked && !WidgetStore.showsLockDetails) {
@@ -69,9 +96,6 @@ private struct PassClock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .widgetPadding()
-        .widgetBackground(locked ? Color.clear : Color.indigo.opacity(0.12))
-        .widgetURL(URL(string: "shiftreminder://day/\(WidgetStore.key(for: entry.window?.start ?? entry.date))"))
     }
 }
 
@@ -79,7 +103,7 @@ struct PassCountdownWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "PassCountdownWidget", provider: PassProvider()) { PassClock(entry: $0) }
             .configurationDisplayName("过境倒计时")
-            .description("按本机计划显示下一次过境开始或结束时间。")
-            .supportedFamilies([.systemSmall, .accessoryRectangular])
+            .description("查看下一次过境倒计时。中号组件可直达三维地球和值班推演。")
+            .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
     }
 }

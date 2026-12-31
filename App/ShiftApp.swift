@@ -314,7 +314,7 @@ struct RootView: View {
     enum RootSheet: String, Identifiable {
         case workLog, record, note, rosterLog, teamChanges, whatsNew, notices
         case meeting, weeklyPlanner, passPlan
-        case site, forecast, restTrend, diagnostics, handoff, incidents
+        case site, forecast, restTrend, diagnostics, handoff, incidents, dutyGlobe, dutyPlan
         var id: String { rawValue }
     }
 
@@ -609,6 +609,10 @@ struct RootView: View {
         } else if url.scheme == "shiftreminder", url.host == "capture",
                   let action = CaptureAction(rawValue: url.lastPathComponent) {
             startCapture(action)
+        } else if url.scheme == "shiftreminder", url.host == "globe" || url.host == "duty-plan" {
+            switchWorkspace(to: .duty, considerWhatsNew: false)
+            tab = .today
+            rootSheet = url.host == "globe" ? .dutyGlobe : .dutyPlan
         } else if url.scheme == "shiftreminder", url.host == "forecast" {
             switchWorkspace(to: .duty, considerWhatsNew: false)
             rootSheet = nil
@@ -751,6 +755,7 @@ private struct RootWorkspaceLayersView: View {
                         onReturnHome: onReturnHome,
                         onOpenSite: onOpenSite
                     )
+                    .environment(\.usesDutySurface, true)
                     .opacity(activeWorkspace == .duty ? 1 : 0)
                     .zIndex(activeWorkspace == .duty ? 2 : 0)
                     .allowsHitTesting(activeWorkspace == .duty)
@@ -1120,6 +1125,14 @@ private struct RootSheetContentView: View {
             }
         case .site:
             SiteView(isSelected: true, onClose: onClose)
+        case .dutyGlobe, .dutyPlan:
+            NavigationStack {
+                Group {
+                    if sheet == .dutyGlobe { DutyGlobeView() } else { DutyPlannerView() }
+                }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+            }
+            .environment(\.usesDutySurface, true)
         case .forecast:
             NavigationStack {
                 DutyForecastView()

@@ -13,15 +13,19 @@ await mkdir(join(dir,"src"),{recursive:true});
 await mkdir(join(dir,"cloudbase-collect"));
 await copyFile(new URL("bridge.mjs",import.meta.url),join(dir,"cloudbase-collect","bridge.mjs"));
 await copyFile(new URL("storage.mjs",import.meta.url),join(dir,"cloudbase-collect","storage.mjs"));
+for(const s of ["tools.mjs","tools-page.mjs"])
+  await copyFile(new URL(s,import.meta.url),join(dir,"cloudbase-collect",s));
 for(const s of ["duty-hours.js","duty-hours-web.js","duty-hours-cover.js"])
   await copyFile(new URL("../src/"+s,import.meta.url),join(dir,"src",s));
 await writeFile(join(dir,"package.json"),JSON.stringify({type:"module",private:true}));
 await writeFile(join(dir,"index.mjs"),[
   'import {cloudStorage} from "./cloudbase-collect/storage.mjs";',
+  'import {cloudTools} from "./cloudbase-collect/tools.mjs";',
   'import {server} from "./cloudbase-collect/bridge.mjs";',
   'if(process.env.HOURS_TRANSPORT!=="testing-v1" || process.env.TCB_ENV!=='+JSON.stringify(envId)+') throw Error("Testing environment mismatch");',
   'const store=cloudStorage({envId:process.env.TCB_ENV,apiKey:process.env.CLOUDBASE_APIKEY});',
-  'server({store,issuer:process.env.HOURS_ISSUER,origin:' +JSON.stringify(origin)+'}).listen(9000,"0.0.0.0");'
+  'const tools=process.env.DEPARTMENT_TOOLS==="testing-v1"?cloudTools({envId:process.env.TCB_ENV,apiKey:process.env.CLOUDBASE_APIKEY}):undefined;',
+  'server({store,tools,issuer:process.env.HOURS_ISSUER,origin:' +JSON.stringify(origin)+'}).listen(9000,"0.0.0.0");'
 ].join("\n"));
 await writeFile(join(dir,"scf_bootstrap"),'#!/bin/bash\nset -eu\ncd "$(dirname "$0")"\nexec node index.mjs\n',{mode:0o755});
 await writeFile(join(root,"cloudbaserc.json"),JSON.stringify({

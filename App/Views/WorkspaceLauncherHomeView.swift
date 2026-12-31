@@ -133,11 +133,11 @@ struct WorkspaceLauncherHomeView: View {
                         LinearGradient(colors: [Color(light: 0x294C94, dark: 0x243E79),
                                                 Color(light: 0x192D56, dark: 0x152747)],
                                        startPoint: .topTrailing, endPoint: .bottomLeading)
+                        DutyHorizon()
                     } else {
                         DS.Palette.cardSurface
+                        YongOrbit(tint: tint, phase: 0.55)
                     }
-                    YongOrbit(tint: isDuty ? Color(light: 0xFFDEA5, dark: 0xFFDEA5) : tint,
-                              phase: isDuty ? 0.73 : 0.55)
                 }.clipShape(shape)
             }
             .overlay(shape.strokeBorder(DS.Palette.hairline, lineWidth: 0.6))

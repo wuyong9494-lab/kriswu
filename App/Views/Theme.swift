@@ -187,7 +187,12 @@ extension Color {
 
 /// 全 App 统一背景：底色 + 两团很淡的光（通过 Metal 离屏缓存为单张静态纹理，滚动零重绘）
 struct AppBackground: View {
+    @Environment(\.usesDutySurface) private var duty
     var body: some View {
+        if duty { DutySky() } else { sharedBackground }
+    }
+
+    private var sharedBackground: some View {
         ZStack {
             LinearGradient(colors: [DS.Palette.background, DS.Palette.backgroundBottom], startPoint: .top, endPoint: .bottom)
             RadialGradient(colors: [DS.Palette.backgroundGlowA, .clear], center: UnitPoint(x: 0.15, y: 0.0),
@@ -228,6 +233,7 @@ extension View {
 
 /// Keep shared cards inexpensive during scrolling, including large lists and split view.
 struct CardModifier: ViewModifier {
+    @Environment(\.usesDutySurface) private var duty
     var tint: Color?
     var padding: CGFloat = DS.Space.m
 
@@ -236,8 +242,8 @@ struct CardModifier: ViewModifier {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.Palette.cardSurface, in: shape)
-            .overlay(shape.strokeBorder(DS.Palette.hairline, lineWidth: 0.5))
+            .background(duty ? Color(light: 0xFFFFFF, dark: 0x132139) : DS.Palette.cardSurface, in: shape)
+            .overlay(shape.strokeBorder(duty ? Color(light: 0xD7E0EE, dark: 0x2C405B) : DS.Palette.hairline, lineWidth: 0.5))
             .overlay(alignment: .leading) {
                 if let tint {
                     Capsule().fill(tint).frame(width: 3, height: 23)

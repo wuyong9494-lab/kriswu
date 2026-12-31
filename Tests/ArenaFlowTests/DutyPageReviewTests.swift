@@ -108,6 +108,55 @@ final class DutyPageReviewTests: XCTestCase {
         add(ready)
     }
 
+    func testMissionGlobeShowsSimulationWithoutImport() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let globe = app.buttons["today.mission.globe"]
+        XCTAssertTrue(globe.waitForExistence(timeout: 10) && globe.isHittable)
+        globe.tap()
+        XCTAssertTrue(app.navigationBars["三维地球"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "duty.globe.demo").firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["导入星历"].exists)
+        XCTAssertFalse(app.buttons["app.tab.设置"].isHittable)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "duty-globe-simulation"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testDutyMissionTimelineSwapAndLocalQuestion() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let plan = app.buttons["today.mission.plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 10) && plan.isHittable)
+        plan.tap()
+        XCTAssertTrue(app.navigationBars["值班助手"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["时间线"].isSelected)
+        app.buttons["换班推演"].tap()
+        XCTAssertTrue(app.buttons["换班推演"].isSelected)
+        app.buttons["问班表"].tap()
+        let prompt = app.buttons["下一班谁值班？"]
+        scrollToDutyControl(prompt, in: app)
+        prompt.tap()
+        let answer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "重新查询")).firstMatch
+        XCTAssertTrue(answer.waitForExistence(timeout: 10))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "duty-plan-question"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testDutyHandoverDirectEntry() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let entry = app.buttons["today.mission.handover"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10) && entry.isHittable)
+        entry.tap()
+        XCTAssertTrue(app.navigationBars["值班助手"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["交接稿"].firstMatch.isSelected)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+    }
+
     func testTodayGamesVisibleWithoutScrolling() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
@@ -130,6 +179,7 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertTrue(app.buttons["weekly.addWork"].waitForExistence(timeout: 10))
         let hours = NSPredicate(format: "label CONTAINS %@", "工时填报")
         XCTAssertFalse(app.descendants(matching: .any).matching(hours).firstMatch.exists)
+        XCTAssertFalse(app.buttons["weekly.tools"].exists)
         XCTAssertFalse(app.buttons["hours.import"].exists)
         XCTAssertFalse(app.buttons["hours.history"].exists)
         assertNoLegacyPlanner(app)

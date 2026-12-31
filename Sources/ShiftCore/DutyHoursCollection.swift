@@ -190,6 +190,14 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
     var deadline: Date { Date(timeIntervalSince1970: TimeInterval(status?.deadline ?? invitation.deadline)) }
     var months: [DutyHoursWorkbook.Month] { invitation.months }
     var title: String { months.map(\.key).joined(separator: "、") + " 工时填报" }
+    var awaitingTransfer: Bool {
+        #if HOURS_CLOUDBASE_TRIAL
+        return useWeChat != true
+        #else
+        return false
+        #endif
+    }
+
     var closed: Bool { status?.closed == true || deadline <= Date() }
     var expired: Bool { deadline.addingTimeInterval(30 * 86400) <= Date() }
     var count: Int { status?.members.filter(\.accepted).count ?? 0 }
