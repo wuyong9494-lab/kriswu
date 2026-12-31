@@ -37,7 +37,7 @@ on:
         required: false
         default: ''
       suites:
-        description: JSON array of suites. Use release for focused checks on each device
+        description: JSON array of suites. Use release for focused checks, typecheck for a single unsigned iOS compilation check
         required: false
         default: '["chat","navigation","tools","games","directory","appearance"]'
 
@@ -165,7 +165,11 @@ jobs:
           python3 -B scripts/yong_page_inventory.py --check
           python3 scripts/lint_swiftui_accessibility.py App/Views
           xcodegen generate
+      - name: Check app types with iOS SDK without signing
+        if: matrix.suite == 'typecheck'
+        run: python3 -I -B scripts/yong_check_ios.py
       - name: Run focused WuMind recovery, editing and chat checks
+        if: matrix.suite != 'typecheck'
         run: |
           set -euo pipefail
           if [[ "$FLAGSHIP_PUSH" == true ]]; then
