@@ -329,16 +329,15 @@ struct AIVideoToolView: View {
         return AIVideoTool.Resolution.allCases
     }
 
+    private var supportsNativeSound: Bool {
+        useManagedGateway && activeManagedVideoModel?.supportedParams?.supportsNativeAudio == true
+    }
+
     private var validAspects: [AIVideoTool.AspectRatio] {
         if useManagedGateway, let sizes = activeManagedVideoModel?.supportedParams?.sizes, !sizes.isEmpty {
-            var out: [AIVideoTool.AspectRatio] = []
-            if sizes.contains(where: { $0 == "854x480" || $0 == "1280x720" || $0 == "1920x1080" || $0 == "1792x1024" }) {
-                out.append(.landscape16x9)
+            return AIVideoTool.AspectRatio.allCases.filter { ratio in
+                YongVideoPolicy.size(aspect: ratio, resolution: resolution, advertised: sizes) != nil
             }
-            if sizes.contains(where: { $0 == "480x854" || $0 == "720x1280" || $0 == "1080x1920" || $0 == "1024x1792" }) {
-                out.append(.portrait9x16)
-            }
-            if !out.isEmpty { return out }
         }
         if activeModelID.lowercased().contains("sora") {
             return [.landscape16x9, .portrait9x16]
@@ -613,6 +612,7 @@ struct AIVideoToolView: View {
             resumePendingManagedJob()
         }
         .onChange(of: activeModelID) { _ in clampParametersForActiveModel() }
+        .onChange(of: resolution) { _ in clampParametersForActiveModel() }
         .onChange(of: scenePhase) { phase in
             if phase == .active { resumePendingManagedJob() }
         }
@@ -647,11 +647,11 @@ struct AIVideoToolView: View {
         if !validDurations.contains(durationSeconds), let first = validDurations.first {
             durationSeconds = first
         }
-        if !validAspects.contains(aspect), let first = validAspects.first {
-            aspect = first
-        }
         if !validResolutions.contains(resolution), let first = validResolutions.first {
             resolution = first
+        }
+        if !validAspects.contains(aspect), let first = validAspects.first {
+            aspect = first
         }
     }
 
@@ -770,7 +770,8 @@ struct AIVideoToolView: View {
                 }
 
                 Section("首尾帧与音效") {
-                    if useManagedGateway { Toggle("生成原生音效 / 环境音", isOn: $nativeAudioEnabled) }
+                    if supportsNativeSound { Toggle("生成原生音效 / 环境音", isOn: $nativeAudioEnabled) }
+                    else if useManagedGateway { Text("此型号未声明原生音效支持。").foregroundStyle(.secondary) }
                     else { Text("原生音效以服务商模型默认能力为准。").foregroundStyle(.secondary) }
                     TextField("尾帧画面引导（可选）", text: $tailFrameHint, axis: .vertical)
                         .lineLimit(2...6)
@@ -1356,9 +1357,9 @@ struct AIVideoToolView: View {
                                 Haptics.select()
                                 nativeAudioEnabled.toggle()
                             } label: {
-                                Label(nativeAudioEnabled ? "原生音效：开" : "原生音效：关", systemImage: nativeAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash")
+                                Label(supportsNativeSound && nativeAudioEnabled ? "原生音效：开" : "原生音效：关", systemImage: supportsNativeSound && nativeAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash")
                             }
-                            .disabled(!useManagedGateway)
+                            .disabled(!supportsNativeSound)
                             Button {
                                 promptFocused = false
                                 showingAdvancedSheet = true
@@ -1528,7 +1529,7 @@ struct AIVideoToolView: View {
         let submittedCharacterRefs = selectedCharacterAsset?.allReferenceImagesBase64 ?? []
         let submittedCameraControl: WuMindCameraControl6Axis? = cameraControl6Axis.isNeutral ? nil : cameraControl6Axis
         let submittedMotionBrush: WuMindMotionBrushPayload? = motionBrushPayload.isEmpty ? nil : motionBrushPayload
-        let submittedSound = nativeAudioEnabled
+        let submittedSound = supportsNativeSound && nativeAudioEnabled
 
         promptFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -1544,60 +1545,34 @@ struct AIVideoToolView: View {
                 errorMessage = "内置视频通道暂不可用，请联系管理员检查网关及视频模型。"
                 return
             }
+            if let issue = YongVideoPolicy.issue(model: managedModel, first: submittedRef != nil, last: submittedLastFrame != nil,
+                                                 references: submittedCharacterRefs.count) {
+                errorMessage = issue
+                return
+            }
+            guard let sizeStr = YongVideoPolicy.size(aspect: selectedAspect, resolution: selectedResolution,
+                                                     advertised: managedModel.supportedParams?.sizes) else {
+                errorMessage = "该型号没有匹配当前画幅的尺寸，请调整分辨率或更换型号。"
+                return
+            }
             let est = managedModel.estimatedVideoCostYuan(seconds: selectedDuration, resolution: selectedResolution.rawValue)
             let estUSD = managedModel.estimatedVideoUpstreamUSD(seconds: selectedDuration, resolution: selectedResolution.rawValue)
-            let priceKey = "managed|\(wmStore.managedSessionID)|\(managedModel.id)|\(selectedResolution.rawValue)|\(selectedDuration)|\(est)|\(selectedAspect.rawValue)"
+            let priceKey = "managed|\(wmStore.managedSessionID)|\(managedModel.id)|\(selectedResolution.rawValue)|\(selectedDuration)|\(est)|\(selectedAspect.rawValue)|\(sizeStr)|\(submittedSound)|\(wmStore.isBillingExempt)"
             if !bypassCostWarning || priceApproval != priceKey {
                 let usdPart = estUSD.map { String(format: "（上游约 $%.2f）", $0) } ?? ""
                 let estimate = wmStore.isBillingExempt ? "管理员免扣费" :
                     (est > 0 ? String(format: "预计 ¥%.2f", est) + usdPart : "当前无法估价，可能产生费用")
-                pendingHighCostMessage = "Yong 内置 · \(managedModel.displayName) · \(selectedResolution.rawValue) · \(selectedDuration) 秒。\(estimate)。"
+                pendingHighCostMessage = "Yong 内置 · \(managedModel.displayName) · \(selectedResolution.rawValue) · \(sizeStr) · \(selectedDuration) 秒 · \(submittedSound ? "原生音效" : "不请求音效")。\(estimate)。"
                 priceApproval = priceKey
                 confirmedPendingWorkID = confirmedPendingID
                 showingHighCostConfirm = true
                 return
             }
             priceApproval = nil
-            let preferredSize: String = {
-                let candidate: String
-                switch selectedResolution {
-                case .sd480:
-                    switch selectedAspect {
-                    case .portrait9x16: candidate = "480x854"
-                    case .landscape16x9: candidate = "854x480"
-                    case .square1x1: candidate = "480x480"
-                    }
-                case .fhd1080:
-                    switch selectedAspect {
-                    case .portrait9x16: candidate = "1080x1920"
-                    case .landscape16x9: candidate = "1920x1080"
-                    case .square1x1: candidate = "1440x1440"
-                    }
-                case .hd720:
-                    switch selectedAspect {
-                    case .portrait9x16: candidate = "720x1280"
-                    case .landscape16x9: candidate = "1280x720"
-                    case .square1x1: candidate = "720x720"
-                    }
-                }
-                if let allowed = managedModel.supportedParams?.sizes, !allowed.isEmpty {
-                    if allowed.contains(candidate) { return candidate }
-                    let hdFallback: String
-                    switch selectedAspect {
-                    case .portrait9x16: hdFallback = "720x1280"
-                    case .landscape16x9: hdFallback = "1280x720"
-                    case .square1x1: hdFallback = "720x720"
-                    }
-                    if allowed.contains(hdFallback) { return hdFallback }
-                    return allowed[0]
-                }
-                return candidate
-            }()
             let gateway = wmStore.gatewayBaseURL
-            let sizeStr = preferredSize
             startManagedRun(gateway: gateway, title: baseTrimmed, prompt: trimmed, modelID: managedModel.id,
                             modelName: managedModel.displayName, seconds: selectedDuration, aspect: selectedAspect,
-                            resolution: selectedResolution, size: sizeStr, key: idemKey) { token in
+                            resolution: selectedResolution, size: sizeStr, key: idemKey, estimate: est) { token in
                 try await WuMindGatewayClient().submitManagedVideo(
                     gatewayURL: gateway,
                     userToken: token,
@@ -1657,7 +1632,7 @@ struct AIVideoToolView: View {
     private func startManagedRun(
         gateway: String, title: String, prompt: String, modelID: String, modelName: String,
         seconds: Int, aspect: AIVideoTool.AspectRatio, resolution: AIVideoTool.Resolution,
-        size: String? = nil, key: String, showStage: Bool = true,
+        size: String? = nil, key: String, showStage: Bool = true, estimate: Double? = nil,
         submit: @escaping @MainActor (String) async throws -> WuMindManagedVideoJob
     ) -> Task<Void, Never> {
         let initialSession = wmStore.managedSessionID
@@ -1708,6 +1683,7 @@ struct AIVideoToolView: View {
                 errorMessage = message
                 return
             }
+            worksStore.recordAmounts(work, estimate: estimate)
             sessionStore.activeWorkID = work.id
             let submitted: WuMindManagedVideoJob
             do {
@@ -1718,6 +1694,9 @@ struct AIVideoToolView: View {
             } catch {
                 guard !Task.isCancelled, sessionStore.activeWorkID == work.id, work.ownerID == worksStore.currentOwnerID,
                       wmStore.managedSessionID == session, wmStore.managedSessionToken == token else { return }
+                if let outcome = YongModelHealth.Outcome.gateway(error) {
+                    wmStore.observeManaged(.init(key: work.id, model: modelID, capability: .video, outcome: outcome), session: session)
+                }
                 if WuMindManagedVideoSubmission.isDefinitiveRejection(error) {
                     let message = error.localizedDescription
                     worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
@@ -1738,6 +1717,14 @@ struct AIVideoToolView: View {
                 upstreamJobID: submitted.id,
                 videoJobOrigin: .init(gateway: gateway, accountID: accountID, jobID: submitted.id)
             )
+            guard submitted.model == modelID else {
+                let hint = "网关返回了不同的型号，请在作品详情核对原任务。未重复提交。"
+                worksStore.markStatusUnconfirmed(id: work.id, upstreamJobID: submitted.id, message: hint)
+                wmStore.observeManaged(.init(key: work.id, model: modelID, capability: .video, outcome: .mismatch), session: session)
+                errorMessage = hint
+                return
+            }
+            worksStore.recordAmounts(work, reserved: submitted.reservedYuan, final: submitted.billing)
             if submitted.isFailed {
                 let message = submitted.error ?? "云端已确认视频生成失败。"
                 worksStore.failWork(id: work.id, errorMessage: message, syncToCloud: false)
@@ -1783,15 +1770,20 @@ struct AIVideoToolView: View {
 
     /// Both an unacknowledged POST and a known job resume through the same GET-only path.
     private func pollAndDownloadManagedVideo(_ work: WuMindLocalWork) async {
+        let selectionSession = wmStore.managedSessionID
         while !Task.isCancelled && sessionStore.activeWorkID == work.id {
             let result = await worksStore.refreshInProgressVideoWork(work, fromStudio: true)
             guard !Task.isCancelled, sessionStore.activeWorkID == work.id,
-                  work.ownerID == worksStore.currentOwnerID else { return }
+                  work.ownerID == worksStore.currentOwnerID, selectionSession == wmStore.managedSessionID else { return }
             guard let result else {
                 errorMessage = "暂时无法确认云端进度，请在原账号和网关恢复查询。"
                 return
             }
             activeJobID = result.upstreamJobID
+            if result.isFailed {
+                wmStore.observeManaged(.init(key: work.id, model: work.modelID, capability: .video, outcome: .interrupted),
+                                       session: selectionSession)
+            }
             if result.isStatusUnknown || result.isFailed {
                 errorMessage = result.isFailed ? result.errorMessage : nil
                 Haptics.warning()
@@ -1799,6 +1791,9 @@ struct AIVideoToolView: View {
             }
             let elapsed = Date().timeIntervalSince(work.createdAt)
             if result.isCompleted, let fileURL = worksStore.localAssetURL(for: result) {
+                wmStore.observeManaged(.init(key: work.id, model: work.modelID, capability: .video,
+                                             outcome: result.modelID == work.modelID ? .delivered : .mismatch),
+                                       session: selectionSession)
                 let clip = GeneratedClip(
                     prompt: work.prompt,
                     modelName: work.params["modelName"] ?? work.modelID,

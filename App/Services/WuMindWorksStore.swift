@@ -17,6 +17,7 @@ struct WuMindLocalWork: Codable, Identifiable, Equatable, Sendable {
     var videoJobOrigin: WuMindVideoJobOrigin? = nil
     var videoSubmission: WuMindManagedVideoSubmission? = nil
     var ownClipReceipt: WuMindOwnClipReceipt? = nil
+    var localMediaReceipt: YongMediaReceipt? = nil
     var upstreamJobID: String?
     var idempotencyKey: String?
     var errorMessage: String?
@@ -384,6 +385,21 @@ final class WuMindWorksStore: ObservableObject {
             }
         }
         return item
+    }
+
+    /// Store amounts only on the device that received them. A reservation
+    /// without a final receipt must never be shown as a settled charge.
+    func recordAmounts(_ work: WuMindLocalWork, estimate: Double? = nil,
+                       reserved: Double? = nil, final: WuMindBillingReceipt? = nil) {
+        guard currentOwnerID == work.ownerID, activeOwnerID == work.ownerID,
+              let index = works.firstIndex(where: { $0.id == work.id && $0.ownerID == work.ownerID &&
+                  $0.modelID == work.modelID && $0.idempotencyKey == work.idempotencyKey }),
+              works[index].ownClipReceipt == nil, works[index].params["channel"] != "own_api" else { return }
+        var receipt = works[index].localMediaReceipt ?? YongMediaReceipt()
+        receipt.merge(estimate: estimate, reserved: reserved, final: final)
+        guard receipt != works[index].localMediaReceipt else { return }
+        works[index].localMediaReceipt = receipt
+        saveIndex(for: work.ownerID)
     }
 
     func updateProgress(id: String, status: String, progress: Int, upstreamJobID: String? = nil, videoJobOrigin: WuMindVideoJobOrigin? = nil) {
@@ -833,6 +849,12 @@ final class WuMindWorksStore: ObservableObject {
                 jobID = st.id
                 updateProgress(id: work.id, status: "in_progress", progress: st.progress ?? work.progress,
                                upstreamJobID: st.id, videoJobOrigin: .init(gateway: gateway, accountID: accountID, jobID: st.id))
+            }
+            if work.params["studio"] == "single_clip" {
+                guard st.model == work.modelID else {
+                    return unconfirmed("原任务返回的型号与本机记录不符。已保留任务，请核对服务商记录。")
+                }
+                recordAmounts(work, reserved: st.reservedYuan, final: st.billing)
             }
             if st.isCompleted {
                 let mp4 = try await client.downloadManagedVideoContent(gatewayURL: gateway, userToken: token, jobID: st.id)

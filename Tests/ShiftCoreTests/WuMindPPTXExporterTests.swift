@@ -464,3 +464,52 @@ final class WuMindPPTXExporterTests: XCTestCase {
         return out
     }
 }
+
+extension WuMindPPTXExporterTests {
+    func testSignedMultiSeriesGeometryMatchesEditablePowerPointAndWorkbook() throws {
+        let chart = WuMindPPTDeck.ChartData(kind: .bar, title: "计划偏差", unit: "人天",
+                                            categories: ["任务 A", "任务 B", "任务 C", "  "],
+                                            series: [.init(name: "上周", values: [3, -2, 2, 0]),
+                                                     .init(name: "本周", values: [2, 1, nil, 0])])
+        let plot = WuMindPPTChartPlot(chart)
+        XCTAssertEqual(plot.chart.categories.last, "项 4")
+        XCTAssertEqual(plot.y(-2), 1, accuracy: 0.0001)
+        XCTAssertEqual(plot.y(0), 0.6, accuracy: 0.0001)
+        XCTAssertEqual(plot.y(3), 0, accuracy: 0.0001)
+        XCTAssertEqual(plot.valueLabel(1, 2), "—")
+        XCTAssertEqual(plot.valueLabel(1, 3), "0")
+        let deck = WuMindPPTDeck(title: "检验", subtitle: "口径", theme: .executiveBlue,
+                                 slides: [.init(id: 1, title: chart.title, layout: .chart, bullets: [], chart: chart)])
+        let ppt = try WuMindPPTXExporter.make(deck: deck)
+        let parts = try assertValidOpenXMLPPTX(ppt, expectedSlides: 1, expectedCharts: 1)
+        let xml = String(decoding: try XCTUnwrap(parts["ppt/charts/chart1.xml"]), as: UTF8.self)
+        XCTAssertEqual(xml.components(separatedBy: "<c:ser>").count, 3)
+        XCTAssertTrue(xml.contains("<c:v>-2</c:v>"))
+        XCTAssertTrue(xml.contains("<c:invertIfNegative val=\"0\"/>"))
+        let workbook = unpackZIP(try XCTUnwrap(parts["ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx"]))
+        let sheet = String(decoding: try XCTUnwrap(workbook["xl/worksheets/sheet1.xml"]), as: UTF8.self)
+        XCTAssertTrue(sheet.contains("<c r=\"B3\"><v>-2</v></c>"))
+        XCTAssertTrue(sheet.contains("<c r=\"C5\"><v>0</v></c>"))
+        XCTAssertFalse(sheet.contains("r=\"C4\""))
+    }
+
+    func testPieRulesMissingPercentAndMixedExtremes() throws {
+        var source = WuMindPPTDeck.ChartData(kind: .pie, title: "比例", categories: ["甲", "乙", "丙", "丁"],
+                                             series: [.init(name: "A", values: [0.25, .nan, 0.75], isPercentage: true)])
+        let plot = WuMindPPTChartPlot(source)
+        XCTAssertEqual(plot.pieShares, [0.25, 0, 0.75, 0])
+        XCTAssertEqual(plot.valueLabel(0, 0), "25%")
+        XCTAssertEqual(plot.valueLabel(0, 1), "—")
+        source.series[0].values = [0, 0, nil]
+        XCTAssertEqual(WuMindPPTChartPlot(source).chart.kind, .bar)
+        source.series[0].values = [.greatestFiniteMagnitude, -.greatestFiniteMagnitude]
+        let signed = WuMindPPTChartPlot(source)
+        XCTAssertEqual(signed.chart.kind, .bar)
+        XCTAssertEqual(signed.y(0), 0.5)
+        source.series = [.init(name: "A", values: [3, nil, 2]), .init(name: "B", values: [2, nil, 1])]
+        XCTAssertEqual(WuMindPPTChartPlot(source).chart.series.count, 2)
+        XCTAssertEqual(WuMindPPTChartPlot(source).chart.kind, .bar)
+        source.kind = .line
+        XCTAssertEqual(WuMindPPTChartPlot(source).chart.series[0].values, [3, nil, 2, nil])
+    }
+}

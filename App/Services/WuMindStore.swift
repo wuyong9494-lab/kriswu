@@ -88,6 +88,7 @@ final class WuMindStore: ObservableObject {
         didSet {
             guard oldValue != gatewayBaseURL else { return }
             invalidateManagedSession()
+            directoryUpdatedAt = nil
             officialCapabilities = nil
             managedCatalogModels = []
             managedConfig = WuMindCommercialConfig(pricing: [])
@@ -137,6 +138,16 @@ final class WuMindStore: ObservableObject {
     @Published var lastCloudSyncAt: Date? = nil
     @Published var cloudSyncVersion: Int = 0
     @Published var lastCloudSyncDevice: String? = nil
+
+    @Published private(set) var modelHealth = YongModelHealth()
+    @Published private(set) var directoryUpdatedAt: Date?
+    private var managedStreamSession: UUID?
+    private var streamFailure: YongModelHealth.Outcome?
+
+    func observeManaged(_ sample: YongModelHealth.Sample, session: UUID) {
+        guard session == managedSessionID, !managedAccountID.isEmpty, !AppStore.isDemo else { return }
+        modelHealth.record(sample)
+    }
 
     @Published var recentCallTraces: [WuMindCallTraceRecord] = []
 
@@ -230,13 +241,9 @@ final class WuMindStore: ObservableObject {
         hasUsedToolsOrMultimodal: Bool = false
     ) -> String {
         if channel == .managed {
-            if let catalog = managedCatalogModels.first(where: { $0.id == modelID }),
-               catalog.isCallable && !catalog.isPendingPricing {
-                return hasUsedToolsOrMultimodal ? "能力已验证" : "文字已通过"
-            }
-            return "目录可见"
+            return modelHealth.results(.chat)[modelID]?.last.outcome.rawValue ?? "待实测"
         }
-        let rec = modelSmokeRecords[smokeKey(provider: provider, modelID: modelID)]
+        let rec = smokeRecord(for: provider, modelID: modelID)
         if rec?.status == .passed {
             return hasUsedToolsOrMultimodal ? "能力已验证" : "文字已通过"
         }
@@ -252,6 +259,10 @@ final class WuMindStore: ObservableObject {
     /// Invalidate in-flight requests even if the user signs back in to the same wallet.
     func invalidateManagedSession() {
         managedSessionID = UUID()
+        managedStreamSession = nil
+        streamFailure = nil
+        modelHealth = YongModelHealth()
+        recentCallTraces.removeAll()
         NotificationCenter.default.post(name: .hoursAccountChanged, object: nil)
         managedAccountStatus = nil
         managedBalanceYuan = nil
@@ -535,6 +546,7 @@ final class WuMindStore: ObservableObject {
             throw CancellationError()
         }
         updateManagedConfigLocally(config)
+        directoryUpdatedAt = Date()
     }
 
     /// Registers a WUMIND user (mandatory for BOTH internal duty staff and external users before entering WUMIND).
@@ -630,7 +642,7 @@ final class WuMindStore: ObservableObject {
         }
         guard !needsProtectedStoreReload, UIApplication.shared.isProtectedDataAvailable,
               !needsProtectedPrivateReload, !AppStore.isDemo,
-              Keychain.permitsWuMindRegistration(accountID: managedAccountID, external: external) else {
+              Keychain.permitsWuMindRegistration(accountID: managedAccountID, external: external, priorWallet: !external && hadRosterWallet) else {
             throw WuMindGatewayClient.GatewayError.serverMessage(
                 "无法确认原内置账号，已暂停创建新账号。请解锁设备后重试，或从原设备通过「跨设备加密同步」配对。"
             )
@@ -659,6 +671,7 @@ final class WuMindStore: ObservableObject {
             throw WuMindGatewayClient.GatewayError.unauthorized
         }
         managedAccountID = reg.userID
+        if !external { rememberRosterWallet() }
         managedBalanceYuan = reg.balanceYuan
         if registrationRole != nil || registeredDisplayName.isEmpty {
             registeredDisplayName = effectiveName
@@ -692,6 +705,7 @@ final class WuMindStore: ObservableObject {
                                            sessionID: managedSessionID, token: token)
         let status = try await WuMindGatewayClient().fetchAccountStatus(gatewayURL: request.gateway, userToken: request.token)
         try validateManagedRequest(request, responseUserID: status.userID)
+        rememberRosterWallet()
         managedBalanceYuan = status.balanceYuan
         managedAccountStatus = status
         if let name = status.displayName, !name.isEmpty, registeredDisplayName.isEmpty {
@@ -1678,6 +1692,8 @@ final class WuMindStore: ObservableObject {
         }()
 
         let destinationLabel = activeDataDestinationLabel
+        managedStreamSession = nil
+        streamFailure = nil
         pendingCallTrace = WuMindCallTraceRecord(
             clientRequestID: stableClientRequestID,
             selectedChannel: activeChannel == .managed ? "Yong 内置" : "自有 API",
@@ -1728,6 +1744,7 @@ final class WuMindStore: ObservableObject {
         // Only triggers on Duty App questions (normal chat returns nil and never touches internal data).
         // Executes 100% deterministically on-device regardless of selected model and NEVER sends intranet data to external LLMs.
         if let dutyExec = direct {
+            pendingCallTrace = nil
             pendingAgentSteps = dutyExec.toolCalls.enumerated().map { idx, call in
                 WuMindAgentStep(
                     stepIndex: idx + 1,
@@ -1747,6 +1764,7 @@ final class WuMindStore: ObservableObject {
             pendingActiveAgentPhase = nil
             pendingFirstTokenMs = 10
             mutateTurn(conversationID: convoID, turnID: turnID, persist: false) { item in
+                item.callTrace = nil
                 item.modelLabel = "本机内网直查 · 零外发"
                 item.actualChannelLabel = "App 内网只读引擎（独立于 \(modelLabel)）"
                 item.modelCapabilityBadge = "能力已验证"
@@ -2375,6 +2393,9 @@ final class WuMindStore: ObservableObject {
                     : (hadPartialOutput
                         ? "流式接收中途断开，已保留已收到的片段（未自动重发）。如需重跑请点击「立即重试发送」。"
                         : "未收到完整回复，请检查网络或 API Key。")
+                if activeChannel == .managed, self.managedStreamSession == self.managedSessionID {
+                    self.streamFailure = YongModelHealth.Outcome.gateway(error)
+                }
                 let rawMessage = (error as? LocalizedError)?.errorDescription ?? fallbackMsg
                 let message = (hadPartialOutput && !rawMessage.contains("已保留"))
                     ? "\(rawMessage)（已保留已收到片段，不会自动重发以防重复计费）"
@@ -2594,6 +2615,8 @@ final class WuMindStore: ObservableObject {
         if channel == .managed {
             guard let token = userToken, token == managedSessionToken else { throw WuMindGatewayClient.GatewayError.unauthorized }
             let session = managedSessionID
+            guard activeTurnID == turnID else { throw CancellationError() }
+            managedStreamSession = session
             var stepReasoning = ""
             var stepAnswer = ""
             var answerStarted = false
@@ -3601,6 +3624,18 @@ final class WuMindStore: ObservableObject {
         finalizedTrace?.timing.stopLatencyMs = finalStopLatencyMs
         finalizedTrace?.succeeded = (state == .complete)
         if !finalReasoning.isEmpty { finalizedTrace?.reasoningObserved = true }
+        let wasManaged = managedStreamSession != nil
+        var observed: YongModelHealth.Outcome?
+        if let session = managedStreamSession, let trace = finalizedTrace {
+            let result = YongModelHealth.chatOutcome(trace, hasAnswer: !finalAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            observed = result ?? streamFailure
+            if let observed {
+                observeManaged(.init(key: trace.clientRequestID, model: trace.selectedModelID,
+                                     capability: .chat, outcome: observed, firstMs: finalTTFT), session: session)
+            }
+        }
+        managedStreamSession = nil
+        streamFailure = nil
         if let finalizedTrace {
             recentCallTraces.insert(finalizedTrace, at: 0)
             if recentCallTraces.count > 30 {
@@ -3656,6 +3691,10 @@ final class WuMindStore: ObservableObject {
                 // Strict Failure Honesty: if ANY search or agent step failed, NEVER mark "能力已验证"!
                 if hasToolFailure {
                     item.modelCapabilityBadge = nil
+                } else if wasManaged {
+                    item.modelCapabilityBadge = observed?.rawValue
+                } else if finalizedTrace == nil {
+                    item.modelCapabilityBadge = "本机处理"
                 } else {
                     let usedAdvanced = !finalSteps.isEmpty || (item.attachmentNames?.isEmpty == false)
                     item.modelCapabilityBadge = usedAdvanced ? "能力已验证" : "文字已通过"

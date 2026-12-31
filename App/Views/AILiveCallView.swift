@@ -213,6 +213,10 @@ struct AILiveCallView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, DS.Space.m)
 
+                if call.callPhase == .disconnected, !call.active {
+                    Label("已释放麦克风 · 新通话需重新确认", systemImage: "mic.slash")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if call.needsMicrophoneSettings {
                     Button("打开系统设置，允许麦克风") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -360,7 +364,7 @@ struct AILiveCallView: View {
         }
         .safeAreaInset(edge: .bottom) {
             AppPrimaryCTA(
-                title: call.active ? "挂断" : (call.callPhase == .disconnected ? "重新连接" : "开始实时语音"),
+                title: call.active ? "挂断" : (call.callPhase == .disconnected ? "重新拨打" : "开始实时语音"),
                 icon: call.active ? "phone.down.fill" : "phone.fill",
                 tint: call.active ? DS.Palette.danger : DS.Palette.accent,
                 isDisabled: !call.active && (!isReadyToCall || model == nil)
@@ -433,7 +437,7 @@ struct AILiveCallView: View {
         .sheet(isPresented: $showingKey) {
             ProviderKeyView(provider: .openAI) { keyAvailable = $0 }
         }
-        .alert(call.callPhase == .disconnected ? "重新连接实时语音？" : "开始实时语音通话？", isPresented: $confirmation) {
+        .alert(call.callPhase == .disconnected ? "新通话将单独结算，确认重拨？" : "开始实时语音通话？", isPresented: $confirmation) {
             Button("开始通话") {
                 startSelectedCall()
             }
@@ -721,6 +725,16 @@ final class AILiveCallController: ObservableObject {
     private var omitNoiseReduction = false
     private var sentSessionUpdate = false
     private var managedCall = false
+    private weak var reportStore: WuMindStore?
+    private var reportTarget: (session: UUID, model: String)?
+    private func recordDuplexIfReady() {
+        guard managedCall, let target = reportTarget, let id, connected, telemetry.audioSent,
+              telemetry.firstPlaybackMS != nil, telemetry.speechTurns > 0 else { return }
+        reportStore?.observeManaged(.init(key: id.uuidString, model: target.model, capability: .voice, outcome: .delivered),
+                                    session: target.session)
+        reportTarget = nil
+    }
+
     private var selectedVoice = "alloy"
     private var sessionInstructions: String? = nil
     private var currentAssistantBuffer = ""
@@ -769,6 +783,8 @@ final class AILiveCallController: ObservableObject {
         omitNoiseReduction = true
         managedCall = true
         let sessionID = store.managedSessionID
+        reportStore = store
+        reportTarget = (sessionID, model.id)
         callPhase = .connecting
         status = "等待麦克风授权…"
 
@@ -1025,6 +1041,7 @@ final class AILiveCallController: ObservableObject {
             }
         case .userSpeechStopped:
             if userSpeaking { telemetry.speechTurns += 1 }
+            recordDuplexIfReady()
             userSpeaking = false
             awaitReply(generation)
             telemetry.serverVADStopped = true
@@ -1066,6 +1083,7 @@ final class AILiveCallController: ObservableObject {
                 self.telemetry.firstPlaybackMS = Int((DispatchTime.now().uptimeNanoseconds - self.startedAt) / 1_000_000)
             }
             self.telemetry.speakerPlaying = true
+            self.recordDuplexIfReady()
             self.telemetry.outputRoute = self.audio.activeOutputRouteDescription
         }
         audio.onPlaybackDrained = { [weak self] in
@@ -1086,7 +1104,10 @@ final class AILiveCallController: ObservableObject {
                     guard self.id == generation, !Task.isCancelled else { return }
                     guard gate.isCurrent(frame.epoch) else { continue }
                     self.lastTransmittedAt = DispatchTime.now().uptimeNanoseconds
-                    if !self.telemetry.audioSent { self.telemetry.audioSent = true }
+                    if !self.telemetry.audioSent {
+                        self.telemetry.audioSent = true
+                        self.recordDuplexIfReady()
+                    }
                 }
                 guard !Task.isCancelled else { return }
                 self?.fail(generation, "网络太慢，通话已结束，避免积压麦克风音频。")
@@ -1207,6 +1228,8 @@ final class AILiveCallController: ObservableObject {
         flushAssistantBuffer()
         if let connectedAt { lastDurationSeconds = min(600, max(0, Int(-connectedAt.timeIntervalSinceNow))) }
         id = nil
+        reportTarget = nil
+        reportStore = nil
         audioRecoveryTask?.cancel()
         audioRecoveryTask = nil
         captureGate?.set(false)

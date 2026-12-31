@@ -11,6 +11,7 @@ struct WuMindAssetVaultView: View {
     enum VaultTab: String, CaseIterable, Identifiable {
         case works = "作品库"
         case characters = "角色资产库"
+        case viewpoints = "3D 视角"
         var id: String { rawValue }
     }
 
@@ -82,6 +83,8 @@ struct WuMindAssetVaultView: View {
                     },
                     onRetryWork: { work in onOpenTool(work.workType.editorDestination) }
                 )
+            } else if selectedTab == .viewpoints {
+                YongViewpointLibrary { onOpenTool(.spatial3d) }
             } else {
                 characterVaultContent
             }
@@ -410,5 +413,69 @@ private struct WuMindNewCharacterAssetSheet: View {
                 pickedImage = image
             }
         }
+    }
+}
+
+
+/// A flat reference image remains usable after its optional local project is removed.
+@MainActor
+private struct YongViewpointLibrary: View {
+    let openStudio: () -> Void
+    @ObservedObject private var works = WuMindWorksStore.shared
+    @State private var problem: String?
+
+    private var entries: [WuMindLocalWork] {
+        let owner = works.currentOwnerID
+        guard owner == works.activeOwnerID, owner == WuMindAccountScopeRegistry.shared.activeOwnerID else { return [] }
+        return works.works.filter {
+            $0.ownerID == owner && $0.modelID == "wumind-local-viewpoint" && $0.isCompleted && $0.workType == .image
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: DS.Space.m) {
+                if entries.isEmpty {
+                    Text("在空间工坊保存视角后，可以在这里回到源工程，也可以在分镜或幻灯片中选择图片。")
+                        .font(.body).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                    Button("打开空间工坊", action: openStudio).buttonStyle(YongPrimaryButtonStyle(compact: true))
+                }
+                if let problem {
+                    Text(problem).font(.footnote).foregroundStyle(DS.Palette.warning)
+                }
+                ForEach(entries) { item in
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let path = works.localThumbnailURL(for: item)?.path, let image = UIImage(contentsOfFile: path) {
+                            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 220)
+                        }
+                        Text(item.title).font(.headline)
+                        let tags = ["sourceFrame","sourcePose","sourceLight"].compactMap { item.params[$0] }
+                        Text(([item.createdAt.formatted()] + tags).joined(separator: " · "))
+                            .font(.footnote).foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
+                        Button("打开本机最新源工程") { reopen(item) }
+                            .buttonStyle(YongSecondaryButtonStyle(compact: true))
+                    }
+                    .privacySensitive()
+                    .padding(DS.Space.m)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(WuMindStudioTheme.cinemaSurface, in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+            .foregroundStyle(WuMindStudioTheme.cinemaTextPrimary)
+            .padding(DS.Space.m)
+        }
+        .onChange(of: works.activeOwnerID) { _ in problem = nil }
+    }
+
+    private func reopen(_ item: WuMindLocalWork) {
+        guard item.ownerID == works.activeOwnerID, item.ownerID == works.currentOwnerID,
+              item.ownerID == WuMindAccountScopeRegistry.shared.activeOwnerID,
+              let raw = item.params["sourceSceneID"], let id = UUID(uuidString: raw),
+              WuMindSpatial3DStore.shared.openSavedProject(id: id) else {
+            problem = "当前账号的本机源工程无法读取，已保存的视角图片仍保留。"
+            return
+        }
+        problem = nil
+        openStudio()
     }
 }

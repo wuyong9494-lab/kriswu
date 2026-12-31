@@ -380,6 +380,8 @@ public struct WuMindSpatialCameraPreset: Identifiable, Codable, Equatable, Senda
     public var eyeMM: WuMindVec3MM
     public var targetMM: WuMindVec3MM
     public var fovDeg: Double
+    public var staging: WuMindSpatialStaging?
+    public var weather: WuMindSpatialWeather?
 
     public init(
         id: String,
@@ -458,6 +460,7 @@ public struct WuMindSpatialSceneDocument: Identifiable, Codable, Equatable, Send
     public var weather: WuMindSpatialWeather
     public var nodes: [WuMindSpatialNode]
     public var cameraPresets: [WuMindSpatialCameraPreset]
+    public var staging: WuMindSpatialStaging?
     public var dimensionAuditItems: [WuMindDimensionAuditItem]
     public var savedVersions: [WuMindSpatialSceneSnapshot]
     public var createdAt: Date
@@ -1167,17 +1170,21 @@ public enum WuMindSpatial3DEngine {
     }
 
     /// Generates a real Godot 4 `.tscn` scene file referencing the exported `.glb` plus `StaticBody3D` collision shapes.
-    public static func exportGodotSceneTSCN(scene: WuMindSpatialSceneDocument, glbFilename: String) -> String {
+    public static func exportGodotSceneTSCN(scene: WuMindSpatialSceneDocument, glbFilename: String, presetID: String? = nil) -> String {
         let collidableNodes = scene.nodes.filter { n in
             n.isVisible && n.category != .waterway && n.category != .light
         }
         let shapeCount = collidableNodes.count
         // ext_resource (1) + BoxShape3D sub_resources (shapeCount) + Environment (1)
-        let loadSteps = 2 + shapeCount
+        let loadSteps = 3 + shapeCount
+        let locale = Locale(identifier: "en_US_POSIX")
+        let path = glbFilename.hasSuffix(".glb") && !glbFilename.isEmpty &&
+            glbFilename.rangeOfCharacter(from: CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:\""))) == nil
+            ? glbFilename : "Scene.glb"
         var out: [String] = []
         out.append("[gd_scene load_steps=\(loadSteps) format=3]")
         out.append("")
-        out.append("[ext_resource type=\"PackedScene\" path=\"res://\(glbFilename)\" id=\"1_model\"]")
+        out.append("[ext_resource type=\"PackedScene\" path=\"res://\(path)\" id=\"1_model\"]")
         out.append("")
         out.append("[sub_resource type=\"Environment\" id=\"Environment_main\"]")
         out.append("background_mode = 1")
@@ -1188,7 +1195,7 @@ public enum WuMindSpatial3DEngine {
             let sy = max(0.05, Double(n.sizeMM.y) / 1000.0)
             let sz = max(0.05, Double(n.sizeMM.z) / 1000.0)
             out.append("[sub_resource type=\"BoxShape3D\" id=\"BoxShape3D_\(idx + 1)\"]")
-            out.append(String(format: "size = Vector3(%.3f, %.3f, %.3f)", sx, sy, sz))
+            out.append(String(format: "size = Vector3(%.3f, %.3f, %.3f)", locale: locale, sx, sy, sz))
             out.append("")
         }
         out.append("[node name=\"WuMindSceneRoot\" type=\"Node3D\"]")
@@ -1196,6 +1203,18 @@ public enum WuMindSpatial3DEngine {
         out.append("[node name=\"WorldEnvironment\" type=\"WorldEnvironment\" parent=\".\"]")
         out.append("environment = SubResource(\"Environment_main\")")
         out.append("")
+        if let camera = scene.cameraPresets.first(where: { $0.id == presetID }) ?? scene.cameraPresets.first {
+            let pos = camera.eyeMM, target = camera.targetMM
+            let x = Double(target.xMeters - pos.xMeters)
+            let y = Double(target.yMeters - pos.yMeters)
+            let z = Double(target.zMeters - pos.zMeters)
+            out.append("[node name=\"Camera3D\" type=\"Camera3D\" parent=\".\"]")
+            out.append(String(format: "position = Vector3(%.4f, %.4f, %.4f)", locale: locale, Double(pos.xMeters), Double(pos.yMeters), Double(pos.zMeters)))
+            out.append(String(format: "rotation = Vector3(%.6f, %.6f, 0)", locale: locale, atan2(y, hypot(x,z)), atan2(-x,-z)))
+            out.append(String(format: "fov = %.2f", locale: locale, min(179,max(1,camera.fovDeg))))
+            out.append("current = true")
+            out.append("")
+        }
         out.append("[node name=\"SunLight\" type=\"DirectionalLight3D\" parent=\".\"]")
         out.append("transform = Transform3D(0.866, -0.354, 0.354, 0, 0.707, 0.707, -0.5, -0.612, 0.612, 0, 28, 18)")
         out.append("shadow_enabled = true")
@@ -1210,7 +1229,8 @@ public enum WuMindSpatial3DEngine {
             let cy = (Double(n.positionMM.y) + Double(n.sizeMM.y) / 2.0) / 1000.0
             let cz = Double(n.positionMM.z) / 1000.0
             out.append("[node name=\"\(safeNodeName)\" type=\"StaticBody3D\" parent=\"Colliders\"]")
-            out.append(String(format: "transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, %.3f, %.3f, %.3f)", cx, cy, cz))
+            out.append(String(format: "transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, %.3f, %.3f, %.3f)", locale: locale, cx, cy, cz))
+            out.append(String(format: "rotation = Vector3(0, %.6f, 0)", locale: locale, n.rotationYDeg * .pi / 180))
             out.append("")
             out.append("[node name=\"Shape\" type=\"CollisionShape3D\" parent=\"Colliders/\(safeNodeName)\"]")
             out.append("shape = SubResource(\"BoxShape3D_\(idx + 1)\")")

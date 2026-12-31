@@ -138,12 +138,12 @@ enum Keychain {
 
     /// Probe for absence without retrieving the credential. Every error except
     /// item-not-found must stop account creation, including a locked Keychain.
-    static func permitsWuMindRegistration(accountID: String, external: Bool) -> Bool {
+    static func permitsWuMindRegistration(accountID: String, external: Bool, priorWallet: Bool = false) -> Bool {
         var q = query(external ? .wumindExternalSession : .wumindGatewayUserToken)
         q[kSecAttrSynchronizable as String] = false
         let status = SecItemCopyMatching(q as CFDictionary, nil)
         return WuMindGatewayCredential.permitsFirstRegistration(
-            accountID: accountID, slotIsMissing: status == errSecItemNotFound
+            accountID: accountID, slotIsMissing: status == errSecItemNotFound, priorWallet: priorWallet
         )
     }
 

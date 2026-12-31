@@ -65,6 +65,8 @@ extension WuMindStore {
         saveTask?.cancel()
         saveTask = nil
         clearInMemoryPrivateState()
+        providerVerifications = [:]
+        modelSmokeRecords = [:]
         if managedAccountID.isEmpty { invalidateManagedSession() }
         managedAccountID = ""
         registeredDisplayName = ""
@@ -170,6 +172,7 @@ extension WuMindStore {
         let localProfile = snapshot.managedAccountID?.hasPrefix("WM-LOC-") == true
         managedAccountID = sameEnvironment || (sameProfile && localProfile) ? (snapshot.managedAccountID ?? "") : ""
         Keychain.migrateLegacyWuMindSession(savedGateway: snapshot.gatewayBaseURL, activeGateway: gatewayBaseURL, accountID: managedAccountID)
+        if sameEnvironment && !external { rememberRosterWallet() }
         managedBalanceYuan = sameEnvironment ? snapshot.managedBalanceYuan : nil
         managedSelectedModelID = sameEnvironment ? (snapshot.managedSelectedModelID ?? "") : ""
         if sameEnvironment, let cfg = snapshot.managedConfig {
@@ -187,8 +190,8 @@ extension WuMindStore {
             preferences = prefs
         }
         agentModeEnabled = snapshot.agentModeEnabled ?? preferences.agentEnabledByDefault
-        providerVerifications = snapshot.providerVerifications ?? [:]
-        modelSmokeRecords = snapshot.modelSmokeRecords ?? [:]
+        providerVerifications = sameProfile ? (snapshot.providerVerifications ?? [:]) : [:]
+        modelSmokeRecords = sameProfile ? (snapshot.modelSmokeRecords ?? [:]) : [:]
         registeredDisplayName = sameProfile ? (snapshot.registeredDisplayName ?? "") : ""
         registeredRole = sameProfile ? (snapshot.registeredRole ?? "") : ""
         if sameEnvironment, let savedCatalog = snapshot.managedCatalogModels, !savedCatalog.isEmpty {

@@ -76,3 +76,37 @@ extension DutyAgendaTests {
         XCTAssertNil(PassPlan.conflictingStationAlias(for: draft, replacing: 0, in: [existing]))
     }
 }
+
+extension DutyAgendaTests {
+    func testFirstActionRespectsOvernightAndUpcomingAssignments() {
+        let start = day.date(calendar: cal, hour: 8)
+        let window = DutyWorkbench.Window(day: day, label: "遥测", start: start, end: start.addingTimeInterval(86400))
+        let now = window.end.addingTimeInterval(-1800)
+        let pass = UpcomingPass(id: "1", satellite: "A", station: "B", orbit: "", start: now.addingTimeInterval(300), end: nil, info: "")
+        let later = UpcomingPass(id: "2", satellite: "C", station: "D", orbit: "", start: now.addingTimeInterval(1200), end: nil, info: "")
+        func focus(_ events: [UpcomingPass]) -> DutyAgenda.Focus {
+            DutyAgenda.focus(now: now, active: window, passes: events, next: nil, work: nil, stale: false)
+        }
+        XCTAssertEqual(focus([later, pass]), .pass(pass))
+        XCTAssertEqual(focus([later]), .handover(window))
+        XCTAssertEqual(focus([]), .handover(window))
+        let yesterday = day.adding(days: -1, calendar: cal)
+        XCTAssertEqual(DutyAgenda.focus(now: start.addingTimeInterval(-3600), active: nil, passes: [], next: window, work: nil, stale: true), .verify)
+        XCTAssertEqual(DutyAgenda.focus(now: start.addingTimeInterval(-3600), active: nil, passes: [], next: window, work: nil, stale: false), .upcoming(window))
+        XCTAssertEqual(DutyAgenda.focus(now: yesterday.date(calendar: cal), active: nil, passes: [], next: window, work: yesterday, stale: false), .work(yesterday))
+        XCTAssertEqual(DutyAgenda.countdown(to: window.end, now: now), "30 分钟")
+        XCTAssertEqual(DutyAgenda.countdown(to: window.end, now: window.end), "已到时间")
+    }
+
+    func testConflictingRosterRequiresLeavePlusWork() {
+        let rows = [("遥测", ["甲","乙"]), ("组A", ["甲"]), ("请假", ["乙","丙"]), ("待定", ["丙"])]
+        XCTAssertEqual(DutyAgenda.conflicts(rows: rows, matcher: matcher), Set(["乙"]))
+    }
+
+    func testAnnualSummaryIgnoresMissingMonthsAndIncludesZero() {
+        let missing = DutyPeriodTotals(id: 1, work: 100, telemetry: 1, covered: 0)
+        let measured = DutyPeriodTotals(id: 2, work: 0, telemetry: 0, covered: 12)
+        XCTAssertNil(DutyPeriodTotals.total([missing]))
+        XCTAssertEqual(DutyPeriodTotals.total([missing, measured]), .init(id: 0, work: 0, telemetry: 0, covered: 12))
+    }
+}

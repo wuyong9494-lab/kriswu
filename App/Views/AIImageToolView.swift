@@ -1,3 +1,4 @@
+import CryptoKit
 import ImageIO
 import PhotosUI
 import SwiftUI
@@ -1995,7 +1996,15 @@ struct AIImageToolView: View {
         let workModelID = useManagedGateway ? (activeManagedImageModel?.id ?? targetModel.id) : targetModel.id
 
         // Deterministic idempotency key: retry after timeout/network interruption reuses the EXACT same key!
-        let requestSignature = "\(currentRoute.rawValue)|\(workModelID)|\(effectivePrompt)|\(targetQuality.rawValue)|\(targetAspect.rawValue)|\(targetCount)|\(targetRef?.data.count ?? 0)"
+        let accountSession = wmStore.managedSessionID
+        let owner = WuMindWorksStore.shared.currentOwnerID
+        let referenceDigest = targetRef.map { Data(SHA256.hash(data: $0.data)).base64EncodedString() } ?? ""
+        let signatureParts: [String] = [owner, accountSession.uuidString, currentRoute.rawValue, workModelID,
+                                       effectivePrompt, targetQuality.rawValue, targetAspect.rawValue,
+                                       String(targetCount), referenceDigest]
+        let requestSignature = Data(SHA256.hash(data: Data(signatureParts.map {
+            "\($0.utf8.count):\($0)"
+        }.joined().utf8))).base64EncodedString()
         let idemKey: String
         if let savedSig = pendingRetrySignature, savedSig == requestSignature, let savedKey = pendingRetryIdempotencyKey {
             idemKey = savedKey
@@ -2098,13 +2107,17 @@ struct AIImageToolView: View {
                 }
                 do {
                     liveStageLabel = targetRef != nil ? "正在上传参考图并提交…" : "正在提交生图任务…"
-                    let token = try await wmStore.ensureManagedAccount()
+                    let request = try await wmStore.managedRequest()
+                    guard request.sessionID == accountSession, wmStore.channel == .managed,
+                          owner == WuMindWorksStore.shared.currentOwnerID, activeRunID == runID else {
+                        throw CancellationError()
+                    }
                     let reqStart = Date()
                     liveStageLabel = "正在用「\(managedModel.displayName)」绘制…"
                     WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: 55)
                     let res = try await WuMindGatewayClient().generateManagedImages(
-                        gatewayURL: wmStore.gatewayBaseURL,
-                        userToken: token,
+                        gatewayURL: request.gateway,
+                        userToken: request.token,
                         modelID: managedModel.id,
                         prompt: effectivePrompt,
                         size: sizeStr,
@@ -2115,6 +2128,16 @@ struct AIImageToolView: View {
                         referenceImage: targetRef,
                         idempotencyKey: idemKey
                     )
+                    try wmStore.validateManagedRequest(request)
+                    WuMindWorksStore.shared.recordAmounts(work, estimate: managedModel.unitPriceYuan * Double(targetCount), final: res.billing)
+                    guard res.model == managedModel.id else {
+                        wmStore.observeManaged(.init(key: idemKey, model: managedModel.id, capability: .image, outcome: .mismatch), session: accountSession)
+                        let hint = "返回型号与所选不一致，请核对原任务与账单。未自动重发。"
+                        failureMessage = hint
+                        finalizeSession(sessionID: sessionID, errorMessage: hint)
+                        WuMindWorksStore.shared.markStatusUnconfirmed(id: work.id, upstreamJobID: nil, message: hint)
+                        return
+                    }
                     guard activeRunID == runID, !Task.isCancelled else {
                         WuMindWorksStore.shared.failWork(id: work.id, errorMessage: "已手动停止等待。")
                         return
@@ -2130,6 +2153,8 @@ struct AIImageToolView: View {
                     for (idx, item) in res.data.enumerated() {
                         if let raw = Data(base64Encoded: item.b64_json),
                            let decoded = await Self.decodeImageOffMain(raw) {
+                            guard activeRunID == runID, owner == WuMindWorksStore.shared.currentOwnerID,
+                                  accountSession == wmStore.managedSessionID, !Task.isCancelled else { throw CancellationError() }
                             let detected = Self.detectImageMimeAndExt(raw)
                             decodedItems.append((idx, raw, detected.mime, detected.ext))
                             updateSlot(
@@ -2156,6 +2181,8 @@ struct AIImageToolView: View {
                         sessions[sIdx].stageTiming = timing
                     }
                     let decodedAny = !decodedItems.isEmpty
+                    wmStore.observeManaged(.init(key: idemKey, model: managedModel.id, capability: .image,
+                                                 outcome: decodedAny ? .delivered : .interrupted), session: accountSession)
                     let decodeFailureMsg = res.data.isEmpty
                         ? "网关未返回可用图片。"
                         : "网关返回的图片数据无法解码显示。"
@@ -2238,6 +2265,10 @@ struct AIImageToolView: View {
                     guard activeRunID == runID, !Task.isCancelled else {
                         WuMindWorksStore.shared.failWork(id: work.id, errorMessage: "已手动停止等待。")
                         return
+                    }
+                    guard accountSession == wmStore.managedSessionID, owner == WuMindWorksStore.shared.currentOwnerID else { return }
+                    if let outcome = YongModelHealth.Outcome.gateway(error) {
+                        wmStore.observeManaged(.init(key: idemKey, model: managedModel.id, capability: .image, outcome: outcome), session: accountSession)
                     }
                     let classified = AIImageErrorClassifier.classify(error: error, route: .managedGateway)
                     if classified.isRetryableWithSameIdempotencyKey {

@@ -159,10 +159,44 @@ private struct TodaySummary: View {
     let onLogin: () -> Void
     let edit: (DayKey) -> Void
 
+    // 当前班与上一班只查今天和昨天。仅在确实要显示「下次接班」时筛选未来已发布的排班。
+    private func nextWindow(today: DayKey) -> DutyWorkbench.Window? {
+        let known = store.mySchedule.filter { day, _ in
+            day >= today && (day == today || store.schedule[day] != nil || store.publishedDays.contains(day))
+        }
+        return DutyWorkbench.next(atOrAfter: now, schedule: known, matcher: store.matcher,
+                                  handover: store.settings.dutyStart, calendar: .app)
+    }
+
+    @State private var passStamp: String?
+    @State private var passes: [UpcomingPass] = []
+
+    private func sourceStamp(_ active: DutyWorkbench.Window?) -> String {
+        "\(store.passPlan.sourceID.uuidString)/\(store.passPlan.revision)/\(Int(now.timeIntervalSince1970 / 60))/\(active?.end.timeIntervalSince1970 ?? 0)"
+    }
+
+    private func nextAssignment(after today: DayKey, active: DutyWorkbench.Window?) -> DayKey? {
+        guard active == nil,
+              DayRules.isOffDay(store.shift(on: today), matcher: store.matcher)
+                || (store.shift(on: today) == nil && store.isCovered(today) && store.settings.syncState?.isFailure != true)
+        else { return nil }
+        return DutyAgenda.nextWork(after: today, schedule: store.mySchedule,
+                                   knownDays: store.publishedDays.union(store.schedule.keys),
+                                   matcher: store.matcher)
+    }
+
     var body: some View {
         let day = DayKey(date: now, calendar: .app)
         let active = DutyWorkbench.current(now: now, schedule: store.mySchedule, matcher: store.matcher,
                                            handover: store.settings.dutyStart, calendar: .app)
+        let stamp = sourceStamp(active)
+        let knownPasses: [UpcomingPass] = stamp == passStamp ? passes : []
+        let assignment = nextAssignment(after: day, active: active)
+        let upcoming = active == nil ? nextWindow(today: day) : nil
+        let stale = store.syncLooksBroken || store.pendingScheduleReview != nil
+            || (store.canSync && store.settings.syncState?.isFailure == true)
+        let focus = DutyAgenda.focus(now: now, active: active, passes: knownPasses, next: upcoming,
+                                     work: assignment, stale: stale)
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.m))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
         VStack(spacing: DS.Space.m) {
@@ -170,10 +204,25 @@ private struct TodaySummary: View {
             ScheduleReviewLink()
             TodayAlerts(stale: store.syncLooksBroken || (store.canSync && store.settings.syncState?.isFailure == true), onLogin: onLogin)
             layout {
-                TodayHero(day: day, now: now, activeDuty: active, onToday: { edit(day) },
+                TodayHero(day: day, now: now, activeDuty: active, focus: focus, onToday: { edit(day) },
                           onTomorrow: { edit(day.adding(days: 1)) })
-                DutyWorkbenchCard(now: now, active: active)
+                DutyWorkbenchCard(now: now, active: active, knownPasses: knownPasses,
+                                  assignment: assignment, upcomingDuty: upcoming)
             }
+        }
+        .task(id: stamp) {
+            guard !store.passPlan.rows.isEmpty else { passes = []; passStamp = stamp; return }
+            let rows = store.passPlan.rows
+            let batchDate = store.passPlan.changesRecordedAt
+            let end = active?.end ?? day.adding(days: 1).date(calendar: .app)
+            let reference = now
+            let calendar = Calendar.app
+            let parsed = await Task.detached(priority: .utility) {
+                DutyAgenda.nextPasses(rows, batchDate: batchDate, now: reference, until: end, calendar: calendar)
+            }.value
+            guard !Task.isCancelled, sourceStamp(active) == stamp else { return }
+            passes = parsed
+            passStamp = stamp
         }
     }
 }
@@ -312,6 +361,89 @@ private struct DateHeader: View {
     }
 }
 
+/// Keep exact pass times and the one-tap action together. A navigation link
+/// stays outside the separate today/tomorrow edit buttons.
+private struct TodayPriority: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let focus: DutyAgenda.Focus
+    let now: Date
+    let day: DayKey
+
+    var body: some View {
+        Group {
+            switch focus {
+            case .pass(let pass):
+                NavigationLink { PassPlanView() } label: {
+                    let started = pass.start <= now
+                    let time = started ? "正在过境" : clock(pass.start) + " 过境"
+                    let detail = started ? pass.station : "还有 " + DutyAgenda.countdown(to: pass.start, now: now)
+                    tile(time + " · " + pass.satellite, detail, "查看计划")
+                }
+            case .handover(let window):
+                NavigationLink {
+                    DutyHandoffView(window: window, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
+                } label: {
+                    let count = store.liveTaskRecord(on: window.day)?.todo.count ?? 0
+                    tile(clock(window.end) + " 交班", count > 0 ? "仍有 \(count) 项待办" : "核对本班情况", "准备交班")
+                }
+            case .upcoming(let window):
+                NavigationLink { DayRosterView(day: window.day) } label: {
+                    tile(clock(window.start) + " 接班", "还有 " + DutyAgenda.countdown(to: window.start, now: now), "核对班次")
+                }
+            case .work(let next):
+                NavigationLink { DayRosterView(day: next) } label: {
+                    tile("\(next.month)月\(next.day)日 下次上班", next.weekdayText, "查看排班")
+                }
+            case .verify:
+                NavigationLink { DiagnosticsView() } label: {
+                    tile("排班待确认", "请检查同步状态", "查看诊断")
+                }
+            case .schedule:
+                if let first = store.liveTaskRecord(on: day)?.todo.first {
+                    NavigationLink { DutyChecklistView(day: day) } label: {
+                        tile("今日待办", first, "查看任务")
+                    }
+                } else {
+                    NavigationLink { DayRosterView(day: day) } label: {
+                        tile("今日岗位", "查看已发布的人员安排", "值班表")
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("today.priority")
+    }
+
+    private func clock(_ date: Date) -> String {
+        let target = DayKey(date: date, calendar: .app)
+        let prefix = target == day ? "" : "\(target.month)/\(target.day) "
+        let fields = Calendar.app.dateComponents([.hour, .minute], from: date)
+        return prefix + String(format: "%02d:%02d", fields.hour ?? 0, fields.minute ?? 0)
+    }
+
+    private func tile(_ title: String, _ detail: String, _ action: String) -> some View {
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline.monospacedDigit()).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.87))
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(action).font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color(light: 0x132749, dark: 0x132749))
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                .background(.white, in: Capsule())
+                .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
 /// 每分钟更新一次的实时时段。没有可确认的进度时只显示岗位图标。
 private struct ShiftOrbit: View {
     let symbol: String
@@ -350,6 +482,7 @@ private struct TodayHero: View {
     let day: DayKey
     let now: Date
     let activeDuty: DutyWorkbench.Window?
+    let focus: DutyAgenda.Focus
     let onToday: () -> Void
     let onTomorrow: () -> Void
     @State private var showingNotes = false
@@ -452,16 +585,17 @@ private struct TodayHero: View {
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                .background {
-                    if !typeSize.isAccessibilitySize, let progress {
-                        YongOrbit(tint: Color(light: 0xFFD795, dark: 0xFFD795), phase: progress.fraction)
-                            .opacity(0.78)
-                    }
-                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("today.shift.current")
+
+            if !typeSize.isAccessibilitySize {
+                YongOrbit(tint: Color(light: 0xFFD795, dark: 0xFFD795), phase: progress?.fraction ?? 0.28)
+                    .frame(height: 22)
+                    .padding(.vertical, -7)
+            }
+            TodayPriority(focus: focus, now: now, day: day)
 
             if !notes.isEmpty {
                 VStack(alignment: .leading, spacing: DS.Space.s) {

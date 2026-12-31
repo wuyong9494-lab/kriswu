@@ -299,7 +299,7 @@ struct WuMindSpatial3DStudioView: View {
         let scene = spatialStore.scene
         guard owner == WuMindAccountScopeRegistry.shared.activeOwnerID,
               owner == chatStore.activeStorageOwnerID,
-              let data = camera.capture(scene: scene.id, revision: spatialStore.sceneRevision, owner: owner) else {
+              let data = camera.capture(scene: scene.id, revision: spatialStore.sceneRevision, owner: owner, framing: scene.staging?.framing ?? .full) else {
             captureResult = "画面正在更新，请等场景显示后重试。"
             return
         }
@@ -310,6 +310,9 @@ struct WuMindSpatial3DStudioView: View {
         var params = ["sourceSceneID": scene.id.uuidString, "sourceRevision": stamp,
                       "taskChainID": "viewpoint-\(scene.id.uuidString)"]
         params["sourceWorkID"] = source?.id
+        params["sourceFrame"] = scene.staging?.framing.title
+        params["sourcePose"] = scene.staging?.pose.title
+        params["sourceLight"] = scene.staging?.light.title
         let item = store.recordSubmittedTask(workType: .image, title: title, prompt: "",
             modelID: "wumind-local-viewpoint", params: params, status: "completed", progress: 100, syncToCloud: false)
         guard let saved = store.completeWork(id: item.id, assetData: data, assetMime: "image/jpeg",
@@ -358,6 +361,7 @@ struct WuMindSpatial3DStudioView: View {
                     .accessibilityLabel("3D 画布")
                     .accessibilityValue(renderedFrame ? "已绘制" : "加载中")
                     .accessibilityIdentifier("ai.spatial3d.viewport")
+                    .overlay { WuMindSpatialGuides(framing: spatialStore.scene.staging?.framing ?? .full) }
                 }
 
                 // Top Overlay: Live FPS/Load/Device HUD (left) + Sunny/Snowy/Night Switcher (right)
@@ -487,6 +491,10 @@ struct WuMindSpatial3DStudioView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
+                if Self.metalAvailable {
+                    WuMindSpatialRehearsal(camera: camera)
+                        .padding(.vertical, 6)
+                }
                 Button(action: saveViewpoint) {
                     Label("保存当前视角到资产", systemImage: "camera.viewfinder")
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -1085,7 +1093,10 @@ struct WuMindSpatial3DStudioView: View {
 
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 Button {
-                    spatialStore.exportAllDeliverables()
+                    let preview = camera.capture(scene: spatialStore.scene.id, revision: spatialStore.sceneRevision,
+                                                 owner: chatStore.activeStorageOwnerID,
+                                                 framing: spatialStore.scene.staging?.framing ?? .full)
+                    spatialStore.exportAllDeliverables(preview: preview)
                 } label: {
                     Label("导出工程文件", systemImage: "shippingbox")
                         .frame(minHeight: 44)
@@ -1114,6 +1125,17 @@ struct WuMindSpatial3DStudioView: View {
                     .foregroundStyle(.secondary)
             }
 
+            if let archive = spatialStore.exportedArchiveURL {
+                ShareLink(item: archive) {
+                    Label("分享完整工程 ZIP", systemImage: "shippingbox")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("ai.spatial3d.shareZip")
+                Text("包含 Godot 4 工程、GLB、源工程、平面图与说明。源工程含原始描述和编辑历史，分享前请核对。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             if hasExportedFiles {
                 LazyVGrid(columns: actionColumns, alignment: .leading, spacing: DS.Space.xs) {
                     if let glb = spatialStore.exportedGLBURL {

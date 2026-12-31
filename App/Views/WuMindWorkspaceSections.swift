@@ -1765,6 +1765,7 @@ private struct WuMindTranscriptView: View {
                             if scrollFollow.shouldAutoScrollOnStreamTick {
                                 scrollFollow.pauseFollow()
                             } else {
+                                firstRenderedTurn = WuMindTranscriptWindow.initial(count: lazyTranscriptTurns.count)
                                 scrollFollow.jumpToLatest()
                                 #if DEBUG
                                 if WuMindStore.longHistoryQA {
@@ -1776,8 +1777,12 @@ private struct WuMindTranscriptView: View {
                                 } else {
                                     var transaction = Transaction()
                                     transaction.disablesAnimations = true
-                                    withTransaction(transaction) {
-                                        scroller.scrollTo(bottomAnchor, anchor: .bottom)
+                                    Task { @MainActor in
+                                        await Task.yield()
+                                        guard !scrollFollow.userDetached else { return }
+                                        withTransaction(transaction) {
+                                            scroller.scrollTo(bottomAnchor, anchor: .bottom)
+                                        }
                                     }
                                 }
                             }
@@ -1860,7 +1865,11 @@ private struct WuMindTranscriptScrollArea: View {
     var body: some View {
         anchorTranscriptGrowth(
             ScrollView {
-                let start = WuMindTranscriptWindow.start(count: lazyTranscriptTurns.count, retainedStart: firstRenderedTurn)
+                let window = WuMindTranscriptWindow.range(count: lazyTranscriptTurns.count,
+                                                           retainedStart: firstRenderedTurn,
+                                                           detached: scrollFollow.userDetached)
+                let start = window.lowerBound
+                let more = lazyTranscriptTurns.count - window.upperBound
                 if start > 0 {
                     Button {
                         let previous = lazyTranscriptTurns[lazyTranscriptTurns.startIndex + start].id
@@ -1884,8 +1893,8 @@ private struct WuMindTranscriptScrollArea: View {
                     elevatedSurface: elevatedSurface,
                     subtleBorder: subtleBorder,
                     turns: turns,
-                    lazyTranscriptTurns: lazyTranscriptTurns.dropFirst(start),
-                    liveTranscriptTail: liveTranscriptTail,
+                    lazyTranscriptTurns: lazyTranscriptTurns.dropFirst(start).prefix(window.count),
+                    liveTranscriptTail: more == 0 ? liveTranscriptTail : nil,
                     generating: generating,
                     generatingInCurrentConversation: generatingInCurrentConversation,
                     usesBaselineStreamPresentation: usesBaselineStreamPresentation,
@@ -1914,6 +1923,22 @@ private struct WuMindTranscriptScrollArea: View {
                     onPreviewWork: onPreviewWork,
                     onOpenVideoStage: onOpenVideoStage
                 )
+                if more > 0 {
+                    Button {
+                        let previous = lazyTranscriptTurns[lazyTranscriptTurns.startIndex + window.upperBound - 1].id
+                        let scope = readingScope
+                        firstRenderedTurn = start + WuMindTranscriptWindow.page
+                        Task { @MainActor in
+                            await Task.yield()
+                            guard scrollFollow.userDetached, scope == readingScope else { return }
+                            scroller.scrollTo(previous, anchor: .bottom)
+                        }
+                    } label: {
+                        Label("加载后续对话（剩余 \(more) 条）", systemImage: "arrow.down.circle")
+                            .font(.callout).frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("wumind.transcript.later")
+                }
             }
         )
         .coordinateSpace(name: WuMindScrollFollower.viewport)
@@ -1930,6 +1955,9 @@ private struct WuMindTranscriptScrollArea: View {
                 let dy = value.translation.height
                 guard dy > abs(value.translation.width) else { return }
                 var next = scrollFollow
+                if !scrollFollow.userDetached {
+                    firstRenderedTurn = WuMindTranscriptWindow.initial(count: lazyTranscriptTurns.count)
+                }
                 if readingScope != nil && turns.count > 1 && dy > 8 {
                     next.pauseFollow()
                 } else {

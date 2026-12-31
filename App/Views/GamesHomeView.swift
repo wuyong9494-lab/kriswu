@@ -10,7 +10,7 @@ enum GameProfile {
     }
 }
 
-/// 小游戏：沉浸式休闲双游门面（支持从首页直达或从标签栏进入；3D 动作格斗已独立分拆至 BladeRift 商业包）
+/// 小游戏：原生游戏入口（支持从首页直达或从标签栏进入；3D 动作格斗已独立分拆至 BladeRift 商业包）
 struct GamesHomeView: View {
     var onReturnHome: (() -> Void)? = nil
 
@@ -57,6 +57,29 @@ struct GamesHomeView: View {
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityIdentifier("games.tiles")
+
+                NavigationLink {
+                    GomokuHomeView()
+                } label: {
+                    HStack(spacing: DS.Space.m) {
+                        Image(systemName: "circle.grid.3x3.fill")
+                            .font(.title2)
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 48, height: 48)
+                            .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("五子棋").font(.headline)
+                            Text("本机续局、双人对弈与轮流下").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }
+                    .padding(DS.Space.m)
+                    .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: DS.Radius.l))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityIdentifier("games.gomoku")
                 }
             }
             .padding(.horizontal, DS.Space.m)

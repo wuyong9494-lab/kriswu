@@ -1334,8 +1334,8 @@ struct WuMindPPTStudioView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            miniChartPreview(chart: chart, palette: palette)
-                                .frame(width: 165)
+                            WuMindPPTChartView(chart: chart, theme: deck.theme)
+                                .frame(width: 200)
                         }
                     } else if let table = slide.table {
                         miniTablePreview(table: table, palette: palette)
@@ -1435,56 +1435,6 @@ struct WuMindPPTStudioView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-    }
-
-    private func miniChartPreview(chart: WuMindPPTDeck.ChartData, palette: WuMindPPTPDFRenderer.SlidePalette) -> some View {
-        let firstSeriesObj = chart.series.first
-        let firstSeries = firstSeriesObj?.values ?? []
-        let isPct = firstSeriesObj?.isPercentage == true
-        let maxVal = max(1.0, firstSeries.compactMap { $0.map { abs($0) } }.max() ?? 1.0)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(chart.title)
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(palette.primaryText)
-                    .lineLimit(1)
-                Spacer()
-                Text(chart.kind.title)
-                    .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(palette.accent)
-            }
-            HStack(alignment: .bottom, spacing: 6) {
-                ForEach(Array(zip(chart.categories.prefix(5), firstSeries.prefix(5)).enumerated()), id: \.offset) { _, pair in
-                    VStack(spacing: 2) {
-                        if let v = pair.1 {
-                            let ratio = CGFloat(max(0.08, abs(v) / maxVal))
-                            Text(WuMindPPTEngine.formatChartValue(v, isPercentage: isPct))
-                                .font(.system(size: 7).monospacedDigit())
-                                .foregroundStyle(palette.subText)
-                                .lineLimit(1)
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(palette.accent)
-                                .frame(height: max(8, 44 * ratio))
-                        } else {
-                            Text("—")
-                                .font(.system(size: 7))
-                                .foregroundStyle(palette.subText.opacity(0.6))
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .strokeBorder(palette.subText.opacity(0.35), style: StrokeStyle(lineWidth: 0.8, dash: [2, 2]))
-                                .frame(height: 8)
-                        }
-                        Text(pair.0)
-                            .font(.system(size: 7))
-                            .foregroundStyle(palette.subText)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(height: 68, alignment: .bottom)
-        }
-        .padding(7)
-        .background(palette.primaryText.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     // MARK: - Single Slide Regeneration Sheet
@@ -1892,7 +1842,7 @@ enum WuMindPPTPDFRenderer {
 
                     if let chart = slide.chart {
                         drawPDFBullets(slide.bullets.prefix(4), in: CGRect(x: 110, y: 255, width: 640, height: 640), palette: palette)
-                        drawPDFChart(chart, in: CGRect(x: 790, y: 255, width: 1020, height: 640), palette: palette)
+                        WuMindPPTChartView.draw(chart, in: CGRect(x: 790, y: 255, width: 1020, height: 640), theme: deck.theme)
                     } else if let table = slide.table {
                         drawPDFTable(table, in: CGRect(x: 110, y: 260, width: 1700, height: 620), palette: palette)
                     } else {
@@ -2009,49 +1959,6 @@ enum WuMindPPTPDFRenderer {
                 UIBezierPath(roundedRect: cellRect, cornerRadius: 6).fill()
                 (text as NSString).draw(in: cellRect.insetBy(dx: 14, dy: 16), withAttributes: cellAttrs)
             }
-        }
-    }
-
-    private static func drawPDFChart(_ chart: WuMindPPTDeck.ChartData, in rect: CGRect, palette: SlidePalette) {
-        palette.uiText.withAlphaComponent(0.06).setFill()
-        UIBezierPath(roundedRect: rect, cornerRadius: 24).fill()
-
-        let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 30, weight: .bold),
-            .foregroundColor: palette.uiText,
-        ]
-        let titleText = chart.unit.map { "\(chart.title)（\($0)）" } ?? chart.title
-        (titleText as NSString).draw(in: CGRect(x: rect.minX + 36, y: rect.minY + 28, width: rect.width - 72, height: 48), withAttributes: titleAttrs)
-
-        let firstSeriesObj = chart.series.first
-        let series = firstSeriesObj?.values ?? []
-        let isPct = firstSeriesObj?.isPercentage == true
-        let count = min(chart.categories.count, series.count)
-        guard count > 0 else { return }
-        let maxVal = max(1.0, series.prefix(count).compactMap { $0.map { abs($0) } }.max() ?? 1.0)
-        let plotRect = CGRect(x: rect.minX + 50, y: rect.minY + 110, width: rect.width - 100, height: rect.height - 200)
-        let slotW = plotRect.width / CGFloat(count)
-        let barW = min(90, slotW * 0.56)
-
-        let lblAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 22, weight: .semibold),
-            .foregroundColor: palette.uiSubText,
-        ]
-        for i in 0..<count {
-            let x = plotRect.minX + CGFloat(i) * slotW + (slotW - barW) / 2
-            if let v = series[i] {
-                let ratio = CGFloat(max(0.05, abs(v) / maxVal))
-                let barH = plotRect.height * ratio
-                let barRect = CGRect(x: x, y: plotRect.maxY - barH, width: barW, height: barH)
-                palette.uiAccent.setFill()
-                UIBezierPath(roundedRect: barRect, cornerRadius: 10).fill()
-
-                let valStr = WuMindPPTEngine.formatChartValue(v, isPercentage: isPct) as NSString
-                valStr.draw(in: CGRect(x: x - 12, y: barRect.minY - 34, width: barW + 24, height: 30), withAttributes: lblAttrs)
-            } else {
-                ("—" as NSString).draw(in: CGRect(x: x - 12, y: plotRect.maxY - 36, width: barW + 24, height: 30), withAttributes: lblAttrs)
-            }
-            (chart.categories[i] as NSString).draw(in: CGRect(x: x - 16, y: plotRect.maxY + 14, width: barW + 32, height: 34), withAttributes: lblAttrs)
         }
     }
 }

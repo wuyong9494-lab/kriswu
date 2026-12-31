@@ -20,31 +20,9 @@ struct DutyWorkbenchCard: View {
         return names.isEmpty ? nil : names.joined(separator: "、")
     }
 
-    // 当前班与上一班只查今天和昨天。仅在确实要显示「下次接班」时筛选未来已发布的排班。
-    private func nextWindow(today: DayKey) -> DutyWorkbench.Window? {
-        let known = store.mySchedule.filter { day, _ in
-            day >= today && (day == today || store.schedule[day] != nil || store.publishedDays.contains(day))
-        }
-        return DutyWorkbench.next(atOrAfter: now, schedule: known, matcher: store.matcher,
-                                  handover: store.settings.dutyStart, calendar: .app)
-    }
-
-    @State private var passStamp: String?
-    @State private var passes: [UpcomingPass] = []
-
-    private var sourceStamp: String {
-        "\(store.passPlan.sourceID.uuidString)/\(store.passPlan.revision)/\(Int(now.timeIntervalSince1970 / 60))/\(active?.end.timeIntervalSince1970 ?? 0)"
-    }
-
-    private func nextAssignment(after today: DayKey) -> DayKey? {
-        guard active == nil,
-              DayRules.isOffDay(store.shift(on: today), matcher: store.matcher)
-                || (store.shift(on: today) == nil && store.isCovered(today) && store.settings.syncState?.isFailure != true)
-        else { return nil }
-        return DutyAgenda.nextWork(after: today, schedule: store.mySchedule,
-                                   knownDays: store.publishedDays.union(store.schedule.keys),
-                                   matcher: store.matcher)
-    }
+    let knownPasses: [UpcomingPass]
+    let assignment: DayKey?
+    let upcomingDuty: DutyWorkbench.Window?
 
     var body: some View {
         let today = DayKey(date: now, calendar: .app)
@@ -55,9 +33,6 @@ struct DutyWorkbenchCard: View {
         let taskDay = active?.day ?? today
         let tasks = store.liveTaskRecord(on: taskDay)
         let tomorrow = today.adding(days: 1)
-        let assignment = nextAssignment(after: today)
-        let stamp = sourceStamp
-        let knownPasses: [UpcomingPass] = stamp == passStamp ? passes : []
         let dutyEnding = active.map { $0.end.timeIntervalSince(now) <= 3600 } == true
         let handoffFirst = dutyEnding || (active != nil && knownPasses.isEmpty && active.map(allPlanRecipientsConfirmed) == true)
 
@@ -98,7 +73,7 @@ struct DutyWorkbenchCard: View {
                                   color: dutyEnding ? DS.Palette.warning : DS.Palette.accent)
                 }
                 .accessibilityIdentifier("today.workbench.shiftEnd")
-            } else if let next = nextWindow(today: today), next.day != assignment {
+            } else if let next = upcomingDuty, next.day != assignment {
                 NavigationLink { DayRosterView(day: next.day) } label: {
                     DutyAgendaRow(time: timeLabel(next.start, today: today), title: "下次接班",
                                   detail: next.label)
@@ -121,20 +96,6 @@ struct DutyWorkbenchCard: View {
             let status = await NotificationService.authorizationStatus()
             guard !Task.isCancelled else { return }
             notificationStatus = status
-        }
-        .task(id: stamp) {
-            guard !store.passPlan.rows.isEmpty else { passes = []; passStamp = stamp; return }
-            let rows = store.passPlan.rows
-            let batchDate = store.passPlan.changesRecordedAt
-            let end = active?.end ?? tomorrow.date(calendar: .app)
-            let reference = now
-            let calendar = Calendar.app
-            let parsed = await Task.detached(priority: .utility) {
-                DutyAgenda.nextPasses(rows, batchDate: batchDate, now: reference, until: end, calendar: calendar)
-            }.value
-            guard !Task.isCancelled, sourceStamp == stamp else { return }
-            passes = parsed
-            passStamp = stamp
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("today.dutyWorkbench")
@@ -166,13 +127,13 @@ struct DutyWorkbenchCard: View {
             : AnyLayout(HStackLayout(spacing: DS.Space.xs))
         return layout {
             if let handoff, handoffFirst {
-                handoffLink(handoff, primary: true)
+                handoffLink(handoff, primary: false)
             }
             NavigationLink {
                 PassPlanView()
             } label: {
                 actionLabel(store.passPlan.rows.isEmpty ? "导入数传计划" : "复核数传计划",
-                            icon: "paperplane", primary: !handoffFirst)
+                            icon: "paperplane", primary: false)
             }
             .accessibilityIdentifier("today.workbench.plan")
             if let handoff, !handoffFirst {
@@ -279,7 +240,7 @@ private struct DutyAgendaRow: View {
     }
 }
 
-private struct DutyChecklistView: View {
+struct DutyChecklistView: View {
     @EnvironmentObject private var store: AppStore
     let day: DayKey
 
@@ -309,6 +270,14 @@ private struct DutyChecklistView: View {
 }
 
 struct DutyHandoffView: View {
+    /// The weekly report receives only presence flags. Never copy shift notes.
+    static func weeklyMemoCounts(day: DayKey, personScope: String) throws -> (outstanding: Bool, changes: Bool, anomalies: Bool) {
+        guard !personScope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (false, false, false) }
+        let memo = try DutyHandoffMemoStorage.read(day, personScope: personScope).normalized
+        return (!memo.outstanding.isEmpty, !memo.planChanges.isEmpty, !memo.anomalies.isEmpty)
+    }
+
+
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var workLog = WorkLogStore.shared
     @ObservedObject private var incidentStore = IncidentKnowledgeStore.shared

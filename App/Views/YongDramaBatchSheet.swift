@@ -30,6 +30,7 @@ struct YongDramaBatchSheet: View {
     private var issues: Bool {
         eligible.contains { shot in
             guard selected.contains(shot.id) else { return false }
+            if shot.continuityIssue(in: drama.project) != nil { return true }
             if chat.channel == .managed { return drama.resolvedManagedVideoModel(for: shot) == nil }
             return drama.ownUnavailableReason(for: shot.preferredEngine) != nil
         }
@@ -72,6 +73,9 @@ struct YongDramaBatchSheet: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(shot.title).foregroundStyle(.primary)
                                     Text(model(shot)).font(.footnote).foregroundStyle(.secondary)
+                                    if let issue = shot.continuityIssue(in: drama.project) {
+                                        Text(issue).font(.footnote).foregroundStyle(.orange)
+                                    }
                                 }
                                 Spacer()
                                 Text(String(format: "¥%.2f", drama.estimatedRemainingBatchCost(using: chat, only: [shot.id]).yuan))

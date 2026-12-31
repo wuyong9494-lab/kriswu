@@ -4,6 +4,17 @@ import CryptoKit
 private typealias HoursError = DutyHoursCollection.Failure
 
 extension DutyHoursCollection {
+    #if HOURS_CLOUDBASE_TRIAL
+    static func renewalWarning(now: Date = Date()) -> String? {
+        let remaining = DutyHoursWeChat.deadlineLimit.timeIntervalSince(now)
+        guard remaining <= 31 * 86400 else { return nil }
+        if remaining <= 60 {
+            return "已到本版的微信收表截止上限。请先核对已有任务并保存归档，联系管理员确认测试服务期限。"
+        }
+        return "本版微信收表最晚可选北京时间 2027 年 5 月 28 日 23:59。请核对腾讯云实际期限，提前备份已结束的任务。"
+    }
+    #endif
+
     var awaitingTransfer: Bool {
         #if HOURS_CLOUDBASE_TRIAL
         return useWeChat != true
@@ -837,6 +848,23 @@ extension DutyHoursFiles {
     private static var archiveLimit: Int { 48 * 1024 * 1024 }
 
     static func archive(_ item: DutyHoursCollection, scope: String, archiveScope: String, code: String) throws -> URL {
+        let file = try encryptArchive(item, scope: scope, archiveScope: archiveScope, code: code)
+        do {
+            // Verify the written bytes with the same import path a new phone
+            // will use, including workbook regeneration. Never share on error.
+            let restored = try restoreArchive(file, scope: archiveScope, code: code)
+            guard restored.snapshot.id == item.id,
+                  restored.snapshot.digest == item.digest,
+                  restored.snapshot.participants == item.participants,
+                  restored.snapshot.count == item.count else { throw ArchiveError.invalid }
+            return file
+        } catch {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            throw error
+        }
+    }
+
+    private static func encryptArchive(_ item: DutyHoursCollection, scope: String, archiveScope: String, code: String) throws -> URL {
         let copy = try item.archivalCopy()
         let source = try Data(contentsOf: directory(scope).appendingPathComponent(item.id + ".xlsx"))
         guard hash(source) == copy.digest else { throw HoursError.mismatch }

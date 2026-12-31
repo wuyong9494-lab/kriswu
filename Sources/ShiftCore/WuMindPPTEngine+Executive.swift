@@ -96,7 +96,7 @@ public struct WuMindExcelSheetProvenance: Equatable, Sendable {
             coherentSeries = seriesList
         }
 
-        let finalSeries = preferredKind == .pie ? [coherentSeries[0]] : coherentSeries
+        let finalSeries = coherentSeries
         let resolvedUnit: String? = {
             if let explicit = unit?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
                 return explicit
@@ -108,7 +108,7 @@ public struct WuMindExcelSheetProvenance: Equatable, Sendable {
             return nonPctUnits.first
         }()
 
-        return WuMindPPTDeck.ChartData(
+        let extracted = WuMindPPTDeck.ChartData(
             kind: preferredKind,
             title: title ?? sheetName,
             unit: resolvedUnit,
@@ -116,6 +116,7 @@ public struct WuMindExcelSheetProvenance: Equatable, Sendable {
             series: finalSeries,
             sourceRange: provenanceLabel
         )
+        return WuMindPPTChartPlot(extracted).chart
     }
 
     public static func extractUnitFromHeader(_ header: String) -> String? {
@@ -564,16 +565,14 @@ extension WuMindPPTEngine {
                 if trimmed.contains("季度趋势") && !existingChart.title.contains("季度趋势") {
                     existingChart.title = "季度趋势分析"
                 }
-                if newKind == .pie && existingChart.series.count > 1 {
-                    existingChart.series = [existingChart.series[0]]
-                }
+                existingChart = WuMindPPTChartPlot(existingChart).chart
                 target.chart = existingChart
                 target.layout = .chart
                 target.table = nil
                 if trimmed.contains("季度趋势") {
                     target.title = "季度趋势走势分析（沿用原口径数据）"
                 }
-                changes.append("图表切换为\(newKind.title)（完整保留原有数值与主题配色）")
+                changes.append(existingChart.kind == newKind ? "图表切换为\(newKind.title)" : "多序列、含负数或总数为零，改用柱状图保留数据。")
             } else if let existingTable = target.table {
                 let sheet = WuMindExcelSheetProvenance(
                     sheetName: existingTable.caption ?? target.title,
@@ -585,7 +584,7 @@ extension WuMindPPTEngine {
                     target.chart = converted
                     target.table = nil
                     target.layout = .chart
-                    changes.append("由原表格真实数值转为\(newKind.title)（沿用原数据与配色）")
+                    changes.append("由原表数值转为\(converted.kind.title)")
                 }
             }
         }

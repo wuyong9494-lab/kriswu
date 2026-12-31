@@ -8,6 +8,7 @@ struct DutyTrendPanel: View {
     @State private var quarterly = false
     @State private var loading = true
     @State private var comparing = ""
+    @State private var showTelemetry = false
     let year: Int
 
     private var names: [String] {
@@ -32,6 +33,7 @@ struct DutyTrendPanel: View {
         let main = totals(selected)
         let other = comparing.isEmpty ? [] : totals(comparing)
         let scale = max(1, (main + other).map(\.work).max() ?? 0)
+        let peak = showTelemetry ? max(1, (main + other).map(\.telemetry).max() ?? 0) : scale
         List {
             Section {
                 Picker("周期", selection: $quarterly) {
@@ -58,6 +60,20 @@ struct DutyTrendPanel: View {
             } else if main.isEmpty && other.isEmpty {
                 Label("尚无这段时间的班表", systemImage: "calendar.badge.exclamationmark")
             } else {
+                Section("年度概览") {
+                    Picker("显示指标", selection: $showTelemetry) {
+                        Text("工作人天").tag(false)
+                        Text("遥测次数").tag(true)
+                    }.pickerStyle(.segmented)
+                    DutyPeriodChart(peak: peak, values: main, quarterly: quarterly, telemetry: showTelemetry,
+                                    name: selected.isEmpty ? "全员" : selected, color: DS.Palette.accent)
+                    if !comparing.isEmpty {
+                        DutyPeriodChart(peak: peak, values: other, quarterly: quarterly, telemetry: showTelemetry,
+                                        name: comparing, color: DS.Palette.vivid[2])
+                    }
+                    Text("对比成员共用刻度。短横线表示缺少班表，0 表示已统计且无记录。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 ForEach(Set((main + other).map(\.id)).sorted(), id: \.self) { index in
                     Section(quarterly ? "第 \(index) 季度" : "\(index) 月") {
                         measure(main.first { $0.id == index }, name: selected.isEmpty ? "全员" : selected,
@@ -103,5 +119,56 @@ struct DutyTrendPanel: View {
         } else {
             LabeledContent(name, value: "无记录")
         }
+    }
+}
+
+
+private struct DutyPeriodChart: View {
+    let peak: Int
+    let values: [DutyPeriodTotals]
+    let quarterly: Bool
+    let telemetry: Bool
+    let name: String
+    let color: Color
+    @ScaledMetric(relativeTo: .caption) private var width: CGFloat = 35
+
+    private func measure(_ value: DutyPeriodTotals) -> Int {
+        telemetry ? value.telemetry : value.work
+    }
+
+    var body: some View {
+        let slots = quarterly ? 4 : 12
+        let unit = telemetry ? " 次" : " 人天"
+        VStack(alignment: .leading, spacing: 10) {
+            if let total = DutyPeriodTotals.total(values) {
+                LabeledContent(name, value: String(measure(total)) + unit).font(.headline.monospacedDigit())
+                Text("覆盖 " + String(total.covered) + " 天班表")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                LabeledContent(name, value: "暂无记录")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .bottom, spacing: 5) {
+                    ForEach(1...slots, id: \.self) { index in
+                        let number = values.first { $0.id == index }.map(measure)
+                        let label = quarterly ? "Q" + String(index) : String(index) + "月"
+                        VStack(spacing: 5) {
+                            Text(number.map { String($0) } ?? "—")
+                                .font(.caption.weight(.medium).monospacedDigit())
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(color)
+                                .frame(width: 11, height: 65 * CGFloat(number ?? 0) / CGFloat(peak))
+                            Text(label).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(minWidth: width)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(label)
+                        .accessibilityValue(number.map { String($0) + unit } ?? "暂无记录")
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .accessibilityIdentifier("stats.yearTrend")
     }
 }

@@ -75,3 +75,72 @@ extension PassPlan {
         return nil
     }
 }
+
+extension DutyAgenda {
+    enum Focus: Equatable {
+        case pass(UpcomingPass)
+        case handover(DutyWorkbench.Window)
+        case upcoming(DutyWorkbench.Window)
+        case work(DayKey)
+        case verify
+        case schedule
+    }
+
+    /// An ongoing pass takes precedence over preparing a handoff. When near
+    /// the end of the shift, don't let tomorrow's batch displace the handoff.
+    static func focus(now: Date, active: DutyWorkbench.Window?, passes: [UpcomingPass],
+                      next: DutyWorkbench.Window?, work: DayKey?, stale: Bool) -> Focus {
+        if let current = active, current.contains(now) {
+            let events = passes.filter {
+                $0.start < current.end && ($0.end ?? $0.start) >= now && ($0.end ?? $0.start) >= $0.start
+            }.sorted { $0.start < $1.start }
+            if let first = events.first, first.start.timeIntervalSince(now) <= 900 {
+                return .pass(first)
+            }
+            if current.end.timeIntervalSince(now) <= 3600 { return .handover(current) }
+            if let first = events.first { return .pass(first) }
+            return stale ? .verify : .schedule
+        }
+        if stale { return .verify }
+        if let next, next.start > now, work.map({ next.day <= $0 }) ?? true { return .upcoming(next) }
+        if let work { return .work(work) }
+        return .schedule
+    }
+
+    static func countdown(to date: Date, now: Date) -> String {
+        guard date > now else { return "已到时间" }
+        let minutes = Int(ceil(date.timeIntervalSince(now) / 60))
+        let hours = minutes / 60
+        if hours >= 24 { return "\(hours / 24) 天 \(hours % 24) 小时" }
+        if hours > 0 { return "\(hours) 小时 \(minutes % 60) 分" }
+        return "\(minutes) 分钟"
+    }
+
+    /// Only flag contradictory assignments. Multiple legitimate work posts
+    /// remain visible without being labeled as errors.
+    static func conflicts(rows: [(post: String, names: [String])], matcher: ShiftMatcher) -> Set<String> {
+        var working = Set<String>()
+        var resting = Set<String>()
+        for row in rows {
+            let parts = DayRules.parts(row.post, matcher: matcher)
+            if !parts.isEmpty, parts.allSatisfy({ $0 == .rest || $0 == .leave || $0 == .compLeave }) {
+                resting.formUnion(row.names)
+            } else if DutyBurdenAnalysis.isDocumentedWork(row.post, matcher: matcher) {
+                working.formUnion(row.names)
+            }
+        }
+        return working.intersection(resting)
+    }
+}
+
+extension DutyPeriodTotals {
+    static func total(_ values: [Self]) -> Self? {
+        let reported = values.filter { $0.covered > 0 }
+        guard !reported.isEmpty else { return nil }
+        return reported.reduce(into: Self(id: 0, work: 0, telemetry: 0, covered: 0)) {
+            $0.work += $1.work
+            $0.telemetry += $1.telemetry
+            $0.covered += $1.covered
+        }
+    }
+}

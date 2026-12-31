@@ -181,6 +181,14 @@ struct WorkloadView: View {
                 if !embedded {
                     ToolGrid(items: tools, selection: $toolIndex)
                 }
+                NavigationLink { DutyTrendPanel(year: year) } label: {
+                    HStack(spacing: DS.Space.s) {
+                        IconBadge(icon: "chart.bar", color: DS.Palette.accent, size: 30)
+                        Text(String(year) + " 年工作趋势与成员对比").font(.subheadline.weight(.semibold))
+                    }
+                    .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("workload.yearTrend")
                 NavigationLink { YearStatsView() } label: {
                     HStack(spacing: DS.Space.s) {
                         IconBadge(icon: "calendar", color: .blue, size: 30)

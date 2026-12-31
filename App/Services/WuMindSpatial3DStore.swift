@@ -28,6 +28,7 @@ final class WuMindSpatial3DStore: ObservableObject {
     @Published var generationStatus = ""
     @Published var lastError: String?
     @Published var lastNotice: String?
+    @Published var exportedArchiveURL: URL?
     @Published var exportedProjectURL: URL?
     @Published var exportedGLBURL: URL?
     @Published var exportedGodotTSCNURL: URL?
@@ -466,6 +467,7 @@ final class WuMindSpatial3DStore: ObservableObject {
 
     private func commitNewScene(_ built: WuMindSpatialSceneDocument, notice: String, linkedWorkID: String? = nil) {
         redoStack.removeAll()
+        clearTransientExports()
         scene = built
         selectedNodeID = nil
         activeFloorFilter = nil
@@ -491,15 +493,44 @@ final class WuMindSpatial3DStore: ObservableObject {
     func setWeather(_ weather: WuMindSpatialWeather) {
         guard scene.weather != weather else { return }
         scene.weather = weather
+        clearTransientExports()
         scene.updatedAt = Date()
         sceneRevision += 1
         persistCurrentScene()
         Haptics.tap()
     }
 
+    func updateStaging(_ staging: WuMindSpatialStaging) {
+        guard scene.staging != staging else { return }
+        scene.staging = staging
+        scene.updatedAt = Date()
+        sceneRevision += 1
+        clearTransientExports()
+        persistCurrentScene()
+    }
+
+    func bookmark(_ value: WuMindSpatialCameraPreset) {
+        var preset = value
+        preset.staging = scene.staging ?? .init()
+        preset.weather = scene.weather
+        scene.cameraPresets.append(preset)
+        scene.updatedAt = Date()
+        activeCameraPresetID = value.id
+        clearTransientExports()
+        persistCurrentScene()
+        lastNotice = "已保存「\(value.title)」，可在机位列表中恢复人物、画幅和光照。"
+    }
+
     func focusCameraPreset(_ preset: WuMindSpatialCameraPreset) {
         activeCameraPresetID = preset.id
         cameraCommandRevision += 1
+        if let staging = preset.staging {
+            scene.staging = staging
+            scene.weather = preset.weather ?? scene.weather
+            sceneRevision += 1
+            persistCurrentScene()
+        }
+        clearTransientExports()
         Haptics.tap()
     }
 
@@ -589,8 +620,9 @@ final class WuMindSpatial3DStore: ObservableObject {
 
     /// Exports all deliverables locally into persistent `Documents/WuMindSpatial3D/Exports/` so users
     /// can always save/share/open files in Files.app or external engines WITHOUT depending on cloud sync.
-    func exportAllDeliverables() {
+    func exportAllDeliverables(preview: Data? = nil) {
         lastError = nil
+        clearTransientExports()
         let safeName = Self.sanitizedFilename(scene.title)
         let folder = Self.exportsDir(create: true)
             .appendingPathComponent("\(safeName)_\(scene.id.uuidString.prefix(8))", isDirectory: true)
@@ -614,7 +646,7 @@ final class WuMindSpatial3DStore: ObservableObject {
             lastGLBValidation = report
 
             // 3. Godot 4 .tscn scene with StaticBody3D colliders referencing the exported .glb
-            let tscnString = WuMindSpatial3DEngine.exportGodotSceneTSCN(scene: scene, glbFilename: glbFilename)
+            let tscnString = WuMindSpatial3DEngine.exportGodotSceneTSCN(scene: scene, glbFilename: glbFilename, presetID: activeCameraPresetID)
             let tscnURL = folder.appendingPathComponent("\(safeName).tscn")
             try Data(tscnString.utf8).write(to: tscnURL, options: [.atomic])
             exportedGodotTSCNURL = tscnURL
@@ -633,7 +665,16 @@ final class WuMindSpatial3DStore: ObservableObject {
             // Local export is ALREADY complete and independent of cloud sync; optionally log locally in Works.
             archiveSceneInWorksStore(asNewVersion: false, glbData: glbData, editSummary: nil)
 
-            lastNotice = "已完成离线本地导出（不依赖云同步）：.wumind3d.json 源工程 + 校验 .glb（\(report.nodeCount) 节点 · \(max(1, report.byteCount / 1024)) KB）+ Godot 4 .tscn + 平面图 PDF。"
+            let plan = try Data(contentsOf: pdfURL)
+            let thumbnail = preview ?? PDFDocument(data: plan)?.page(at: 0)?
+                .thumbnail(of: CGSize(width: 840, height: 630), for: .mediaBox)
+                .jpegData(compressionQuality: 0.85)
+            let archiveData = try WuMindSpatialDelivery.archive(scene: scene, source: projectData, geometry: glbData,
+                                                               plan: plan, preview: thumbnail, presetID: activeCameraPresetID)
+            let archiveURL = folder.appendingPathComponent("\(safeName)_工程.zip")
+            try archiveData.write(to: archiveURL, options: [.atomic, .completeFileProtection])
+            exportedArchiveURL = archiveURL
+            lastNotice = "工程包已保存。解压后可在 Godot 4 导入 project.godot，或在本机重开源工程。"
             Haptics.success()
         } catch {
             lastError = "本地导出失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
@@ -726,15 +767,17 @@ final class WuMindSpatial3DStore: ObservableObject {
         }
     }
 
-    func openSavedProject(id: UUID) {
+    @discardableResult
+    func openSavedProject(id: UUID) -> Bool {
         Self.diskWriter.flush()
         let url = Self.projectsDir(create: false).appendingPathComponent("\(id.uuidString).wumind3d.json")
         guard let data = try? Data(contentsOf: url),
-              let loaded = try? WuMindSpatial3DEngine.decodeProjectJSON(data) else {
+              let loaded = try? WuMindSpatial3DEngine.decodeProjectJSON(data), loaded.id == id else {
             lastError = "未能读取该已保存工程。"
-            return
+            return false
         }
         commitNewScene(loaded, notice: "已重新打开工程「\(loaded.title)」，可继续编辑。")
+        return true
     }
 
     func deleteSavedProject(id: UUID) {
@@ -745,6 +788,7 @@ final class WuMindSpatial3DStore: ObservableObject {
     }
 
     private func clearTransientExports() {
+        exportedArchiveURL = nil
         exportedProjectURL = nil
         exportedGLBURL = nil
         exportedGodotTSCNURL = nil
@@ -850,7 +894,7 @@ final class WuMindSpatial3DStore: ObservableObject {
     }
 
     private static func sanitizedFilename(_ raw: String) -> String {
-        let bad = CharacterSet(charactersIn: "/\\:*?\"<>|\n\r\t ")
+        let bad = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|\n\r\t "))
         let clean = raw.components(separatedBy: bad).joined(separator: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return clean.isEmpty ? "WUMIND_3D" : String(clean.prefix(28))

@@ -1238,6 +1238,9 @@ struct WuMindWorkDetailSheet: View {
                                 .textSelection(.enabled)
                         }
                     }
+                    if currentWork.localMediaReceipt != nil || currentWork.ownClipReceipt != nil {
+                        YongWorkCostView(work: currentWork)
+                    }
                     AppSectionCard(title: "文件信息") {
                         LabeledContent("同步状态", value: currentWork.resolvedAssetSyncState.badgeTitle)
                         if let size = currentWork.formattedAssetSize {
@@ -1899,5 +1902,32 @@ struct WuMindWorkVersionCompareSheet: View {
             return full
         }
         return worksStore.loadThumbnailImage(for: work)
+    }
+}
+
+private struct YongWorkCostView: View {
+    let work: WuMindLocalWork
+    private func currency(_ value: Double) -> String {
+        String(format: "¥%.4f", value)
+    }
+
+    var body: some View {
+        AppSectionCard(title: "任务与费用") {
+            if let route = work.ownClipReceipt {
+                LabeledContent("自有通道", value: route.provider)
+                Text("由服务商直接结算，请按原任务号核对账单。").font(.footnote).foregroundStyle(.secondary)
+            } else if let receipt = work.localMediaReceipt {
+                LabeledContent("通道", value: "Yong 内置")
+                if let est = receipt.estimate { LabeledContent("提交估价", value: currency(est)) }
+                if let amount = receipt.reserved { LabeledContent("预留金额", value: currency(amount)) }
+                if let amount = receipt.released { LabeledContent("释放金额", value: currency(amount)) }
+                if let fee = receipt.settled {
+                    LabeledContent("网关结算", value: receipt.exempt == true ? "免扣费" : currency(fee))
+                } else {
+                    Text("尚无结算回执，请以账单为准。").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            LabeledContent("原任务", value: work.upstreamJobID ?? work.id).textSelection(.enabled)
+        }
     }
 }

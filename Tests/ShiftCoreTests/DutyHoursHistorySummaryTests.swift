@@ -113,3 +113,43 @@ final class DutyHoursHistorySummaryTests: XCTestCase {
         XCTAssertFalse(Summary.yearChoices(known: [], selected: "2000", today: boundary).contains("1999"))
     }
 }
+
+extension DutyHoursHistorySummaryTests {
+    func testMonthlyComparisonRequiresTwoReviewedUniqueSnapshots() throws {
+        var task = try file("cross", ["2026-12", "2027-01"], [22, 22])
+        XCTAssertNil(Summary.comparison(DutyHoursHistory([task]), selected: "2027-01"))
+        try task.receive(.init(id: task.id, deadline: 500, closed: true, members: [
+            .init(ref: "a", version: 1, submittedAt: 1, returned: false, values: [[22,22]]),
+            .init(ref: "b", version: 1, submittedAt: 1, returned: false, values: [[22,0]])
+        ]))
+        XCTAssertNil(Summary.comparison(DutyHoursHistory([task]), selected: "2027-01"))
+        try task.setReviewed(true, for: task.participants[1], version: 1)
+        let delta = try XCTUnwrap(Summary.comparison(DutyHoursHistory([task]), selected: "2027-01"))
+        XCTAssertEqual(delta.previous, "2026-12")
+        XCTAssertEqual(delta.difference, -2200)
+        XCTAssertTrue(delta.sameRoster)
+        XCTAssertNil(Summary.comparison(DutyHoursHistory([task, task]), selected: "2027-01"))
+        XCTAssertNil(Summary.comparison(DutyHoursHistory([task]), selected: "2027-13"))
+    }
+
+    func testDeliveryShowsWhyARecordChanged() throws {
+        var task = try file("report", ["2027-01"], [22])
+        task.rememberDelivery()
+        XCTAssertNil(task.revisionReason(task.participants[0]))
+        try task.receive(.init(id: task.id, deadline: 500, closed: false, members: [
+            .init(ref: "a", version: 2, submittedAt: 2, returned: true, values: [[22]]),
+            .init(ref: "b", version: 1, submittedAt: 2, returned: false, values: [[22]])
+        ]))
+        XCTAssertEqual(task.revisionReason(task.participants[0]), .returned)
+        XCTAssertEqual(task.revisionReason(task.participants[1]), .newlySubmitted)
+        task.rememberDelivery()
+        try task.receive(.init(id: task.id, deadline: 500, closed: false, members: [
+            .init(ref: "a", version: 3, submittedAt: 4, returned: false, values: [[21]]),
+            .init(ref: "b", version: 1, submittedAt: 2, returned: false, values: [[22]])
+        ]))
+        XCTAssertEqual(task.revisionReason(task.participants[0]), .resubmitted)
+        task.rememberDelivery()
+        try task.setReviewed(true, for: task.participants[0], version: 3)
+        XCTAssertEqual(task.revisionReason(task.participants[0]), .review)
+    }
+}

@@ -709,7 +709,7 @@ public enum WuMindPPTEngine {
                     dataFixed += 1
                     fixes.append("第 \(s.id) 页无原始数据支撑，已将虚构图表转为可编辑待补表格")
                 } else {
-                    chart.categories = Array(chart.categories.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(8))
+                    chart.categories = Array(WuMindPPTChartPlot(chart).chart.categories.prefix(8))
                     let catCount = chart.categories.count
                     var cleanSeries: [WuMindPPTDeck.ChartSeries] = []
                     for ser in chart.series.prefix(4) {
@@ -736,10 +736,16 @@ public enum WuMindPPTEngine {
                     }
                     if chart.kind == .pie, cleanSeries.count > 1 {
                         cleanSeries = [cleanSeries[0]]
+                        fixes.append("第 \(s.id) 页饼图仅展示首个序列，请核对其余数据。")
                         dataFixed += 1
                     }
                     if catCount >= 2 && !cleanSeries.isEmpty {
                         chart.series = cleanSeries
+                        if chart.kind == .pie && WuMindPPTChartPlot(chart).chart.kind != .pie {
+                            chart.kind = .bar
+                            dataFixed += 1
+                            fixes.append("第 \(s.id) 页占比含负数或合计为零，已改用柱状图")
+                        }
                         if chart.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             chart.title = s.title
                         }

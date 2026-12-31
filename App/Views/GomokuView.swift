@@ -6,7 +6,11 @@ import SwiftUI
 @MainActor
 final class GomokuRecords: ObservableObject {
     static let shared = GomokuRecords()
-    private static let key = "gomoku.records"
+    private static var key: String {
+        let registry = WuMindAccountScopeRegistry.shared
+        return registry.activeOwnerID == "local" ? "gomoku.records" : registry.defaultsKey("gomoku.records")
+    }
+    @Published private(set) var saveNotice: String?
 
     struct Tally: Codable, Equatable {
         var won: [Int: Int] = [:]
@@ -16,12 +20,22 @@ final class GomokuRecords: ObservableObject {
     @Published private(set) var tally: Tally
 
     private init() {
-        tally = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Tally.self, from: $0) } ?? Tally()
+        tally = Tally()
+        load()
+        WuMindAccountScopeRegistry.shared.registerAccountSwitchHandler { [weak self] _ in self?.load() }
+    }
+
+    private func load() {
+        let loaded = LocalGameSave.read(Tally(), key: Self.key, defaults: .standard)
+        tally = loaded.value
+        saveNotice = loaded.notice
     }
 
     func add(won: Bool, level: Gomoku.Level) {
         if won { tally.won[level.rawValue, default: 0] += 1 } else { tally.lost[level.rawValue, default: 0] += 1 }
-        if let data = try? JSONEncoder().encode(tally) { UserDefaults.standard.set(data, forKey: Self.key) }
+        if !LocalGameSave.write(tally, key: Self.key, defaults: .standard) {
+            saveNotice = "本局成绩暂时无法写入，原存档已保留。"
+        }
     }
 }
 
@@ -47,6 +61,9 @@ struct GomokuHomeView: View {
 
     var body: some View {
         List {
+            if let message = records.saveNotice {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
             Section {
                 Picker("难度", selection: $level) {
                     ForEach(Gomoku.Level.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -57,6 +74,9 @@ struct GomokuHomeView: View {
                     local = .computer(level, black ? .black : .white)
                 } label: {
                     Label("和电脑下", systemImage: "cpu")
+                }
+                if let count = GomokuCheckpoint.moveCount(.computer(level, black ? .black : .white)) {
+                    Text("上次下到第 \(count) 手，进入后自动续局。").font(.footnote).foregroundStyle(.secondary)
                 }
             } header: {
                 Text("自己玩")
@@ -409,6 +429,34 @@ private struct GomokuFrame<Content: View>: View {
 
 // MARK: - 和电脑下、一台手机两个人
 
+private struct GomokuCheckpoint: Codable {
+    let moves: [Int]
+    init(_ moves: [Int] = []) { self.moves = moves }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        let moves = try c.decode([Int].self)
+        guard moves.count <= Gomoku.size * Gomoku.size else { throw DecodingError.dataCorruptedError(in: c, debugDescription: "invalid length") }
+        let game = Gomoku(moves: moves)
+        guard game.moves == moves, !game.isOver else { throw DecodingError.dataCorruptedError(in: c, debugDescription: "invalid moves") }
+        self.moves = moves
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(moves)
+    }
+
+    @MainActor static func key(_ mode: GomokuLocalScreen.Mode) -> String {
+        WuMindAccountScopeRegistry.shared.defaultsKey("gomoku.match.v1." + mode.id)
+    }
+
+    @MainActor static func moveCount(_ mode: GomokuLocalScreen.Mode) -> Int? {
+        let n = LocalGameSave.read(Self(), key: key(mode), defaults: .standard).value.moves.count
+        return n == 0 ? nil : n
+    }
+}
+
+@MainActor
 struct GomokuLocalScreen: View {
     enum Mode: Equatable, Hashable {
         case computer(Gomoku.Level, Gomoku.Stone)
@@ -423,9 +471,27 @@ struct GomokuLocalScreen: View {
     @State private var recorded = false
     @State private var random = SeededRandom(seed: UInt64.random(in: 0..<UInt64.max))
 
+    @State private var computerTask: Task<Void, Never>?
+    @State private var saveNotice: String?
+    @State private var confirmingNewGame = false
+    private let owner: String
+    private let slot: String
+
     init(mode: Mode, initial: Gomoku = Gomoku()) {
         self.mode = mode
-        _game = State(initialValue: initial)
+        owner = WuMindAccountScopeRegistry.shared.activeOwnerID
+        let key = GomokuCheckpoint.key(mode)
+        slot = key
+        let checkpoint = LocalGameSave.read(GomokuCheckpoint(), key: key, defaults: .standard)
+        _saveNotice = State(initialValue: checkpoint.notice)
+        _game = State(initialValue: initial.moves.isEmpty ? Gomoku(moves: checkpoint.value.moves) : initial)
+    }
+
+    private func saveBoard() {
+        guard owner == WuMindAccountScopeRegistry.shared.activeOwnerID else { return }
+        if !LocalGameSave.write(GomokuCheckpoint(game.isOver ? [] : game.moves), key: slot, defaults: .standard) {
+            saveNotice = "未能保存最新进度。请检查剩余空间。"
+        }
     }
 
     private var computerStone: Gomoku.Stone? {
@@ -445,6 +511,9 @@ struct GomokuLocalScreen: View {
 
     var body: some View {
         GomokuFrame(title: computerStone == nil ? "两个人下" : "和电脑下", close: { dismiss() }) {
+            if let saveNotice {
+                Text(saveNotice).font(.footnote).foregroundStyle(.secondary)
+            }
             GomokuHeader(black: names.black, white: names.white, game: game, status: thinking ? "电脑在想…" : nil)
             GomokuBoard(game: game, preview: preview, enabled: !thinking && !game.isOver && game.next != computerStone) { tap($0) }
                 .padding(.horizontal, DS.Space.s)
@@ -456,11 +525,21 @@ struct GomokuLocalScreen: View {
                     Button("再来一盘") { restart() }.buttonStyle(.borderedProminent)
                 } else {
                     Button("认输", role: .destructive) { resign() }.disabled(thinking || game.moves.isEmpty)
+                    Button("重新开始") { confirmingNewGame = true }.disabled(thinking || game.moves.isEmpty)
                 }
             }
             .buttonStyle(.bordered)
         }
         .onAppear { computerTurnIfNeeded() }
+        .onDisappear { computerTask?.cancel(); thinking = false }
+        .onChange(of: game) { _ in saveBoard() }
+        .onReceive(NotificationCenter.default.publisher(for: .wumindAccountScopeDidChange)) { _ in
+            if owner != WuMindAccountScopeRegistry.shared.activeOwnerID { computerTask?.cancel(); dismiss() }
+        }
+        .alert("放弃当前进度重新开始？", isPresented: $confirmingNewGame) {
+            Button("重新开始", role: .destructive) { restart() }
+            Button("继续对局", role: .cancel) {}
+        }
     }
 
     private func tap(_ index: Int) {
@@ -484,8 +563,11 @@ struct GomokuLocalScreen: View {
     private func computerTurnIfNeeded() {
         guard case .computer(let level, _) = mode, !game.isOver, game.next == computerStone else { return }
         thinking = true
-        Task { @MainActor in
+        computerTask?.cancel()
+        computerTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, game.next == computerStone, !game.isOver,
+                  owner == WuMindAccountScopeRegistry.shared.activeOwnerID else { return }
             var random = self.random
             let move = game.suggestion(level: level, random: &random)
             self.random = random
@@ -509,6 +591,7 @@ struct GomokuLocalScreen: View {
         if computerStone != nil {
             // 退到又轮到我
             game.undo(game.next == computerStone ? 1 : 2)
+            computerTurnIfNeeded()
         } else {
             game.undo()
         }

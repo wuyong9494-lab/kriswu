@@ -449,13 +449,18 @@ struct WeeklyWorkEditorSheet: View {
         if let initial = compared ?? editing {
             // Best-effort conflict detection on a server without conditional updates.
             // Do not replay an edit after another user changed or deleted the work.
+            guard store.weeklyWorkMutationTail[initial.id] == nil else {
+                problem = "正在同步该事项的进度。草稿已保留，稍后再保存。"
+                return
+            }
             let refreshed = await store.refreshWeeklyPlanner(silent: true, force: true)
             guard session == store.weeklyPlannerSessionEpoch, !Task.isCancelled else { return }
             guard refreshed else {
                 problem = "暂时无法核对最新版本。草稿保留在此页，网络恢复后请重试。"
                 return
             }
-            guard let current = store.weeklyPlanner.snapshot.works.first(where: { $0.id == initial.id }),
+            let versions = store.weeklyPlanner.snapshot.works.filter { $0.id == initial.id }
+            guard versions.count == 1, let current = versions.first,
                   WeeklyPermissions.canEditWork(me: store.weeklyPlannerMe, work: current) else {
                 problem = "工作项已删除或权限发生变化。请回到列表核对。"
                 return
@@ -497,7 +502,7 @@ struct WeeklyWorkEditorSheet: View {
             priority: priority,
             createdBy: editing?.createdBy ?? store.weeklyPlannerMe?.userID ?? owner.userID
         )
-        let ok = await store.saveWeeklyWork(editingID: editing?.id, payload: payload)
+        let ok = await store.saveWeeklyWork(editingID: editing?.id, payload: payload, expected: compared ?? editing)
         if ok {
             Haptics.success()
             dismiss()

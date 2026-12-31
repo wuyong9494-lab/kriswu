@@ -38,6 +38,7 @@ struct WuMindModelHubSheet: View {
         case all = "全部"
         case thinking = "深度思考"
         case favorites = "收藏"
+        case tested = "实测"
         var id: String { rawValue }
     }
 
@@ -64,7 +65,9 @@ struct WuMindModelHubSheet: View {
     @State private var managedQuery = ""
     @State private var managedVendorFilter = "全部"
     @State private var managedQuickFilter: ManagedQuickFilter = .all
-    @State private var sortManagedByPrice = false
+    @State private var order: YongModelHealth.Order = .standard
+    @State private var checkingAccount = false
+    @State private var checkMessage: String?
     @State private var cachedManagedList: [WuMindPricingItem] = []
     @State private var showAllManagedModels = false
 
@@ -292,7 +295,11 @@ struct WuMindModelHubSheet: View {
                       },
                       secondaryButton: .cancel(Text("取消")))
             }
-            .onChange(of: store.currentStorageOwnerID) { _ in smokeRequest = nil }
+            .onChange(of: store.currentStorageOwnerID) { _ in
+                smokeRequest = nil
+                smokeDiagnosticBanner = nil
+                refreshError = nil
+            }
             .navigationTitle("Yong 模型与能力中心")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -322,11 +329,38 @@ struct WuMindModelHubSheet: View {
             .onChange(of: managedQuery) { _ in recomputeManagedList() }
             .onChange(of: managedVendorFilter) { _ in recomputeManagedList() }
             .onChange(of: managedQuickFilter) { _ in recomputeManagedList() }
-            .onChange(of: sortManagedByPrice) { _ in recomputeManagedList() }
+            .onChange(of: store.modelHealth) { _ in recomputeManagedList() }
+            .onChange(of: store.managedSessionID) { _ in checkMessage = nil }
+            .onChange(of: order) { _ in recomputeManagedList() }
             .onChange(of: favoriteManagedRaw) { _ in recomputeManagedList() }
             .onChange(of: store.managedCatalogModels) { _ in recomputeManagedList() }
             .onChange(of: store.managedSelectedModelID) { _ in recomputeManagedList() }
         }
+    }
+
+    private func directoryStatus(_ count: Int) -> some View {
+        Text("本次登录已实测 \(count) 个对话型号")
+            .font(.subheadline.weight(.semibold)).fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var sortExplanation: String {
+        switch order {
+        case .standard: return "检查仅核对目录和账号。按本次登录的实际请求记录标记型号。"
+        case .price: return "按输入 1,000、输出 500 个 Token 估价排序。实际费用取决于上下文和用量。"
+        case .speed: return "按实测成功请求的首字耗时中位数排序，无样本的型号排后。"
+        case .reliability: return "仅统计本次登录最近的请求。未核实型号的回复不记为通过。"
+        }
+    }
+
+    private var checkButton: some View {
+        Button {
+            Task { await checkDirectoryAndWallet() }
+        } label: {
+            Label(checkingAccount ? "核对中" : "免费检查", systemImage: "checkmark.shield")
+                .font(.subheadline).frame(minHeight: 44)
+        }
+        .disabled(checkingAccount || managedRefreshing || !store.hasGatewayURL)
+        .accessibilityHint("只核对当前账号和各类目录，不发送生成请求")
     }
 
     private func isFeaturedFlagshipModel(_ item: WuMindPricingItem) -> Bool {
@@ -340,12 +374,14 @@ struct WuMindModelHubSheet: View {
         let favs = favoriteManagedIDs
         let activeID = store.activeManagedModel?.id
         let trimmedQuery = managedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let records = store.modelHealth.results(.chat)
         var filtered = allManaged.filter { item in
             if managedVendorFilter != "全部" && managedVendorLabel(item) != managedVendorFilter {
                 return false
             }
             switch managedQuickFilter {
             case .all: break
+            case .tested: if records[item.id]?.last.outcome != .delivered { return false }
             case .thinking: if !item.supportsThinking { return false }
             case .favorites: if !favs.contains(item.id) { return false }
             }
@@ -357,23 +393,48 @@ struct WuMindModelHubSheet: View {
             return true
         }
         filtered.sort { lhs, rhs in
+            let a = YongModelHealth.rank(lhs, order: order, result: records[lhs.id])
+            let b = YongModelHealth.rank(rhs, order: order, result: records[rhs.id])
+            if a != b { return a < b }
             let lAct = (activeID == lhs.id)
             let rAct = (activeID == rhs.id)
             if lAct != rAct { return lAct }
             let lFav = favs.contains(lhs.id)
             let rFav = favs.contains(rhs.id)
             if lFav != rFav { return lFav }
-            if sortManagedByPrice {
-                if lhs.outputPricePerMillion != rhs.outputPricePerMillion {
-                    return lhs.outputPricePerMillion < rhs.outputPricePerMillion
-                }
-            }
             let lFeat = isFeaturedFlagshipModel(lhs)
             let rFeat = isFeaturedFlagshipModel(rhs)
             if lFeat != rFeat { return lFeat }
             return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
         }
         cachedManagedList = filtered
+    }
+
+    private func checkDirectoryAndWallet() async {
+        guard !checkingAccount, !managedRefreshing else { return }
+        let session = store.managedSessionID
+        checkingAccount = true
+        checkMessage = nil
+        defer { checkingAccount = false }
+        await refreshManagedModels(silent: false)
+        guard session == store.managedSessionID, !Task.isCancelled else { return }
+        do {
+            try await store.verifyExistingWallet()
+            guard session == store.managedSessionID, !Task.isCancelled else { return }
+            checkMessage = "账号已核对 · " + directorySummary
+        } catch {
+            guard session == store.managedSessionID, !Task.isCancelled else { return }
+            checkMessage = "账号未确认，请在「账号与数据」核验原账号。未新建账号。"
+        }
+    }
+
+    private var directorySummary: String {
+        let models = store.callableCatalogModels
+        let pictures = models.filter { $0.capabilities.contains("text_to_image") }.count
+        let videos = models.filter { $0.capabilities.contains("video") }.count
+        let voice = models.filter { $0.capabilities.contains("realtime_voice") }.count
+        let origin = managedRefreshError == nil ? "目录" : "缓存"
+        return "\(origin) · 对话 \(store.enabledManagedModels.count) · 生图 \(pictures) · 视频 \(videos) · 语音 \(voice)"
     }
 
     private func refreshManagedModels(silent: Bool) async {
@@ -446,6 +507,7 @@ struct WuMindModelHubSheet: View {
         if raw.contains("google") || raw.contains("gemini") { return "Gemini" }
         if raw.contains("deepseek") { return "DeepSeek" }
         if raw.contains("qwen") { return "Qwen" }
+        if raw.contains("kimi") || raw.contains("moonshot") { return "Kimi" }
         if raw.contains("grok") || raw.contains("xai") { return "Grok" }
         return "其他"
     }
@@ -456,10 +518,12 @@ struct WuMindModelHubSheet: View {
         let allManaged = store.enabledManagedModels
         let favs = favoriteManagedIDs
         let activeID = store.activeManagedModel?.id
-        let vendorChoices = ["全部", "OpenAI", "Claude", "Gemini", "DeepSeek", "Qwen", "Grok", "其他"]
+        let vendorChoices = ["全部", "OpenAI", "Claude", "Gemini", "DeepSeek", "Qwen", "Kimi", "Grok", "其他"]
         let trimmedQuery = managedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let isDefaultUnfiltered = trimmedQuery.isEmpty && managedVendorFilter == "全部" && managedQuickFilter == .all
         let managedList = cachedManagedList
+        let reports = store.modelHealth.results(.chat)
+        let verified = allManaged.filter { reports[$0.id]?.last.outcome == .delivered }.count
         let visibleList: [WuMindPricingItem] = (isDefaultUnfiltered && !showAllManagedModels && managedList.count > 24)
             ? Array(managedList.prefix(24))
             : managedList
@@ -476,12 +540,12 @@ struct WuMindModelHubSheet: View {
                         Text("钱包与用量")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Text(store.isBillingExempt ? "管理员免充值通道" : "按实际 Token 实时结算")
+                        Text(YongModelHealth.wallet(verified: store.managedAccountStatus != nil, exempt: store.isBillingExempt, balance: store.managedBalanceYuan))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text(store.managedBalanceYuan.map { String(format: "¥%.2f", $0) } ?? "余额未知")
+                    Text(store.managedAccountStatus == nil ? "待核对" : (store.managedBalanceYuan.map { String(format: "¥%.2f", $0) } ?? "余额未知"))
                         .font(.callout.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.primary)
                     Image(systemName: "chevron.right")
@@ -492,6 +556,22 @@ struct WuMindModelHubSheet: View {
             }
             .buttonStyle(PressableStyle())
 
+            VStack(alignment: .leading, spacing: 4) {
+                ViewThatFits(in: .horizontal) {
+                    HStack { directoryStatus(verified); Spacer(); checkButton }
+                    VStack(alignment: .leading) {
+                        Text("本次登录已实测 \(verified) 个对话型号").font(.subheadline)
+                        checkButton
+                    }
+                }
+                if let checkMessage {
+                    Text(checkMessage).font(.caption).foregroundStyle(.secondary)
+                }
+                if let updated = store.directoryUpdatedAt {
+                    Text("目录同步于 " + updated.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if allManaged.count > 4 || !isDefaultUnfiltered {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -540,6 +620,7 @@ struct WuMindModelHubSheet: View {
                     }
                 }
 
+                ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(ManagedQuickFilter.allCases) { f in
                         let active = managedQuickFilter == f
@@ -556,23 +637,24 @@ struct WuMindModelHubSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    Spacer()
-                    Button {
-                        Haptics.select()
-                        sortManagedByPrice.toggle()
+                    Menu {
+                        Picker("排序方式", selection: $order) {
+                            ForEach(YongModelHealth.Order.allCases) { option in
+                                Text(option.rawValue).tag(option)
+                            }
+                        }
                     } label: {
-                        Label(sortManagedByPrice ? "低价优先" : "默认排序", systemImage: "arrow.up.arrow.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(sortManagedByPrice ? DS.Palette.accent : .secondary)
+                        Label(order.rawValue, systemImage: "arrow.up.arrow.down")
+                            .font(.subheadline).frame(minHeight: 44)
                     }
-                    .buttonStyle(.plain)
+                }
                 }
             }
 
             HStack {
                 Text(hiddenCount > 0
-                     ? "精选推荐 \(visibleList.count) 个（共 \(managedList.count) 个可用）"
-                     : "内置文字模型（\(managedList.count) / \(allManaged.count)）")
+                     ? "精选推荐 \(visibleList.count) 个（共 \(managedList.count) 个上架）"
+                     : "对话目录（\(managedList.count) / \(allManaged.count)）")
                     .font(DS.Font.overline)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -618,10 +700,7 @@ struct WuMindModelHubSheet: View {
                 Label("上次选择的型号已不在目录中，请重新选择。", systemImage: "exclamationmark.circle")
                     .font(.footnote).foregroundStyle(DS.Palette.warning)
             }
-            if store.callableCatalogModels.contains(where: { $0.supportsChat && !$0.isVerified }) {
-                Text("按目录报价显示。未实测型号的调用权限由服务商确认。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            Text(sortExplanation).font(.caption).foregroundStyle(.secondary)
             ForEach(visibleList) { item in
                 let active = activeID == item.id
                 let isFav = favs.contains(item.id)
@@ -668,6 +747,12 @@ struct WuMindModelHubSheet: View {
                                             .padding(.vertical, 1.5)
                                             .background(DS.Palette.info.opacity(0.14), in: Capsule())
                                     }
+                                }
+                                Text(reports[item.id]?.text ?? "待实测")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(reports[item.id]?.last.outcome == .delivered ? Color.green : Color.secondary)
+                                if order == .price, let fee = YongModelHealth.estimate(item) {
+                                    Text(String(format: "示例 ¥%.4f", fee)).font(.caption.monospacedDigit())
                                 }
                                 if item.displayName != item.id {
                                     Text(item.id)
@@ -1141,6 +1226,8 @@ struct WuMindModelHubSheet: View {
                                 Text(item.displayName)
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(.primary)
+                                Text(store.modelHealth.results(.image)[item.id]?.text ?? "待实测")
+                                    .font(.caption).foregroundStyle(.secondary)
                                 Text("\(item.id) · ¥\(String(format: "%.3f", item.unitPriceYuan))/张")
                                     .font(.caption2.monospaced())
                                     .foregroundStyle(.secondary)
@@ -1279,7 +1366,8 @@ struct WuMindModelHubSheet: View {
 
     private func itemPrice(_ item: WuMindCatalogModel) -> String {
         let unit = item.pricingMode == "per_second" ? "秒起" : "条"
-        return String(format: "¥%.4f / ", item.unitPriceYuan) + unit + (item.isVerified ? "" : " · 待实测")
+        let status = store.modelHealth.results(.video)[item.id]?.text ?? "待实测"
+        return String(format: "¥%.4f / ", item.unitPriceYuan) + unit + " · " + status
     }
 
     private func videoRow(title: String, detail: String, open: @escaping () -> Void) -> some View {
@@ -1330,6 +1418,10 @@ struct WuMindModelHubSheet: View {
                             Text(item.displayName)
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.primary)
+                            if store.channel == .managed {
+                                Text(store.modelHealth.results(.voice)[item.id]?.text ?? "待实测")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             Text("OpenAI Realtime · \(item.id)")
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(.secondary)
@@ -1386,22 +1478,32 @@ struct WuMindModelHubSheet: View {
         guard !refreshing, let mp = provider.multiProvider, let key = provider.apiKey() else { return }
         refreshing = true
         refreshError = nil
+        let account = store.managedSessionID
+        let endpoint = AIProviderEndpoints.baseURL(for: mp)
         Task { @MainActor in
+            func current() -> Bool {
+                account == store.managedSessionID && endpoint == AIProviderEndpoints.baseURL(for: mp)
+                    && provider.apiKey() == key && store.channel == .ownAPI && provider == viewingProvider
+            }
             defer { refreshing = false }
+            guard current() else { return }
             do {
                 let probe = try await MultiProviderAIClient().probeAndListModels(
                     provider: mp,
                     apiKey: key,
-                    baseURL: AIProviderEndpoints.baseURL(for: mp)
+                    baseURL: endpoint
                 )
+                guard current() else { return }
                 store.updateCachedModels(probe.models, for: provider, verifiedHost: probe.host)
                 if probe.models.filter(\.supportsTextChat).isEmpty {
                     refreshError = "服务商（\(probe.host)）目录可读，但未返回标准文字对话模型，可在上方手动输入模型编号后点「试跑」。"
                 }
             } catch let diag as AIProviderDiagnosticError {
+                guard current() else { return }
                 refreshError = diag.errorDescription
                 store.markProviderFailed(provider, host: diag.host, summary: diag.shortBadgeSummary)
             } catch {
+                guard current() else { return }
                 let host = store.resolvedHost(for: provider)
                 refreshError = "\((error as? LocalizedError)?.errorDescription ?? "未能获取模型列表。")\n[请求域名：\(host)]"
                 store.markProviderFailed(provider, host: host, summary: "\(host) · 连接失败")
@@ -1413,8 +1515,15 @@ struct WuMindModelHubSheet: View {
         guard testingModelID == nil, let key = model.provider.apiKey() else { return }
         testingModelID = model.id
         smokeDiagnosticBanner = nil
+        let account = store.managedSessionID
+        let connection = model.provider.currentConnectionID
         Task { @MainActor in
             defer { testingModelID = nil }
+            func current() -> Bool {
+                store.managedSessionID == account && store.channel == .ownAPI && model.provider == viewingProvider
+                && model.provider.currentConnectionID == connection && model.provider.apiKey() == key
+            }
+            guard current() else { return }
             if model.provider == .deepSeek {
                 do {
                     let probe = try await MultiProviderAIClient().probeModelChat(
@@ -1423,15 +1532,18 @@ struct WuMindModelHubSheet: View {
                         apiKey: key,
                         baseURL: "https://api.deepseek.com/v1"
                     )
+                    guard current() else { return }
                     store.markModelSmokePassed(.deepSeek, modelID: model.id, host: probe.host, endpointPath: probe.endpointPath, latencyMs: probe.latencyMs)
                     smokeDiagnosticBanner = "试跑成功：\(model.id)（\(probe.host)\(probe.endpointPath) · \(probe.latencyMs)ms）"
                     Haptics.success()
                 } catch let diag as AIProviderDiagnosticError {
+                    guard current() else { return }
                     store.markModelSmokeFailed(.deepSeek, modelID: model.id, host: diag.host, httpStatus: diag.httpStatus, errorCode: diag.errorCode, detail: diag.sanitizedDetail ?? diag.shortBadgeSummary)
                     smokeDiagnosticBanner = "\(model.id) 试跑失败：\(diag.errorDescription ?? diag.shortBadgeSummary)"
                     Haptics.warning()
                 } catch {
                     let msg = (error as? LocalizedError)?.errorDescription ?? "试跑失败"
+                    guard current() else { return }
                     store.markModelSmokeFailed(.deepSeek, modelID: model.id, host: "api.deepseek.com", httpStatus: nil, errorCode: nil, detail: msg)
                     smokeDiagnosticBanner = "\(model.id) 试跑失败：\(msg)"
                     Haptics.warning()
@@ -1448,10 +1560,12 @@ struct WuMindModelHubSheet: View {
                     apiKey: key,
                     baseURL: baseURL
                 )
+                guard current() else { return }
                 store.markModelSmokePassed(model.provider, modelID: model.id, host: probe.host, endpointPath: probe.endpointPath, latencyMs: probe.latencyMs)
                 smokeDiagnosticBanner = "试跑成功：\(model.id)（\(probe.host)\(probe.endpointPath) · \(probe.latencyMs)ms）"
                 Haptics.success()
             } catch let diag as AIProviderDiagnosticError {
+                guard current() else { return }
                 store.markModelSmokeFailed(
                     model.provider,
                     modelID: model.id,
@@ -1465,6 +1579,7 @@ struct WuMindModelHubSheet: View {
             } catch {
                 let host = store.resolvedHost(for: model.provider)
                 let msg = (error as? LocalizedError)?.errorDescription ?? "调用失败"
+                guard current() else { return }
                 store.markModelSmokeFailed(model.provider, modelID: model.id, host: host, httpStatus: nil, errorCode: nil, detail: msg)
                 smokeDiagnosticBanner = "\(model.id) 试跑失败（\(host)）：\(msg)"
                 Haptics.warning()

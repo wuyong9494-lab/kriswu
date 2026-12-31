@@ -97,3 +97,61 @@ struct DutyHoursHistorySummary: Sendable {
         reportedHundredths = amounts.isEmpty ? nil : amounts.reduce(0, +)
     }
 }
+
+extension DutyHoursHistorySummary {
+    struct Comparison: Equatable {
+        let previous: String
+        let current: String
+        let oldHundredths: Int
+        let newHundredths: Int
+        let previousPeople: Int
+        let currentPeople: Int
+        let sameRoster: Bool
+        var difference: Int { newHundredths - oldHundredths }
+    }
+
+    /// Compare only adjacent, complete, unambiguous snapshots. An open
+    /// collection or a duplicate is not evidence of a drop in work.
+    static func comparison(_ history: DutyHoursHistory, selected: String) -> Comparison? {
+        guard let year = Int(selected.prefix(4)), let month = Int(selected.suffix(2)),
+              (2000...2099).contains(year), (1...12).contains(month),
+              selected == String(format: "%04d-%02d", year, month) else { return nil }
+        let prior = String(format: "%04d-%02d", month == 1 ? year - 1 : year, month == 1 ? 12 : month - 1)
+        let earlier = history.tasks(in: prior), later = history.tasks(in: selected)
+        guard earlier.count == 1, later.count == 1,
+              let old = earlier.first, let new = later.first,
+              old.complete, new.complete, old.exceptions.isEmpty, new.exceptions.isEmpty,
+              let oldDays = Month(prior, files: earlier).reportedHundredths,
+              let newDays = Month(selected, files: later).reportedHundredths
+        else { return nil }
+        func identities(_ task: DutyHoursCollection) -> [String] {
+            task.participants.map { $0.employeeID + "\u{1f}" + $0.name }.sorted()
+        }
+        return Comparison(previous: prior, current: selected, oldHundredths: oldDays, newHundredths: newDays,
+                          previousPeople: old.count, currentPeople: new.count, sameRoster: identities(old) == identities(new))
+    }
+}
+
+extension DutyHoursCollection {
+    enum RevisionReason: String {
+        case resubmitted = "已重交"
+        case newlySubmitted = "新提交"
+        case unreadable = "需重读"
+        case returned = "已退回"
+        case review = "核对变更"
+    }
+
+    func revisionReason(_ participant: Participant) -> RevisionReason? {
+        guard let baseline = lastDelivery, let current = submission(participant) else { return nil }
+        let old = baseline.rows[participant.id]
+        if current.version != old?.version || current.submittedAt != old?.submittedAt {
+            if current.returned { return .returned }
+            if !current.accepted { return .unreadable }
+            return (old?.submittedAt ?? 0) > 0 ? .resubmitted : .newlySubmitted
+        }
+        if current.returned && old?.state != "returned" { return .returned }
+        if current.unreadable == true && old?.state == "accepted" { return .unreadable }
+        if old?.approved != isReviewed(participant) || old?.review != needsReview(participant) { return .review }
+        return nil
+    }
+}

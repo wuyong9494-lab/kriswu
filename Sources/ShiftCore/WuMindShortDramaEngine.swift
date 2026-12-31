@@ -1870,6 +1870,7 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
     public var createdAt: Date
     public var billedSeconds: Int?
     public var actualCostYuan: Double?
+    public var hasVideoBillingReceipt: Bool?
     public var soundInputs: WuMindDramaSoundInputs?
     public var previousSound: WuMindDramaSoundVersion?
 
@@ -1925,7 +1926,7 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         case id, takeNumber, engine, modelID, promptUsed, revisionNote
         case videoFilename, originalVideoFilename, durationSeconds, estimatedCostYuan
         case usedReferenceImage, hasNativeAudio, hasDubbedAudio, usedKeyframeAnchor, usedLastFrame, usedSubjectReference
-        case gatewayJobID, upstreamRoute, isStarred, createdAt, billedSeconds, actualCostYuan, soundInputs, previousSound
+        case gatewayJobID, upstreamRoute, isStarred, createdAt, billedSeconds, actualCostYuan, hasVideoBillingReceipt, soundInputs, previousSound
     }
 
     public init(from decoder: Decoder) throws {
@@ -1952,6 +1953,7 @@ public struct WuMindShotTake: Identifiable, Codable, Equatable, Sendable {
         self.createdAt = try c.decode(Date.self, forKey: .createdAt)
         self.billedSeconds = try c.decodeIfPresent(Int.self, forKey: .billedSeconds)
         self.actualCostYuan = try c.decodeIfPresent(Double.self, forKey: .actualCostYuan)
+        self.hasVideoBillingReceipt = try c.decodeIfPresent(Bool.self, forKey: .hasVideoBillingReceipt)
         soundInputs = try c.decodeIfPresent(WuMindDramaSoundInputs.self, forKey: .soundInputs)
         previousSound = try c.decodeIfPresent(WuMindDramaSoundVersion.self, forKey: .previousSound)
     }
@@ -1994,6 +1996,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
     public var dialogueBeats: [WuMindDialogueBeat]
     public var cameraBlockingNote: String
     public var isLocked: Bool
+    public var continuity: WuMindDramaContinuity?
     public var pendingOwnKling: WuMindOwnKlingReceipt?
     public var pendingGatewayJobID: String?
     public var pendingModelID: String?
@@ -2129,7 +2132,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
         case durationSeconds, trimStartSeconds, trimEndSeconds
         case preferredEngine, preferredManagedModelID, preferredResolution, preferredAudioMode
         case takes, activeTakeID, subtitleEnabled, voiceoverEnabled
-        case dialogueBeats, cameraBlockingNote, isLocked
+        case dialogueBeats, cameraBlockingNote, isLocked, continuity
         case pendingOwnKling, pendingGatewayJobID, pendingModelID, pendingRequestedSeconds, pendingSubmittedAt, pendingIdempotencyKey, pendingSubmission
         case qaReport
         case performanceCues, cameraRig, liveActionFusion, regionEditSpec, localizedTracks, mergedSceneGroupID
@@ -2241,6 +2244,7 @@ public struct WuMindDramaShot: Identifiable, Codable, Equatable, Sendable {
             keyframePortraitRevisions: keyframePortraitRevisions
         )
         independentCaption = try c.decodeIfPresent(Bool.self, forKey: .independentCaption)
+        continuity = try c.decodeIfPresent(WuMindDramaContinuity.self, forKey: .continuity)
         pendingSubmission = try c.decodeIfPresent(WuMindDramaSubmission.self, forKey: .pendingSubmission)
     }
 

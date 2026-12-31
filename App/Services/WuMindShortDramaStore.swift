@@ -2509,6 +2509,15 @@ final class WuMindShortDramaStore: ObservableObject {
         return preferredConfiguredEngine().supportedDurations.sorted()
     }
 
+    func setContinuity(_ enabled: Bool, for id: UUID) {
+        guard let i = project.shots.firstIndex(where: { $0.id == id }),
+              !project.shots[i].hasPendingVideo, shotRunTokens[id] == nil else { return }
+        let check = enabled ? WuMindDramaContinuity(shot: project.shots[i], project: project) : nil
+        project.shots[i].continuity = check
+        project.updatedAt = Date()
+        persistProject()
+    }
+
     func toggleShotLock(shotID: UUID) {
         guard let idx = project.shots.firstIndex(where: { $0.id == shotID }) else { return }
         project.shots[idx].isLocked.toggle()
@@ -3388,13 +3397,14 @@ final class WuMindShortDramaStore: ObservableObject {
             let number = (project.shots[current].takes.map(\.takeNumber).max() ?? 0) + 1
             let estimate = job.reservedYuan ?? receipt?.estimatedYuan ?? 0
             let cost = job.billing?.costYuan ?? (job.adminExempt == true ? 0 : estimate)
-            let take = WuMindShotTake(takeNumber: number, engine: receipt?.engine ?? shot.preferredEngine,
+            var take = WuMindShotTake(takeNumber: number, engine: receipt?.engine ?? shot.preferredEngine,
                 modelID: job.model, promptUsed: receipt?.prompt ?? shot.visualPrompt, revisionNote: "恢复原任务",
                 videoFilename: filename, originalVideoFilename: nil, durationSeconds: duration, estimatedCostYuan: estimate,
                 usedReferenceImage: receipt?.usedReference ?? false, hasNativeAudio: audio,
                 hasDubbedAudio: key?.hasPrefix("drama-lip-") == true,
                 usedKeyframeAnchor: receipt?.usedKeyframe ?? false, gatewayJobID: job.id,
-                upstreamRoute: job.upstreamRoute, billedSeconds: shot.pendingRequestedSeconds, actualCostYuan: cost)
+                upstreamRoute: job.upstreamRoute, billedSeconds: shot.pendingRequestedSeconds, actualCostYuan: job.billing?.costYuan ?? (job.adminExempt == true ? 0 : nil))
+            take.hasVideoBillingReceipt = take.actualCostYuan != nil
             let live = project.shots[current]
             if live.activeTake != nil {
                 // Recovered reshoots are candidates. Do not change an edit already on the timeline.
@@ -5211,6 +5221,11 @@ final class WuMindShortDramaStore: ObservableObject {
     ) async -> Bool {
         guard let shot = project.shots.first(where: { $0.id == shotID }) else { return false }
         guard !Task.isCancelled, shotRunTokens[shotID] == nil else { return false }
+        if let blocker = shot.isLocked ? "此镜已锁定，请先解锁再拍摄。" : shot.continuityIssue(in: project) {
+            shotErrorByID[shotID] = blocker
+            if !suppressGlobalError { lastError = blocker }
+            return false
+        }
         guard !shot.hasPendingVideo else {
             let reason = "原任务仍待确认，请先点「恢复原任务」。"
             shotErrorByID[shotID] = reason
@@ -5611,11 +5626,15 @@ final class WuMindShortDramaStore: ObservableObject {
                 )
 
             guard isCurrentRun() else { throw CancellationError() }
+            guard !latestShot.isLocked, latestShot.continuity == shot.continuity,
+                  latestShot.continuityIssue(in: project) == nil else {
+                throw AIVideoToolError.generationFailed("本镜定妆、道具或锁定状态发生变化，请核对后再拍摄。")
+            }
             var mp4Data: Data
             let resolvedModelID: String
             var remoteWorkID: String? = nil
             var gatewayUserTokenForTTS: String? = nil
-            var settledVideoCost: Double = estimatedCost
+            var settledVideoCost: Double?
 
             if useManaged {
                 let store = WuMindStore.shared
@@ -5639,6 +5658,8 @@ final class WuMindShortDramaStore: ObservableObject {
                     : nil
                 let submitted: WuMindManagedVideoJob
                 guard isCurrentRun(), let liveIdx = project.shots.firstIndex(where: { $0.id == shotID && !$0.hasPendingVideo }),
+                      !project.shots[liveIdx].isLocked, project.shots[liveIdx].continuity == shot.continuity,
+                      project.shots[liveIdx].continuityIssue(in: project) == nil,
                       let origin = WuMindManagedVideoSubmission(gateway: gatewayBaseURL, accountID: accountID, idempotencyKey: idempotencyKey),
                       Self.projectJSONURL(ownerID: owner, create: true) != nil, Self.seriesJSONURL(ownerID: owner, create: true) != nil
                 else { throw AIVideoToolError.generationFailed("无法保存提交记录，已暂停。") }
@@ -5724,7 +5745,7 @@ final class WuMindShortDramaStore: ObservableObject {
                     upstreamConfirmedFailed = true
                     throw AIVideoToolError.generationFailed(currentJob.error ?? "云端视频生成失败。")
                 }
-                settledVideoCost = currentJob.billing?.costYuan ?? (currentJob.adminExempt == true ? 0 : estimatedCost)
+                settledVideoCost = currentJob.billing?.costYuan ?? (currentJob.adminExempt == true ? 0 : nil)
                 setShotProgress(.init(stage: "正在下载生成的 MP4 片段…", percent: 95, elapsedSeconds: Date().timeIntervalSince(pollStart)))
                 mp4Data = try await client.downloadManagedVideoContent(
                     gatewayURL: gatewayBaseURL,
@@ -5960,6 +5981,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 billedSeconds: durationInt,
                 actualCostYuan: settledVideoCost
             )
+            take.hasVideoBillingReceipt = settledVideoCost != nil
 
             if hasDubbedAudio {
                 var spoken = latestShot
@@ -5980,7 +6002,7 @@ final class WuMindShortDramaStore: ObservableObject {
             if let liveIdx = self.project.shots.firstIndex(where: { $0.id == shotID }) {
                 self.project.shots[liveIdx].clearPendingVideo()
             }
-            self.recordActualSpendYuan(settledVideoCost)
+            self.recordActualSpendYuan(settledVideoCost ?? estimatedCost)
             let audit = WuMindProjectRevisionEngine.auditShortDramaSingleShotReshoot(
                 before: beforeSnapshot,
                 after: self.project,

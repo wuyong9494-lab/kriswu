@@ -174,8 +174,8 @@ struct WuMindShortDramaView: View {
             set: { if !$0 { inspectingShotID = nil } }
         )) {
             if let sid = inspectingShotID {
-                WuMindShotDetailStudioSheet(
-                    initialShotID: sid,
+                WuMindShotReshootSheet(
+                    shotID: sid,
                     showingAPIConfig: $showingAPIConfig
                 )
             }
@@ -2089,6 +2089,7 @@ struct WuMindShortDramaView: View {
                         .foregroundStyle(WuMindStudioTheme.cinemaTextSecondary)
                 }
             } else {
+                YongDramaEditRail(beats: dramaStore.project.editBeats) { inspectingShotID = $0 }
                 HStack(spacing: 8) {
                     Text("《\(WuMindShortDramaEngine.sanitizedProjectTitle(dramaStore.project.title))》· \(shots.count) 镜")
                         .font(WuMindStudioTheme.Typo.section)
@@ -4437,6 +4438,10 @@ struct WuMindShotDetailStudioSheet: View {
                                     .font(.caption)
                             }
 
+                            YongDramaContinuityPanel(shot: shot, busy: isWorking || isKeyframing) {
+                                persistDraftEdits(for: shot.id)
+                            }
+
                             Button("保存全部脚本修改（不重新出片）") {
                                 persistDraftEdits(for: shot.id)
                                 Haptics.success()
@@ -4547,7 +4552,7 @@ struct WuMindShotDetailStudioSheet: View {
                             .tint(WuMindStudioTheme.accent)
                             .disabled(isWorking || videoBlocker(activeManaged) != nil)
                             .accessibilityIdentifier("ai.drama.reshoot.submit")
-                            .disabled(shot.hasPendingVideo)
+                            .disabled(shot.hasPendingVideo || shot.isLocked || shot.continuityIssue(in: dramaStore.project) != nil)
 
                             if dramaStore.project.shots.count > 1 {
                                 Button("删除本镜", role: .destructive) {
@@ -5155,6 +5160,11 @@ struct WuMindShotDetailStudioSheet: View {
         }
         let modelOverride = (chatStore.channel == .managed && !selectedManagedModelID.isEmpty) ? selectedManagedModelID : nil
         persistDraftEdits(for: shot.id)
+        guard let current = dramaStore.project.shots.first(where: { $0.id == shot.id }),
+              !current.isLocked, !current.hasPendingVideo, current.continuityIssue(in: dramaStore.project) == nil else {
+            dramaStore.lastError = "请先检查本镜的锁定、定妆和任务状态。"
+            return
+        }
         dramaStore.shootOrReshootSingleShot(
             shotID: shot.id,
             engine: selectedEngine,

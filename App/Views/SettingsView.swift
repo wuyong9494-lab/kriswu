@@ -42,7 +42,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 // 1. 排班身份与同步（核心高频入口直达一层）
-                Section("身份与排班同步") {
+                Section("值班身份与同步") {
                     NavigationLink {
                         Form {
                             Section {
@@ -172,7 +172,7 @@ struct SettingsView: View {
                     NavigationLink {
                         BackupView()
                     } label: {
-                        row("备份与恢复", icon: "externaldrive", detail: "换手机 / 重装用")
+                        row("备份与恢复", icon: "externaldrive", detail: backupSummary)
                     }
                     if store.canEdit {
                         NavigationLink {
@@ -185,7 +185,13 @@ struct SettingsView: View {
                 }
 
                 // 4. WuMind 与账号通道
-                Section("WuMind 与账号") {
+                Section("Yong 与账号") {
+                    NavigationLink {
+                        YongIdentityView()
+                    } label: {
+                        row("账号与数据", icon: "person.badge.shield.checkmark", detail: "设备、归属与恢复")
+                    }
+                    .accessibilityIdentifier("settings.identity.data")
                     Button {
                         wuMindDestination = .settings
                     } label: {
@@ -218,12 +224,6 @@ struct SettingsView: View {
 
                 // 5. 帮助与诊断
                 Section("帮助与诊断") {
-                    NavigationLink {
-                        YongIdentityView()
-                    } label: {
-                        row("账号与数据", icon: "person.badge.shield.checkmark", detail: "核验账号、备份与设备")
-                    }
-                    .accessibilityIdentifier("settings.identity.data")
                     Button { showWhatsNew = true } label: {
                         row("这次更新了什么", icon: "sparkles", detail: WhatsNew.id)
                     }
@@ -388,15 +388,27 @@ struct SettingsView: View {
             }
             .accessibilityElement(children: .combine)
         }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
         .padding(.vertical, DS.Space.xxs)
     }
 
 
+    private var backupSummary: String {
+        if store.settings.backupFolderBookmark == nil { return "未设置自动备份 · 换机前可先试读" }
+        guard let last = store.settings.lastAutoBackup else { return "已选文件夹 · 暂无自动备份记录" }
+        return "上次自动备份 " + last.formatted(date: .numeric, time: .shortened)
+    }
+
     private var syncSummary: String {
         if store.settings.sourceURL.isEmpty { return "未设置" }
-        if store.pendingScheduleReview != nil { return "请到今天页核对排班变更" }
-        guard let last = store.settings.lastSync else { return "未同步" }
-        return "同步于 " + last.formatted(date: .omitted, time: .shortened)
+        if store.pendingScheduleReview != nil { return "有新排班待核对" }
+        if store.isSyncing { return "正在同步" }
+        let failed = store.settings.syncState?.isFailure == true
+        guard let last = store.settings.lastSync else { return failed ? "同步失败" : "未同步" }
+        let date = last.formatted(date: Calendar.app.isDate(last, inSameDayAs: Date()) ? .omitted : .numeric,
+                                  time: .shortened)
+        return (failed ? "失败 · 上次成功 " : "已同步 ") + date
     }
 
     private var ledgerSummary: String {

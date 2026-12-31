@@ -53,7 +53,13 @@ struct CalendarView: View {
     var body: some View {
         let monthDays = mode.days(containing: selectedDay, calendar: .app)
         let swapDaySet = Set(store.settings.swapRecords.map(\.day))
-        let warningDaySet = Set(store.myRestWarnings().map(\.day))
+        let mine = store.myRosterName.flatMap { store.roster[$0] } ?? [:]
+        let overlap = monthDays.filter { day in
+            guard let posts = mine[day], posts.contains("+") else { return false }
+            let rows = posts.split(separator: "+").map { (post: String($0), names: ["me"]) }
+            return !DutyAgenda.conflicts(rows: rows, matcher: store.matcher).isEmpty
+        }
+        let warningDaySet = Set(store.myRestWarnings().map(\.day)).union(overlap)
         let workLogDaySet: Set<DayKey> = (store.settings.workLogLock && !workLog.unlocked)
             ? []
             : Set(workLog.entries.map { DayKey(date: $0.date, calendar: .app) })
@@ -63,6 +69,9 @@ struct CalendarView: View {
                 LazyVStack(spacing: 14) {
                     header
                     calendarModeSelector
+                    if !overlap.isEmpty {
+                        CalendarConflictStrip(days: overlap, select: select)
+                    }
                     overlayBar
                     if let activeHighlight = highlightShiftName {
                         HStack(spacing: 6) {
@@ -488,6 +497,30 @@ struct CalendarView: View {
     }
 }
 
+private struct CalendarConflictStrip: View {
+    let days: [DayKey]
+    let select: (DayKey) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Label("我的工作与休假重叠", systemImage: "exclamationmark.circle")
+                    .foregroundStyle(DS.Palette.warning)
+                ForEach(days) { day in
+                    Button { select(day) } label: {
+                        Text("\(day.month)/\(day.day)").fontWeight(.semibold)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(DS.Palette.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .accessibilityLabel("查看" + day.dateText + "重叠排班")
+                }
+            }
+            .font(.subheadline)
+        }
+        .accessibilityIdentifier("calendar.reviewDates")
+    }
+}
+
 private struct DayCell: View {
     @EnvironmentObject private var store: AppStore
     let day: DayKey
@@ -568,6 +601,7 @@ private struct DayCell: View {
 
 /// 日历下方内联选中日抽屉：即时呈现当日班次、组别工作、备注、遥测同事与一键换班/详情入口
 private struct SelectedDayDrawer: View {
+    @Environment(\.dynamicTypeSize) private var drawerSize
     @EnvironmentObject private var store: AppStore
     let day: DayKey
     let compareColleague: String?
@@ -579,6 +613,7 @@ private struct SelectedDayDrawer: View {
         let notes = store.notes(for: raw)
         let memo = store.settings.dayMemos[day.description]
         let dayRows = store.dayRoster(day)
+        let overlap = DutyAgenda.conflicts(rows: dayRows, matcher: store.matcher)
         let telemetryNames = dayRows.filter { WorkloadCounter.isDuty($0.post) }.flatMap(\.names)
         let hasWorkPost = raw.map { !DayRules.posts($0, matcher: store.matcher).isEmpty } ?? false
 
@@ -606,6 +641,14 @@ private struct SelectedDayDrawer: View {
                     ShiftLabel(display: display, font: DS.Font.callout)
                 } else {
                     Text("暂无排班").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            if !overlap.isEmpty {
+                NavigationLink { DayRosterView(day: day) } label: {
+                    Label("工作与休假重叠 · 核对 \(overlap.count) 人", systemImage: "exclamationmark.circle")
+                        .foregroundStyle(DS.Palette.warning).font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
                 }
             }
 
@@ -641,14 +684,15 @@ private struct SelectedDayDrawer: View {
                 }
             }
 
-            HStack(spacing: 8) {
+            let actions = drawerSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+            actions {
                 Button {
                     Haptics.tap()
                     onOpenEditor()
                 } label: {
                     Label("详情与备注", systemImage: "square.and.pencil")
                         .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(DS.Palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .foregroundStyle(DS.Palette.accent)
                 }
@@ -660,7 +704,7 @@ private struct SelectedDayDrawer: View {
                     } label: {
                         Label("找人换班", systemImage: "arrow.triangle.2.circlepath")
                             .font(.caption.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .foregroundStyle(.primary)
                     }
@@ -672,7 +716,7 @@ private struct SelectedDayDrawer: View {
                 } label: {
                     Label("全员分工", systemImage: "tablecells")
                         .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .foregroundStyle(.primary)
                 }
@@ -751,6 +795,8 @@ struct DayEditor: View {
     @State private var custom = ""
     @State private var memoDraft: String?
     @State private var proposed: ScheduleChange?
+    @State private var proposedRevision: Int?
+    @State private var proposedLocal: String?
     @State private var saveProblem: String?
 
     init(day: DayKey) {
@@ -774,6 +820,8 @@ struct DayEditor: View {
     private func proposeShift(_ raw: String?, on day: DayKey) {
         guard store.canEdit else { return }
         let next = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+        proposedRevision = store.dataRevision
+        proposedLocal = store.schedule[day]
         proposed = ScheduleChange(day: day, old: store.shift(on: day), new: next)
     }
 
@@ -788,12 +836,20 @@ struct DayEditor: View {
             let stamp = "\(next.month)月\(next.day)日 \(store.settings.dutyStart.text)"
             text += newDuty ? "\n预计交班 \(stamp)" : "\n请核对原定 \(stamp) 的交班"
         }
+        if DutyAgenda.conflicts(rows: store.dayRoster(change.day), matcher: store.matcher).contains(where: { store.isMe($0) }) {
+            text += "\n网站上工作与休假重叠，请先核对人员分工。"
+        }
+        if newDuty, let previous = store.shift(on: change.day.adding(days: -1)),
+           DutyWorkbench.isStandardTelemetryPost(previous, matcher: store.matcher) {
+            text += "\n与前一班连续值班，请核对休息安排。"
+        }
         text += "\n只改本机班次并更新提醒。网站发布的全员排班优先显示。"
         return text
     }
 
     private func applyShift(_ change: ScheduleChange) {
         guard store.canEdit, activeDay == change.day, store.shift(on: activeDay) == change.old,
+              store.dataRevision == proposedRevision, store.schedule[activeDay] == proposedLocal,
               !store.isSyncing, !store.persistenceBlocked else {
             saveProblem = "排班、权限或存储状态有变化，请核对当前班次后重试。"
             return

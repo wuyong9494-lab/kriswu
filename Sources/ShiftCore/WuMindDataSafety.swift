@@ -154,6 +154,13 @@ public struct WuMindWebCitation: Codable, Identifiable, Equatable, Hashable, Sen
     public var verifiedRead: Bool
     public var fetchFailed: Bool?
 
+    var readableSource: URL? { fetchFailed == true ? nil : sourceURL }
+
+    static func primarySource(_ rows: [Self]) -> Self? {
+        rows.first { $0.verifiedRead && $0.readableSource != nil }
+            ?? rows.first { $0.readableSource != nil }
+    }
+
     public var sourceURL: URL? {
         guard WuMindAgentTools.isUsableSearchURL(url) else { return nil }
         return URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines))

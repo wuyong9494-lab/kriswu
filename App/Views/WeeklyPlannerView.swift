@@ -552,6 +552,10 @@ struct WeeklyPlannerView: View {
                 startWeekKey: $dashboardStartWeekKey,
                 endWeekKey: $dashboardEndWeekKey,
                 focus: $dashboardFocus,
+                makeBrief: {
+                    guard store.isWeeklyPlannerSignedIn, me?.approved == true else { return }
+                    makingBrief = true
+                },
                 onDrillDownGroup: { gid, targetWeek in
                     weekKey = targetWeek
                     deptGroupFilter = gid
@@ -695,6 +699,7 @@ private struct WeeklyDashboardTab: View {
     @Binding var focus: WeeklyWorkFocus?
     @State private var showingRange = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    let makeBrief: () -> Void
     let onDrillDownGroup: (String, String) -> Void
     let onDrillDownOwner: (String, String) -> Void
 
@@ -704,6 +709,36 @@ private struct WeeklyDashboardTab: View {
 
     private var effectiveStartWeek: String { min(startWeekKey, endWeekKey) }
     private var effectiveEndWeek: String { max(startWeekKey, endWeekKey) }
+
+    private var reportAction: some View {
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) :
+            AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(effectiveEndWeek + " 周报").font(.subheadline.weight(.semibold))
+                Text(store.reloadNeeded ? "数据待刷新，请核对后生成" : "本机整理 · 可编辑 PPT 与 PDF")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if store.reloadNeeded {
+                Button("刷新工作") {
+                    Task { _ = await store.refreshWeeklyPlanner(silent: false) }
+                }
+                .disabled(store.isSyncingWeeklyPlanner)
+                .frame(minHeight: 44)
+            } else {
+                Button(action: makeBrief) {
+                    Label("制作周报", systemImage: "rectangle.on.rectangle")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                        .background(DS.Palette.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DS.Palette.accent)
+                .accessibilityIdentifier("weekly.dashboard.brief")
+            }
+        }
+    }
 
     private var weekChoices: [String] {
         var set = Set(WeeklyWeek.availableWeeks(from: snap.works, around: currentWeekKey))
@@ -782,6 +817,10 @@ private struct WeeklyDashboardTab: View {
                         WeeklyFocusPanel(selected: $focus, works: scopedWorks, today: todayISO, snapshot: snap,
                                          onOpenOwner: onDrillDownOwner)
                             .id(store.weeklyPlannerSessionEpoch)
+                        if store.isWeeklyPlannerSignedIn && store.weeklyPlannerMe?.approved == true {
+                            Divider()
+                            reportAction
+                        }
                     }
                     .card()
 

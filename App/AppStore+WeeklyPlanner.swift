@@ -158,7 +158,8 @@ extension WeeklyPlannerWorkspace {
         guard weeklyPlannerSessionEpoch == startEpoch, weeklyMutationGeneration == expectedGeneration else { return nil }
         guard !weeklyWorkBaseline.isEmpty else { return incoming }
         var merged = incoming
-        let localByID = Dictionary(uniqueKeysWithValues: weeklyPlanner.snapshot.works.map { ($0.id, $0) })
+        let localByID = Dictionary(weeklyPlanner.snapshot.works.map { ($0.id, $0) },
+                                   uniquingKeysWith: { first, _ in first })
         for workID in weeklyWorkBaseline.keys {
             guard let localWork = localByID[workID] else { continue }
             if let idx = merged.works.firstIndex(where: { $0.id == workID }) {
@@ -249,7 +250,18 @@ extension WeeklyPlannerWorkspace {
     // MARK: - 工作项增删改查
 
     @discardableResult
-    func saveWeeklyWork(editingID: Int?, payload: WorkBuddyWorkWritePayload) async -> Bool {
+    func saveWeeklyWork(editingID: Int?, payload: WorkBuddyWorkWritePayload, expected: WeeklyWork? = nil) async -> Bool {
+        if let editingID {
+            // A refresh may have crossed an optimistic progress write. Compare
+            // the exact snapshot again at the point where the write starts.
+            guard let expected, expected.id == editingID,
+                  weeklyWorkMutationTail[editingID] == nil,
+                  weeklyPlanner.snapshot.works.filter({ $0.id == editingID }) == [expected],
+                  WeeklyPermissions.canEditWork(me: weeklyPlannerMe, work: expected) else {
+                ToastCenter.shared.show("该事项或权限已变化，请核对后重新保存。", style: .warning)
+                return false
+            }
+        }
         if AppStore.isDemo {
             var snap = weeklyPlanner.snapshot
             let nowISO = ISO8601DateFormatter().string(from: Date())
@@ -308,7 +320,11 @@ extension WeeklyPlannerWorkspace {
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
             weeklyPlanner.lastSync = reloadNeeded ? nil : Date()
             weeklyPlanner.lastError = nil
-            ToastCenter.shared.show(editingID == nil ? "已同步新增到工作台" : "已同步修改到工作台", style: .success)
+            if reloadNeeded {
+                ToastCenter.shared.show("已提交，尚未读取最新工作台。请刷新核对，避免重复新增。", style: .warning)
+            } else {
+                ToastCenter.shared.show(editingID == nil ? "已同步新增到工作台" : "已同步修改到工作台", style: .success)
+            }
             return true
         } catch {
             guard weeklyPlannerSessionEpoch == startEpoch else { return false }
@@ -503,6 +519,17 @@ extension WeeklyPlannerWorkspace {
 
     @discardableResult
     func deleteWeeklyWork(_ work: WeeklyWork) async -> Bool {
+        let requestedEpoch = weeklyPlannerSessionEpoch
+        if !AppStore.isDemo {
+            guard await refreshWeeklyPlanner(silent: false, force: true) else { return false }
+        }
+        guard !Task.isCancelled, weeklyPlannerSessionEpoch == requestedEpoch,
+              weeklyWorkMutationTail[work.id] == nil,
+              weeklyPlanner.snapshot.works.filter({ $0.id == work.id }) == [work],
+              WeeklyPermissions.canEditWork(me: weeklyPlannerMe, work: work) else {
+            ToastCenter.shared.show("内容或权限已变化，未删除。请重新查看最新记录。", style: .warning)
+            return false
+        }
         if AppStore.isDemo {
             var snap = weeklyPlanner.snapshot
             snap.works.removeAll { $0.id == work.id }

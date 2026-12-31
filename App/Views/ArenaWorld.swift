@@ -97,6 +97,11 @@ final class ArenaWorldView: SCNView {
     private var metricsEnabled: Bool { ArenaDiagnostics.shared.enabled }
     private var metrics = ArenaFrameMetrics()
     private var nextMetricsAt = 0.0
+    private var nextPowerCheckAt = 0.0
+    private var limitedSeconds = 0.0
+    private var criticalSeconds = 0.0
+    private var frameLimit = 60
+    private var criticalHeat = false
     private var diagnosticFrame = 0
     private var captureReady = false
     #if DEBUG && targetEnvironment(simulator)
@@ -315,6 +320,7 @@ final class ArenaWorldView: SCNView {
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
         self.link = link
+        updateRenderRate()
         Self.activeDisplayLinks += 1
     }
 
@@ -358,6 +364,18 @@ final class ArenaWorldView: SCNView {
                  below: back - lift / tan(pitch + spread))
     }
 
+    /// Keep gameplay time based on elapsed seconds even when drawing fewer frames.
+    private func updateRenderRate() {
+        let system = ProcessInfo.processInfo
+        let heat = system.thermalState
+        criticalHeat = heat == .critical
+        let reduced = system.isLowPowerModeEnabled || heat == .serious || criticalHeat
+        frameLimit = reduced ? 30 : 60
+        preferredFramesPerSecond = frameLimit
+        let maximum = Float(frameLimit)
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: maximum, preferred: maximum)
+    }
+
     fileprivate func tick(_ timestamp: CFTimeInterval) {
         guard link != nil, window != nil, UIApplication.shared.applicationState == .active else { return }
         #if DEBUG && targetEnvironment(simulator)
@@ -379,6 +397,12 @@ final class ArenaWorldView: SCNView {
         #endif
         let elapsed = lastTimestamp.map { timestamp - $0 } ?? 0
         lastTimestamp = timestamp
+        if timestamp >= nextPowerCheckAt {
+            nextPowerCheckAt = timestamp + 3
+            updateRenderRate()
+        }
+        if frameLimit < 60 { limitedSeconds += max(0, elapsed) }
+        if criticalHeat { criticalSeconds += max(0, elapsed) }
         diagnosticFrame += 1
         let started = metricsEnabled ? CACurrentMediaTime() : 0
         let oldGameTime = controller.game.time
@@ -470,6 +494,7 @@ final class ArenaWorldView: SCNView {
         var lines = [
             "Arena 性能报告 v1 | \(version) (\(build)) | commit \(commit)",
             "\(device) | \(UIDevice.current.systemName) \(UIDevice.current.systemVersion) | thermal=\(thermal)",
+            String(format: "当前绘制上限 %d Hz，低电量或过热限帧 %.1f 秒，临界热状态 %.1f 秒", frameLimit, limitedSeconds, criticalSeconds),
             "对照项：\(ArenaDiagnostics.shared.variant.title) | 视觉：\(purpleSample ? "紫色样板" : "原版地图样式")",
             "模式=\(game.mode) 地图=\(game.map.id) 游戏时间=\(String(format: "%.2f", game.time))s",
             String(format: "有效回调采样 %.2fs / %d次，慢回调 %d，最大间隔 %.2fms（不含后台间隔）", measuredSeconds, measuredCallbacks, measuredSlowCallbacks, peakInterval * 1000),

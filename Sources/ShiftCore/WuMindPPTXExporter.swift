@@ -180,9 +180,8 @@ public enum WuMindPPTXExporter {
             ]
 
             var chartRelID: String? = nil
-            if let chartData = slide.chart,
-               chartData.categories.count >= 2,
-               !chartData.series.isEmpty {
+            if let original = slide.chart, !original.categories.isEmpty, !original.series.isEmpty {
+                let chartData = WuMindPPTChartPlot(original).chart
                 let cIdx = charts.count + 1
                 let rId = "rId3"
                 chartRelID = rId
@@ -434,7 +433,7 @@ public enum WuMindPPTXExporter {
                     paragraph(text: "核心洞察", fontSizePt: 14, bold: true, colorHex: colors.accentHex, spaceAfterPt: 10)
                 ]
                 for b in leftBullets {
-                    insightParas.append(paragraph(text: "▪ \(b)", fontSizePt: 13, bold: false, colorHex: colors.textHex, spaceAfterPt: 10))
+                    insightParas.append(paragraph(text: "•  \(b)", fontSizePt: 13, bold: false, colorHex: colors.textHex, spaceAfterPt: 10))
                 }
                 if let unit = chart.unit, !unit.isEmpty {
                     insightParas.append(paragraph(text: "统计单位：\(unit)", fontSizePt: 11, bold: false, colorHex: colors.subTextHex, spaceAfterPt: 4))
@@ -468,7 +467,7 @@ public enum WuMindPPTXExporter {
                         fillHex: colors.cardHex,
                         borderHex: colors.cardBorderHex,
                         paragraphs: leadBullets.map {
-                            paragraph(text: "▪ \($0)", fontSizePt: 13, bold: false, colorHex: colors.textHex, spaceAfterPt: 4)
+                            paragraph(text: "•  \($0)", fontSizePt: 13, bold: false, colorHex: colors.textHex, spaceAfterPt: 4)
                         }
                     ))
                     tableTop = contentTop + leadH + 180_000
@@ -503,7 +502,7 @@ public enum WuMindPPTXExporter {
                 ))
 
                 let bulletParas = slide.bullets.prefix(4).map {
-                    paragraph(text: "▪ \($0)", fontSizePt: 16, bold: false, colorHex: colors.textHex, spaceAfterPt: 14)
+                    paragraph(text: "•  \($0)", fontSizePt: 16, bold: false, colorHex: colors.textHex, spaceAfterPt: 14)
                 }
                 shapes.append(roundedCard(
                     id: allocID(),
@@ -526,7 +525,7 @@ public enum WuMindPPTXExporter {
                     paragraphs: [
                         paragraph(text: "核心模块 A", fontSizePt: 14, bold: true, colorHex: colors.accentHex, spaceAfterPt: 10)
                     ] + leftItems.map {
-                        paragraph(text: "▪ \($0)", fontSizePt: 15, bold: false, colorHex: colors.textHex, spaceAfterPt: 12)
+                        paragraph(text: "•  \($0)", fontSizePt: 15, bold: false, colorHex: colors.textHex, spaceAfterPt: 12)
                     }
                 ))
                 shapes.append(roundedCard(
@@ -538,13 +537,13 @@ public enum WuMindPPTXExporter {
                     paragraphs: [
                         paragraph(text: "核心模块 B", fontSizePt: 14, bold: true, colorHex: colors.accent2Hex, spaceAfterPt: 10)
                     ] + rightItems.map {
-                        paragraph(text: "▪ \($0)", fontSizePt: 15, bold: false, colorHex: colors.textHex, spaceAfterPt: 12)
+                        paragraph(text: "•  \($0)", fontSizePt: 15, bold: false, colorHex: colors.textHex, spaceAfterPt: 12)
                     }
                 ))
             } else if let imageRelID {
                 // Left bullet card + Right native embedded picture
                 let bulletParas = slide.bullets.prefix(4).map {
-                    paragraph(text: "▪ \($0)", fontSizePt: 15, bold: false, colorHex: colors.textHex, spaceAfterPt: 13)
+                    paragraph(text: "•  \($0)", fontSizePt: 15, bold: false, colorHex: colors.textHex, spaceAfterPt: 13)
                 }
                 shapes.append(roundedCard(
                     id: allocID(),
@@ -564,7 +563,7 @@ public enum WuMindPPTXExporter {
                 // Full-width structured bullets / agenda / summary card
                 let fontSize = slide.bullets.count >= 5 ? 15 : 17
                 let bulletParas = slide.bullets.prefix(5).enumerated().map { idx, item in
-                    let prefix = slide.layout == .agenda ? "0\(idx + 1)  " : "▪ "
+                    let prefix = slide.layout == .agenda ? "0\(idx + 1)  " : "•  "
                     return paragraph(text: "\(prefix)\(item)", fontSizePt: fontSize, bold: false, colorHex: colors.textHex, spaceAfterPt: 14)
                 }
                 shapes.append(roundedCard(
@@ -603,7 +602,7 @@ public enum WuMindPPTXExporter {
             name: "SlideFooter",
             x: 685_800, y: 6_300_000, cx: 10_820_000, cy: 280_000,
             paragraphs: [
-                paragraph(text: "WUMIND AI PPT Studio  ·  \(deck.title)", fontSizePt: 10, bold: false, colorHex: colors.subTextHex, align: "l")
+                paragraph(text: "WuMind  ·  \(deck.title)", fontSizePt: 10, bold: false, colorHex: colors.subTextHex, align: "l")
             ]
         ))
 
@@ -776,6 +775,7 @@ public enum WuMindPPTXExporter {
                 return "<c:pt idx=\"\(i)\"><c:v>\(formatXMLNumber(val))</c:v></c:pt>"
             }.joined()
 
+            let smoothing = isLine ? "<c:smooth val=\"0\"/>" : ""
             let spPrXML: String
             if isLine {
                 spPrXML = """
@@ -789,7 +789,7 @@ public enum WuMindPPTXExporter {
                 }.joined()
                 spPrXML = dPts
             } else {
-                spPrXML = "<c:spPr><a:solidFill><a:srgbClr val=\"\(colorHex)\"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>"
+                spPrXML = "<c:spPr><a:solidFill><a:srgbClr val=\"\(colorHex)\"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr><c:invertIfNegative val=\"0\"/>"
             }
 
             return """
@@ -817,6 +817,7 @@ public enum WuMindPPTXExporter {
                   </c:numCache>
                 </c:numRef>
               </c:val>
+              \(smoothing)
             </c:ser>
             """
         }
@@ -928,7 +929,7 @@ public enum WuMindPPTXExporter {
           <c:axPos val="b"/>
           <c:majorTickMark val="none"/>
           <c:minorTickMark val="none"/>
-          <c:tickLblPos val="nextTo"/>
+          <c:tickLblPos val="low"/>
           <c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="\(colors.chartGridHex)"/></a:solidFill></a:ln></c:spPr>
           <c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000"><a:solidFill><a:srgbClr val="\(colors.subTextHex)"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="zh-CN"/></a:p></c:txPr>
           <c:crossAx val="1002"/>
@@ -1278,7 +1279,7 @@ public enum WuMindPPTXExporter {
     private static func buildAppPropsXML(slideCount: Int, deck: WuMindPPTDeck) -> String {
         xmlHeader + """
         <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
-          <Application>WUMIND AI PPT Studio</Application>
+          <Application>WuMind</Application>
           <PresentationFormat>Widescreen</PresentationFormat>
           <Slides>\(slideCount)</Slides>
           <Notes>\(slideCount)</Notes>
@@ -1401,6 +1402,11 @@ public enum WuMindPPTXExporter {
 
     // MARK: - Helpers
 
+    static func chartColors(for theme: WuMindPPTTheme) -> [String] {
+        let palette = themeColors(for: theme)
+        return [palette.accentHex, palette.accent2Hex, palette.accent3Hex, palette.accent4Hex]
+    }
+
     private static func themeColors(for theme: WuMindPPTTheme) -> ThemeColors {
         switch theme {
         case .midnightTech:
@@ -1486,7 +1492,7 @@ public enum WuMindPPTXExporter {
     }
 
     // Standard PKZIP writer with UTF-8 flag (0x0800), stored entries, and IEEE 802.3 CRC-32.
-    private static func storedZIP(_ files: [(String, Data)]) -> Data {
+    static func storedZIP(_ files: [(String, Data)]) -> Data {
         var output = Data()
         var directory = Data()
         let utf8Flag: UInt16 = 0x0800

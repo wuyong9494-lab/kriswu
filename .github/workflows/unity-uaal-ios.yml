@@ -223,7 +223,7 @@ jobs:
       - name: Run ShiftCore and offline release checks
         run: |
           set -euo pipefail
-          swift test --filter "DeepSeekPlanReaderTests|ShareCompletionGateTests|PassPlan|WuMind|AIProvider|AIImage|AILiveProtocol|AISpeech|Duty|WeeklyBrief|Swap|Schedule|BackupArchive|SpreadsheetReaderTests"
+          swift test --filter "DeepSeekPlanReaderTests|ShareCompletionGateTests|PassPlan|WuMind|AIProvider|AIImage|AILiveProtocol|AISpeech|Duty|WeeklyBrief|WeeklyPlanner|Swap|Schedule|BackupArchive|SpreadsheetReaderTests|YongModelHealth|Gomoku|TileGame"
           python3 -B -m unittest discover -s scripts -p 'test_*wumind*.py'
 
       - name: Generate Xcode project (lean pure-Swift ShiftReminder, zero Unity/Duel)

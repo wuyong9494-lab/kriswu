@@ -4,6 +4,25 @@ import CryptoKit
 
 @MainActor
 extension WuMindStore {
+    // Only a presence bit is stored. It can block implicit registration, never
+    // identify a user, authorize a request or unlock an existing wallet.
+    private var rosterWalletFlag: String? {
+        guard let address = try? WuMindGatewayConfiguration.address(gatewayBaseURL),
+              !AppAccountManager.shared.isExternalRestricted, !AppStore.isDemo else { return nil }
+        return "Yong.rosterWalletWasPresent." + address
+    }
+
+    var hadRosterWallet: Bool {
+        guard let flag = rosterWalletFlag else { return false }
+        return UserDefaults.standard.bool(forKey: flag)
+    }
+
+    func rememberRosterWallet() {
+        guard let flag = rosterWalletFlag, WuMindIdentityPolicy.isWallet(managedAccountID),
+              !UserDefaults.standard.bool(forKey: flag) else { return }
+        UserDefaults.standard.set(true, forKey: flag)
+    }
+
     private func mayReconnectRoster(_ id: String) -> Bool {
         !needsProtectedStoreReload && WuMindIdentityPolicy.mayReconnect(
             savedID: managedAccountID, requestedID: id,
@@ -32,6 +51,7 @@ extension WuMindStore {
         let request = WuMindManagedRequest(gateway: gatewayBaseURL, accountID: id, sessionID: managedSessionID, token: token)
         let status = try await WuMindGatewayClient().fetchAccountStatus(gatewayURL: request.gateway, userToken: token)
         try validateManagedRequest(request, responseUserID: status.userID)
+        rememberRosterWallet()
         managedAccountStatus = status
         managedBalanceYuan = status.balanceYuan
     }
@@ -69,6 +89,7 @@ extension WuMindStore {
         }
         managedAccountStatus = status
         managedBalanceYuan = status.balanceYuan
+        rememberRosterWallet()
         registeredDisplayName = status.displayName ?? registeredDisplayName
         registeredRole = status.registeredRole ?? registeredRole
         saveSettingsOnly()

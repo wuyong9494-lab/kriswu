@@ -665,6 +665,13 @@ struct DutyHoursView: View {
                 .accessibilityIdentifier("hours.legacy.switch")
             }
             #endif
+            #if HOURS_CLOUDBASE_TRIAL
+            if desk.loaded && !desk.legacy, let warning = DutyHoursCollection.renewalWarning() {
+                HoursNotice(text: warning, icon: "calendar.badge.exclamationmark")
+                    .hoursRow(20, vertical: 8)
+                    .accessibilityIdentifier("hours.renewal")
+            }
+            #endif
             if desk.loaded {
                 Picker("浏览方式", selection: $viewingHistory) {
                     Text("全部任务").tag(false)
@@ -778,6 +785,12 @@ struct DutyHoursView: View {
                     }
                 }
                 HoursHistoryOverview(summary: summary, selected: key) { historyMonth = $0 }
+                if let comparison = DutyHoursHistorySummary.comparison(archive, selected: key) {
+                    HoursPreviousPeriod(value: comparison) { historyMonth = comparison.previous }
+                } else if !matches.isEmpty {
+                    Text("本月与上月各有一份已收齐、已核对的原表时显示人天对比。")
+                        .font(.footnote).foregroundStyle(HoursInk.muted)
+                }
             }
             .buttonStyle(.borderless)
             .hoursRow(20, vertical: 6)
@@ -1043,6 +1056,40 @@ private extension DutyHoursCollection {
     var completionRatio: Double { Double(count) / Double(max(participants.count, 1)) }
 }
 
+private struct HoursPreviousPeriod: View {
+    let value: DutyHoursHistorySummary.Comparison
+    let previous: () -> Void
+
+    private func bar(_ key: String, _ total: Int, _ people: Int, _ accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            LabeledContent(key + " · " + String(people) + " 人",
+                           value: (Double(total) / 100).formatted() + " 人天")
+                .font(.subheadline.monospacedDigit())
+            ProgressView(value: Double(total), total: Double(max(1, value.oldHundredths, value.newHundredths)))
+                .tint(accent).accessibilityHidden(true)
+        }
+    }
+
+    var body: some View {
+        let delta = value.difference
+        let amount = (Double(abs(delta)) / 100).formatted()
+        let label = delta == 0 ? "与上月持平" : ("较上月" + (delta > 0 ? "增加 " : "减少 ") + amount + " 人天")
+        VStack(alignment: .leading, spacing: 9) {
+            Text(label).font(.headline.monospacedDigit())
+            bar(value.previous, value.oldHundredths, value.previousPeople, HoursInk.muted)
+            bar(value.current, value.newHundredths, value.currentPeople, HoursInk.accent)
+            if !value.sameRoster {
+                Text("两个月的成员名单不同。").font(.footnote).foregroundStyle(HoursInk.warning)
+            }
+            Button("查看上月原表记录", action: previous)
+                .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+        }
+        .padding(.horizontal, 14).padding(.top, 12)
+        .background(HoursInk.wash, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityIdentifier("hours.month.compare")
+    }
+}
+
 private struct HoursHistoryOverview: View {
     let summary: DutyHoursHistorySummary
     let selected: String
@@ -1291,6 +1338,7 @@ private struct HoursDetail: View {
     @State private var searching = false
     @State private var narrow = false
     @State private var showingInfo = false
+    @State private var showChecklist = false
     @State private var profile: DutyHoursCollection.Participant?
     @State private var followUp: HoursMemberAction?
 
@@ -1600,6 +1648,73 @@ private struct HoursDetail: View {
         }
     }
 
+    private func checkRow(_ choice: Filter, _ count: Int) -> some View {
+        Button { select(choice) } label: {
+            HStack {
+                Image(systemName: count == 0 ? "checkmark.circle" : "circle.dotted")
+                    .foregroundStyle(count == 0 ? HoursInk.success : HoursInk.accent)
+                Text(choice.rawValue)
+                Spacer(minLength: 6)
+                Text("\(count) 人").monospacedDigit()
+                if count > 0 { Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true) }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .disabled(count == 0)
+    }
+
+    private var monthEnd: some View {
+        let changes = task.updatedAfterDelivery.count
+        let canArchive = task.status?.closed == true || task.expired
+        let summary = changes > 0 ? "导出后有 \(changes) 人变化" :
+            task.awaitingTransfer ? "待核对迁移" :
+            task.exportKind == .cached ? "仅有缓存" :
+            task.readyForDelivery ? (canArchive ? "可归档" : "已核齐") : "查看差异"
+        return DisclosureGroup(isExpanded: $showChecklist) {
+            VStack(alignment: .leading, spacing: 2) {
+                checkRow(.pending, task.pending.count)
+                checkRow(.review, task.exceptions.count)
+                checkRow(.overLimit, task.overLimitPeople.count)
+                if task.lastDelivery != nil {
+                    checkRow(.updated, changes)
+                }
+                if !task.departedPeople.isEmpty { checkRow(.departed, task.departedPeople.count) }
+                if !task.peopleWithNewProjects.isEmpty { checkRow(.added, task.peopleWithNewProjects.count) }
+                if let baseline = task.lastDelivery {
+                    Text("上次导出 " + baseline.generatedAt.formatted(date: .abbreviated, time: .shortened))
+                        .font(.footnote.monospacedDigit()).foregroundStyle(HoursInk.muted)
+                }
+                Text("按整表核对，各项可能重叠。未交留空，填报 0 天保留零值。")
+                    .font(.footnote).foregroundStyle(HoursInk.muted).fixedSize(horizontal: false, vertical: true)
+                if canArchive {
+                    Button { desk.archive = .init(source: task) } label: {
+                        Label("保存并校验加密归档", systemImage: "lock.shield").frame(minHeight: 44)
+                    }
+                } else {
+                    Text("换机前请先结束收集再保存加密归档。进行中的任务不会自动转移。")
+                        .font(.footnote).foregroundStyle(HoursInk.muted).padding(.top, 6)
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.subheadline)
+            .padding(.bottom, 12)
+        } label: {
+            let axis = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 10))
+            axis {
+                Text("月末核对").font(.subheadline.weight(.semibold))
+                Text(summary).font(.footnote).foregroundStyle(changes > 0 ? HoursInk.warning : HoursInk.muted)
+            }
+            .frame(minHeight: 44)
+        }
+        .disabled(desk.busy)
+        .padding(.horizontal, 12)
+        .background(HoursInk.wash, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 18)
+        .accessibilityIdentifier("hours.monthEnd")
+    }
+
     private var rosterBar: some View {
         VStack(spacing: 4) {
             let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) :
@@ -1690,6 +1805,7 @@ private struct HoursDetail: View {
                 } else if task.status != nil {
                     actions
                     monthControls
+                    monthEnd
                 }
             }
             .hoursRow(0)
@@ -1933,6 +2049,9 @@ private struct HoursDetail: View {
                     if let month, let actual = task.reportedDays(for: person, in: month) {
                         Text("\(month) · 实填 \(actual.formatted()) 天")
                             .font(.subheadline.weight(.medium)).monospacedDigit()
+                    }
+                    if filter == .updated, let revision = task.revisionReason(person) {
+                        Text(revision.rawValue).fontWeight(.semibold).foregroundStyle(HoursInk.accent)
                     }
                     if filter == .departed {
                         Text("离职 " + task.departure(person)).monospacedDigit()
@@ -2577,7 +2696,7 @@ private struct HoursArchiveSheet: View {
             if item.expired && item.status?.closed != true {
                 HoursNotice(text: "在线保存期已结束。归档仅包含最后一次收到的记录。")
             }
-            Text("包含原表、最后一次汇总和对应 Excel。不含群链接及登录凭据。")
+            Text("分享前自动解密试读，核对原表、成员和导出结果。归档不含群链接及登录凭据。")
                 .foregroundStyle(HoursInk.muted)
             Divider()
             Text("先单独保存恢复码").font(.headline)
@@ -2616,7 +2735,18 @@ private struct HoursArchiveSheet: View {
         let item = file.snapshot
         return VStack(alignment: .leading, spacing: 14) {
             Text(item.invitationPeriod + "工时").font(.title2.bold())
-            Label("归档校验通过 · 只读", systemImage: "lock.shield").foregroundStyle(HoursInk.success)
+            Label("原表和汇总校验通过 · 只读", systemImage: "lock.shield").foregroundStyle(HoursInk.success)
+            if let current = desk.timeline.first(where: { $0.id == item.id }) {
+                if current.digest != item.digest {
+                    HoursNotice(text: "同编号的本机原表与归档不一致，请核对来源。现有任务不会被覆盖。", icon: "exclamationmark.shield")
+                } else if let status = current.status, let saved = item.status {
+                    let versions = Dictionary(uniqueKeysWithValues: saved.members.map { ($0.ref, $0.version) })
+                    let changed = status.members.filter { versions[$0.ref] != $0.version }.count
+                    if changed > 0 {
+                        HoursNotice(text: "归档与本机有 " + String(changed) + " 人的填报版本不同，请核对后再提取。", icon: "clock.arrow.circlepath")
+                    }
+                }
+            }
             Text(file.date.formatted(date: .abbreviated, time: .shortened))
             Text("已交 \(item.count)/\(item.participants.count) 人 · 需核对 \(item.exceptions.count) 人")
             ForEach(item.months.indices, id: \.self) { index in

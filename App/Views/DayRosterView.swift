@@ -15,6 +15,8 @@ struct DayRosterView: View {
 
     enum PostFilter: String, CaseIterable, Identifiable {
         case all = "全部"
+        case mine = "我的岗位"
+        case conflicts = "需核对"
         case telemetry = "遥测"
         case dispatch = "调度"
         case groups = "各组"
@@ -35,11 +37,12 @@ struct DayRosterView: View {
 
     private func matchesFilter(_ post: String) -> Bool {
         switch postFilter {
-        case .all: return true
-        case .telemetry: return post.contains("遥测")
+        case .all, .mine, .conflicts: return true
+        case .telemetry: return DutyWorkbench.isStandardTelemetryPost(post, matcher: store.matcher) ||
+            (post.contains("遥测") && DayRules.isWorking(post, matcher: store.matcher))
         case .dispatch: return post.contains("调度")
         case .groups: return post.contains("组")
-        case .off: return post.contains("休") || post.contains("假") || post.contains("差")
+        case .off: return DayRules.isLeaveOrTrip(post, matcher: store.matcher)
         }
     }
 
@@ -49,20 +52,24 @@ struct DayRosterView: View {
 
     var body: some View {
         let allRows = store.dayRoster(day)
+        let conflicts = DutyAgenda.conflicts(rows: allRows, matcher: store.matcher)
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows: [(post: String, names: [String])] = allRows.compactMap { row in
             guard matchesFilter(row.post) else { return nil }
-            if trimmedQuery.isEmpty { return row }
+            if postFilter == .mine && !row.names.contains(where: { store.isMe($0) }) { return nil }
+            let names = postFilter == .conflicts ? row.names.filter { conflicts.contains($0) } : row.names
+            guard !names.isEmpty else { return nil }
+            if trimmedQuery.isEmpty { return (row.post, names) }
             let postMatches = row.post.localizedCaseInsensitiveContains(trimmedQuery)
-            let matchedNames = row.names.filter { name in
+            let matchedNames = names.filter { name in
                 name.localizedCaseInsensitiveContains(trimmedQuery)
                     || PinyinMatcher.matches(name: name, query: trimmedQuery)
             }
-            if postMatches { return row }
+            if postMatches { return (row.post, names) }
             return matchedNames.isEmpty ? nil : (row.post, matchedNames)
         }
         let visiblePeople = Set(rows.flatMap(\.names)).count
-        let off = allRows.filter { $0.post.contains("休") || $0.post.contains("假") || $0.post.contains("差") }
+        let off = allRows.filter { DayRules.isLeaveOrTrip($0.post, matcher: store.matcher) }
         let offCount = Set(off.flatMap(\.names)).count
         let assigned = Set(allRows.filter { row in !off.contains { $0.post == row.post } }.flatMap(\.names)).count
 
@@ -181,7 +188,7 @@ struct DayRosterView: View {
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            ForEach(PostFilter.allCases) { item in
+                            ForEach(PostFilter.allCases.filter { $0 != .conflicts || !conflicts.isEmpty || postFilter == .conflicts }) { item in
                                 let active = postFilter == item
                                 Button {
                                     dismissSearchKeyboard()
@@ -197,6 +204,22 @@ struct DayRosterView: View {
                 }
                 .card()
 
+                if !conflicts.isEmpty {
+                    Button {
+                        dismissSearchKeyboard()
+                        query = ""
+                        postFilter = postFilter == .conflicts ? .all : .conflicts
+                    } label: {
+                        HStack {
+                            Label("\(conflicts.count) 人同时排有工作与休假", systemImage: "calendar.badge.exclamationmark")
+                                .font(.subheadline).foregroundStyle(DS.Palette.warning)
+                            Spacer(minLength: 6)
+                            Text(postFilter == .conflicts ? "查看全部" : "核对").font(.subheadline.bold())
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("roster.conflictingPosts")
+                }
                 if store.settings.syncState?.isFailure == true {
                     NavigationLink { DiagnosticsView() } label: {
                         Label("同步未成功 · 核对上次排班与同步状态", systemImage: "exclamationmark.circle")
@@ -217,6 +240,14 @@ struct DayRosterView: View {
                                     : "只能查看值班网站上已发布排班的日期，可左右滑切换其他日期。")
                                 : "清空搜索关键词或切回「全部」岗位查看完整名单。"
                         )
+                        if !allRows.isEmpty {
+                            Button("清除全部筛选") {
+                                query = ""
+                                postFilter = .all
+                                dismissSearchKeyboard()
+                            }
+                            .frame(minHeight: 44)
+                        }
                     } else {
                         ForEach(rows, id: \.post) { row in
                             let display = ShiftDisplay(raw: row.post, matcher: store.matcher)

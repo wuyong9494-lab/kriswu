@@ -12,18 +12,41 @@ final class WuMindSceneCamera: ObservableObject {
     var owner = ""
     var sceneID: UUID?
 
-    func capture(scene: UUID, revision: Int, owner: String) -> Data? {
+    func moveTo(_ preset: WuMindSpatialCameraPreset) {
+        guard let cam = view?.pointOfView else { return }
+        cam.camera?.fieldOfView = CGFloat(preset.fovDeg)
+        cam.position = SCNVector3(preset.eyeMM.xMeters, preset.eyeMM.yMeters, preset.eyeMM.zMeters)
+        cam.look(at: SCNVector3(preset.targetMM.xMeters, preset.targetMM.yMeters, preset.targetMM.zMeters))
+    }
+
+    func bookmark(scene: UUID, revision: Int, owner: String, name: String) -> WuMindSpatialCameraPreset? {
+        guard let view, view.window != nil, let node = view.pointOfView,
+              self.revision == revision, self.owner == owner, sceneID == scene else { return nil }
+        let p = node.presentation.simdWorldPosition
+        let to = p + node.presentation.simdWorldFront * 8
+        func mm(_ point: SIMD3<Float>) -> WuMindVec3MM? {
+            guard [point.x, point.y, point.z].allSatisfy({ $0.isFinite && abs($0) < 10_000 }) else { return nil }
+            return .init(x: Int((point.x * 1000).rounded()), y: Int((point.y * 1000).rounded()), z: Int((point.z * 1000).rounded()))
+        }
+        guard let eye = mm(p), let target = mm(to) else { return nil }
+        return .init(id: "saved-" + UUID().uuidString, title: name, subtitle: "本机机位", eyeMM: eye,
+                     targetMM: target, fovDeg: Double(node.camera?.fieldOfView ?? 50))
+    }
+
+    func capture(scene: UUID, revision: Int, owner: String, framing: WuMindSpatialStaging.Framing = .full) -> Data? {
         guard let view, view.window != nil, !view.bounds.isEmpty, view.scene != nil,
               self.revision == revision, owner == self.owner, sceneID == scene else { return nil }
         let image = view.snapshot()
         guard image.size.width > 0, image.size.height > 0 else { return nil }
-        let scale = min(1440 / max(image.size.width, image.size.height), image.scale)
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let rect = framing.cropRect(in: image.size)
+        let scale = min(1440 / max(rect.width, rect.height), image.scale)
+        let size = CGSize(width: rect.width * scale, height: rect.height * scale)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.88) { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+            image.draw(in: CGRect(x: -rect.minX * scale, y: -rect.minY * scale,
+                                  width: image.size.width * scale, height: image.size.height * scale))
         }
     }
 }
@@ -214,6 +237,7 @@ struct WuMindSpatial3DViewport: UIViewRepresentable {
 
             // Preserve current camera transform if user already orbited and no preset switch was requested
             let existingCamTransform = scnView.pointOfView?.simdTransform
+            let previousFOV = scnView.pointOfView?.camera?.fieldOfView
 
             for child in scene.rootNode.childNodes {
                 child.removeFromParentNode()
@@ -221,7 +245,11 @@ struct WuMindSpatial3DViewport: UIViewRepresentable {
             nodeLookup.removeAll()
             highlightNode = nil
 
-            configureEnvironment(scene: scene, weather: doc.weather, sceneType: doc.sceneType)
+            configureEnvironment(scene: scene, weather: doc.weather, sceneType: doc.sceneType,
+                                 light: doc.staging?.light ?? .studio)
+            if let staging = doc.staging, staging.pose != .off {
+                scene.rootNode.addChildNode(Self.rehearsalActor(staging))
+            }
 
             let root = SCNNode()
             root.name = "wumind_spatial_root"
@@ -294,6 +322,7 @@ struct WuMindSpatial3DViewport: UIViewRepresentable {
                 applyCameraTransform(camNode: camNode, preset: preset)
             } else if let prev = existingCamTransform {
                 camNode.simdTransform = prev
+                cam.fieldOfView = previousFOV ?? 50
             } else if let first = doc.cameraPresets.first {
                 applyCameraTransform(camNode: camNode, preset: first)
             }
@@ -391,7 +420,50 @@ struct WuMindSpatial3DViewport: UIViewRepresentable {
             onSelectNode(nil)
         }
 
-        private func configureEnvironment(scene: SCNScene, weather: WuMindSpatialWeather, sceneType: WuMindSpatialSceneType) {
+        private static func rehearsalActor(_ staging: WuMindSpatialStaging) -> SCNNode {
+            let root = SCNNode()
+            if let mark = staging.mark {
+                root.position = SCNVector3(mark.xMeters, mark.yMeters, mark.zMeters)
+            }
+            let suit = SCNMaterial()
+            suit.diffuse.contents = UIColor.systemOrange
+            let joints = SCNMaterial()
+            joints.diffuse.contents = UIColor.systemIndigo
+            func limb(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ radius: CGFloat) {
+                let length = simd_length(b - a)
+                let mesh = SCNCapsule(capRadius: radius, height: CGFloat(length) + radius * 2)
+                mesh.radialSegmentCount = 12
+                mesh.materials = [suit]
+                let n = SCNNode(geometry: mesh)
+                n.simdPosition = (a + b) * 0.5
+                n.simdOrientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: (b - a) / length)
+                root.addChildNode(n)
+            }
+            let head = SCNSphere(radius: 0.125)
+            head.materials = [joints]
+            let headNode = SCNNode(geometry: head)
+            headNode.position = SCNVector3(0, 1.68, 0)
+            root.addChildNode(headNode)
+            limb([0,1.04,0],[0,1.36,0],0.185)
+            for side: Float in [-1,1] {
+                let travel: Float = staging.pose == .stride ? side * 0.28 : 0
+                let hip: SIMD3<Float> = [side * 0.105,0.94,0]
+                let knee: SIMD3<Float> = [hip.x,0.5,travel/2 + (travel == 0 ? 0 : 0.055)]
+                let foot: SIMD3<Float> = [hip.x,0.085,travel]
+                limb(hip,knee,0.083)
+                limb(knee,foot,0.066)
+                limb(foot,[hip.x,0.066,travel+0.14],0.06)
+                let shoulder: SIMD3<Float> = [side*0.2,1.41,0]
+                let reaching = staging.pose == .point && side > 0
+                let elbow: SIMD3<Float> = reaching ? [0.49,1.39,0.07] : [side*0.26,1.12,-travel/2]
+                let hand: SIMD3<Float> = reaching ? [0.78,1.43,0.13] : [side*0.29,0.86,0.12-travel]
+                limb(shoulder,elbow,0.064)
+                limb(elbow,hand,0.053)
+            }
+            return root
+        }
+
+        private func configureEnvironment(scene: SCNScene, weather: WuMindSpatialWeather, sceneType: WuMindSpatialSceneType, light: WuMindSpatialStaging.Light) {
             let skyColor: UIColor
             let keyColor: UIColor
             let keyIntensity: CGFloat
@@ -441,7 +513,11 @@ struct WuMindSpatial3DViewport: UIViewRepresentable {
             keyLight.zFar = 320
             let keyNode = SCNNode()
             keyNode.light = keyLight
-            keyNode.position = SCNVector3(65, 95, 75)
+            switch light {
+            case .studio: keyNode.position = SCNVector3(65, 95, 75)
+            case .side: keyNode.position = SCNVector3(-85, 48, 15)
+            case .rim: keyNode.position = SCNVector3(15, 42, -105)
+            }
             keyNode.look(at: SCNVector3(0, 0, 0))
             scene.rootNode.addChildNode(keyNode)
 
@@ -1318,5 +1394,14 @@ private enum SpatialGeometryFactory {
             blue: CGFloat(val & 0xFF) / 255.0,
             alpha: 1.0
         )
+    }
+}
+
+extension WuMindSpatialStaging.Framing {
+    func cropRect(in size: CGSize) -> CGRect {
+        guard let ratio else { return CGRect(origin: .zero, size: size) }
+        let w = min(size.width, size.height * CGFloat(ratio))
+        let h = min(size.height, size.width / CGFloat(ratio))
+        return CGRect(x: (size.width - w)/2, y: (size.height - h)/2, width: w, height: h)
     }
 }

@@ -831,6 +831,9 @@ struct WuMindAdminPricingPage: View {
     @State private var currentPage = 1
     @State private var totalCount = 0
     @State private var hasMore = false
+    private enum CatalogAction { case publish, enable, probe }
+    @State private var pendingAction: CatalogAction?
+    @State private var pendingTargets = Set<String>()
     @State private var selectedIDs: Set<String> = []
     @State private var isBusy = false
     @State private var isLoadingMore = false
@@ -863,8 +866,8 @@ struct WuMindAdminPricingPage: View {
             }
 
             Section {
-                AppPrimaryCTA(title: "一键同步并开放全部模型", icon: "bolt.circle.fill", isDisabled: isBusy) {
-                    Task { await discoverAndOpenAllModels() }
+                AppPrimaryCTA(title: "同步并开放全部模型", icon: "bolt.circle.fill", isDisabled: isBusy) {
+                    pendingAction = .publish
                 }
                 .accessibilityIdentifier("wumind.admin.catalog.discoverAndOpenAll")
                 Button {
@@ -884,7 +887,8 @@ struct WuMindAdminPricingPage: View {
                 let readyToEnable = models.filter { !$0.enabled && !$0.isDeprecated && $0.isVerified && $0.isPriced }
                 if !readyToEnable.isEmpty {
                     Button {
-                        Task { await enableAllVerifiedPriced(readyToEnable) }
+                        pendingTargets = Set(readyToEnable.map(\.id))
+                        pendingAction = .enable
                     } label: {
                         Label("一键启用全部已验证模型（\(readyToEnable.count)）", systemImage: "checkmark.seal.fill")
                     }
@@ -895,7 +899,8 @@ struct WuMindAdminPricingPage: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Button {
-                        Task { await probeSelected() }
+                        pendingTargets = selectedIDs
+                        pendingAction = .probe
                     } label: {
                         Label("测试所选的 \(selectedIDs.count) 个模型", systemImage: "waveform.path.ecg")
                     }
@@ -992,6 +997,36 @@ struct WuMindAdminPricingPage: View {
                 }
                 .disabled(isBusy)
                 .accessibilityLabel("刷新模型目录")
+            }
+        }
+        .alert("核对管理员操作", isPresented: Binding(
+            get: { pendingAction != nil },
+            set: { if !$0 { pendingAction = nil } }
+        ), presenting: pendingAction) { action in
+            Button("取消", role: .cancel) { pendingAction = nil }
+            Button("确认执行", role: .destructive) {
+                guard !isBusy else { return }
+                switch action {
+                case .publish:
+                    Task { await discoverAndOpenAllModels() }
+                case .enable:
+                    let targets = models.filter { pendingTargets.contains($0.id) && !$0.enabled && !$0.isDeprecated && $0.isVerified && $0.isPriced }
+                    guard targets.count == pendingTargets.count else { errorMsg = "目录已变化，请重新选择。"; return }
+                    Task { await enableAllVerifiedPriced(targets) }
+                case .probe:
+                    let targets = pendingTargets
+                    guard targets == selectedIDs, !targets.isEmpty else { errorMsg = "所选型号已变化，请重新核对。"; return }
+                    Task { await probeSelected(targets) }
+                }
+            }
+        } message: { action in
+            switch action {
+            case .publish:
+                Text("将更改当前网关面向所有用户的目录和默认定价。只需更新列表时请取消，使用「仅同步模型目录」。")
+            case .enable:
+                Text("将对所有用户启用当前列表中 \(pendingTargets.count) 个已定价、已验证的型号。")
+            case .probe:
+                Text("将对 \(pendingTargets.count) 个型号发起真实调用，服务商可能收费。\n" + pendingTargets.sorted().joined(separator: "、"))
             }
         }
         .sheet(item: $editingModel) { m in
@@ -1210,7 +1245,7 @@ struct WuMindAdminPricingPage: View {
                 adminSecret: adminSecret,
                 autoOpen: true
             )
-            statusMsg = "已一键同步并开放全部模型：共发现 \(res.totalDiscovered) 个（下线 \(res.totalDeprecated) 个），未定价模型已自动应用默认单价，立即可用。"
+            statusMsg = "已同步目录，共发现 \(res.totalDiscovered) 个，下线 \(res.totalDeprecated) 个。请分别核对实际权限和定价。"
             await loadCatalog(page: 1, reset: true)
             onCatalogUpdated()
         } catch {
@@ -1272,8 +1307,8 @@ struct WuMindAdminPricingPage: View {
         }
     }
 
-    private func probeSelected() async {
-        let targets = Array(selectedIDs)
+    private func probeSelected(_ approved: Set<String>) async {
+        let targets = approved.sorted()
         guard !targets.isEmpty else { return }
         isBusy = true
         errorMsg = nil

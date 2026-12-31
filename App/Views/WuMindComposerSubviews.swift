@@ -910,9 +910,8 @@ struct WuMindTurnCitationsSection: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("wumind.turn.webSources")
 
-                    if !sourcesExpanded, let first = webCitations.first(where: { $0.verifiedRead && $0.sourceURL != nil })
-                            ?? webCitations.first(where: { $0.sourceURL != nil && $0.fetchFailed != true }),
-                       let url = first.sourceURL {
+                    if !sourcesExpanded, let first = WuMindWebCitation.primarySource(webCitations),
+                       let url = first.readableSource {
                         Link(destination: url) {
                             HStack(spacing: 10) {
                                 Image(systemName: "doc.text")
@@ -928,10 +927,14 @@ struct WuMindTurnCitationsSection: View {
                         }.accessibilityIdentifier("wumind.turn.openFirstSource")
                     }
 
+                    if WuMindWebCitation.primarySource(webCitations) == nil {
+                        Label("暂时无法打开原文，仅保留检索摘要。", systemImage: "exclamationmark.circle")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     if sourcesExpanded {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(webCitations) { src in
-                                if let url = src.sourceURL {
+                                if let url = src.readableSource {
                                     Link(destination: url) {
                                         sourceRow(src)
                                     }
@@ -956,7 +959,7 @@ struct WuMindTurnCitationsSection: View {
                 Text(verbatim: src.sourceLabel)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.blue)
-                if src.verifiedRead {
+                if src.verifiedRead && src.readableSource != nil {
                     Text("已读原文")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(.teal)
@@ -969,7 +972,7 @@ struct WuMindTurnCitationsSection: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
-                if src.sourceURL != nil {
+                if src.readableSource != nil {
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
