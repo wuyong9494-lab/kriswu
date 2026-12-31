@@ -40,7 +40,7 @@ struct HoursPrimary: ButtonStyle {
             .foregroundStyle(HoursInk.onAction)
             .background(HoursInk.action, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .opacity(!enabled ? 0.52 : configuration.isPressed ? 0.76 : 1)
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -50,6 +50,7 @@ extension View {
         padding(.horizontal, 18).padding(.vertical, 10)
             .frame(maxWidth: 680).frame(maxWidth: .infinity)
             .background(HoursInk.paper)
+            .overlay(alignment: .top) { Divider().allowsHitTesting(false) }
     }
 
     func hoursRow(_ horizontal: CGFloat = 20, vertical: CGFloat = 0) -> some View {
@@ -177,7 +178,10 @@ struct HoursNotice: View {
     let text: String
     var icon = "info.circle"
     var body: some View {
-        Label(text, systemImage: icon)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon).foregroundStyle(HoursInk.accent).accessibilityHidden(true)
+            Text(text)
+        }
             .font(.footnote).foregroundStyle(HoursInk.muted)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

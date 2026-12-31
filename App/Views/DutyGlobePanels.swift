@@ -177,15 +177,20 @@ struct DutyGlobeStations: View {
 struct DutyGlobePlans: View {
     let passes: DutyPlanner.Passes?
     let history: Bool
+    let now: Date
     let tracks: [DutyGlobe.Track]
     let select: (DutyPlanner.Pass, DutyGlobe.Track?) -> Void
     @State private var page = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
-            Label(history ? "最近一批数传计划" : "当前数传计划", systemImage: "calendar.badge.clock")
+            Label(history ? "数传计划 · 已恢复本机批次" : "本机数传计划", systemImage: "calendar.badge.clock")
                 .font(.headline)
             if let passes {
+                if let imported = passes.batchDate {
+                    Text("导入于 " + imported.formatted(date: .abbreviated, time: .shortened) + " · 本机时间")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if passes.events.isEmpty {
                     Text("暂无可定位到时间的圈次").foregroundStyle(.secondary)
                 } else {
@@ -203,6 +208,11 @@ struct DutyGlobePlans: View {
                                 Text(pass.title).font(.callout.weight(.medium))
                                 Text(pass.start.formatted(date: .abbreviated, time: .standard))
                                     .monospacedDigit().foregroundStyle(.secondary)
+                                if (pass.end ?? pass.start) <= now {
+                                    Text("已过时段 · 回看").font(.footnote).foregroundStyle(.secondary)
+                                } else if pass.start <= now {
+                                    Text("计划时段内").font(.footnote).foregroundStyle(DS.Palette.accent)
+                                }
                                 if match?.position(at: pass.start) == nil {
                                     Text(match == nil ? "未匹配星历，跳到计划时间" : "星历未覆盖该时刻")
                                         .font(.footnote).foregroundStyle(DS.Palette.warning)

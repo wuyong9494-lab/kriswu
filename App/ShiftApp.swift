@@ -1082,7 +1082,8 @@ private struct RootSheetContentView: View {
 
     var body: some View {
         destination
-            .environment(\.defaultMinListRowHeight, 50)
+            .environment(\.usesDutySurface, true)
+            .environment(\.defaultMinListRowHeight, 54)
             .environment(\.floatingTabBarTop, CGFloat.infinity)
             .tint(DS.Palette.accent)
     }
@@ -1132,7 +1133,6 @@ private struct RootSheetContentView: View {
                 }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
             }
-            .environment(\.usesDutySurface, true)
         case .forecast:
             NavigationStack {
                 DutyForecastView()

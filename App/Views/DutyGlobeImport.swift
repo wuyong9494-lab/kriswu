@@ -29,6 +29,7 @@ extension DutyGlobeCSV {
 }
 
 struct DutyGlobeHelp: View {
+    let source: String
     @Environment(\.dismiss) private var dismiss
     @State private var example: DutyGlobeCSVExample?
     @State private var exporting = false
@@ -37,6 +38,11 @@ struct DutyGlobeHelp: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("来源与时间") {
+                    LabeledContent("当前画面", value: source)
+                    Text("星历文件使用 UTC。时间轴和数传计划按本机时区显示，拖动时间轴只改变推演时刻。")
+                    Text("本机模式只读取本人导入后 24 小时内的有效批次。打开历史批次不会重新启用提醒。已过的圈次可回看，实际执行情况请在数传执行中确认。")
+                }
                 Section("操作") {
                     Text("拖动地球旋转，双指缩放。点卫星或从列表选择后跟随，拖动时间轴查看昼夜与轨迹。")
                     Text("金色标出所选卫星与轨道，青线是星下点轨迹。白点为地面站，绿圈按当前星高与最低仰角计算。进入可见范围时站点变绿并连线。")
@@ -59,6 +65,7 @@ struct DutyGlobeHelp: View {
                     Text("地理和城镇分布来自 Natural Earth 公有领域数据。灯光为示意，太阳位置按所选时刻估算。")
                 }
             }
+            .appList()
             .navigationTitle("三维地球使用说明")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }

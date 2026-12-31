@@ -79,6 +79,9 @@ struct PassPlanHistoryDiffView: View {
                 }
             }
             .appBackground()
+            .onAppear {
+                if onlyOwned, preferredBaselineID == nil, selectedBaselineID == nil { tab = 1 }
+            }
             .navigationTitle("历史 · 变更 · 词库")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -217,7 +220,8 @@ struct PassPlanHistoryDiffView: View {
 
     private func comparisonDetail(_ item: PassPlanBatchDiff.ModifiedRow) -> String {
         func describe(_ row: PassPlanRow) -> String {
-            [row.satellite, row.satelliteID, row.station, row.orbit, row.start, row.end, row.status, row.info]
+            [row.satellite, row.satelliteID, row.station, row.orbit, row.start, row.end, row.status, row.info,
+             row.emergencyBadge == true ? "应急" : ""]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
         }
         return "改动 " + item.changedFields.joined(separator: "、") +

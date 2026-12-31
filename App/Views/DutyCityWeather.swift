@@ -108,7 +108,10 @@ struct DutyCityWeather: View {
         }
         .font(.subheadline.weight(.medium))
         .foregroundStyle(DS.Palette.textSecondary)
+        .padding(.horizontal, 10)
         .frame(minWidth: 44, minHeight: 44)
+        .background(DS.Palette.surfaceSunken, in: Capsule())
+        .contentShape(Capsule())
         .accessibilityIdentifier("today.weather")
         .task(id: "\(chosen)|\(bucket)|\(refresh)") { @MainActor in
             guard let city, !AppStore.isDemo else { failed = true; return }

@@ -355,15 +355,21 @@ struct CardTitle<Trailing: View>: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let stacked = duty && size >= .xxLarge
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs)) : AnyLayout(HStackLayout(spacing: DS.Space.xs))
-        layout {
-            HStack(spacing: DS.Space.xs) {
-                IconBadge(icon: icon, color: color, size: 28).accessibilityHidden(true)
-                Text(title).font(DS.Font.headline)
+        if duty && size >= .xxLarge {
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                HStack(spacing: DS.Space.xs) {
+                    IconBadge(icon: icon, color: color, size: 28).accessibilityHidden(true)
+                    Text(title).font(DS.Font.headline)
+                }
+                trailing()
             }
-            if !stacked { Spacer(minLength: 0) }
-            trailing()
+        } else {
+            HStack(spacing: DS.Space.xs) {
+                IconBadge(icon: icon, color: color, size: 28)
+                Text(title).font(DS.Font.headline)
+                Spacer(minLength: 0)
+                trailing()
+            }
         }
     }
 }
@@ -571,7 +577,6 @@ private struct DSButtonBody: View {
             .padding(.vertical, DS.Space.s)
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .frame(minHeight: duty && fullWidth ? 50 : 46)
-            .multilineTextAlignment(.center)
             .foregroundStyle(foreground)
             .background {
                 switch kind {

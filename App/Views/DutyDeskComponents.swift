@@ -127,6 +127,7 @@ struct DutyRosterWeek: View {
                     .background(selected ? DS.Palette.accentFill : Color.clear, in: RoundedRectangle(cornerRadius: 12))
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                .accessibilityIdentifier("duty.roster.week.\(index)")
                 .accessibilityLabel("\(date.description) \(published ? "有排班记录" : "未确认排班")")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }

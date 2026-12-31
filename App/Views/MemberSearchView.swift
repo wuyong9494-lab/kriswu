@@ -157,6 +157,7 @@ struct MemberSearchSheet: View {
     var body: some View {
         NavigationStack {
             MemberSearchView()
+                .environment(\.usesDutySurface, true)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成") { dismiss() }

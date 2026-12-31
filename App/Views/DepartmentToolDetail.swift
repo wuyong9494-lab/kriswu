@@ -249,8 +249,8 @@ private struct DepartmentToolStats: View {
     var body: some View {
         let totals = revision.totals
         List {
-            Section("登记情况") {
-                ForEach(0..<4, id: \.self) { i in
+            Section("登记与审核") {
+                ForEach(0..<min(4, totals.count), id: \.self) { i in
                     LabeledContent(totals[i].label, value: totals[i].value)
                 }
             }
@@ -278,7 +278,8 @@ private struct DepartmentToolPublication: View {
     var body: some View {
         Form {
             Section {
-                Text("仅供模拟测试").font(.headline).foregroundStyle(HoursInk.warning)
+                Label("仅供模拟测试", systemImage: "exclamationmark.shield")
+                    .font(.headline).foregroundStyle(HoursInk.warning).accessibilityAddTraits(.isHeader)
                 Text("腾讯云测试环境将收到以下空表。持链接的人均可提交，最多 200 份。请勿使用真实姓名、工号、项目或其他内部信息。")
             }
             Section(form.title) {

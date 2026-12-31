@@ -14,7 +14,7 @@ struct DutyGlobeView: View {
                 Label("请使用值班账号查看", systemImage: "lock")
             } else {
                 DutyGlobeExplorer()
-                    .id("\(store.role.rawValue)-\(store.dutyAdminLoginID?.uuidString ?? "")")
+                    .id("\(store.role.rawValue)-\(store.dutyAdminLoginID?.uuidString ?? "")-\(DutyPlannerDrafts.scope(store) ?? "")")
                     .privacySensitive()
                     .overlay { if phase == .background { DS.Palette.background.ignoresSafeArea() } }
             }
@@ -52,6 +52,7 @@ private struct DutyGlobeExplorer: View {
     @State private var pins: [DutyGlobe.Station] = []
     @State private var passes: DutyPlanner.Passes?
     @State private var history = false
+    @State private var loadedStamp: String?
 
     private var sampleFile: Bool {
         guard let imported else { return false }
@@ -61,8 +62,7 @@ private struct DutyGlobeExplorer: View {
     private var wide: Bool { width == .regular && !textSize.isAccessibilitySize }
     private var planStamp: String {
         guard useLocal else { return "" }
-        let history = store.passPlanHistory.first?.id.uuidString ?? ""
-        return "\(store.passPlan.sourceID)-\(store.passPlan.revision)-\(history)"
+        return DutyExecutionSource.active(store, now: Date())?.stamp ?? "none"
     }
     private var source: String {
         if demo { return "模拟数据" }
@@ -90,14 +90,7 @@ private struct DutyGlobeExplorer: View {
                         }
                     }
                     if useLocal {
-                        DutyGlobePlans(passes: passes, history: history, tracks: data.tracks) { pass, track in
-                            playing = false
-                            selected = track?.id ?? ""
-                            following = true
-                            clock.seek(pass.start)
-                            center(track?.position(at: pass.start))
-                            reader.scrollTo("start", anchor: .top)
-                        }
+                        localPlans(reader)
                     }
                     Text("离线推演 · 仅供参考，轨道高度按显示范围缩放。")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -114,7 +107,7 @@ private struct DutyGlobeExplorer: View {
                 }
             }
         }
-        .sheet(isPresented: $showingHelp) { DutyGlobeHelp() }
+        .sheet(isPresented: $showingHelp) { DutyGlobeHelp(source: source) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             switch result {
             case .success(let url): pending = url
@@ -132,6 +125,34 @@ private struct DutyGlobeExplorer: View {
         }
         .onChange(of: phase) { if $0 != .active { playing = false } }
         .onDisappear { playing = false }
+    }
+
+    private func localPlans(_ reader: ScrollViewProxy) -> some View {
+        TimelineView(.everyMinute) { context in
+            let now = max(context.date, Date())
+            if let batch = DutyExecutionSource.active(store, now: now) {
+                if loadedStamp == batch.stamp, let passes,
+                   DutyExecution.eligible(importedAt: passes.batchDate, now: now) {
+                    DutyGlobePlans(passes: passes, history: history, now: now, tracks: data.tracks) { pass, track in
+                        guard DutyExecutionSource.active(store, now: Date())?.stamp == batch.stamp else { return }
+                        playing = false
+                        selected = track?.id ?? ""
+                        following = true
+                        clock.seek(pass.start)
+                        center(track?.position(at: pass.start))
+                        reader.scrollTo("start", anchor: .top)
+                    }
+                    .id(batch.stamp)
+                } else {
+                    ProgressView("读取本机数传计划")
+                }
+            } else {
+                NavigationLink { DutyExecutionView() } label: {
+                    Label("暂无有效计划，查看数传执行", systemImage: "calendar.badge.clock")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.buttonStyle(.bordered)
+            }
+        }
     }
 
     private var sourceBar: some View {
@@ -304,15 +325,22 @@ private struct DutyGlobeExplorer: View {
         guard useLocal, !AppAccountManager.shared.isExternalRestricted else {
             pins = []
             passes = nil
+            loadedStamp = nil
             return
         }
         refreshPins()
         let now = Date(), calendar = Calendar.app
-        let batch = DutyPlannerSource.batch(store: store, now: now)
+        guard let batch = DutyExecutionSource.active(store, now: now) else {
+            passes = nil
+            loadedStamp = nil
+            return
+        }
         let result = await Task.detached(priority: .utility) { batch.parsed(at: now, calendar: calendar) }.value
-        guard !Task.isCancelled, !AppAccountManager.shared.isExternalRestricted, useLocal else { return }
+        guard !Task.isCancelled, !AppAccountManager.shared.isExternalRestricted, useLocal,
+              planStamp == batch.stamp else { return }
         passes = result
-        history = batch.history
+        history = batch.restored
+        loadedStamp = batch.stamp
     }
 
     private func load(_ url: URL) async {

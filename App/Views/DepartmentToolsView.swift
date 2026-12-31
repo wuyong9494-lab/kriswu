@@ -13,7 +13,12 @@ extension View {
     }
 
     func departmentToolSurface() -> some View {
-        scrollContentBackground(.hidden).background(HoursInk.paper)
+        scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 54)
+            .listRowSeparatorTint(DS.Palette.hairline)
+            .frame(maxWidth: DS.readableWidth)
+            .frame(maxWidth: .infinity)
+            .background(DutySky())
             .scrollDismissesKeyboard(.interactively)
     }
 }
@@ -180,9 +185,9 @@ private struct DepartmentToolComposer: View {
                     }
                     .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } header: {
-                    Text("说说你的需求")
+                    Text("用一句话建表")
                 } footer: {
-                    Text("本机按关键词匹配模板。保存前可以调整字段。")
+                    Text("在本机匹配模板，保存前可修改字段。")
                 }
                 Section("从模板开始") {
                     ForEach(DepartmentToolTemplate.allCases, id: \.self) { template in

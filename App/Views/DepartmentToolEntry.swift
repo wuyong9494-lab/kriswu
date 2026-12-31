@@ -137,6 +137,9 @@ struct DepartmentToolReturn: View {
                 Section("请粘贴同事私发的完整回执") {
                     TextField("DT1.…", text: $code, axis: .vertical)
                         .lineLimit(3...6).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .privacySensitive()
+                        .accessibilityLabel("完整回执")
+                    if !code.isEmpty { Button("清空重新粘贴") { code = "" } }
                 }
             }
             Label("回执无法验证提交人身份，请先核对。相同回执只能导入一次。", systemImage: "person.badge.shield.checkmark")

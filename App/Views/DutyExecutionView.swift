@@ -163,8 +163,9 @@ private struct DutyExecutionQueue: View {
             let text = [pass.title, pass.row.satelliteID, pass.row.orbit].joined(separator: " ")
             return filter.includes(item, now: now) && (query.isEmpty || text.localizedCaseInsensitiveContains(query))
         }
-        let future = visible.filter { ($0.pass.end ?? $0.pass.start) > now }
+        let future = visible.filter { ($0.pass.end ?? $0.pass.start) > now && $0.pass.start < batch.expiresAt }
         let past = visible.filter { ($0.pass.end ?? $0.pass.start) <= now }
+        let beyond = visible.filter { $0.pass.start >= batch.expiresAt }
         Section {
             VStack(alignment: .leading, spacing: 5) {
                 Text("待跟进 \(open.count) 圈").font(.title2.bold()).monospacedDigit()
@@ -172,11 +173,20 @@ private struct DutyExecutionQueue: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 Text("\(batch.restored ? "已恢复本机批次" : "本机导入") · \(executionStamp(batch.importedAt))")
                     .font(.footnote).foregroundStyle(.secondary)
+                Text("当前批次有效至 \(executionStamp(batch.expiresAt))")
+                    .font(.footnote).foregroundStyle(.secondary)
             }.padding(.vertical, 4)
             Button { history = true } label: {
                 Label(value.changes?.summaryText ?? "历史批次与变更", systemImage: "arrow.triangle.2.circlepath")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.accessibilityIdentifier("duty.execution.changes")
+            NavigationLink {
+                List { DutyExecutionNotifications() }
+                    .appList().navigationTitle("过境提醒").navigationBarTitleDisplayMode(.inline)
+            } label: {
+                Label(store.settings.passUpcomingReminder ? "提前 \(store.settings.passUpcomingLeadMinutes) 分钟提醒" : "设置过境提醒",
+                      systemImage: "bell")
+            }
             if value.passes.missingStart > 0 {
                 NavigationLink { PassPlanView() } label: {
                     Label("\(value.passes.missingStart) 条起始时间不明，返回原表核对", systemImage: "exclamationmark.triangle")
@@ -198,7 +208,7 @@ private struct DutyExecutionQueue: View {
         }
         if !future.isEmpty { rows("当前与后续", items: future) }
         if !past.isEmpty { rows("已过时段", items: past) }
-        DutyExecutionNotifications()
+        if !beyond.isEmpty { rows("超出批次有效期 · 不提醒", items: beyond) }
     }
 
     private func rows(_ title: String, items: [DutyExecution.Item]) -> some View {

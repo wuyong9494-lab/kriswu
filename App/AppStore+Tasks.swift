@@ -227,7 +227,8 @@ extension AppStore {
 @MainActor
 extension AppStore {
     func transferSnapshot(now: Date) throws -> DutyDeviceTransfer.Snapshot {
-        guard let scope = DutyPlannerDrafts.scope(self), !persistenceBlocked, !recordsBlocked else {
+        guard let scope = DutyPlannerDrafts.scope(self), !persistenceBlocked, !recordsBlocked,
+              !settings.workLogLock || WorkLogStore.shared.unlocked else {
             throw DutyDeviceTransfer.Problem.account
         }
         return try DutyDeviceTransfer.capture(scope: scope, tasks: settings.personalTasks, checks: settings.taskChecks, now: now)

@@ -189,7 +189,7 @@ private struct DutyPlanTimeline: View {
             }
         }.card(tint: DS.Palette.accent)
 
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        let layout = typeSize >= .xLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         layout {
             NavigationLink { DutyExecutionView() } label: {
                 Label("数传执行", systemImage: "checklist").frame(maxWidth: .infinity, minHeight: 44)

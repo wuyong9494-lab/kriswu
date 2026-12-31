@@ -241,6 +241,35 @@ final class DutyPageReviewTests: XCTestCase {
         add(shot)
     }
 
+    func testCalendarAndWeekRosterSwitching() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let calendar = app.buttons["app.tab.日历"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 8))
+        calendar.tap()
+        XCTAssertTrue(app.navigationBars["排班日历"].waitForExistence(timeout: 10))
+        let first = XCTAttachment(screenshot: app.screenshot())
+        first.name = "duty-calendar"
+        first.lifetime = .keepAlways
+        add(first)
+        let tab = app.buttons["app.tab.值班表"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 8))
+        tab.tap()
+        XCTAssertTrue(app.navigationBars["值班表"].waitForExistence(timeout: 10))
+        let monday = app.buttons["duty.roster.week.0"]
+        let friday = app.buttons["duty.roster.week.4"]
+        XCTAssertTrue(monday.waitForExistence(timeout: 8))
+        monday.tap()
+        XCTAssertTrue(monday.isSelected)
+        friday.tap()
+        XCTAssertTrue(friday.isSelected)
+        XCTAssertFalse(monday.isSelected)
+        let second = XCTAttachment(screenshot: app.screenshot())
+        second.name = "duty-roster-week"
+        second.lifetime = .keepAlways
+        add(second)
+    }
+
     func testDeviceAndRecoveryFromDirectory() {
         review([("跨设备清单", "跨设备清单"), ("备份与恢复", "备份与恢复")]) { feature, app in
             if feature == "跨设备清单" {

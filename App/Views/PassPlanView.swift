@@ -549,6 +549,11 @@ struct PassPlanView: View {
                                 .font(.subheadline).foregroundStyle(DS.Palette.warning)
                                 .padding(.bottom, DS.Space.s)
                         } else if DutyPlannerDrafts.scope(store) != nil {
+                            if !DutyExecution.eligible(importedAt: store.passPlan.importedAt, now: Date()) {
+                                Label("批次不在有效期内，请重新导入当次计划。", systemImage: "clock.badge.exclamationmark")
+                                    .font(.subheadline).foregroundStyle(DS.Palette.warning)
+                                    .padding(.bottom, DS.Space.s)
+                            }
                             NavigationLink { DutyExecutionView() } label: {
                                 Label("数传执行", systemImage: "checklist")
                                     .frame(maxWidth: .infinity, minHeight: 44)

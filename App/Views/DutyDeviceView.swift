@@ -126,6 +126,7 @@ struct DutySecureOpen: View {
 struct DutyDeviceView: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var account = AppAccountManager.shared
+    @ObservedObject private var log = WorkLogStore.shared
     @State private var send: Data?
     @State private var locked: Data?
     @State private var importing = false
@@ -133,7 +134,8 @@ struct DutyDeviceView: View {
     @State private var changes: [DutyDeviceTransfer.Change] = []
     @State private var selected = Set<String>()
     @State private var message: String?
-    private var scope: String? { DutyPlannerDrafts.scope(store) }
+    private var isLocked: Bool { store.settings.workLogLock && !log.unlocked }
+    private var scope: String? { isLocked ? nil : DutyPlannerDrafts.scope(store) }
 
     var body: some View {
         Form {
@@ -175,6 +177,12 @@ struct DutyDeviceView: View {
                         Button("放弃本次合并", role: .cancel) { clear() }
                     }
                 }
+            } else if isLocked && DutyPlannerDrafts.scope(store) != nil {
+                Section {
+                    Button { Task { _ = await log.unlock() } } label: {
+                        Label("解锁本机记录后核对", systemImage: "lock")
+                    }
+                }
             } else {
                 Section { Label("请在个人值班身份下关联排班姓名。演示和管理者模式不交换个人清单。", systemImage: "person.crop.circle.badge.exclamationmark") }
             }
@@ -185,6 +193,7 @@ struct DutyDeviceView: View {
         }
         .appList()
         .navigationTitle("跨设备清单")
+        .privacySensitive()
         .onChange(of: scope) { _ in clear(); message = nil; send = nil; locked = nil }
         .sheet(isPresented: Binding(get: { send != nil }, set: { if !$0 { send = nil } })) {
             if let send { DutySecureExport(kind: .checklist, bytes: send) }

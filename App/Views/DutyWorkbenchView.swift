@@ -59,7 +59,7 @@ struct DutyWorkbenchCard: View {
                 ForEach(knownPasses) { pass in
                     NavigationLink { DutyExecutionView() } label: {
                         DutyAgendaRow(time: timeLabel(pass.start, today: today),
-                                      title: pass.start <= now ? "过境时段中" : "过境计划",
+                                      title: pass.start <= now ? "计划时段内" : "过境计划",
                                       detail: pass.satellite + " · " + pass.station)
                     }
                     .accessibilityIdentifier("today.workbench.pass")
@@ -132,7 +132,7 @@ struct DutyWorkbenchCard: View {
             NavigationLink {
                 PassPlanView()
             } label: {
-                actionLabel(store.passPlan.rows.isEmpty ? "导入数传计划" : "复核数传计划",
+                actionLabel(DutyExecutionSource.active(store, now: now) == nil ? "导入数传计划" : "复核数传计划",
                             icon: "paperplane", primary: false)
             }
             .accessibilityIdentifier("today.workbench.plan")

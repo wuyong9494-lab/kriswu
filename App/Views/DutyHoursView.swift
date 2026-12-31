@@ -1058,6 +1058,8 @@ struct HoursAdminUnlock: View {
                     .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .padding(14).background(HoursInk.wash, in: RoundedRectangle(cornerRadius: 14))
                     .focused($editing)
+                    .submitLabel(.done)
+                    .onSubmit { editing = false }
                     .disabled(checking)
                     .privacySensitive()
                     .accessibilityIdentifier("hours.unlock.password")
@@ -1323,6 +1325,7 @@ private struct HoursPreview: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Label(source.name, systemImage: "doc.text").font(.headline)
+                        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                     Text("\(source.people) 人　·　\(source.workbook.lines.count) 行（含隐藏行）")
                         .font(.title3.bold()).monospacedDigit()
                     ForEach(source.workbook.months, id: \.key) { month in
@@ -1883,7 +1886,8 @@ private struct HoursDetail: View {
                     VStack(spacing: 8) {
                         Text(search.isEmpty ? "此名单暂时为空" : "没有符合条件的成员")
                             .foregroundStyle(HoursInk.muted)
-                        Button("查看全部") { select(.all) }.buttonStyle(.borderless)
+                        Button("查看全部") { search = ""; select(.all) }
+                            .buttonStyle(.borderless).frame(minHeight: 44)
                     }
                     .frame(maxWidth: .infinity).hoursRow(18, vertical: 16)
                 }
@@ -2177,6 +2181,7 @@ private struct HoursMemberSheet: View {
                 HoursAvatar(name: person.name)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(person.name).font(.title2.bold())
+                        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                     Text("工号 " + person.employeeID).font(.subheadline.monospacedDigit())
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -2308,6 +2313,8 @@ private struct HoursSummarySheet: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Label(task.originalName, systemImage: "doc.text").font(.headline)
                         LabeledContent(task.collectionState, value: "\(task.count) / \(task.participants.count) 人已交")
+                        ProgressView(value: task.completionRatio).tint(HoursInk.accent)
+                            .accessibilityLabel("已提交比例")
                     }
                     .padding(.bottom, 36)
                     .background { HoursOrbit(progress: task.completionRatio).padding(.horizontal, -20).padding(.top, -20) }
@@ -2448,6 +2455,7 @@ private struct HoursProjectSheet: View {
                 results(rows)
             }
             .background(HoursInk.paper)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(report.person.map { $0.name + " · 项目明细" } ?? "填报表")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2731,6 +2739,7 @@ private struct HoursArchiveSheet: View {
             .frame(maxWidth: .infinity)
             .background(HoursInk.paper)
             .scrollDismissesKeyboard(.interactively)
+            .environment(\.defaultMinListRowHeight, 54)
             .navigationTitle(request.source == nil ? "打开加密归档" : "保存加密归档")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2926,7 +2935,7 @@ private struct HoursReminderSheet: View {
     var body: some View {
         let pending = task.pending
         let names = pending.filter {
-            search.isEmpty || $0.name.localizedStandardContains(search) || $0.employeeID.localizedStandardContains(search)
+            search.isEmpty || PinyinMatcher.matches(name: $0.name, query: search) || $0.employeeID.localizedStandardContains(search)
         }
         NavigationStack {
             List {
@@ -2942,12 +2951,13 @@ private struct HoursReminderSheet: View {
                 }
                 if names.isEmpty { Text("没有符合条件的成员").foregroundStyle(HoursInk.muted) }
             }
-            .searchable(text: $search, prompt: "姓名或工号")
+            .departmentToolSurface()
+            .searchable(text: $search, prompt: "姓名、拼音或工号")
             .navigationTitle("待交 \(pending.count) 人")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Button("分享催报通知", action: confirm).buttonStyle(HoursPrimary()).hoursDock()
+                Button("分享催报通知", action: confirm).buttonStyle(HoursPrimary()).disabled(pending.isEmpty).hoursDock()
             }
         }
         .tint(HoursInk.accent)

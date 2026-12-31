@@ -535,6 +535,20 @@ CHANGES.update({'DutyLocalMatches':'可按姓名、已有日期、当日岗位�
 LABELS.update({'DutyLocalMatches':'本机查询结果','PositionEditor':'编辑位置'})
 
 
+LABELS.update({
+    'RootDutyWorkspaceView':'值班工作区', 'DayEditor':'当日排班与备注', 'ManagerHomeView':'管理者首页',
+    'MemberSearchSheet':'成员搜索面板', 'DutyDraftEditor':'交接稿编辑', 'FairnessView':'工作量均衡',
+    'MemberScheduleView':'成员排班', 'WorkloadView':'工作量统计', 'DutyHandoffView':'交接班报告',
+    'PersonProfileView':'个人档案', 'DutyTrendPanel':'趋势对比', 'PassPlanRowEditor':'编辑计划行',
+    'WorkloadDetailView':'逐日工作量明细', 'DutyBurdenDetailView':'值班负担明细',
+    'RootSheetContentView':'通知与快捷操作', 'DutyForecastView':'遥测轮转雷达', 'RestTrendView':'待休账本',
+    'RosterLogView':'排班变动历史', 'SiteWebContent':'值班网站', 'WorkLogDetailView':'留痕详情',
+    'IncidentEditorSheet':'故障登记与编辑', 'HoursShareSheet':'工时系统分享面板',
+    'WeeklyGroupEditorSheet':'部门分组编辑', 'WeeklyMemberDetailSheet':'部门成员详情',
+    'DepartmentToolEntry':'登记内容', 'DepartmentToolEditor':'编辑部门小应用',
+})
+
+
 def inventory():
     # project.yml excludes Duel*.swift from ShiftReminder (BladeRift target).
     files = [ROOT / 'App/ShiftApp.swift']
