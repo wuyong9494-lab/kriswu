@@ -22,6 +22,17 @@ struct DayRosterView: View {
         case groups = "各组"
         case off = "休假"
         var id: String { rawValue }
+
+        func includes(post: String, matcher: ShiftMatcher) -> Bool {
+            switch self {
+            case .all, .mine, .conflicts: return true
+            case .telemetry: return DutyWorkbench.isStandardTelemetryPost(post, matcher: matcher) ||
+                (post.contains("遥测") && DayRules.isWorking(post, matcher: matcher))
+            case .dispatch: return post.contains("调度")
+            case .groups: return post.contains("组")
+            case .off: return DayRules.isLeaveOrTrip(post, matcher: matcher)
+            }
+        }
     }
 
     init(day: DayKey = .today, onReturnHome: (() -> Void)? = nil, onOpenSite: (() -> Void)? = nil) {
@@ -35,17 +46,6 @@ struct DayRosterView: View {
                 set: { day = DayKey(date: $0, calendar: .app) })
     }
 
-    private func matchesFilter(_ post: String) -> Bool {
-        switch postFilter {
-        case .all, .mine, .conflicts: return true
-        case .telemetry: return DutyWorkbench.isStandardTelemetryPost(post, matcher: store.matcher) ||
-            (post.contains("遥测") && DayRules.isWorking(post, matcher: store.matcher))
-        case .dispatch: return post.contains("调度")
-        case .groups: return post.contains("组")
-        case .off: return DayRules.isLeaveOrTrip(post, matcher: store.matcher)
-        }
-    }
-
     private func dismissSearchKeyboard() {
         searchFocused = false
     }
@@ -55,7 +55,7 @@ struct DayRosterView: View {
         let conflicts = DutyAgenda.conflicts(rows: allRows, matcher: store.matcher)
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows: [(post: String, names: [String])] = allRows.compactMap { row in
-            guard matchesFilter(row.post) else { return nil }
+            guard postFilter.includes(post: row.post, matcher: store.matcher) else { return nil }
             if postFilter == .mine && !row.names.contains(where: { store.isMe($0) }) { return nil }
             let names = postFilter == .conflicts ? row.names.filter { conflicts.contains($0) } : row.names
             guard !names.isEmpty else { return nil }

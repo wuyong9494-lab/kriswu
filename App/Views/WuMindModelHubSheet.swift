@@ -1481,7 +1481,7 @@ struct WuMindModelHubSheet: View {
         let account = store.managedSessionID
         let endpoint = AIProviderEndpoints.baseURL(for: mp)
         Task { @MainActor in
-            func current() -> Bool {
+            @MainActor func current() -> Bool {
                 account == store.managedSessionID && endpoint == AIProviderEndpoints.baseURL(for: mp)
                     && provider.apiKey() == key && store.channel == .ownAPI && provider == viewingProvider
             }
@@ -1519,7 +1519,7 @@ struct WuMindModelHubSheet: View {
         let connection = model.provider.currentConnectionID
         Task { @MainActor in
             defer { testingModelID = nil }
-            func current() -> Bool {
+            @MainActor func current() -> Bool {
                 store.managedSessionID == account && store.channel == .ownAPI && model.provider == viewingProvider
                 && model.provider.currentConnectionID == connection && model.provider.apiKey() == key
             }

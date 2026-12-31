@@ -397,20 +397,24 @@ struct WeekRosterView: View {
                 }
             } ?? false
         })
-        let filtered = activePeople.keys.filter { name in
-            guard postFilter != .all else { return true }
-            return days.contains { d in
-                guard let raw = activePeople[name]?[d] else { return false }
-                let post = store.matcher.displayName(raw)
-                switch postFilter {
-                case .all: return true
-                case .telemetry: return post.contains("遥测")
-                case .dispatch: return post.contains("调度")
-                case .groups: return post.contains("组")
-                case .off: return post.contains("休") || post.contains("假") || post.contains("差")
+        // Compare assignments within each day. A day off between two shifts is normal.
+        var selectedNames = Set<String>()
+        if postFilter != .all {
+            for day in days {
+                let rows = store.dayRoster(day)
+                if postFilter == .conflicts {
+                    selectedNames.formUnion(DutyAgenda.conflicts(rows: rows, matcher: store.matcher))
+                    continue
+                }
+                for row in rows {
+                    let matches = postFilter == .mine
+                        ? row.names.contains(where: { store.isMe($0) })
+                        : postFilter.includes(post: row.post, matcher: store.matcher)
+                    if matches { selectedNames.formUnion(row.names) }
                 }
             }
         }
+        let filtered = activePeople.keys.filter { postFilter == .all || selectedNames.contains($0) }
         return filtered.sorted { a, b in
             if store.isMe(a) != store.isMe(b) { return store.isMe(a) }
             let ra = rotating.contains(a), rb = rotating.contains(b)
