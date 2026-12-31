@@ -6,6 +6,7 @@ public enum DutyWorkloadMetric: String, CaseIterable, Identifiable, Sendable {
     case work = "工作量"
     case present = "上班天数"
     case duty = "遥测"
+    case holidayDuty = "节假日遥测"
     case holidayWork = "节假日上班"
     case regular = "日常"
     case blank = "没排岗位"
@@ -25,6 +26,7 @@ public enum DutyWorkloadMetric: String, CaseIterable, Identifiable, Sendable {
         case .work: return p.workDays
         case .present: return p.presentDays
         case .duty: return p.dutyDays
+        case .holidayDuty: return p.holidayDutyDays
         case .holidayWork: return p.holidayWorkedDays
         case .regular: return p.regularDays
         case .blank: return p.blankWorkDays

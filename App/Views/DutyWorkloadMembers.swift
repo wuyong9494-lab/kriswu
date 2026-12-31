@@ -191,12 +191,16 @@ struct DutyWorkloadMemberRow: View {
     }
 
     private func text(_ key: DutyWorkloadMetric) -> String {
+        if key == .duty {
+            return "遥测 \(person.dutyDays) 次 · 其中节假日 \(person.holidayDutyDays) 次"
+        }
         let label = key == .blank ? "其中没排岗位" : key.rawValue
         let value = key.value(person, rest: store.settings.restBalance)
         return label + " " + (value.map { String($0) } ?? "—")
     }
 
     private func tint(_ key: DutyWorkloadMetric) -> Color {
+        if order.post == nil && key == .duty && order.metric == .holidayDuty { return DS.Palette.accent }
         if order.post == nil && key == order.metric { return DS.Palette.accent }
         if key == .blank && person.blankWorkDays > 0 { return Color(light: 0x924C0D, dark: 0xFFBE78) }
         if key == .duty && (order.metric == .work || order.metric == .present) { return DS.Palette.accent }
@@ -209,7 +213,7 @@ struct DutyWorkloadMemberRow: View {
                 .font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.accent)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if typeSize >= .xxLarge {
+        if typeSize >= .xLarge {
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(metrics) { metric in
                     Text(text(metric)).foregroundStyle(tint(metric)).fixedSize(horizontal: false, vertical: true)

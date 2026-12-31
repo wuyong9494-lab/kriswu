@@ -332,6 +332,36 @@ struct WorkloadDetailView: View {
     @EnvironmentObject private var store: AppStore
     let name: String
     let days: [DayKey]
+    @State private var holidayOnly = false
+
+    private func detailHeader(_ count: Int) -> some View {
+        VStack(spacing: 0) {
+            if count > 0 {
+                Button { holidayOnly.toggle() } label: {
+                    Label(holidayOnly ? "显示全部日期" : "只看节假日遥测（\(count) 次）",
+                          systemImage: holidayOnly ? "xmark.circle.fill" : "line.3.horizontal.decrease.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("workload.detail.holidayDuty")
+            }
+            Text(store.canEdit ? "长按某一天可以手动改（网站读错时用）" : "只读：管理员登录后才能手动改")
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+        }
+        .padding(.horizontal, DS.Space.s)
+        .background(.bar)
+        .onChange(of: count) { if $0 == 0 { holidayOnly = false } }
+    }
+
+    private func dayLabel(_ kind: WorkloadCounter.Kind?, day: DayKey, holiday: Bool) -> String {
+        guard let kind else { return store.override(name, day) == WorkloadCounter.excluded ? "不算" : "不在岗" }
+        if kind == .duty && holiday { return "节假日遥测" }
+        return kind == .attendance ? "上班·不算工作量" : kind.rawValue
+    }
 
     var body: some View {
         let explained = WorkloadCounter.explainedByMonth(name: name, history: store.roster[name] ?? [:], days: days,
@@ -340,7 +370,9 @@ struct WorkloadDetailView: View {
         let detailLayout = textSize >= .xLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 6))
-        List(days.reversed()) { day in
+        let holidayDates = days.filter { explained[$0]?.kind == .duty && ChinaHolidays.isHoliday($0) }
+        let visibleDays = holidayOnly && !holidayDates.isEmpty ? holidayDates : days
+        List(visibleDays.reversed()) { day in
             let raw = store.roster[name]?[day]
             let holiday = ChinaHolidays.isHoliday(day)
             let kind = explained[day]?.kind
@@ -364,8 +396,7 @@ struct WorkloadDetailView: View {
                 if store.override(name, day) != nil {
                     Text("手动").font(.caption2).foregroundStyle(.orange)
                 }
-                Text(kind.map { $0 == .attendance ? "上班·不算工作量" : $0.rawValue }
-                     ?? (store.override(name, day) == WorkloadCounter.excluded ? "不算" : "不在岗"))
+                Text(dayLabel(kind, day: day, holiday: holiday))
                     .font(.subheadline.bold())
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
@@ -385,13 +416,7 @@ struct WorkloadDetailView: View {
                 }
             }
         }
-        .safeAreaInset(edge: .top) {
-            Text(store.canEdit ? "长按某一天可以手动改（网站读错时用）" : "只读：管理员登录后才能手动改")
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-                .background(.bar)
-        }
+        .safeAreaInset(edge: .top) { detailHeader(holidayDates.count) }
         .appList()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)

@@ -390,8 +390,7 @@ struct YearSummaryView: View {
                                           members: store.rotationMembers, calendar: .app).first?.workDays ?? 0
             return (m, w)
         }.filter { m in report.days.contains { $0.month == m.month } }
-        let holidayDuty = HolidayDutyStats.count(roster: [me: store.roster[me] ?? [:]], days: Set(report.days),
-                                                 matcher: store.matcher).first?.dutyDays ?? 0
+        let holidayDuty = mine.holidayDutyDays
         let rank = (report.people.firstIndex { $0.name == me } ?? 0) + 1
         card = YearSummaryCard(year: year, me: mine, months: months, holidayDuty: holidayDuty, rank: rank, total: report.people.count)
         let exportCard = YearSummaryCard(year: year, me: mine, months: months, holidayDuty: holidayDuty, rank: rank, total: report.people.count, fixedWidth: 360)

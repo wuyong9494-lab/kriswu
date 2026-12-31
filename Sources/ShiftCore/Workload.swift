@@ -37,6 +37,8 @@ public struct PersonWorkload: Equatable, Sendable {
     public var blankWorkDays: Int = 0
     /// 这段时间是不是轮组别（组A–E）的人：有档案按档案，没有的按最近三个月的排班认
     public var isGroupMember = false
+    /// 已计入遥测总数的法定节假日遥测。普通节假日上班和交接后的休息不属于此项。
+    public var holidayDutyDays: Int = 0
 
     /// 工作量 = 值班 + 值班调休 + 日常 + 出差
     public var workDays: Int { dutyDays + dutyRestDays + regularDays + tripDays }
@@ -404,7 +406,12 @@ public enum WorkloadCounter {
                     p.posts[matcher.displayName(String(post)), default: 0] += 1
                 }
                 switch kind {
-                case .duty: p.dutyDays += 1; if holiday { p.holidayWorkedDays += 1 }
+                case .duty:
+                    p.dutyDays += 1
+                    if holiday {
+                        p.holidayDutyDays += 1
+                        p.holidayWorkedDays += 1
+                    }
                 case .dutyRest: p.dutyRestDays += 1
                 case .regular:
                     p.regularDays += 1

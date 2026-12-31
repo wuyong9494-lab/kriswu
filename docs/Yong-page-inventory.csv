@@ -951,36 +951,36 @@ Summary,子视图或组件,值班 → 全部功能 → FairnessView → Summary,
 分享预览,分享预览,值班 → 全部功能 → FairnessView → 分享预览,继承入口条件,入口登记,静态登记，未上机验收,FairnessView,FairnessView.swift:128
 导出表格（Excel 能打开）,分享,值班 → 全部功能 → FairnessView → 导出表格（Excel 能打开）,继承入口条件,入口登记,静态登记，未上机验收,FairnessView,FairnessView.swift:128
 NextWorkSwapView,子视图或组件,值班 → 全部功能 → NextWorkSwapView,继承入口条件,仅盘点,静态登记，未上机验收,NextWorkSwapView,TodayView.swift:1193
-WorkloadView,页面,值班 → 全部功能 → WorkloadView,继承入口条件,月度全员与轮组成员明细、具体岗位和十四种分类排序,静态登记，未上机验收,WorkloadView,WorkloadView.swift:4
+WorkloadView,页面,值班 → 全部功能 → WorkloadView,继承入口条件,月度全员与轮组成员明细、具体岗位和十五种分类排序,静态登记，未上机验收,WorkloadView,WorkloadView.swift:4
 0,导航目标,值班 → 全部功能 → WorkloadView → 0,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:76
 ConditionalSearchable,子视图或组件,值班 → 全部功能 → WorkloadView → ConditionalSearchable,继承入口条件,仅盘点,静态登记，未上机验收,ConditionalSearchable,WorkloadView.swift:294
 DutyBurdenView,导航,值班 → 全部功能 → WorkloadView → DutyBurdenView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:141
 DutyWorkloadMemberRow,子视图或组件,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow,继承入口条件,同一份工作量结果展示各类天数，点入日明细,静态登记，未上机验收,DutyWorkloadMemberRow,DutyWorkloadMembers.swift:145
 WorkPresentPair,子视图或组件,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkPresentPair,继承入口条件,仅盘点,静态登记，未上机验收,WorkPresentPair,Theme.swift:1112
-WorkloadDetailView,导航,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkloadDetailView,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkloadMemberRow,DutyWorkloadMembers.swift:226
-WorkloadDetailView,页面,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkloadDetailView,继承入口条件,工作量明细布局,静态登记，未上机验收,WorkloadDetailView,WorkloadView.swift:330
-RestTrendView,导航,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkloadDetailView → RestTrendView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadDetailView,WorkloadView.swift:401
-这天不算,长按菜单,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkloadDetailView → 这天不算,继承入口条件,入口登记,静态登记，未上机验收,WorkloadDetailView,WorkloadView.swift:375
+WorkloadDetailView,导航,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkloadDetailView,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkloadMemberRow,DutyWorkloadMembers.swift:230
+WorkloadDetailView,页面,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkloadDetailView,继承入口条件,逐日核对节假日遥测日期和计入原因,静态登记，未上机验收,WorkloadDetailView,WorkloadView.swift:330
+RestTrendView,导航,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkloadDetailView → RestTrendView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadDetailView,WorkloadView.swift:426
+这天不算,长按菜单,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkloadDetailView → 这天不算,继承入口条件,入口登记,静态登记，未上机验收,WorkloadDetailView,WorkloadView.swift:406
 DutyWorkloadSortBar,子视图或组件,值班 → 全部功能 → WorkloadView → DutyWorkloadSortBar,继承入口条件,按类别或具体岗位升降序,静态登记，未上机验收,DutyWorkloadSortBar,DutyWorkloadMembers.swift:34
 order,菜单,值班 → 全部功能 → WorkloadView → DutyWorkloadSortBar → order,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkloadSortBar,DutyWorkloadMembers.swift:71
 具体岗位,菜单,值班 → 全部功能 → WorkloadView → DutyWorkloadSortBar → 具体岗位,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkloadSortBar,DutyWorkloadMembers.swift:83
 ExpandableText,子视图或组件,值班 → 全部功能 → WorkloadView → ExpandableText,继承入口条件,仅盘点,静态登记，未上机验收,ExpandableText,Theme.swift:741
 FairnessView,导航,值班 → 全部功能 → WorkloadView → FairnessView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:91
 FlowChips,子视图或组件,值班 → 全部功能 → WorkloadView → FlowChips,继承入口条件,仅盘点,静态登记，未上机验收,FlowChips,WorkloadView.swift:310
-GroupAttendanceSection,子视图或组件,值班 → 全部功能 → WorkloadView → GroupAttendanceSection,继承入口条件,轮组明细、折叠与独立排序,静态登记，未上机验收,GroupAttendanceSection,DutyWorkloadMembers.swift:242
+GroupAttendanceSection,子视图或组件,值班 → 全部功能 → WorkloadView → GroupAttendanceSection,继承入口条件,轮组明细、折叠与独立排序,静态登记，未上机验收,GroupAttendanceSection,DutyWorkloadMembers.swift:246
 RotationMembersView,导航,值班 → 全部功能 → WorkloadView → RotationMembersView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:219
 SkeletonRows,子视图或组件,值班 → 全部功能 → WorkloadView → SkeletonRows,继承入口条件,仅盘点,静态登记，未上机验收,SkeletonRows,Theme.swift:960
 SkeletonBlock,子视图或组件,值班 → 全部功能 → WorkloadView → SkeletonRows → SkeletonBlock,继承入口条件,仅盘点,静态登记，未上机验收,SkeletonBlock,Theme.swift:939
 SwapLedgerView,导航,值班 → 全部功能 → WorkloadView → SwapLedgerView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:172
 ToolGrid,子视图或组件,值班 → 全部功能 → WorkloadView → ToolGrid,继承入口条件,仅盘点,静态登记，未上机验收,ToolGrid,Theme.swift:764
-WorkloadBarChart,子视图或组件,值班 → 全部功能 → WorkloadView → WorkloadBarChart,继承入口条件,仅盘点,静态登记，未上机验收,WorkloadBarChart,InsightViews.swift:408
+WorkloadBarChart,子视图或组件,值班 → 全部功能 → WorkloadView → WorkloadBarChart,继承入口条件,仅盘点,静态登记，未上机验收,WorkloadBarChart,InsightViews.swift:407
 YearStatsView,导航,值班 → 全部功能 → WorkloadView → YearStatsView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:165
 从电脑版补读前两个月,菜单,值班 → 全部功能 → WorkloadView → 从电脑版补读前两个月,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:188
 分享,分享,值班 → 全部功能 → WorkloadView → 分享,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:98
 分享预览,分享预览,值班 → 全部功能 → WorkloadView → 分享预览,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:180
 导出本月表格（Excel 能打开）,分享,值班 → 全部功能 → WorkloadView → 导出本月表格（Excel 能打开）,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:180
 导航,导航,值班 → 全部功能 → WorkloadView → 导航,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:157
-没排班不算上班的人,页面,值班 → 全部功能 → WorkloadView → 没排班不算上班的人,继承入口条件,粘贴名单去重预览,静态登记，未上机验收,RotationMembersView,WorkloadView.swift:427
+没排班不算上班的人,页面,值班 → 全部功能 → WorkloadView → 没排班不算上班的人,继承入口条件,粘贴名单去重预览,静态登记，未上机验收,RotationMembersView,WorkloadView.swift:452
 下次遥测,功能目录,值班 → 全部功能 → 下次遥测,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:38
 交接班报告,功能目录,值班 → 全部功能 → 交接班报告,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:64
 DutyHandoffView,页面,值班 → 全部功能 → 交接班报告,继承入口条件,按事实汇总异常及待办，受保护的留痕不进入交接,静态登记，未上机验收,DutyHandoffView,DutyWorkbenchView.swift:272
@@ -991,19 +991,19 @@ PersonProfileView,页面,值班 → 全部功能 → 人员档案 → PersonProf
 今天页的卡片,功能目录,值班 → 全部功能 → 今天页的卡片,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:87
 今天页的卡片,页面,值班 → 全部功能 → 今天页的卡片,继承入口条件,卡片顺序与读屏动作,静态登记，未上机验收,TodayLayoutView,TodayLayoutView.swift:52
 全年统计,功能目录,值班 → 全部功能 → 全年统计,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:52
-全年统计,页面,值班 → 全部功能 → 全年统计,继承入口条件,轮组和全员共用明细、逐日核对、独立分类与岗位排序,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
+全年统计,页面,值班 → 全部功能 → 全年统计,继承入口条件,轮组和全员共用明细，标明节假日遥测并支持独立分类、岗位排序和逐日核对,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
 MultiYearStatsView,导航,值班 → 全部功能 → 全年统计 → MultiYearStatsView,继承入口条件,入口登记,静态登记，未上机验收,YearStatsView,ToolsViews.swift:764
 YearSummaryView,导航,值班 → 全部功能 → 全年统计 → YearSummaryView,继承入口条件,入口登记,静态登记，未上机验收,YearStatsView,ToolsViews.swift:757
-全员 → 具体岗位,页内状态,值班 → 全部功能 → 全年统计 → 全员 → 具体岗位,继承入口条件,轮组和全员共用明细、逐日核对、独立分类与岗位排序,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
-全员 → 切换升降序,页内状态,值班 → 全部功能 → 全年统计 → 全员 → 切换升降序,继承入口条件,轮组和全员共用明细、逐日核对、独立分类与岗位排序,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
-全员 → 选择类别,页内状态,值班 → 全部功能 → 全年统计 → 全员 → 选择类别,继承入口条件,轮组和全员共用明细、逐日核对、独立分类与岗位排序,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
+全员 → 具体岗位,页内状态,值班 → 全部功能 → 全年统计 → 全员 → 具体岗位,继承入口条件,轮组和全员共用明细，标明节假日遥测并支持独立分类、岗位排序和逐日核对,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
+全员 → 切换升降序,页内状态,值班 → 全部功能 → 全年统计 → 全员 → 切换升降序,继承入口条件,轮组和全员共用明细，标明节假日遥测并支持独立分类、岗位排序和逐日核对,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
+全员 → 选择类别,页内状态,值班 → 全部功能 → 全年统计 → 全员 → 选择类别,继承入口条件,轮组和全员共用明细，标明节假日遥测并支持独立分类、岗位排序和逐日核对,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
 分享预览,分享预览,值班 → 全部功能 → 全年统计 → 分享预览,继承入口条件,入口登记,静态登记，未上机验收,YearStatsView,ToolsViews.swift:755
 导出表格（Excel 能打开）,分享,值班 → 全部功能 → 全年统计 → 导出表格（Excel 能打开）,继承入口条件,入口登记,静态登记，未上机验收,YearStatsView,ToolsViews.swift:755
 导航,导航,值班 → 全部功能 → 全年统计 → 导航,继承入口条件,入口登记,静态登记，未上机验收,YearStatsView,ToolsViews.swift:760
-搜索成员,页内状态,值班 → 全部功能 → 全年统计 → 搜索成员,继承入口条件,轮组和全员共用明细、逐日核对、独立分类与岗位排序,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
+搜索成员,页内状态,值班 → 全部功能 → 全年统计 → 搜索成员,继承入口条件,轮组和全员共用明细，标明节假日遥测并支持独立分类、岗位排序和逐日核对,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
 DutyTrendPanel,页面,值班 → 全部功能 → 全年统计 → 趋势对比,继承入口条件,按月或季度比较两位成员，未发布月份留空,静态登记，未上机验收,DutyTrendPanel,DutyTrendPanel.swift:4
 DutyPeriodChart,子视图或组件,值班 → 全部功能 → 全年统计 → 趋势对比 → DutyPeriodChart,继承入口条件,仅盘点,静态登记，未上机验收,DutyPeriodChart,DutyTrendPanel.swift:126
-轮组别的人,页内状态,值班 → 全部功能 → 全年统计 → 轮组别的人,继承入口条件,轮组和全员共用明细、逐日核对、独立分类与岗位排序,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
+轮组别的人,页内状态,值班 → 全部功能 → 全年统计 → 轮组别的人,继承入口条件,轮组和全员共用明细，标明节假日遥测并支持独立分类、岗位排序和逐日核对,静态登记，未上机验收,YearStatsView,ToolsViews.swift:733
 历史 · 变更 · 词库,页面,值班 → 全部功能 → 历史 · 变更 · 词库,继承入口条件,大字使用菜单，限制列表可读宽度、收键盘,静态登记，未上机验收,PassPlanHistoryDiffView,PassPlanHistoryDiffView.swift:4
 历年统计,功能目录,值班 → 全部功能 → 历年统计,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:54
 历年统计,页面,值班 → 全部功能 → 历年统计,继承入口条件,跨年选择器自适应,静态登记，未上机验收,MultiYearStatsView,MultiYearStatsView.swift:5

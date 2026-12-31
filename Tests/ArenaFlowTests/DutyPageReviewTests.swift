@@ -117,6 +117,7 @@ final class DutyPageReviewTests: XCTestCase {
         let first = app.buttons["year.rotation.row.0"]
         scrollToDutyControl(first, in: app)
         XCTAssertTrue(first.label.contains("遥测"))
+        XCTAssertTrue(first.label.contains("其中节假日"))
         XCTAssertTrue(first.label.contains("没排岗位"))
         let group = XCTAttachment(screenshot: app.screenshot())
         group.name = "annual-rotation-metrics"
