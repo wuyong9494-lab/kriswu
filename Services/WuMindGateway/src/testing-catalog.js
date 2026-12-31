@@ -27,7 +27,7 @@ async function availableIDs(supply) {
   let state = 'unreachable';
   try {
     const res = await fetch(supply.modelsURL, {
-      method:"GET", redirect:"error", signal: controller.signal,
+      method:"GET", redirect:"manual", signal: controller.signal,
       headers:{ ...supply.extraHeaders, Accept:"application/json", Authorization:"Bearer " + supply.key }
     });
     state = res.status === 401 || res.status === 403 ? "denied" : res.ok ? "invalid" : "unavailable";
@@ -48,7 +48,7 @@ async function availableIDs(supply) {
           try {
             // Anonymous product metadata must never be sent a gateway credential.
             const metadata = await fetch("https://aihubmix.com/api/v1/models", {
-              method:"GET", redirect:"error", signal:controller.signal, headers:{Accept:"application/json"}
+              method:"GET", redirect:"manual", signal:controller.signal, headers:{Accept:"application/json"}
             });
             if (metadata.ok) for (const row of (await metadata.json())?.data ?? []) {
               const id = row?.model_id;

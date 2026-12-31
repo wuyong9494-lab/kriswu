@@ -18,7 +18,7 @@ function fixture(t, data = models.map(id => ({id}))) {
   const requests = [];
   globalThis.fetch = async (url,opt) => {
     requests.push([String(url),opt?.method]);
-    if(String(url) !== "https://aihubmix.com/v1/models" || opt?.redirect !== "error"
+    if(String(url) !== "https://aihubmix.com/v1/models" || opt?.redirect !== "manual"
       || opt.method !== "GET" || new Headers(opt.headers).get("Authorization") !== "Bearer " + env.AIHUBMIX_API_KEY) throw Error("unexpected request");
     if (!data) return new Response("",{status:403});
     return Response.json({data});
@@ -108,4 +108,16 @@ test("Current chat names require two matching sources and a flat rate. Public lo
   assert.equal(cfg.testingCatalogStatus,"listed");
   assert.deepEqual(cfg.callableModels.map(m=>m.id),["gpt-4o","deepseek-v4-flash"]);
   assert.equal(urls.length,2);
+});
+test("A redirect never forwards provider credentials, even to a second official-looking host",async t=>{
+  const {call}=fixture(t);
+  const targets=[];
+  globalThis.fetch=async(url,opt)=>{
+    targets.push([url,opt.redirect]);
+    return Response.redirect("https://example.invalid/v1/models");
+  };
+  const cfg=await(await call("/v1/public/config")).json();
+  assert.deepEqual(targets,[["https://aihubmix.com/v1/models","manual"]]);
+  assert.equal(cfg.testingCatalogStatus,"unavailable");
+  assert.deepEqual(cfg.callableModels.map(m=>m.id),["gpt-4o"]);
 });

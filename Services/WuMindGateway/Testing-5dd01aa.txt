@@ -14878,7 +14878,7 @@ async function availableIDs(supply) {
   try {
     const res = await fetch(supply.modelsURL, {
       method: "GET",
-      redirect: "error",
+      redirect: "manual",
       signal: controller.signal,
       headers: { ...supply.extraHeaders, Accept: "application/json", Authorization: "Bearer " + supply.key }
     });
@@ -14899,7 +14899,7 @@ async function availableIDs(supply) {
           try {
             const metadata = await fetch("https://aihubmix.com/api/v1/models", {
               method: "GET",
-              redirect: "error",
+              redirect: "manual",
               signal: controller.signal,
               headers: { Accept: "application/json" }
             });
