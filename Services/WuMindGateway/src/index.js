@@ -373,6 +373,7 @@ async function loadCommercialConfig(env) {
     wechatAuthConfigured: Boolean((env.WECHAT_APP_ID || "").trim() && (env.WECHAT_APP_SECRET || "").trim()) || isEnvTrue(env.AUTH_TEST_MODE, false),
     aihubmixConfigured: Boolean((env.AIHUBMIX_API_KEY || "").trim()),
     aihubmixAllowedModelsCount: parseAIHubMixAllowlist(env).size,
+    ...(env.testingDirectory ? { testingCatalogStatus:env.testingDirectory.state } : {}),
     objectStorageConfigured: isWorksObjectStorageConfigured(env),
     searchConfigured: Boolean(
       (env.TAVILY_API_KEY || "").trim() ||

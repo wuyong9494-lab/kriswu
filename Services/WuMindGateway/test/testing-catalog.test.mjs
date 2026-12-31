@@ -89,3 +89,23 @@ test("Testing excludes upstream disabled or retired options and preserves explic
   assert.deepEqual(cfg.callableModels.map(m=>m.id),["gpt-4o","gpt-4.1"]);
   assert.equal(cfg.callableModels[0].inputPricePerMillion,8);
 });
+test("Current chat names require two matching sources and a flat rate. Public lookup has no credentials",async t=>{
+  const {call,env}=fixture(t);
+  const urls=[];
+  globalThis.fetch=async(url,opt)=>{
+    urls.push(url);
+    const headers=new Headers(opt.headers);
+    if(url.endsWith("/api/v1/models")){
+      if(headers.has("Authorization"))throw Error("auth not allowed");
+      return Response.json({data:["gpt-5.4-mini","deepseek-v4-flash","qwen3.8-flash"].map(model_id=>({
+        model_id, retire_stage:"active", endpoints:"chat_completions", pricing:{input:1,output:2,tiers:model_id==="qwen3.8-flash"?[{}]:[]}
+      }))});
+    }
+    return Response.json({models:[{model_id:"deepseek-v4-flash"},{id:"qwen3.8-flash"},{id:"gpt-4o"}]});
+  };
+  env.AIHUBMIX_ALLOWED_MODELS=" gpt-4o, ";
+  const cfg=await(await call("/v1/public/config")).json();
+  assert.equal(cfg.testingCatalogStatus,"listed");
+  assert.deepEqual(cfg.callableModels.map(m=>m.id),["gpt-4o","deepseek-v4-flash"]);
+  assert.equal(urls.length,2);
+});
