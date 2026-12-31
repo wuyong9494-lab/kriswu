@@ -164,6 +164,21 @@ enum DutyHoursFiles {
         return url
     }
 
+    #if HOURS_CLOUDBASE_TRIAL
+    /// Only show a legacy option for the current wallet and department.
+    /// Opening the directory still requires live legacy authorization.
+    @MainActor
+    static func hasLegacyDirectory(for department: String) -> Bool {
+        let store = WuMindStore.shared
+        guard WuMindIdentityPolicy.isWallet(store.managedAccountID),
+              let base = WuMindGatewayConfiguration.bundledAddress(), base == store.gatewayBaseURL
+        else { return false }
+        let scope = hash(Data([base, store.managedAccountID, department].joined(separator: "\u{0}").utf8))
+        guard let dir = try? directory(scope, create: false) else { return false }
+        return FileManager.default.fileExists(atPath: dir.path)
+    }
+    #endif
+
     static func load(_ scope: String) throws -> (items: [DutyHoursCollection], unavailable: Int) {
         // Only examine the authenticated scope. Checking history must not
         // create an empty account directory or hide a file protection error.
@@ -257,15 +272,68 @@ private final class DutyHoursNoRedirect: NSObject, URLSessionTaskDelegate, @unch
     }
 }
 
+#if HOURS_CLOUDBASE_TRIAL
+/// Lives only for the current local admin login. The first successful exchange
+/// discards the credential. A new department or expired ticket needs a fresh login.
+@MainActor
+final class DutyHoursPasswordSession {
+    private var credential: Data?
+    private var issued: (owner: String, ticket: DutyHoursAdminAccess.Ticket)?
+    private let started = ProcessInfo.processInfo.systemUptime
+    private var exchanging = false
+
+    init(credential: Data) { self.credential = credential }
+
+    func authorization(owner: String, exchange: (URLRequest) async throws -> Data) async throws -> String {
+        if let issued {
+            guard owner == issued.owner,
+                  issued.ticket.usable(at: Int(Date().timeIntervalSince1970)) else { throw HoursError.permission }
+            return "Hours " + issued.ticket.token
+        }
+        guard let credential, credential.count == 32, ProcessInfo.processInfo.systemUptime - started < 1800,
+              let url = URL(string: DutyHoursAdminAccess.origin + "/v1/hours/admin-session") else {
+            throw HoursError.permission
+        }
+        guard !exchanging else {
+            throw DutyHoursConnection.Problem(errorDescription: "正在确认管理员身份，请稍后重试。")
+        }
+        exchanging = true
+        defer { exchanging = false }
+        var login = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        login.httpMethod = "POST"
+        login.httpShouldHandleCookies = false
+        login.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        login.httpBody = try JSONEncoder().encode([
+            "proof": credential.map { String(format: "%02x", $0) }.joined(), "owner": owner
+        ])
+        let response = try await exchange(login)
+        try Task.checkCancellation()
+        guard response.count <= 2048,
+              let ticket = try? JSONDecoder().decode(DutyHoursAdminAccess.Ticket.self, from: response),
+              ticket.usable(at: Int(Date().timeIntervalSince1970)) else { throw HoursError.server }
+        self.credential = nil
+        issued = (owner, ticket)
+        return "Hours " + ticket.token
+    }
+}
+#endif
+
 struct DutyHoursConnection: Sendable {
     let origin: String
     let scope: String
+    // Archives are portable with the recovery code and the approved department
+    // login. Live submissions remain scoped to the original device.
+    let archiveScope: String
+    #if HOURS_CLOUDBASE_TRIAL
+    private let passwordSession: DutyHoursPasswordSession?
+    private let expireLogin: @MainActor @Sendable () -> Void
+    #endif
     private let session: UUID
     private let token: String
     private let stillAuthorized: @MainActor @Sendable () -> Bool
 
     @MainActor
-    init(department: String, workspace: WeeklyPlannerWorkspace) throws {
+    init(department: String, workspace: WeeklyPlannerWorkspace, legacy: Bool = false) throws {
         guard let login = workspace.app.dutyAdminLoginID,
               workspace.hoursDepartmentID == department else { throw HoursError.permission }
         let epoch = workspace.weeklyPlannerSessionEpoch
@@ -274,6 +342,24 @@ struct DutyHoursConnection: Sendable {
             return workspace.app.dutyAdminLoginID == login && workspace.weeklyPlannerSessionEpoch == epoch
                 && workspace.hoursDepartmentID == department
         }
+        #if HOURS_CLOUDBASE_TRIAL
+        expireLogin = { [weak workspace] in workspace?.app.expireHoursLogin(login) }
+        if !legacy {
+            guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
+                  let current = workspace.app.dutyHoursSession,
+                  WuMindGatewayConfiguration.bundledAddress() == DutyHoursAdminAccess.origin
+            else { throw HoursError.permission }
+            origin = DutyHoursAdminAccess.origin
+            passwordSession = current
+            session = login
+            token = ""
+            scope = try Keychain.dutyHoursDeviceOwner(origin: DutyHoursAdminAccess.origin, department: department)
+            archiveScope = DutyHoursFiles.hash(Data(["duty-admin-v1", DutyHoursAdminAccess.origin, department]
+                .joined(separator: "\u{0}").utf8))
+            return
+        }
+        passwordSession = nil
+        #endif
         let store = WuMindStore.shared
         guard let base = WuMindGatewayConfiguration.bundledAddress(), base.hasPrefix("https://"),
               base == store.gatewayBaseURL else { throw HoursError.server }
@@ -283,11 +369,20 @@ struct DutyHoursConnection: Sendable {
         token = credential
         session = store.managedSessionID
         scope = DutyHoursFiles.hash(Data([base, store.managedAccountID, department].joined(separator: "\u{0}").utf8))
+        archiveScope = scope
     }
 
     @MainActor
     func validate() throws {
-        guard stillAuthorized() else { throw HoursError.permission }
+        guard stillAuthorized(), !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted else {
+            throw HoursError.permission
+        }
+        #if HOURS_CLOUDBASE_TRIAL
+        if passwordSession != nil {
+            guard origin == WuMindGatewayConfiguration.bundledAddress() else { throw HoursError.server }
+            return
+        }
+        #endif
         guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
               WuMindStore.shared.managedSessionID == session,
               WuMindStore.shared.managedSessionToken == token,
@@ -434,7 +529,7 @@ struct DutyHoursConnection: Sendable {
         guard let url = URL(string: origin + "/v1/hours/" + action) else { throw HoursError.server }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        if !token.isEmpty { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         return request
@@ -577,8 +672,24 @@ struct DutyHoursConnection: Sendable {
     // Bind each request to this installation's Testing gateway. Do not attach
     // a general-purpose administrator header or look up a legacy unbound key.
     @MainActor
-    private func authorizedRequest(_ request: URLRequest, action: String) throws -> URLRequest {
+    private func authorizedRequest(_ request: URLRequest, action: String) async throws -> URLRequest {
         try validate()
+        if let passwordSession {
+            guard DutyHoursAdminAccess.allows(action, url: request.url, method: request.httpMethod, base: origin),
+                  request.value(forHTTPHeaderField: "Authorization") == nil else { throw HoursError.server }
+            var authorized = request
+            do {
+                let auth = try await passwordSession.authorization(owner: scope) { login in
+                    try await transport(login, action: "admin-session", collecting: false)
+                }
+                try validate()
+                authorized.setValue(auth, forHTTPHeaderField: "Authorization")
+                return authorized
+            } catch HoursError.permission {
+                expireLogin()
+                throw HoursError.permission
+            }
+        }
         guard origin == WuMindGatewayConfiguration.bundledAddress(),
               request.httpMethod == "POST", request.url?.absoluteString == origin + "/v1/hours/" + action,
               ["access", "wx-grant", "relocate"].contains(action),
@@ -622,6 +733,16 @@ struct DutyHoursConnection: Sendable {
         try await validate()
         guard let http = raw as? HTTPURLResponse, http.url == url else { throw HoursError.network }
         #if HOURS_CLOUDBASE_TRIAL
+        if !collecting && passwordSession != nil {
+            if http.statusCode == 401 || http.statusCode == 403 {
+                await expireLogin()
+                throw HoursError.permission
+            }
+            if http.statusCode == 429 {
+                throw Problem(errorDescription: "验证过于频繁，请稍后再试。")
+            }
+            if action == "admin-session" && http.statusCode != 200 { throw HoursError.server }
+        }
         if collecting {
             if http.statusCode == 401 || http.statusCode == 403 {
                 throw Problem(errorDescription: "微信收表授权失效，请刷新任务后重试。")
@@ -704,7 +825,7 @@ extension DutyHoursFiles {
 
     private static var archiveLimit: Int { 48 * 1024 * 1024 }
 
-    static func archive(_ item: DutyHoursCollection, scope: String, code: String) throws -> URL {
+    static func archive(_ item: DutyHoursCollection, scope: String, archiveScope: String, code: String) throws -> URL {
         let copy = try item.archivalCopy()
         let source = try Data(contentsOf: directory(scope).appendingPathComponent(item.id + ".xlsx"))
         guard hash(source) == copy.digest else { throw HoursError.mismatch }
@@ -716,7 +837,7 @@ extension DutyHoursFiles {
         let bytes = try encoder.encode(payload)
         guard bytes.count + 28 <= archiveLimit else { throw ArchiveError.large }
         let key = try archiveKey(code)
-        let sealed = try AES.GCM.seal(bytes, using: key, authenticating: archiveContext(scope))
+        let sealed = try AES.GCM.seal(bytes, using: key, authenticating: archiveContext(archiveScope))
         guard let data = sealed.combined else { throw HoursError.local }
         return try temporaryExport(data, name: "工时归档_" + item.invitationPeriod + ".yonghours")
     }

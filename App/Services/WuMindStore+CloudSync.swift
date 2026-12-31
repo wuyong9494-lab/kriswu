@@ -188,7 +188,7 @@ extension WuMindStore {
     }
 
     func claimDevicePairingCode(_ code: String) async throws -> WuMindRegistration {
-        guard hasGatewayURL else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
+        guard hasGatewayURL, !needsProtectedStoreReload else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
         let gateway = gatewayBaseURL
         let owner = currentStorageOwnerID
         let sessionID = managedSessionID
@@ -198,7 +198,7 @@ extension WuMindStore {
             throw WuMindGatewayClient.GatewayError.unauthorized
         }
         if managedAccountID != reg.userID { saveNow() }
-        guard Keychain.setWuMindGatewayUserToken(reg.userToken, gateway: gateway, accountID: reg.userID) else {
+        guard Keychain.setWuMindGatewayUserToken(reg.userToken, gateway: gateway, accountID: reg.userID, external: AppAccountManager.shared.accessRole == .externalUser) else {
             throw WuMindGatewayClient.GatewayError.unauthorized
         }
         if managedAccountID == reg.userID { invalidateManagedSession() }

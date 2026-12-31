@@ -32,20 +32,35 @@ enum RoleAuth {
     private static let adminHash = "09af71b732b51680058ac13769e9dab232d4dbc143a85ca3276845c57ff6342e"
     private static let managerHash = "09af71b732b51680058ac13769e9dab232d4dbc143a85ca3276845c57ff6342e"
 
-    static func hash(_ password: String) -> String {
-        let saltData = Data(salt.utf8)
-        var digest = Data(SHA256.hash(data: Data((salt + password).utf8)))
-        for _ in 0..<99_999 {
-            digest = Data(SHA256.hash(data: digest + saltData))
-        }
-        return digest.map { String(format: "%02x", $0) }.joined()
+    struct Login: Sendable {
+        // Memory only. This is a login credential, never a setting or a log field.
+        let hoursCredential: Data?
     }
 
-    /// 用 password 登录成 role（管理者或管理员）：密码对返回 true
-    static func verify(_ password: String, as role: UserRole) async -> Bool {
+    private static func check(_ input: String, as role: UserRole) -> Login? {
+        let saltData = Data(salt.utf8)
+        var digest = Data(SHA256.hash(data: Data((salt + input).utf8)))
+        for _ in 0..<99_998 {
+            digest = Data(SHA256.hash(data: digest + saltData))
+        }
+        // Preserve all 100,000 rounds of the existing local verifier. The
+        // dedicated testing endpoint verifies the last round independently.
+        let result = SHA256.hash(data: digest + saltData).map { String(format: "%02x", $0) }.joined()
+        guard result == (role == .admin ? adminHash : managerHash) else { return nil }
+        #if HOURS_CLOUDBASE_TRIAL
+        return Login(hoursCredential: role == .admin ? digest : nil)
+        #else
+        return Login(hoursCredential: nil)
+        #endif
+    }
+
+    static func authenticate(_ password: String, as role: UserRole) async -> Login? {
         let input = password.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, role != .user else { return false }
-        let h = await Task.detached(priority: .userInitiated) { hash(input) }.value
-        return h == (role == .admin ? adminHash : managerHash)
+        guard !input.isEmpty, role != .user else { return nil }
+        return await Task.detached(priority: .userInitiated) { check(input, as: role) }.value
+    }
+
+    static func verify(_ password: String, as role: UserRole) async -> Bool {
+        await authenticate(password, as: role) != nil
     }
 }

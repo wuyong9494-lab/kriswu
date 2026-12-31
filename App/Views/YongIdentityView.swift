@@ -19,6 +19,11 @@ struct YongIdentityView: View {
     private var internalUser: Bool { !AppStore.isDemo && !identity.isExternalRestricted }
     private var canInspectHours: Bool { internalUser && app.role == .admin && app.dutyAdminLoginID != nil }
     private var configured: Bool { wallet.hasGatewayURL && wallet.gatewayBaseURL == WuMindGatewayConfiguration.bundledAddress() }
+    private var missingID: Bool { id.isEmpty || id.hasPrefix("WM-LOC-") }
+    private var canRestore: Bool {
+        internalUser && missingID && configured && !wallet.needsProtectedStoreReload
+            && wallet.reconnectableRosterID != nil
+    }
 
     private var verifiedAt: Date? {
         guard canInspectHours, let workspace = app.department.approvedWorkspace,
@@ -47,28 +52,40 @@ struct YongIdentityView: View {
                     Text(status).font(.callout).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("identity.result")
                 }
-                Button { verify() } label: {
-                    HStack {
-                        if checking { ProgressView() }
-                        Text(checking ? "正在核验…" : "核验当前账号")
+                if wallet.needsProtectedStoreReload {
+                    Text("请解锁设备后再打开本页，原账号尚未读入。").font(.callout)
+                } else if canRestore {
+                    Button(checking ? "正在核验…" : "验证本人并恢复本机账号") {
+                        guard let target = wallet.reconnectableRosterID else {
+                            status = "暂时无法读取本机凭据，请解锁设备后重试。"
+                            return
+                        }
+                        verify(restoring: target)
                     }
+                    .disabled(checking)
+                    .accessibilityIdentifier("identity.restoreDevice")
+                } else if !missingID {
+                    Button { verify() } label: {
+                        HStack {
+                            if checking { ProgressView() }
+                            Text(checking ? "正在核验…" : "核验当前账号")
+                        }
+                    }
+                    .disabled(checking || !configured || !WuMindIdentityPolicy.isWallet(id) || AppStore.isDemo)
+                    .accessibilityIdentifier("identity.check")
                 }
-                .disabled(checking || !configured || !WuMindIdentityPolicy.isWallet(id) || AppStore.isDemo)
-                .accessibilityIdentifier("identity.check")
             } header: { Text("当前设备") } footer: {
                 Text("只核验已有登录状态，不会创建新账号或发起模型调用。")
             }
-            if internalUser && (id.isEmpty || id.hasPrefix("WM-LOC-") || wallet.managedSessionToken == nil) {
+            if internalUser && !wallet.needsProtectedStoreReload && (missingID || wallet.managedSessionToken == nil) {
                 Section {
-                    TextField("WM- 后的六位数字", text: $requested)
-                        .keyboardType(.numberPad)
-                        .onChange(of: requested) { value in
-                            requested = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
-                        }
-                    Button("验证本人并重新连接") { verify(restore: true) }
-                        .disabled(checking || !configured || requested.count != 6)
+                    if canRestore {
+                        DisclosureGroup("手动输入账号编号") { manualRecovery }
+                    } else {
+                        manualRecovery
+                    }
                 } header: { Text("重新连接本机账号") } footer: {
-                    Text("仅当本机钥匙串仍有对应登录凭据时可用。如已更换设备，请从仍登录的设备配对。")
+                    Text("仅可恢复本机钥匙串中留有凭据的账号。更换设备后，请从仍登录的设备配对。")
                 }
             }
             Section {
@@ -116,24 +133,34 @@ struct YongIdentityView: View {
         reconnectTarget = nil
     }
 
-    private func verify(restore: Bool = false) {
-        guard !checking else { return }
+    @ViewBuilder private var manualRecovery: some View {
+        TextField("WM- 后的六位数字", text: $requested)
+            .keyboardType(.numberPad)
+            .onChange(of: requested) { value in
+                requested = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
+            }
+        Button("验证本人并重新连接") { verify(restoring: "WM-" + requested) }
+            .disabled(checking || !configured || requested.count != 6 || (!missingID && id != "WM-" + requested))
+    }
+
+    private func verify(restoring number: String? = nil) {
+        guard !checking, !wallet.needsProtectedStoreReload else { return }
         checking = true
         status = nil
         let start = UUID()
         attempt = start
-        let number = "WM-" + requested
-        reconnectTarget = restore && id != number ? number : nil
+        reconnectTarget = number
         check = Task { @MainActor in
             defer { if attempt == start { checking = false } }
             do {
-                if restore {
+                if let number {
                     try await wallet.reconnectExistingWallet(number)
                 } else {
                     try await wallet.verifyExistingWallet()
                 }
                 guard attempt == start, !Task.isCancelled else { return }
                 status = "内置账号已核验。"
+                #if !HOURS_CLOUDBASE_TRIAL
                 guard canInspectHours else { return }
                 guard let workspace = app.department.approvedWorkspace,
                       let department = workspace.hoursDepartmentID else {
@@ -153,6 +180,7 @@ struct YongIdentityView: View {
                 try connection.validate()
                 guard attempt == start, !Task.isCancelled else { return }
                 status = "账号、部门审批与收表权限均已通过核验。"
+                #endif
             } catch {
                 guard attempt == start, !Task.isCancelled else { return }
                 reconnectTarget = nil

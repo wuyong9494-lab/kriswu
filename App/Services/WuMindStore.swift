@@ -117,6 +117,8 @@ final class WuMindStore: ObservableObject {
     let saveIOQueue = DispatchQueue(label: "com.kriswu.wumind.diskio", qos: .utility)
     /// Per-conversation file persistence. Confined to `saveIOQueue` (never touch from MainActor directly).
     let threadPartition = WuMindThreadPartitionStore<WuMindConversation>()
+    var needsProtectedStoreReload = false
+    var needsProtectedPrivateReload = false
     var saveTask: Task<Void, Never>?
     var activeGenerationTask: Task<Void, Never>?
     var flushTimerTask: Task<Void, Never>?
@@ -215,7 +217,9 @@ final class WuMindStore: ObservableObject {
     }
 
     var managedSessionToken: String? {
-        Keychain.wuMindGatewayUserToken(for: gatewayBaseURL, accountID: managedAccountID)
+        guard !needsProtectedStoreReload else { return nil }
+        return Keychain.wuMindGatewayUserToken(for: gatewayBaseURL, accountID: managedAccountID,
+                                               external: AppAccountManager.shared.accessRole == .externalUser)
     }
 
     /// Invalidate in-flight requests even if the user signs back in to the same wallet.
@@ -559,7 +563,7 @@ final class WuMindStore: ObservableObject {
 
     /// Silently syncs the built-in catalog and activates a managed account without blocking the user.
     func autoEnsureManagedAccountIfNeeded() async {
-        guard hasGatewayURL, !autoManagedSetupInFlight else { return }
+        guard hasGatewayURL, !autoManagedSetupInFlight, !needsProtectedStoreReload else { return }
         autoManagedSetupInFlight = true
         defer { autoManagedSetupInFlight = false }
         let sessionID = managedSessionID
@@ -588,10 +592,13 @@ final class WuMindStore: ObservableObject {
         guard !registeringManagedAccount else {
             throw WuMindGatewayClient.GatewayError.serverMessage("正在连接内置账号，请稍后重试。")
         }
-        if let profile = AppAccountManager.shared.externalProfile, profile.loginMethod != "guest" {
+        let external = AppAccountManager.shared.accessRole == .externalUser
+        if external && AppAccountManager.shared.externalProfile?.loginMethod != "guest" {
             throw WuMindGatewayClient.GatewayError.serverMessage("请重新登录 Yong，以连接当前网关的账号。")
         }
-        guard Keychain.permitsWuMindRegistration(accountID: managedAccountID) else {
+        guard !needsProtectedStoreReload, UIApplication.shared.isProtectedDataAvailable,
+              !needsProtectedPrivateReload, !AppStore.isDemo,
+              Keychain.permitsWuMindRegistration(accountID: managedAccountID, external: external) else {
             throw WuMindGatewayClient.GatewayError.serverMessage(
                 "无法确认原内置账号，已暂停创建新账号。请解锁设备后重试，或从原设备通过「跨设备加密同步」配对。"
             )
@@ -614,8 +621,9 @@ final class WuMindStore: ObservableObject {
             displayName: effectiveName,
             registeredRole: role
         )
-        guard !Task.isCancelled, sessionID == managedSessionID, gatewayBaseURL == gateway, owner == currentStorageOwnerID,
-              Keychain.addFirstWuMindSession(reg.userToken, gateway: gateway, accountID: reg.userID) else {
+        guard !Task.isCancelled, !needsProtectedStoreReload, UIApplication.shared.isProtectedDataAvailable,
+              sessionID == managedSessionID, gatewayBaseURL == gateway, owner == currentStorageOwnerID,
+              Keychain.addFirstWuMindSession(reg.userToken, gateway: gateway, accountID: reg.userID, external: external) else {
             throw WuMindGatewayClient.GatewayError.unauthorized
         }
         managedAccountID = reg.userID
@@ -644,7 +652,12 @@ final class WuMindStore: ObservableObject {
     }
 
     func refreshManagedAccount() async throws {
-        let request = try await managedRequest()
+        // A background balance refresh must never provision a different wallet.
+        guard let token = managedSessionToken, !needsProtectedStoreReload else {
+            throw WuMindGatewayClient.GatewayError.unauthorized
+        }
+        let request = WuMindManagedRequest(gateway: gatewayBaseURL, accountID: managedAccountID,
+                                           sessionID: managedSessionID, token: token)
         let status = try await WuMindGatewayClient().fetchAccountStatus(gatewayURL: request.gateway, userToken: request.token)
         try validateManagedRequest(request, responseUserID: status.userID)
         managedBalanceYuan = status.balanceYuan

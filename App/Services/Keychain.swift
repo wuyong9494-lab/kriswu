@@ -1,5 +1,7 @@
 import Foundation
 import Security
+import CryptoKit
+import UIKit
 
 /// 密码保存在系统钥匙串里，不写进普通文件。
 enum Keychain {
@@ -10,7 +12,8 @@ enum Keychain {
         case deepSeekPlanAPIKey
         case openAIChatAPIKey, geminiChatAPIKey, claudeChatAPIKey, grokChatAPIKey
         case githubPAT
-        case wumindGatewayUserToken
+        case wumindGatewayUserToken, wumindExternalSession
+        case dutyHoursDeviceOwner
         case wumindGatewayAdminSecret
         case externalAuthToken
         case volcengineArkAPIKey
@@ -119,16 +122,24 @@ enum Keychain {
         setDeviceOnly(value, for: .githubPAT)
     }
 
-    static func wuMindGatewayUserToken(for gateway: String, accountID: String) -> String? {
+    static func wuMindGatewayUserToken(for gateway: String, accountID: String, external: Bool = false) -> String? {
+        guard let raw = get(external ? .wumindExternalSession : .wumindGatewayUserToken),
+              let session = try? JSONDecoder().decode(WuMindGatewayCredential.self, from: Data(raw.utf8)) else { return nil }
+        guard let token = session.token(for: gateway, accountID: accountID),
+              external || !token.hasPrefix("wm_ext_") else { return nil }
+        return token
+    }
+
+    static func wuMindRosterCandidate(for gateway: String) -> String? {
         guard let raw = get(.wumindGatewayUserToken),
               let session = try? JSONDecoder().decode(WuMindGatewayCredential.self, from: Data(raw.utf8)) else { return nil }
-        return session.token(for: gateway, accountID: accountID)
+        return session.rosterCandidate(for: gateway)
     }
 
     /// Probe for absence without retrieving the credential. Every error except
     /// item-not-found must stop account creation, including a locked Keychain.
-    static func permitsWuMindRegistration(accountID: String) -> Bool {
-        var q = query(.wumindGatewayUserToken)
+    static func permitsWuMindRegistration(accountID: String, external: Bool) -> Bool {
+        var q = query(external ? .wumindExternalSession : .wumindGatewayUserToken)
         q[kSecAttrSynchronizable as String] = false
         let status = SecItemCopyMatching(q as CFDictionary, nil)
         return WuMindGatewayCredential.permitsFirstRegistration(
@@ -138,42 +149,50 @@ enum Keychain {
 
     /// Only an explicit login, pairing, or legacy migration may replace an
     /// existing session. Registration must not win a race against another login.
-    static func addFirstWuMindSession(_ token: String, gateway: String, accountID: String) -> Bool {
+    static func addFirstWuMindSession(_ token: String, gateway: String, accountID: String, external: Bool) -> Bool {
         guard let session = WuMindGatewayCredential(gateway: gateway, accountID: accountID, token: token),
               let data = try? JSONEncoder().encode(session) else { return false }
-        var q = query(.wumindGatewayUserToken)
+        var q = query(external ? .wumindExternalSession : .wumindGatewayUserToken)
         q[kSecAttrSynchronizable as String] = false
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         q[kSecValueData as String] = data
         return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 
-    static func setWuMindGatewayUserToken(_ token: String, gateway: String, accountID: String) -> Bool {
+    static func setWuMindGatewayUserToken(_ token: String, gateway: String, accountID: String, external: Bool) -> Bool {
         guard let session = WuMindGatewayCredential(gateway: gateway, accountID: accountID, token: token),
               let data = try? JSONEncoder().encode(session) else { return false }
-        return setDeviceOnly(String(decoding: data, as: UTF8.self), for: .wumindGatewayUserToken)
+        return setDeviceOnly(String(decoding: data, as: UTF8.self), for: external ? .wumindExternalSession : .wumindGatewayUserToken)
     }
 
-    static func clearWuMindGatewayUserToken() {
-        _ = setDeviceOnly("", for: .wumindGatewayUserToken)
+    static func clearExternalWuMindSession() {
+        _ = setDeviceOnly("", for: .wumindExternalSession)
     }
 
     @MainActor
     static func migrateLegacyWuMindSession(savedGateway: String?, activeGateway: String, accountID: String) {
         guard let savedGateway, let address = try? WuMindGatewayConfiguration.address(savedGateway),
               address == (try? WuMindGatewayConfiguration.address(activeGateway)), !accountID.isEmpty else { return }
-        if let raw = get(.wumindGatewayUserToken) {
-            if raw.hasPrefix("wm_live_") {
-                _ = setWuMindGatewayUserToken(raw, gateway: address, accountID: accountID)
+        let appAccount = AppAccountManager.shared
+        if appAccount.accessRole != .externalUser {
+            if let raw = get(.wumindGatewayUserToken), raw.hasPrefix("wm_live_") {
+                _ = setWuMindGatewayUserToken(raw, gateway: address, accountID: accountID, external: false)
             }
             return
         }
-        let appAccount = AppAccountManager.shared
-        guard appAccount.accessRole == .externalUser,
-              appAccount.externalProfile?.wumindUserID == accountID,
-              let legacy = get(.externalAuthToken), legacy.hasPrefix("wm_ext_"),
-              setWuMindGatewayUserToken(legacy, gateway: address, accountID: accountID) else { return }
-        _ = setDeviceOnly("", for: .externalAuthToken)
+        // Only migrate a confirmed legacy external bearer. A guest cannot
+        // claim, overwrite or delete the internal credential on this device.
+        guard appAccount.externalProfile?.wumindUserID == accountID,
+              permitsWuMindRegistration(accountID: "", external: true) else { return }
+        if let raw = get(.wumindGatewayUserToken),
+           let previous = try? JSONDecoder().decode(WuMindGatewayCredential.self, from: Data(raw.utf8)),
+           let token = previous.token(for: address, accountID: accountID), token.hasPrefix("wm_ext_"),
+           addFirstWuMindSession(token, gateway: address, accountID: accountID, external: true) {
+            _ = setDeviceOnly("", for: .wumindGatewayUserToken)
+        } else if let legacy = get(.externalAuthToken), legacy.hasPrefix("wm_ext_"),
+                  addFirstWuMindSession(legacy, gateway: address, accountID: accountID, external: true) {
+            _ = setDeviceOnly("", for: .externalAuthToken)
+        }
     }
 
     static var hasUnboundWuMindGatewayAdminSecret: Bool {
@@ -276,10 +295,10 @@ enum Keychain {
     private static func isDeviceOnly(_ key: Key) -> Bool {
         switch key {
         case .deepSeekPlanAPIKey, .openAIChatAPIKey, .geminiChatAPIKey, .claudeChatAPIKey, .grokChatAPIKey,
-             .githubPAT, .wumindGatewayUserToken, .wumindGatewayAdminSecret, .externalAuthToken,
+             .githubPAT, .wumindGatewayUserToken, .wumindExternalSession, .wumindGatewayAdminSecret, .externalAuthToken,
              .volcengineArkAPIKey, .klingAPIKey, .klingAccessKey, .klingSecretKey,
              .douyinOpenID, .douyinAccessToken, .tripoAPIKey, .wumindPendingIAPQueue, .aihubmixAPIKey,
-             .workBuddyPlannerSession:
+             .workBuddyPlannerSession, .dutyHoursDeviceOwner:
             return true
         default: return false
         }
@@ -302,6 +321,43 @@ enum Keychain {
     }
 
     private static let legacyDutyOrigin = "duty.legacyCredential.origin.v1"
+
+    /// One device seed, never replaced on lock, read failure, or concurrent creation.
+    /// Only its per-service, per-department pseudonym leaves this method.
+    @MainActor
+    static func dutyHoursDeviceOwner(origin: String, department: String) throws -> String {
+        let failure = DutyHoursCollection.Failure.local
+        guard UIApplication.shared.isProtectedDataAvailable,
+              !origin.isEmpty, !department.isEmpty,
+              !origin.utf8.contains(0), !department.utf8.contains(0) else { throw failure }
+        var item = query(.dutyHoursDeviceOwner)
+        item[kSecAttrSynchronizable as String] = false
+        var lookup = item
+        lookup[kSecReturnData as String] = true
+        lookup[kSecReturnAttributes as String] = true
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        for attempt in 0...1 {
+            var result: AnyObject?
+            let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+            guard UIApplication.shared.isProtectedDataAvailable else { throw failure }
+            if status == errSecSuccess {
+                guard let attrs = result as? [String: Any],
+                      (attrs[kSecAttrAccessible as String] as? String) == (kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String),
+                      let seed = attrs[kSecValueData as String] as? Data, seed.count == 32 else { throw failure }
+                let context = ["duty-hours-device-v1", origin, department].joined(separator: "\u{0}")
+                let mac = HMAC<SHA256>.authenticationCode(for: Data(context.utf8), using: SymmetricKey(data: seed))
+                return mac.map { String(format: "%02x", $0) }.joined()
+            }
+            guard attempt == 0, status == errSecItemNotFound else { throw failure }
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            item[kSecValueData as String] = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+            guard UIApplication.shared.isProtectedDataAvailable else { throw failure }
+            let added = SecItemAdd(item as CFDictionary, nil)
+            guard added == errSecSuccess || added == errSecDuplicateItem else { throw failure }
+            // Read the durable winner in either case, never use an uncommitted candidate.
+        }
+        throw failure
+    }
 
     /// 旧版单一钥匙串项只留给升级前的自定义站点，不复制其内容，也不用于新版内置站。
     static func bindLegacyDutyOrigin(_ source: String) {
@@ -346,6 +402,7 @@ enum Keychain {
     }
 
     static func set(_ value: String, for key: Key) {
+        guard key != .dutyHoursDeviceOwner else { return }
         if isDeviceOnly(key) {
             _ = setDeviceOnly(value, for: key)
             return
@@ -447,6 +504,7 @@ enum Keychain {
     }
 
     static func get(_ key: Key) -> String? {
+        guard key != .dutyHoursDeviceOwner else { return nil }
         var q = query(key)
         if isDeviceOnly(key) { q[kSecAttrSynchronizable as String] = false }
         q[kSecReturnData as String] = true

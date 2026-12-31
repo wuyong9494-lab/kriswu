@@ -7,6 +7,16 @@ enum WuMindIdentityPolicy {
             && account.utf8.dropFirst(3).allSatisfy { (48...57).contains($0) }
     }
 
+    /// Empty is the roster boundary, nil means the active external profile
+    /// could not be restored. Older snapshots did not store a boundary.
+    static func matchesProfile(saved: String?, current: String?, savedID: String?,
+                               externalID: String?, legacyRole: String?) -> Bool {
+        guard let current else { return false }
+        if let saved { return current == saved }
+        if current.isEmpty { return legacyRole != "external" && legacyRole != "externalUser" }
+        return savedID?.isEmpty == false && savedID == externalID
+    }
+
     static func mayReconnect(savedID: String, requestedID: String, gateway: String, bundled: String?,
                              external: Bool, demo: Bool, busy: Bool) -> Bool {
         !external && !demo && !busy && !gateway.isEmpty && gateway == bundled && isWallet(requestedID)

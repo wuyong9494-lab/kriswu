@@ -16,6 +16,7 @@ private final class HoursDesk: ObservableObject {
     @Published var problem: String?
     @Published var share: Share?
     @Published var loaded = false
+    @Published var legacy = false
     @Published var table: Report?
     @Published var archive: ArchiveRequest?
     struct ArchiveRequest: Identifiable {
@@ -87,11 +88,13 @@ private final class HoursDesk: ObservableObject {
         invalidate()
         let loading = session
         guard workspace.hoursDepartmentID == department, workspace.app.dutyAdminLoginID != nil else { return }
+        #if !HOURS_CLOUDBASE_TRIAL
         guard !WuMindStore.shared.managedAccountID.isEmpty else { return }
+        #endif
         busy = true
         defer { if session == loading { busy = false } }
         do {
-            let client = try DutyHoursConnection(department: department, workspace: workspace)
+            let client = try DutyHoursConnection(department: department, workspace: workspace, legacy: legacy)
             guard await workspace.confirmHoursMembership(refresh: refresh) else {
                 if session == loading { lockForDepartmentRefresh() }
                 return
@@ -528,7 +531,7 @@ struct DutyHoursView: View {
     private var index: some View {
         List {
             VStack(alignment: .leading, spacing: 12) {
-                Label("工时填报", systemImage: "calendar.badge.clock")
+                Label(desk.legacy ? "原账号任务" : "工时填报", systemImage: "calendar.badge.clock")
                     .font(.title2.bold())
                 if desk.loaded && desk.tasks.isEmpty {
                     Text("本机暂无任务。直接导入原表开始收集，也可以先选历史月份。")
@@ -545,6 +548,14 @@ struct DutyHoursView: View {
             if desk.busy {
                 ProgressView(desk.loaded ? "正在核对原表…" : "正在验证权限…").hoursRow(20, vertical: 12)
             } else if !desk.loaded {
+                #if HOURS_CLOUDBASE_TRIAL
+                Button(desk.legacy ? "重新连接原账号任务" : "重新连接收表服务") {
+                    Task { await desk.load(department, workspace: workspace, refresh: true) }
+                }
+                .buttonStyle(HoursPrimary())
+                .accessibilityIdentifier("hours.access.retry")
+                .hoursRow(20, vertical: 12)
+                #else
                 let account = WuMindStore.shared.managedAccountID
                 let hasAccount = !account.isEmpty && !account.hasPrefix("WM-LOC-")
                 VStack(alignment: .leading, spacing: 12) {
@@ -576,7 +587,26 @@ struct DutyHoursView: View {
                 .hoursRow(20, vertical: 12)
                 HoursNotice(text: "不同账号的任务和原表分开保存。使用当前账号收表无需恢复旧账号。", icon: "lock")
                     .hoursRow(20, vertical: 8)
+                #endif
             }
+            #if HOURS_CLOUDBASE_TRIAL
+            if !desk.busy && (desk.legacy || DutyHoursFiles.hasLegacyDirectory(for: department) || (viewingHistory && WuMindIdentityPolicy.isWallet(WuMindStore.shared.managedAccountID))) {
+                Button {
+                    desk.legacy.toggle()
+                    desk.invalidate()
+                    viewingHistory = false
+                    historyMonth = nil
+                    pickerSession = nil
+                    openedMonth = nil
+                    Task { await desk.load(department, workspace: workspace) }
+                } label: {
+                    Label(desk.legacy ? "返回管理员收表" : "查看原内置账号任务", systemImage: "arrow.left.arrow.right")
+                        .frame(minHeight: 44)
+                }
+                .hoursRow(20, vertical: 4)
+                .accessibilityIdentifier("hours.legacy.switch")
+            }
+            #endif
             if desk.loaded {
                 Picker("浏览方式", selection: $viewingHistory) {
                     Text("全部任务").tag(false)
@@ -632,7 +662,7 @@ struct DutyHoursView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if desk.loaded {
+            if desk.loaded && !desk.legacy {
                 Button(action: importWorkbook) {
                     Label(emptyMonth.map { "导入 " + $0 + " 原表" } ??
                           (viewingHistory ? "导入其他月份原表" : "导入上级原表"), systemImage: "square.and.arrow.down")
@@ -761,6 +791,10 @@ struct DutyHoursView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .hoursAccountChanged)) { _ in
+            #if HOURS_CLOUDBASE_TRIAL
+            guard desk.legacy else { return }
+            desk.legacy = false
+            #endif
             desk.invalidate()
             pickerSession = nil
             pickerMonth = nil
@@ -820,10 +854,10 @@ struct HoursAdminUnlock: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Label("确认管理员身份", systemImage: "lock").font(.title2.bold())
-                Text("验证后才能查看本机工时和收表记录。")
+                Text("输入值班 App 管理员密码即可收表。")
                     .font(.subheadline).foregroundStyle(HoursInk.muted)
                 SecureField("值班 App 管理员密码", text: $password)
-                    .textContentType(.password).keyboardType(.numberPad)
+                    .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .padding(14).background(HoursInk.wash, in: RoundedRectangle(cornerRadius: 14))
                     .focused($editing)
                     .disabled(checking)
@@ -2410,7 +2444,7 @@ private struct HoursArchiveSheet: View {
             switch operation {
             case .restore(let url):
                 let value = try await Task.detached(priority: .userInitiated) {
-                    try DutyHoursFiles.restoreArchive(url, scope: client.scope, code: code)
+                    try DutyHoursFiles.restoreArchive(url, scope: client.archiveScope, code: code)
                 }.value
                 try client.validate()
                 guard request.id == desk.archive?.id, !Task.isCancelled else { throw CancellationError() }
@@ -2418,7 +2452,7 @@ private struct HoursArchiveSheet: View {
                 recovery = ""
             case .save(let item):
                 generated = try await Task.detached(priority: .userInitiated) {
-                    try DutyHoursFiles.archive(item, scope: client.scope, code: code)
+                    try DutyHoursFiles.archive(item, scope: client.scope, archiveScope: client.archiveScope, code: code)
                 }.value
             case .extract(let file, let original):
                 generated = try await Task.detached(priority: .userInitiated) {

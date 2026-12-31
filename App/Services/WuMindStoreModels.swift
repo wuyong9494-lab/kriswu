@@ -746,6 +746,7 @@ struct WuMindDiskSnapshot: Codable, Sendable {
     var channel: WuMindChannel?
     var gatewayBaseURL: String?
     var managedAccountID: String?
+    var managedExternalProfileID: String?
     var managedBalanceYuan: Double?
     var managedSelectedModelID: String?
     var managedConfig: WuMindCommercialConfig?

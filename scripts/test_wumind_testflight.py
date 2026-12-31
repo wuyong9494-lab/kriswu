@@ -26,6 +26,18 @@ class TestArchivePreflight(unittest.TestCase):
         self.assertIn(f'ShiftReminder {flight.VERSION} ($NEXT_BUILD)', workflow)
         self.assertTrue((root / "scripts/wumind_testing_notes.txt").read_text().startswith(f"Yong {flight.VERSION} "))
 
+    def test_testflight_requires_confirmed_duty_login_and_legacy_access(self):
+        env = dict(self.env, WUMIND_TEST_GATEWAY_URL=flight.TEST_ORIGIN, REQUIRE_DUTY_ADMIN="true")
+        def check(result):
+            flight.verify_test_worker(env, Mock(side_effect=[self.health, self.config, result]))
+        check(dict(organizerPolicy=flight.ENROLLED_POLICY, dutyAdmin=True))
+        for mode in (flight.GATEWAY_ADMIN_POLICY, flight.ENROLLED_POLICY, None):
+            for available in (None,False,"true",1):
+                with self.assertRaises(flight.FlightError):
+                    check(dict(organizerPolicy=mode, dutyAdmin=available))
+        with self.assertRaises(flight.FlightError):
+            check(dict(organizerPolicy=flight.GATEWAY_ADMIN_POLICY, dutyAdmin=True))
+
     def test_worker_check_never_guesses_a_domain_or_prints_the_url(self):
         for url in ("", self.base, f"https://{flight.RELEASE_HOST}",
                     "https://wumind-bulling-gateway-test.fixture.edu", flight.TEST_ORIGIN + "/admin-api"):

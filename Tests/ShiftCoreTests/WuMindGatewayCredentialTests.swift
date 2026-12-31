@@ -2,6 +2,26 @@ import XCTest
 @testable import ShiftCore
 
 final class WuMindGatewayCredentialTests: XCTestCase {
+    func testRecoveryCandidateIsAnInternalWalletFromThisGatewayOnly() throws {
+        let id = "WM-123456"
+        let address = "https://gateway.example/test"
+        func recovered(_ account: String, _ marker: String, at target: String = "https://gateway.example/test") throws -> String? {
+            let credential = try XCTUnwrap(WuMindGatewayCredential(gateway: address, accountID: account, token: marker))
+            let saved = try JSONEncoder().encode(credential)
+            return try JSONDecoder().decode(WuMindGatewayCredential.self, from: saved).rosterCandidate(for: target)
+        }
+        XCTAssertEqual(try recovered(id, "wm_live_fixture", at: "https://GATEWAY.example:443/test/"), id)
+        XCTAssertNil(try recovered(id, "wm_live_fixture", at: "https://gateway.example/production"))
+        XCTAssertNil(try recovered(id, "wm_live_fixture", at: "https://other.example/test"))
+        XCTAssertNil(try recovered(id, "wm_live_fixture", at: ""))
+        for marker in ["wm_ext_fixture", "wm_live_", "unknown"] {
+            XCTAssertNil(try recovered(id, marker))
+        }
+        for account in ["WM-LOC-123456", "WM-12345", "WM-abcdef", "guest"] {
+            XCTAssertNil(try recovered(account, "wm_live_fixture"))
+        }
+    }
+
     func testAutomaticRegistrationRequiresBothFreshIdentityAndMissingKeychainItem() {
         for account in ["", "WM-LOC-123456"] {
             XCTAssertTrue(WuMindGatewayCredential.permitsFirstRegistration(accountID: account, slotIsMissing: true))

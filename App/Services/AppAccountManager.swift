@@ -111,6 +111,7 @@ final class AppAccountManager: ObservableObject {
 
     func enterLocalExternalMode(nickname: String = "外部体验用户") {
         loginAttempt = nil
+        guard !WuMindStore.shared.needsProtectedStoreReload else { return }
         let clean = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = ExternalUserProfile(
             id: externalProfile?.id ?? "EXT-LOCAL-\(String(UUID().uuidString.prefix(6)))",
@@ -128,13 +129,17 @@ final class AppAccountManager: ObservableObject {
 
     func signOutExternal(returnToRosterOnboarding: Bool = false) {
         loginAttempt = nil
+        guard accessRole == .externalUser else { return }
+        let wallet = WuMindStore.shared
+        wallet.saveNow()
+        Keychain.clearExternalWuMindSession()
         _ = Keychain.setExternalAuthToken("")
         externalProfile = nil
         UserDefaults.standard.removeObject(forKey: Self.profileStorageKey)
         accessRole = .rosterMember
         UserDefaults.standard.set(AppUserAccessRole.rosterMember.rawValue, forKey: Self.roleStorageKey)
         // Strictly wipe Account A's in-memory conversations, projects, attachments & credentials on shared devices!
-        WuMindStore.shared.signOutCurrentAccount()
+        wallet.signOutCurrentAccount()
         if returnToRosterOnboarding {
             AppStore.shared.settings.onboardingDone = false
         }
@@ -198,11 +203,11 @@ final class AppAccountManager: ObservableObject {
 
     private func finishGatewayLogin(_ wire: AuthResultWire, gateway: String, attempt: UUID) throws {
         let store = WuMindStore.shared
-        guard wire.ok, let wallet = wire.user.wumindUserID, !wallet.isEmpty, !wire.sessionToken.isEmpty,
+        guard !store.needsProtectedStoreReload, wire.ok, let wallet = wire.user.wumindUserID, !wallet.isEmpty, !wire.sessionToken.isEmpty,
               loginAttempt == attempt, store.gatewayBaseURL == gateway else {
             throw ExternalAuthError.serverMessage("登录配置已更改或会话无效，请重新登录。")
         }
-        guard Keychain.setWuMindGatewayUserToken(wire.sessionToken, gateway: store.gatewayBaseURL, accountID: wallet) else {
+        guard Keychain.setWuMindGatewayUserToken(wire.sessionToken, gateway: store.gatewayBaseURL, accountID: wallet, external: true) else {
             throw ExternalAuthError.serverMessage("系统钥匙串无法保存登录会话，请解锁后重试。")
         }
         loginAttempt = nil
@@ -212,7 +217,18 @@ final class AppAccountManager: ObservableObject {
     }
 
     private func applyExternalSession(profile: ExternalUserProfile) {
-        let previousOwner = WuMindStore.shared.activeStorageOwnerID
+        let store = WuMindStore.shared
+        store.saveNow()
+        #if HOURS_CLOUDBASE_TRIAL
+        if let activeLogin = AppStore.shared.dutyAdminLoginID { AppStore.shared.expireHoursLogin(activeLogin) }
+        #endif
+        let previousOwner = store.activeStorageOwnerID
+        let switched = accessRole != .externalUser || externalProfile?.id != profile.id
+        if switched {
+            store.invalidateManagedSession()
+            store.registeredDisplayName = ""
+            store.registeredRole = ""
+        }
         externalProfile = profile
         if let encoded = try? JSONEncoder().encode(profile) {
             UserDefaults.standard.set(encoded, forKey: Self.profileStorageKey)
@@ -221,10 +237,11 @@ final class AppAccountManager: ObservableObject {
         UserDefaults.standard.set(AppUserAccessRole.externalUser.rawValue, forKey: Self.roleStorageKey)
         AppStore.shared.settings.onboardingDone = true
         syncSharedAccessBoundary()
-        if let wm = profile.wumindUserID, !wm.isEmpty, WuMindStore.shared.managedAccountID != wm {
-            WuMindStore.shared.managedAccountID = wm
+        if switched || profile.wumindUserID != nil {
+            store.managedAccountID = profile.wumindUserID ?? ""
         }
-        if WuMindStore.shared.currentStorageOwnerID != previousOwner {
+        store.saveSettingsOnly()
+        if switched || store.currentStorageOwnerID != previousOwner {
             WuMindStore.shared.reloadForCurrentAccount()
         } else {
             WuMindWorksStore.shared.reloadForCurrentAccount()

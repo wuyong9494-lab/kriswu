@@ -2,6 +2,25 @@ import XCTest
 @testable import ShiftCore
 
 final class WuMindIdentityPolicyTests: XCTestCase {
+    func testIdentityBoundarySurvivesUpgradeAndNeverReusesTheOtherProfilesWallet() {
+        func valid(_ saved: String?, _ current: String?, role: String = "internal_duty",
+                   linked: String? = nil) -> Bool {
+            WuMindIdentityPolicy.matchesProfile(saved: saved, current: current, savedID: "WM-123456",
+                                                externalID: linked, legacyRole: role)
+        }
+        XCTAssertTrue(valid(nil, ""))
+        XCTAssertTrue(valid("", ""))
+        XCTAssertFalse(valid(nil, "", role: "external"))
+        XCTAssertFalse(valid(nil, "guest"))
+        XCTAssertTrue(valid(nil, "ext-a", role: "external", linked: "WM-123456"))
+        XCTAssertFalse(valid(nil, "ext-a", role: "external", linked: "WM-654321"))
+        XCTAssertTrue(valid("ext-a", "ext-a"))
+        XCTAssertFalse(valid("ext-a", "ext-b"))
+        XCTAssertFalse(valid("ext-a", ""))
+        XCTAssertFalse(valid("", "ext-a"))
+        XCTAssertFalse(valid(nil, nil))
+    }
+
     func testReconnectOnlyKnownGatewayAndOwner() {
         func allowed(_ saved: String = "", _ account: String = "WM-000007", bundled: String? = "test",
                      external: Bool = false, demo: Bool = false, busy: Bool = false) -> Bool {

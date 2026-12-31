@@ -61,9 +61,10 @@ extension WuMindStore {
     /// flushes current account data to its own isolated file, wipes credentials and ALL in-memory
     /// conversations/projects/attachments/memories, and switches cleanly to a fresh empty scope.
     func signOutCurrentAccount() {
-        saveNow()
+        // The outgoing profile has been saved before changing the App role.
+        saveTask?.cancel()
+        saveTask = nil
         clearInMemoryPrivateState()
-        Keychain.clearWuMindGatewayUserToken()
         if managedAccountID.isEmpty { invalidateManagedSession() }
         managedAccountID = ""
         registeredDisplayName = ""
@@ -159,9 +160,15 @@ extension WuMindStore {
         let bundled = WuMindGatewayConfiguration.bundledAddress()
         gatewayBaseURL = WuMindGatewayConfiguration.resolvedAddress(saved: priorGateway, bundled: bundled) ?? ""
         inactiveSavedGateway = gatewayBaseURL.isEmpty ? priorGateway : nil
-        let sameEnvironment = priorGateway == gatewayBaseURL || gatewayBaseURL.isEmpty
+        let identity = AppAccountManager.shared
+        let external = identity.accessRole == .externalUser
+        let boundary = external ? identity.externalProfile?.id : ""
+        let sameProfile = WuMindIdentityPolicy.matchesProfile(
+            saved: snapshot.managedExternalProfileID, current: boundary, savedID: snapshot.managedAccountID,
+            externalID: identity.externalProfile?.wumindUserID, legacyRole: snapshot.registeredRole)
+        let sameEnvironment = sameProfile && (priorGateway == gatewayBaseURL || gatewayBaseURL.isEmpty)
         let localProfile = snapshot.managedAccountID?.hasPrefix("WM-LOC-") == true
-        managedAccountID = sameEnvironment || localProfile ? (snapshot.managedAccountID ?? "") : ""
+        managedAccountID = sameEnvironment || (sameProfile && localProfile) ? (snapshot.managedAccountID ?? "") : ""
         Keychain.migrateLegacyWuMindSession(savedGateway: snapshot.gatewayBaseURL, activeGateway: gatewayBaseURL, accountID: managedAccountID)
         managedBalanceYuan = sameEnvironment ? snapshot.managedBalanceYuan : nil
         managedSelectedModelID = sameEnvironment ? (snapshot.managedSelectedModelID ?? "") : ""
@@ -182,21 +189,34 @@ extension WuMindStore {
         agentModeEnabled = snapshot.agentModeEnabled ?? preferences.agentEnabledByDefault
         providerVerifications = snapshot.providerVerifications ?? [:]
         modelSmokeRecords = snapshot.modelSmokeRecords ?? [:]
-        registeredDisplayName = snapshot.registeredDisplayName ?? ""
-        registeredRole = snapshot.registeredRole ?? ""
+        registeredDisplayName = sameProfile ? (snapshot.registeredDisplayName ?? "") : ""
+        registeredRole = sameProfile ? (snapshot.registeredRole ?? "") : ""
         if sameEnvironment, let savedCatalog = snapshot.managedCatalogModels, !savedCatalog.isEmpty {
             managedCatalogModels = savedCatalog
         }
     }
 
     func loadAccountPrivateState(for ownerID: String) {
+        needsProtectedPrivateReload = true
+        guard !needsProtectedStoreReload, UIApplication.shared.isProtectedDataAvailable else { return }
         // Ensure any queued background disk write finishes before reading on account switch/reload.
         saveIOQueue.sync {}
-        guard let url = try? Self.accountStorageURL(ownerID: ownerID, create: false),
-              let data = try? Data(contentsOf: url),
-              let priv = try? JSONDecoder().decode(WuMindAccountPrivateSnapshot.self, from: data) else {
-            let partition = threadPartition
-            saveIOQueue.sync { partition.reset() }
+        let url: URL
+        let priv: WuMindAccountPrivateSnapshot
+        do {
+            url = try Self.accountStorageURL(ownerID: ownerID, create: false)
+            guard let snapshot = try WuMindProtectedSnapshot.read(
+                WuMindAccountPrivateSnapshot.self, at: url,
+                available: { UIApplication.shared.isProtectedDataAvailable }
+            ) else {
+                let partition = threadPartition
+                saveIOQueue.sync { partition.reset() }
+                needsProtectedPrivateReload = false
+                return
+            }
+            priv = snapshot
+        } catch {
+            // This owner's unreadable history must never be replaced by an empty snapshot.
             return
         }
         let partition = threadPartition
@@ -205,6 +225,9 @@ extension WuMindStore {
         let partitioned: [WuMindConversation] = saveIOQueue.sync {
             partition.load(index: index, directory: threadsDir)
         }
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        // A locked or damaged thread must not disappear from the committed index on autosave.
+        needsProtectedPrivateReload = index.map { $0.threadIDs.count != partitioned.count } ?? false
         if index != nil {
             conversations = partitioned
         } else {
@@ -224,37 +247,37 @@ extension WuMindStore {
     }
 
     func load() {
-        // 1. Load device-level settings from settings.json if present
-        if let sURL = try? Self.settingsURL(create: false),
-           let sData = try? Data(contentsOf: sURL),
-           let sSnap = try? JSONDecoder().decode(WuMindDiskSnapshot.self, from: sData) {
-            applySettings(from: sSnap)
-            let owner = currentStorageOwnerID
-            activeStorageOwnerID = owner
-            WuMindAccountScopeRegistry.shared.setActiveOwner(owner, broadcast: false)
-            loadAccountPrivateState(for: owner)
+        needsProtectedStoreReload = true
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        let legacyURL: URL
+        let source: WuMindProtectedSnapshot.Source<WuMindDiskSnapshot>
+        do {
+            legacyURL = try Self.legacySharedStorageURL(create: false)
+            source = try WuMindProtectedSnapshot.startup(
+                WuMindDiskSnapshot.self, settings: Self.settingsURL(create: false), legacy: legacyURL,
+                available: { UIApplication.shared.isProtectedDataAvailable }
+            )
+        } catch {
+            // Locked, unreadable or malformed settings are not evidence of a new installation.
             return
         }
 
-        // 2. One-time safe migration from legacy single-file conversations.json into original owner's isolated folder
-        guard let legacyURL = try? Self.legacySharedStorageURL(create: false),
-              let data = try? Data(contentsOf: legacyURL),
-              let legacy = try? JSONDecoder().decode(WuMindDiskSnapshot.self, from: data) else {
-            activeStorageOwnerID = currentStorageOwnerID
-            WuMindAccountScopeRegistry.shared.setActiveOwner(activeStorageOwnerID, broadcast: false)
-            return
+        switch source {
+        case .current(let settings), .legacy(let settings): applySettings(from: settings)
+        case .missing: break
         }
-        applySettings(from: legacy)
-        // A legacy single-file history belongs to the original account even across build editions.
-        if let original = legacy.managedAccountID, !original.isEmpty, original != managedAccountID {
-            activeStorageOwnerID = currentStorageOwnerID
-            WuMindAccountScopeRegistry.shared.setActiveOwner(activeStorageOwnerID, broadcast: false)
-            loadAccountPrivateState(for: activeStorageOwnerID)
-            return
-        }
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        needsProtectedStoreReload = false
         let owner = currentStorageOwnerID
         activeStorageOwnerID = owner
         WuMindAccountScopeRegistry.shared.setActiveOwner(owner, broadcast: false)
+        // A legacy single-file history belongs to the original account even across build editions.
+        guard case .legacy(let legacy) = source,
+              (legacy.managedAccountID ?? "").isEmpty || legacy.managedAccountID == managedAccountID else {
+            loadAccountPrivateState(for: owner)
+            return
+        }
+        needsProtectedPrivateReload = false
         conversations = legacy.conversations
         projects = legacy.projects ?? []
         activeProjectID = legacy.activeProjectID
@@ -267,8 +290,23 @@ extension WuMindStore {
         saveNow(migratingLegacyURL: legacyURL)
     }
 
+    /// Recover only a blocked read, never reload a healthy session over unsaved edits.
+    func retryProtectedStoreLoadIfNeeded() {
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        if needsProtectedStoreReload {
+            load()
+            guard !needsProtectedStoreReload else { return }
+            rebuildManagedCatalogCache()
+            WuMindAccountScopeRegistry.shared.setActiveOwner(activeStorageOwnerID, broadcast: true)
+            WuMindWorksStore.shared.reloadForCurrentAccount()
+        } else if needsProtectedPrivateReload, activeStorageOwnerID == currentStorageOwnerID {
+            loadAccountPrivateState(for: activeStorageOwnerID)
+        }
+    }
+
     func scheduleSave() {
         saveTask?.cancel()
+        guard !needsProtectedStoreReload else { return }
         saveTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
@@ -296,6 +334,8 @@ extension WuMindStore {
             channel: channel,
             gatewayBaseURL: inactiveSavedGateway ?? gatewayBaseURL,
             managedAccountID: managedAccountID,
+            managedExternalProfileID: AppAccountManager.shared.accessRole == .externalUser
+                ? AppAccountManager.shared.externalProfile?.id : "",
             managedBalanceYuan: managedBalanceYuan,
             managedSelectedModelID: managedSelectedModelID,
             managedConfig: managedConfig,
@@ -318,6 +358,7 @@ extension WuMindStore {
     }
 
     func saveSettingsOnly() {
+        guard !needsProtectedStoreReload, UIApplication.shared.isProtectedDataAvailable else { return }
         let settingsSnap = makeSettingsSnapshot()
         guard let sURL = try? Self.settingsURL(create: true) else { return }
         saveIOQueue.async {
@@ -328,7 +369,9 @@ extension WuMindStore {
     }
 
     func saveNow(migratingLegacyURL: URL? = nil) {
+        guard !needsProtectedStoreReload, UIApplication.shared.isProtectedDataAvailable else { return }
         if migratingLegacyURL == nil { saveSettingsOnly() }
+        guard !needsProtectedPrivateReload else { return }
 
         // Snapshot in-flight streaming buffers to disk safely without mutating `@Published conversations`.
         var conversationsToSave = conversations

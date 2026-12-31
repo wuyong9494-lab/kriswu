@@ -513,6 +513,9 @@ final class AppStore: ObservableObject {
         flushSave(wait: true)   // 先把还没写的真实数据存好，进了演示就不再写
         UserDefaults.standard.set(true, forKey: Self.demoKey)
         roleAttempt = UUID()
+        #if HOURS_CLOUDBASE_TRIAL
+        dutyHoursSession = nil
+        #endif
         dutyAdminLoginID = nil
         role = .admin
         loadDemoData()
@@ -521,6 +524,9 @@ final class AppStore: ObservableObject {
     /// 退出演示：从手机上重新读回真实数据
     func exitDemo() {
         roleAttempt = UUID()
+        #if HOURS_CLOUDBASE_TRIAL
+        dutyHoursSession = nil
+        #endif
         dutyAdminLoginID = nil
         isRestoringPersistedState = true
         defer { isRestoringPersistedState = false }
@@ -895,22 +901,36 @@ final class AppStore: ObservableObject {
 
     // Restoring the last selected role from preferences must never unlock private workbooks.
     @Published private(set) var dutyAdminLoginID: UUID?
+    #if HOURS_CLOUDBASE_TRIAL
+    private(set) var dutyHoursSession: DutyHoursPasswordSession?
+    func expireHoursLogin(_ id: UUID) {
+        guard dutyAdminLoginID == id else { return }
+        dutyHoursSession = nil
+        dutyAdminLoginID = nil
+    }
+    #endif
     private var roleAttempt = UUID()
 
     /// 以管理者或管理员身份登录；密码不对返回 false
     func login(password: String, as role: UserRole) async -> Bool {
         let attempt = UUID()
         roleAttempt = attempt
-        guard await RoleAuth.verify(password, as: role), roleAttempt == attempt,
+        guard let login = await RoleAuth.authenticate(password, as: role), roleAttempt == attempt,
               !Task.isCancelled else { return false }
-        setRole(role)
+        setRole(role, login: login)
         return true
     }
 
     func logout() { setRole(.user) }
 
-    private func setRole(_ r: UserRole) {
+    private func setRole(_ r: UserRole, login: RoleAuth.Login? = nil) {
         roleAttempt = UUID()
+        #if HOURS_CLOUDBASE_TRIAL
+        dutyHoursSession = nil
+        if r == .admin, !Self.isDemo, let credential = login?.hoursCredential {
+            dutyHoursSession = DutyHoursPasswordSession(credential: credential)
+        }
+        #endif
         dutyAdminLoginID = r == .admin && !Self.isDemo ? UUID() : nil
         let wasManager = role == .manager
         role = r

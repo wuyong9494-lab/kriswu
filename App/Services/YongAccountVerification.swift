@@ -4,6 +4,25 @@ import CryptoKit
 
 @MainActor
 extension WuMindStore {
+    private func mayReconnectRoster(_ id: String) -> Bool {
+        !needsProtectedStoreReload && WuMindIdentityPolicy.mayReconnect(
+            savedID: managedAccountID, requestedID: id,
+            gateway: gatewayBaseURL, bundled: WuMindGatewayConfiguration.bundledAddress(),
+            external: AppAccountManager.shared.isExternalRestricted, demo: AppStore.isDemo,
+            busy: isGenerating || isSyncingCloud
+        )
+    }
+
+    /// This candidate is never displayed before device and gateway verification.
+    var reconnectableRosterID: String? {
+        guard !needsProtectedStoreReload, !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
+              managedAccountID.isEmpty || managedAccountID.hasPrefix("WM-LOC-"),
+              gatewayBaseURL == WuMindGatewayConfiguration.bundledAddress(),
+              let id = Keychain.wuMindRosterCandidate(for: gatewayBaseURL),
+              mayReconnectRoster(id) else { return nil }
+        return id
+    }
+
     /// This action never calls ensureManagedAccount, charges a model or writes a credential.
     func verifyExistingWallet() async throws {
         let id = managedAccountID
@@ -26,10 +45,7 @@ extension WuMindStore {
         func validate() throws {
             try Task.checkCancellation()
             guard generation == managedSessionID, owner == currentStorageOwnerID, gateway == gatewayBaseURL,
-                  WuMindIdentityPolicy.mayReconnect(savedID: managedAccountID, requestedID: id,
-                    gateway: gateway, bundled: WuMindGatewayConfiguration.bundledAddress(),
-                    external: AppAccountManager.shared.isExternalRestricted, demo: AppStore.isDemo,
-                    busy: isGenerating || isSyncingCloud)
+                  mayReconnectRoster(id)
             else { throw WuMindGatewayClient.GatewayError.unauthorized }
         }
         try validate()

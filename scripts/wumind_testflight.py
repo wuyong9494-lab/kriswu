@@ -100,8 +100,11 @@ def check_anonymous_access():
         raise FlightError("Cannot verify anonymous hours rejection.") from None
 
 
-def verify_organizer_policy(fetch=read_json, expected=None):
-    mode = fetch(TEST_ORIGIN + "/v1/hours/ready").get("organizerPolicy")
+def verify_organizer_policy(fetch=read_json, expected=None, *, require_duty=False):
+    result = fetch(TEST_ORIGIN + "/v1/hours/ready")
+    mode = result.get("organizerPolicy")
+    if require_duty and (result.get("dutyAdmin") is not True or mode != ENROLLED_POLICY):
+        raise FlightError("Testing hours administrator sign-in is not ready.")
     if mode not in (ENROLLED_POLICY, GATEWAY_ADMIN_POLICY) or (expected is not None and expected != mode):
         raise FlightError("The test Worker has no matching active hours organizer policy.")
     if mode == GATEWAY_ADMIN_POLICY:
@@ -114,7 +117,7 @@ def verify_test_worker(env, fetch=read_json, expected=None):
     if base != TEST_ORIGIN:
         raise FlightError("The configured Worker needs independent confirmation before a network check.")
     check_gateway(env, fetch)
-    verify_organizer_policy(fetch, expected)
+    verify_organizer_policy(fetch, expected, require_duty=env.get("REQUIRE_DUTY_ADMIN") == "true")
 
 
 def check_archive(env, path):

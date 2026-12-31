@@ -25,6 +25,14 @@ struct WuMindGatewayCredential: Codable {
               (try? WuMindGatewayConfiguration.address(address)) == gateway else { return nil }
         return token
     }
+
+    /// A candidate for device authentication only. Never a grant to open the wallet.
+    func rosterCandidate(for address: String) -> String? {
+        guard WuMindIdentityPolicy.isWallet(accountID),
+              let bearer = token(for: address, accountID: accountID),
+              bearer.hasPrefix("wm_live_"), bearer.count > "wm_live_".count else { return nil }
+        return accountID
+    }
 }
 
 /// Transient only. Never persist or log a request or its bearer.

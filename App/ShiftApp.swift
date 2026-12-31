@@ -27,6 +27,7 @@ struct ShiftApp: App {
             switch phase {
             case .active:
                 guard !AppStore.isDemo else { break }
+                WuMindStore.shared.retryProtectedStoreLoadIfNeeded()
                 // 微信连发数传计划切回本 App 的瞬间（无论在微信里停留多久）：避让 4 秒再做后台同步与磁盘整理，绝不抢占主线程导致下一家弹窗卡顿
                 if ActivityShare.hasActiveSession {
                     ActivityShare.suppressForegroundRefreshUntil = max(
@@ -85,6 +86,9 @@ struct ShiftApp: App {
             if !restricted {
                 await AppStore.shared.backgroundRefresh()
             }
+            guard await MainActor.run(body: {
+                UIApplication.shared.isProtectedDataAvailable && !WuMindStore.shared.needsProtectedStoreReload
+            }) else { return }
             await WuMindStore.shared.runDueScheduledTasksIfNeeded()
             await WuMindAgentCoordinator.shared.runBackgroundMonitorsIfDue()
         }
@@ -123,6 +127,12 @@ struct ShiftApp: App {
 
 // 通知的回调系统在主线程调（@preconcurrency：按主线程的代码对待）
 final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate {
+    @MainActor
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        guard !AppStore.isDemo else { return }
+        WuMindStore.shared.retryProtectedStoreLoadIfNeeded()
+    }
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
