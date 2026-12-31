@@ -1,5 +1,10 @@
 import SwiftUI
 
+// Keep destinations attached to the stack even when an offscreen card is recycled.
+private enum TodayMetricRoute: Hashable {
+    case month, rest, radar
+}
+
 struct TodayView: View {
     var onReturnHome: (() -> Void)? = nil
     var onOpenSite: (() -> Void)? = nil
@@ -29,14 +34,16 @@ struct TodayView: View {
                 let today = currentDay
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: DS.Space.m) {
+                        TodaySections {
+                            TimelineView(.everyMinute) { DateHeader(date: $0.date) }
+                                .id("today.top")
+                            DutyMissionLinks()
                             TimelineView(.everyMinute) { context in
                                 TodaySummary(now: context.date, wide: wide, onLogin: { loggingIn = true }) { day in
                                     Haptics.tap()
                                     editing = day
                                 }
                             }
-                            .id("today.top")
                             NoticeChangeCard()
                             let hidden = Set(store.settings.hiddenTodayCards)
                             ForEach(store.settings.todayCards.filter { !hidden.contains($0.rawValue) }) { card in
@@ -72,7 +79,16 @@ struct TodayView: View {
                         let nowDay = DayKey.today
                         if currentDay != nowDay { currentDay = nowDay }
                     }
-                    .appBackground()
+                    // RootDutyWorkspaceView already reserves the bottom bar with safeAreaInset.
+                    // Measuring it a second time during a push can repeatedly resize the grid.
+                    .background(AppBackground())
+                }
+            }
+            .navigationDestination(for: TodayMetricRoute.self) { route in
+                switch route {
+                case .month: WorkloadView()
+                case .rest: RestTrendView()
+                case .radar: DutyForecastView()
                 }
             }
             .refreshable {
@@ -89,6 +105,7 @@ struct TodayView: View {
                 ToastCenter.shared.show(store.settings.lastSyncMessage ?? (ok ? "已同步" : "同步失败"),
                                         style: ok ? .success : .error)
             }
+            .navigationDestination(for: DutyMissionRoute.self) { $0.destination }
             .navigationTitle("")
             .observeTabRootNavigationDepth(tabID: "today")
             .navigationBarTitleDisplayMode(.inline)
@@ -151,6 +168,21 @@ struct TodayView: View {
     }
 }
 
+/// In large type one card may span several screens. Avoid estimating its height
+/// while the navigation transition changes the available safe area.
+private struct TodaySections<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(spacing: DS.Space.m, content: content)
+        } else {
+            LazyVStack(spacing: DS.Space.m, content: content)
+        }
+    }
+}
+
 /// 首页各处使用相同的时间与交接窗口，避免跨日或交班瞬间显示不同班次。
 private struct TodaySummary: View {
     @EnvironmentObject private var store: AppStore
@@ -200,8 +232,6 @@ private struct TodaySummary: View {
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.m))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
         VStack(spacing: DS.Space.m) {
-            DateHeader(date: now)
-            DutyMissionLinks()
             ScheduleReviewLink()
             TodayAlerts(stale: store.syncLooksBroken || (store.canSync && store.settings.syncState?.isFailure == true), onLogin: onLogin)
             layout {
@@ -798,26 +828,35 @@ private struct MonthKPIStrip: View {
 
         let available = width - 2 * DS.Space.xs
         let count = available >= 4 * itemWidth ? 4 : (available >= 2 * itemWidth ? 2 : 1)
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: count)
-        LazyVGrid(columns: columns, spacing: DS.Space.m) {
-            NavigationLink { WorkloadView() } label: {
-                kpiCell(value: me.map { String($0.workDays) } ?? "—", unit: "天", label: "本月工作量")
+        // Four fixed cells. Keep navigation sources mounted even if the bottom
+        // row is close to the tab bar when the transition starts.
+        let layout = count == 1 ? AnyLayout(VStackLayout(spacing: DS.Space.m))
+                                : AnyLayout(HStackLayout(spacing: 0))
+        let rows = count == 4 ? AnyLayout(HStackLayout(spacing: 0))
+                              : AnyLayout(VStackLayout(spacing: DS.Space.m))
+        rows {
+            layout {
+                NavigationLink(value: TodayMetricRoute.month) {
+                    kpiCell(value: me.map { String($0.workDays) } ?? "—", unit: "天", label: "本月工作量")
+                }
+                .accessibilityIdentifier("today.metrics.work")
+                NavigationLink(value: TodayMetricRoute.month) {
+                    kpiCell(value: me.map { String($0.dutyDays) } ?? "—", unit: "次", label: "本月遥测")
+                }
+                .accessibilityIdentifier("today.metrics.duty")
             }
-            .accessibilityIdentifier("today.metrics.work")
-            NavigationLink { WorkloadView() } label: {
-                kpiCell(value: me.map { String($0.dutyDays) } ?? "—", unit: "次", label: "本月遥测")
+            layout {
+                NavigationLink(value: TodayMetricRoute.rest) {
+                    kpiCell(value: rest.map(String.init) ?? "—", unit: "天", label: "待休余额",
+                            color: (rest ?? 0) < 0 ? DS.Palette.danger : DS.Palette.textPrimary)
+                }
+                .accessibilityIdentifier("today.metrics.rest")
+                NavigationLink(value: TodayMetricRoute.radar) {
+                    kpiCell(value: nextDutyShort, unit: "", label: "下次遥测",
+                            color: DS.Palette.accent.blended(with: DS.Palette.textPrimary, 0.25))
+                }
+                .accessibilityIdentifier("today.metrics.next")
             }
-            .accessibilityIdentifier("today.metrics.duty")
-            NavigationLink { RestTrendView() } label: {
-                kpiCell(value: rest.map(String.init) ?? "—", unit: "天", label: "待休余额",
-                        color: (rest ?? 0) < 0 ? DS.Palette.danger : DS.Palette.textPrimary)
-            }
-            .accessibilityIdentifier("today.metrics.rest")
-            NavigationLink { DutyForecastView() } label: {
-                kpiCell(value: nextDutyShort, unit: "", label: "下次遥测",
-                        color: DS.Palette.accent.blended(with: DS.Palette.textPrimary, 0.25))
-            }
-            .accessibilityIdentifier("today.metrics.next")
         }
         .buttonStyle(PressableStyle())
         .padding(.vertical, DS.Space.xs)
@@ -1381,6 +1420,7 @@ struct ManagerHomeView: View {
                 guard !Task.isCancelled else { return }
                 ToastCenter.shared.show(store.settings.lastSyncMessage ?? (ok ? "已同步" : "同步失败"), style: ok ? .success : .error)
             }
+            .navigationDestination(for: DutyMissionRoute.self) { $0.destination }
             .navigationTitle("")
             .observeTabRootNavigationDepth(tabID: "today")
             .navigationBarTitleDisplayMode(.inline)

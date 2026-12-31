@@ -529,6 +529,15 @@ def inventory():
                 title = LABELS.get(view,view) or (binding[1] if binding else None) or (clean_text(label[1]) if label else KINDS[kind])
             else:
                 title = (clean_text(label[1]) if label else None) or view or (binding[1] if binding else KINDS[kind])
+            # Value-based navigation links keep their destination outside the card.
+            if kind == 'NavigationLink' and re.match(r'\(value: (?:DutyMission|TodayMetric)Route\.', expr):
+                caption = re.search(r'(?:entry\(|label: )"([^"]+)"', expr)
+                if caption:
+                    title = caption[1]
+            if kind == 'navigationDestination' and expr.startswith('(for: DutyMissionRoute.'):
+                title = '值班任务入口'
+            if kind == 'navigationDestination' and expr.startswith('(for: TodayMetricRoute.'):
+                title = '本月数字与遥测雷达'
             if parent(m.start()) in ('DutyHoursView','HoursDetail'):
                 for key,caption in [('desk.preview','核对填报任务'),('desk.breakdown','项目明细'),('desk.share','系统分享'),
                                     ('$pickingTrial','打开微信试填汇总（仅 Testing）'),('$picking','导入上级原表'),

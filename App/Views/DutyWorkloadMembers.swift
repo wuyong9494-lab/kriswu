@@ -8,7 +8,7 @@ struct DutyWorkloadOrder {
     var ascending = false
     var pinMe = false
 
-    var title: String { post ?? metric.rawValue }
+    var title: String { post.map { "岗位 · " + $0 } ?? metric.rawValue }
 
     mutating func choose(_ next: DutyWorkloadMetric, post name: String? = nil) {
         metric = next
@@ -80,7 +80,7 @@ struct DutyWorkloadSortBar: View {
                     }
                 }
                 if !posts.isEmpty {
-                    Menu("具体岗位") {
+                    Menu("具体岗位（原排班）") {
                         ForEach(posts, id: \.self) { post in
                             Button {
                                 order.choose(.work, post: post)

@@ -772,9 +772,11 @@ WuMind 快捷入口,小组件,主屏幕或锁屏 → WuMind,继承入口条件,�
 过境倒计时,小组件,主屏幕或锁屏 → 过境倒计时,继承入口条件,仅同步本机计划时间，默认隐藏锁屏详情，过期提示刷新,静态登记，未上机验收,PassCountdownWidget,Widget/PassCountdownWidget.swift:102
 RootDutyWorkspaceView,页面,值班,继承入口条件,值班独立测量底栏，键盘状态去重,静态登记，未上机验收,RootDutyWorkspaceView,ShiftApp.swift:793
 FloatingTabBar,子视图或组件,值班 → FloatingTabBar,继承入口条件,仅盘点,静态登记，未上机验收,FloatingTabBar,Theme.swift:979
-今天,页面,值班 → 今天,管理权限分支,同步状态、交接倒计时及可排序的常用入口,静态登记，未上机验收,TodayView,TodayView.swift:3
+今天,页面,值班 → 今天,管理权限分支,同步状态、交接倒计时及可排序的常用入口,静态登记，未上机验收,TodayView,TodayView.swift:8
+DateHeader,子视图或组件,值班 → 今天 → DateHeader,管理权限分支,仅盘点,静态登记，未上机验收,DateHeader,TodayView.swift:323
+GamesHomeView,导航,值班 → 今天 → DateHeader → GamesHomeView,管理权限分支,入口登记,静态登记，未上机验收,DateHeader,TodayView.swift:346
 DayEditor,页面,值班 → 今天 → DayEditor,继承入口条件,清空班次确认,静态登记，未上机验收,DayEditor,CalendarView.swift:790
-DayEditor,面板,值班 → 今天 → DayEditor,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:123
+DayEditor,面板,值班 → 今天 → DayEditor,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:140
 DayRosterView,导航,值班 → 今天 → DayEditor → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,DayEditor,CalendarView.swift:918
 DayRosterView,导航,值班 → 今天 → DayEditor → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,DayEditor,CalendarView.swift:940
 SwapHelperView,导航,值班 → 今天 → DayEditor → SwapHelperView,继承入口条件,入口登记,静态登记，未上机验收,DayEditor,CalendarView.swift:946
@@ -783,42 +785,42 @@ WorkLogDetailView,导航,值班 → 今天 → DayEditor → WorkLogDetailView,�
 WorkLogView,导航,值班 → 今天 → DayEditor → WorkLogView,继承入口条件,入口登记,静态登记，未上机验收,DayEditor,CalendarView.swift:928
 核对班次变更,警告框,值班 → 今天 → DayEditor → 核对班次变更,继承入口条件,入口登记,静态登记，未上机验收,DayEditor,CalendarView.swift:1020
 班次未修改,警告框,值班 → 今天 → DayEditor → 班次未修改,继承入口条件,入口登记,静态登记，未上机验收,DayEditor,CalendarView.swift:1027
-DutyInsightCard,子视图或组件,值班 → 今天 → DutyInsightCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyInsightCard,TodayView.swift:1212
-DutyForecastView,导航,值班 → 今天 → DutyInsightCard → DutyForecastView,继承入口条件,入口登记,静态登记，未上机验收,DutyInsightCard,TodayView.swift:1220
-TelemetryRunway,子视图或组件,值班 → 今天 → DutyInsightCard → TelemetryRunway,继承入口条件,仅盘点,静态登记，未上机验收,TelemetryRunway,TodayView.swift:1271
-FavoritesCard,子视图或组件,值班 → 今天 → FavoritesCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,FavoritesCard,TodayView.swift:1095
-MemberScheduleView,导航,值班 → 今天 → FavoritesCard → MemberScheduleView,继承入口条件,入口登记,静态登记，未上机验收,FavoritesCard,TodayView.swift:1106
-ManagerHomeView,页面,值班 → 今天 → ManagerHomeView,继承入口条件,管理视图的布局调整,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1317
-DateHeader,子视图或组件,值班 → 今天 → ManagerHomeView → DateHeader,管理权限分支,仅盘点,静态登记，未上机验收,DateHeader,TodayView.swift:293
-GamesHomeView,导航,值班 → 今天 → ManagerHomeView → DateHeader → GamesHomeView,管理权限分支,入口登记,静态登记，未上机验收,DateHeader,TodayView.swift:316
-DayRosterView,导航,值班 → 今天 → ManagerHomeView → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1410
-DutyMissionLinks,子视图或组件,值班 → 今天 → ManagerHomeView → DutyMissionLinks,管理权限分支,今天页直达三维地球、值班推演和交接稿，管理者直达问班表,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:86
-DutyGlobeView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyGlobeView,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:92
-DutyPlannerView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyPlannerView,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:103
-DutyPlannerView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyPlannerView,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:95
-DutyPlannerView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyPlannerView,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:99
-MemberSearchSheet,面板,值班 → 今天 → ManagerHomeView → MemberSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1404
-ScheduleReviewLink,子视图或组件,值班 → 今天 → ManagerHomeView → ScheduleReviewLink,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,ScheduleReviewLink,TodayView.swift:1459
-核对改班,导航,值班 → 今天 → ManagerHomeView → ScheduleReviewLink → 核对改班,继承入口条件,入口登记,静态登记，未上机验收,ScheduleReviewLink,TodayView.swift:1464
-导航,导航,值班 → 今天 → ManagerHomeView → 导航,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1444
+DutyInsightCard,子视图或组件,值班 → 今天 → DutyInsightCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyInsightCard,TodayView.swift:1251
+DutyForecastView,导航,值班 → 今天 → DutyInsightCard → DutyForecastView,继承入口条件,入口登记,静态登记，未上机验收,DutyInsightCard,TodayView.swift:1259
+TelemetryRunway,子视图或组件,值班 → 今天 → DutyInsightCard → TelemetryRunway,继承入口条件,仅盘点,静态登记，未上机验收,TelemetryRunway,TodayView.swift:1310
+DutyMissionLinks,子视图或组件,值班 → 今天 → DutyMissionLinks,管理权限分支,今天页直达三维地球、值班推演和交接稿，管理者直达问班表,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:99
+三维地球,导航,值班 → 今天 → DutyMissionLinks → 三维地球,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:105
+交接稿,导航,值班 → 今天 → DutyMissionLinks → 交接稿,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:116
+值班推演,导航,值班 → 今天 → DutyMissionLinks → 值班推演,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:108
+问班表,导航,值班 → 今天 → DutyMissionLinks → 问班表,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:112
+FavoritesCard,子视图或组件,值班 → 今天 → FavoritesCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,FavoritesCard,TodayView.swift:1134
+MemberScheduleView,导航,值班 → 今天 → FavoritesCard → MemberScheduleView,继承入口条件,入口登记,静态登记，未上机验收,FavoritesCard,TodayView.swift:1145
+ManagerHomeView,页面,值班 → 今天 → ManagerHomeView,继承入口条件,管理视图的布局调整,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1356
+DayRosterView,导航,值班 → 今天 → ManagerHomeView → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1450
+MemberSearchSheet,面板,值班 → 今天 → ManagerHomeView → MemberSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1444
+ScheduleReviewLink,子视图或组件,值班 → 今天 → ManagerHomeView → ScheduleReviewLink,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,ScheduleReviewLink,TodayView.swift:1499
+核对改班,导航,值班 → 今天 → ManagerHomeView → ScheduleReviewLink → 核对改班,继承入口条件,入口登记,静态登记，未上机验收,ScheduleReviewLink,TodayView.swift:1504
+值班任务入口,导航目标,值班 → 今天 → ManagerHomeView → 值班任务入口,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1423
+导航,导航,值班 → 今天 → ManagerHomeView → 导航,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1484
 MemberSearchSheet,页面,值班 → 今天 → MemberSearchSheet,继承入口条件,可收起键盘，复用成员搜索,静态登记，未上机验收,MemberSearchSheet,MemberSearchView.swift:153
-MemberSearchSheet,面板,值班 → 今天 → MemberSearchSheet,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:124
-MonthKPIStrip,子视图或组件,值班 → 今天 → MonthKPIStrip,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:779
-DutyForecastView,导航,值班 → 今天 → MonthKPIStrip → DutyForecastView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:816
-RestTrendView,导航,值班 → 今天 → MonthKPIStrip → RestTrendView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:811
-WorkloadView,导航,值班 → 今天 → MonthKPIStrip → WorkloadView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:803
-WorkloadView,导航,值班 → 今天 → MonthKPIStrip → WorkloadView,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:807
-NoticeChangeCard,子视图或组件,值班 → 今天 → NoticeChangeCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,NoticeChangeCard,TodayView.swift:1017
-SiteNoticesView,导航,值班 → 今天 → NoticeChangeCard → SiteNoticesView,继承入口条件,入口登记,静态登记，未上机验收,NoticeChangeCard,TodayView.swift:1024
-PassPlanView,导航,值班 → 今天 → PassPlanView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:102
-QuickActionDock,子视图或组件,值班 → 今天 → QuickActionDock,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,QuickActionDock,TodayView.swift:857
-导航,导航,值班 → 今天 → QuickActionDock → 导航,继承入口条件,入口登记,静态登记，未上机验收,QuickActionDock,TodayView.swift:870
-移到最前,长按菜单,值班 → 今天 → QuickActionDock → 移到最前,继承入口条件,入口登记,静态登记，未上机验收,QuickActionDock,TodayView.swift:875
-RecentChanges,子视图或组件,值班 → 今天 → RecentChanges,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,RecentChanges,TodayView.swift:1065
-SyncStatus,子视图或组件,值班 → 今天 → SyncStatus,继承入口条件,仅盘点,静态登记，未上机验收,SyncStatus,TodayView.swift:1169
+MemberSearchSheet,面板,值班 → 今天 → MemberSearchSheet,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:141
+MonthKPIStrip,子视图或组件,值班 → 今天 → MonthKPIStrip,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:809
+下次遥测,导航,值班 → 今天 → MonthKPIStrip → 下次遥测,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:854
+待休余额,导航,值班 → 今天 → MonthKPIStrip → 待休余额,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:849
+本月工作量,导航,值班 → 今天 → MonthKPIStrip → 本月工作量,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:839
+本月遥测,导航,值班 → 今天 → MonthKPIStrip → 本月遥测,继承入口条件,入口登记,静态登记，未上机验收,MonthKPIStrip,TodayView.swift:843
+NoticeChangeCard,子视图或组件,值班 → 今天 → NoticeChangeCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,NoticeChangeCard,TodayView.swift:1056
+SiteNoticesView,导航,值班 → 今天 → NoticeChangeCard → SiteNoticesView,继承入口条件,入口登记,静态登记，未上机验收,NoticeChangeCard,TodayView.swift:1063
+PassPlanView,导航,值班 → 今天 → PassPlanView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:119
+QuickActionDock,子视图或组件,值班 → 今天 → QuickActionDock,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,QuickActionDock,TodayView.swift:896
+导航,导航,值班 → 今天 → QuickActionDock → 导航,继承入口条件,入口登记,静态登记，未上机验收,QuickActionDock,TodayView.swift:909
+移到最前,长按菜单,值班 → 今天 → QuickActionDock → 移到最前,继承入口条件,入口登记,静态登记，未上机验收,QuickActionDock,TodayView.swift:914
+RecentChanges,子视图或组件,值班 → 今天 → RecentChanges,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,RecentChanges,TodayView.swift:1104
+SyncStatus,子视图或组件,值班 → 今天 → SyncStatus,继承入口条件,仅盘点,静态登记，未上机验收,SyncStatus,TodayView.swift:1208
 TaskChecklistCard,子视图或组件,值班 → 今天 → TaskChecklistCard,管理权限分支,键盘避让与大字添加,静态登记，未上机验收,TaskChecklistCard,MoreViews.swift:6
-TodayLayoutView,导航,值班 → 今天 → TodayLayoutView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:49
-TodaySummary,子视图或组件,值班 → 今天 → TodaySummary,继承入口条件,仅盘点,静态登记，未上机验收,TodaySummary,TodayView.swift:155
+TodayLayoutView,导航,值班 → 今天 → TodayLayoutView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:56
+TodaySections,子视图或组件,值班 → 今天 → TodaySections,继承入口条件,仅盘点,静态登记，未上机验收,TodaySections,TodayView.swift:173
+TodaySummary,子视图或组件,值班 → 今天 → TodaySummary,继承入口条件,仅盘点,静态登记，未上机验收,TodaySummary,TodayView.swift:187
 DutyWorkbenchCard,子视图或组件,值班 → 今天 → TodaySummary → DutyWorkbenchCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:8
 DayRosterView,导航,值班 → 今天 → TodaySummary → DutyWorkbenchCard → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:117
 DayRosterView,导航,值班 → 今天 → TodaySummary → DutyWorkbenchCard → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:142
@@ -832,27 +834,27 @@ PassPlanView,导航,值班 → 今天 → TodaySummary → DutyWorkbenchCard →
 PassPlanView,导航,值班 → 今天 → TodaySummary → DutyWorkbenchCard → PassPlanView,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:60
 导航,导航,值班 → 今天 → TodaySummary → DutyWorkbenchCard → 导航,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkbenchCard,DutyWorkbenchView.swift:183
 组别任务清单,页面,值班 → 今天 → TodaySummary → DutyWorkbenchCard → 组别任务清单,继承入口条件,空清单允许添加本班待办,静态登记，未上机验收,DutyChecklistView,DutyWorkbenchView.swift:243
-TodayAlerts,子视图或组件,值班 → 今天 → TodaySummary → TodayAlerts,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,TodayAlerts,TodayView.swift:232
-DiagnosticsView,导航,值班 → 今天 → TodaySummary → TodayAlerts → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,TodayAlerts,TodayView.swift:248
-DiagnosticsView,导航,值班 → 今天 → TodaySummary → TodayAlerts → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,TodayAlerts,TodayView.swift:270
-EmptyScheduleHint,子视图或组件,值班 → 今天 → TodaySummary → TodayAlerts → EmptyScheduleHint,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,EmptyScheduleHint,TodayView.swift:1150
-StaleSyncBanner,子视图或组件,值班 → 今天 → TodaySummary → TodayAlerts → StaleSyncBanner,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,StaleSyncBanner,TodayView.swift:972
-DiagnosticsView,导航,值班 → 今天 → TodaySummary → TodayAlerts → StaleSyncBanner → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,StaleSyncBanner,TodayView.swift:1005
-WhoAmIView,导航,值班 → 今天 → TodaySummary → TodayAlerts → WhoAmIView,继承入口条件,入口登记,静态登记，未上机验收,TodayAlerts,TodayView.swift:279
-TodayHero,子视图或组件,值班 → 今天 → TodaySummary → TodayHero,继承入口条件,仅盘点,静态登记，未上机验收,TodayHero,TodayView.swift:480
-ShiftOrbit,子视图或组件,值班 → 今天 → TodaySummary → TodayHero → ShiftOrbit,继承入口条件,仅盘点,静态登记，未上机验收,ShiftOrbit,TodayView.swift:449
-TodayPriority,子视图或组件,值班 → 今天 → TodaySummary → TodayHero → TodayPriority,继承入口条件,仅盘点,静态登记，未上机验收,TodayPriority,TodayView.swift:367
-DayRosterView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:392
-DayRosterView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:396
-DayRosterView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:409
-DiagnosticsView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:400
-DutyChecklistView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DutyChecklistView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:405
-DutyHandoffView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DutyHandoffView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:385
-PassPlanView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → PassPlanView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:378
-UpcomingList,子视图或组件,值班 → 今天 → UpcomingList,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,UpcomingList,TodayView.swift:932
-—,展开面板,值班 → 今天 → UpcomingList → —,继承入口条件,入口登记,静态登记，未上机验收,UpcomingList,TodayView.swift:940
-WebLoginView,全屏,值班 → 今天 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:125
-WeekStrip,子视图或组件,值班 → 今天 → WeekStrip,继承入口条件,仅盘点,静态登记，未上机验收,WeekStrip,TodayView.swift:725
+TodayAlerts,子视图或组件,值班 → 今天 → TodaySummary → TodayAlerts,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,TodayAlerts,TodayView.swift:262
+DiagnosticsView,导航,值班 → 今天 → TodaySummary → TodayAlerts → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,TodayAlerts,TodayView.swift:278
+DiagnosticsView,导航,值班 → 今天 → TodaySummary → TodayAlerts → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,TodayAlerts,TodayView.swift:300
+EmptyScheduleHint,子视图或组件,值班 → 今天 → TodaySummary → TodayAlerts → EmptyScheduleHint,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,EmptyScheduleHint,TodayView.swift:1189
+StaleSyncBanner,子视图或组件,值班 → 今天 → TodaySummary → TodayAlerts → StaleSyncBanner,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,StaleSyncBanner,TodayView.swift:1011
+DiagnosticsView,导航,值班 → 今天 → TodaySummary → TodayAlerts → StaleSyncBanner → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,StaleSyncBanner,TodayView.swift:1044
+WhoAmIView,导航,值班 → 今天 → TodaySummary → TodayAlerts → WhoAmIView,继承入口条件,入口登记,静态登记，未上机验收,TodayAlerts,TodayView.swift:309
+TodayHero,子视图或组件,值班 → 今天 → TodaySummary → TodayHero,继承入口条件,仅盘点,静态登记，未上机验收,TodayHero,TodayView.swift:510
+ShiftOrbit,子视图或组件,值班 → 今天 → TodaySummary → TodayHero → ShiftOrbit,继承入口条件,仅盘点,静态登记，未上机验收,ShiftOrbit,TodayView.swift:479
+TodayPriority,子视图或组件,值班 → 今天 → TodaySummary → TodayHero → TodayPriority,继承入口条件,仅盘点,静态登记，未上机验收,TodayPriority,TodayView.swift:397
+DayRosterView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:422
+DayRosterView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:426
+DayRosterView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:439
+DiagnosticsView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DiagnosticsView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:430
+DutyChecklistView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DutyChecklistView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:435
+DutyHandoffView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → DutyHandoffView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:415
+PassPlanView,导航,值班 → 今天 → TodaySummary → TodayHero → TodayPriority → PassPlanView,继承入口条件,入口登记,静态登记，未上机验收,TodayPriority,TodayView.swift:408
+UpcomingList,子视图或组件,值班 → 今天 → UpcomingList,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,UpcomingList,TodayView.swift:971
+—,展开面板,值班 → 今天 → UpcomingList → —,继承入口条件,入口登记,静态登记，未上机验收,UpcomingList,TodayView.swift:979
+WebLoginView,全屏,值班 → 今天 → WebLoginView,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:142
+WeekStrip,子视图或组件,值班 → 今天 → WeekStrip,继承入口条件,仅盘点,静态登记，未上机验收,WeekStrip,TodayView.swift:755
 WorkLogCard,子视图或组件,值班 → 今天 → WorkLogCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:7
 NoteSheet,面板,值班 → 今天 → WorkLogCard → NoteSheet,继承入口条件,入口登记,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:58
 RecorderSheet,面板,值班 → 今天 → WorkLogCard → RecorderSheet,继承入口条件,入口登记,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:57
@@ -883,6 +885,7 @@ exporting,导出,值班 → 今天 → 三维地球 → DutyGlobeExplorer → �
 模拟数据,页内状态,值班 → 今天 → 三维地球 → 模拟数据,内外部角色分支,模拟与本机数据区分，查看星轨、日照和站点可见性,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 DutyDraftEditor,页面,值班 → 今天 → 交接稿 → 选择班次,内外部角色分支,按值班日编辑并在本机保存交接稿,静态登记，未上机验收,DutyDraftEditor,DutyPlannerActions.swift:194
 用最新记录替换当前编辑内容？,确认面板,值班 → 今天 → 交接稿 → 选择班次 → 用最新记录替换当前编辑内容？,内外部角色分支,入口登记,静态登记，未上机验收,DutyDraftEditor,DutyPlannerActions.swift:244
+值班任务入口,导航目标,值班 → 今天 → 值班任务入口,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:108
 值班推演,页面,值班 → 今天 → 值班推演,内外部角色分支,推演未来一至七天的排班、过境及换班影响，支持本机查询和交接,静态登记，未上机验收,DutyPlannerView,DutyPlannerView.swift:4
 DutyPlannerSession,子视图或组件,值班 → 今天 → 值班推演 → DutyPlannerSession,内外部角色分支,仅盘点,静态登记，未上机验收,DutyPlannerSession,DutyPlannerView.swift:37
 DutyPlanTimeline,子视图或组件,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlanTimeline,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:126
@@ -907,7 +910,8 @@ editing,面板,值班 → 今天 → 城市天气 → editing,继承入口条件
 关闭天气,页内状态,值班 → 今天 → 城市天气 → 关闭天气,继承入口条件,选择城市后才联网，按半小时缓存，不申请定位,静态登记，未上机验收,DutyCityWeather,DutyCityWeather.swift:78
 选择城市,页内状态,值班 → 今天 → 城市天气 → 选择城市,继承入口条件,选择城市后才联网，按半小时缓存，不申请定位,静态登记，未上机验收,DutyCityWeather,DutyCityWeather.swift:78
 小游戏,其他入口,值班 → 今天 → 日期旁的游戏,继承入口条件,窄屏单列，iPad 双列入口,静态登记，未上机验收,GamesHomeView,GamesHomeView.swift:14
-核对改班,页面,值班 → 今天 → 检测到大幅排班变更 → 核对变更,继承入口条件,逐日核对并重新验证变更,静态登记，未上机验收,ScheduleReviewView,TodayView.swift:1481
+本月数字与遥测雷达,导航目标,值班 → 今天 → 本月数字与遥测雷达,管理权限分支,入口登记,静态登记，未上机验收,TodayView,TodayView.swift:87
+核对改班,页面,值班 → 今天 → 检测到大幅排班变更 → 核对变更,继承入口条件,逐日核对并重新验证变更,静态登记，未上机验收,ScheduleReviewView,TodayView.swift:1521
 网页登录,页面,值班 → 今天 → 网页登录,继承入口条件,登录新站时不转交旧站凭据，保留自定义站点,静态登记，未上机验收,WebLoginView,WebLoginView.swift:6
 BrowserStatusNote,子视图或组件,值班 → 今天 → 网页登录 → BrowserStatusNote,继承入口条件,仅盘点,静态登记，未上机验收,BrowserStatusNote,WebLoginView.swift:200
 DutyBrowserPage,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage,继承入口条件,加载状态、失败重试、空白页与辅助功能提示,静态登记，未上机验收,DutyBrowserPage,WebLoginView.swift:160
@@ -950,7 +954,7 @@ Summary,子视图或组件,值班 → 全部功能 → FairnessView → Summary,
 分享文字,分享,值班 → 全部功能 → FairnessView → 分享文字,继承入口条件,入口登记,静态登记，未上机验收,FairnessView,FairnessView.swift:126
 分享预览,分享预览,值班 → 全部功能 → FairnessView → 分享预览,继承入口条件,入口登记,静态登记，未上机验收,FairnessView,FairnessView.swift:128
 导出表格（Excel 能打开）,分享,值班 → 全部功能 → FairnessView → 导出表格（Excel 能打开）,继承入口条件,入口登记,静态登记，未上机验收,FairnessView,FairnessView.swift:128
-NextWorkSwapView,子视图或组件,值班 → 全部功能 → NextWorkSwapView,继承入口条件,仅盘点,静态登记，未上机验收,NextWorkSwapView,TodayView.swift:1193
+NextWorkSwapView,子视图或组件,值班 → 全部功能 → NextWorkSwapView,继承入口条件,仅盘点,静态登记，未上机验收,NextWorkSwapView,TodayView.swift:1232
 WorkloadView,页面,值班 → 全部功能 → WorkloadView,继承入口条件,月度全员与轮组成员明细、具体岗位和十五种分类排序,静态登记，未上机验收,WorkloadView,WorkloadView.swift:4
 0,导航目标,值班 → 全部功能 → WorkloadView → 0,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:76
 ConditionalSearchable,子视图或组件,值班 → 全部功能 → WorkloadView → ConditionalSearchable,继承入口条件,仅盘点,静态登记，未上机验收,ConditionalSearchable,WorkloadView.swift:294
@@ -963,7 +967,7 @@ RestTrendView,导航,值班 → 全部功能 → WorkloadView → DutyWorkloadMe
 这天不算,长按菜单,值班 → 全部功能 → WorkloadView → DutyWorkloadMemberRow → WorkloadDetailView → 这天不算,继承入口条件,入口登记,静态登记，未上机验收,WorkloadDetailView,WorkloadView.swift:406
 DutyWorkloadSortBar,子视图或组件,值班 → 全部功能 → WorkloadView → DutyWorkloadSortBar,继承入口条件,按类别或具体岗位升降序,静态登记，未上机验收,DutyWorkloadSortBar,DutyWorkloadMembers.swift:34
 order,菜单,值班 → 全部功能 → WorkloadView → DutyWorkloadSortBar → order,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkloadSortBar,DutyWorkloadMembers.swift:71
-具体岗位,菜单,值班 → 全部功能 → WorkloadView → DutyWorkloadSortBar → 具体岗位,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkloadSortBar,DutyWorkloadMembers.swift:83
+具体岗位（原排班）,菜单,值班 → 全部功能 → WorkloadView → DutyWorkloadSortBar → 具体岗位（原排班）,继承入口条件,入口登记,静态登记，未上机验收,DutyWorkloadSortBar,DutyWorkloadMembers.swift:83
 ExpandableText,子视图或组件,值班 → 全部功能 → WorkloadView → ExpandableText,继承入口条件,仅盘点,静态登记，未上机验收,ExpandableText,Theme.swift:741
 FairnessView,导航,值班 → 全部功能 → WorkloadView → FairnessView,继承入口条件,入口登记,静态登记，未上机验收,WorkloadView,WorkloadView.swift:91
 FlowChips,子视图或组件,值班 → 全部功能 → WorkloadView → FlowChips,继承入口条件,仅盘点,静态登记，未上机验收,FlowChips,WorkloadView.swift:310

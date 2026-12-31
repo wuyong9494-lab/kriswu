@@ -136,6 +136,7 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: 8), .completed)
         let row = app.buttons["year.all.row.0"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.label.contains("其中节假日"))
         let before = row.label
         let direction = app.buttons["year.all.direction"]
         XCTAssertEqual(direction.value as? String, "降序")
@@ -147,7 +148,15 @@ final class DutyPageReviewTests: XCTestCase {
         people.name = "annual-all-telemetry"
         people.lifetime = .keepAlways
         add(people)
+        sort.tap()
+        let holiday = app.buttons["节假日遥测"].firstMatch
+        XCTAssertTrue(holiday.waitForExistence(timeout: 8))
+        holiday.tap()
+        let holidayApplied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "节假日遥测"), object: sort)
+        XCTAssertEqual(XCTWaiter.wait(for: [holidayApplied], timeout: 8), .completed)
+        XCTAssertEqual(direction.value as? String, "降序")
         scrollToDutyControl(row, in: app)
+        XCTAssertTrue(row.label.contains("其中节假日"))
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "手动改")).firstMatch.waitForExistence(timeout: 8))
     }
@@ -425,12 +434,16 @@ final class DutyPageReviewTests: XCTestCase {
 /// Native hit testing includes partly visible rows. Bring their centers clear of navigation and search chrome.
 func scrollToDutyControl(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
     let screen = app.frame
+    // Unlike XCUIElement.isHittable, check the entire tap target against the
+    // actual tab strip. It occupies two rows at accessibility text sizes.
+    let tab = app.buttons["app.tab.今天"].firstMatch
+    let tabTop = tab.exists && tab.isHittable ? tab.frame.minY - 8 : screen.maxY - 44
     let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
     let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
     for _ in 0..<30 {
         if element.exists {
             let frame = element.frame
-            if element.isHittable && frame.midY > screen.minY + 100 && frame.midY < screen.maxY - 44 {
+            if element.isHittable && frame.midY > screen.minY + 100 && frame.midY + min(frame.height / 2, 55) < tabTop {
                 let center = CGPoint(x: frame.midX, y: frame.midY)
                 let searchOverRow = app.searchFields.allElementsBoundByIndex.contains {
                     $0.isHittable && $0.frame.contains(center)

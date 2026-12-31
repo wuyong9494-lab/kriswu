@@ -82,6 +82,19 @@ struct DutyHorizon: View {
     }
 }
 
+enum DutyMissionRoute: Hashable {
+    case globe, plan, questions, handover
+
+    @MainActor @ViewBuilder var destination: some View {
+        switch self {
+        case .globe: DutyGlobeView()
+        case .plan: DutyPlannerView()
+        case .questions: DutyPlannerView(start: .questions)
+        case .handover: DutyPlannerView(start: .handover)
+        }
+    }
+}
+
 @MainActor
 struct DutyMissionLinks: View {
     @EnvironmentObject private var store: AppStore
@@ -89,18 +102,18 @@ struct DutyMissionLinks: View {
     var body: some View {
         let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
         layout {
-            NavigationLink { DutyGlobeView() } label: {
+            NavigationLink(value: DutyMissionRoute.globe) {
                 entry("三维地球", "globe.asia.australia.fill")
             }.accessibilityIdentifier("today.mission.globe")
-            NavigationLink { DutyPlannerView() } label: {
+            NavigationLink(value: DutyMissionRoute.plan) {
                 entry("值班推演", "calendar.badge.clock")
             }.accessibilityIdentifier("today.mission.plan")
             if store.role == .manager {
-                NavigationLink { DutyPlannerView(start: .questions) } label: {
+                NavigationLink(value: DutyMissionRoute.questions) {
                     entry("问班表", "magnifyingglass")
                 }.accessibilityIdentifier("today.mission.questions")
             } else {
-                NavigationLink { DutyPlannerView(start: .handover) } label: {
+                NavigationLink(value: DutyMissionRoute.handover) {
                     entry("交接稿", "doc.text")
                 }.accessibilityIdentifier("today.mission.handover")
             }

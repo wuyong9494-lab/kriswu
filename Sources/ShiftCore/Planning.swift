@@ -5,7 +5,7 @@ public struct HolidayDuty: Equatable, Sendable {
     public var name: String
     /// 节假日遥测次数
     public var dutyDays: Int
-    /// 节假日上班天数（遥测 + 组别、调度等岗位）
+    /// 节假日上班天数（遥测、日常及计入上班但不算工作量的日期）
     public var workDays: Int
     /// 节假日遥测的日子
     public var dutyDates: [DayKey]
@@ -14,43 +14,50 @@ public struct HolidayDuty: Equatable, Sendable {
 public enum HolidayDutyStats {
     /// days：统计哪些日子（一般是网站已排班、到今天为止的日子）
     public static func count(roster: Roster, days: Set<DayKey>, matcher: ShiftMatcher) -> [HolidayDuty] {
-        let holidays = days.filter(ChinaHolidays.isHoliday)
+        let holidays = days.filter(ChinaHolidays.isHoliday).sorted()
+        guard !holidays.isEmpty, let first = days.min(), let last = days.max() else { return [] }
+        let active = first.adding(days: -WorkloadCounter.activeAfter, calendar: .dayMath)...last.adding(days: 14, calendar: .dayMath)
+
+        // 只分类有假日的月份，带上每个假日前两天，覆盖跨月、跨年的交接休息。
+        let months = Dictionary(grouping: holidays) { $0.year * 100 + $0.month }.values.map { month in
+            let context = Set(month.flatMap { day in
+                (0...WorkloadCounter.restPerDuty).map { day.adding(days: -$0, calendar: .dayMath) }
+            })
+            return (days: month, context: context)
+        }
+        let locale = Locale(identifier: "zh_CN")
         var result: [HolidayDuty] = []
-        for (name, history) in roster {
+        for (name, history) in roster where history.keys.contains(where: active.contains) {
+            // 工作量按有效排班的首末日推断在岗范围。保留这两个锚点，避免每月重扫全部历史。
+            let valid = history.keys.filter { WorkloadCounter.effective(history[$0], matcher: matcher) != nil }
+            var bounds: [DayKey: String] = [:]
+            if let start = valid.min() { bounds[start] = history[start] }
+            if let end = valid.max() { bounds[end] = history[end] }
             var duty: [DayKey] = []
             var work = 0
-            let fixed = WorkloadCounter.overrides[name] ?? [:]
-            for day in holidays {
-                // 手动纠正过的日子按纠正的算
-                if let value = fixed[day] {
-                    if value == WorkloadCounter.Kind.duty.rawValue { duty.append(day) }
-                    if value == WorkloadCounter.Kind.duty.rawValue
-                        || value == WorkloadCounter.Kind.regular.rawValue
-                        || value == WorkloadCounter.Kind.attendance.rawValue { work += 1 }
-                    continue
+            for month in months {
+                var nearby = bounds
+                for date in month.context { nearby[date] = history[date] }
+                // 轮组与调度的空岗规则只影响普通工作日，假日无需再推断近三个月的轮岗身份。
+                let kinds = WorkloadCounter.kinds(of: nearby, days: month.days, matcher: matcher,
+                                                  rotating: false, groupMember: false, name: name, calendar: .dayMath)
+                for date in month.days {
+                    switch kinds[date] {
+                    case .duty: duty.append(date); work += 1
+                    case .regular, .attendance: work += 1
+                    default: break
+                    }
                 }
-                func posts(_ d: DayKey) -> [String] {
-                    (WorkloadCounter.effective(history[d], matcher: matcher) ?? "").split(separator: "+").map { matcher.displayName(String($0)) }
-                }
-                let today = posts(day)
-                // 假期里值完遥测的第二天（还在假期里）休息：也算节假日上班（不算工作量，见 WorkloadCounter.autoKinds）
-                // 前一天手动纠正过的按纠正的算
-                let previous = day.adding(days: -1, calendar: .dayMath)
-                let previousDuty = fixed[previous].map { $0 == WorkloadCounter.Kind.duty.rawValue }
-                    ?? posts(previous).contains(where: WorkloadCounter.isDuty)
-                if ChinaHolidays.isHoliday(previous), previousDuty,
-                   today.allSatisfy({ WorkloadCounter.isOff($0, matcher: matcher) }),
-                   today.isEmpty || today.contains(where: { DayRules.isDutyRest($0, matcher: matcher) }) {
-                    work += 1
-                    continue
-                }
-                guard !today.isEmpty else { continue }
-                if today.contains(where: WorkloadCounter.isDuty) { duty.append(day) }
-                if today.contains(where: { !WorkloadCounter.isOff($0, matcher: matcher) && !WorkloadCounter.isTrip($0) }) { work += 1 }
             }
-            if work > 0 { result.append(HolidayDuty(name: name, dutyDays: duty.count, workDays: work, dutyDates: duty.sorted())) }
+            if work > 0 {
+                result.append(HolidayDuty(name: name, dutyDays: duty.count, workDays: work, dutyDates: duty.sorted()))
+            }
         }
-        return result.sorted { ($0.dutyDays, $0.workDays, $1.name) > ($1.dutyDays, $1.workDays, $0.name) }
+        return result.sorted { lhs, rhs in
+            if lhs.dutyDays != rhs.dutyDays { return lhs.dutyDays > rhs.dutyDays }
+            if lhs.workDays != rhs.workDays { return lhs.workDays > rhs.workDays }
+            return lhs.name.compare(rhs.name, locale: locale) == .orderedAscending
+        }
     }
 }
 
