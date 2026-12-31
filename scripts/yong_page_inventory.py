@@ -549,6 +549,11 @@ LABELS.update({
 })
 
 
+ROUTES['DutyMonitorView'] = '值班 → 设置 → 提醒与日历 → 遥测异常提醒'
+STATES['DutyMonitorView'] = ['未接入', '无权限', '本次授权', '读取中', '异常与恢复', '断开']
+CHANGES['DutyMonitorView'] = '预留部门前台只读监控，默认断开，授权后可按级别汇总播报'
+
+
 def inventory():
     # project.yml excludes Duel*.swift from ShiftReminder (BladeRift target).
     files = [ROOT / 'App/ShiftApp.swift']

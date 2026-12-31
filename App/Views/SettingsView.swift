@@ -97,6 +97,12 @@ struct SettingsView: View {
                                                     color: .orange,
                                                     badge: reminderSummary)
                             }
+                            Section {
+                                NavigationLink { DutyMonitorView() } label: {
+                                    Label("遥测异常提醒", systemImage: "waveform.path.ecg")
+                                }
+                                .accessibilityIdentifier("settings.monitor")
+                            }
                             reminderSection
                             changesSection
                             calendarSection

@@ -270,6 +270,29 @@ final class DutyPageReviewTests: XCTestCase {
         add(second)
     }
 
+    func testMonitorStartsDisconnectedWithoutApprovedAccess() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let settings = app.buttons["app.tab.设置"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        let reminders = app.buttons["settings.reminders"]
+        scrollToDutyControl(reminders, in: app)
+        reminders.tap()
+        let monitor = app.buttons["settings.monitor"]
+        scrollToDutyControl(monitor, in: app)
+        monitor.tap()
+        XCTAssertTrue(app.navigationBars["遥测异常提醒"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["duty.monitor.state"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["duty.monitor.state"].label, "未接入")
+        XCTAssertFalse(app.buttons["duty.monitor.connect"].exists)
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "duty-monitor-locked"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testDeviceAndRecoveryFromDirectory() {
         review([("跨设备清单", "跨设备清单"), ("备份与恢复", "备份与恢复")]) { feature, app in
             if feature == "跨设备清单" {

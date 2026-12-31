@@ -749,6 +749,7 @@ private struct RootWorkspaceLayersView: View {
 
                 if !isExternalRestricted && (activeWorkspace == .duty || visitedWorkspaces.contains(.duty)) {
                     RootDutyWorkspaceView(
+                        visible: activeWorkspace == .duty,
                         tabs: tabs,
                         tab: $tab,
                         visited: $visited,
@@ -791,6 +792,7 @@ private struct RootWorkspaceLayersView: View {
 
 /// 内部 On Duty 值班工作区（5 大旗舰底部标签持久化：今天 · 日历 · 值班表 · 统计 · 设置，左上角返回工作区首页，右上角一键进原网站）
 private struct RootDutyWorkspaceView: View {
+    let visible: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var tabBarVisibility = AppTabBarVisibility.shared
@@ -837,6 +839,9 @@ private struct RootDutyWorkspaceView: View {
                 )
                 .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            DutyMonitorStatus(visible: visible)
         }
         .onPreferenceChange(TabBarTopKey.self) { value in
             if abs(value - tabBarTop) > 0.5 || value.isInfinite != tabBarTop.isInfinite {
