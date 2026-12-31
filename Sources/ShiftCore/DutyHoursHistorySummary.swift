@@ -64,6 +64,21 @@ struct DutyHoursHistorySummary: Sendable {
         return Set(known + years).sorted(by: >)
     }
 
+    /// Offer a shortcut only when the newest period has a single sealed
+    /// template. A later open period or an ambiguous team requires an
+    /// explicit choice in the calendar. Never fabricate a new workbook.
+    static func nextImportMonth(in documents: [DutyHoursCollection]) -> String? {
+        let history = DutyHoursHistory(documents)
+        guard let latest = history.keys.first, latest.count == 7,
+              let year = Int(latest.prefix(4)), let month = Int(latest.suffix(2)),
+              (2000...2099).contains(year), (1...12).contains(month),
+              latest == String(format: "%04d-%02d", year, month),
+              year < 2099 || month < 12 else { return nil }
+        let candidates = history.tasks(in: latest)
+        guard candidates.count == 1, candidates.first?.status?.closed == true else { return nil }
+        return String(format: "%04d-%02d", month == 12 ? year + 1 : year, month == 12 ? 1 : month + 1)
+    }
+
     static func allowsImport(months: [DutyHoursWorkbook.Month], requested: String?) -> Bool {
         guard let requested else { return true }
         return months.contains { $0.key == requested }

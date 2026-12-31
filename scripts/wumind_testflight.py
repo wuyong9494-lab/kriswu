@@ -1,5 +1,6 @@
 """Guard the WuMind test archive and verify the exact iOS build before beta changes."""
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -76,10 +77,44 @@ def validate_config(config):
         raise FlightError("Verify built-in search and test payment configuration on the test worker.")
 
 
+def validate_model_catalog(config):
+    """Ensure the isolated release offers distinct routes without making paid probes."""
+    rows = config.get("callableModels")
+    if not isinstance(rows, list):
+        raise FlightError("Testing model directory is missing.")
+    seen = set()
+    counts = {"chat": 0, "text_to_image": 0, "video": 0, "realtime_voice": 0}
+    def positive(value):
+        return type(value) in (int, float) and math.isfinite(value) and value > 0
+    for row in rows:
+        if not isinstance(row, dict):
+            raise FlightError("Testing model directory entry is invalid.")
+        name = row.get("id")
+        caps = row.get("capabilities")
+        if (not isinstance(name, str) or not name.strip() or name in seen
+                or not isinstance(caps, list) or row.get("enabled") is not True
+                or row.get("deprecated") is True or row.get("pricingStatus") != "priced"
+                or row.get("probeStatus") not in ("verified", "unverified")):
+            raise FlightError("Testing model directory contains ambiguous or unavailable routes.")
+        seen.add(name)
+        valid_price = (positive(row.get("inputPricePerMillion")) or positive(row.get("outputPricePerMillion"))
+                       if row.get("pricingMode") == "token" else positive(row.get("unitPriceYuan")))
+        if not valid_price or ("chat" in caps and row.get("pricingMode") != "token"):
+            raise FlightError("Testing model directory contains an invalid price.")
+        for capability in counts:
+            counts[capability] += int(capability in caps)
+    if counts["chat"] < 2 or not all(counts.values()):
+        raise FlightError("Testing catalog incomplete. Check upstream listing before archiving.")
+    return counts
+
+
 def check_gateway(env, fetch=read_json):
     base = testing_url(env)
     validate_health(fetch(base + "/v1/health"))
-    validate_config(fetch(base + "/v1/public/config"))
+    config = fetch(base + "/v1/public/config")
+    validate_config(config)
+    if env.get("REQUIRE_MODEL_CATALOG") == "true":
+        print("Testing catalog by capability", validate_model_catalog(config))
 
 
 def check_anonymous_access():

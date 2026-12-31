@@ -35,10 +35,10 @@ extension WuMindStore {
                 if enabledManagedModels.isEmpty {
                     try? await syncManagedGatewayConfig()
                 }
-                modelID = activeManagedModel?.id
-                    ?? enabledManagedModels.first(where: { $0.id == managedSelectedModelID })?.id
-                    ?? enabledManagedModels.first?.id
-                    ?? "deepseek-chat"
+                guard let chosen = activeManagedModel else {
+                    throw WuMindGatewayClient.GatewayError.serverMessage("原对话模型未在当前目录中，请重新选择。")
+                }
+                modelID = chosen.id
             }
             try validateManagedRequest(request)
             var reasoning = ""

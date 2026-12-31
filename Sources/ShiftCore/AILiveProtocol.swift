@@ -60,6 +60,19 @@ public enum AILiveProtocol {
         ["gpt-realtime", "gpt-realtime-2.1", "gpt-realtime-2.1-mini", "gpt-realtime-mini", "gpt-4o-realtime-preview"].contains($0.id)
     }
 
+    /// The testing service publishes an explicit realtime list, independently from
+    /// the text models. A listed but empty capability must never invent a fallback.
+    public static func voiceModels(managed: Bool, config: WuMindCommercialConfig, catalog: [WuMindCatalogModel]) -> [Model] {
+        guard managed else { return models }
+        guard config.testingCatalogStatus == "listed" else { return managedModels }
+        var seen = Set<String>()
+        return catalog.compactMap { entry in
+            guard entry.supportsRealtimeVoice, entry.enabled, entry.isPriced, !entry.isDeprecated,
+                  !entry.id.isEmpty, seen.insert(entry.id).inserted else { return nil }
+            return Model(id: entry.id, displayName: entry.displayName.isEmpty ? entry.id : entry.displayName)
+        }
+    }
+
     /// Signed 16-bit little-endian PCM, mono, at 24 kHz, without a WAV header.
     public static let sampleRate = 24_000
     public static let bytesPerSample = 2

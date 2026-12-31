@@ -78,8 +78,8 @@ struct WuMindShortDramaView: View {
     @State private var confirmingCacheDeletion = false
     @State private var showingProductionConfirm = false
     @State private var confirmingRetry = false
-    @State private var pendingBatchCostYuan: Double = 0
-    @State private var pendingBatchShotCount: Int = 0
+    @State private var missingKling: WuMindOwnKlingReceipt?
+    @State private var inputTaskID = ""
     @State private var showingDeleteEpisodeConfirm = false
     @State private var showingDeleteSeriesConfirm = false
     @State private var showingSeriesManager = false
@@ -408,21 +408,24 @@ struct WuMindShortDramaView: View {
         .onDisappear {
             roughCutPlayer?.pause()
         }
-        .confirmationDialog(
-            "确认批量拍摄",
-            isPresented: $showingHighCostBatchConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("先改为 720P 试拍设置") {
-                dramaStore.applyFastModePreset()
-            }
-            Button(String(format: "确认继续拍摄（约 ¥%.2f）", pendingBatchCostYuan), role: .destructive) {
-                currentStep = .shoot
-                dramaStore.shootAllUnrenderedShots()
-            }
+        .sheet(isPresented: $showingHighCostBatchConfirm) {
+            YongDramaBatchSheet { currentStep = .shoot }
+        }
+        .alert("核对可灵原任务", isPresented: Binding(
+            get: { missingKling != nil }, set: { if !$0 { missingKling = nil } }
+        )) {
+            let receipt = missingKling
+            TextField("原任务号", text: $inputTaskID)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("查询原任务") {
+                if let receipt { dramaStore.reconcileMissingKlingID(receipt, taskID: inputTaskID) }
+            }.disabled(inputTaskID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("已在可灵确认未受理，解除锁定", role: .destructive) {
+                if let receipt { dramaStore.reconcileMissingKlingID(receipt, taskID: nil) }
+            }.disabled(!inputTaskID.isEmpty)
             Button("取消", role: .cancel) {}
         } message: {
-            Text(channelName + "通道 · " + String(format: "%d 镜视频预计 ¥%.2f，准备图片和云端音频另计。请先确认通道与本集预算。", pendingBatchShotCount, pendingBatchCostYuan))
+            Text("尚未收到任务号。请先到可灵核对提交和扣费记录。输入任务号仅查询原视频。确认未受理后可解除锁定，不会自动重拍。")
         }
         .confirmationDialog("重拍失败镜头？", isPresented: $confirmingRetry, titleVisibility: .visible) {
             Button("确认重新计费拍摄") { dramaStore.retryFailedShots() }
@@ -438,8 +441,8 @@ struct WuMindShortDramaView: View {
             Button("设为 ¥45 预算并出片") {
                 dramaStore.setBudgetThenProduce(45) { startProduction() }
             }
-            Button(dramaStore.project.budgetCapYuan.map { String(format: "按现有 ¥%.2f 预算出片", $0) } ?? "继续出片 · 不设预算", role: .destructive) {
-                startProduction()
+            if let cap = dramaStore.project.budgetCapYuan {
+                Button(String(format: "按现有 ¥%.2f 预算出片", cap), role: .destructive) { startProduction() }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -461,8 +464,6 @@ struct WuMindShortDramaView: View {
             dramaStore.lastNotice = "没有可提交的镜头，请先核对已锁定及待确认任务。"
             return
         }
-        pendingBatchCostYuan = quote.yuan
-        pendingBatchShotCount = quote.shotCount
         showingHighCostBatchConfirm = true
     }
 
@@ -1390,8 +1391,13 @@ struct WuMindShortDramaView: View {
                             Text(shot.pendingVideoDescription).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("查询") { dramaStore.resumeAllPendingCloudJobs(only: shot.id) }
-                            .buttonStyle(.bordered)
+                        if let receipt = shot.pendingOwnKling, receipt.awaitingTaskID {
+                            Button("核对任务号") { inputTaskID = ""; missingKling = receipt }
+                                .buttonStyle(.bordered)
+                        } else {
+                            Button("查询") { dramaStore.resumeAllPendingCloudJobs(only: shot.id) }
+                                .buttonStyle(.bordered)
+                        }
                     }
                     .padding(.vertical, 6)
                 }
@@ -1705,7 +1711,7 @@ struct WuMindShortDramaView: View {
                         }
                     } label: {
                         Text(unrenderedCount > 0
-                             ? String(format: "拍全部 (¥%.2f)", batchEst.yuan)
+                             ? String(format: "选镜头 (¥%.2f)", batchEst.yuan)
                              : "进入剪辑")
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.black)
@@ -5198,9 +5204,11 @@ struct WuMindShotDetailStudioSheet: View {
 @MainActor
 struct WuMindShortDramaAPISheet: View {
     private let focusedEngine: WuMindDramaVideoEngine?
+    private let singleClip: Bool
 
-    init(focusedEngine: WuMindDramaVideoEngine? = nil) {
+    init(focusedEngine: WuMindDramaVideoEngine? = nil, singleClip: Bool = false) {
         self.focusedEngine = focusedEngine
+        self.singleClip = singleClip
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -5214,6 +5222,7 @@ struct WuMindShortDramaAPISheet: View {
     @State private var editingPair = false
     @State private var showingRelay = false
     @State private var confirmOfficial = false
+    @State private var confirmCustom = false
     @State private var removeCredential: Credential?
     private enum Credential: String, Identifiable {
         case ark = "方舟 Key", single = "可灵 API Key", pair = "可灵 AK 和 SK"
@@ -5292,6 +5301,15 @@ struct WuMindShortDramaAPISheet: View {
                 if focusedEngine == nil || focusedEngine == .kling {
                     Section {
                         Text(klingStatus).font(.callout)
+                            .onAppear { editingPair = dramaStore.usesKlingPair }
+                        if hasSingle && hasPair {
+                            Button(dramaStore.usesKlingPair ? "切换至已保存的单 Key" : "切换至已保存的 AK + SK") {
+                                editingPair = !dramaStore.usesKlingPair
+                                dramaStore.chooseKlingCredentials(pair: editingPair)
+                                savedBanner = nil
+                            }
+                            .disabled(routingBusy || hasKlingDraft)
+                        }
                         if let savedBanner, saveFailed {
                             Label(savedBanner, systemImage: "exclamationmark.circle")
                                 .font(.footnote).foregroundStyle(.red)
@@ -5329,21 +5347,17 @@ struct WuMindShortDramaAPISheet: View {
                     } header: {
                         Text("可灵官方 · 凭据")
                     } footer: {
-                        Text("两套凭据分开保存。单 Key 优先。空白不会覆盖原值，保存后不会自动切换通道。")
+                        Text("两套凭据分开保存。新保存的一套用于后续可灵官方请求。不会自动切换计费通道。")
                     }
 
                     Section("可灵官方 · 后续拍摄参数") {
                         Picker("可灵模型", selection: $dramaStore.klingModelName) {
-                            Text("kling-v3（旗舰全能 · 音画同出）").tag("kling-v3")
-                            Text("kling-v3-omni（3.0 全能多参 · 音画）").tag("kling-v3-omni")
-                            Text("kling-3.0-turbo（3.0 极速 · 音画）").tag("kling-3.0-turbo")
-                            Text("kling-video-o1（O1 全能编辑 · 音画）").tag("kling-video-o1")
-                            Text("kling-v2-6（2.6 音画同出）").tag("kling-v2-6")
-                            Text("kling-v2-5-turbo（2.5 高性价比）").tag("kling-v2-5-turbo")
-                            Text("kling-v2-1-master（2.1 大师电影感）").tag("kling-v2-1-master")
-                            Text("kling-v2-1（2.1 高清运动）").tag("kling-v2-1")
-                            Text("kling-v2-master（2.0 大师电影感）").tag("kling-v2-master")
-                            Text("kling-v1-6（1.6 省钱稳脸）").tag("kling-v1-6")
+                            ForEach(KlingOfficialVideoClient.modelIDs, id: \.self) { id in
+                                Text(id).tag(id)
+                            }
+                            if !KlingOfficialVideoClient.modelIDs.contains(dramaStore.klingModelName) {
+                                Text("自定义 · " + dramaStore.klingModelName).tag(dramaStore.klingModelName)
+                            }
                         }
 
                         Picker("画质档位", selection: $dramaStore.klingMode) {
@@ -5366,6 +5380,12 @@ struct WuMindShortDramaAPISheet: View {
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .keyboardType(.URL)
+                            if !KlingOfficialVideoClient.isOfficialEndpoint(dramaStore.klingBaseURL),
+                               WuMindOwnKlingReceipt.endpoint(dramaStore.klingBaseURL) != nil,
+                               !AIProviderToolHTTP.isOpenAICompatibleRelay(dramaStore.klingBaseURL) {
+                                Button("确认自定义地址", role: .destructive) { confirmCustom = true }
+                                    .disabled(routingBusy || hasKlingDraft || !Keychain.hasKlingOfficialCredentials)
+                            }
                             Text("请使用官方区域地址。AIHubMix 中转请单独配置。")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -5401,15 +5421,25 @@ struct WuMindShortDramaAPISheet: View {
             .sheet(isPresented: $showingRelay) {
                 AIHubMixConnectionSheet { dramaStore.objectWillChange.send() }
             }
+            .alert("信任这个自定义地址？", isPresented: $confirmCustom) {
+                Button("取消", role: .cancel) {}
+                Button("确认授权", role: .destructive) { dramaStore.approveCustomKlingEndpoint() }
+            } message: {
+                Text("后续可灵官方请求会向此地址发送身份凭据。仅在确认由你管理或信任时继续。\n" + dramaStore.klingBaseURL)
+            }
             .alert("使用可灵官方拍摄？", isPresented: $confirmOfficial) {
                 Button("取消", role: .cancel) {}
-                Button("切到自有并应用到未拍镜头") { useOfficial() }
+                Button(singleClip ? "用于单镜头" : "切到自有并应用到未拍镜头") { useOfficial() }
             } message: {
-                Text("WuMind 的对话和编剧也将切到自有通道。当前账号的可灵后续拍摄将使用官方 " + dramaStore.klingModelName + "，由服务商计费。不会立即拍摄。")
+                if singleClip {
+                    Text("单镜头使用 " + dramaStore.klingModelName + "。费用由可灵结算，不会立即拍摄。")
+                } else {
+                    Text("WuMind 的对话和编剧也将切到自有通道。当前账号的可灵后续拍摄将使用官方 " + dramaStore.klingModelName + "，由服务商计费。不会立即拍摄。")
+                }
             }
             .alert(item: $removeCredential) { entry in
                 Alert(title: Text("移除" + entry.rawValue + "？"),
-                      message: Text("此操作会删除本机该组凭据。可灵单 Key 移除后，若有 AK 和 SK，后续官方请求将使用它们。"),
+                      message: Text("此操作会删除本机该组凭据。待查询任务可能需要恢复原凭据。"),
                       primaryButton: .destructive(Text("确认移除")) { remove(entry) },
                       secondaryButton: .cancel(Text("取消")))
             }
@@ -5423,10 +5453,10 @@ struct WuMindShortDramaAPISheet: View {
     private var hasSingle: Bool { Keychain.klingAPIKey != nil }
     private var hasPair: Bool { Keychain.klingAccessKey != nil && Keychain.klingSecretKey != nil }
     private var routingBusy: Bool {
-        dramaStore.isBatchShooting || dramaStore.isRunningFullPipeline || dramaStore.activeShotGenerationID != nil
+        dramaStore.isBatchShooting || dramaStore.isRunningFullPipeline || dramaStore.activeShotGenerationID != nil || AIVideoStudioSessionStore.shared.isGenerating
     }
     private var klingStatus: String {
-        if hasSingle && hasPair { return "已保存两套凭据 · 官方请求优先使用单 Key" }
+        if hasSingle && hasPair { return dramaStore.usesKlingPair ? "当前使用 AK + SK" : "当前使用单 Key" }
         if hasSingle { return "已保存官方单 Key" }
         if hasPair { return "已保存官方 AK + SK" }
         return "未配置可灵官方凭据"
@@ -5448,6 +5478,7 @@ struct WuMindShortDramaAPISheet: View {
             saveFailed = !Keychain.setKlingAPIKey(trimmed(klingAPIKeyInput))
         }
         guard !saveFailed else { savedBanner = "未能保存可灵凭据，请解锁设备后重试。"; return }
+        dramaStore.chooseKlingCredentials(pair: editingPair)
         if editingPair { klingAKInput = ""; klingSKInput = "" } else { klingAPIKeyInput = "" }
         savedBanner = klingStatus + "。通道未切换。"
         dramaStore.objectWillChange.send()
@@ -5460,6 +5491,17 @@ struct WuMindShortDramaAPISheet: View {
               !AIProviderToolHTTP.isOpenAICompatibleRelay(dramaStore.klingBaseURL) else {
             saveFailed = true
             savedBanner = "请先在高级设置选择可灵官方区域地址。"
+            return
+        }
+        if singleClip {
+            if let issue = dramaStore.klingIssue(model: dramaStore.klingModelName) {
+                savedBanner = issue
+                saveFailed = true
+                return
+            }
+            guard chat.channel == .ownAPI else { return }
+            AIVideoStudioSessionStore.shared.selectOfficialKling(dramaStore.klingModelName)
+            dismiss()
             return
         }
         dramaStore.selectKlingOfficialRoute()
@@ -5484,6 +5526,10 @@ struct WuMindShortDramaAPISheet: View {
         case .single: saveFailed = !Keychain.setKlingAPIKey("")
         case .ark: saveFailed = !Keychain.setVolcengineArkAPIKey("")
         case .pair: saveFailed = !Keychain.removeKlingPairOnly()
+        }
+        if !saveFailed, entry != .ark {
+            if hasPair { dramaStore.chooseKlingCredentials(pair: true) }
+            else if hasSingle { dramaStore.chooseKlingCredentials(pair: false) }
         }
         savedBanner = saveFailed ? "未能移除，请解锁设备后重试。" : "已移除" + entry.rawValue
         dramaStore.objectWillChange.send()

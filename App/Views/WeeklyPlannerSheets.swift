@@ -143,6 +143,10 @@ struct WeeklyWorkEditorSheet: View {
     @State private var hasCompletedDate: Bool
     @State private var completedDate: Date
     @State private var saving = false
+    @State private var session: Int?
+    @State private var compared: WeeklyWork?
+    @State private var conflict: WeeklyWork?
+    @State private var problem: String?
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .caption) private var presetWidth: CGFloat = 60
     private var originalWeek: String { editing?.weekKey ?? defaultWeekKey }
@@ -170,7 +174,7 @@ struct WeeklyWorkEditorSheet: View {
 
     private var activeMembers: [WeeklyProfile] {
         store.weeklyPlanner.snapshot.profiles
-            .filter { !$0.deleted && $0.approved }
+            .filter { !$0.deleted && $0.approved && $0.active }
             .sorted {
                 if $0.role.sortRank != $1.role.sortRank { return $0.role.sortRank < $1.role.sortRank }
                 return $0.displayName < $1.displayName
@@ -182,10 +186,10 @@ struct WeeklyWorkEditorSheet: View {
     }
 
     private var effectiveOwner: WeeklyProfile? {
-        if !ownerID.isEmpty, let match = activeMembers.first(where: { $0.userID == ownerID }) {
-            return match
+        if !ownerID.isEmpty {
+            return activeMembers.first { $0.userID == ownerID }
         }
-        return store.weeklyPlannerMe ?? activeMembers.first
+        return store.weeklyPlannerMe
     }
 
     var body: some View {
@@ -359,6 +363,9 @@ struct WeeklyWorkEditorSheet: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .disabled(saving)
+            .interactiveDismissDisabled(saving)
             .navigationTitle(editing == nil ? "新增\(itemType.shortLabel)" : "编辑工作项")
             .navigationBarTitleDisplayMode(.inline)
             .appList()
@@ -370,11 +377,65 @@ struct WeeklyWorkEditorSheet: View {
                 Task { await submit() }
             }
             .onAppear {
+                if session == nil { session = store.weeklyPlannerSessionEpoch }
                 if ownerID.isEmpty, let me = store.weeklyPlannerMe {
                     ownerID = me.userID
                 }
             }
+            .alert("工作项尚未保存", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+                Button("继续编辑", role: .cancel) {}
+            } message: {
+                Text(problem ?? "")
+            }
+            .sheet(item: $conflict) { latest in
+                NavigationStack {
+                    List {
+                        Section("工作台最新内容") {
+                            comparison(title: latest.title, detail: latest.description, week: latest.weekKey,
+                                       owner: latest.ownerName ?? store.weeklyPlanner.snapshot.profile(for: latest.ownerID)?.displayName,
+                                       status: latest.status, progress: latest.progress, priority: latest.priority,
+                                       kind: latest.itemType, planned: latest.plannedDate, completed: latest.completedDate)
+                        }
+                        Section("我的草稿") {
+                            comparison(title: title, detail: detailText, week: weekKey,
+                                       owner: effectiveOwner?.displayName, status: status, progress: Int(progress),
+                                       priority: priority, kind: itemType,
+                                       planned: hasPlannedDate ? WeeklyPlannerStyle.dateToISO(plannedDate) : nil,
+                                       completed: hasCompletedDate ? WeeklyPlannerStyle.dateToISO(completedDate) : nil)
+                        }
+                        Section {
+                            Button("已核对，保留草稿继续编辑") {
+                                compared = latest
+                                conflict = nil
+                            }
+                            .accessibilityIdentifier("weekly.work.reconcile")
+                        } footer: {
+                            Text("工作台记录已改变。当前没有提交。再次保存时，草稿中的字段将覆盖核对过的版本。")
+                        }
+                    }
+                    .appList()
+                    .navigationTitle("核对两版内容")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("返回") { conflict = nil }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    @ViewBuilder private func comparison(title: String, detail: String?, week: String, owner: String?,
+                                         status: WeeklyWorkStatus, progress: Int, priority: WeeklyPriority,
+                                         kind: WeeklyItemType, planned: String?, completed: String?) -> some View {
+        Text(title).font(.headline).textSelection(.enabled)
+        if let detail, !detail.isEmpty { Text(detail).textSelection(.enabled) }
+        LabeledContent("负责人", value: owner ?? "待核对")
+        LabeledContent("归属", value: "\(week) · \(kind.shortLabel) · \(priority.label)")
+        LabeledContent("状态", value: "\(status.label) · \(progress)%")
+        LabeledContent("计划", value: planned ?? "未填")
+        LabeledContent("完成", value: completed ?? "未填")
     }
 
     @MainActor
@@ -382,12 +443,35 @@ struct WeeklyWorkEditorSheet: View {
         guard !saving else { return }
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else { return }
-        guard let owner = effectiveOwner else {
-            ToastCenter.shared.show("未找到负责人信息，请先刷新同步", style: .error)
-            return
-        }
+        guard session == store.weeklyPlannerSessionEpoch else { return }
         saving = true
         defer { saving = false }
+        if let initial = compared ?? editing {
+            // Best-effort conflict detection on a server without conditional updates.
+            // Do not replay an edit after another user changed or deleted the work.
+            let refreshed = await store.refreshWeeklyPlanner(silent: true, force: true)
+            guard session == store.weeklyPlannerSessionEpoch, !Task.isCancelled else { return }
+            guard refreshed else {
+                problem = "暂时无法核对最新版本。草稿保留在此页，网络恢复后请重试。"
+                return
+            }
+            guard let current = store.weeklyPlanner.snapshot.works.first(where: { $0.id == initial.id }),
+                  WeeklyPermissions.canEditWork(me: store.weeklyPlannerMe, work: current) else {
+                problem = "工作项已删除或权限发生变化。请回到列表核对。"
+                return
+            }
+            guard current == initial else { conflict = current; return }
+        }
+        guard let owner = effectiveOwner, let me = store.weeklyPlannerMe,
+              me.active, me.approved, !me.deleted else {
+            problem = "负责人或账号状态发生变化，请核对后再保存。"
+            return
+        }
+        if owner.userID != me.userID && owner.userID != (compared ?? editing)?.ownerID &&
+            !WeeklyPermissions.canAddForOthers(me: me) {
+            problem = "当前账号无法变更为这位负责人。"
+            return
+        }
 
         let trimmedDesc = detailText.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalProgress = status == .completed ? 100 : Int(progress.rounded())

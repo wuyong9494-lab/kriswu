@@ -81,6 +81,7 @@ struct WuMindModelHubSheet: View {
         _viewingProvider = State(initialValue: store.selectedProvider)
     }
 
+    @State private var showKlingSetup = false
     @State private var managedRefreshing = false
     @State private var managedRefreshError: String? = nil
 
@@ -172,8 +173,7 @@ struct WuMindModelHubSheet: View {
                     .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(rimStroke, lineWidth: 0.85))
 
-                    if capabilityTab == .chat {
-                        // Sleek Channel Switcher Track (Own API vs WUMIND Managed)
+                    Group {
                         HStack(spacing: 4) {
                             ForEach(WuMindChannel.allCases) { ch in
                                 let active = store.channel == ch
@@ -215,7 +215,7 @@ struct WuMindModelHubSheet: View {
                         .background(cardBg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(rimStroke, lineWidth: 0.85))
 
-                        if store.channel == .ownAPI {
+                        if store.channel == .ownAPI && capabilityTab == .chat {
                             HStack {
                                 Text("服务商")
                                     .font(.subheadline.weight(.medium))
@@ -258,6 +258,9 @@ struct WuMindModelHubSheet: View {
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
+                        if store.channel == .managed && capabilityTab != .chat {
+                            directoryHeader
+                        }
                         switch capabilityTab {
                         case .chat:
                             if store.channel == .managed {
@@ -303,13 +306,15 @@ struct WuMindModelHubSheet: View {
                     }
                 }
             }
+            .sheet(isPresented: $showKlingSetup) {
+                WuMindShortDramaAPISheet(focusedEngine: .kling, singleClip: true)
+            }
             .task {
                 recomputeManagedList()
-                if store.hasGatewayURL {
-                    await store.autoEnsureManagedAccountIfNeeded()
-                    await refreshManagedModels(silent: true)
-                    recomputeManagedList()
-                }
+                if store.channel == .managed { await refreshManagedModels(silent: true) }
+            }
+            .onChange(of: store.channel) { channel in
+                if channel == .managed { Task { await refreshManagedModels(silent: true) } }
             }
             .onAppear {
                 recomputeManagedList()
@@ -319,7 +324,7 @@ struct WuMindModelHubSheet: View {
             .onChange(of: managedQuickFilter) { _ in recomputeManagedList() }
             .onChange(of: sortManagedByPrice) { _ in recomputeManagedList() }
             .onChange(of: favoriteManagedRaw) { _ in recomputeManagedList() }
-            .onChange(of: store.managedCatalogModels.count) { _ in recomputeManagedList() }
+            .onChange(of: store.managedCatalogModels) { _ in recomputeManagedList() }
             .onChange(of: store.managedSelectedModelID) { _ in recomputeManagedList() }
         }
     }
@@ -375,15 +380,52 @@ struct WuMindModelHubSheet: View {
         guard !managedRefreshing, store.hasGatewayURL else { return }
         managedRefreshing = true
         if !silent { managedRefreshError = nil }
-        defer { managedRefreshing = false }
+        defer { managedRefreshing = false; recomputeManagedList() }
         do {
             try await store.syncManagedGatewayConfig()
             managedRefreshError = nil
+        } catch is CancellationError {
+            return
         } catch {
-            if !silent {
-                managedRefreshError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            }
+            managedRefreshError = store.callableCatalogModels.isEmpty
+                ? "目录加载失败，请检查网络后重试。"
+                : "目录刷新失败，正在显示上次同步的型号和价格。"
         }
+    }
+
+    private var catalogNotice: String? {
+        if let managedRefreshError { return managedRefreshError }
+        if !store.hasGatewayURL { return "内置服务尚未配置，请联系管理员。" }
+        if managedRefreshing { return nil }
+        switch store.managedConfig.testingCatalogStatus {
+        case "denied": return "服务商拒绝了模型目录请求，请联系管理员检查授权。"
+        case "unreachable", "unavailable", "invalid", "empty":
+            return "上游目录暂时不可读，请稍后刷新。"
+        case "limited": return "服务商只返回了有限的型号，请联系管理员核对权限。"
+        default: return nil
+        }
+    }
+
+    private var directoryHeader: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("内置模型目录").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    Task { await refreshManagedModels(silent: false) }
+                } label: {
+                    Label(managedRefreshing ? "同步中" : "刷新目录", systemImage: "arrow.clockwise")
+                        .font(.subheadline).frame(minHeight: 44)
+                }
+                .disabled(managedRefreshing || !store.hasGatewayURL)
+            }
+            if let catalogNotice {
+                Text(catalogNotice).foregroundStyle(DS.Palette.danger)
+            } else {
+                Text("价格按所选型号显示，目录上架不代表已完成付费实测。")
+                    .foregroundStyle(.secondary)
+            }
+        }.font(.caption)
     }
 
     private var favoriteManagedIDs: Set<String> {
@@ -450,12 +492,12 @@ struct WuMindModelHubSheet: View {
             }
             .buttonStyle(PressableStyle())
 
-            if allManaged.count > 4 || !managedQuery.isEmpty {
+            if allManaged.count > 4 || !isDefaultUnfiltered {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextField("搜索内置模型（如 GPT / Claude / Gemini / DeepSeek）", text: $managedQuery)
+                    TextField("搜索模型或服务商", text: $managedQuery)
                         .font(.subheadline)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -565,13 +607,21 @@ struct WuMindModelHubSheet: View {
             }
             .padding(.horizontal, 4)
 
-            if let managedRefreshError {
-                Text(managedRefreshError)
+            if let catalogNotice {
+                Text(catalogNotice)
                     .font(.caption)
                     .foregroundStyle(DS.Palette.danger)
                     .padding(.horizontal, 4)
             }
 
+            if !store.managedSelectedModelID.isEmpty && store.activeManagedModel == nil && !managedRefreshing {
+                Label("上次选择的型号已不在目录中，请重新选择。", systemImage: "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(DS.Palette.warning)
+            }
+            if store.callableCatalogModels.contains(where: { $0.supportsChat && !$0.isVerified }) {
+                Text("按目录报价显示。未实测型号的调用权限由服务商确认。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             ForEach(visibleList) { item in
                 let active = activeID == item.id
                 let isFav = favs.contains(item.id)
@@ -589,6 +639,11 @@ struct WuMindModelHubSheet: View {
 
                     Button {
                         Haptics.select()
+                        guard store.enabledManagedModels.contains(item) else {
+                            recomputeManagedList()
+                            managedRefreshError = "目录或价格已更新，请核对后重新选择。"
+                            return
+                        }
                         store.selectManagedModel(item)
                         dismiss()
                     } label: {
@@ -674,7 +729,7 @@ struct WuMindModelHubSheet: View {
 
             if managedList.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(trimmedQuery.isEmpty && managedVendorFilter == "全部" && managedQuickFilter == .all ? "正在同步内置模型目录…" : "未找到匹配的模型")
+                    Text(trimmedQuery.isEmpty && managedVendorFilter == "全部" && managedQuickFilter == .all ? (managedRefreshing ? "正在同步目录…" : "当前暂无对话模型") : "未找到匹配的模型")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                     if trimmedQuery.isEmpty && managedVendorFilter == "全部" && managedQuickFilter == .all && store.hasGatewayURL {
@@ -1060,12 +1115,10 @@ struct WuMindModelHubSheet: View {
             return AIImageRouteKind.ownDirectVendor.badgeText
         }()
         let managedImages = store.enabledManagedImageModels
-        let presetIDs = Set(AIImageTool.models.map { $0.id.lowercased() })
-        let extraManagedImages = managedImages.filter { !presetIDs.contains($0.id.lowercased()) }
-        let readyCount = AIImageTool.models.filter {
+        let readyCount = snapshot.useManagedGateway ? managedImages.count : AIImageTool.models.filter {
             AIImageStudioAvailability.evaluate(model: $0, hasReferenceImage: false, snapshot: snapshot).isReady
-        }.count + (snapshot.useManagedGateway ? extraManagedImages.count : 0)
-        let totalCount = AIImageTool.models.count + (snapshot.useManagedGateway ? extraManagedImages.count : 0)
+        }.count
+        let totalCount = snapshot.useManagedGateway ? managedImages.count : AIImageTool.models.count
 
         return VStack(alignment: .leading, spacing: 12) {
             LabeledContent(routeLabel) {
@@ -1166,7 +1219,7 @@ struct WuMindModelHubSheet: View {
             }
 
             if snapshot.useManagedGateway && managedImages.isEmpty {
-                Text("正在同步内置生图模型目录，点击「对话」页右上角刷新目录或稍后重试。")
+                Text(managedRefreshing ? "正在同步生图目录…" : "当前暂无内置生图模型。请刷新或手动选择自有通道。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .card(padding: 13)
@@ -1177,77 +1230,78 @@ struct WuMindModelHubSheet: View {
     // MARK: - Dedicated Video Generation Entrance
 
     private var videoCapabilitySection: some View {
-        let managedVideos = store.enabledManagedVideoModels
-        return VStack(alignment: .leading, spacing: 12) {
-            LabeledContent(store.channel == .managed ? "Yong 内置视频" : "自有 Key 视频") {
-                Text("可用 \(managedVideos.count) 个")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-            }
-            .font(DS.Font.callout)
-            .card(padding: DS.Space.m)
-
-            if managedVideos.isEmpty {
-                ForEach(AIVideoTool.models) { item in
-                    Button {
-                        Haptics.tap()
-                        UserDefaults.standard.set(item.id, forKey: "wumind.video.lastModelID")
+        LazyVStack(alignment: .leading, spacing: 10) {
+            if store.channel == .managed {
+                let list = store.enabledManagedVideoModels
+                Text(managedRefreshing && list.isEmpty ? "正在同步视频目录…" : "内置视频 · \(list.count) 个型号")
+                    .font(.subheadline.weight(.semibold))
+                if list.isEmpty && !managedRefreshing {
+                    Text("当前暂无内置视频型号。使用个人凭据时，请在上方选择自有通道。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(list) { item in
+                    videoRow(title: item.displayName, detail: item.id + " · " + itemPrice(item)) {
+                        guard store.channel == .managed, store.enabledManagedVideoModels.contains(item) else { return }
+                        AIVideoStudioSessionStore.shared.managedSelectedVideoID = item.id
                         onOpenTool(.video)
-                    } label: {
-                        HStack(spacing: 12) {
-                            IconBadge(icon: "film.fill", color: DS.Palette.accent, size: 38)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.displayName)
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(.primary)
-                                Text("\(item.provider.displayName) · \(item.id)")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text("进入工坊")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(DS.Palette.accent, in: Capsule())
-                        }
-                        .card(padding: 13)
                     }
-                    .buttonStyle(PressableStyle())
                 }
             } else {
-                ForEach(managedVideos) { item in
-                    Button {
-                        Haptics.tap()
-                        AIVideoStudioSessionStore.shared.managedSelectedVideoID = item.id
-                        store.setChannel(.managed)
+                Button {
+                    showKlingSetup = true
+                } label: {
+                    Label("可灵官方凭据与画质", systemImage: "key")
+                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("wumind.models.kling.setup")
+                Text("可灵官方 · 与短剧共用本机凭据").font(.subheadline.weight(.semibold))
+                ForEach(KlingOfficialVideoClient.modelIDs, id: \.self) { id in
+                    videoRow(title: id, detail: "可灵官方直连 · 权限及费用以本人账号为准") {
+                        guard store.channel == .ownAPI else { return }
+                        AIVideoStudioSessionStore.shared.selectOfficialKling(id)
                         onOpenTool(.video)
-                    } label: {
-                        HStack(spacing: 12) {
-                            IconBadge(icon: "film.fill", color: DS.Palette.accent, size: 38)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.displayName)
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(.primary)
-                                Text("\(item.id) · ¥\(String(format: "%.2f", item.unitPriceYuan))/秒")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                            Spacer()
-                            Text("进入工坊")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(DS.Palette.accent, in: Capsule())
-                        }
-                        .card(padding: 13)
                     }
-                    .buttonStyle(PressableStyle())
+                }
+                Text("其他服务商与兼容接口").font(.subheadline.weight(.semibold))
+                let own = AIVideoTool.videoChoices(discovered: AIVideoStudioSessionStore.shared.discoveredModels)
+                ForEach(own, id: \.videoChoiceID) { item in
+                    videoRow(title: item.displayName, detail: item.provider.displayName +
+                             (item.requiresOpenAIRelay ? " 兼容接口 · " : " · ") + item.id) {
+                        guard store.channel == .ownAPI else { return }
+                        AIVideoStudioSessionStore.shared.selectOwnModel(item)
+                        UserDefaults.standard.set(item.id, forKey: "wumind.video.lastModelID")
+                        onOpenTool(.video)
+                    }
                 }
             }
         }
+    }
+
+    private func itemPrice(_ item: WuMindCatalogModel) -> String {
+        let unit = item.pricingMode == "per_second" ? "秒起" : "条"
+        return String(format: "¥%.4f / ", item.unitPriceYuan) + unit + (item.isVerified ? "" : " · 待实测")
+    }
+
+    private func videoRow(title: String, detail: String, open: @escaping () -> Void) -> some View {
+        Button {
+            guard !AIVideoStudioSessionStore.shared.isGenerating else {
+                ToastCenter.shared.show("请等待当前视频任务结束后再切换型号。", style: .info)
+                return
+            }
+            Haptics.tap()
+            open()
+        } label: {
+            HStack(spacing: 12) {
+                IconBadge(icon: "film.fill", color: DS.Palette.accent, size: 36)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }
+            .card(padding: 13)
+        }.buttonStyle(PressableStyle())
     }
 
     // MARK: - Dedicated Realtime Voice Entrance
@@ -1259,9 +1313,15 @@ struct WuMindModelHubSheet: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
-            ForEach(AILiveProtocol.models) { item in
+            let choices = AILiveProtocol.voiceModels(managed: store.channel == .managed,
+                config: store.managedConfig, catalog: store.callableCatalogModels)
+            if choices.isEmpty {
+                Text("暂无已上架的实时通话型号，请刷新目录。").font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(choices) { item in
                 Button {
                     Haptics.tap()
+                    guard AILiveCallView.selectNextModel(id: item.id, managed: store.channel == .managed) else { return }
                     onOpenTool(.live)
                 } label: {
                     HStack(spacing: 12) {

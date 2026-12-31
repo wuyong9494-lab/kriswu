@@ -440,6 +440,12 @@ final class WuMindShortDramaStore: ObservableObject {
 
     func ownVideoModelOptions(for engine: WuMindDramaVideoEngine) -> [(id: String, title: String)] {
         var options = ownRoutes(engine).map { (id: $0.id, title: $0.title) }
+        if engine == .kling {
+            let currentModel = options.first(where: { $0.id == "official" })?.title
+            for model in KlingOfficialVideoClient.modelIDs where currentModel != "官方直连 · " + model {
+                options.append(("official:" + model, "官方直连 · " + model))
+            }
+        }
         let current = ownVideoModelID(for: engine)
         if !options.contains(where: { $0.id == current }) {
             options.insert((current, current == "unselected" ? "请明确选择中转模型" : "原模型不可用，请重新选择"), at: 0)
@@ -453,8 +459,15 @@ final class WuMindShortDramaStore: ObservableObject {
     }
 
     func selectOwnVideoModel(_ id: String, for engine: WuMindDramaVideoEngine) {
-        guard !isBatchShooting, !isRunningFullPipeline, takeBatches.isEmpty else {
+        guard !isBatchShooting, !isRunningFullPipeline, takeBatches.isEmpty, shotRunTokens.isEmpty else {
             lastError = "请等当前拍摄结束再切换模型。"
+            return
+        }
+        if engine == .kling, id.hasPrefix("official:") {
+            let name = String(id.dropFirst("official:".count))
+            guard KlingOfficialVideoClient.modelIDs.contains(name) else { return }
+            klingModelName = name
+            persistSetting("official", prefix: "wumind.drama.route." + engine.rawValue)
             return
         }
         guard ownRoutes(engine).contains(where: { $0.id == id }) else { return }
@@ -491,13 +504,7 @@ final class WuMindShortDramaStore: ObservableObject {
                 return "请核对服务商 HTTPS 地址。"
             }
         } else if engine == .kling {
-            guard Keychain.hasKlingOfficialCredentials else {
-                return "请保存可灵官方 API Key 或完整的 AK 与 SK。中转 Key 请在中转通道使用。"
-            }
-            guard WuMindOwnKlingReceipt.endpoint(klingBaseURL) != nil,
-                  !AIProviderToolHTTP.isOpenAICompatibleRelay(klingBaseURL) else {
-                return "请选可灵官方区域地址。AIHubMix 请在模型列表选择中转。"
-            }
+            return klingIssue(model: route.modelID)
         } else {
             guard Keychain.volcengineArkAPIKey != nil else { return "请先保存火山方舟 API Key。" }
             if !arkBaseURL.isEmpty && (try? AIProvider.normalizedBaseURL(arkBaseURL)) == nil {
@@ -894,8 +901,8 @@ final class WuMindShortDramaStore: ObservableObject {
         Haptics.success()
     }
 
-    func estimatedRemainingBatchCost(using chatStore: WuMindStore) -> (yuan: Double, upstreamUSD: Double, shotCount: Int) {
-        let pending = project.shots.filter { $0.activeTake == nil && !$0.isLocked && !$0.hasPendingVideo }
+    func estimatedRemainingBatchCost(using chatStore: WuMindStore, only selected: Set<UUID>? = nil) -> (yuan: Double, upstreamUSD: Double, shotCount: Int) {
+        let pending = project.shots.filter { $0.activeTake == nil && !$0.isLocked && !$0.hasPendingVideo && (selected?.contains($0.id) ?? true) }
         var totalYuan = 0.0
         var totalUSD = 0.0
         for shot in pending {
@@ -3068,22 +3075,73 @@ final class WuMindShortDramaStore: ObservableObject {
         return id
     }
 
-    private func klingConfig(model: String, endpoint: String) -> KlingOfficialVideoClient.Config {
-        .init(apiKey: Keychain.klingAPIKey ?? "", accessKey: Keychain.klingAccessKey ?? "",
-              secretKey: Keychain.klingSecretKey ?? "", modelName: model, mode: klingMode, baseURL: endpoint)
+    var usesKlingPair: Bool {
+        let preference = Self.readSetting(prefix: "wumind.drama.kling.auth", ownerID: activeOwnerID)
+        if preference == "pair" { return true }
+        if preference == "single" { return false }
+        return Keychain.klingAPIKey == nil && Keychain.klingAccessKey != nil
+    }
+
+    func chooseKlingCredentials(pair: Bool) {
+        persistSetting(pair ? "pair" : "single", prefix: "wumind.drama.kling.auth")
+        objectWillChange.send()
+    }
+
+    private var selectedKlingCredentials: KlingOfficialVideoClient.Config? {
+        KlingOfficialVideoClient.selectedCredentials(single: Keychain.klingAPIKey, access: Keychain.klingAccessKey,
+            secret: Keychain.klingSecretKey,
+            preference: Self.readSetting(prefix: "wumind.drama.kling.auth", ownerID: activeOwnerID))
+    }
+
+    func klingConfig(model: String, endpoint: String) -> KlingOfficialVideoClient.Config {
+        var configuration = selectedKlingCredentials ?? .init()
+        configuration.modelName = model
+        configuration.mode = klingMode
+        configuration.baseURL = endpoint
+        return configuration
+    }
+
+    private var customKlingApproval: String? {
+        guard let endpoint = WuMindOwnKlingReceipt.endpoint(klingBaseURL),
+              !AIProviderToolHTTP.isOpenAICompatibleRelay(endpoint),
+              let config = selectedKlingCredentials else { return nil }
+        return klingBinding(config, work: "kling-endpoint:" + endpoint)
+    }
+
+    func approveCustomKlingEndpoint() {
+        guard let approval = customKlingApproval else { return }
+        persistSetting(approval, prefix: "wumind.drama.kling.customApproval")
+        objectWillChange.send()
+    }
+
+    func klingIssue(model: String) -> String? {
+        guard KlingOfficialVideoClient.validModelID(model) else { return "请在可灵设置中选择有效的模型名。" }
+        guard selectedKlingCredentials != nil else { return "请配置可灵凭据，或切换至已保存的单 Key 或 AK + SK。" }
+        guard let approval = customKlingApproval else { return "请核对可灵官方区域地址。中转请单独选择 AIHubMix。" }
+        if !KlingOfficialVideoClient.isOfficialEndpoint(klingBaseURL),
+           Self.readSetting(prefix: "wumind.drama.kling.customApproval", ownerID: activeOwnerID) != approval {
+            return "请先在可灵高级设置中确认将所选凭据用于此自定义地址。"
+        }
+        return nil
     }
 
     /// Per-work binding, not a bearer token. The existing pending key is cleared together with the receipt.
-    private func klingBinding(_ config: KlingOfficialVideoClient.Config, work: String) -> String {
+    func klingBinding(_ config: KlingOfficialVideoClient.Config, work: String) -> String {
         let values = config.apiKey.isEmpty ? [config.accessKey, config.secretKey] : [config.apiKey]
         let input = ([work] + values).joined(separator: "\u{0}")
         return "own-kling-" + Data(SHA256.hash(data: Data(input.utf8))).base64EncodedString()
     }
 
-    private func rememberKling(_ receipt: WuMindOwnKlingReceipt, run: UUID, seconds: Int, hold: UUID, binding: String) async {
-        guard activeOwnerID == receipt.ownerID, project.id == receipt.projectID,
+    /// Persist a locked shot before POST. A lost acknowledgement cannot make it eligible
+    /// for another batch. The stage does not contain the prompt, keys or any signed URL.
+    private func prepareKling(_ receipt: WuMindOwnKlingReceipt, run: UUID, seconds: Int, hold: UUID, binding: String) async throws {
+        guard !Task.isCancelled, activeOwnerID == receipt.ownerID, project.id == receipt.projectID,
+              shotRunTokens[receipt.shotID] == run, WuMindStore.shared.channel == .ownAPI,
               let index = project.shots.firstIndex(where: { $0.id == receipt.shotID && !$0.hasPendingVideo }),
-              shotRunTokens[receipt.shotID] == run || shotRunTokens[receipt.shotID] == nil else { return }
+              Self.projectJSONURL(ownerID: activeOwnerID, create: true) != nil,
+              Self.seriesJSONURL(ownerID: activeOwnerID, create: true) != nil
+        else { throw AIVideoToolError.generationFailed("原镜头状态已变更，未提交。") }
+        let failures = Self.diskWriter.failedWrites
         project.shots[index].pendingOwnKling = receipt
         project.shots[index].pendingIdempotencyKey = binding
         project.shots[index].pendingModelID = receipt.modelID
@@ -3091,16 +3149,62 @@ final class WuMindShortDramaStore: ObservableObject {
         project.shots[index].pendingSubmittedAt = Date()
         budget.release(hold)
         persistProject()
-        WuMindWorksStore.shared.updateProgress(id: receipt.workID, status: "in_progress", progress: 8,
-                                                upstreamJobID: receipt.taskID)
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             Self.diskWriter.perform { done.resume() }
+        }
+        guard !Task.isCancelled, activeOwnerID == receipt.ownerID, project.id == receipt.projectID,
+              shotRunTokens[receipt.shotID] == run, WuMindStore.shared.channel == .ownAPI,
+              Self.diskWriter.failedWrites == failures, project.shots.contains(where: { $0.pendingOwnKling == receipt }),
+              WuMindOwnKlingReceipt.endpoint(klingBaseURL) == receipt.endpoint,
+              klingBinding(klingConfig(model: receipt.modelID, endpoint: receipt.endpoint), work: receipt.workID) == binding
+        else {
+            if let index = project.shots.firstIndex(where: { $0.pendingOwnKling == receipt }) {
+                project.shots[index].clearPendingVideo()
+                persistProject()
+            }
+            throw AIVideoToolError.generationFailed("无法确认提交记录或通道已更改，未发送请求。")
+        }
+    }
+
+    private func rememberKling(_ receipt: WuMindOwnKlingReceipt, taskID: String) async {
+        guard activeOwnerID == receipt.ownerID, project.id == receipt.projectID,
+              let index = project.shots.firstIndex(where: { $0.pendingOwnKling == receipt }),
+              let bound = try? receipt.bindingTask(taskID) else { return }
+        project.shots[index].pendingOwnKling = bound
+        persistProject()
+        WuMindWorksStore.shared.updateProgress(id: receipt.workID, status: "in_progress", progress: 8,
+                                                upstreamJobID: bound.taskID)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            Self.diskWriter.perform { done.resume() }
+        }
+    }
+
+    func reconcileMissingKlingID(_ receipt: WuMindOwnKlingReceipt, taskID: String?) {
+        guard receipt.awaitingTaskID, activeOwnerID == receipt.ownerID, project.id == receipt.projectID,
+              shotRunTokens[receipt.shotID] == nil, !isBatchShooting, !isRunningFullPipeline, !isResumingPendingJobs,
+              let index = project.shots.firstIndex(where: { $0.pendingOwnKling == receipt }) else { return }
+        if let taskID {
+            guard let bound = try? receipt.bindingTask(taskID) else { lastError = "请核对可灵原任务号。"; return }
+            project.shots[index].pendingOwnKling = bound
+            persistProject()
+            WuMindWorksStore.shared.updateProgress(id: receipt.workID, status: "in_progress", progress: 8,
+                                                    upstreamJobID: bound.taskID)
+            resumeAllPendingCloudJobs(only: receipt.shotID)
+        } else {
+            project.shots[index].clearPendingVideo()
+            persistProject()
+            WuMindWorksStore.shared.failWork(id: receipt.workID, errorMessage: "已手动核实未受理。", syncToCloud: false)
+            lastNotice = "已解除本镜待确认状态，没有重新拍摄。"
         }
     }
 
     /// Never submit, regenerate assets, or synthesize audio on a read-only lookup.
     private func recoverOwnKling(_ receipt: WuMindOwnKlingReceipt, for id: UUID) async -> Bool {
         guard shotRunTokens[id] == nil, !Task.isCancelled else { return false }
+        guard !receipt.awaitingTaskID else {
+            shotErrorByID[id] = "未收到可灵任务号，请先展开「按镜头查询」，核对服务商提交记录。"
+            return false
+        }
         guard activeOwnerID == receipt.ownerID, project.id == receipt.projectID, id == receipt.shotID,
               WuMindStore.shared.channel == .ownAPI, selectedOwnRoute(.kling)?.id == "official",
               ownUnavailableReason(for: .kling) == nil,
@@ -3641,8 +3745,10 @@ final class WuMindShortDramaStore: ObservableObject {
         return try? Data(contentsOf: tempURL)
     }
 
-    func shootAllUnrenderedShots() {
-        let unrenderedIDs = project.shots.filter { !$0.isRendered && !$0.isLocked && !$0.hasPendingVideo }.map(\.id)
+    func shootAllUnrenderedShots(only selected: Set<UUID>? = nil) {
+        let unrenderedIDs = project.shots.filter {
+            !$0.isRendered && !$0.isLocked && !$0.hasPendingVideo && (selected?.contains($0.id) ?? true)
+        }.map(\.id)
         guard !unrenderedIDs.isEmpty else {
             lastNotice = "所有未锁定分镜均已出片，无需重复生成。"
             return
@@ -3662,6 +3768,7 @@ final class WuMindShortDramaStore: ObservableObject {
             }
             return
         }
+        guard permitsBatch(count: filteredIDs.count) else { return }
         if WuMindStore.shared.channel == .managed && project.shots.contains(where: {
             filteredIDs.contains($0.id) && resolvedManagedVideoModel(for: $0) == nil
         }) {
@@ -3923,7 +4030,7 @@ final class WuMindShortDramaStore: ObservableObject {
         aspectRatio: WuMindDramaAspectRatio,
         using chatStore: WuMindStore
     ) {
-        guard !isRunningFullPipeline, !isGeneratingStoryboard, !isBatchShooting else { return }
+        guard !isRunningFullPipeline, !isGeneratingStoryboard, !isBatchShooting, permitsBatch(count: 2) else { return }
         let cleanPremise = premise.trimmingCharacters(in: .whitespacesAndNewlines)
         let seed = cleanPremise.isEmpty ? project.premise : cleanPremise
         guard !seed.isEmpty else {
@@ -5666,15 +5773,17 @@ final class WuMindShortDramaStore: ObservableObject {
                     let usesImage = chosenRefBase64?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                     let configuration = klingConfig(model: ownModelID, endpoint: ownEndpoint)
                     let binding = klingBinding(configuration, work: workID)
+                    let receipt = WuMindOwnKlingReceipt(taskID: "", modelID: ownModelID, endpoint: ownEndpoint,
+                        imageToVideo: usesImage, workID: workID, estimatedYuan: estimatedCost, ownerID: owner,
+                        projectID: projectID, shotID: shotID)
                     mp4Data = try await KlingOfficialVideoClient().generate(
                         prompt: finalPlan.finalGenerationPrompt, aspectRatio: effectiveAspect.aiVideoAspectRatio,
                         durationSeconds: durationInt, referenceImageBase64: chosenRefBase64, config: configuration,
-                        onSubmitted: { [weak self] taskID in
-                            guard let self else { return }
-                            let receipt = WuMindOwnKlingReceipt(taskID: taskID, modelID: ownModelID,
-                                endpoint: ownEndpoint, imageToVideo: usesImage, workID: workID, estimatedYuan: estimatedCost,
-                                ownerID: owner, projectID: projectID, shotID: shotID)
-                            await self.rememberKling(receipt, run: runToken, seconds: durationInt, hold: videoHold, binding: binding)
+                        onWillSubmit: { [weak self] in
+                            guard let self else { throw CancellationError() }
+                            try await self.prepareKling(receipt, run: runToken, seconds: durationInt, hold: videoHold, binding: binding)
+                        }, onSubmitted: { [weak self] taskID in
+                            await self?.rememberKling(receipt, taskID: taskID)
                         }, onProgress: progress)
                 } else if engine == .seedance, let key = Keychain.volcengineArkAPIKey {
                     mp4Data = try await VolcengineArkSeedanceClient().generate(
@@ -5904,11 +6013,13 @@ final class WuMindShortDramaStore: ObservableObject {
         } catch {
             guard activeOwnerID == owner, project.id == projectID else { return false }
             if isDirectKling, let idx = project.shots.firstIndex(where: { $0.id == shotID && $0.pendingOwnKling?.workID == workID }) {
-                if error is KlingOfficialVideoClient.TaskFailure {
+                if error is KlingOfficialVideoClient.TaskFailure || error is KlingOfficialVideoClient.SubmissionFailure {
                     project.shots[idx].clearPendingVideo()
                     persistProject()
                 } else {
-                    let reason = "可灵已受理。请查询原任务，不要重复拍摄。"
+                    let reason = project.shots[idx].pendingOwnKling?.awaitingTaskID == true
+                        ? "可灵提交结果待确认，请先在服务商控制台核对任务记录。"
+                        : "可灵已受理。请查询原任务，不要重复拍摄。"
                     WuMindWorksStore.shared.markStatusUnconfirmed(id: workID, upstreamJobID: project.shots[idx].pendingOwnKling?.taskID, message: reason)
                     shotErrorByID[shotID] = reason
                     if !suppressGlobalError { lastError = reason }
@@ -6343,7 +6454,7 @@ final class WuMindShortDramaStore: ObservableObject {
         let targetIDs = project.shots
             .filter { $0.isRendered && ($0.preferredResolution ?? project.resolution) != .fhd1080 }
             .map(\.id)
-        guard !targetIDs.isEmpty, !isBatchShooting else { return }
+        guard !targetIDs.isEmpty, !isBatchShooting, permitsBatch(count: targetIDs.count) else { return }
         for idx in project.shots.indices where targetIDs.contains(project.shots[idx].id) {
             project.shots[idx].preferredResolution = .fhd1080
         }
@@ -6694,7 +6805,17 @@ final class WuMindShortDramaStore: ObservableObject {
         Haptics.success()
     }
 
+    private func permitsBatch(count: Int) -> Bool {
+        guard count > 1 else { return true }
+        guard !isUpdatingBudget, let cap = project.budgetCapYuan, cap.isFinite, cap > shownSpentYuan + outstandingBudgetYuan else {
+            lastError = "批量拍摄需要剩余预算。请在分镜页设置本集上限，也可以先试拍一镜。"
+            return false
+        }
+        return true
+    }
+
     func shootBatchTakes(shotID: UUID, count: Int) {
+        guard permitsBatch(count: max(2, count)) else { return }
         guard let shot = project.shots.first(where: { $0.id == shotID }) else { return }
         guard takeBatches[shotID] == nil, shotRunTokens[shotID] == nil, shotTasksByID[shotID] == nil,
               !shot.hasPendingVideo else { lastError = "请先查询或完成原任务。"; return }

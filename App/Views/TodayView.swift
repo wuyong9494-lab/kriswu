@@ -168,7 +168,7 @@ private struct TodaySummary: View {
         VStack(spacing: DS.Space.m) {
             DateHeader(date: now)
             ScheduleReviewLink()
-            TodayAlerts(stale: store.syncLooksBroken, onLogin: onLogin)
+            TodayAlerts(stale: store.syncLooksBroken || (store.canSync && store.settings.syncState?.isFailure == true), onLogin: onLogin)
             layout {
                 TodayHero(day: day, now: now, activeDuty: active, onToday: { edit(day) },
                           onTomorrow: { edit(day.adding(days: 1)) })
@@ -280,7 +280,7 @@ private struct DateHeader: View {
     @ViewBuilder private var syncLine: some View {
         if store.isSyncing {
             Label("正在同步", systemImage: "arrow.triangle.2.circlepath")
-        } else if store.syncLooksBroken || store.pendingScheduleReview != nil {
+        } else if store.syncLooksBroken || store.settings.syncState?.isFailure == true || store.pendingScheduleReview != nil {
             Label(store.pendingScheduleReview == nil ? "同步待检查" : "新班表待确认", systemImage: "exclamationmark.circle")
                 .foregroundStyle(DS.Palette.warning)
         } else if let sync = store.settings.lastSync {
@@ -352,6 +352,8 @@ private struct TodayHero: View {
     let activeDuty: DutyWorkbench.Window?
     let onToday: () -> Void
     let onTomorrow: () -> Void
+    @State private var showingNotes = false
+
 
     private func shiftProgress(raw: String?) -> (fraction: Double, label: String)? {
         if let window = activeDuty, window.contains(now) {
@@ -386,7 +388,8 @@ private struct TodayHero: View {
     var body: some View {
         let isOvernightCarry = activeDuty.map { $0.day != day } ?? false
         let raw = store.shift(on: day)
-        let display = ShiftDisplay.resolved(raw: raw, covered: store.isCovered(day), matcher: store.matcher)
+        let uncertain = raw == nil && store.canSync && store.settings.syncState?.isFailure == true
+        let display = ShiftDisplay.resolved(raw: raw, covered: !uncertain && store.isCovered(day), matcher: store.matcher)
         let overnightDisplay = isOvernightCarry
             ? ShiftDisplay.resolved(raw: activeDuty.flatMap { store.shift(on: $0.day) }, covered: true, matcher: store.matcher)
             : nil
@@ -394,7 +397,9 @@ private struct TodayHero: View {
         let color = heroDisplay?.color ?? DS.Palette.accent
         let tomorrow = day.adding(days: 1)
         let tomorrowRaw = store.shift(on: tomorrow)
-        let nextDisplay = ShiftDisplay.resolved(raw: tomorrowRaw, covered: store.isCovered(tomorrow), matcher: store.matcher)
+        let nextDisplay = ShiftDisplay.resolved(raw: tomorrowRaw,
+            covered: store.isCovered(tomorrow) && (tomorrowRaw != nil || store.settings.syncState?.isFailure != true),
+            matcher: store.matcher)
         let isDutyToday = raw.map { DutyWorkbench.isStandardTelemetryPost($0, matcher: store.matcher) } ?? false
         let progress = shiftProgress(raw: raw)
         let noteRaw = isOvernightCarry ? (activeDuty.flatMap { store.shift(on: $0.day) } ?? raw) : raw
@@ -412,7 +417,7 @@ private struct TodayHero: View {
                             Text(isOvernightCarry ? "跨日值班中" : (activeDuty == nil ? "今天" : "正在值班"))
                                 .font(DS.Font.callout)
                                 .foregroundStyle(.white.opacity(0.82))
-                            Text(heroDisplay?.name ?? "待同步")
+                            Text(heroDisplay?.name ?? (uncertain ? "排班待核实" : "待同步"))
                                 .font(DS.Font.display)
                                 .foregroundStyle(.white)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -421,7 +426,7 @@ private struct TodayHero: View {
                                 Text("昨班至今天 \(store.settings.dutyStart.text)\(after)")
                                     .font(DS.Font.callout)
                             } else if isDutyToday {
-                                Text("值班到明天 \(store.settings.dutyStart.text)")
+                                Text("今天 \(store.settings.dutyStart.text) 至明天 \(store.settings.dutyStart.text)")
                                     .font(DS.Font.callout)
                             }
                         }
@@ -460,7 +465,26 @@ private struct TodayHero: View {
 
             if !notes.isEmpty {
                 VStack(alignment: .leading, spacing: DS.Space.s) {
-                    ForEach(notes, id: \.group) { item in
+                    Button {
+                        showingNotes.toggle()
+                    } label: {
+                        HStack(spacing: DS.Space.xs) {
+                            Label("本班要求", systemImage: "text.alignleft")
+                            Spacer()
+                            if !showingNotes {
+                                Text(notes.map(\.group).joined(separator: " · ")).lineLimit(1)
+                            }
+                            Image(systemName: showingNotes ? "chevron.up" : "chevron.down")
+                        }
+                        .font(DS.Font.callout.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("today.shift.notes")
+                    .accessibilityValue(showingNotes ? "已展开" : "已收起")
+                    if showingNotes {
+                      ForEach(notes, id: \.group) { item in
                         let diffCtx = store.desktopNoteDiffContext(for: item.group)
                         GroupNoteView(
                             group: notes.count > 1 ? item.group : nil,
@@ -470,9 +494,23 @@ private struct TodayHero: View {
                             changedAt: diffCtx.changedAt,
                             onDarkCard: true
                         )
+                      }
+                    } else if let first = notes.first {
+                        let content = GroupNotes.split(first.note)
+                        let warning = notes.compactMap { GroupNotes.split($0.note).caution }.flatMap(GroupNotes.displayLines).joined(separator: " ")
+                        let work = GroupNotes.displayLines(content.work).joined(separator: " ")
+                        if !warning.isEmpty {
+                            Label(warning, systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(Color(light: 0xFFDA9E, dark: 0xFFDA9E))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.bottom, DS.Space.xs)
+                        } else if !work.isEmpty {
+                            Text(work).lineLimit(1).padding(.bottom, DS.Space.xs)
+                        }
                     }
                 }
-                .padding(DS.Space.s)
+                .font(DS.Font.callout)
+                .padding(.horizontal, DS.Space.s)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
@@ -525,7 +563,7 @@ private struct TodayHero: View {
             .accessibilityIdentifier("today.shift.tomorrow")
         }
         .foregroundStyle(Color(red: 0.93, green: 0.95, blue: 0.98))
-        .padding(DS.Space.l)
+        .padding(DS.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             let shape = RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
@@ -797,11 +835,11 @@ private struct StaleSyncBanner: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
-            Label("排班可能已过期", systemImage: "exclamationmark.triangle.fill")
+            Label(store.syncLooksBroken ? "排班可能已过期" : "这次同步未成功", systemImage: "exclamationmark.triangle.fill")
                 .font(DS.Font.headline)
                 .foregroundStyle(DS.Palette.danger)
             if let last = store.settings.lastSync {
-                Text("上次成功同步 \(last.formatted(date: .abbreviated, time: .shortened))")
+                Text("保留上次排班 · \(last.formatted(date: .abbreviated, time: .shortened))")
                     .font(DS.Font.body)
             } else {
                 Text("尚未成功同步排班").font(DS.Font.body)
@@ -956,7 +994,8 @@ private struct FavoritesCard: View {
     }
 
     private func post(_ label: String, _ raw: String?, day: DayKey) -> some View {
-        let display = ShiftDisplay.resolved(raw: raw, covered: store.isCovered(day), matcher: store.matcher)
+        let uncertain = raw == nil && store.canSync && store.settings.syncState?.isFailure == true
+        let display = ShiftDisplay.resolved(raw: raw, covered: !uncertain && store.isCovered(day), matcher: store.matcher)
         return HStack(spacing: DS.Space.xxs) {
             Text(label).foregroundStyle(DS.Palette.textSecondary)
             if let display {
@@ -1305,6 +1344,15 @@ private struct ScheduleReviewView: View {
     @State private var checking = false
     @State private var error: String?
 
+    private func shiftImpact(day: DayKey, old: String?, new: String?) -> String? {
+        let previous = old.map { DutyWorkbench.isStandardTelemetryPost($0, matcher: store.matcher) } ?? false
+        let updated = new.map { DutyWorkbench.isStandardTelemetryPost($0, matcher: store.matcher) } ?? false
+        guard previous != updated else { return nil }
+        let next = day.adding(days: 1)
+        let when = "\(next.month)月\(next.day)日 \(store.settings.dutyStart.text)"
+        return updated ? "新增跨日值班，预计 \(when) 交班。请核对提醒。" : "原定 \(when) 交班有变。请核对次日安排。"
+    }
+
     var body: some View {
         List {
             if store.pendingScheduleReview?.id == review.id {
@@ -1312,8 +1360,13 @@ private struct ScheduleReviewView: View {
                     ForEach(review.changes, id: \.day) { change in
                         VStack(alignment: .leading, spacing: 5) {
                             Text(change.day.description).font(.headline.monospacedDigit())
-                            Text("\(change.old ?? "无记录") → \(change.new ?? "无记录")")
-                                .font(.body)
+                            Label(change.old ?? "无记录", systemImage: "minus.circle")
+                                .foregroundStyle(DS.Palette.textSecondary)
+                            Label(change.new ?? "无记录", systemImage: "plus.circle.fill")
+                                .foregroundStyle(DS.Palette.accent)
+                            if let impact = shiftImpact(day: change.day, old: change.old, new: change.new) {
+                                Text(impact).font(.subheadline).foregroundStyle(DS.Palette.warning)
+                            }
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -1337,6 +1390,7 @@ private struct ScheduleReviewView: View {
             if let error { Text(error).foregroundStyle(DS.Palette.danger) }
         }
         .appList()
+        .hidesFloatingTabBar()
         .navigationTitle("核对变更")
         .navigationBarTitleDisplayMode(.inline)
     }

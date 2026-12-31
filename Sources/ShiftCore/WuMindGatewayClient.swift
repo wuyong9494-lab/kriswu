@@ -151,6 +151,7 @@ public struct WuMindCommercialConfig: Codable, Equatable, Sendable {
     public var objectStorageConfigured: Bool?
     public var searchConfigured: Bool?
     public var callableModels: [WuMindCatalogModel]?
+    public var testingCatalogStatus: String?
 
     public var resolvedWebSearchCostYuan: Double {
         max(0, webSearchCostYuan ?? 0.03)

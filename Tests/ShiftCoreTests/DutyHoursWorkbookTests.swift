@@ -87,6 +87,108 @@ final class DutyHoursWorkbookTests: XCTestCase {
         XCTAssertFalse(task.closed)
     }
 
+
+    private func syntheticCollection(_ book: Book, id: String = String(repeating: "a", count: 32),
+                                     digest: String = "separate") throws -> DutyHoursCollection {
+        typealias File = DutyHoursCollection
+        let employees = Dictionary(grouping: book.lines, by: \.employeeID)
+        let people = try employees.keys.sorted().map { id -> File.Participant in
+            let lines = try XCTUnwrap(employees[id])
+            let first = try XCTUnwrap(lines.first)
+            return .init(id: id, name: first.name, employeeID: id, rows: lines.map(\.row))
+        }
+        let entries = people.map { File.Invitation.Entry(ref: $0.id, proof: "fixture", box: "fixture", count: $0.rows.count) }
+        let invitation = File.Invitation(id: id, months: book.months,
+            deadline: Int(Date().timeIntervalSince1970) + 3600, members: entries)
+        var file = File(invitation: invitation, participants: people, created: Date(), digest: digest, originalName: "模拟.xlsx")
+        try file.index(book)
+        return file
+    }
+
+    func testImportClassifiesRepackedRevisedAndUnrelatedWorkbooks() throws {
+        let book = try Book(data: archive(datedSheet))
+        let same = try syntheticCollection(book, id: "same", digest: "same")
+        let repacked = try syntheticCollection(book, id: "repacked")
+        let changed = datedSheet.replacingOccurrences(of: #"<v>21</v>"#, with: "<v>20</v>")
+            .replacingOccurrences(of: "出勤天数(21)", with: "出勤天数(20)")
+        let revised = try syntheticCollection(Book(data: archive(changed)), id: "revised")
+        let other = datedSheet.replacingOccurrences(of: #"<v>6</v>"#, with: "<v>7</v>")
+            .replacingOccurrences(of: #"<v>9</v>"#, with: "<v>8</v>")
+        let another = try syntheticCollection(Book(data: archive(other)), id: "another")
+        let audit = DutyHoursIntake(book, digest: "same", timeline: [another, revised, repacked, same])
+        XCTAssertEqual(audit.conflicts.map(\.kind), [.identical, .matchingRows, .revision, .overlap])
+        XCTAssertEqual(audit.conflicts.map(\.sharedPeople), [2, 2, 2, 0])
+        XCTAssertEqual(audit.conflicts[2].differentLimits, ["2026-11　20 天 → 21 天"])
+        XCTAssertTrue(audit.requiresConfirmation)
+        XCTAssertFalse(DutyHoursIntake(book, digest: "different", timeline: [another]).requiresConfirmation)
+        let later = datedSheet.replacingOccurrences(of: "46327", with: "2027-01-01")
+            .replacingOccurrences(of: "46357", with: "2027-02-01")
+        XCTAssertTrue(try DutyHoursIntake(Book(data: archive(later)), digest: "next", timeline: [same]).conflicts.isEmpty)
+    }
+
+    func testImportFlagsSimilarProjectCodesWithoutCombiningRows() throws {
+        let candidate = datedSheet.replacingOccurrences(of: #"<c r="D8" t="s"><v>10</v></c>"#,
+                                                       with: #"<c r="D8" t="inlineStr"><is><t>ｐ０</t></is></c>"#)
+        let book = try Book(data: archive(candidate))
+        let checks = DutyHoursIntake(book, digest: "another", timeline: [])
+        XCTAssertTrue(checks.requiresConfirmation)
+        XCTAssertEqual(checks.repeatedCodes.count, 1)
+        XCTAssertTrue(checks.repeatedCodes.first?.contains("4、8") == true)
+        XCTAssertEqual(book.lines.map(\.row), [4, 5, 8])
+    }
+
+    func testRestoredHistoryRedactsCredentialsSeparatesDuplicateMonthsAndRespectsDepartures() throws {
+        let book = try Book(data: archive(datedSheet))
+        var file = try syntheticCollection(book)
+        let active = file
+        let first = try XCTUnwrap(file.participants.first)
+        let new = Book.Project(code: "N1", title: "辅助项目", start: "", end: "")
+        let change = DutyHoursCollection.Changes(departure: "2026-12-31", additions: [new])
+        let replies: [DutyHoursCollection.Submission] = [
+            .init(ref: "0010", version: 1, submittedAt: 1, returned: false, values: [[21, 0], [0, 19], [0, 4]],
+                  addedCount: 1, extrasBox: "not-for-history", changes: change),
+            .init(ref: "0020", version: 1, submittedAt: 1, returned: false, values: [[21, 23]])
+        ]
+        let time = file.invitation.deadline
+        try file.receive(.init(id: file.id, deadline: time, closed: false, members: replies, enhanced: true))
+        XCTAssertThrowsError(try DutyHoursSavedHistory(archivedAt: Date(), snapshot: file))
+        XCTAssertThrowsError(try DutyHoursSavedHistory(archivedAt: Date(), snapshot: syntheticCollection(book, id: "../example")))
+        try file.setReviewed(true, for: first, version: 1)
+        try file.receive(.init(id: file.id, deadline: time, closed: true, members: replies, enhanced: true))
+        let saved = try DutyHoursSavedHistory(archivedAt: Date(), snapshot: file)
+        let bytes = try PropertyListEncoder().encode(saved)
+        let read = try PropertyListDecoder().decode(DutyHoursSavedHistory.self, from: bytes)
+        let copy = try DutyHoursSavedHistory(archivedAt: read.archivedAt, snapshot: read.snapshot)
+        XCTAssertTrue(copy.snapshot.invitation.members.allSatisfy { $0.proof.isEmpty && $0.box.isEmpty })
+        XCTAssertNil(copy.snapshot.submission(first)?.extrasBox)
+        XCTAssertTrue(copy.snapshot.isReviewed(first))
+        XCTAssertEqual(copy.snapshot.peopleWithNewProjects, [first])
+        XCTAssertEqual(copy.snapshot.departedPeople, [first])
+        XCTAssertTrue(copy.snapshot.matchesRoster(first, term: "辅助项目"))
+        XCTAssertTrue(copy.snapshot.matchesRoster(first, term: "p1"))
+        XCTAssertFalse(copy.snapshot.matchesRoster(file.participants[1], term: "辅助项目"))
+        XCTAssertEqual(try copy.snapshot.tableRows().count, 4)
+        XCTAssertEqual(try copy.snapshot.exportWorkbook(book, kind: .full), try file.exportWorkbook(book, kind: .full))
+        let restored = DutyHoursSavedHistory.timeline(live: [], saved: [copy, copy])
+        XCTAssertEqual(restored.count, 1)
+        let year = DutyHoursHistorySummary(DutyHoursHistory(restored), year: "2026")
+        XCTAssertEqual(year.reportedHundredths, 8800)
+        let unique = DutyHoursSavedHistory.timeline(live: [active], saved: [copy])
+        XCTAssertEqual(unique.count, 1)
+        XCTAssertNil(unique[0].status)
+        let other = try syntheticCollection(book, id: String(repeating: "b", count: 32))
+        let overlap = DutyHoursSavedHistory.timeline(live: [other], saved: [copy])
+        XCTAssertEqual(overlap.count, 2)
+        XCTAssertNil(DutyHoursHistorySummary(DutyHoursHistory(overlap), year: "2026").reportedHundredths)
+        let next = try Book(data: archive(datedSheet.replacingOccurrences(of: "46327", with: "2027-01-01")
+            .replacingOccurrences(of: "46357", with: "2027-02-01")))
+        let later = try syntheticCollection(next)
+        let rollover = try XCTUnwrap(DutyHoursRollover(restored, before: next.months))
+        XCTAssertTrue(rollover.suggestions(for: later, catalog: [new]).isEmpty)
+        XCTAssertTrue(rollover.compare(next).details.contains { $0.contains("2026-12-31") })
+        XCTAssertNil(later.status)
+    }
+
     func testHiddenRowsRepeatedNamesAndLeadingZeroIDs() throws {
         let book = try Book(data: archive(sample))
         XCTAssertEqual(book.months, [.init(key: "2026-11", days: 21), .init(key: "2026-12", days: 23)])

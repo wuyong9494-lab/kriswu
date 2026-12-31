@@ -35,6 +35,28 @@ struct AILiveVoiceTelemetry: Equatable {
 
 @MainActor
 struct AILiveCallView: View {
+    private static var nextModel: (id: String, managed: Bool, owner: String, session: UUID)?
+
+    /// A one-shot handoff. Opening the picker does not start a billable session.
+    @discardableResult
+    static func selectNextModel(id: String, managed: Bool) -> Bool {
+        nextModel = nil
+        let store = WuMindStore.shared
+        let catalog = AILiveProtocol.voiceModels(managed: managed, config: store.managedConfig,
+                                                  catalog: store.callableCatalogModels)
+        guard catalog.contains(where: { $0.id == id }) else { return false }
+        nextModel = (id, managed, WuMindWorksStore.shared.currentOwnerID, WuMindStore.shared.managedSessionID)
+        return true
+    }
+
+    private func consumeNextModel() {
+        guard !call.active, let selected = Self.nextModel else { return }
+        Self.nextModel = nil
+        guard selected.managed == useManagedGateway, selected.owner == WuMindWorksStore.shared.currentOwnerID,
+              selected.session == wmStore.managedSessionID else { return }
+        model = availableModels.first { $0.id == selected.id }
+    }
+
     var autoConnectOnAppear: Bool = false
     var isTemporaryChat: Bool = false
     var onDismiss: (() -> Void)? = nil
@@ -82,8 +104,34 @@ struct AILiveCallView: View {
         return "OpenAI 官方 Realtime 临时令牌通道"
     }
 
+    private var availableModels: [AILiveProtocol.Model] {
+        AILiveProtocol.voiceModels(managed: useManagedGateway, config: wmStore.managedConfig,
+                                   catalog: wmStore.callableCatalogModels)
+    }
+
     private var isReadyToCall: Bool {
-        useManagedGateway ? wmStore.hasGatewayURL : keyAvailable
+        useManagedGateway ? wmStore.hasGatewayURL && !availableModels.isEmpty : keyAvailable
+    }
+
+    private func validateCurrentModel() {
+        guard !call.active else { return }
+        let candidate = availableModels.first { $0.id == model?.id }
+        if model != candidate {
+            confirmation = false
+            model = candidate
+        }
+    }
+
+    private var callPricing: String {
+        guard useManagedGateway else { return "自有通道由服务商计费，本机暂时无法估价。" }
+        if wmStore.isBillingExempt { return "当前账号免扣费。" }
+        guard let item = wmStore.callableCatalogModels.first(where: { $0.id == model?.id && $0.supportsRealtimeVoice }),
+              item.unitPriceYuan > 0 else { return "暂时无法核实单价。" }
+        switch item.pricingMode {
+        case "per_minute": return String(format: "每分钟 ¥%.3f。", item.unitPriceYuan)
+        case "per_second": return String(format: "每秒 ¥%.4f。", item.unitPriceYuan)
+        default: return "按服务端实际用量结算。"
+        }
     }
 
     private var activeContextSummary: String? {
@@ -123,6 +171,19 @@ struct AILiveCallView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("ai.live.status")
 
+                    if let start = call.connectedAt {
+                        HStack(spacing: 8) {
+                            if call.connected {
+                                Text(start, style: .timer).monospacedDigit().fixedSize()
+                            } else {
+                                Text("上次通话 \(call.lastDurationSeconds) 秒")
+                            }
+                            Text("·")
+                            Text(model?.id ?? "").lineLimit(2)
+                        }
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("ai.live.elapsed")
+                    }
                     if call.connected {
                         Menu {
                             ForEach(call.routeOptions) { item in
@@ -209,13 +270,19 @@ struct AILiveCallView: View {
                     }
                     LabeledContent("语音模型") {
                         Picker("语音模型", selection: $model) {
-                            ForEach(useManagedGateway ? AILiveProtocol.managedModels : AILiveProtocol.models) { item in
+                            if model == nil { Text("请选择语音模型").tag(nil as AILiveProtocol.Model?) }
+                            ForEach(availableModels) { item in
                                 Text(item.displayName).tag(Optional(item))
                             }
                         }
                         .pickerStyle(.menu)
                         .labelsHidden()
                         .disabled(call.active)
+                    }
+                    if model != nil {
+                        Text(callPricing).font(.footnote).foregroundStyle(.secondary)
+                    } else if !availableModels.isEmpty {
+                        Text("请重新选择通话型号，未自动切换。").font(.footnote).foregroundStyle(.orange)
                     }
                     Divider()
                     LabeledContent("音色风格") {
@@ -311,18 +378,23 @@ struct AILiveCallView: View {
         .navigationTitle("实时语音通话")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            consumeNextModel()
+            validateCurrentModel()
             keyAvailable = !useManagedGateway && Keychain.providerChatAPIKey(.openAI) != nil
             call.setForeground(phase == .active)
-            if autoConnectOnAppear && !didAttemptAutoConnect && isReadyToCall && phase == .active {
+            if autoConnectOnAppear && !didAttemptAutoConnect && isReadyToCall && phase == .active && model != nil {
                 didAttemptAutoConnect = true
                 confirmation = true
             }
         }
         .onDisappear { call.hangUp() }
+        .onChange(of: availableModels) { _ in validateCurrentModel() }
+        .onChange(of: call.active) { active in if !active { validateCurrentModel() } }
         .onChange(of: wmStore.activeDataDestinationLabel) { _ in
             confirmation = false
             keyAvailable = !useManagedGateway && Keychain.providerChatAPIKey(.openAI) != nil
             if call.active { call.hangUp(reason: "调用通道已改变，请重新连接。", isFailure: true) }
+            validateCurrentModel()
         }
         .onChange(of: wmStore.managedSessionID) { _ in
             confirmation = false
@@ -367,7 +439,7 @@ struct AILiveCallView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("当前通道：\(activeRouteLabel)。音色：\(AILiveProtocol.VoicePersona.displayLabel(for: selectedVoiceID))。每次连接都会开启新通话，可能单独计费。你和附近的声音将通过加密 WebSocket 传输，离开页面自动断开。")
+            Text("\(activeRouteLabel) · \(model?.id ?? "") · \(AILiveProtocol.VoicePersona.displayLabel(for: selectedVoiceID))。\(callPricing)单次最多 10 分钟。断线后无法续接原会话，重新连接会新开通话，可能单独计费。声音将加密传输，离开页面自动断开。")
         }
     }
 
@@ -428,7 +500,10 @@ struct AILiveCallView: View {
     }
 
     private func startSelectedCall() {
-        guard phase == .active, !call.active, isReadyToCall, let model else { return }
+        guard phase == .active, !call.active, isReadyToCall, let model, availableModels.contains(model) else {
+            validateCurrentModel()
+            return
+        }
         transcriptSessionID = wmStore.managedSessionID
         transcriptConversationID = wmStore.activeConversationID
         transcriptModel = model.displayName
@@ -591,6 +666,8 @@ final class AILiveCallController: ObservableObject {
     @Published private(set) var liveTranscript = ""
     @Published private(set) var fullTranscriptEntries: [AILiveTranscriptEntry] = []
     @Published private(set) var hasSavedCurrentCall = false
+    @Published private(set) var connectedAt: Date?
+    @Published private(set) var lastDurationSeconds = 0
     @Published private(set) var active = false
     @Published private(set) var connected = false
     @Published private(set) var muted = false
@@ -661,6 +738,8 @@ final class AILiveCallController: ObservableObject {
     }
 
     private func resetTranscriptState() {
+        connectedAt = nil
+        lastDurationSeconds = 0
         liveTranscript = ""
         fullTranscriptEntries = []
         currentAssistantBuffer = ""
@@ -709,6 +788,11 @@ final class AILiveCallController: ObservableObject {
                 let request = try await store.managedRequest()
                 guard self.id == generation, !Task.isCancelled else { return }
                 guard request.sessionID == sessionID, store.channel == .managed else { self.discardForContextChange(); return }
+                guard AILiveProtocol.voiceModels(managed: true, config: store.managedConfig,
+                                                   catalog: store.callableCatalogModels).contains(where: { $0.id == model.id }) else {
+                    self.fail(generation, "该语音模型已不可用。请手动选择其他模型。")
+                    return
+                }
                 let gwURL = try WuMindGatewayClient.normalizedGatewayURL(request.gateway)
                 let req = try AILiveProtocol.directWebSocketRequest(
                     model: model,
@@ -804,7 +888,7 @@ final class AILiveCallController: ObservableObject {
     private func transportMessage(_ error: Error) -> String {
         switch (error as? URLError)?.code {
         case .notConnectedToInternet, .networkConnectionLost:
-            return "网络已断开，麦克风已关闭。网络恢复后可重新连接。"
+            return "网络已断开，麦克风已关闭。原通话无法续接，网络恢复后可手动开始新通话。"
         case .timedOut:
             return "实时语音连接超时。请检查网络后重新连接。"
         default:
@@ -856,6 +940,7 @@ final class AILiveCallController: ObservableObject {
             do { try startAudio(socket, generation: generation) }
             catch { fail(generation, "无法打开通话音频。请检查麦克风或蓝牙/扬声器设备后再试。"); return }
             connected = true
+            connectedAt = Date()
             telemetry.outputRoute = audio.activeOutputRouteDescription
             callPhase = .listening
             status = "已连接，可以开口说话"
@@ -1120,6 +1205,7 @@ final class AILiveCallController: ObservableObject {
     func hangUp(reason: String = "通话已结束", isFailure: Bool = false) {
         guard active || isFailure else { return }
         flushAssistantBuffer()
+        if let connectedAt { lastDurationSeconds = min(600, max(0, Int(-connectedAt.timeIntervalSinceNow))) }
         id = nil
         audioRecoveryTask?.cancel()
         audioRecoveryTask = nil

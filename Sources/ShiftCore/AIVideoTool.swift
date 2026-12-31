@@ -54,6 +54,7 @@ public struct AIVideoTool: Sendable {
         public let defaultDuration: Int
         public let requiresOpenAIRelay: Bool
         public let protocolKind: ProtocolKind
+        public var videoChoiceID: String { provider.rawValue + (requiresOpenAIRelay ? "|relay|" : "|direct|") + id }
 
         public init(
             id: String,
@@ -172,13 +173,16 @@ public struct AIVideoTool: Sendable {
         public let elapsedSeconds: Double
         public let jobID: String?
         public let downloading: Bool
+        public let unifiedVideoAPI: Bool?
 
-        public init(stage: String, percent: Int?, elapsedSeconds: Double, jobID: String? = nil, downloading: Bool = false) {
+        public init(stage: String, percent: Int?, elapsedSeconds: Double, jobID: String? = nil,
+                    downloading: Bool = false, unifiedVideoAPI: Bool? = nil) {
             self.stage = stage
             self.percent = percent
             self.elapsedSeconds = elapsedSeconds
             self.jobID = jobID
             self.downloading = downloading
+            self.unifiedVideoAPI = unifiedVideoAPI
         }
     }
 
@@ -315,6 +319,15 @@ public struct AIVideoTool: Sendable {
         return models.filter { !isSora2($0.id) && (openAIUsesRelay || !$0.requiresOpenAIRelay) }
     }
 
+    /// Catalog identity includes the billing route. A direct and a relay rendition of the
+    /// same model must both remain selectable, with separate credential checks.
+    public static func videoChoices(discovered: [Model]) -> [Model] {
+        var seen = Set<String>()
+        return (availableBuiltInModels(openAIUsesRelay: true) + discovered).filter {
+            !$0.id.isEmpty && seen.insert($0.videoChoiceID).inserted
+        }
+    }
+
     public static func preferredModel(
         configuredProviders: Set<AIProvider>,
         lastSelectedID: String? = nil,
@@ -422,11 +435,11 @@ public struct AIVideoTool: Sendable {
             return nil
         }
 
-        if let builtIn = models.first(where: { $0.id == id }) {
+        let effectiveProvider: AIProvider = isRelay ? .openAI : provider
+        if let builtIn = models.first(where: { $0.id == id && $0.provider == effectiveProvider &&
+            $0.requiresOpenAIRelay == isRelay }) {
             return builtIn
         }
-
-        let effectiveProvider: AIProvider = isRelay ? .openAI : provider
         if isOmni {
             return Model(
                 id: id,
@@ -489,7 +502,7 @@ public struct AIVideoTool: Sendable {
                 supportedDurations: [4, 8, 12],
                 supportedAspectRatios: [.landscape16x9, .portrait9x16],
                 defaultDuration: 4,
-                requiresOpenAIRelay: false,
+                requiresOpenAIRelay: true,
                 protocolKind: .openAIVideos
             )
         }
@@ -655,7 +668,7 @@ public struct AIVideoTool: Sendable {
              diag.upstreamMessage?.lowercased().contains("does not support asynchronous calls") == true) {
             throw AIVideoToolError.generationFailed("此 AIHubMix 账号尚未开启异步任务。请在 AIHubMix 控制台开启后再生成。")
         } catch let diag as AIProviderToolDiagnosticError where
-            !nativeWan && forceBearer && (
+            !nativeWan && forceBearer && [400, 404, 405, 422].contains(diag.statusCode) && (
                 diag.upstreamCode?.lowercased() == "protocol_not_supported" ||
                 (diag.upstreamMessage?.contains("/ai/v1/videos") == true)
             ) {
@@ -676,15 +689,21 @@ public struct AIVideoTool: Sendable {
         }
 
         let job = try decode(OpenAIVideoJob.self, from: createdData)
-        guard !job.id.isEmpty else { throw AIVideoToolError.invalidJobResponse }
+        guard Self.safeJobPath(job.id) else { throw AIVideoToolError.invalidJobResponse }
 
         await onProgress?(ProgressUpdate(
             stage: "任务已创建（#\(job.id.prefix(12))），排队渲染中…",
             percent: max(8, job.progress ?? 8),
             elapsedSeconds: Date().timeIntervalSince(started),
-            jobID: job.id
+            jobID: job.id, unifiedVideoAPI: apiPrefix == "/ai/v1/videos"
         ))
+        return try await finishCompatible(job: job, model: model, apiKey: apiKey, baseURL: baseURL,
+            apiPrefix: apiPrefix, forceBearer: forceBearer, started: started, onProgress: onProgress)
+    }
 
+    private func finishCompatible(job: OpenAIVideoJob, model: Model, apiKey: String, baseURL: String?,
+                                  apiPrefix: String, forceBearer: Bool, started: Date,
+                                  onProgress: (@Sendable (ProgressUpdate) async -> Void)?) async throws -> Data {
         var current = job
         for attempt in 0..<maxPollAttempts {
             let status = current.status.lowercased()
@@ -733,6 +752,7 @@ public struct AIVideoTool: Sendable {
                 forceBearer: forceBearer
             )
             current = try decode(OpenAIVideoJob.self, from: pollData)
+            guard current.id == job.id else { throw AIVideoToolError.invalidJobResponse }
         }
         throw MultiProviderAIError.timedOut
     }
@@ -772,8 +792,16 @@ public struct AIVideoTool: Sendable {
             forceBearer: false,
             maxBytes: Self.interactionByteLimit
         )
-        var current = try decode(GeminiInteractionResponse.self, from: createdData)
+        let current = try decode(GeminiInteractionResponse.self, from: createdData)
+        return try await finishInteraction(current, model: model, apiKey: apiKey, options: options, started: started,
+                                           onProgress: onProgress)
+    }
+
+    private func finishInteraction(_ job: GeminiInteractionResponse, model: Model, apiKey: String, options: Options,
+                                   started: Date, onProgress: (@Sendable (ProgressUpdate) async -> Void)?) async throws -> Data {
+        var current = job
         let interactionID = current.id ?? ""
+        guard interactionID.isEmpty || Self.safeJobPath(interactionID) else { throw AIVideoToolError.invalidJobResponse }
 
         if let initialStatus = current.status?.lowercased(), initialStatus != "completed", !interactionID.isEmpty {
             await onProgress?(ProgressUpdate(
@@ -833,6 +861,7 @@ public struct AIVideoTool: Sendable {
                 maxBytes: Self.interactionByteLimit
             )
             current = try decode(GeminiInteractionResponse.self, from: pollData)
+            if let received = current.id, received != interactionID { throw AIVideoToolError.invalidJobResponse }
         }
         throw MultiProviderAIError.timedOut
     }
@@ -894,6 +923,12 @@ public struct AIVideoTool: Sendable {
             throw AIVideoToolError.invalidJobResponse
         }
 
+        return try await finishGrok(reqID, model: model, apiKey: apiKey, options: options, started: started, onProgress: onProgress)
+    }
+
+    private func finishGrok(_ reqID: String, model: Model, apiKey: String, options: Options, started: Date,
+                            onProgress: (@Sendable (ProgressUpdate) async -> Void)?) async throws -> Data {
+        guard Self.safeJobPath(reqID) else { throw AIVideoToolError.invalidJobResponse }
         await onProgress?(ProgressUpdate(stage: "已收到 Grok 任务号，正在查询…", percent: 10,
                                          elapsedSeconds: Date().timeIntervalSince(started), jobID: reqID))
         for attempt in 0..<maxPollAttempts {
@@ -901,6 +936,7 @@ public struct AIVideoTool: Sendable {
             let pollURL = try model.provider.toolURL(path: "/v1/videos/\(reqID)", baseURL: options.customBaseURL)
             let pollData = try await sendJSON(url: pollURL, method: "GET", body: nil, provider: .grok, apiKey: apiKey, baseURL: options.customBaseURL, forceBearer: false)
             let polled = try decode(GrokVideoJob.self, from: pollData)
+            if let returned = polled.requestID, returned != reqID { throw AIVideoToolError.invalidJobResponse }
             if let b64 = polled.video?.b64JSON, let inline = Data(base64Encoded: b64), Self.isValidMP4(inline) {
                 return inline
             }
@@ -943,6 +979,13 @@ public struct AIVideoTool: Sendable {
         let op = try decode(GeminiVideoOperation.self, from: createdData)
         guard let opName = op.name, !opName.isEmpty else { throw AIVideoToolError.invalidJobResponse }
 
+        return try await finishVeo(op, opName: opName, model: model, apiKey: apiKey, options: options, started: started,
+                                   onProgress: onProgress)
+    }
+
+    private func finishVeo(_ op: GeminiVideoOperation, opName: String, model: Model, apiKey: String,
+                           options: Options, started: Date, onProgress: (@Sendable (ProgressUpdate) async -> Void)?) async throws -> Data {
+        guard Self.safeJobPath(opName, operation: true) else { throw AIVideoToolError.invalidJobResponse }
         var current = op
         for attempt in 0..<maxPollAttempts {
             if current.done == true {
@@ -969,8 +1012,74 @@ public struct AIVideoTool: Sendable {
             let pollURL = try model.provider.toolURL(path: pollPath, baseURL: options.customBaseURL)
             let pollData = try await sendJSON(url: pollURL, method: "GET", body: nil, provider: .gemini, apiKey: apiKey, baseURL: options.customBaseURL, forceBearer: false)
             current = try decode(GeminiVideoOperation.self, from: pollData)
+            if let received = current.name, received != opName { throw AIVideoToolError.invalidJobResponse }
         }
         throw MultiProviderAIError.timedOut
+    }
+
+    private static func safeJobPath(_ id: String, operation: Bool = false) -> Bool {
+        guard (1...512).contains(id.utf8.count), !id.contains("//") else { return false }
+        let pieces = id.split(separator: "/")
+        if !operation && id.contains("/") { return false }
+        if operation && (pieces.count < 2 || pieces[pieces.count - 2] != "operations") { return false }
+        return pieces.allSatisfy { part in
+            part != ".." && part != "." && part.utf8.allSatisfy {
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                    || [45, 46, 95, 61, 126].contains($0)
+            }
+        }
+    }
+
+    /// Read-only recovery. Never falls back to generation, including on a missing job or lost connection.
+    public func resume(model: Model, apiKey: String, taskID: String, baseURL: String?, unifiedVideoAPI: Bool,
+                       onProgress: (@Sendable (ProgressUpdate) async -> Void)? = nil) async throws -> Data {
+        let started = Date()
+        let options = Options(customBaseURL: baseURL)
+        let relay = AIProviderToolHTTP.isOpenAICompatibleRelay(baseURL)
+        guard !model.requiresOpenAIRelay || relay,
+              Self.safeJobPath(taskID, operation: !relay && model.protocolKind == .geminiVeoLegacy)
+        else { throw AIVideoToolError.invalidJobResponse }
+        try Task.checkCancellation()
+        if relay || model.protocolKind == .openAIVideos {
+            let prefix = unifiedVideoAPI ? "/ai/v1/videos" : "/v1/videos"
+            var configured = baseURL
+            if unifiedVideoAPI && model.id.lowercased() == "wan2.6-t2v", let baseURL,
+               var parts = URLComponents(string: baseURL),
+               let host = parts.host?.lowercased(), host == "aihubmix.com" || host.hasSuffix(".aihubmix.com") {
+                parts.path = ""
+                configured = parts.string
+            }
+            let url = try model.provider.toolURL(path: "\(prefix)/\(taskID)", baseURL: configured)
+            let response = try await sendJSON(url: url, method: "GET", body: nil, provider: model.provider,
+                                               apiKey: apiKey, baseURL: configured, forceBearer: relay)
+            let job = try decode(OpenAIVideoJob.self, from: response)
+            guard job.id == taskID else { throw AIVideoToolError.invalidJobResponse }
+            return try await finishCompatible(job: job, model: model, apiKey: apiKey, baseURL: configured,
+                apiPrefix: prefix, forceBearer: relay, started: started, onProgress: onProgress)
+        }
+        switch model.protocolKind {
+        case .grokVideos where model.provider == .grok:
+            return try await finishGrok(taskID, model: model, apiKey: apiKey, options: options,
+                                       started: started, onProgress: onProgress)
+        case .geminiInteractions where model.provider == .gemini:
+            let url = try model.provider.toolURL(path: "/v1beta/interactions/\(taskID)", baseURL: baseURL)
+            let data = try await sendJSON(url: url, method: "GET", body: nil, provider: .gemini, apiKey: apiKey,
+                                          baseURL: baseURL, forceBearer: false, maxBytes: Self.interactionByteLimit)
+            let job = try decode(GeminiInteractionResponse.self, from: data)
+            guard job.id == taskID else { throw AIVideoToolError.invalidJobResponse }
+            return try await finishInteraction(job, model: model, apiKey: apiKey, options: options, started: started,
+                                               onProgress: onProgress)
+        case .geminiVeoLegacy where model.provider == .gemini:
+            let path = taskID.hasPrefix("/") ? "/v1beta\(taskID)" : "/v1beta/\(taskID)"
+            let url = try model.provider.toolURL(path: path, baseURL: baseURL)
+            let data = try await sendJSON(url: url, method: "GET", body: nil, provider: .gemini,
+                                          apiKey: apiKey, baseURL: baseURL, forceBearer: false)
+            let operation = try decode(GeminiVideoOperation.self, from: data)
+            guard operation.name == taskID else { throw AIVideoToolError.invalidJobResponse }
+            return try await finishVeo(operation, opName: taskID, model: model, apiKey: apiKey, options: options,
+                                       started: started, onProgress: onProgress)
+        default: throw AIVideoToolError.invalidJobResponse
+        }
     }
 
     // MARK: - HTTP & MP4 Validation Helpers
@@ -1008,13 +1117,18 @@ public struct AIVideoTool: Sendable {
 
     // Keep the current read across connectivity loss. Never replay a paid submission.
     private func retryInterruptedRead<T>(_ read: () async throws -> T) async throws -> T {
+        var retries = 0
         while true {
             try Task.checkCancellation()
             do {
                 return try await read()
             } catch let error as MultiProviderAIError where error == .networkError || error == .timedOut {
+                guard retries < 2 else { throw error }
+                retries += 1
                 try await Task.sleep(nanoseconds: max(1_000_000, pollIntervalNanoseconds))
             } catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .timedOut].contains(error.code) {
+                guard retries < 2 else { throw error }
+                retries += 1
                 try await Task.sleep(nanoseconds: max(1_000_000, pollIntervalNanoseconds))
             }
         }

@@ -29,6 +29,23 @@ struct DutyWorkbenchCard: View {
                                   handover: store.settings.dutyStart, calendar: .app)
     }
 
+    @State private var passStamp: String?
+    @State private var passes: [UpcomingPass] = []
+
+    private var sourceStamp: String {
+        "\(store.passPlan.sourceID.uuidString)/\(store.passPlan.revision)/\(Int(now.timeIntervalSince1970 / 60))/\(active?.end.timeIntervalSince1970 ?? 0)"
+    }
+
+    private func nextAssignment(after today: DayKey) -> DayKey? {
+        guard active == nil,
+              DayRules.isOffDay(store.shift(on: today), matcher: store.matcher)
+                || (store.shift(on: today) == nil && store.isCovered(today) && store.settings.syncState?.isFailure != true)
+        else { return nil }
+        return DutyAgenda.nextWork(after: today, schedule: store.mySchedule,
+                                   knownDays: store.publishedDays.union(store.schedule.keys),
+                                   matcher: store.matcher)
+    }
+
     var body: some View {
         let today = DayKey(date: now, calendar: .app)
         let handoff = active ?? DutyWorkbench.window(on: today.adding(days: -1), schedule: store.mySchedule,
@@ -37,118 +54,66 @@ struct DutyWorkbenchCard: View {
             .flatMap { $0.end <= now ? $0 : nil }
         let taskDay = active?.day ?? today
         let tasks = store.liveTaskRecord(on: taskDay)
-        let canPrepareHandoff = handoff.map(allPlanRecipientsConfirmed) ?? false
-        let todayTelemetry = telemetryNames(on: today)
-        let tomorrowTelemetry = telemetryNames(on: today.adding(days: 1))
+        let tomorrow = today.adding(days: 1)
+        let assignment = nextAssignment(after: today)
+        let stamp = sourceStamp
+        let knownPasses: [UpcomingPass] = stamp == passStamp ? passes : []
+        let dutyEnding = active.map { $0.end.timeIntervalSince(now) <= 3600 } == true
+        let handoffFirst = dutyEnding || (active != nil && knownPasses.isEmpty && active.map(allPlanRecipientsConfirmed) == true)
 
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            if todayTelemetry != nil || tomorrowTelemetry != nil {
-                AppActionRow {
-                    Label {
-                        Text("遥测  \(todayTelemetry ?? "—")")
-                            .font(DS.Font.headline)
-                            .foregroundStyle(DS.Palette.textPrimary)
-                    } icon: {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .foregroundStyle(DS.Palette.accent)
-                    }
-                    if let tomorrowTelemetry {
-                        Text("明日  \(tomorrowTelemetry)")
-                            .font(DS.Font.callout)
-                            .foregroundStyle(DS.Palette.textSecondary)
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            if let first = tasks?.todo.first {
+                NavigationLink {
+                    DutyChecklistView(day: taskDay)
+                } label: {
+                    DutyAgendaRow(time: "待办", title: first,
+                                  detail: "\(tasks?.todo.count ?? 0) 项未勾选", color: DS.Palette.warning)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("today.workbench.tasks")
+            }
+
+            if let assignment {
+                NavigationLink { DayRosterView(day: assignment) } label: {
+                    DutyAgendaRow(time: "\(assignment.month)/\(assignment.day)",
+                                  title: "下次上班 · \(store.matcher.displayName(store.mySchedule[assignment] ?? ""))",
+                                  detail: "\(assignment.weekdayText) · 查看排班")
+                }
+                .accessibilityIdentifier("today.workbench.nextWork")
+            }
+            if !knownPasses.isEmpty {
+                ForEach(knownPasses) { pass in
+                    NavigationLink { PassPlanView() } label: {
+                        DutyAgendaRow(time: timeLabel(pass.start, today: today),
+                                      title: pass.start <= now ? "过境时段中" : "过境计划",
+                                      detail: pass.satellite + " · " + pass.station)
+                    }
+                    .accessibilityIdentifier("today.workbench.pass")
+                }
             }
 
             if let active {
-                let closing = active.end.timeIntervalSince(now) <= 3600
-                compactRow(icon: closing ? "list.clipboard" : "clock.badge.checkmark",
-                           title: closing ? "交班前核对" : "当前值班时段",
-                           value: "\(dutyStamp(active.start)) – \(dutyStamp(active.end))")
-                if let first = tasks?.todo.first {
-                    compactRow(icon: "circle.dotted", title: closing ? "待交接" : "下一项", value: first,
-                               iconColor: DS.Palette.warning)
+                NavigationLink { DayRosterView(day: DayKey(date: active.end, calendar: .app)) } label: {
+                    DutyAgendaRow(time: timeLabel(active.end, today: today), title: "交接班",
+                                  detail: "本班从 \(dutyStamp(active.start)) 开始",
+                                  color: dutyEnding ? DS.Palette.warning : DS.Palette.accent)
                 }
-            } else if let first = tasks?.todo.first {
-                compactRow(icon: "list.bullet.rectangle", title: "待办", value: first, iconColor: DS.Palette.warning)
-            } else if let next = nextWindow(today: today) {
-                compactRow(icon: "clock", title: "下次接班",
-                           value: "\(dutyStamp(next.start)) · \(next.label)")
-            }
-
-            // Primary + secondary quick action pills on one clean row (stacks on accessibility text sizes)
-            let actionLayout = typeSize >= .xxLarge
-                ? AnyLayout(VStackLayout(spacing: DS.Space.xs))
-                : AnyLayout(HStackLayout(spacing: DS.Space.xs))
-            actionLayout {
-                if let handoff, canPrepareHandoff {
-                    NavigationLink {
-                        DutyHandoffView(window: handoff, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
-                    } label: {
-                        Label(active == nil ? "上一班交班卡" : "准备交班", systemImage: "list.clipboard")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(DS.Palette.accentFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundStyle(.white)
-                    }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityIdentifier("today.workbench.handoff")
-                } else {
-                    NavigationLink {
-                        PassPlanView()
-                    } label: {
-                        Label(store.passPlan.rows.isEmpty ? "导入数传计划" : "复核数传计划", systemImage: "paperplane")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(DS.Palette.accentFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .foregroundStyle(.white)
-                    }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityIdentifier("today.workbench.plan")
-                }
-
-                if let handoff, !canPrepareHandoff {
-                    NavigationLink {
-                        DutyHandoffView(window: handoff, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
-                    } label: {
-                        Label("交班卡", systemImage: "list.clipboard")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .frame(maxWidth: typeSize >= .xxLarge ? .infinity : nil, minHeight: 44)
-                            .background(DS.Palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 1))
-                            .foregroundStyle(DS.Palette.textPrimary)
-                    }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityIdentifier("today.workbench.handoff")
-                } else {
-                    NavigationLink {
-                        DayRosterView(day: today)
-                    } label: {
-                        Label("值班表", systemImage: "tablecells")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .frame(maxWidth: typeSize >= .xxLarge ? .infinity : nil, minHeight: 44)
-                            .background(DS.Palette.cardElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Palette.rim, lineWidth: 1))
-                            .foregroundStyle(DS.Palette.textPrimary)
-                    }
-                    .buttonStyle(PressableStyle())
+                .accessibilityIdentifier("today.workbench.shiftEnd")
+            } else if let next = nextWindow(today: today), next.day != assignment {
+                NavigationLink { DayRosterView(day: next.day) } label: {
+                    DutyAgendaRow(time: timeLabel(next.start, today: today), title: "下次接班",
+                                  detail: next.label)
                 }
             }
 
-            // Conditional lightweight status alerts (only shown when action is needed)
-            if let tasks, !tasks.todo.isEmpty {
-                workLink("有 \(tasks.todo.count) 项本机清单未勾选", "checklist") {
-                    DutyChecklistView(day: taskDay)
-                }
-            }
+            telemetry(today: today, tomorrow: tomorrow)
+
             if notificationStatus == .denied {
                 workLink("系统通知已关闭 · 查看诊断", "bell.slash") { DiagnosticsView() }
             }
+            actionRow(handoff: handoff, handoffFirst: handoffFirst, today: today)
+                .padding(.top, DS.Space.xs)
         }
+        .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
         .task(id: scenePhase) {
@@ -157,8 +122,88 @@ struct DutyWorkbenchCard: View {
             guard !Task.isCancelled else { return }
             notificationStatus = status
         }
+        .task(id: stamp) {
+            guard !store.passPlan.rows.isEmpty else { passes = []; passStamp = stamp; return }
+            let rows = store.passPlan.rows
+            let batchDate = store.passPlan.changesRecordedAt
+            let end = active?.end ?? tomorrow.date(calendar: .app)
+            let reference = now
+            let calendar = Calendar.app
+            let parsed = await Task.detached(priority: .utility) {
+                DutyAgenda.nextPasses(rows, batchDate: batchDate, now: reference, until: end, calendar: calendar)
+            }.value
+            guard !Task.isCancelled, sourceStamp == stamp else { return }
+            passes = parsed
+            passStamp = stamp
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("today.dutyWorkbench")
+    }
+
+    private func timeLabel(_ date: Date, today: DayKey) -> String {
+        let day = DayKey(date: date, calendar: .app)
+        let fields = Calendar.app.dateComponents([.hour, .minute], from: date)
+        let clock = String(format: "%02d:%02d", fields.hour ?? 0, fields.minute ?? 0)
+        if day == today { return clock }
+        let prefix = day == today.adding(days: 1) ? "明天" : "\(day.month)/\(day.day)"
+        return prefix + "\n" + clock
+    }
+
+    @ViewBuilder private func telemetry(today: DayKey, tomorrow: DayKey) -> some View {
+        let names = telemetryNames(on: today)
+        let next = telemetryNames(on: tomorrow)
+        if names != nil || next != nil {
+            NavigationLink { DayRosterView(day: today) } label: {
+                DutyAgendaRow(time: "遥测", title: names ?? "今日暂无名单",
+                              detail: next.map { "明日  " + $0 } ?? "查看当日值班表", color: DS.Palette.textSecondary)
+            }
+        }
+    }
+
+    private func actionRow(handoff: DutyWorkbench.Window?, handoffFirst: Bool, today: DayKey) -> some View {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+        return layout {
+            if let handoff, handoffFirst {
+                handoffLink(handoff, primary: true)
+            }
+            NavigationLink {
+                PassPlanView()
+            } label: {
+                actionLabel(store.passPlan.rows.isEmpty ? "导入数传计划" : "复核数传计划",
+                            icon: "paperplane", primary: !handoffFirst)
+            }
+            .accessibilityIdentifier("today.workbench.plan")
+            if let handoff, !handoffFirst {
+                handoffLink(handoff, primary: false)
+            } else if handoff == nil {
+                NavigationLink { DayRosterView(day: today) } label: {
+                    actionLabel("值班表", icon: "tablecells", primary: false)
+                }
+            }
+        }
+    }
+
+    private func handoffLink(_ handoff: DutyWorkbench.Window, primary: Bool) -> some View {
+        NavigationLink {
+            DutyHandoffView(window: handoff, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
+        } label: {
+            actionLabel(active == nil ? "上一班交班卡" : "准备交班", icon: "list.clipboard", primary: primary)
+        }
+        .accessibilityIdentifier("today.workbench.handoff")
+    }
+
+    private func actionLabel(_ text: String, icon: String, primary: Bool) -> some View {
+        Label(text, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, DS.Space.xs)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(primary ? DS.Palette.accentFill : DS.Palette.cardElevated,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundStyle(primary ? Color.white : DS.Palette.textPrimary)
     }
 
     private func allPlanRecipientsConfirmed(in window: DutyWorkbench.Window) -> Bool {
@@ -169,27 +214,6 @@ struct DutyWorkbenchCard: View {
         let recipients = Set(groups.map(\.name)).subtracting(skipped)
         let verified = Set(DutyWorkbench.confirmed(store.passPlan.confirmedReceipts, in: window, now: Date()))
         return !recipients.isEmpty && recipients.isSubset(of: verified)
-    }
-
-    private func compactRow(icon: String, title: String, value: String, iconColor: Color = DS.Palette.accent) -> some View {
-        let row = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xxs))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: DS.Space.xs))
-        return row {
-            Label {
-                Text(title).foregroundStyle(DS.Palette.textSecondary)
-            } icon: {
-                Image(systemName: icon).foregroundStyle(iconColor)
-            }
-            .font(DS.Font.caption)
-            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
-            Text(value)
-                .font(DS.Font.callout)
-                .foregroundStyle(DS.Palette.textPrimary)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -208,6 +232,50 @@ struct DutyWorkbenchCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A stable leading time column in compact layouts. With accessibility sizes,
+/// the time moves above the label so long task and station names can wrap.
+private struct DutyAgendaRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let time: String
+    let title: String
+    let detail: String
+    var color: Color = DS.Palette.accent
+
+    var body: some View {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xxs))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: DS.Space.s))
+        HStack(spacing: DS.Space.s) {
+            VStack(spacing: 3) {
+                Rectangle().fill(DS.Palette.hairline).frame(width: 1)
+                Circle().fill(color).frame(width: 8, height: 8)
+                Rectangle().fill(DS.Palette.hairline).frame(width: 1)
+            }.accessibilityHidden(true)
+            layout {
+                Text(time)
+                    .font(DS.Font.callout.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(color)
+                    .frame(width: typeSize >= .xxLarge ? nil : 62, alignment: .leading)
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    Text(title).foregroundStyle(DS.Palette.textPrimary).font(DS.Font.callout.weight(.semibold))
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    Text(detail).font(.subheadline).foregroundStyle(DS.Palette.textSecondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, DS.Space.xs)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(DS.Palette.textMuted)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -260,13 +328,13 @@ struct DutyHandoffView: View {
     private var endDay: DayKey { DayKey(date: window.end, calendar: .app) }
 
     private var passPlanSnapshotForWindow: PassPlanBatchSnapshot? {
-        store.passPlanHistory.first { window.contains($0.createdAt) || Calendar.app.isDate($0.createdAt, inSameDayAs: window.day.date(calendar: .app, hour: 12)) }
+        DutyAgenda.latestSnapshot(store.passPlanHistory, window: window, now: Date())
     }
 
     private var workLogHighlights: [String] {
         guard !store.settings.workLogLock || workLog.unlocked else { return [] }
         return workLog.entries
-            .filter { DayKey(date: $0.date, calendar: .app) == window.day }
+            .filter { window.contains($0.date) && $0.date <= Date() }
             .prefix(5)
             .compactMap { entry -> String? in
                 let text = [entry.note, entry.transcript ?? ""].first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
@@ -312,11 +380,12 @@ struct DutyHandoffView: View {
             nextSection
             planSection
             confirmationSection
-            if !AppAccountManager.shared.isExternalRestricted {
+            if memoReady && !AppAccountManager.shared.isExternalRestricted {
                 wumindHandoffSection
             }
         }
         .appList()
+        .hidesFloatingTabBar()
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -325,6 +394,23 @@ struct DutyHandoffView: View {
             }
         }
         .navigationTitle("交班卡")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !memoReady || memo.normalized != savedMemo {
+                HStack(spacing: DS.Space.xs) {
+                    Image(systemName: memoReady ? "square.and.pencil" : "lock")
+                    Text(memoReady ? "本机草稿有改动" : "本机交班记录尚未读取")
+                        .font(.subheadline.weight(.medium))
+                    Spacer(minLength: 0)
+                    if memoReady {
+                        Button("保存草稿") { saveMemo() }.frame(minHeight: 44)
+                    } else {
+                        Button("重读") { loadMemo() }.frame(minHeight: 44)
+                    }
+                }
+                .padding(.horizontal, DS.Space.m)
+                .background(.regularMaterial)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPassPlanHistory) {
             PassPlanHistoryDiffView(currentRows: store.passPlan.rows, currentLayout: store.passPlan.layout)
@@ -398,11 +484,11 @@ struct DutyHandoffView: View {
 
     private func rolloverUnfinishedTasks(_ titles: [String]) {
         let tomorrow = window.day.adding(days: 1)
-        let existing = Set(store.personalTasks(on: tomorrow))
+        var existing = Set(store.personalTasks(on: tomorrow))
         var added = 0
         for title in titles {
             let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !existing.contains(trimmed) else { continue }
+            guard !trimmed.isEmpty, existing.insert(trimmed).inserted else { continue }
             store.addPersonalTask(trimmed, on: tomorrow)
             added += 1
         }
@@ -446,8 +532,9 @@ struct DutyHandoffView: View {
                     .font(.caption).foregroundStyle(.secondary)
             } else if let persisted {
                 Text("最近归档：\(persisted.label)（\(persisted.sendableCount) 条可发）")
-                if !persisted.ledger.confirmedReceipts.isEmpty {
-                    Text("已确认收到：" + persisted.ledger.confirmedReceipts.keys.sorted().joined(separator: "、"))
+                let confirmed = DutyWorkbench.confirmed(persisted.ledger.confirmedReceipts, in: window, now: now)
+                if !confirmed.isEmpty {
+                    Text("本班已确认收到 " + confirmed.joined(separator: "、"))
                         .font(.caption).foregroundStyle(DS.Palette.success)
                 }
             } else {
@@ -534,7 +621,7 @@ struct DutyHandoffView: View {
             }
             if let memoStatus { Text(memoStatus).font(.footnote).foregroundStyle(.secondary) }
         } header: {
-            Text("接班确认异常")
+            Text("风险与异常")
         } footer: {
             Text("支持右侧麦克风语音口述（自动匹配卫星与同事词库）。手录仅供本机查看，不会替他人确认。")
         }
@@ -556,12 +643,12 @@ struct DutyHandoffView: View {
                 Haptics.success()
                 ToastCenter.shared.show("已复制微信交班简报，可直接粘贴发送", style: .success)
             } label: {
-                Label("一键生成并复制微信交班简报", systemImage: "doc.on.clipboard")
+                Label("复制交班简报", systemImage: "doc.on.clipboard")
             }
             .accessibilityIdentifier("duty.handoff.copyBrief")
 
             ShareLink(item: brief) {
-                Label("系统分享 / 发送到微信群", systemImage: "square.and.arrow.up")
+                Label("分享简报", systemImage: "square.and.arrow.up")
             }
 
             Button {
@@ -593,15 +680,18 @@ struct DutyHandoffView: View {
         let activeMemo = memo.normalized
         let tasks = store.taskRecord(on: window.day)
         let openMeetings = store.department.approvedWorkspace?.myPendingWeeklyWorks().map(\.title) ?? []
-        let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store)
+        let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store, window: window)
         let passSummary: String? = {
-            if !store.passPlan.rows.isEmpty {
+            let now = Date()
+            if !store.passPlan.rows.isEmpty, let edit = store.passPlan.changesRecordedAt,
+               window.contains(edit), edit <= now {
                 let sendable = store.passPlan.rows.filter { !PassPlan.isExcludedFromSending($0) }.count
-                let confirmed = store.passPlan.confirmedReceipts.count
+                let confirmed = DutyWorkbench.confirmed(store.passPlan.confirmedReceipts, in: window, now: now).count
                 return "当前批次 \(sendable) 条，已确认收到 \(confirmed) 家"
             }
             if let snap = passPlanSnapshotForWindow {
-                return "\(snap.label)（\(snap.sendableCount) 条，已确认 \(snap.ledger.confirmedReceipts.count) 家）"
+                let count = DutyWorkbench.confirmed(snap.ledger.confirmedReceipts, in: window, now: now).count
+                return "\(snap.label)（\(snap.sendableCount) 条，本班已确认 \(count) 家）"
             }
             return nil
         }()
@@ -656,7 +746,7 @@ struct DutyHandoffView: View {
         if !activeMemo.anomalies.isEmpty {
             lines.append("- 接班核对异常：\(activeMemo.anomalies)")
         }
-        let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store)
+        let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store, window: window)
         if !workLogSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append("")
             lines.append("当日工作留痕参考：")

@@ -910,6 +910,24 @@ struct WuMindTurnCitationsSection: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("wumind.turn.webSources")
 
+                    if !sourcesExpanded, let first = webCitations.first(where: { $0.verifiedRead && $0.sourceURL != nil })
+                            ?? webCitations.first(where: { $0.sourceURL != nil && $0.fetchFailed != true }),
+                       let url = first.sourceURL {
+                        Link(destination: url) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "doc.text")
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(verbatim: first.title.isEmpty ? first.sourceLabel : first.title)
+                                        .font(.subheadline.weight(.medium)).lineLimit(2)
+                                    Text(first.sourceLabel + (first.verifiedRead ? " · 已读原文" : " · 仅摘要"))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "arrow.up.right")
+                            }.frame(minHeight: 44)
+                        }.accessibilityIdentifier("wumind.turn.openFirstSource")
+                    }
+
                     if sourcesExpanded {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(webCitations) { src in

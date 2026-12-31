@@ -179,7 +179,7 @@ enum DutyHoursFiles {
     }
     #endif
 
-    static func load(_ scope: String) throws -> (items: [DutyHoursCollection], unavailable: Int) {
+    static func load(_ scope: String) throws -> (items: [DutyHoursCollection], history: [DutyHoursSavedHistory], unavailable: Int) {
         // Only examine the authenticated scope. Checking history must not
         // create an empty account directory or hide a file protection error.
         let names: [URL]
@@ -188,7 +188,7 @@ enum DutyHoursFiles {
                 at: directory(scope, create: false), includingPropertiesForKeys: nil
             )
         } catch CocoaError.fileReadNoSuchFile {
-            return ([], 0)
+            return ([], [], 0)
         } catch {
             throw HoursError.local
         }
@@ -213,7 +213,14 @@ enum DutyHoursFiles {
                 unavailable += 1
             }
         }
-        return (items.sorted { $0.created > $1.created }, unavailable)
+        var history = [DutyHoursSavedHistory]()
+        for url in names where url.pathExtension == "hoursHistory" {
+            do {
+                let value = try readHistory(url, scope: scope)
+                if !items.contains(where: { $0.id == value.id }) { history.append(value) }
+            } catch { unavailable += 1 }
+        }
+        return (items.sorted { $0.created > $1.created }, history, unavailable)
     }
 
     static func save(_ item: DutyHoursCollection, scope: String) throws {
@@ -596,6 +603,9 @@ struct DutyHoursConnection: Sendable {
         }
         let next = try decoded(bytes, for: item)
         if action == "enhance" && !next.enhanced { throw HoursError.upgrade }
+        if action == "close" && next.status?.closed != true {
+            throw Problem(errorDescription: "服务端尚未确认结束收集，请刷新汇总核对。")
+        }
         return next
     }
 
@@ -802,7 +812,8 @@ extension DutyHoursFiles {
     }
 
     enum ArchiveError: String, LocalizedError {
-        case invalid = "归档文件、恢复码或账号不匹配。请使用原部门和原收表账号。"
+        case invalid = "无法打开归档。请核对文件、恢复码和部门账号。旧版归档请在原内置账号任务中打开。"
+        case duplicate = "本机已有这份记录，请直接在历史月份中查看。"
         case large = "归档过大，请单独保存原表和汇总 Excel。"
         var errorDescription: String? { rawValue }
     }
@@ -860,8 +871,10 @@ extension DutyHoursFiles {
         #if !HOURS_CLOUDBASE_TRIAL
         guard archive.snapshot.useWeChat != true else { throw ArchiveError.invalid }
         #endif
-        let item = try archive.snapshot.archivalCopy()
+        var item = try archive.snapshot.archivalCopy()
         let book = try DutyHoursWorkbook(data: archive.original)
+        // Rebuild missing or outdated project metadata from the verified original.
+        try item.index(book)
         let generated = try item.exportWorkbook(book, kind: item.exportKind)
         // Only the validated workbook can be extracted, never an arbitrary file.
         guard generated == archive.delivery else { throw ArchiveError.invalid }
@@ -873,5 +886,68 @@ extension DutyHoursFiles {
         let label = original ? "原表_" : "归档汇总_"
         return try temporaryExport(original ? archive.original : archive.delivery,
                                    name: label + archive.snapshot.invitationPeriod + ".xlsx")
+    }
+}
+
+extension DutyHoursFiles {
+    // History is a read-only projection. Store only the redacted summary under
+    // a fresh, device-only key. Never persist recovery codes or copy a live key.
+    private static func historyKey(_ bytes: Data, scope: String) -> String {
+        "department.hours.history." + scope + "." + hash(bytes)
+    }
+
+    private static func readHistory(_ url: URL, scope: String) throws -> DutyHoursSavedHistory {
+        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard bytes.count <= archiveLimit,
+              let token = Keychain.connectorToken(for: historyKey(bytes, scope: scope)) else { throw HoursError.local }
+        let key = try archiveKey(token)
+        let data = try AES.GCM.open(AES.GCM.SealedBox(combined: bytes), using: key,
+                                    authenticating: archiveContext("history." + scope))
+        let copy = try PropertyListDecoder().decode(DutyHoursSavedHistory.self, from: data)
+        guard copy.id + ".hoursHistory" == url.lastPathComponent else { throw ArchiveError.invalid }
+        #if !HOURS_CLOUDBASE_TRIAL
+        guard copy.snapshot.useWeChat != true else { throw ArchiveError.invalid }
+        #endif
+        return try DutyHoursSavedHistory(archivedAt: copy.archivedAt, snapshot: copy.snapshot)
+    }
+
+    static func storeHistory(_ archive: Archive, scope: String) throws -> DutyHoursSavedHistory {
+        let value = try DutyHoursSavedHistory(archivedAt: archive.date, snapshot: archive.snapshot)
+        let dir = try directory(scope)
+        let target = dir.appendingPathComponent(value.id + ".hoursHistory")
+        guard ![".hoursHistory", ".json", ".xlsx"].contains(where: {
+            FileManager.default.fileExists(atPath: dir.appendingPathComponent(value.id + $0).path)
+        }) else { throw ArchiveError.duplicate }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let token = recoveryCode()
+        let key = try archiveKey(token)
+        guard let bytes = try AES.GCM.seal(encoder.encode(value), using: key,
+                                           authenticating: archiveContext("history." + scope)).combined,
+              bytes.count <= archiveLimit else { throw ArchiveError.large }
+        let id = historyKey(bytes, scope: scope)
+        guard Keychain.setConnectorToken(token, for: id) else { throw HoursError.local }
+        let staged = dir.appendingPathComponent(randomID() + ".pending")
+        do {
+            try bytes.write(to: staged, options: [.atomic, .completeFileProtection])
+            guard try Data(contentsOf: staged, options: .mappedIfSafe) == bytes,
+                  Keychain.connectorToken(for: id) == token else { throw HoursError.local }
+            // A second concurrent restore cannot replace an existing record.
+            try FileManager.default.moveItem(at: staged, to: target)
+            return value
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            Keychain.setConnectorToken("", for: id)
+            throw HoursError.local
+        }
+    }
+
+    static func removeHistory(_ value: DutyHoursSavedHistory, scope: String) throws {
+        let file = try directory(scope, create: false).appendingPathComponent(value.id + ".hoursHistory")
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        let id = historyKey(bytes, scope: scope)
+        guard try readHistory(file, scope: scope).archivedAt == value.archivedAt else { throw HoursError.local }
+        try FileManager.default.removeItem(at: file)
+        Keychain.setConnectorToken("", for: id)
     }
 }

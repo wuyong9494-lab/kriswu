@@ -393,6 +393,12 @@ public struct KlingOfficialVideoClient: Sendable {
         self.maxPollAttempts = maxPollAttempts
     }
 
+    /// The provider explicitly refused the POST. Lost or malformed responses never count as refusals.
+    public struct SubmissionFailure: LocalizedError, Equatable, Sendable {
+        let reason: String
+        public var errorDescription: String? { reason }
+    }
+
     public enum TaskFailure: LocalizedError, Equatable, Sendable {
         case terminal
         public var errorDescription: String? {
@@ -420,7 +426,7 @@ public struct KlingOfficialVideoClient: Sendable {
         return try ShortDramaVideoHTTP.join(baseURL: base, path: "/v1/videos/" + operation)
     }
 
-    private static func checkedID(_ id: String?) throws -> String {
+    static func checkedID(_ id: String?) throws -> String {
         guard let id, (1...256).contains(id.utf8.count),
               id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
                                     (97...122).contains($0) || $0 == 45 || $0 == 95 }) else {
@@ -444,6 +450,9 @@ public struct KlingOfficialVideoClient: Sendable {
             case 1200...1209: hint = "请核对模型、时长、画幅和参考图。"
             default: hint = method == "GET" ? "请稍后查询原任务。" : "请在可灵控制台核对模型权限与提交记录。"
             }
+            if method == "POST", (1000...1299).contains(code) {
+                throw SubmissionFailure(reason: "可灵返回错误码 \(code)。" + hint)
+            }
             throw AIVideoToolError.generationFailed("可灵返回错误码 \(code)。" + hint)
         }
         return value
@@ -456,6 +465,7 @@ public struct KlingOfficialVideoClient: Sendable {
         referenceImageBase64: String? = nil,
         config: Config,
         resumeTaskID: String? = nil,
+        onWillSubmit: (@Sendable () async throws -> Void)? = nil,
         onSubmitted: (@Sendable (String) async -> Void)? = nil,
         onProgress: (@Sendable (AIVideoTool.ProgressUpdate) async -> Void)? = nil
     ) async throws -> Data {
@@ -484,6 +494,8 @@ public struct KlingOfficialVideoClient: Sendable {
             body["negative_prompt"] = "subtitles, captions, Chinese text, burned-in text, on-screen text, watermark, logo, two heads, double face, janus face, extra head, deformed face, split screen"
             if let cleanImage { body["image"] = cleanImage }
         }
+        try Task.checkCancellation()
+        try await onWillSubmit?()
         let started = Date()
         await onProgress?(.init(stage: "正在提交可灵开放平台任务…", percent: 8, elapsedSeconds: 0))
         let created = try await response(url: submitURL, method: "POST", body: body, bearer: jwt)
@@ -665,6 +677,10 @@ private enum ShortDramaVideoHTTP {
             case 429: message = "请求过于频繁或额度不足，请在服务商平台核对。"
             default: message = method == "GET" ? "请稍后再查询原任务。" : "请在服务商平台检查提交记录，避免重复生成。"
             }
+            if method == "POST", [400, 401, 403, 404, 405, 422, 429].contains(http.statusCode),
+               url.path.hasPrefix("/v1/videos/") {
+                throw KlingOfficialVideoClient.SubmissionFailure(reason: "HTTP \(http.statusCode) · " + message)
+            }
             throw AIVideoToolError.generationFailed("HTTP \(http.statusCode) · " + message)
         }
         guard result.0.count <= maxBytes else {
@@ -698,7 +714,7 @@ private enum ShortDramaVideoHTTP {
         } else {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.httpShouldSetCookies = false
-            let session = URLSession(configuration: cfg)
+            let session = URLSession(configuration: cfg, delegate: BlockRedirects(), delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
             result = try await session.data(for: req)
         }

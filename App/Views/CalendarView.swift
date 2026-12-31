@@ -260,12 +260,7 @@ struct CalendarView: View {
                         Haptics.select()
                         withAnimation(DS.Motion.snappy) { overlayMode = mode }
                     } label: {
-                        Text(mode.rawValue)
-                            .font(.caption.weight(active ? .bold : .medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(active ? DS.Palette.accent : DS.Palette.cardSurface, in: Capsule())
-                            .foregroundStyle(active ? Color.white : Color.primary)
+                        DutySectionLabel(title: mode.rawValue, selected: active)
                     }
                     .buttonStyle(.plain)
                 }
@@ -477,7 +472,9 @@ struct CalendarView: View {
         withAnimation(DS.Motion.spring) {
             month = next.month
             year = next.year
-            selectedDay = DayKey(year: next.year, month: next.month, day: 1)
+            let first = DayKey(year: next.year, month: next.month, day: 1)
+            let count = Calendar.app.range(of: .day, in: .month, for: first.date(calendar: .app, hour: 12))?.count ?? 1
+            selectedDay = DayKey(year: next.year, month: next.month, day: min(selectedDay.day, count))
             highlightShiftName = nil
         }
     }
@@ -753,6 +750,8 @@ struct DayEditor: View {
     @State private var activeDay: DayKey
     @State private var custom = ""
     @State private var memoDraft: String?
+    @State private var proposed: ScheduleChange?
+    @State private var saveProblem: String?
 
     init(day: DayKey) {
         _activeDay = State(initialValue: day)
@@ -770,6 +769,42 @@ struct DayEditor: View {
         guard t != savedMemo else { return }
         store.settings.dayMemos[activeDay.description] = t.isEmpty ? nil : t
         ToastCenter.shared.show(t.isEmpty ? "备注已删除" : "备注已保存", style: .success)
+    }
+
+    private func proposeShift(_ raw: String?, on day: DayKey) {
+        guard store.canEdit else { return }
+        let next = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+        proposed = ScheduleChange(day: day, old: store.shift(on: day), new: next)
+    }
+
+    private func impact(_ change: ScheduleChange) -> String {
+        let from = change.old ?? "无分工"
+        let to = change.new ?? "清除"
+        let next = change.day.adding(days: 1)
+        let oldDuty = change.old.map { DutyWorkbench.isStandardTelemetryPost($0, matcher: store.matcher) } ?? false
+        let newDuty = change.new.map { DutyWorkbench.isStandardTelemetryPost($0, matcher: store.matcher) } ?? false
+        var text = "\(change.day.dateText) · \(from) → \(to)"
+        if oldDuty || newDuty {
+            let stamp = "\(next.month)月\(next.day)日 \(store.settings.dutyStart.text)"
+            text += newDuty ? "\n预计交班 \(stamp)" : "\n请核对原定 \(stamp) 的交班"
+        }
+        text += "\n只改本机班次并更新提醒。网站发布的全员排班优先显示。"
+        return text
+    }
+
+    private func applyShift(_ change: ScheduleChange) {
+        guard store.canEdit, activeDay == change.day, store.shift(on: activeDay) == change.old,
+              !store.isSyncing, !store.persistenceBlocked else {
+            saveProblem = "排班、权限或存储状态有变化，请核对当前班次后重试。"
+            return
+        }
+        saveMemo()
+        store.setShift(change.new, on: change.day)
+        store.flushSave(wait: true)
+        if store.shift(on: change.day) != change.new {
+            ToastCenter.shared.show("已修改本机记录。当前仍显示网站发布的排班。", style: .info)
+        }
+        dismiss()
     }
 
     private func stepDay(_ delta: Int) {
@@ -868,8 +903,7 @@ struct DayEditor: View {
                     Section("改成（管理员）") {
                         ForEach(store.settings.shiftTypes) { type in
                             Button {
-                                store.setShift(type.name, on: day)
-                                dismiss()
+                                proposeShift(type.name, on: day)
                             } label: {
                                 HStack(spacing: DS.Space.s) {
                                     Image(systemName: type.symbol)
@@ -889,17 +923,13 @@ struct DayEditor: View {
                     Section("自定义") {
                         TextField("例如：培训、加班、调休", text: $custom)
                         Button("应用自定义班次") {
-                            store.setShift(custom, on: day)
-                            dismiss()
+                            proposeShift(custom, on: day)
                         }
                         .disabled(custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     if current != nil {
                         Section {
-                            ConfirmButton(title: "清除这一天", message: "确认清除 \(day.dateText) 的班次？") {
-                                store.setShift(nil, on: day)
-                                dismiss()
-                            }
+                            Button("清除这一天", role: .destructive) { proposeShift(nil, on: day) }
                         }
                     }
                 }
@@ -910,6 +940,10 @@ struct DayEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
+                    if memoChanged {
+                        Button("保存备注") { saveMemo() }
+                            .accessibilityIdentifier("calendar.day.keyboardSave")
+                    }
                     Spacer()
                     Button("收起键盘") {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -926,6 +960,18 @@ struct DayEditor: View {
                     }
                 }
             }
+        }
+        .alert("核对班次变更", isPresented: Binding(get: { proposed != nil }, set: { if !$0 { proposed = nil } }),
+               presenting: proposed) { change in
+            Button("保存变更") { applyShift(change) }
+            Button("取消", role: .cancel) {}
+        } message: { change in
+            Text(impact(change))
+        }
+        .alert("班次未修改", isPresented: Binding(get: { saveProblem != nil }, set: { if !$0 { saveProblem = nil } })) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(saveProblem ?? "")
         }
         .onDisappear { saveMemo() }
         .presentationDetents([.medium, .large])

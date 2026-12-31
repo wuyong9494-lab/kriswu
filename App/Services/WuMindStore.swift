@@ -15,7 +15,12 @@ final class WuMindStore: ObservableObject {
     /// High-frequency streaming display buffer (intentionally NOT `@Published` on WuMindStore).
     let streamBuffer = WuMindStreamBuffer()
 
-    @Published var conversations: [WuMindConversation] = []
+    // Cache only counts, never copied messages or attachments. Any edit,
+    // regeneration, deletion, restore or account change replaces this snapshot.
+    private var previewCounts: (conversation: UUID?, tokens: Int, canCompact: Bool)?
+    @Published var conversations: [WuMindConversation] = [] {
+        didSet { previewCounts = nil }
+    }
     @Published var activeConversationID: UUID?
     @Published var selectedProvider: WuMindProvider = .deepSeek
     @Published var selectedModelID: String = DeepSeekChatClient.Model.pro.rawValue
@@ -30,7 +35,29 @@ final class WuMindStore: ObservableObject {
     @Published var customSkills: [WuMindSkill] = []
     @Published var activeSkillID: String? = nil
     @Published var attachedGitHubContext: WuMindGitHubClient.RepoContext? = nil
-    @Published var pendingAttachments: [WuMindAttachment] = []
+    @Published var pendingAttachments: [WuMindAttachment] = [] {
+        didSet { previewCounts = nil }
+    }
+
+    func composerHistoryCounts() -> (tokens: Int, canCompact: Bool) {
+        if let counts = previewCounts, counts.conversation == activeConversationID {
+            return (counts.tokens, counts.canCompact)
+        }
+        let conversation = activeConversation
+        let compacted = max(0, conversation?.safeCompactedTurnCount ?? 0)
+        var completed = 0
+        var total = WuMindContextEngine.estimateTokens(conversation?.compactedSummary ?? "")
+        for turn in conversation?.turns ?? [] where turn.state == .complete && !turn.answer.isEmpty {
+            completed += 1
+            if completed <= compacted { continue }
+            total += WuMindContextEngine.estimateTokens(turn.question)
+            total += WuMindContextEngine.estimateTokens(turn.answer)
+        }
+        total += WuMindContextEngine.estimateTokens(pendingAttachments.map { $0.document.extractedText }.joined())
+        let possible = completed - compacted >= 2
+        previewCounts = (activeConversationID, total, possible)
+        return (total, possible)
+    }
 
     // Flagship Workspaces, Customizations, Automations, Memory, & Agent Mode
     @Published var projects: [WuMindProject] = []
@@ -204,7 +231,7 @@ final class WuMindStore: ObservableObject {
     ) -> String {
         if channel == .managed {
             if let catalog = managedCatalogModels.first(where: { $0.id == modelID }),
-               catalog.enabled && !catalog.isPendingPricing {
+               catalog.isCallable && !catalog.isPendingPricing {
                 return hasUsedToolsOrMultimodal ? "能力已验证" : "文字已通过"
             }
             return "目录可见"
@@ -314,13 +341,12 @@ final class WuMindStore: ObservableObject {
     }
 
     private func updateActiveManagedModelCache() {
-        _cachedActiveManagedModel = _cachedEnabledManagedModels.first(where: { $0.id == managedSelectedModelID })
-            ?? _cachedEnabledManagedModels.first
+        _cachedActiveManagedModel = WuMindCatalogSelection.current(managedSelectedModelID, in: _cachedEnabledManagedModels)
     }
 
     func rebuildManagedCatalogCache() {
         let source = managedCatalogModels.isEmpty ? (managedConfig.callableModels ?? []) : managedCatalogModels
-        let callable = source.filter { $0.enabled && !$0.isDeprecated && $0.isPriced }
+        let callable = WuMindCatalogSelection.options(source)
         _cachedCallableCatalogModels = callable
 
         let chatCatalog = callable.filter(\.supportsChat)
@@ -328,7 +354,7 @@ final class WuMindStore: ObservableObject {
             _cachedEnabledManagedModels = chatCatalog.map { m in
                 WuMindPricingItem(
                     id: m.id,
-                    provider: m.resolvedProvider,
+                    provider: WuMindCatalogSelection.brand(m.id, vendor: m.vendor ?? m.provider),
                     displayName: m.displayName,
                     inputPricePerMillion: m.inputPricePerMillion,
                     outputPricePerMillion: m.outputPricePerMillion,
@@ -337,8 +363,6 @@ final class WuMindStore: ObservableObject {
                     enabled: true
                 )
             }
-        } else if managedConfig.callableModels == nil, managedCatalogModels.isEmpty {
-            _cachedEnabledManagedModels = managedConfig.pricing.filter(\.enabled)
         } else {
             _cachedEnabledManagedModels = []
         }
@@ -420,7 +444,7 @@ final class WuMindStore: ObservableObject {
         if channel == .managed, let raw = activeManagedModel?.provider, let p = WuMindProvider(rawValue: raw) {
             return p
         }
-        return selectedProvider
+        return channel == .managed ? .openAI : selectedProvider
     }
 
     var activeModelCapabilities: WuMindModelCapabilities {
@@ -448,7 +472,11 @@ final class WuMindStore: ObservableObject {
 
     /// True ONLY when the active Connection × Model genuinely supports multimodal image input.
     var activeSupportsNativeVision: Bool {
-        activeModelCapabilities.visionAttachments
+        if channel == .managed, let selected = activeManagedModel,
+           let vision = callableCatalogModels.first(where: { $0.id == selected.id })?.supportedParams?.supportsVision {
+            return vision
+        }
+        return activeModelCapabilities.visionAttachments
     }
 
     var hasGatewayURL: Bool {
@@ -471,7 +499,7 @@ final class WuMindStore: ObservableObject {
         if let callable = config.callableModels {
             managedCatalogModels = callable
         }
-        if managedSelectedModelID.isEmpty || !enabledManagedModels.contains(where: { $0.id == managedSelectedModelID }),
+        if managedSelectedModelID.isEmpty,
            let first = enabledManagedModels.first {
             managedSelectedModelID = first.id
         }
@@ -493,15 +521,19 @@ final class WuMindStore: ObservableObject {
         pendingAttachments.removeAll()
     }
 
+    private var catalogRevision: UInt64 = 0
     func syncManagedGatewayConfig(client: WuMindGatewayClient = .init()) async throws {
         let gateway = gatewayBaseURL
         guard hasGatewayURL else { throw WuMindGatewayClient.GatewayError.invalidGatewayURL }
+        catalogRevision &+= 1
+        let revision = catalogRevision
         var config = try await client.fetchPublicConfig(gatewayURL: gateway)
         if config.callableModels == nil {
-            config.callableModels = try? await client.fetchPublicModels(gatewayURL: gateway)
+            config.callableModels = try await client.fetchPublicModels(gatewayURL: gateway)
         }
-        guard !Task.isCancelled, gateway == gatewayBaseURL else { throw CancellationError() }
-        managedCatalogModels = config.callableModels ?? []
+        guard !Task.isCancelled, revision == catalogRevision, gateway == gatewayBaseURL else {
+            throw CancellationError()
+        }
         updateManagedConfigLocally(config)
     }
 
@@ -1513,6 +1545,10 @@ final class WuMindStore: ObservableObject {
         replacingTurnID: UUID? = nil
     ) {
         guard !isGenerating else { return }
+        guard channel != .managed || activeManagedModel != nil else {
+            ToastCenter.shared.show("请在模型中心选择当前目录中的对话模型。", style: .info)
+            return
+        }
         let activeChannel = channel
         let provider = activeProviderForDisplay
         let requestedDeepThinking = deepThinking
@@ -3412,8 +3448,12 @@ final class WuMindStore: ObservableObject {
         let existingSummary = convo.compactedSummary
         let activeChannel = channel
         let provider = activeProviderForDisplay
+        guard activeChannel != .managed || activeManagedModel != nil else {
+            ToastCenter.shared.show("请先选择对话模型，再压缩上下文。", style: .info)
+            return
+        }
         let modelID = activeChannel == .managed
-            ? (activeManagedModel?.id ?? "deepseek-reasoner")
+            ? (activeManagedModel?.id ?? managedSelectedModelID)
             : selectedModelID
         let ownBaseURL = provider.multiProvider.flatMap { AIProviderEndpoints.baseURL(for: $0) }
         let apiKey = activeChannel == .ownAPI ? provider.apiKey() : nil

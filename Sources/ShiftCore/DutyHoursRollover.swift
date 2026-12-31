@@ -20,7 +20,7 @@ struct DutyHoursRollover: Sendable {
         month = index
     }
 
-    struct Differences {
+    struct Differences: Sendable {
         let added: Int
         let removed: Int
         let changed: Int
@@ -103,6 +103,10 @@ struct DutyHoursRollover: Sendable {
                   let next = current.profiles?[person.id], profile.joined == next.joined,
                   let row = previous.submission(prior), row.accepted, !previous.needsReview(prior),
                   let values = row.values else { continue }
+            // A departure recorded on last month's sealed form may have been
+            // omitted from the new template. Never suggest a former employee's
+            // projects after that date or before the new employee joins.
+            let priorDeparture = previous.departure(prior)
             let list = profile.projects + row.additions
             guard list.count == values.count else { continue }
             var codes: [String] = []
@@ -110,6 +114,9 @@ struct DutyHoursRollover: Sendable {
                 guard let group = projects[Item.codeKey(project.code)], group.count == 1,
                       let match = group.first, match.title == project.title,
                       current.months.contains(where: {
+                          $0.key >= String(next.joined.prefix(7)) &&
+                          (priorDeparture.isEmpty || $0.key <= String(priorDeparture.prefix(7))) &&
+                          (next.departure.isEmpty || $0.key <= String(next.departure.prefix(7))) &&
                           (match.start.isEmpty || $0.key >= String(match.start.prefix(7))) &&
                           (match.end.isEmpty || $0.key <= String(match.end.prefix(7)))
                       }), !codes.contains(match.code) else { continue }

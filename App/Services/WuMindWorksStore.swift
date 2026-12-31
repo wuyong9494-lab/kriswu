@@ -16,6 +16,7 @@ struct WuMindLocalWork: Codable, Identifiable, Equatable, Sendable {
     var progress: Int               // 0...100
     var videoJobOrigin: WuMindVideoJobOrigin? = nil
     var videoSubmission: WuMindManagedVideoSubmission? = nil
+    var ownClipReceipt: WuMindOwnClipReceipt? = nil
     var upstreamJobID: String?
     var idempotencyKey: String?
     var errorMessage: String?
@@ -322,7 +323,7 @@ final class WuMindWorksStore: ObservableObject {
             if writeFile(rawAsset, name: fname, owner: owner) {
                 item.assetFileName = fname
                 item.assetSizeBytes = rawAsset.count
-            } else if item.videoSubmission != nil || item.modelID == "wumind-drama-composer" {
+            } else if item.videoSubmission != nil || item.ownClipReceipt != nil || item.modelID == "wumind-drama-composer" {
                 // Keep the receipt and local ID for another read-only download.
                 return nil
             }
@@ -416,6 +417,34 @@ final class WuMindWorksStore: ObservableObject {
         if syncToCloud {
             Task { await pushCreateOrUpdateToCloud(snapshot, assetData: nil, previewBase64: nil, projectJSON: nil, createNewVersion: false) }
         }
+    }
+
+    /// Route and credential fingerprints remain local. Persist them before a direct submission.
+    func prepareOwnClip(id: String, receipt: WuMindOwnClipReceipt) -> Bool {
+        let owner = currentOwnerID
+        guard owner == receipt.owner, owner == activeOwnerID,
+              let idx = works.firstIndex(where: { $0.id == id && $0.ownerID == owner }),
+              works[idx].isInProgress, works[idx].upstreamJobID == nil, works[idx].workType == .video,
+              works[idx].params["channel"] == "own_api", works[idx].params["studio"] == "single_clip",
+              works[idx].modelID == receipt.model, works[idx].ownClipReceipt == nil else { return false }
+        let previous = works[idx]
+        works[idx].ownClipReceipt = receipt
+        works[idx].status = "status_unknown"
+        works[idx].errorMessage = "等待服务商返回任务号。若中断，请先在服务商核实提交记录。"
+        guard saveIndex(for: owner) else { works[idx] = previous; return false }
+        return true
+    }
+
+    /// Preserve the exact relay API version with the first ID, even if polling stops immediately.
+    func recordOwnJob(id: String, taskID: String, unifiedAPI: Bool?) {
+        guard activeOwnerID == currentOwnerID, let idx = works.firstIndex(where: { $0.id == id }),
+              works[idx].isInProgress, works[idx].ownClipReceipt?.owner == activeOwnerID,
+              !taskID.isEmpty, works[idx].upstreamJobID == nil || works[idx].upstreamJobID == taskID else { return }
+        if let unifiedAPI { works[idx].ownClipReceipt?.unifiedVideoAPI = unifiedAPI }
+        works[idx].upstreamJobID = taskID
+        works[idx].status = "status_unknown"
+        works[idx].errorMessage = "已保存服务商任务号。可以继续查询原任务。"
+        saveIndex(for: activeOwnerID)
     }
 
     /// Save the account-bound receipt atomically before sending any billable bytes.
@@ -1600,7 +1629,7 @@ final class WuMindWorksStore: ObservableObject {
 
     @discardableResult
     private func saveIndex(for owner: String) -> Bool {
-        let trimmed = Array(works.prefix(1000)) + works.dropFirst(1000).filter { $0.videoSubmission != nil && $0.isInProgress }
+        let trimmed = Array(works.prefix(1000)) + works.dropFirst(1000).filter { ($0.videoSubmission != nil || $0.ownClipReceipt != nil) && $0.isInProgress }
         defer { publishQuickWidgetSnapshot() }
         do {
             try JSONEncoder().encode(trimmed).write(to: indexURL(for: owner), options: .atomic)

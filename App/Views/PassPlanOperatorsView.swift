@@ -327,8 +327,12 @@ struct GroundStationRuleEditorView: View {
     @State private var originalRule: PassPlan.OperatorRule?
     @State private var confirmingDelete = false
     @State private var staleEdit = false
+    @State private var confirmingDiscard = false
+    @State private var sample = ""
+    @State private var saveProblem: String?
+    @State private var initialDraft: PassPlan.OperatorRule?
 
-    private enum Field: Hashable { case name, prefixes, exact }
+    private enum Field: Hashable { case name, prefixes, exact, sample }
     @FocusState private var focusedField: Field?
 
     private var isEditing: Bool { editingIndex != nil }
@@ -384,6 +388,7 @@ struct GroundStationRuleEditorView: View {
                         .autocorrectionDisabled()
                         .focused($focusedField, equals: .exact)
                         .accessibilityIdentifier("groundStation.field.exactStations")
+                    if let issue, issue.field == .exact { validationMessage(issue.message) }
                 }
                 .padding(.vertical, 2)
             } header: {
@@ -400,12 +405,26 @@ struct GroundStationRuleEditorView: View {
             }
 
             Section {
-                AppPrimaryCTA(title: isEditing ? "保存修改" : "保存地面站", icon: "checkmark",
-                              isLoading: isSaving, action: saveRule)
-                    .accessibilityIdentifier("groundStation.editor.formSave")
+                TextField("输入完整站名试一试", text: $sample)
+                    .submitLabel(.done)
+                    .focused($focusedField, equals: .sample)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("groundStation.editor.sample")
+                let probe = sample.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !probe.isEmpty {
+                    let candidates = PassPlan.stationCandidates(of: probe, rules: proposedRules)
+                    if candidates.count > 1 {
+                        Label("归属冲突 · " + candidates.joined(separator: "、"), systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(DS.Palette.warning)
+                    } else {
+                        Label(candidates.first.map { "匹配到 " + $0 } ?? "没有匹配的规则",
+                              systemImage: candidates.isEmpty ? "questionmark.circle" : "checkmark.circle")
+                    }
+                }
+            } header: {
+                Text("预览保存后的归属")
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
 
             if isEditing {
                 Section {
@@ -422,9 +441,29 @@ struct GroundStationRuleEditorView: View {
         .appList()
         .hidesFloatingTabBar()
         .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if focusedField == nil {
+                AppPrimaryCTA(title: isEditing ? "保存修改" : "保存地面站", icon: "checkmark",
+                              isLoading: isSaving, action: saveRule)
+                    .accessibilityIdentifier("groundStation.editor.formSave")
+                    .padding(.horizontal, DS.Space.m)
+                    .padding(.vertical, DS.Space.xs)
+                    .background(.regularMaterial)
+            }
+        }
         .navigationTitle(isEditing ? "编辑地面站" : "添加地面站")
+        .navigationBarBackButtonHidden(true)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") {
+                    focusedField = nil
+                    if initialDraft != nil && initialDraft != draftRule { confirmingDiscard = true }
+                    else { dismiss() }
+                }
+                .disabled(isSaving)
+                .accessibilityIdentifier("groundStation.editor.cancel")
+            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 AppSaveToolbarButton(
                     title: "保存",
@@ -443,6 +482,15 @@ struct GroundStationRuleEditorView: View {
                     action: saveRule
                 )
             }
+        }
+        .confirmationDialog("放弃这次修改？", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+            Button("放弃修改", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        }
+        .alert("未保存", isPresented: Binding(get: { saveProblem != nil }, set: { if !$0 { saveProblem = nil } })) {
+            Button("继续编辑", role: .cancel) {}
+        } message: {
+            Text(saveProblem ?? "")
         }
         .confirmationDialog("删除此地面站规则？", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) { deleteRule() }
@@ -467,7 +515,15 @@ struct GroundStationRuleEditorView: View {
             } else {
                 focusedField = .name
             }
+            initialDraft = draftRule
         }
+    }
+
+    private var proposedRules: [PassPlan.OperatorRule] {
+        var rules = store.settings.passPlanOperators
+        if let editingIndex, rules.indices.contains(editingIndex) { rules[editingIndex] = draftRule }
+        else { rules.append(draftRule) }
+        return rules
     }
 
     private func validationMessage(_ message: String) -> some View {
@@ -491,7 +547,7 @@ struct GroundStationRuleEditorView: View {
     }
 
     private func deleteRule() {
-        guard !isSaving, let index = editingIndex, stillEditingOriginal(at: index) else { return }
+        guard !isSaving, let index = editingIndex, stillEditingOriginal(at: index), writable() else { return }
         isSaving = true
         let removed = store.settings.passPlanOperators.remove(at: index)
         DutyStationPinStore.discard([removed], keeping: store.settings.passPlanOperators)
@@ -525,11 +581,26 @@ struct GroundStationRuleEditorView: View {
         }) {
             return ("已有同名规则，请修改名称或返回列表编辑原条目。", .name)
         }
+        // Same-length prefix collisions and identical full names are ambiguous.
+        // A longer prefix or exact name overriding a prefix stays legal.
+        if let conflict = PassPlan.conflictingStationAlias(for: rule, replacing: editingIndex,
+                                                         in: store.settings.passPlanOperators) {
+            return ("「\(conflict.alias)」还属于「\(conflict.owner)」，请核对后再保存。", conflict.exact ? .exact : .prefixes)
+        }
         return nil
     }
 
+    private func writable() -> Bool {
+        guard !store.persistenceBlocked || AppStore.isDemo else {
+            focusedField = nil
+            saveProblem = "本机存储暂不可用。请解锁设备后重试，输入仍保留在此页。"
+            return false
+        }
+        return true
+    }
+
     private func saveRule() {
-        guard !isSaving else { return }
+        guard !isSaving, writable() else { return }
         if let index = editingIndex, !stillEditingOriginal(at: index) { return }
         attemptedSave = true
         var newRule = draftRule

@@ -16,7 +16,7 @@ public struct WuMindDramaRoute: Sendable, Equatable, Identifiable {
             let id = value.isEmpty ? engine.defaultModelID : value
             routes.append(.init(id: "official", title: "官方直连 · \(id)", modelID: id, model: nil, relay: false))
         }
-        for model in AIVideoTool.availableBuiltInModels(openAIUsesRelay: true) + discovered {
+        for model in AIVideoTool.videoChoices(discovered: discovered) {
             let name = model.id.lowercased()
             let family: WuMindDramaVideoEngine
             if name.contains("kling") { family = .kling }
@@ -38,7 +38,15 @@ public struct WuMindDramaRoute: Sendable, Equatable, Identifiable {
 
 /// Stored with the account's project. No credential or signed URL is persisted.
 public struct WuMindOwnKlingReceipt: Codable, Hashable, Sendable {
-    public let taskID: String
+    public private(set) var taskID: String
+    public var awaitingTaskID: Bool { taskID.isEmpty }
+
+    public func bindingTask(_ id: String) throws -> Self {
+        guard awaitingTaskID else { throw AIVideoToolError.invalidJobResponse }
+        var copy = self
+        copy.taskID = try KlingOfficialVideoClient.checkedID(id.trimmingCharacters(in: .whitespacesAndNewlines))
+        return copy
+    }
     public let modelID: String
     public let endpoint: String
     public let imageToVideo: Bool
@@ -71,5 +79,73 @@ public struct WuMindOwnKlingReceipt: Codable, Hashable, Sendable {
         self.ownerID = ownerID
         self.projectID = projectID
         self.shotID = shotID
+    }
+}
+
+public extension KlingOfficialVideoClient {
+    /// Presets shared by both editors. The provider decides actual availability for the account.
+    static let modelIDs = [
+        "kling-v3", "kling-v3-omni", "kling-3.0-turbo", "kling-video-o1", "kling-v2-6",
+        "kling-v2-5-turbo", "kling-v2-1-master", "kling-v2-1", "kling-v2-master", "kling-v1-6"
+    ]
+
+    static func validModelID(_ name: String) -> Bool {
+        (1...128).contains(name.utf8.count) && name.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                || $0 == 45 || $0 == 95 || $0 == 46
+        }
+    }
+
+    static func isOfficialEndpoint(_ value: String) -> Bool {
+        guard let canonical = WuMindOwnKlingReceipt.endpoint(value),
+              let parts = URLComponents(string: canonical),
+              let host = parts.host, parts.port == nil else { return false }
+        let hosts = ["api.klingai.com", "api-beijing.klingai.com", "api-singapore.klingai.com"]
+        return hosts.contains(host) && ["", "/v1", "/v1/videos", "/v1/videos/text2video",
+            "/v1/videos/image2video", "/v1/videos/omni-video"].contains(parts.percentEncodedPath)
+    }
+
+    /// Keep both device keychain entries. A deliberate pair selection never falls back to a single
+    /// key when a protected keychain item is unavailable, or vice versa.
+    static func selectedCredentials(single: String?, access: String?, secret: String?, preference: String?) -> Config? {
+        let single = single?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let access = access?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let secret = secret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch preference {
+        case "single": return single.isEmpty ? nil : Config(apiKey: single)
+        case "pair": return access.isEmpty || secret.isEmpty ? nil : Config(accessKey: access, secretKey: secret)
+        case nil, "":
+            if !single.isEmpty { return Config(apiKey: single) }
+            return access.isEmpty || secret.isEmpty ? nil : Config(accessKey: access, secretKey: secret)
+        default: return nil
+        }
+    }
+}
+
+/// Local-only metadata. The original request may have reached the provider even when there
+/// is no upstream ID. Do not turn that state into an implicit retry.
+public struct WuMindOwnClipReceipt: Codable, Sendable, Equatable {
+    public let owner: String
+    public let binding: String
+    public let model: String
+    public let provider: String
+    public let mode: String
+    public var unifiedVideoAPI = false
+    public let endpoint: String
+    public let imageToVideo: Bool
+
+    public init(owner: String, binding: String, model: String, provider: String, mode: String, endpoint: String, imageToVideo: Bool) {
+        self.owner = owner
+        self.binding = binding
+        self.model = model
+        self.provider = provider
+        self.mode = mode
+        self.endpoint = endpoint
+        self.imageToVideo = imageToVideo
+    }
+
+    public func canResume(owner: String, binding: String, endpoint: String, taskID: String?) -> Bool {
+        guard let taskID, !taskID.isEmpty, !owner.isEmpty, !binding.isEmpty else { return false }
+        return self.owner == owner && self.binding == binding && self.endpoint == WuMindOwnKlingReceipt.endpoint(endpoint)
     }
 }

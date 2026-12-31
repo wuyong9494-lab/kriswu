@@ -38,6 +38,22 @@ class TestArchivePreflight(unittest.TestCase):
         with self.assertRaises(flight.FlightError):
             check(dict(organizerPolicy=flight.GATEWAY_ADMIN_POLICY, dutyAdmin=True))
 
+    def test_preflight_blocks_missing_duplicate_unpriced_or_failed_routes(self):
+        def model(name, capability):
+            return dict(id=name, enabled=True, capabilities=[capability], pricingStatus="priced",
+                        probeStatus="unverified", pricingMode="token" if capability == "chat" else "per_unit",
+                        inputPricePerMillion=1, unitPriceYuan=1)
+        rows = [model(str(i), cap) for i, cap in enumerate(["chat","chat","text_to_image","video","realtime_voice"])]
+        check = lambda items: flight.validate_model_catalog(dict(callableModels=items))
+        self.assertEqual(check(rows)["chat"], 2)
+        for invalid in [None, rows[:1], rows[1:], rows[:-1], rows + [rows[0]], []]:
+            with self.assertRaises(flight.FlightError):
+                check(invalid)
+        for field in (dict(inputPricePerMillion=0),dict(enabled=False),dict(probeStatus="error"),
+                      dict(deprecated=True),dict(pricingStatus="pending_pricing")):
+            with self.assertRaises(flight.FlightError):
+                check([dict(rows[0],**field)]+rows[1:])
+
     def test_worker_check_never_guesses_a_domain_or_prints_the_url(self):
         for url in ("", self.base, f"https://{flight.RELEASE_HOST}",
                     "https://wumind-bulling-gateway-test.fixture.edu", flight.TEST_ORIGIN + "/admin-api"):

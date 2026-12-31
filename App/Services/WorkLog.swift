@@ -412,13 +412,17 @@ final class WorkLogStore: ObservableObject {
     /// 交接班小结草稿：当天的班、清单做完没做完、留痕按时间列出来，复制给接班的人
     /// 加了面容 ID 锁又没解锁时，只写条数不写内容
     @MainActor
-    func handoverSummary(for day: DayKey, store: AppStore) -> String {
+    func handoverSummary(for day: DayKey, store: AppStore, window: DutyWorkbench.Window? = nil) -> String {
         var lines = ["【交接班】\(day.month)月\(day.day)日（\(day.weekdayText)）"
                      + (store.shift(on: day).map { " " + store.matcher.displayName($0) } ?? "")]
         // 清单：勾过的用当时存档的，没勾过的按现在的清单
         let tasks = store.taskRecord(on: day)
         lines += tasks?.lines ?? []
-        let today = entries.filter { DayKey(date: $0.date, calendar: .app) == day }.sorted { $0.date < $1.date }
+        let now = Date()
+        let today = entries.filter { entry in
+            if let window { return entry.date <= now && window.contains(entry.date) }
+            return DayKey(date: entry.date, calendar: .app) == day
+        }.sorted { $0.date < $1.date }
         if !today.isEmpty {
             if store.settings.workLogLock && !unlocked {
                 lines.append("留痕 \(today.count) 条（已加锁，解锁后可带上内容）")

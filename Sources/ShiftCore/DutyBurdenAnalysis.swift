@@ -232,6 +232,12 @@ public enum DutyBurdenAnalysis {
         return parts.allSatisfy { ($0.part == .duty || $0.part == .post) && $0.shift == nil }
     }
 
+    // Use the same strict source checks for the next published assignment as
+    // for the burden report. A placeholder is not a date to promise on Today.
+    static func isDocumentedWork(_ raw: String, matcher: ShiftMatcher) -> Bool {
+        documentedParts(raw, matcher: matcher)?.contains { $0.part.isWork } == true
+    }
+
     private enum ShiftMarker: Equatable { case day, night }
     private struct DocumentedPart { let part: DayRules.Part; let shift: ShiftMarker? }
 

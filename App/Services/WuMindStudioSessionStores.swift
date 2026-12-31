@@ -160,6 +160,21 @@ final class AIVideoStudioSessionStore: ObservableObject {
     @Published var errorMessage: String? = nil
     @Published var discoveredModels: [AIVideoTool.Model] = []
     @Published var managedSelectedVideoID: String = ""
+    @Published var officialKlingModelID: String?
+    @Published var selectedOwnModel: AIVideoTool.Model?
+
+    func selectOwnModel(_ model: AIVideoTool.Model) {
+        guard !isGenerating else { return }
+        officialKlingModelID = nil
+        selectedOwnModel = model
+        errorMessage = nil
+    }
+
+    func selectOfficialKling(_ id: String) {
+        guard !isGenerating, KlingOfficialVideoClient.validModelID(id) else { return }
+        officialKlingModelID = id
+        errorMessage = nil
+    }
     @Published var activePlayer: AVPlayer? = nil
 
     var generateTask: Task<Void, Never>? = nil
@@ -190,6 +205,10 @@ final class AIVideoStudioSessionStore: ObservableObject {
         prompt = ""
         clips = []
         activeClipID = nil
+        officialKlingModelID = nil
+        selectedOwnModel = nil
+        managedSelectedVideoID = ""
+        discoveredModels = []
         errorMessage = nil
     }
 }

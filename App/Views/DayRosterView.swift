@@ -4,6 +4,8 @@ import SwiftUI
 /// 一键切换「本周全员矩阵」「搜成员」与「原网站」。
 struct DayRosterView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var personWidth: CGFloat = 108
     @State private var day: DayKey
     @State private var query = ""
     @State private var postFilter: PostFilter = .all
@@ -186,12 +188,7 @@ struct DayRosterView: View {
                                     Haptics.select()
                                     withAnimation(DS.Motion.snappy) { postFilter = item }
                                 } label: {
-                                    Text(item.rawValue)
-                                        .font(.caption.weight(active ? .bold : .medium))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
-                                        .foregroundStyle(active ? Color.white : Color.primary)
+                                    DutySectionLabel(title: item.rawValue, selected: active)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -200,6 +197,13 @@ struct DayRosterView: View {
                 }
                 .card()
 
+                if store.settings.syncState?.isFailure == true {
+                    NavigationLink { DiagnosticsView() } label: {
+                        Label("同步未成功 · 核对上次排班与同步状态", systemImage: "exclamationmark.circle")
+                            .font(.callout).foregroundStyle(DS.Palette.warning)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                }
                 Group {
                     if rows.isEmpty {
                         AppEmptyStateCard(
@@ -223,20 +227,26 @@ struct DayRosterView: View {
                             let hasMe = row.names.contains { store.isMe($0) }
 
                             VStack(alignment: .leading, spacing: DS.Space.s) {
-                                HStack(spacing: DS.Space.xs) {
+                                let heading = typeSize >= .xxLarge
+                                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xxs))
+                                    : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+                                heading {
                                     IconBadge(icon: display?.symbol ?? "pin.fill", color: tint, size: 32)
                                     Text(row.post)
                                         .font(DS.Font.headline)
                                     if hasMe {
                                         Chip(text: "我在本岗", color: DS.Palette.accent)
                                     }
-                                    Spacer()
+                                    if typeSize < .xxLarge { Spacer() }
                                     Text("\(row.names.count) 人")
                                         .font(.caption.weight(.semibold).monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
 
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
+                                let columns: [GridItem] = typeSize.isAccessibilitySize
+                                    ? [GridItem(.flexible())]
+                                    : [GridItem(.adaptive(minimum: personWidth), spacing: DS.Space.xs)]
+                                LazyVGrid(columns: columns, alignment: .leading, spacing: DS.Space.xs) {
                                     ForEach(row.names, id: \.self) { person in
                                         let isMe = store.isMe(person)
                                         NavigationLink {
@@ -247,13 +257,14 @@ struct DayRosterView: View {
                                                 Text(person)
                                                     .font(.subheadline.weight(isMe ? .bold : .medium))
                                                     .foregroundStyle(isMe ? .white : .primary)
-                                                    .lineLimit(1)
+                                                    .fixedSize(horizontal: false, vertical: true)
                                                 Spacer(minLength: 0)
                                             }
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 6)
+                                            .frame(minHeight: 44)
                                             .background(
-                                                isMe ? DS.Palette.accent : DS.Palette.surfaceSunken,
+                                                isMe ? DS.Palette.accentFill : DS.Palette.surfaceSunken,
                                                 in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
                                             )
                                         }

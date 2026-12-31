@@ -1198,16 +1198,10 @@ struct WuMindWorkspaceView: View {
 
     // MARK: - 1M Context Engine & Claude-Style Auto-Compaction
 
-    private var activeCompleteSnapshots: [WuMindContextEngine.TurnSnapshot] {
-        (store.activeConversation?.turns ?? [])
-            .filter { $0.state == .complete && !$0.answer.isEmpty }
-            .map { WuMindContextEngine.TurnSnapshot(question: $0.question, answer: $0.answer) }
-    }
-
     private var activeWindowTokenBudget: Int {
         let providerRaw = store.activeProviderForDisplay.rawValue
         let modelID = store.channel == .managed
-            ? (store.activeManagedModel?.id ?? "deepseek-reasoner")
+            ? (store.activeManagedModel?.id ?? store.managedSelectedModelID)
             : store.selectedModelID
         return WuMindContextEngine.supportedWindowTokens(
             provider: providerRaw,
@@ -1219,28 +1213,10 @@ struct WuMindWorkspaceView: View {
     /// Pre-computed history + attachment token estimate independent of live typing draft,
     /// so `WuMindIsolatedComposerBar` can add draft tokens in O(1) without re-evaluating parent body.
     private var baseContextEstimatedTokens: Int {
-        let convo = store.activeConversation
-        let attachmentEstimate = store.pendingAttachments.reduce("") { $0 + $1.document.extractedText }
-        return WuMindContextEngine.planContext(
-            turns: activeCompleteSnapshots,
-            existingSummary: convo?.compactedSummary,
-            compactedTurnCount: convo?.safeCompactedTurnCount ?? 0,
-            pendingPrompt: attachmentEstimate,
-            systemPrompt: store.composedSystemPrompt(),
-            maxWindowTokens: activeWindowTokenBudget
-        ).estimatedTokens
+        store.composerHistoryCounts().tokens + WuMindContextEngine.estimateTokens(store.composedSystemPrompt() ?? "")
     }
 
-    private var canManualCompact: Bool {
-        guard let convo = store.activeConversation else { return false }
-        let snapshots = convo.turns
-            .filter { $0.state == .complete && !$0.answer.isEmpty }
-            .map { WuMindContextEngine.TurnSnapshot(question: $0.question, answer: $0.answer) }
-        return WuMindContextEngine.planManualCompaction(
-            turns: snapshots,
-            compactedTurnCount: convo.safeCompactedTurnCount
-        ) != nil
-    }
+    private var canManualCompact: Bool { store.composerHistoryCounts().canCompact }
 
     private func enterTemporaryChat() {
         selectedChatBuild = nil
@@ -1272,6 +1248,13 @@ struct WuMindWorkspaceView: View {
         let userText = cleanedDraft
         let attachments = store.pendingAttachments
         guard !generating, (!userText.isEmpty || !attachments.isEmpty), userText.utf8.count <= questionLimit else { return }
+
+        if store.channel == .managed, store.activeManagedModel == nil,
+           selectedChatBuild == nil || isTemporaryChat {
+            ToastCenter.shared.show("请选择对话模型，草稿和附件已保留。", style: .info)
+            showingModelHub = true
+            return
+        }
 
         let displayQuestion = userText.isEmpty ? "请帮我精读并分析我上传的附件内容" : userText
         let prepStarted = ProcessInfo.processInfo.systemUptime

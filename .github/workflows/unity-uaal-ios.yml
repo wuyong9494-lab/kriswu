@@ -140,7 +140,7 @@ jobs:
           WUMIND_TEST_GATEWAY_URL: ${{ steps.isolation.outputs.origin }}
         run: |
           set -euo pipefail
-          REQUIRE_DUTY_ADMIN=true python3 -B scripts/wumind_testflight.py verify-test-worker
+          REQUIRE_MODEL_CATALOG=true REQUIRE_DUTY_ADMIN=true python3 -B scripts/wumind_testflight.py verify-test-worker
           echo "origin=$WUMIND_TEST_GATEWAY_URL" >> "$GITHUB_OUTPUT"
 
   publish-existing-build:

@@ -341,6 +341,38 @@ extension CardTitle where Trailing == EmptyView {
     }
 }
 
+/// Consistent section controls in duty calendar, team roster and department views.
+/// The selected tab has both weight and a position marker, independent of color.
+struct DutySectionLabel: View {
+    let title: String
+    let selected: Bool
+    var badge: Int = 0
+    var tint: Color = DS.Palette.accent
+    var textColor: Color = DS.Palette.textPrimary
+    var secondary: Color = DS.Palette.textSecondary
+
+    var body: some View {
+        HStack(spacing: DS.Space.xxs) {
+            Text(title)
+                .font(.subheadline.weight(selected ? .bold : .regular))
+                .foregroundStyle(selected ? textColor : secondary)
+            if badge > 0 {
+                Text(String(badge))
+                    .font(.caption.bold().monospacedDigit())
+                    .foregroundStyle(DS.Palette.warning)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, DS.Space.xxs)
+        .frame(minWidth: 44, minHeight: 44)
+        .overlay(alignment: .bottom) {
+            if selected { Capsule().fill(tint).frame(width: 24, height: 3).accessibilityHidden(true) }
+        }
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 /// 图标块：统一的单色玻璃方块 + SF Symbol。
 /// color 只在需要表达状态（成功 / 警告 / 危险 / 选中）时传，平时是单色，整套界面才安静。
 struct IconBadge: View {

@@ -7,6 +7,9 @@ import QuickLook
 private final class HoursDesk: ObservableObject {
     typealias Item = DutyHoursCollection
     @Published var tasks: [Item] = []
+    @Published var savedHistory: [DutyHoursSavedHistory] = []
+    @Published var intake: DutyHoursIntake?
+    var timeline: [Item] { DutyHoursSavedHistory.timeline(live: tasks, saved: savedHistory) }
     @Published var activeID: String?
     @Published var changes: DutyHoursRollover.Differences?
     @Published var preview: DutyHoursImport?
@@ -41,6 +44,7 @@ private final class HoursDesk: ObservableObject {
         let snapshot: Item
         let person: Item.Participant?
         let rows: [Item.TableRow]
+        var savedMonth: String?
         #if HOURS_CLOUDBASE_TRIAL
         var trial: DutyHoursTrialReport?
         #endif
@@ -73,6 +77,8 @@ private final class HoursDesk: ObservableObject {
         problem = nil
         presentation = UUID()
         tasks = []
+        savedHistory = []
+        intake = nil
         activeID = nil
         table = nil
         archive = nil
@@ -109,6 +115,7 @@ private final class HoursDesk: ObservableObject {
             try client.validate()
             connection = client
             tasks = saved.items
+            savedHistory = saved.history
             loaded = true
             problem = saved.unavailable > 0 ? "有 \(saved.unavailable) 份本机记录不完整或暂时无法读取。请解锁后重新打开，勿重复建表。" : nil
         } catch { if session == loading { handle(error) } }
@@ -134,14 +141,52 @@ private final class HoursDesk: ObservableObject {
         }
     }
 
+    func accessHistory(_ selected: DutyHoursSavedHistory, month: String,
+                       workspace: WeeklyPlannerWorkspace, remove: Bool = false) async {
+        guard loaded, !busy, activeID == nil, let client = connection,
+              let record = savedHistory.first(where: { $0.id == selected.id && $0.archivedAt == selected.archivedAt }),
+              record.snapshot.monthIndex(month) != nil else { return }
+        let started = session
+        busy = true
+        defer { if session == started { busy = false } }
+        do {
+            try client.validate()
+            guard await workspace.confirmHoursMembership() else {
+                if session == started { lockForDepartmentRefresh() }
+                return
+            }
+            guard session == started, !Task.isCancelled else { return }
+            try await client.verifyAccess()
+            guard session == started, !Task.isCancelled else { return }
+            try client.validate()
+            if remove {
+                try await Task.detached {
+                    try DutyHoursFiles.removeHistory(record, scope: client.scope)
+                }.value
+                if session == started { savedHistory.removeAll { $0.id == record.id } }
+            } else {
+                let rows = try await Task.detached { try record.snapshot.tableRows() }.value
+                guard session == started, !Task.isCancelled, activeID == nil else { return }
+                try client.validate()
+                table = Report(snapshot: record.snapshot, person: nil, rows: rows, savedMonth: month)
+            }
+        } catch { if session == started { handle(error) } }
+    }
+
     func inspect(_ url: URL, requestedMonth: String? = nil) async {
-        guard !busy, let client = connection else { return }
+        guard !busy, !legacy, let client = connection else { return }
         let importing = session
         busy = true
         defer { if session == importing { busy = false } }
         do {
             try client.validate()
-            let parsed = try await Task.detached(priority: .userInitiated) { try DutyHoursImport(url: url) }.value
+            let records = timeline
+            let (parsed, checks, delta) = try await Task.detached(priority: .userInitiated) {
+                let incoming = try DutyHoursImport(url: url)
+                let checks = DutyHoursIntake(incoming.workbook, digest: incoming.digest, timeline: records)
+                let delta = DutyHoursRollover(records, before: incoming.workbook.months)?.compare(incoming.workbook)
+                return (incoming, checks, delta)
+            }.value
             guard session == importing else { return }
             try client.validate()
             if let requestedMonth, !DutyHoursHistorySummary.allowsImport(months: parsed.workbook.months, requested: requestedMonth) {
@@ -149,7 +194,9 @@ private final class HoursDesk: ObservableObject {
                 problem = "所选原表包含 " + found + "，没有 " + requestedMonth + "。请换一份原表或切换月份。"
                 return
             }
-            if let prior = tasks.first(where: { !$0.closed && $0.digest == parsed.digest }) {
+            if let prior = checks.conflicts.first(where: {
+                $0.kind == .identical && !$0.source.closed
+            })?.source, tasks.contains(where: { $0.id == prior.id }) {
                 activeID = prior.id
                 if prior.awaitingTransfer {
                     busy = false
@@ -165,13 +212,15 @@ private final class HoursDesk: ObservableObject {
                 return
             }
             deadline = min(dates.upperBound, Date().addingTimeInterval(7 * 86400))
-            changes = DutyHoursRollover(tasks, before: parsed.workbook.months)?.compare(parsed.workbook)
+            intake = checks
+            changes = delta
             preview = parsed
         } catch { if session == importing { handle(error) } }
     }
 
-    func create() async {
-        guard !busy, let source = preview, let client = connection else { return }
+    func create(reviewedOverlap: Bool) async {
+        guard !busy, !legacy, let source = preview, let client = connection, let intake,
+              !intake.requiresConfirmation || reviewedOverlap else { return }
         let date = deadline
         let creating = session
         preview = nil
@@ -202,7 +251,7 @@ private final class HoursDesk: ObservableObject {
         }
         let started = session
         let history = action == "create" || action == "enhance"
-            ? DutyHoursRollover(tasks, before: original.months) : nil
+            ? DutyHoursRollover(timeline, before: original.months) : nil
         busy = true
         transferring = original.awaitingTransfer && action == "status"
         defer {
@@ -400,7 +449,9 @@ private final class HoursDesk: ObservableObject {
     #endif
 
     func previewFile(_ report: Report) async throws -> URL {
-        guard !busy, let client = connection, table?.id == report.id else { throw Item.Failure.account }
+        guard !busy, let client = connection, table?.id == report.id, report.savedMonth == nil else {
+            throw Item.Failure.account
+        }
         busy = true
         let workingSession = session
         defer { if session == workingSession { busy = false } }
@@ -498,23 +549,26 @@ struct DutyHoursView: View {
     @State private var viewingHistory = false
     @State private var historyMonth: String?
     @State private var pickerMonth: String?
+    @State private var removingHistory: DutyHoursSavedHistory?
 
     private var selectedHistoryMonth: String {
-        historyMonth ?? DutyHoursHistory(desk.tasks).keys.first ?? DutyHoursHistorySummary.currentMonth()
+        historyMonth ?? DutyHoursHistory(desk.timeline).keys.first ?? DutyHoursHistorySummary.currentMonth()
     }
 
     private var emptyMonth: String? {
         guard viewingHistory, desk.activeID == nil else { return nil }
         let key = selectedHistoryMonth
-        return desk.tasks.contains(where: { $0.monthIndex(key) != nil }) ? nil : key
+        return desk.timeline.contains(where: { $0.monthIndex(key) != nil }) ? nil : key
     }
     @State private var openedMonth: String?
 
-    private func importWorkbook() {
-        guard desk.loaded, !desk.busy, !AppStore.isDemo else { return }
+    private func importWorkbook() { chooseWorkbook(for: emptyMonth) }
+
+    private func chooseWorkbook(for requestedMonth: String?) {
+        guard desk.loaded, !desk.legacy, !desk.busy, !AppStore.isDemo else { return }
         // Keep the selected month and task intact if the picker is cancelled.
         pickerSession = desk.session
-        pickerMonth = emptyMonth
+        pickerMonth = requestedMonth
         picking = true
     }
 
@@ -533,8 +587,12 @@ struct DutyHoursView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Label(desk.legacy ? "原账号任务" : "工时填报", systemImage: "calendar.badge.clock")
                     .font(.title2.bold())
-                if desk.loaded && desk.tasks.isEmpty {
-                    Text("本机暂无任务。直接导入原表开始收集，也可以先选历史月份。")
+                if desk.loaded && !desk.savedHistory.isEmpty {
+                    Text("本机任务 \(desk.tasks.count) 份 · 历史副本 \(desk.savedHistory.count) 份")
+                        .foregroundStyle(HoursInk.muted)
+                } else if desk.loaded && desk.tasks.isEmpty {
+                    Text(desk.legacy ? "当前账号暂无旧任务。请返回管理员收表导入原表。" :
+                         "本机暂无任务。直接导入原表开始收集，也可以先选历史月份。")
                         .foregroundStyle(HoursInk.muted)
                 } else if desk.loaded {
                     Text("本机任务 · \(desk.tasks.count) 份").foregroundStyle(HoursInk.muted)
@@ -618,6 +676,16 @@ struct DutyHoursView: View {
                 if viewingHistory {
                     history
                 } else {
+                    if !desk.legacy, let next = DutyHoursHistorySummary.nextImportMonth(in: desk.timeline) {
+                        Button { chooseWorkbook(for: next) } label: {
+                            Label("导入下一期原表 · " + next, systemImage: "calendar.badge.plus")
+                                .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(desk.busy || AppStore.isDemo)
+                        .accessibilityIdentifier("hours.import.next")
+                        .hoursRow(20, vertical: 4)
+                    }
                     ForEach(desk.tasks) { task in taskRow(task, month: nil) }
                 }
             }
@@ -676,7 +744,7 @@ struct DutyHoursView: View {
     }
 
     @ViewBuilder private var history: some View {
-        let archive = DutyHoursHistory(desk.tasks)
+        let archive = DutyHoursHistory(desk.timeline)
         let key = selectedHistoryMonth
         if desk.loaded {
             let year = String(key.prefix(4))
@@ -714,11 +782,45 @@ struct DutyHoursView: View {
             .buttonStyle(.borderless)
             .hoursRow(20, vertical: 6)
             if matches.isEmpty {
-                HoursNotice(text: key + " 暂无任务。请选择含本月的原表，多月原表只需导入一次。", icon: "calendar.badge.plus")
+                HoursNotice(text: key + (desk.legacy ? " 暂无旧任务。" : " 暂无任务。请选择含本月的原表，多月原表只需导入一次。"), icon: "calendar.badge.plus")
                     .hoursRow(20, vertical: 8)
             }
-            ForEach(matches) { task in taskRow(task, month: key) }
+            ForEach(matches) { task in
+                if let record = desk.savedHistory.first(where: { $0.id == task.id }) {
+                    archivedRow(record, month: key)
+                } else {
+                    taskRow(task, month: key)
+                }
+            }
         }
+    }
+
+    private func archivedRow(_ record: DutyHoursSavedHistory, month: String) -> some View {
+        let task = record.snapshot
+        return HStack(spacing: 12) {
+            Button {
+                Task { await desk.accessHistory(record, month: month, workspace: workspace) }
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("只读归档 · " + task.invitationPeriod, systemImage: "lock.doc").font(.headline)
+                    if let column = task.monthIndex(month) {
+                        Text(task.monthSummary(column)).monospacedDigit()
+                    }
+                    Text("已交 \(task.count)/\(task.participants.count) 人 · 查看填报表")
+                        .font(.subheadline).foregroundStyle(HoursInk.accent)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("hours.history.saved")
+            Menu {
+                Button("移除本机历史副本", role: .destructive) { removingHistory = record }
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("管理只读副本")
+        }
+        .disabled(desk.busy)
+        .hoursRow(20, vertical: 12)
     }
 
     private func taskRow(_ task: DutyHoursCollection, month: String?) -> some View {
@@ -769,11 +871,20 @@ struct DutyHoursView: View {
                             openIndex: openIndex, importWorkbook: importWorkbook).id(task.id)
             } else {
                 index
-                    #if HOURS_CLOUDBASE_TRIAL
                     .sheet(item: $desk.table, onDismiss: { desk.cleanup() }) { report in
-                        HoursProjectSheet(desk: desk, report: report, initialMonth: nil)
+                        HoursProjectSheet(desk: desk, report: report, initialMonth: report.savedMonth)
                     }
-                    #endif
+                    .alert("移除本机历史副本？", isPresented: Binding(
+                        get: { removingHistory != nil }, set: { if !$0 { removingHistory = nil } }
+                    ), presenting: removingHistory) { record in
+                        Button("移除副本", role: .destructive) {
+                            let month = selectedHistoryMonth
+                            Task { await desk.accessHistory(record, month: month, workspace: workspace, remove: true) }
+                        }
+                        Button("取消", role: .cancel) {}
+                    } message: { _ in
+                        Text("仅移除此设备恢复的只读明细。外部归档、收表任务与同事提交不变。")
+                    }
             }
         }
         .tint(HoursInk.accent)
@@ -826,10 +937,23 @@ struct DutyHoursView: View {
             }
         }
         .sheet(isPresented: Binding(get: { desk.preview != nil }, set: { if !$0 { desk.preview = nil } })) {
-            if let source = desk.preview { HoursPreview(desk: desk, source: source) }
+            if let source = desk.preview, let intake = desk.intake {
+                HoursPreview(desk: desk, source: source, intake: intake) { conflict in
+                    guard !desk.busy else { return }
+                    desk.preview = nil
+                    if desk.tasks.contains(where: { $0.id == conflict.id }) {
+                        openedMonth = conflict.months.first
+                        desk.activeID = conflict.id
+                    } else {
+                        openIndex(history: true, month: conflict.months.first)
+                    }
+                }
+            }
         }
         .sheet(item: $desk.archive) { request in
-            HoursArchiveSheet(request: request, desk: desk, workspace: workspace)
+            HoursArchiveSheet(request: request, desk: desk, workspace: workspace) { month in
+                openIndex(history: true, month: month)
+            }
         }
         .sheet(item: $desk.share, onDismiss: { desk.cleanup() }) { share in
             HoursShareSheet(content: share.content, onExported: share.onExported)
@@ -1052,11 +1176,38 @@ private struct HoursMonthStrip: View {
 private struct HoursPreview: View {
     @ObservedObject var desk: HoursDesk
     let source: DutyHoursImport
+    let intake: DutyHoursIntake
+    let openExisting: (DutyHoursIntake.Conflict) -> Void
+    @Environment(\.scenePhase) private var phase
     @State private var consent = false
+    @State private var reviewedOverlap = false
 
-    private var overlappingMonths: [String] {
-        let existing = Set(desk.tasks.flatMap { $0.months.map(\.key) })
-        return source.workbook.months.map(\.key).filter { existing.contains($0) }
+    @ViewBuilder private var previousFiles: some View {
+        if !intake.conflicts.isEmpty {
+            Text("本机已有同月记录").font(.headline)
+            ForEach(intake.conflicts) { conflict in
+                let file = conflict.source
+                let saved = desk.savedHistory.contains { $0.id == conflict.id }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(conflict.heading + " · " + conflict.months.joined(separator: "、"))
+                        .font(.subheadline.bold()).foregroundStyle(HoursInk.warning)
+                    Text(file.originalName).font(.subheadline)
+                    Text("相同工号 \(conflict.sharedPeople) 人 · 已交 \(file.count)/\(file.participants.count) 人")
+                        .font(.subheadline).foregroundStyle(HoursInk.muted)
+                    ForEach(conflict.differentLimits, id: \.self) { value in
+                        Text("上限变更　" + value).font(.subheadline)
+                    }
+                    Button(saved ? "查看历史月份" : "打开已有任务") { openExisting(conflict) }
+                        .frame(minHeight: 44).accessibilityIdentifier("hours.import.existing")
+                }
+            }
+            HoursNotice(text: "另建任务会生成独立链接，不会合并、覆盖或转移已有提交。")
+        }
+        if !intake.repeatedCodes.isEmpty {
+            DisclosureGroup("同人项目编号相近 · \(intake.repeatedCodes.count) 组") {
+                ForEach(intake.repeatedCodes, id: \.self) { Text($0).font(.subheadline) }
+            }
+        }
     }
 
     var body: some View {
@@ -1069,13 +1220,14 @@ private struct HoursPreview: View {
                     ForEach(source.workbook.months, id: \.key) { month in
                         LabeledContent(month.key, value: "核对 \(month.days) 天")
                     }
-                    let overlap = overlappingMonths
-                    if !overlap.isEmpty {
-                        HoursNotice(text: overlap.joined(separator: "、") + " 已有本机任务。新建后会生成独立链接，原任务与已交记录不变。", icon: "calendar")
-                    }
+                    previousFiles
                     Divider()
                     LabeledContent("可选项目", value: "\(source.workbook.catalog.count) 项")
-                    LabeledContent("原表已填离职", value: "\(Set(source.workbook.lines.filter { !$0.departure.isEmpty }.map(\.employeeID)).count) 人")
+                    if !intake.departures.isEmpty {
+                        DisclosureGroup("原表已填离职 · \(intake.departures.count) 人") {
+                            ForEach(intake.departures, id: \.self) { Text($0).font(.subheadline) }
+                        }
+                    }
                     if let changes = desk.changes {
                         Text("对比上期封存表").font(.headline)
                         Text("新增 \(changes.added) · 移出 \(changes.removed) · 变化 \(changes.changed)")
@@ -1098,6 +1250,10 @@ private struct HoursPreview: View {
                     HoursNotice(text: "微信试填 · 仅用模拟表格。通过腾讯云体验环境收集。", icon: "message")
                     #endif
                     HoursNotice(text: "填报人可搜索项目清单、补充新项目和离职时间。原表、姓名和工号留在本机，项目和任职信息加密传输。持群链接并通过姓名、工号核对的人可查看清单及本人信息。仅限内部分享，截止 30 天后清理在线记录。", icon: "lock")
+                    if intake.requiresConfirmation {
+                        Toggle("已核对重复项，确认另建任务", isOn: $reviewedOverlap)
+                            .tint(HoursInk.action).accessibilityIdentifier("hours.import.confirmSeparate")
+                    }
                     Toggle("已获授权使用测试服务收集此表", isOn: $consent)
                         .tint(HoursInk.action)
                 }
@@ -1107,8 +1263,9 @@ private struct HoursPreview: View {
             .background(alignment: .top) { HoursOrbit(progress: 0).frame(height: 126) }
             .background(HoursInk.paper)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Button("创建填报链接") { Task { await desk.create() } }
-                    .buttonStyle(HoursPrimary()).disabled(!consent || desk.busy).hoursDock()
+                Button("创建填报链接") { Task { await desk.create(reviewedOverlap: reviewedOverlap) } }
+                    .buttonStyle(HoursPrimary())
+                    .disabled(!consent || desk.busy || (intake.requiresConfirmation && !reviewedOverlap)).hoursDock()
             }
             .navigationTitle("核对填报任务")
             .navigationBarTitleDisplayMode(.inline)
@@ -1117,6 +1274,8 @@ private struct HoursPreview: View {
             }
         }
         .tint(HoursInk.accent)
+        .privacySensitive()
+        .overlay { if phase != .active { HoursInk.paper.ignoresSafeArea() } }
     }
 }
 
@@ -1160,6 +1319,7 @@ private struct HoursDetail: View {
 
     private enum Filter: String, CaseIterable {
         case all = "全部", sent = "已交", checked = "已核对", pending = "待交", review = "需核对", updated = "导出后变化"
+        case departed = "离职", added = "新增项目", overLimit = "超额"
     }
     private enum Decision: String, Identifiable {
         case close = "结束收集", archive = "删除任务", export = "按原表导出", sendBack = "退回重填"
@@ -1175,11 +1335,12 @@ private struct HoursDetail: View {
         case .updated: candidates = task.updatedAfterDelivery
         case .pending: candidates = task.pending
         case .review: candidates = task.exceptions
+        case .departed: candidates = task.departedPeople
+        case .added: candidates = task.peopleWithNewProjects
+        case .overLimit: candidates = task.overLimitPeople
         }
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return term.isEmpty ? candidates : candidates.filter {
-            $0.name.localizedStandardContains(term) || $0.employeeID.localizedStandardContains(term)
-        }
+        return term.isEmpty ? candidates : candidates.filter { task.matchesRoster($0, term: term) }
     }
 
     var body: some View {
@@ -1244,7 +1405,7 @@ private struct HoursDetail: View {
                     }
                 }
             }
-            Button("导入其他月份原表", action: importWorkbook)
+            if !desk.legacy { Button("导入其他月份原表", action: importWorkbook) }
             if !task.awaitingTransfer || task.expired {
                 Button("删除任务", role: .destructive) { decision = .archive }
             }
@@ -1401,14 +1562,16 @@ private struct HoursDetail: View {
                 AnyLayout(HStackLayout(spacing: 8))
             layout {
                 HoursMonthStrip(keys: task.months.map(\.key), selected: month, includesAll: true, select: focusMonth)
-                Button(action: importWorkbook) {
-                    Label("其他月份", systemImage: "plus")
-                        .font(.subheadline.weight(.medium)).fixedSize(horizontal: !textSize.isAccessibilitySize, vertical: false)
-                        .frame(minHeight: 44)
+                if !desk.legacy {
+                    Button(action: importWorkbook) {
+                        Label("其他月份", systemImage: "plus")
+                            .font(.subheadline.weight(.medium)).fixedSize(horizontal: !textSize.isAccessibilitySize, vertical: false)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("导入其他月份原表")
+                    .accessibilityIdentifier("hours.import.other")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("导入其他月份原表")
-                .accessibilityIdentifier("hours.import.other")
             }
             if let i = task.monthIndex(month) {
                 Text(task.monthSummary(i)).font(.subheadline.weight(.medium)).monospacedDigit()
@@ -1431,6 +1594,9 @@ private struct HoursDetail: View {
         case .sent: return task.count
         case .checked: return task.checked.count
         case .updated: return task.updatedAfterDelivery.count
+        case .departed: return task.departedPeople.count
+        case .added: return task.peopleWithNewProjects.count
+        case .overLimit: return task.overLimitPeople.count
         }
     }
 
@@ -1473,7 +1639,7 @@ private struct HoursDetail: View {
             if searching {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(HoursInk.muted)
-                    TextField("姓名或工号", text: $search).autocorrectionDisabled()
+                    TextField("姓名、工号或项目", text: $search).autocorrectionDisabled()
                         .submitLabel(.search)
                     if !search.isEmpty {
                         Button("清除") { search = "" }.buttonStyle(.borderless)
@@ -1630,11 +1796,13 @@ private struct HoursDetail: View {
             case .archive:
                 Button("删除原表、链接和全部记录", role: .destructive) { Task { await desk.perform("delete") } }
             case .close:
-                Button("确认结束", role: .destructive) { Task { await desk.perform("close") } }
+                Button("结束并保存加密归档") { closeCollection(thenArchive: true) }
+                Button("仅结束收集", role: .destructive) { closeCollection(thenArchive: false) }
             case .export:
                 Button("生成 Excel") {
                     if let exportSnapshot { Task { await desk.export(exportSnapshot) } }
                 }
+                if !task.overLimitPeople.isEmpty { Button("查看超额人员") { select(.overLimit) } }
                 if !task.exceptions.isEmpty { Button("先看需核对") { select(.review) } }
                 if !task.pending.isEmpty { Button("查看待交名单") { select(.pending) } }
             case .sendBack:
@@ -1653,7 +1821,7 @@ private struct HoursDetail: View {
             case .enhance:
                 Text("已交数据和链接不变。启用后通过姓名、工号核对的填报人可搜索原表项目清单，查看本人任职时间并补填。有匹配的上期封存表时，会向本人推荐仍有效的项目编号。请确认已获授权，提醒大家重新打开原链接。")
             case .archive: Text("删除后群链接失效，本机原表和在线填报记录无法恢复。")
-            case .close: Text("结束后所有成员都无法再修改，请先核对差异。")
+            case .close: Text("结束后无法再修改。选择归档后，请单独保管恢复码并将加密文件存到安全位置。")
             case .sendBack:
                 let removed = selected.flatMap { task.submission($0) }?.accepted == true ? 1 : 0
                 Text("请通知\(selected?.name ?? "该成员")重新填写全部 \(task.months.count) 个月。退回后已交 \(task.count - removed) 人，待交 \(task.pending.count + removed) 人，旧记录不计入汇总。")
@@ -1678,6 +1846,18 @@ private struct HoursDetail: View {
         guard let snapshot = confirmedReminder else { return }
         confirmedReminder = nil
         Task { await desk.remind(snapshot) }
+    }
+
+    private func closeCollection(thenArchive: Bool) {
+        Task {
+            guard let current = desk.active, current.id == task.id, current.matchesForExport(task) else {
+                desk.problem = "汇总有变化，请重新核对后再结束收集。"
+                return
+            }
+            guard await desk.perform("close"), thenArchive, let closed = desk.active,
+                  closed.id == task.id, closed.status?.closed == true else { return }
+            desk.archive = .init(source: closed)
+        }
     }
 
     private func prepareExport() {
@@ -1705,6 +1885,9 @@ private struct HoursDetail: View {
             message += "仅导出本机记录（\(time)），可能缺少后续提交。"
         }
         if !task.complete { message += "未交、退回或无法读取的工时留空。" }
+        if !task.overLimitPeople.isEmpty { message += "有 \(task.overLimitPeople.count) 人超额，仅供核对，请先退回重填。" }
+        if !task.departedPeople.isEmpty { message += "含 \(task.departedPeople.count) 人离职日期。" }
+        if !task.updatedAfterDelivery.isEmpty { message += "上次导出后 \(task.updatedAfterDelivery.count) 人有变化。" }
         if task.additionCount > 0 { message += "表尾追加 \(task.additionCount) 行新项目。" }
         if !task.exceptions.isEmpty { message += "\(task.exceptions.count) 人需核对。" }
         message += "导出后会回读原表格式与数值。原筛选将保留，查看全员请清除筛选。"
@@ -1750,6 +1933,12 @@ private struct HoursDetail: View {
                     if let month, let actual = task.reportedDays(for: person, in: month) {
                         Text("\(month) · 实填 \(actual.formatted()) 天")
                             .font(.subheadline.weight(.medium)).monospacedDigit()
+                    }
+                    if filter == .departed {
+                        Text("离职 " + task.departure(person)).monospacedDigit()
+                    } else if filter == .added, let submission {
+                        Text("新增 " + submission.additions.map(\.code).joined(separator: "、"))
+                            .lineLimit(2)
                     }
                     if let reason {
                         Text(reason).foregroundStyle(HoursInk.warning).lineLimit(2)
@@ -1950,9 +2139,13 @@ private struct HoursSummarySheet: View {
                     if task.status?.members.contains(where: { $0.unreadable == true }) == true {
                         HoursNotice(text: "无法读取的记录同时计入待交和需核对，不计入有效工时。")
                     }
-                    if task.enhanced {
+                    if task.enhanced || task.additionCount > 0 || !task.departedPeople.isEmpty {
                         LabeledContent("新增项目", value: "\(task.additionCount) 项")
-                        LabeledContent("离职", value: "\(task.participants.filter { !task.departure($0).isEmpty }.count) 人")
+                        LabeledContent("离职", value: "\(task.departedPeople.count) 人")
+                    }
+                    if !task.overLimitPeople.isEmpty {
+                        LabeledContent("超额需退回", value: "\(task.overLimitPeople.count) 人")
+                            .foregroundStyle(HoursInk.warning)
                     }
                     Divider()
                     ForEach(task.months.indices, id: \.self) { i in
@@ -2114,7 +2307,7 @@ private struct HoursProjectSheet: View {
                 }
                 if !stacked { Spacer(minLength: 0) }
                 if desk.busy { ProgressView() }
-                if report.person == nil {
+                if report.person == nil && report.savedMonth == nil {
                     Button("原表预览") { Task { await openPreview() } }
                         .disabled(desk.busy)
                 }
@@ -2158,7 +2351,10 @@ private struct HoursProjectSheet: View {
     }
 
     @ViewBuilder private var lastSync: some View {
-        if let date = task.lastSync {
+        if report.savedMonth != nil {
+            Text("只读历史 · 原表和汇总 Excel 请从加密归档提取")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if let date = task.lastSync {
             Text((task.expired || task.awaitingTransfer ? "本机记录 " : "同步于 ") + date.formatted(date: .abbreviated, time: .standard))
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -2316,6 +2512,7 @@ private struct HoursArchiveSheet: View {
     let request: HoursDesk.ArchiveRequest
     @ObservedObject var desk: HoursDesk
     @ObservedObject var workspace: WeeklyPlannerWorkspace
+    let openSavedMonth: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var recovery = ""
@@ -2347,12 +2544,14 @@ private struct HoursArchiveSheet: View {
             }
             .frame(maxWidth: .infinity)
             .background(HoursInk.paper)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(request.source == nil ? "打开加密归档" : "保存加密归档")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.disabled(working) }
             }
         }
+        .interactiveDismissDisabled(working)
         .tint(HoursInk.accent)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
             switch result {
@@ -2402,7 +2601,8 @@ private struct HoursArchiveSheet: View {
     private var restoreForm: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("恢复历史汇总").font(.title2.bold())
-            Text("请用原收表账号打开 .yonghours 文件。归档仅供查阅和提取，不会覆盖本机任务或重新开放填报。")
+            Text(desk.legacy ? "使用原内置账号和原部门打开 .yonghours 归档。" :
+                 "换机后登录同一部门账号，输入恢复码并选择 .yonghours 文件。恢复为只读历史，不会重开填报。")
                 .foregroundStyle(HoursInk.muted)
             SecureField("粘贴该归档的恢复码", text: $recovery)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -2422,14 +2622,22 @@ private struct HoursArchiveSheet: View {
             ForEach(item.months.indices, id: \.self) { index in
                 Text(item.monthSummary(index)).monospacedDigit()
             }
+            if desk.timeline.contains(where: { $0.id == item.id }) {
+                HoursNotice(text: "本机已有同一任务，请在历史月份中查看。", icon: "calendar")
+            } else {
+                Button("恢复到本机历史月份") { Task { await run(.store(file)) } }
+                    .buttonStyle(HoursPrimary()).accessibilityIdentifier("hours.archive.retain")
+                Text("仅加密保存填报明细，供本机查看和上月项目比对。原表与恢复码仍需单独保管。")
+                    .font(.footnote).foregroundStyle(HoursInk.muted)
+            }
             HoursNotice(text: "提取后为普通 Excel，含个人填报信息。请仅保存至获授权的位置。", icon: "lock")
-            Button("提取汇总 Excel") { Task { await run(.extract(file, false)) } }.buttonStyle(HoursPrimary())
+            Button("提取汇总 Excel") { Task { await run(.extract(file, false)) } }.frame(minHeight: 44)
             Button("提取空白原表") { Task { await run(.extract(file, true)) } }.frame(minHeight: 44)
         }
     }
 
     private enum Operation: Sendable {
-        case save(DutyHoursCollection), restore(URL), extract(DutyHoursFiles.Archive, Bool)
+        case save(DutyHoursCollection), restore(URL), extract(DutyHoursFiles.Archive, Bool), store(DutyHoursFiles.Archive)
     }
 
     @MainActor private func run(_ operation: Operation) async {
@@ -2454,6 +2662,16 @@ private struct HoursArchiveSheet: View {
                 generated = try await Task.detached(priority: .userInitiated) {
                     try DutyHoursFiles.archive(item, scope: client.scope, archiveScope: client.archiveScope, code: code)
                 }.value
+            case .store(let file):
+                let saved = try await Task.detached(priority: .userInitiated) {
+                    try DutyHoursFiles.storeHistory(file, scope: client.scope)
+                }.value
+                try client.validate()
+                guard request.id == desk.archive?.id, !Task.isCancelled,
+                      let month = saved.snapshot.months.map(\.key).max() else { throw CancellationError() }
+                desk.savedHistory.append(saved)
+                openSavedMonth(month)
+                dismiss()
             case .extract(let file, let original):
                 generated = try await Task.detached(priority: .userInitiated) {
                     try DutyHoursFiles.extract(file, original: original)

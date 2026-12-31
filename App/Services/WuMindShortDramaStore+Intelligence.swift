@@ -301,7 +301,7 @@ extension WuMindShortDramaStore {
     }
 
     func candidateVideoModelSpecs(using chatStore: WuMindStore) -> [WuMindCandidateVideoModelSpec] {
-        let managed = chatStore.managedCatalogModels.filter { $0.supportsVideo && $0.isCallable }
+        let managed = chatStore.enabledManagedVideoModels
         if !managed.isEmpty {
             return managed.map { m in
                 var prices: [WuMindDramaResolution: Double] = [:]
@@ -315,22 +315,23 @@ extension WuMindShortDramaStore {
                     displayName: m.displayName,
                     yuanPerSecondByRes: prices,
                     allowedDurations: allowed.isEmpty ? [5, 6, 8, 10] : allowed,
-                    supportsNativeAudio: !lower.contains("1-0-fast"),
+                    supportsNativeAudio: m.supportedParams?.supportsNativeAudio ?? !lower.contains("1-0-fast"),
                     supportsInputReference: (m.supportedParams?.supportsInputReference == true) || (m.supportsReferenceImage == true),
                     supportsV2V: lower.contains("kling"),
                     supportsRegionMaskEdit: false
                 )
             }
         }
-        return [
-            WuMindCandidateVideoModelSpec(modelID: "doubao-seedance-2-6-flash", displayName: "即梦 2.6 Flash", yuanPerSecondByRes: [.sd480: 0.35, .hd720: 0.72, .fhd1080: 1.45], allowedDurations: [4, 5, 6, 8, 10, 12]),
-            WuMindCandidateVideoModelSpec(modelID: "kling-v3-omni", displayName: "可灵 3.0 Omni", yuanPerSecondByRes: [.hd720: 0.90, .fhd1080: 1.35], allowedDurations: [5, 10], supportsV2V: true)
-        ]
+        return []
     }
 
     func autoOptimizeAllShotsWithSmartDirector(using chatStore: WuMindStore) -> [WuMindShotRoutingDecision] {
-        saveProjectSnapshot(label: "智能选模优化前")
         let specs = candidateVideoModelSpecs(using: chatStore)
+        guard chatStore.channel == .managed, !specs.isEmpty else {
+            lastError = chatStore.channel == .managed ? "内置视频目录为空，请先刷新目录。" : "自有通道请直接选择指定服务商和模型。"
+            return []
+        }
+        saveProjectSnapshot(label: "智能选模优化前")
         let decisions = WuMindProductionIntelligence.recommendShotRouting(
             for: project,
             availableModels: specs,

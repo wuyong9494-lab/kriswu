@@ -119,7 +119,23 @@ struct AIVideoToolView: View {
     @State private var stagePrompt = ""
     @State private var stagePreviousClipID: UUID?
     @State private var stageOwner: String?
-    @State private var model: AIVideoTool.Model
+    @State private var fallbackModel: AIVideoTool.Model
+    @State private var showingOfficialKling = false
+    @State private var showingRelay = false
+    @State private var priceApproval: String?
+    @ObservedObject private var drama = WuMindShortDramaStore.shared
+    private var model: AIVideoTool.Model { sessionStore.selectedOwnModel ?? fallbackModel }
+    private var klingID: String? { useManagedGateway ? nil : sessionStore.officialKlingModelID }
+    private var ownRoute: YongOwnVideoRoute? {
+        guard !useManagedGateway else { return nil }
+        return YongOwnVideoRoute.resolve(model: model, klingID: klingID)
+    }
+    private var qualityLabel: String { klingID == nil ? resolution.rawValue : drama.klingMode }
+    private func configureOwnRoute() {
+        if klingID != nil { showingOfficialKling = true }
+        else if model.requiresOpenAIRelay { showingRelay = true }
+        else { configuringProvider = model.provider }
+    }
     @State private var isSyncingModels = false
     @State private var syncStatusNote: String? = nil
     @State private var aspect: AIVideoTool.AspectRatio = .landscape16x9
@@ -188,7 +204,9 @@ struct AIVideoToolView: View {
     // Rebuild from the durable receipt even after process termination. Never bind a
     // different login's key, a short drama shot or a direct-provider job to this studio.
     private var unconfirmedJob: WuMindLocalWork? {
-        guard useManagedGateway else { return nil }
+        if !useManagedGateway {
+            return pendingOwnClips.first
+        }
         return worksStore.works.first {
             $0.params["studio"] == "single_clip" && $0.isInProgress && $0.canQueryVideo &&
             $0.ownerID == worksStore.currentOwnerID && $0.videoSubmission?.matches(
@@ -196,8 +214,19 @@ struct AIVideoToolView: View {
             ) == true
         }
     }
+    private var pendingOwnClips: [WuMindLocalWork] {
+        guard !useManagedGateway else { return [] }
+        let owner = worksStore.currentOwnerID
+        return worksStore.works.filter {
+            $0.ownerID == owner && $0.ownClipReceipt?.owner == owner && $0.isInProgress &&
+            $0.params["channel"] == "own_api" && $0.params["studio"] == "single_clip"
+        }
+    }
     private var generationNotice: String? {
-        errorMessage ?? (isGenerating ? nil : unconfirmedJob?.errorMessage)
+        if let errorMessage { return errorMessage }
+        guard !isGenerating, let work = unconfirmedJob else { return nil }
+        if let message = work.errorMessage { return message }
+        return work.upstreamJobID == nil ? "请先核实原任务是否被受理。" : "已记录原任务，恢复进度不会重复提交。"
     }
     private var progress: AIVideoTool.ProgressUpdate? {
         get { sessionStore.progress }
@@ -225,15 +254,16 @@ struct AIVideoToolView: View {
     }
 
     init() {
-        let configured = Set(AIProvider.allCases.filter { Keychain.providerChatAPIKey($0) != nil })
-        let openAIUsesRelay = AIProviderToolHTTP.isOpenAICompatibleRelay(AIProviderEndpoints.baseURL(for: .openAI))
+        var configured = Set(AIProvider.allCases.filter { Keychain.providerChatAPIKey($0) != nil })
+        let openAIUsesRelay = AIProviderEndpoints.resolvedAIHubMixConnection()?.isSafeAggregatorHost == true
+        if openAIUsesRelay { configured.insert(.openAI) }
         let savedID = UserDefaults.standard.string(forKey: Self.lastModelKey)
         let chosen = AIVideoTool.preferredModel(
             configuredProviders: configured,
             lastSelectedID: savedID,
             openAIUsesRelay: openAIUsesRelay
         )
-        _model = State(initialValue: chosen)
+        _fallbackModel = State(initialValue: chosen)
         _durationSeconds = State(initialValue: chosen.defaultDuration)
     }
 
@@ -245,23 +275,18 @@ struct AIVideoToolView: View {
     }
 
     private var openAIUsesRelay: Bool {
-        AIProviderToolHTTP.isOpenAICompatibleRelay(AIProviderEndpoints.baseURL(for: .openAI))
+        AIProviderEndpoints.resolvedAIHubMixConnection()?.isSafeAggregatorHost == true
     }
 
     private var ownAPIModels: [AIVideoTool.Model] {
-        let builtIn = AIVideoTool.availableBuiltInModels(openAIUsesRelay: openAIUsesRelay)
-        guard !discoveredModels.isEmpty else { return builtIn }
-        var seen = Set(builtIn.map(\.id))
-        var merged = builtIn
-        for extra in discoveredModels where seen.insert(extra.id).inserted {
-            merged.append(extra)
-        }
-        return merged
+        AIVideoTool.videoChoices(discovered: discoveredModels)
     }
 
     private var activeManagedVideoModel: WuMindCatalogModel? {
         let list = wmStore.enabledManagedVideoModels
-        if let hit = list.first(where: { $0.id == managedSelectedVideoID }) { return hit }
+        if !managedSelectedVideoID.isEmpty {
+            return list.first(where: { $0.id == managedSelectedVideoID })
+        }
         let healthy = list.filter {
             let lower = $0.id.lowercased()
             let probe = $0.probeStatus.lowercased()
@@ -278,11 +303,12 @@ struct AIVideoToolView: View {
 
     private var activeModelID: String {
         if useManagedGateway { return activeManagedVideoModel?.id ?? "" }
-        return model.id
+        return klingID ?? model.id
     }
 
     private var activeModelDisplayName: String {
         if useManagedGateway { return activeManagedVideoModel?.displayName ?? "内置视频模型暂不可用" }
+        if let klingID { return "可灵官方 · " + klingID }
         return model.displayName
     }
 
@@ -291,6 +317,7 @@ struct AIVideoToolView: View {
         if useManagedGateway, let secs = activeManagedVideoModel?.supportedParams?.seconds, !secs.isEmpty {
             return secs
         }
+        if klingID != nil { return WuMindDramaVideoEngine.kling.supportedDurations }
         return model.supportedDurations
     }
 
@@ -316,11 +343,12 @@ struct AIVideoToolView: View {
         if activeModelID.lowercased().contains("sora") {
             return [.landscape16x9, .portrait9x16]
         }
+        if klingID != nil { return WuMindDramaVideoEngine.kling.supportedAspectRatios }
         return model.supportedAspectRatios
     }
 
     private var hasKey: Bool {
-        useManagedGateway ? (wmStore.hasGatewayURL && activeManagedVideoModel != nil) : (Keychain.providerChatAPIKey(model.provider) != nil)
+        useManagedGateway ? (wmStore.hasGatewayURL && activeManagedVideoModel != nil) : ownRoute != nil
     }
     private var hasAnyDramaKey: Bool {
         WuMindDramaVideoEngine.allCases.contains { WuMindShortDramaStore.shared.isEngineConfigured($0) }
@@ -443,7 +471,7 @@ struct AIVideoToolView: View {
                             if studioMode == .shortDrama {
                                 showingDramaAPIConfig = true
                             } else {
-                                configuringProvider = model.provider
+                                configureOwnRoute()
                             }
                         } label: {
                             let configured = (studioMode == .shortDrama) ? hasAnyDramaKey : hasKey
@@ -561,6 +589,12 @@ struct AIVideoToolView: View {
                 prompt = failed.prompt
             })
         }
+        .sheet(isPresented: $showingOfficialKling, onDismiss: { clampParametersForActiveModel() }) {
+            WuMindShortDramaAPISheet(focusedEngine: .kling, singleClip: true)
+        }
+        .sheet(isPresented: $showingRelay) {
+            AIHubMixConnectionSheet { errorMessage = nil }
+        }
         .sheet(isPresented: $showingDramaAPIConfig) {
             WuMindShortDramaAPISheet()
         }
@@ -578,6 +612,7 @@ struct AIVideoToolView: View {
             clampParametersForActiveModel()
             resumePendingManagedJob()
         }
+        .onChange(of: activeModelID) { _ in clampParametersForActiveModel() }
         .onChange(of: scenePhase) { phase in
             if phase == .active { resumePendingManagedJob() }
         }
@@ -592,21 +627,13 @@ struct AIVideoToolView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("原任务可能仍在生成。另建任务将独立计费，原任务可在作品库继续查询。")
+            Text("原任务可能仍在生成。另建任务将单独计费。请先核对服务商记录和账单。")
         }
         .confirmationDialog(
-            "高价视频生成确认",
+            "确认视频生成费用",
             isPresented: $showingHighCostConfirm,
             titleVisibility: .visible
         ) {
-            Button("改用最省钱模型（480p）") {
-                if let cheapest = wmStore.enabledManagedVideoModels.first {
-                    managedSelectedVideoID = cheapest.id
-                }
-                resolution = .sd480
-                clampParametersForActiveModel()
-                Haptics.select()
-            }
             Button("确认按当前配置生成", role: .destructive) {
                 startGeneration(bypassCostWarning: true, confirmedPendingID: confirmedPendingWorkID)
             }
@@ -633,9 +660,15 @@ struct AIVideoToolView: View {
         isSyncingModels = true
         syncStatusNote = "正在同步账号可用视频模型…"
         Task {
+            let owner = worksStore.currentOwnerID
+            let session = wmStore.managedSessionID
             var found: [AIVideoTool.Model] = []
             let tool = AIVideoTool()
-            if let openAIKey = Keychain.providerChatAPIKey(.openAI), !openAIKey.isEmpty {
+            if let relay = AIProviderEndpoints.resolvedAIHubMixConnection(), relay.isSafeAggregatorHost {
+                if let list = try? await tool.discoverVideoModels(provider: .openAI, apiKey: relay.apiKey, baseURL: relay.baseURL) {
+                    found.append(contentsOf: list)
+                }
+            } else if let openAIKey = Keychain.providerChatAPIKey(.openAI), !openAIKey.isEmpty {
                 if let list = try? await tool.discoverVideoModels(
                     provider: .openAI,
                     apiKey: openAIKey,
@@ -653,7 +686,11 @@ struct AIVideoToolView: View {
                     found.append(contentsOf: list)
                 }
             }
-            discoveredModels = found
+            guard owner == worksStore.currentOwnerID, session == wmStore.managedSessionID, !useManagedGateway else {
+                isSyncingModels = false
+                return
+            }
+            if !found.isEmpty { discoveredModels = found }
             if found.isEmpty {
                 syncStatusNote = "未拉取到额外视频模型，请检查中转/官方 Key 与网络"
             } else {
@@ -698,15 +735,11 @@ struct AIVideoToolView: View {
         NavigationStack {
             Form {
                 Section("视频通道与分辨率") {
-                    Picker("分辨率", selection: $resolution) {
-                        ForEach(AIVideoTool.Resolution.allCases) { res in
-                            Text(res.displayLabel).tag(res)
-                        }
-                    }
+                    qualityOptions
 
                     let channel = useManagedGateway
                         ? (wmStore.isBillingExempt ? "Yong 内置 · 免扣费" : "Yong 内置通道")
-                        : (AIProviderEndpoints.displayHost(for: model.provider) ?? "官方直连")
+                        : (ownRoute?.label ?? "请配置个人凭据")
                     LabeledContent("当前通道", value: channel)
 
                     Button(useManagedGateway ? "切换至自有 Key" : "改用 Yong 内置通道") {
@@ -714,6 +747,7 @@ struct AIVideoToolView: View {
                         wmStore.setChannel(useManagedGateway ? .ownAPI : .managed)
                         errorMessage = nil
                     }
+                    .disabled(isGenerating)
 
                     if !useManagedGateway {
                         Button {
@@ -736,7 +770,8 @@ struct AIVideoToolView: View {
                 }
 
                 Section("首尾帧与音效") {
-                    Toggle("生成原生音效 / 环境音", isOn: $nativeAudioEnabled)
+                    if useManagedGateway { Toggle("生成原生音效 / 环境音", isOn: $nativeAudioEnabled) }
+                    else { Text("原生音效以服务商模型默认能力为准。").foregroundStyle(.secondary) }
                     TextField("尾帧画面引导（可选）", text: $tailFrameHint, axis: .vertical)
                         .lineLimit(2...6)
                         .accessibilityHint("描述最后一个画面，例如定格在夕阳下的海面。")
@@ -776,9 +811,62 @@ struct AIVideoToolView: View {
         .contentShape(Rectangle())
     }
 
+    private var ownSetupHint: String {
+        if let klingID { return drama.klingIssue(model: klingID) ?? "请核对可灵配置" }
+        if model.requiresOpenAIRelay { return "请配置 AIHubMix 中转专用 Key" }
+        return "请配置 \(model.provider.displayName) API Key"
+    }
+
+    @ViewBuilder private var qualityOptions: some View {
+        if klingID != nil {
+            Picker("可灵档位", selection: $drama.klingMode) {
+                Text("标准 std").tag("std")
+                Text("高品质 pro").tag("pro")
+            }
+            .disabled(isGenerating || drama.isBatchShooting || drama.activeShotGenerationID != nil)
+        } else {
+            Picker("分辨率", selection: $resolution) {
+                ForEach(validResolutions) { res in Text(res.displayLabel).tag(res) }
+            }
+        }
+    }
+
+    @ViewBuilder private var ownModelChoices: some View {
+        Menu("可灵官方 · 直连") {
+            Button("设置官方凭据和区域") { showingOfficialKling = true }
+            let extra = drama.klingModelName
+            let ids = KlingOfficialVideoClient.modelIDs
+            let all = ids.contains(extra) || !KlingOfficialVideoClient.validModelID(extra) ? ids : [extra] + ids
+            ForEach(all, id: \.self) { id in
+                Button {
+                    sessionStore.selectOfficialKling(id)
+                    clampParametersForActiveModel()
+                    if drama.klingIssue(model: id) != nil { showingOfficialKling = true }
+                } label: {
+                    Label(id, systemImage: id == klingID ? "checkmark" : "film")
+                }
+            }
+        }
+        ForEach([false, true], id: \.self) { relay in
+            Section(relay ? "AIHubMix 中转" : "服务商直连") {
+                ForEach(ownAPIModels.filter { $0.requiresOpenAIRelay == relay }, id: \.videoChoiceID) { item in
+                    Button {
+                        sessionStore.selectOwnModel(item)
+                        UserDefaults.standard.set(item.id, forKey: Self.lastModelKey)
+                        clampParametersForActiveModel()
+                    } label: {
+                        let ready = relay ? openAIUsesRelay : Keychain.providerChatAPIKey(item.provider) != nil
+                        Label(item.displayName + (ready ? "" : "（待配 Key）"),
+                              systemImage: item == model && klingID == nil ? "checkmark" : "film")
+                    }
+                }
+            }
+        }
+    }
+
     private var missingKeyCard: some View {
         AppSectionCard {
-            Label(useManagedGateway ? "内置视频通道暂不可用" : "尚未配置 \(model.provider.displayName) API Key",
+            Label(useManagedGateway ? "内置视频通道暂不可用" : ownSetupHint,
                   systemImage: useManagedGateway ? "exclamationmark.circle" : "key")
                 .font(DS.Font.headline)
             if useManagedGateway {
@@ -790,9 +878,10 @@ struct AIVideoToolView: View {
                     wmStore.setChannel(.ownAPI)
                     clampParametersForActiveModel()
                 }
+                .disabled(isGenerating)
                 .frame(minHeight: 44)
             } else {
-                Button("配置服务商 Key") { configuringProvider = model.provider }
+                Button("配置服务商 Key") { configureOwnRoute() }
                     .frame(minHeight: 44)
             }
         }
@@ -1008,10 +1097,17 @@ struct AIVideoToolView: View {
                         }
                         .buttonStyle(YongSecondaryButtonStyle(compact: true, destructive: true))
                     }
-                    if unconfirmedJob == nil && !useManagedGateway && openAIUsesRelay && model.id.lowercased().hasPrefix("sora-") {
+                    if pendingOwnClips.count > 1 {
+                        Menu("查询其他原任务") {
+                            ForEach(pendingOwnClips) { work in
+                                Button(work.modelID + " · " + String(work.title.prefix(15))) { resumeOwnClip(work) }
+                            }
+                        }
+                    }
+                    if unconfirmedJob == nil && !useManagedGateway && klingID == nil && openAIUsesRelay && model.id.lowercased().hasPrefix("sora-") {
                         if let wan = AIVideoTool.models.first(where: { $0.id == "wan2.6-t2v" }) {
                             Button("改用通义万相 Wan 2.6") {
-                                model = wan
+                                sessionStore.selectOwnModel(wan)
                                 UserDefaults.standard.set(wan.id, forKey: Self.lastModelKey)
                                 clampParametersForActiveModel()
                                 errorMessage = nil
@@ -1020,7 +1116,7 @@ struct AIVideoToolView: View {
                         }
                         if let veo = AIVideoTool.models.first(where: { $0.id == "veo-3.1-fast-generate-preview" }) {
                             Button("改用 Veo 3.1 Fast") {
-                                model = veo
+                                sessionStore.selectOwnModel(veo)
                                 UserDefaults.standard.set(veo.id, forKey: Self.lastModelKey)
                                 clampParametersForActiveModel()
                                 errorMessage = nil
@@ -1202,37 +1298,17 @@ struct AIVideoToolView: View {
                                     }
                                 }
                             } else {
-                                ForEach(ownAPIModels) { item in
-                                    Button {
-                                        model = item
-                                        UserDefaults.standard.set(item.id, forKey: Self.lastModelKey)
-                                        clampParametersForActiveModel()
-                                    } label: {
-                                        let configured = Keychain.providerChatAPIKey(item.provider) != nil
-                                        Label(
-                                            "\(item.displayName)\(configured ? "" : "（待配 Key）")",
-                                            systemImage: item.id == model.id ? "checkmark" : "film"
-                                        )
-                                    }
-                                }
+                                ownModelChoices
                             }
                         } label: {
                             videoPill(icon: "cube.transparent", text: activeModelDisplayName)
                         }
                         .tint(WuMindStudioTheme.cinemaTextPrimary)
+                        .disabled(isGenerating)
                         .accessibilityIdentifier("ai.video.model")
 
                         Menu {
-                            Section("分辨率") {
-                                ForEach(validResolutions) { res in
-                                    Button {
-                                        resolution = res
-                                        Haptics.select()
-                                    } label: {
-                                        Label(res.displayLabel, systemImage: resolution == res ? "checkmark" : "sparkles.rectangle.stack")
-                                    }
-                                }
-                            }
+                            qualityOptions
                             Section("画幅比例") {
                                 ForEach(validAspects) { ratio in
                                     Button {
@@ -1256,7 +1332,7 @@ struct AIVideoToolView: View {
                         } label: {
                             videoPill(
                                 icon: "slider.vertical.3",
-                                text: "\(resolution.rawValue)·\(aspect == .portrait9x16 ? "9:16" : "16:9")·\(durationSeconds)s",
+                                text: "\(qualityLabel)·\(aspect.rawValue)·\(durationSeconds)s",
                                 highlighted: resolution != .sd480
                             )
                         }
@@ -1282,6 +1358,7 @@ struct AIVideoToolView: View {
                             } label: {
                                 Label(nativeAudioEnabled ? "原生音效：开" : "原生音效：关", systemImage: nativeAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash")
                             }
+                            .disabled(!useManagedGateway)
                             Button {
                                 promptFocused = false
                                 showingAdvancedSheet = true
@@ -1469,13 +1546,18 @@ struct AIVideoToolView: View {
             }
             let est = managedModel.estimatedVideoCostYuan(seconds: selectedDuration, resolution: selectedResolution.rawValue)
             let estUSD = managedModel.estimatedVideoUpstreamUSD(seconds: selectedDuration, resolution: selectedResolution.rawValue)
-            if !bypassCostWarning && (est >= 5.0 || (estUSD ?? 0) >= 0.50) {
+            let priceKey = "managed|\(wmStore.managedSessionID)|\(managedModel.id)|\(selectedResolution.rawValue)|\(selectedDuration)|\(est)|\(selectedAspect.rawValue)"
+            if !bypassCostWarning || priceApproval != priceKey {
                 let usdPart = estUSD.map { String(format: "（上游约 $%.2f）", $0) } ?? ""
-                pendingHighCostMessage = "当前选择「\(managedModel.displayName)」\(selectedResolution.rawValue) · \(selectedDuration)s，预估费用约 ¥\(String(format: "%.2f", est))\(usdPart)。\n建议先切到「极速省钱」档 + 480p 试拍，确认效果后再升档导出。"
+                let estimate = wmStore.isBillingExempt ? "管理员免扣费" :
+                    (est > 0 ? String(format: "预计 ¥%.2f", est) + usdPart : "当前无法估价，可能产生费用")
+                pendingHighCostMessage = "Yong 内置 · \(managedModel.displayName) · \(selectedResolution.rawValue) · \(selectedDuration) 秒。\(estimate)。"
+                priceApproval = priceKey
                 confirmedPendingWorkID = confirmedPendingID
                 showingHighCostConfirm = true
                 return
             }
+            priceApproval = nil
             let preferredSize: String = {
                 let candidate: String
                 switch selectedResolution {
@@ -1538,94 +1620,35 @@ struct AIVideoToolView: View {
             return
         }
 
-        // Own API / AIHubMix Direct Path
-        guard let apiKey = Keychain.providerChatAPIKey(model.provider), !apiKey.isEmpty else {
-            configuringProvider = model.provider
+        guard let route = ownRoute else {
+            errorMessage = ownSetupHint
+            configureOwnRoute()
             return
         }
-
-        let selectedModel = model
-        let baseURL = AIProviderEndpoints.baseURL(for: selectedModel.provider)
-        let work = WuMindWorksStore.shared.recordSubmittedTask(
-            workType: .video,
-            title: String(trimmed.prefix(40)),
-            prompt: trimmed,
-            modelID: selectedModel.id,
-            params: ["seconds": "\(selectedDuration)", "aspect": selectedAspect.rawValue, "channel": "own_api"],
-            status: "in_progress",
-            progress: 10,
-            idempotencyKey: idemKey
-        )
-
-        errorMessage = nil
-        isGenerating = true
-        activeJobID = nil
-        progress = .init(stage: "正在提交视频生成任务…", percent: 5, elapsedSeconds: 0)
-        let started = Date()
-        presentGenerationStage(prompt: trimmed)
-
-        generateTask?.cancel()
-        generateTask = Task {
-            do {
-                let options = AIVideoTool.Options(
-                    aspectRatio: selectedAspect,
-                    durationSeconds: selectedDuration,
-                    resolution: selectedResolution,
-                    customBaseURL: baseURL
-                )
-                let mp4Data = try await AIVideoTool().generate(
-                    model: selectedModel,
-                    apiKey: apiKey,
-                    prompt: trimmed,
-                    options: options
-                ) { update in
-                    await MainActor.run {
-                        self.progress = update
-                        if let jobID = update.jobID { self.activeJobID = jobID }
-                        if let pct = update.percent {
-                            WuMindWorksStore.shared.updateProgress(id: work.id, status: "in_progress", progress: pct, upstreamJobID: update.jobID)
-                        }
-                    }
-                }
-                try Task.checkCancellation()
-                let saved = WuMindWorksStore.shared.completeWork(
-                    id: work.id,
-                    assetData: mp4Data,
-                    assetMime: "video/mp4",
-                    assetExtension: "mp4"
-                )
-                let fileURL: URL
-                if let saved, let local = WuMindWorksStore.shared.localAssetURL(for: saved) {
-                    fileURL = local
-                } else {
-                    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("wumind_video_\(UUID().uuidString.prefix(8)).mp4")
-                    try mp4Data.write(to: tmp, options: .atomic)
-                    fileURL = tmp
-                }
-                let clip = GeneratedClip(
-                    prompt: trimmed,
-                    modelName: selectedModel.displayName,
-                    aspect: selectedAspect,
-                    duration: selectedDuration,
-                    fileURL: fileURL,
-                    elapsedSeconds: Date().timeIntervalSince(started)
-                )
-                clips.insert(clip, at: 0)
-                if !showingGenerationStage { play(clip) }
-                Haptics.success()
-            } catch is CancellationError {
-                // Cancelled cleanly
-            } catch {
-                let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                let phase = activeJobID == nil ? "提交" : (progress?.downloading == true ? "下载" : "查询")
-                let detail = "自有 Key 视频" + phase + "失败（" + selectedModel.id + "）：" + msg
-                errorMessage = detail
-                WuMindWorksStore.shared.failWork(id: work.id, errorMessage: detail)
-                Haptics.warning()
-            }
-            isGenerating = false
-            progress = nil
+        guard submittedLastFrame == nil, submittedCharacterRefs.isEmpty, submittedCameraControl == nil,
+              submittedMotionBrush == nil, submittedRef == nil || klingID != nil else {
+            errorMessage = "所选自有接口不支持当前素材或运镜。可灵官方支持单张首帧，其他自有接口支持文字。请调整后再生成。"
+            return
         }
+        let priceKey = route.binding("\(worksStore.currentOwnerID)|\(selectedDuration)|\(selectedAspect.rawValue)|\(qualityLabel)|\(submittedRef != nil)")
+        guard bypassCostWarning, priceApproval == priceKey else {
+            let destination = URL(string: route.endpoint)?.host ?? route.label
+            pendingHighCostMessage = "\(route.label) · \(route.modelID) · \(qualityLabel) · \(selectedDuration) 秒。\n\(destination) 将接收\(submittedRef == nil ? "文字" : "首帧和文字")。本机无法核实单价，由服务商按实际用量扣费。"
+            priceApproval = priceKey
+            confirmedPendingWorkID = confirmedPendingID
+            showingHighCostConfirm = true
+            return
+        }
+        priceApproval = nil
+        sessionStore.startOwnClip(route: route, prompt: trimmed, aspect: selectedAspect, duration: selectedDuration,
+                                  resolution: selectedResolution, firstFrame: submittedRef, key: idemKey)
+        if isGenerating { presentGenerationStage(prompt: trimmed) }
+    }
+
+    private func resumeOwnClip(_ work: WuMindLocalWork) {
+        guard pendingOwnClips.contains(where: { $0.id == work.id }), !isGenerating else { return }
+        sessionStore.resumeOwnClip(work)
+        if isGenerating { presentGenerationStage(prompt: work.prompt) }
     }
 
     /// Generation, continuation and lip-sync must all persist the same recovery
@@ -1728,11 +1751,12 @@ struct AIVideoToolView: View {
     }
 
     private func resumePendingManagedJob() {
-        if let job = unconfirmedJob, !isGenerating { resumeUnconfirmedJob(job) }
+        if useManagedGateway, let job = unconfirmedJob, !isGenerating { resumeUnconfirmedJob(job) }
     }
 
     private func resumeUnconfirmedJob(_ work: WuMindLocalWork) {
         guard !isGenerating, work.id == unconfirmedJob?.id else { return }
+        if !useManagedGateway { resumeOwnClip(work); return }
         errorMessage = nil
         isGenerating = true
         activeJobID = work.upstreamJobID

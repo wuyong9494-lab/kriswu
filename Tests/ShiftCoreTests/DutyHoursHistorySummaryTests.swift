@@ -87,6 +87,23 @@ final class DutyHoursHistorySummaryTests: XCTestCase {
         XCTAssertFalse(Summary.allowsImport(months: book.months, requested: "2026-01"))
     }
 
+    func testNextImportRequiresUniqueLatestSealedMonthAndKeepsDecemberBoundary() throws {
+        var prior = try file("a", ["2026-12", "2026-11"], [0, 21])
+        XCTAssertNil(Summary.nextImportMonth(in: [prior]))
+        let status = try XCTUnwrap(prior.status)
+        try prior.receive(.init(id: prior.id, deadline: status.deadline, closed: true, members: status.members))
+        XCTAssertEqual(Summary.nextImportMonth(in: [prior]), "2027-01")
+        let samePeriod = try file("b", ["2026-12"])
+        let later = try file("c", ["2027-02"])
+        XCTAssertNil(Summary.nextImportMonth(in: [prior, samePeriod]))
+        XCTAssertNil(Summary.nextImportMonth(in: [later, prior]))
+        XCTAssertNil(Summary.nextImportMonth(in: []))
+        var last = try file("d", ["2099-12"], [0])
+        let lastStatus = try XCTUnwrap(last.status)
+        try last.receive(.init(id: last.id, deadline: lastStatus.deadline, closed: true, members: lastStatus.members))
+        XCTAssertNil(Summary.nextImportMonth(in: [last]))
+    }
+
     func testYearSelectorUsesBeijingTimeAndKeepsOldYearsDiscoverable() throws {
         let boundary = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-31T16:00:00Z"))
         XCTAssertEqual(Summary.currentMonth(at: boundary), "2027-01")
