@@ -66,8 +66,16 @@ def details(asc, build_id):
 
 
 def inspect(asc, app, target):
+    # A higher build number can belong to a lower marketing version. Compare
+    # actual group membership without printing any group or tester identifiers.
     if target == "inspect":
-        builds = asc("GET", f"/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=5")["data"]
+        page = asc("GET", f"/v1/builds?filter[app]={app}&filter[preReleaseVersion.platform]=IOS"
+                   "&include=preReleaseVersion&sort=-uploadedDate&limit=5")
+        builds = page["data"]
+        versions = {row["id"]: row["attributes"].get("version") for row in page.get("included", [])
+                    if row["type"] == "preReleaseVersions"}
+        internal, external = beta_groups(asc, app)
+        expected = {g["id"] for g in internal + external}
     else:
         build = find_build(asc, app, target)
         if not build:
@@ -76,10 +84,19 @@ def inspect(asc, app, target):
     for build in builds:
         attr = build["attributes"]
         beta = details(asc, build["id"]).get("attributes", {})
-        print(json.dumps({"build": attr["version"], "processing": attr["processingState"],
-                          "expired": attr.get("expired"), "internal": beta.get("internalBuildState"),
-                          "external": beta.get("externalBuildState"),
-                          "groups": len(linked_ids(asc, build["id"]))}))
+        linked = linked_ids(asc, build["id"])
+        report = {"build": attr["version"], "processing": attr["processingState"],
+                  "expired": attr.get("expired"), "internal": beta.get("internalBuildState"),
+                  "external": beta.get("externalBuildState"), "groups": len(linked),
+                  "minOS": attr.get("minOsVersion")}
+        if target == "inspect":
+            ref = build.get("relationships", {}).get("preReleaseVersion", {}).get("data") or {}
+            report.update(version=versions.get(ref.get("id")), exactGroups=linked == expected,
+                          allInternal=all(g["id"] in linked for g in internal),
+                          allExternal=all(g["id"] in linked for g in external))
+        else:
+            report["version"] = VERSION  # find_build already verified the iOS version.
+        print(json.dumps(report))
 
 
 def development_inventory(asc):

@@ -18,6 +18,14 @@ class TestArchivePreflight(unittest.TestCase):
               "projectBudgetVersion": 1}
     config = {"searchConfigured": True, "appleIAPProductionEnabled": False}
 
+    def test_project_archive_and_notes_use_the_same_release_train(self):
+        root = flight.Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/unity-uaal-ios.yml").read_text()
+        self.assertIn(f'MARKETING_VERSION: "{flight.VERSION}"', (root / "project.yml").read_text())
+        self.assertIn(f'MARKETING_VERSION="{flight.VERSION}"', workflow)
+        self.assertIn(f'ShiftReminder {flight.VERSION} ($NEXT_BUILD)', workflow)
+        self.assertTrue((root / "scripts/wumind_testing_notes.txt").read_text().startswith(f"Yong {flight.VERSION} "))
+
     def test_worker_check_never_guesses_a_domain_or_prints_the_url(self):
         for url in ("", self.base, f"https://{flight.RELEASE_HOST}",
                     "https://wumind-bulling-gateway-test.fixture.edu", flight.TEST_ORIGIN + "/admin-api"):
@@ -138,7 +146,7 @@ class TestArchivePreflight(unittest.TestCase):
             open_plist.assert_not_called()
 
     def test_signed_plist_matches_the_entire_target(self):
-        info = {"CFBundleIdentifier": "com.kriswu.shiftreminder", "CFBundleShortVersionString": "1.3",
+        info = {"CFBundleIdentifier": "com.kriswu.shiftreminder", "CFBundleShortVersionString": "2.0",
                 "DefaultSiteURL": "https://cgtelemetrymobile.jl1.cn/duty/",
                 "CFBundleVersion": "810", "WuMindGatewayURL": self.base}
 
@@ -174,7 +182,7 @@ class TestAppleDelivery(unittest.TestCase):
     attrs = {"version": "810", "expired": False, "processingState": "VALID"}
     build = {"id": "target", "attributes": attrs,
              "relationships": {"preReleaseVersion": {"data": {"id": "ios", "type": "preReleaseVersions"}}}}
-    ios = {"id": "ios", "type": "preReleaseVersions", "attributes": {"version": "1.3", "platform": "IOS"}}
+    ios = {"id": "ios", "type": "preReleaseVersions", "attributes": {"version": "2.0", "platform": "IOS"}}
     linked = {"data": [dict(staff, type="betaGroups"), dict(testers, type="betaGroups")]}
 
     def test_only_unique_ios_version_matches(self):

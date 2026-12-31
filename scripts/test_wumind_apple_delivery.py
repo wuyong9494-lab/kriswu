@@ -124,6 +124,26 @@ class DeliveryTests(unittest.TestCase):
                 delivery.main("unconfirmed", self.env, self.server)
         self.assertFalse(self.server.writes)
 
+    def test_recent_builds_use_the_actual_version_and_exact_groups(self):
+        self.server.build["attributes"]["minOsVersion"] = "16.2"
+        def read(method, path):
+            self.assertEqual(method, "GET")
+            if path.startswith("/v1/betaGroups?"):
+                return {"data": [{"id": "a"}, {"id": "different-external-group"}]}
+            page = self.server(method, path)
+            if path.startswith("/v1/builds?"):
+                self.assertIn("include=preReleaseVersion", path)
+                page["included"][0]["attributes"]["version"] = "1.3"
+            return page
+        with patch("builtins.print") as output:
+            delivery.inspect(read, "app", "inspect")
+        result = json.loads(output.call_args.args[0])
+        self.assertEqual((result["version"], result["minOS"], result["groups"]), ("1.3", "16.2", 2))
+        self.assertTrue(result["allInternal"])
+        self.assertFalse(result["allExternal"])
+        self.assertFalse(result["exactGroups"])
+        self.assertNotIn("different-external-group", output.call_args.args[0])
+
     def test_original_receipt_required_before_any_distribution_call(self):
         with tempfile.TemporaryDirectory() as dest:
             path = Path(dest, "testing-receipt", "testing-receipt.json")
