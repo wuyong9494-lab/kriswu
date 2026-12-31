@@ -13,7 +13,7 @@ private struct PassEntry: TimelineEntry {
 private struct PassProvider: TimelineProvider {
     func placeholder(in context: Context) -> PassEntry {
         let now = Date()
-        return PassEntry(date: now, window: WidgetPassWindow(start: now.addingTimeInterval(900), end: nil), stale: false)
+        return PassEntry(date: now, window: nil, stale: false)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (PassEntry) -> Void) {
@@ -21,9 +21,14 @@ private struct PassProvider: TimelineProvider {
     }
 
     private func entry(at date: Date, snapshot: WidgetSnapshot?) -> PassEntry {
-        let stale = snapshot.map { date.timeIntervalSince($0.updated) >= 86400 } ?? false
-        let next = snapshot?.passWindows?.first { ($0.end ?? $0.start) > date }
-        return PassEntry(date: date, window: stale ? nil : next, stale: stale)
+        guard let snapshot, snapshot.hasValidPassBatch(at: date), let expiry = snapshot.passExpiresAt else {
+            return PassEntry(date: date, window: nil, stale: snapshot?.passWindows?.isEmpty == false)
+        }
+        let next = snapshot.passWindows?.first { window in
+            guard let end = window.end else { return false }
+            return end > date && end > window.start && window.start < expiry
+        }
+        return PassEntry(date: date, window: next, stale: false)
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PassEntry>) -> Void) {
@@ -31,8 +36,7 @@ private struct PassProvider: TimelineProvider {
         let now = Date()
         let horizon = now.addingTimeInterval(86400)
         var times: Set<Date> = [now]
-        if let snapshot {
-            let expiry = snapshot.updated.addingTimeInterval(86400)
+        if let snapshot, snapshot.hasValidPassBatch(at: now), let expiry = snapshot.passExpiresAt {
             if expiry > now { times.insert(expiry) }
             for window in snapshot.passWindows ?? [] {
                 for date in [window.start, window.end].compactMap({ $0 }) where date > now && date < min(expiry, horizon) {

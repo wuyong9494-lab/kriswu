@@ -385,23 +385,30 @@ public enum WorkloadCounter {
     /// members：设置里「只按排班算」的人（见 isRotating）
     public static func count(roster: Roster, days: [DayKey], matcher: ShiftMatcher, members: Set<String>? = nil,
                              calendar: Calendar = .current) -> [PersonWorkload] {
+        countWithEvidence(roster: roster, days: days, matcher: matcher, members: members, calendar: calendar) { _, _ in }
+    }
+
+    /// 同一轮计算的逐日依据，避免报告再跑一次分类。旧调用不保存明细。
+    static func countWithEvidence(roster: Roster, days: [DayKey], matcher: ShiftMatcher, members: Set<String>?,
+                                  calendar: Calendar,
+                                  visit: (PersonWorkload, [DayKey: DayExplanation]) throws -> Void) rethrows -> [PersonWorkload] {
         guard let first = days.min(), let last = days.max() else { return [] }
         // 只算这段时间前两个月到后两周里在网站上出现过的人（调走的、还没来的不算，免得把没排班的日子都算成日常）
         let window = first.adding(days: -activeAfter, calendar: calendar)...last.adding(days: 14, calendar: calendar)
         // 节假日先查好（每人每天都要问）
         let holidays = Set(days.filter(ChinaHolidays.isHoliday))
-        return roster.filter { $0.value.keys.contains(where: window.contains) }.compactMap { name, history -> PersonWorkload? in
+        return try roster.filter { $0.value.keys.contains(where: window.contains) }.compactMap { name, history -> PersonWorkload? in
             var p = PersonWorkload(name: name, dutyDays: 0, dutyRestDays: 0, regularDays: 0, offDays: 0, holidayDays: 0,
                                    tripDays: 0, holidayWorkedDays: 0, posts: [:])
-            let dayKinds = explainedByMonth(name: name, history: history, days: days, matcher: matcher,
-                                            forced: members?.contains(name) == true, calendar: calendar).mapValues(\.kind)
+            let evidence = explainedByMonth(name: name, history: history, days: days, matcher: matcher,
+                                            forced: members?.contains(name) == true, calendar: calendar)
             // 这段时间一天都不统计（领导、已经走了、还没来）：不列出来
-            if dayKinds.isEmpty { return nil }
+            if evidence.isEmpty { return nil }
             p.isGroupMember = isGroupMember(history: history, matcher: matcher, asOf: last, name: name)
             for day in days {
                 let holiday = holidays.contains(day)
                 // 不统计的日子（手动改成不算、已经调走）岗位也不计
-                guard let kind = dayKinds[day] else { continue }
+                guard let kind = evidence[day]?.kind else { continue }
                 for post in effective(history[day], matcher: matcher)?.split(separator: "+") ?? [] {
                     p.posts[matcher.displayName(String(post)), default: 0] += 1
                 }
@@ -426,6 +433,7 @@ public enum WorkloadCounter {
                 case .attendance: p.attendanceDays += 1; if holiday { p.holidayWorkedDays += 1 }
                 }
             }
+            try visit(p, evidence)
             return p
         }
         // 按名字排好（字典顺序每次启动都不一样，同样多的人先后会乱跳）

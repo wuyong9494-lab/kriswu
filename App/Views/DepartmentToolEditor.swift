@@ -12,40 +12,52 @@ struct DepartmentToolEditor: View {
     @State private var confirm = false
 
     var body: some View {
+        let rehearsal = DepartmentToolProgress.recognizes(form)
         Form {
             Section {
-                TextField("应用名称", text: $form.title)
+                if rehearsal { Text(form.title).font(.headline) }
+                else { TextField("应用名称", text: $form.title) }
                 DatePicker("截止时间", selection: Binding(get: { form.end }, set: {
                     form.deadline = Int($0.timeIntervalSince1970)
                 }))
             }
-            Section {
-                ForEach(form.fields) { value in
-                    Button {
-                        field = value
-                    } label: {
-                        HStack {
-                            Label(value.label, systemImage: value.kind.symbol).foregroundStyle(HoursInk.text)
-                            Spacer()
-                            Text(value.required ? value.kind.label : value.kind.label + " · 选填")
-                                .font(.subheadline).foregroundStyle(HoursInk.muted)
-                            Image(systemName: "chevron.right").font(.caption)
-                        }.contentShape(Rectangle())
+            if rehearsal {
+                Section {
+                    ForEach(form.fields) { field in
+                        LabeledContent(field.label, value: "\(field.options.count) 个选项")
                     }
+                } footer: {
+                    Text("演练只允许使用固定选项。要调整模拟任务或成员数量，请新建演练。")
                 }
-                .onMove { form.fields.move(fromOffsets: $0, toOffset: $1) }
-                .onDelete { form.fields.remove(atOffsets: $0) }
-                Button { field = DepartmentToolField("") } label: {
-                    Label("添加字段", systemImage: "plus")
-                }.disabled(form.fields.count >= 20)
-            } header: {
-                HStack {
-                    Text("字段 · \(form.fields.count) / 20")
-                    Spacer()
-                    EditButton()
+            } else {
+                Section {
+                    ForEach(form.fields) { value in
+                        Button {
+                            field = value
+                        } label: {
+                            HStack {
+                                Label(value.label, systemImage: value.kind.symbol).foregroundStyle(HoursInk.text)
+                                Spacer()
+                                Text(value.required ? value.kind.label : value.kind.label + " · 选填")
+                                    .font(.subheadline).foregroundStyle(HoursInk.muted)
+                                Image(systemName: "chevron.right").font(.caption)
+                            }.contentShape(Rectangle())
+                        }
+                    }
+                    .onMove { form.fields.move(fromOffsets: $0, toOffset: $1) }
+                    .onDelete { form.fields.remove(atOffsets: $0) }
+                    Button { field = DepartmentToolField("") } label: {
+                        Label("添加字段", systemImage: "plus")
+                    }.disabled(form.fields.count >= 20)
+                } header: {
+                    HStack {
+                        Text("字段 · \(form.fields.count) / 20")
+                        Spacer()
+                        EditButton()
+                    }
+                } footer: {
+                    Text("至少保留一个必填项。点击编辑可排序和删除。")
                 }
-            } footer: {
-                Text("至少保留一个必填项。点击编辑可排序和删除。")
             }
             Button {
                 do { try prepare(); preview = true }
@@ -110,7 +122,8 @@ private struct DepartmentToolFieldEditor: View {
                 }
                 Toggle("必填", isOn: $field.required)
                 if field.kind == .choice {
-                    Section("单选项 · 每行一个") {
+                    let count = field.options.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+                    Section("单选项 · 每行一个 · \(count) / 30") {
                         TextField("如现场、线上，请分行填写", text: Binding(
                             get: { field.options.joined(separator: "\n") },
                             set: { field.options = $0.components(separatedBy: "\n") }

@@ -8,11 +8,13 @@ struct PeopleProfilesView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: AppStore
     @State private var query = ""
+    @State private var missingOnly = false
 
     var body: some View {
         let zh = Locale(identifier: "zh_CN")
         let names = Set(store.roster.keys).union(store.settings.profiles.keys)
-            .filter { query.isEmpty || $0.contains(query) }
+            .filter { (!missingOnly || store.settings.profiles[$0] == nil) &&
+                (query.isEmpty || PinyinMatcher.matches(name: $0, query: query)) }
             .sorted { $0.compare($1, locale: zh) == .orderedAscending }
         let unconfirmed = Set(store.roster.keys).subtracting(store.settings.profiles.keys).count
         List {
@@ -28,7 +30,8 @@ struct PeopleProfilesView: View {
                 if total > 0 {
                     ProgressView(value: Double(store.settings.profiles.count), total: Double(total))
                         .accessibilityLabel("已建档比例")
-                    LabeledContent("待确认", value: "\(unconfirmed) 人").monospacedDigit()
+                    Toggle("只看待确认的 \(unconfirmed) 人", isOn: $missingOnly)
+                        .monospacedDigit()
                 }
                 if store.canEdit && unconfirmed > 0 {
                     Button {
@@ -49,8 +52,8 @@ struct PeopleProfilesView: View {
             Section {
                 if names.isEmpty {
                     AppEmptyStateCard(icon: query.isEmpty ? "person.2" : "magnifyingglass",
-                                      title: query.isEmpty ? "还没有人员" : "没有匹配的人员",
-                                      message: query.isEmpty ? "同步排班后可在这里查看人员档案。" : "试试其他名字。")
+                                      title: missingOnly ? "没有匹配的待确认人员" : (query.isEmpty ? "还没有人员" : "没有匹配的人员"),
+                                      message: missingOnly ? "关闭筛选可查看已建档人员。" : (query.isEmpty ? "同步排班后可在这里查看人员档案。" : "试试其他名字。"))
                 }
                 ForEach(names, id: \.self) { name in
                     NavigationLink {
@@ -75,7 +78,7 @@ struct PeopleProfilesView: View {
                 }
             }
         }
-        .searchable(text: $query, prompt: "搜名字")
+        .searchable(text: $query, prompt: "搜姓名或拼音")
         .appList()
         .navigationTitle("人员档案")
         .navigationBarTitleDisplayMode(.inline)

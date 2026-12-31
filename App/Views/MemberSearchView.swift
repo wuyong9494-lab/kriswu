@@ -80,6 +80,7 @@ struct MemberSearchView: View {
                 }
             }
 
+            if filter == .all { DutyLocalMatches(query: query) }
             if store.roster.isEmpty {
                 Section {
                     AppEmptyStateCard(icon: "person.2", title: "还没有成员排班", message: "同步排班后即可按姓名或拼音查找。")
@@ -142,7 +143,7 @@ struct MemberSearchView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入姓名或拼音首字母")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "姓名、拼音、岗位、自建事项或日期")
         .appList()
         .navigationTitle("搜索成员")
         .navigationBarTitleDisplayMode(.inline)

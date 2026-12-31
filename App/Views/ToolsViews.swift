@@ -488,6 +488,8 @@ struct SwapHelperView: View {
 
 /// 谁替我上过班、我替谁上过班：支持按「未还清 / 全部」筛选、单条结清/撤回与互换记账。
 struct SwapLedgerView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var lookup = ""
     @EnvironmentObject private var store: AppStore
     @State private var adding = false
     @State private var removal: SwapRecord?
@@ -503,7 +505,12 @@ struct SwapLedgerView: View {
         let records = store.settings.swapRecords
         let balances = SwapLedger.balances(records).filter { $0.value != 0 }
             .sorted { (abs($0.value), $1.key) > (abs($1.value), $0.key) }
-        let shownRecords = filter == .all ? records : records.filter { !$0.settled }
+        let term = lookup.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shownRecords = records.filter {
+            (filter == .all || !$0.settled) &&
+            (term.isEmpty || $0.summary.localizedCaseInsensitiveContains(term) || $0.day.description.contains(term))
+        }
+        let balanceLayout = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
 
         List {
             if !records.isEmpty {
@@ -513,10 +520,12 @@ struct SwapLedgerView: View {
                             .foregroundStyle(DS.Palette.success)
                     }
                     ForEach(balances, id: \.key) { name, value in
-                        HStack {
-                            Avatar(name: name, size: 28)
-                            Text(name).font(DS.Font.headline)
-                            Spacer()
+                        balanceLayout {
+                            HStack {
+                                Avatar(name: name, size: 28)
+                                Text(name).font(DS.Font.headline)
+                            }
+                            if textSize < .xxLarge { Spacer() }
                             Text(value > 0 ? "欠你 \(value) 天" : "你欠 \(-value) 天")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(value > 0 ? DS.Palette.success : Color.orange)
@@ -540,7 +549,14 @@ struct SwapLedgerView: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
 
-                if shownRecords.isEmpty {
+                if !records.isEmpty {
+                    TextField("搜换班人或日期", text: $lookup)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                if shownRecords.isEmpty && !term.isEmpty {
+                    Button("没有匹配的换班记录，清除筛选") { lookup = ""; filter = .all }
+                } else if shownRecords.isEmpty {
                     AppEmptyStateCard(
                         icon: "book",
                         title: records.isEmpty ? "还没有换班记录" : "暂无未还清记录",

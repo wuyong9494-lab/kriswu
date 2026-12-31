@@ -143,6 +143,7 @@ struct DutyPlannerHandover: View {
     let current: DayKey
     let passes: DutyPlanner.Passes
     @State private var selected: DayKey?
+    @State private var execution: (day: DayKey, stamp: String, text: String?)?
 
     var body: some View {
         if store.role == .manager {
@@ -154,7 +155,10 @@ struct DutyPlannerHandover: View {
             if let day = selected.flatMap({ days.contains($0) ? $0 : nil }) ?? days.first,
                let shift = DutyPlannerSource.shift(store: store, day: day) {
                 let next = DutyPlannerSource.shift(store: store, day: day.adding(days: 1, calendar: .app))
-                let generated = DutyPlanner.draft(shift: shift, next: next, passes: passes, now: now, calendar: .app)
+                let stamp = DutyExecutionSource.active(store, now: now)?.stamp ?? ""
+                let summary = execution?.day == day && execution?.stamp == stamp ? execution?.text : nil
+                let generated = DutyPlanner.draft(shift: shift, next: next, passes: passes, now: now,
+                                                  calendar: .app, execution: summary)
                 Picker("交接班次", selection: Binding(get: { day }, set: { selected = $0 })) {
                     ForEach(days, id: \.self) { date in
                         Text("\(date.description)  \(store.mySchedule[date] ?? "")").tag(date)
@@ -166,6 +170,11 @@ struct DutyPlannerHandover: View {
                 }
                 DutyDraftEditor(day: day, scope: DutyPlannerDrafts.scope(store), generated: generated)
                     .id(day)
+                    .task(id: day.description + stamp + String(Int(now.timeIntervalSince1970 / 60))) {
+                        let text = DutyExecutionSource.handover(store, from: shift.start, until: shift.end,
+                                                               now: now, parsed: passes)
+                        execution = (day, stamp, text)
+                    }
                 if let window = DutyWorkbench.window(on: shift.day, schedule: store.mySchedule, matcher: store.matcher,
                                                       handover: store.settings.dutyStart, calendar: .app), day == current {
                     NavigationLink { DutyHandoffView(window: window, personScope: me) } label: {
@@ -211,6 +220,15 @@ private struct DutyDraftEditor: View {
             editor
         }
         .onAppear { if !loaded { load() } }
+        .onChange(of: generated) { updated in
+            guard loaded else { return }
+            if saved == nil, text == baseline, !editing {
+                text = updated
+                baseline = updated
+            } else if text != updated {
+                status = "交接内容有更新，已保留当前草稿。请核对后再重新生成。"
+            }
+        }
         .onDisappear { saveIfNeeded() }
         .onChange(of: scene) { if $0 != .active { saveIfNeeded() } }
     }

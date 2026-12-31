@@ -144,7 +144,7 @@ final class AppStore: ObservableObject {
         didSet { if passPlanAliases != oldValue { saveSide(passPlanAliases, to: Self.passPlanAliasesURL, blocked: passPlanAliasesBlocked) } }
     }
     /// 这几份文件在、却读不出来（手机还没解锁过）：这次不写，免得用空的盖掉
-    private var recordsBlocked = false
+    private(set) var recordsBlocked = false
     private var passPlanHistoryBlocked = false
     private var passPlanAliasesBlocked = false
 
@@ -173,7 +173,9 @@ final class AppStore: ObservableObject {
             layout: passPlan.layout,
             batchRoutes: passPlan.batchRoutes,
             ledger: passPlan.delivery,
-            sourceSummary: sourceSummary
+            sourceSummary: sourceSummary,
+            executionOwner: passPlan.executionOwner,
+            importedAt: passPlan.importedAt
         )
         passPlanHistory = PassPlanBatchHistory.append(snapshot, to: passPlanHistory, limit: 20)
     }
@@ -198,13 +200,9 @@ final class AppStore: ObservableObject {
         passPlanAliases = dict
     }
 
-    /// 优先使用内存中的当前批次；若 App 重启后尚未导入新批次，则回退到最近 24 小时内的历史快照。
+    /// 历史快照供回看与对比，提醒仅采用通过身份与日期校验的计划。
     func activeOrRecentPassPlanRows(now: Date = Date()) -> [PassPlanRow] {
-        if !passPlan.rows.isEmpty { return passPlan.rows }
-        if let latest = passPlanHistory.first, now.timeIntervalSince(latest.createdAt) < 24 * 3600 {
-            return latest.rows
-        }
-        return []
+        DutyExecutionSource.reminderRows(store: self, now: now)
     }
 
     private func saveSide<T: Encodable & Sendable>(_ value: T, to url: URL, blocked: Bool) {

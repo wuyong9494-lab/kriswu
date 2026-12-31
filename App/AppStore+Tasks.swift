@@ -5,7 +5,7 @@ import Foundation
 extension AppStore {
     // MARK: - 组别任务清单
 
-    static let personalTaskGroup = "本班自建"
+    static let personalTaskGroup = DutyDeviceTransfer.group
 
     struct DutyTaskEntry: Identifiable, Hashable {
         var group: String
@@ -221,5 +221,38 @@ extension AppStore {
         NotificationService.cancelTaskFollowUpAndSnooze(for: day)
         tasksChanged()
         flushSave(wait: true)
+    }
+}
+
+@MainActor
+extension AppStore {
+    func transferSnapshot(now: Date) throws -> DutyDeviceTransfer.Snapshot {
+        guard let scope = DutyPlannerDrafts.scope(self), !persistenceBlocked, !recordsBlocked else {
+            throw DutyDeviceTransfer.Problem.account
+        }
+        return try DutyDeviceTransfer.capture(scope: scope, tasks: settings.personalTasks, checks: settings.taskChecks, now: now)
+    }
+
+    func receiveTasks(_ snapshot: DutyDeviceTransfer.Snapshot, reviewed: [DutyDeviceTransfer.Change],
+                      selected: Set<String>) throws {
+        let now = Date()
+        let items = try DutyDeviceTransfer.selected(selected, reviewed: reviewed, local: transferSnapshot(now: now),
+                                                     remote: snapshot, now: now)
+        guard !items.isEmpty else { return }
+        var copy = settings
+        for item in items {
+            if !(copy.personalTasks[item.day.description] ?? []).contains(item.text) {
+                copy.personalTasks[item.day.description, default: []].append(item.text)
+            }
+            let key = taskKey(item.day, Self.personalTaskGroup)
+            let id = TaskList.stableKey(group: Self.personalTaskGroup, item: item.text)
+            var checks = copy.taskChecks[key] ?? []
+            checks.removeAll { $0 == id }
+            if item.done { checks.append(id) }
+            copy.taskChecks[key] = checks.isEmpty ? nil : checks
+        }
+        for day in Set(items.map(\.day)) { archiveTasks(on: day, into: &copy) }
+        settings = copy
+        tasksChanged()
     }
 }

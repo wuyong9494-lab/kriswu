@@ -195,12 +195,19 @@ struct WeeklyWorkEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("工作内容") {
+                Section {
                     TextField("工作标题（必填）", text: $title, axis: .vertical)
                         .lineLimit(1...3)
                         .accessibilityIdentifier("weekly.work.title")
                     TextField("完成情况 / 进展备注（选填）", text: $detailText, axis: .vertical)
                         .lineLimit(3...8)
+                } header: {
+                    Text("工作内容")
+                } footer: {
+                    if store.isSatOps && !AppStore.isDemo {
+                        Label("保存至部门周工作台。提交前请核对归属周和负责人。", systemImage: "person.2")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 Section("安排") {
@@ -220,7 +227,7 @@ struct WeeklyWorkEditorSheet: View {
                                 .foregroundStyle(DS.Palette.accent)
                         }
                         .buttonStyle(.plain)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         .accessibilityLabel("上一周")
 
                         VStack(spacing: 1) {
@@ -243,7 +250,7 @@ struct WeeklyWorkEditorSheet: View {
                                 .foregroundStyle(DS.Palette.accent)
                         }
                         .buttonStyle(.plain)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         .accessibilityLabel("下一周")
                     }
 
@@ -363,6 +370,8 @@ struct WeeklyWorkEditorSheet: View {
                     }
                 }
             }
+            .environment(\.calendar, Calendar.dayMath)
+            .environment(\.timeZone, Calendar.dayMath.timeZone)
             .scrollDismissesKeyboard(.interactively)
             .disabled(saving)
             .interactiveDismissDisabled(saving)

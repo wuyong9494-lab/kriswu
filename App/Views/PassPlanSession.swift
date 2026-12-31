@@ -19,6 +19,10 @@ struct PassPlanSession: Equatable {
     var delivery = PassPlan.DeliveryLedger()
     var confirmedReceipts: [String: Date] { delivery.confirmedReceipts }
     var changesRecordedAt: Date?
+    // Set once at real import. Editing a clock or opening an archive does not renew it.
+    var importedAt: Date?
+    var executionOwner: String?
+    var isHistory = false
     var batchRoutes: [String: String] = [:] {
         didSet { if batchRoutes != oldValue { revision &+= 1 } }
     }

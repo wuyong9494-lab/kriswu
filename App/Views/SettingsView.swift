@@ -47,7 +47,7 @@ struct SettingsView: View {
                         Form {
                             Section {
                                 DutySecondaryBanner(title: "账号与排班同步",
-                                                    subtitle: "配置值班网站登录状态、我的名字别名及自动同步策略。",
+                                                    subtitle: "核对排班系统、登录状态与姓名。",
                                                     icon: "arrow.triangle.2.circlepath",
                                                     color: DS.Palette.accent,
                                                     badge: syncSummary)
@@ -168,6 +168,12 @@ struct SettingsView: View {
                         SwapLedgerView()
                     } label: {
                         row("换班账本", icon: "book.closed", detail: ledgerSummary)
+                    }
+                    if store.role != .manager && !AppAccountManager.shared.isExternalRestricted {
+                        NavigationLink { DutyDeviceView() } label: {
+                            row("跨设备清单", icon: "ipad.and.iphone", detail: "加密传送")
+                        }
+                        .accessibilityIdentifier("settings.duty.device")
                     }
                     NavigationLink {
                         BackupView()

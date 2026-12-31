@@ -10,6 +10,9 @@ public struct PassPlanBatchSnapshot: Codable, Equatable, Identifiable, Sendable 
     public var batchRoutes: [String: String]
     public var ledger: PassPlan.DeliveryLedger
     public var sourceSummary: String
+    /// Older archives are retained for manual review only.
+    public var executionOwner: String?
+    public var importedAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -19,7 +22,9 @@ public struct PassPlanBatchSnapshot: Codable, Equatable, Identifiable, Sendable 
         layout: PassPlan.Layout? = nil,
         batchRoutes: [String: String] = [:],
         ledger: PassPlan.DeliveryLedger = PassPlan.DeliveryLedger(),
-        sourceSummary: String = ""
+        sourceSummary: String = "",
+        executionOwner: String? = nil,
+        importedAt: Date? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -29,6 +34,8 @@ public struct PassPlanBatchSnapshot: Codable, Equatable, Identifiable, Sendable 
         self.batchRoutes = batchRoutes
         self.ledger = ledger
         self.sourceSummary = sourceSummary
+        self.executionOwner = executionOwner
+        self.importedAt = importedAt
     }
 
     public var sendableCount: Int {
@@ -40,7 +47,9 @@ public enum PassPlanBatchHistory {
     public static func append(_ snapshot: PassPlanBatchSnapshot, to list: [PassPlanBatchSnapshot], limit: Int = 20) -> [PassPlanBatchSnapshot] {
         guard !snapshot.rows.isEmpty else { return list }
         var next = list
-        if let latest = next.first, latest.rows == snapshot.rows, latest.batchRoutes == snapshot.batchRoutes {
+        if let latest = next.first, latest.executionOwner == snapshot.executionOwner,
+           latest.importedAt == snapshot.importedAt, latest.rows == snapshot.rows,
+           latest.batchRoutes == snapshot.batchRoutes {
             next[0] = snapshot
             return next
         }
@@ -144,13 +153,26 @@ public struct PassPlanBatchDiff: Equatable, Sendable {
             }
         }
 
+        // Reserve exact rows first. One station can have multiple windows on
+        // a single orbit; their display order is not part of a change.
+        func exactKey(_ row: PassPlanRow) -> [String] {
+            [planCode(of: row), row.satellite, row.satelliteID, row.station, row.orbit,
+             row.start, row.end, row.info, row.status, row.emergencyBadge == true ? "1" : "0"]
+        }
+        var exact: [[String]: [Int]] = [:]
+        for (i, row) in prevRows.enumerated() { exact[exactKey(row), default: []].append(i) }
+        for (j, row) in currRows.enumerated() {
+            guard let i = exact[exactKey(row)]?.popLast() else { continue }
+            recordMatch(prevIdx: i, currIdx: j)
+        }
+
         // Priority 1: explicit plan code
         var prevByCode: [String: [Int]] = [:]
-        for (i, row) in prevRows.enumerated() {
+        for (i, row) in prevRows.enumerated() where !matchedPrev.contains(i) {
             let k = planCode(of: row)
             if !k.isEmpty { prevByCode[k, default: []].append(i) }
         }
-        for (j, row) in currRows.enumerated() {
+        for (j, row) in currRows.enumerated() where !matchedCurr.contains(j) {
             let k = planCode(of: row)
             guard !k.isEmpty, let list = prevByCode[k], let i = list.first(where: { !matchedPrev.contains($0) }) else { continue }
             recordMatch(prevIdx: i, currIdx: j)
@@ -193,6 +215,8 @@ public struct PassPlanBatchDiff: Equatable, Sendable {
             }
         }
         check("卫星", before.satellite, after.satellite)
+        check("卫星编号", before.satelliteID, after.satelliteID)
+        if (before.emergencyBadge == true) != (after.emergencyBadge == true) { fields.append("应急标记") }
         check("地面站", before.station, after.station)
         check("圈号", before.orbit, after.orbit)
         check("开始时间", before.start, after.start)

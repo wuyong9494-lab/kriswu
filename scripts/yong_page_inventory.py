@@ -472,6 +472,69 @@ CHANGES.update({
     'DiagnosticsView':'仅复制检查项和结果，剪贴板限时保留',
 })
 
+ROUTES.update({'DutyExecutionView': '值班 → 今天 → 数传执行',
+ 'DutyExecutionEditor': '值班 → 今天 → 数传执行 → 选择一行',
+ 'DutyReportCenterView': '值班 → 统计 → 工作档案',
+ 'DutyReportGrid': '值班 → 统计 → 工作档案 → 全员',
+ 'DutyReportEditor': '值班 → 统计 → 工作档案 → 生成报告',
+ 'DutyDeviceView': '值班 → 设置 → 跨设备清单',
+ 'DutySecureExport': '值班 → 设置 → 跨设备清单或备份与恢复 → 加密导出',
+ 'DutySecureOpen': '值班 → 设置 → 跨设备清单或备份与恢复 → 选择加密文件',
+ 'WeeklyPlannerBoardView': '值班 → 部门周工作台 → 看板或更多 → 部门任务',
+ 'WeeklyBoardDraftView': '值班 → 部门周工作台 → 部门任务 → 拟稿',
+ 'DepartmentToolProgressSetup': '值班 → 部门周工作台 → 部门小应用 → 新建任务进度演练',
+ 'DepartmentToolProgressView': '值班 → 部门周工作台 → 部门小应用 → 演练表 → 演练进度'})
+STATES.update({'DutyExecutionView': ['未登录或演示', '无当前批次', '需核对', '当前计划', '本机记录异常'],
+ 'DutyReportCenterView': ['周报', '月报', '年报', '未发布日期', '个人和全员', '权限受限'],
+ 'DutyReportEditor': ['导出', '放弃修改'],
+ 'DutyDeviceView': ['不具备个人身份', '加密清单', '差异确认', '冲突拒绝'],
+ 'WeeklyPlannerBoardView': ['进度', '负责人', '日程', '周和月']})
+CHANGES.update({'TodayView': '把有效计划、排班来源、交班和记录入口按操作分层，缺失不报零',
+ 'CalendarView': '已知日期覆盖与节假日遥测，可点日期定位',
+ 'StatsHubView': '工作档案直达，保留统计分类和导出',
+ 'DayRosterView': '周内快速跳转，保留岗位与人员筛选',
+ 'SettingsView': '身份、同步、备份和跨设备清单入口',
+ 'BackupView': '加密导出、试读、恢复前二次核对本机数据',
+ 'AllFeaturesView': '可按功能、姓名、日期、岗位和自建事项查找',
+ 'MemberSearchView': '原有成员筛选及本机清单和岗位联查',
+ 'TaskChecklistCard': '标注组别说明和本班自建来源',
+ 'PeopleProfilesView': '拼音搜索及只看待确认人员',
+ 'SwapLedgerView': '按人或日期检索，欠班操作随字号换行',
+ 'WorkLogView': '筛选有未完事项的存档日期',
+ 'IncidentKnowledgeView': '类别与状态组合筛选，标明手动来源',
+ 'WeeklyPlannerView': '部门任务、进度、范围切换和按权限操作',
+ 'PassPlanView': '按来源绑定本机执行批次，历史回看不延长时效',
+ 'DutyExecutionView': '有效批次、核对项、逐条登记和交接',
+ 'DutyExecutionEditor': '按计划行手动登记和撤回',
+ 'DutyReportCenterView': '本机已发布班表、上期对照和归档',
+ 'DutyReportGrid': '同口径对比及每日证据',
+ 'DutyReportEditor': '核对与导出 Word、Excel、PPT',
+ 'DutyDeviceView': '仅按勾选合并本人的自建事项',
+ 'DutySecureExport': '恢复码与密文分离，先校验再保存',
+ 'DutySecureOpen': '解密后再核对，失败保留本机内容',
+ 'WeeklyPlannerBoardView': '按权限查看任务、负责人、时间和进度',
+ 'WeeklyBoardDraftView': '生成可核对的本地草稿',
+ 'DepartmentToolProgressSetup': '仅编号与预设选项，不向体验环境传真实业务数据',
+ 'DepartmentToolProgressView': '区分待审批与已采纳结果'})
+LABELS.update({'DutyExecutionView': '数传执行',
+ 'DutyExecutionEditor': '执行记录',
+ 'DutyReportCenterView': '工作档案',
+ 'DutyReportGrid': '成员对比',
+ 'DutyReportEditor': '编辑报告',
+ 'DutyDeviceView': '跨设备清单',
+ 'DutySecureExport': '安全导出',
+ 'DutySecureOpen': '核对文件',
+ 'WeeklyPlannerBoardView': '部门任务',
+ 'WeeklyBoardDraftView': '核对草稿',
+ 'DepartmentToolProgressSetup': '任务进度演练',
+ 'DepartmentToolProgressView': '演练进度'})
+
+
+CHANGES.update({'DutyLocalMatches':'可按姓名、已有日期、当日岗位以及未上锁的自建事项核对',
+                'PositionEditor':'经纬度输入切换、键盘收起和独立保存'})
+LABELS.update({'DutyLocalMatches':'本机查询结果','PositionEditor':'编辑位置'})
+
+
 def inventory():
     # project.yml excludes Duel*.swift from ShiftReminder (BladeRift target).
     files = [ROOT / 'App/ShiftApp.swift']

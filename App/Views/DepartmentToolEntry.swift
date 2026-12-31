@@ -10,9 +10,18 @@ struct DepartmentToolEntry: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let required = form.fields.filter(\.required)
+        let filled = required.filter { (try? $0.checked(values[$0.id])) != nil }.count
         Form {
             Section {
                 Text(form.title).font(.title3.bold())
+                if !required.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("已填必填项 \(filled) / \(required.count)").font(.subheadline.monospacedDigit())
+                        ProgressView(value: Double(filled), total: Double(required.count))
+                            .tint(filled == required.count ? HoursInk.success : HoursInk.accent)
+                    }
+                }
                 Text(owner == nil ? "预览不会保存任何内容。" : "保存到本机，等待管理员审批。")
                     .foregroundStyle(HoursInk.muted)
             }
@@ -62,7 +71,8 @@ private struct DepartmentToolInput: View {
     private static let date: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.calendar = .dayMath
+        formatter.timeZone = Calendar.dayMath.timeZone
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter
     }()
@@ -89,6 +99,8 @@ private struct DepartmentToolInput: View {
                     set: { value = Self.date.string(from: $0) }
                 ), displayedComponents: .date)
                 .labelsHidden().accessibilityLabel(field.label)
+                .environment(\.calendar, Calendar.dayMath)
+                .environment(\.timeZone, Calendar.dayMath.timeZone)
                 if !field.required { Button("清除日期") { value = "" } }
             }
         }
@@ -169,6 +181,10 @@ struct DepartmentToolReview: View {
         Form {
             Section(form.title) {
                 LabeledContent("来源", value: row.channel.rawValue)
+                LabeledContent("登记于", value: Date(timeIntervalSince1970: Double(row.entry.createdAt))
+                    .formatted(date: .abbreviated, time: .standard))
+                Label("请核对提交来源与内容，代号或姓名不能验证身份。", systemImage: "person.badge.shield.checkmark")
+                    .font(.footnote).foregroundStyle(HoursInk.warning)
                 DepartmentToolAnswers(form: form, values: row.entry.values)
             }
             if !row.decisions.isEmpty {
@@ -188,7 +204,7 @@ struct DepartmentToolReview: View {
                 TextField("意见（选填，240 字以内）", text: $comment)
                 ForEach(DepartmentToolRecord.Status.allCases, id: \.self) { status in
                     if status != row.status {
-                        Button(actionTitle(status)) { decide(status) }
+                        Button(actionTitle(status), role: status == .declined ? .destructive : nil) { decide(status) }
                     }
                 }
             } header: { Text("当前为\(row.status.rawValue)") }

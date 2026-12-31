@@ -101,6 +101,7 @@ struct WeeklyPlannerView: View {
         !identity.isExternalRestricted && app.role == .admin && store.hoursDepartmentID != nil
     }
     @State private var showDepartmentTools = false
+    @State private var showTaskBoard = false
     private var canUseTools: Bool {
         canUseHours && app.dutyAdminLoginID != nil && !AppStore.isDemo
             && me?.approved == true && store.isWeeklyPlannerSignedIn
@@ -151,6 +152,7 @@ struct WeeklyPlannerView: View {
 
     private func closePrivateViews() {
         showDepartmentTools = false
+        showTaskBoard = false
         editorContext = nil
         workToDelete = nil
         showingWorkLogImport = false
@@ -189,8 +191,15 @@ struct WeeklyPlannerView: View {
                     .environment(\.usesDutySurface, true)
             }
         }
-        .onChange(of: canUseTools) { if !$0 { showDepartmentTools = false } }
-        .onChange(of: app.dutyAdminLoginID) { _ in showDepartmentTools = false }
+        .sheet(isPresented: $showTaskBoard) {
+            if canUseTools {
+                WeeklyPlannerBoardView(week: targetWeek)
+                    .environment(\.usesDutySurface, true)
+            }
+        }
+        .onChange(of: canUseTools) { if !$0 { showDepartmentTools = false; showTaskBoard = false } }
+        .onChange(of: app.dutyAdminLoginID) { _ in showDepartmentTools = false; showTaskBoard = false }
+        .onChange(of: store.hoursDepartmentID) { _ in showDepartmentTools = false; showTaskBoard = false }
         .onAppear { enforceHoursAccess() }
         .onChange(of: canUseHours) { _ in enforceHoursAccess() }
         .onChange(of: store.weeklyPlannerSessionEpoch) { _ in closePrivateViews() }
@@ -226,6 +235,9 @@ struct WeeklyPlannerView: View {
 
                     if store.isWeeklyPlannerSignedIn && me?.approved == true {
                         if canUseTools {
+                            Button { showTaskBoard = true } label: {
+                                Label("部门任务与月报", systemImage: "rectangle.3.group")
+                            }.accessibilityIdentifier("weekly.board.menu")
                             Button { showDepartmentTools = true } label: {
                                 Label("部门小应用", systemImage: "square.grid.2x2")
                             }.accessibilityIdentifier("weekly.tools.menu")
@@ -377,9 +389,9 @@ struct WeeklyPlannerView: View {
 
     private var ipadSidebar: some View {
         let hours = activeTab == .hours
-        let sidebarText = hours ? HoursInk.text : Color.white
-        let sidebarAccent = hours ? HoursInk.action : DS.Palette.accent
-        let selectedText = hours ? HoursInk.onAction : Color.white
+        let sidebarText = hours ? HoursInk.text : DS.Palette.textPrimary
+        let sidebarAccent = hours ? HoursInk.action : DS.Palette.accentSoft
+        let selectedText = hours ? HoursInk.onAction : DS.Palette.accent
         let sections: [(title: String, tabs: [PlannerTab])] = [
             ("概览", canUseHours ? [.dashboard, .hours] : [.dashboard]),
             ("工作", [.mine, .department, .meeting]),
@@ -408,7 +420,7 @@ struct WeeklyPlannerView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(sec.title)
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(sidebarText.opacity(hours ? 0.72 : 0.45))
+                                .foregroundStyle(sidebarText.opacity(0.72))
                                 .padding(.horizontal, 14)
                                 .padding(.bottom, 2)
                             ForEach(sec.tabs) { tab in
@@ -491,7 +503,7 @@ struct WeeklyPlannerView: View {
             }
             .padding(14)
         }
-        .background(hours ? HoursInk.wash : Color(red: 0.08, green: 0.10, blue: 0.16))
+        .background(hours ? HoursInk.wash : DS.Palette.cardSurface)
     }
 
     private var ipadContentHeader: some View {
@@ -573,6 +585,7 @@ struct WeeklyPlannerView: View {
                 focus: $dashboardFocus,
                 canUseTools: canUseTools,
                 openTools: { if canUseTools { showDepartmentTools = true } },
+                openBoard: { if canUseTools { showTaskBoard = true } },
                 makeBrief: {
                     guard store.isWeeklyPlannerSignedIn, me?.approved == true else { return }
                     makingBrief = true
@@ -722,6 +735,7 @@ private struct WeeklyDashboardTab: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let canUseTools: Bool
     let openTools: () -> Void
+    let openBoard: () -> Void
     let makeBrief: () -> Void
     let onDrillDownGroup: (String, String) -> Void
     let onDrillDownOwner: (String, String) -> Void
@@ -772,6 +786,26 @@ private struct WeeklyDashboardTab: View {
 
     private var scopedWorks: [WeeklyWork] {
         WeeklyPlannerAnalytics.worksInRange(snap.works, from: effectiveStartWeek, to: effectiveEndWeek)
+    }
+
+    private func dashboardAction(_ title: String, note: String, icon: String,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: icon).font(.title3)
+                    .foregroundStyle(DS.Palette.accent)
+                    .frame(width: 42, height: 42).background(DS.Palette.accentSoft, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(note).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private var startDateBinding: Binding<Date> {
@@ -845,16 +879,15 @@ private struct WeeklyDashboardTab: View {
                             reportAction
                             if canUseTools {
                                 Divider()
-                                Button(action: openTools) {
-                                    HStack {
-                                        Label("部门小应用", systemImage: "square.grid.2x2")
-                                            .font(.headline)
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.caption)
-                                    }
-                                    .frame(minHeight: 46)
-                                    .contentShape(Rectangle())
-                                }.accessibilityIdentifier("weekly.tools")
+                                let actions = isWide && typeSize < .xxLarge
+                                    ? AnyLayout(HStackLayout(spacing: DS.Space.s))
+                                    : AnyLayout(VStackLayout(spacing: DS.Space.s))
+                                actions {
+                                    dashboardAction("部门任务", note: "进度、日程与月报", icon: "rectangle.3.group", action: openBoard)
+                                        .accessibilityIdentifier("weekly.board")
+                                    dashboardAction("部门小应用", note: "收集、审批与导出", icon: "square.grid.2x2", action: openTools)
+                                        .accessibilityIdentifier("weekly.tools")
+                                }
                             }
                         }
                     }
@@ -1356,6 +1389,7 @@ private struct WeeklyDashboardTab: View {
 // MARK: - Tab 2: 我的工作（计划 / 任务分离 + 滑动快捷操作 + 顺延 + 留痕导入）
 
 private struct WeeklyMyWorksTab: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: WeeklyPlannerWorkspace
 
     let weekKey: String
@@ -1380,17 +1414,21 @@ private struct WeeklyMyWorksTab: View {
     var body: some View {
         let prevWeek = WeeklyWeek.shift(weekKey, by: -1)
         List {
-            // 快捷操作栏
             Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: DS.Space.xs) {
+                let columns = [GridItem(.adaptive(minimum: textSize >= .xLarge ? 215 : 136), spacing: DS.Space.s)]
+                VStack(alignment: .leading, spacing: DS.Space.s) {
+                    if !myWeekWorks.isEmpty {
+                        let pending = myWeekWorks.filter(WeeklyPlannerAnalytics.isPending).count
+                        Text("本周待推进 \(pending) 项").font(.headline.monospacedDigit())
+                    }
+                    LazyVGrid(columns: columns, spacing: DS.Space.s) {
                         Button { onAdd(.plan) } label: {
-                            Label("新增计划", systemImage: "plus.circle.fill")
+                            Label("新增计划", systemImage: "plus.circle.fill").frame(maxWidth: .infinity, minHeight: 36)
                         }
                         .buttonStyle(.borderedProminent)
 
                         Button { onAdd(.work) } label: {
-                            Label("新增任务", systemImage: "checklist")
+                            Label("新增任务", systemImage: "checklist").frame(maxWidth: .infinity, minHeight: 36)
                         }
                         .buttonStyle(.bordered)
 
@@ -1401,17 +1439,17 @@ private struct WeeklyMyWorksTab: View {
                                 carryingOver = false
                             }
                         } label: {
-                            Label(carryingOver ? "顺延中…" : "顺延上周未完", systemImage: "arrow.uturn.forward")
+                            Label(carryingOver ? "顺延中…" : "顺延上周未完", systemImage: "arrow.uturn.forward").frame(maxWidth: .infinity, minHeight: 36)
                         }
                         .buttonStyle(.bordered)
                         .disabled(carryingOver)
 
                         Button(action: onImportWorkLog) {
-                            Label("从留痕转入", systemImage: "camera.viewfinder")
+                            Label("从留痕转入", systemImage: "camera.viewfinder").frame(maxWidth: .infinity, minHeight: 36)
                         }
                         .buttonStyle(.bordered)
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .padding(.vertical, 2)
                 }
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
@@ -1497,6 +1535,7 @@ private struct WeeklyMyWorksTab: View {
 // MARK: - Tab 3: 部门工作（分组/人员/状态多维筛选 + RBAC 权限编辑与代为新增）
 
 private struct WeeklyDepartmentTab: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var store: WeeklyPlannerWorkspace
 
     let weekKey: String
@@ -1625,7 +1664,9 @@ private struct WeeklyDepartmentTab: View {
                     .padding(.vertical, 2)
                 }
 
-                HStack {
+                let controls = typeSize >= .xLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+                    : AnyLayout(HStackLayout(spacing: DS.Space.s))
+                controls {
                     Picker("人员", selection: $selectedOwnerID) {
                         Text("全部成员").tag("")
                         ForEach(activeMembers) { m in
@@ -1654,20 +1695,17 @@ private struct WeeklyDepartmentTab: View {
                     }
                 }
 
-                // 实时筛选汇总条（与网页版同口径）
-                HStack(spacing: DS.Space.s) {
-                    Text("共 \(filteredKPI.total) 项")
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                    Text("已完成 \(filteredKPI.done)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(DS.Palette.success)
-                    Text("计划中 \(filteredKPI.planningCount)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(DS.Palette.accent)
-                    Spacer(minLength: 4)
-                    Text("计划完成率 \(filteredKPI.planCompletionRate)%")
-                        .font(.caption.weight(.bold).monospacedDigit())
-                        .foregroundStyle(filteredKPI.planCompletionRate >= 80 ? DS.Palette.success : DS.Palette.accent)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("共 \(filteredKPI.total) 项 · 已完成 \(filteredKPI.done) · 计划中 \(filteredKPI.planningCount)")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                    if filteredKPI.dueCount > 0 {
+                        ProgressView(value: Double(filteredKPI.actualDoneCount), total: Double(filteredKPI.dueCount))
+                            .tint(DS.Palette.accent)
+                        Text("计划完成率 \(filteredKPI.planCompletionRate)% · 应统计 \(filteredKPI.dueCount) 项")
+                            .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    } else {
+                        Text("暂无到期项").font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             }
 
@@ -1744,8 +1782,9 @@ private struct WeeklyDepartmentTab: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
-                .foregroundStyle(active ? Color.white : Color.primary)
+                .background(active ? DS.Palette.accentSoft : DS.Palette.surfaceSunken, in: Capsule())
+                .foregroundStyle(active ? DS.Palette.accent : DS.Palette.textPrimary)
+                .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -1754,6 +1793,7 @@ private struct WeeklyDepartmentTab: View {
 // MARK: - Tab 4: 周例会现场（会议信息 + 逐项例会备注 + 顺延下周 + 导出纪要）
 
 private struct WeeklyMeetingTab: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var store: WeeklyPlannerWorkspace
 
     let weekKey: String
@@ -1765,6 +1805,7 @@ private struct WeeklyMeetingTab: View {
     @State private var hostUserID = ""
     @State private var notes = ""
     @State private var savingMeeting = false
+    @State private var meetingBuffer = WeeklyMeetingBuffer()
     @State private var reviewDraft: WeeklyDecisionsView.Draft?
     @State private var carryingNext = false
 
@@ -1819,16 +1860,19 @@ private struct WeeklyMeetingTab: View {
 
     var body: some View {
         let nextWeek = WeeklyWeek.shift(weekKey, by: 1)
+        let actions = typeSize >= .large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
 
         List {
             // 会议信息卡片
             Section {
+                if meetingConflict { meetingComparison }
                 DisclosureGroup("例会基本信息与决议纪要") {
                     Toggle("记录会议日期", isOn: $hasMeetingDate)
                     if hasMeetingDate {
                         DatePicker("会议日期", selection: $meetingDate, displayedComponents: .date)
                     }
-                    TextField("会议地点（如：三楼指挥大厅 / 腾讯会议）", text: $location)
+                    TextField("会议地点", text: $location)
                     Picker("主持人", selection: $hostUserID) {
                         Text("未指定").tag("")
                         ForEach(hostCandidates) { h in
@@ -1838,25 +1882,25 @@ private struct WeeklyMeetingTab: View {
                     TextField("会议决议与纪要要点…", text: $notes, axis: .vertical)
                         .lineLimit(3...8)
 
-                    HStack(spacing: DS.Space.s) {
+                    actions {
                         Button {
+                            guard !savingMeeting, !meetingConflict else { return }
+                            let submission = liveDraftMeeting
+                            savingMeeting = true
                             Task {
-                                savingMeeting = true
                                 _ = await store.saveWeeklyMeeting(
-                                    weekKey: weekKey,
-                                    meetingDate: hasMeetingDate ? WeeklyPlannerStyle.dateToISO(meetingDate) : nil,
-                                    location: location.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    hostUserID: hostUserID.isEmpty ? nil : hostUserID,
-                                    notes: notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    weekKey: submission.weekKey, meetingDate: submission.meetingDate,
+                                    location: submission.location ?? "", hostUserID: submission.hostUserID,
+                                    notes: submission.notes ?? ""
                                 )
                                 savingMeeting = false
                             }
                         } label: {
                             Label(savingMeeting ? "保存中…" : "保存会议信息", systemImage: "checkmark.circle.fill")
-                                .font(.caption.weight(.semibold))
+                                .font(.subheadline.weight(.semibold))
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(savingMeeting)
+                        .disabled(savingMeeting || meetingConflict || store.isSyncingWeeklyPlanner)
 
                         Button {
                             Task {
@@ -1866,7 +1910,7 @@ private struct WeeklyMeetingTab: View {
                             }
                         } label: {
                             Label(carryingNext ? "顺延中…" : "顺延未完至下周", systemImage: "arrow.right.circle")
-                                .font(.caption.weight(.semibold))
+                                .font(.subheadline.weight(.semibold))
                         }
                         .buttonStyle(.bordered)
                         .disabled(carryingNext)
@@ -1874,8 +1918,9 @@ private struct WeeklyMeetingTab: View {
                     .padding(.vertical, 2)
                 }
 
-                // 纪要导出动作条（直接带上现场草稿，未点保存也不漏）
-                HStack(spacing: DS.Space.xs) {
+                // Share the visible draft, including any unsaved text.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize >= .xLarge ? 152 : 104))],
+                          alignment: .leading, spacing: 8) {
                     Button {
                         let text = WeeklyPlannerFormatter.meetingMinutesText(
                             weekKey: weekKey, meeting: liveDraftMeeting,
@@ -1885,7 +1930,7 @@ private struct WeeklyMeetingTab: View {
                         Haptics.success()
                         ToastCenter.shared.show("已复制本周例会纪要，可直接粘贴到微信群", style: .success)
                     } label: {
-                        Label("复制纪要", systemImage: "doc.on.doc")
+                        Label("复制纪要", systemImage: "doc.on.doc").frame(maxWidth: .infinity, minHeight: 36)
                     }
                     .buttonStyle(.bordered)
 
@@ -1896,7 +1941,7 @@ private struct WeeklyMeetingTab: View {
                         )
                         shareText = ShareTextBox(text: text)
                     } label: {
-                        Label("分享文本", systemImage: "square.and.arrow.up")
+                        Label("分享文本", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: 36)
                     }
                     .buttonStyle(.bordered)
 
@@ -1909,11 +1954,11 @@ private struct WeeklyMeetingTab: View {
                             shareFile = WeeklyShareFile(url: url)
                         }
                     } label: {
-                        Label("导出 CSV", systemImage: "tablecells")
+                        Label("导出 CSV", systemImage: "tablecells").frame(maxWidth: .infinity, minHeight: 36)
                     }
                     .buttonStyle(.bordered)
                 }
-                .font(.caption.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
             } header: {
                 Text("周例会现场（\(weekKey)）")
             }
@@ -1955,6 +2000,9 @@ private struct WeeklyMeetingTab: View {
             }
         }
         .appList()
+        .scrollDismissesKeyboard(.interactively)
+        .environment(\.calendar, Calendar.dayMath)
+        .environment(\.timeZone, Calendar.dayMath.timeZone)
         .onAppear { syncMeetingDrafts() }
         .sheet(item: $reviewDraft) { WeeklyDecisionsView(draft: $0) }
         .onChange(of: weekKey) { _ in syncMeetingDrafts() }
@@ -1983,7 +2031,7 @@ private struct WeeklyMeetingTab: View {
                     HStack(spacing: 5) {
                         WeeklyTagPill(text: grp, color: .indigo)
                         Text(owner)
-                            .font(.caption.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Text("\(w.progress)%")
                             .font(.caption.monospacedDigit())
@@ -2036,7 +2084,7 @@ private struct WeeklyMeetingTab: View {
                                 if ok { expandedNoteWorkID = nil }
                             }
                         }
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .buttonStyle(.borderedProminent)
                         .disabled(savingNote)
                     }
@@ -2071,17 +2119,51 @@ private struct WeeklyMeetingTab: View {
     private func filterChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
-                .foregroundStyle(active ? Color.white : Color.primary)
+                .background(active ? DS.Palette.accentSoft : DS.Palette.surfaceSunken, in: Capsule())
+                .foregroundStyle(active ? DS.Palette.accent : DS.Palette.textPrimary)
+                .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
+    private var meetingConflict: Bool {
+        meetingBuffer.conflicts(latest: currentMeeting, editing: liveDraftMeeting)
+    }
+
+    private var meetingComparison: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            Label("部门纪要已变化，草稿已保留", systemImage: "arrow.triangle.2.circlepath")
+                .font(.headline).foregroundStyle(DS.Palette.warning)
+            if let latest = currentMeeting {
+                LabeledContent("最新日期", value: latest.meetingDate ?? "未填")
+                LabeledContent("最新地点", value: latest.location ?? "未填")
+                LabeledContent("最新主持人", value: snap.profile(for: latest.hostUserID)?.displayName ?? "未指定")
+                Text(latest.notes?.isEmpty == false ? latest.notes ?? "" : "暂无纪要").textSelection(.enabled)
+            } else {
+                Text("本周已无部门纪要。")
+            }
+            Button("已核对，继续编辑草稿") {
+                meetingBuffer.acknowledge(currentMeeting)
+            }.buttonStyle(.bordered)
+            Button("放弃本页草稿，采用部门记录", role: .destructive) {
+                meetingBuffer.acknowledge(currentMeeting)
+                displayMeeting(currentMeeting)
+            }.buttonStyle(.bordered)
+        }
+        .padding(.vertical, 6)
+    }
+
     private func syncMeetingDrafts() {
-        if let m = currentMeeting {
+        let draft = liveDraftMeeting
+        let next = meetingBuffer.select(weekKey, latest: currentMeeting, editing: draft)
+        displayMeeting(next)
+    }
+
+    private func displayMeeting(_ meeting: WeeklyMeeting?) {
+        if let m = meeting {
             hasMeetingDate = (m.meetingDate?.isEmpty == false)
             meetingDate = WeeklyPlannerStyle.isoToDate(m.meetingDate)
             location = m.location ?? ""
@@ -2100,6 +2182,7 @@ private struct WeeklyMeetingTab: View {
 // MARK: - 通用工作项行视图（支持快速改状态 / 步进进度 / 点按编辑）
 
 private struct WeeklyWorkRowView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let work: WeeklyWork
     let snapshot: WeeklyPlannerSnapshot
     let showOwner: Bool
@@ -2115,73 +2198,43 @@ private struct WeeklyWorkRowView: View {
         let timing = WeeklyPlannerAnalytics.timingLabel(for: work, todayISO: todayISO)
         let dateText = WeeklyPlannerAnalytics.dateDisplayText(for: work)
 
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 6) {
-                WeeklyTagPill(text: work.itemType.shortLabel, color: WeeklyPlannerStyle.color(for: work.itemType))
-                if work.priority == .high {
-                    WeeklyTagPill(text: "高优", color: DS.Palette.danger)
-                }
-                if work.carriedFrom != nil {
-                    WeeklyTagPill(text: "顺延", color: DS.Palette.warning)
-                }
-                Spacer(minLength: 0)
+        let row = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            row {
+                Text(work.title).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                 WeeklyStatusBadge(status: work.status)
             }
-
-            Text(work.title)
-                .font(DS.Font.callout)
-                .foregroundStyle(.primary)
-
+            Text(([work.itemType.shortLabel, showOwner ? owner : nil,
+                   work.priority == .high ? "高优先级" : nil, work.carriedFrom != nil ? "顺延" : nil] as [String?])
+                .compactMap { $0 }.joined(separator: " · "))
+                .font(.subheadline).foregroundStyle(.secondary)
             if let desc = work.description, !desc.isEmpty {
-                Text(desc)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
+                Text(desc).font(.subheadline).lineLimit(3)
             }
-
             if let note = work.meetingNote, !note.isEmpty {
                 Label("例会：\(note)", systemImage: "text.bubble")
-                    .font(.caption)
-                    .foregroundStyle(DS.Palette.accent)
-                    .lineLimit(2)
+                    .font(.subheadline).foregroundStyle(DS.Palette.accent).lineLimit(2)
             }
-
-            // 进度条 + 元数据（与网页版「计划 / 完成」日期口径一致）
-            HStack(spacing: DS.Space.xs) {
-                ProgressView(value: Double(work.progress), total: 100)
+            HStack {
+                ProgressView(value: Double(min(100, max(0, work.progress))), total: 100)
                     .tint(WeeklyPlannerStyle.color(for: work.status))
-                    .frame(maxWidth: 110)
-                Text("\(work.progress)%")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(WeeklyPlannerStyle.color(for: work.status))
-                if showOwner {
-                    Text("· \(owner)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                if dateText != "—" {
-                    Text(dateText)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(overdue ? DS.Palette.danger : .secondary)
-                        .lineLimit(1)
-                }
+                Text("\(work.progress)%").font(.caption.bold().monospacedDigit())
             }
-
-            HStack(spacing: DS.Space.xs) {
-                Text(timing)
-                    .font(.caption2)
-                    .foregroundStyle(overdue ? DS.Palette.danger : .secondary)
-                Spacer()
-                if canEdit {
+            Text(dateText == "—" ? timing : "\(timing) · \(dateText)")
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(overdue ? DS.Palette.danger : DS.Palette.textSecondary)
+            if canEdit {
+                row {
                     if work.progress < 100 {
                         Button {
                             onQuickProgress(min(100, work.progress + 20))
                         } label: {
                             Text("+20%")
-                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
+                                .frame(minHeight: 44)
                                 .background(DS.Palette.accentSoft, in: Capsule())
                                 .foregroundStyle(DS.Palette.accent)
                                 .contentShape(Capsule())
@@ -2199,9 +2252,9 @@ private struct WeeklyWorkRowView: View {
                         }
                     } label: {
                         Text("状态")
-                            .font(.caption2.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .frame(minHeight: 44)
                             .background(DS.Palette.accentSoft, in: Capsule())
                             .foregroundStyle(DS.Palette.accent)
                             .contentShape(Capsule())
@@ -2213,9 +2266,9 @@ private struct WeeklyWorkRowView: View {
                         onTapEdit()
                     } label: {
                         Text("编辑")
-                            .font(.caption2.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .frame(minHeight: 44)
                             .background(DS.Palette.accentSoft, in: Capsule())
                             .foregroundStyle(DS.Palette.accent)
                             .contentShape(Capsule())
@@ -2225,7 +2278,7 @@ private struct WeeklyWorkRowView: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
     }
 }
 

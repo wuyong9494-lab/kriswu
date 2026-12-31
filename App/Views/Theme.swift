@@ -208,6 +208,7 @@ extension View {
     /// 二级列表和表单共享可读宽度、行距与键盘行为。
     func appList() -> some View {
         listStyle(.insetGrouped)
+            .modifier(DutyListRhythm())
             .scrollContentBackground(.hidden)
             .listRowSeparatorTint(DS.Palette.hairline)
             .environment(\.defaultMinListRowHeight, 50)
@@ -232,18 +233,35 @@ extension View {
 // MARK: - 卡片
 
 /// Keep shared cards inexpensive during scrolling, including large lists and split view.
+private struct DutyListRhythm: ViewModifier {
+    @Environment(\.usesDutySurface) private var duty
+    @Environment(\.dynamicTypeSize) private var size
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if duty {
+            if #available(iOS 17.0, *) {
+                content.listSectionSpacing(.custom(size.isAccessibilitySize ? 24 : 16))
+                    .contentMargins(.horizontal, size.isAccessibilitySize ? 12 : 18, for: .scrollContent)
+                    .environment(\.defaultMinListRowHeight, 54)
+            } else {
+                content.environment(\.defaultMinListRowHeight, 54)
+            }
+        } else { content }
+    }
+}
+
 struct CardModifier: ViewModifier {
     @Environment(\.usesDutySurface) private var duty
     var tint: Color?
     var padding: CGFloat = DS.Space.m
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: duty ? 20 : DS.Radius.l, style: .continuous)
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(duty ? Color(light: 0xFFFFFF, dark: 0x132139) : DS.Palette.cardSurface, in: shape)
-            .overlay(shape.strokeBorder(duty ? Color(light: 0xD7E0EE, dark: 0x2C405B) : DS.Palette.hairline, lineWidth: 0.5))
+            .background(duty ? Color(light: 0xFFFFFF, dark: 0x151F32) : DS.Palette.cardSurface, in: shape)
+            .overlay(shape.strokeBorder(duty ? Color(light: 0xCFDAEA, dark: 0x34415B) : DS.Palette.hairline, lineWidth: 0.5))
             .overlay(alignment: .leading) {
                 if let tint {
                     Capsule().fill(tint).frame(width: 3, height: 23)
@@ -291,36 +309,39 @@ struct DutySecondaryBanner: View {
     let icon: String
     var color: Color = DS.Palette.accent
     var badge: String? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: DS.Space.s) {
+        let large = typeSize >= .xxLarge
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        layout {
             IconBadge(icon: icon, color: color, size: 42)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+                layout {
                     Text(title)
                         .font(DS.Font.headline)
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let badge, !badge.isEmpty {
                         Text(badge)
-                            .font(.caption2.weight(.bold))
+                            .font(.caption.weight(.semibold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(color.opacity(0.16), in: Capsule())
                             .foregroundStyle(color)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 0)
+            if !large { Spacer(minLength: 0) }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
     }
 }
 
@@ -330,12 +351,18 @@ struct CardTitle<Trailing: View>: View {
     let icon: String
     var color: Color = DS.Palette.accent
     @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.usesDutySurface) private var duty
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        HStack(spacing: DS.Space.xs) {
-            IconBadge(icon: icon, color: color, size: 28)
-            Text(title).font(DS.Font.headline)
-            Spacer(minLength: 0)
+        let stacked = duty && size >= .xxLarge
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs)) : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+        layout {
+            HStack(spacing: DS.Space.xs) {
+                IconBadge(icon: icon, color: color, size: 28).accessibilityHidden(true)
+                Text(title).font(DS.Font.headline)
+            }
+            if !stacked { Spacer(minLength: 0) }
             trailing()
         }
     }
@@ -382,6 +409,7 @@ struct DutySectionLabel: View {
 /// 图标块：统一的单色玻璃方块 + SF Symbol。
 /// color 只在需要表达状态（成功 / 警告 / 危险 / 选中）时传，平时是单色，整套界面才安静。
 struct IconBadge: View {
+    @Environment(\.usesDutySurface) private var duty
     let icon: String
     var color: Color? = nil
     var size: CGFloat = 32
@@ -392,7 +420,15 @@ struct IconBadge: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-        if restrained {
+        if duty {
+            let tint = color ?? (restrained ? DS.Palette.textPrimary : Color(light: 0x275CA1, dark: 0x99C4FF))
+            Image(systemName: icon)
+                .font(.system(size: size * 0.49, weight: .medium))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(tint)
+                .frame(width: size, height: size)
+                .background(tint.opacity(0.10), in: shape)
+        } else if restrained {
             let tint = color ?? DS.Palette.textPrimary
             Image(systemName: icon)
                 .font(.system(size: size * 0.44, weight: .semibold))
@@ -519,6 +555,8 @@ struct DSButtonStyle: ButtonStyle {
 }
 
 private struct DSButtonBody: View {
+    @Environment(\.usesDutySurface) private var duty
+    @Environment(\.accessibilityReduceMotion) private var reduce
     let configuration: ButtonStyleConfiguration
     let kind: DSButtonStyle.Kind
     let fullWidth: Bool
@@ -529,10 +567,11 @@ private struct DSButtonBody: View {
         let shape = RoundedRectangle(cornerRadius: DS.Radius.m + 2, style: .continuous)
         configuration.label
             .font(DS.Font.callout.weight(.semibold))
-            .padding(.horizontal, DS.Space.m)
+            .padding(.horizontal, duty && !fullWidth ? DS.Space.s : DS.Space.m)
             .padding(.vertical, DS.Space.s)
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .frame(minHeight: 46)
+            .frame(minHeight: duty && fullWidth ? 50 : 46)
+            .multilineTextAlignment(.center)
             .foregroundStyle(foreground)
             .background {
                 switch kind {
@@ -559,10 +598,10 @@ private struct DSButtonBody: View {
                     shape.fill(configuration.isPressed ? DS.Palette.accentSoft : Color.clear)
                 }
             }
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .scaleEffect(configuration.isPressed && !(duty && reduce) ? 0.98 : 1)
             .brightness(configuration.isPressed ? -0.04 : 0)
             .opacity(isEnabled ? 1 : 0.45)
-            .animation(DS.Motion.snappy, value: configuration.isPressed)
+            .animation(duty && reduce ? nil : DS.Motion.snappy, value: configuration.isPressed)
     }
 
     private var foreground: Color {
@@ -987,6 +1026,7 @@ struct FloatingTabBar<Tab: Hashable>: View {
     @Binding var selection: Tab
     var badges: [Tab: Int] = [:]
     var onReselect: ((Tab) -> Void)? = nil
+    @Environment(\.usesDutySurface) private var duty
     @Namespace private var pill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
@@ -1023,7 +1063,7 @@ struct FloatingTabBar<Tab: Hashable>: View {
         }
         .background {
             Rectangle()
-                .fill(DS.Palette.cardSurface)
+                .fill(duty ? Color(light: 0xFFFFFF, dark: 0x101B2C) : DS.Palette.cardSurface)
                 .ignoresSafeArea(edges: .bottom)
         }
         // 告诉页面标签栏的上边在哪（网页和列表底部留白以它为准）
@@ -1069,9 +1109,14 @@ struct FloatingTabBar<Tab: Hashable>: View {
             .foregroundStyle(selected ? DS.Palette.accent : DS.Palette.iconSecondary)
             .padding(.vertical, accessibilitySized ? DS.Space.xxs : 0)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 46)
+            .frame(minHeight: duty ? 49 : 46)
             .background {
-                if selected {
+                if selected && duty {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(DS.Palette.accentSoft)
+                        .padding(.horizontal, 2)
+                        .matchedGeometryEffect(id: "pill", in: pill)
+                } else if selected {
                     Capsule()
                         .fill(DS.Palette.accentSoft)
                         .frame(width: 26, height: 4)

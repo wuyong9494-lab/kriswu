@@ -113,6 +113,11 @@ struct DayRosterView: View {
                         .accessibilityLabel("后一天")
                     }
 
+                    DutyRosterWeek(day: day) { chosen in
+                        dismissSearchKeyboard()
+                        day = chosen
+                        Haptics.select()
+                    }
                     Divider()
 
                     HStack(spacing: DS.Space.xs) {

@@ -28,6 +28,7 @@ struct DepartmentToolsView: View {
     @StateObject private var desk: DepartmentToolDesk
     @State private var compose = false
     @State private var search = ""
+    @State private var needsReview = false
 
     init(workspace: WeeklyPlannerWorkspace) {
         self.workspace = workspace
@@ -37,7 +38,8 @@ struct DepartmentToolsView: View {
 
     private var visible: [DepartmentTool] {
         desk.tools.filter { tool in
-            search.isEmpty || tool.versions.contains { $0.form.title.localizedCaseInsensitiveContains(search) }
+            (!needsReview || tool.versions.contains { $0.pending > 0 }) &&
+                (search.isEmpty || tool.versions.contains { $0.form.title.localizedCaseInsensitiveContains(search) })
         }
     }
 
@@ -88,6 +90,33 @@ struct DepartmentToolsView: View {
 
     private var library: some View {
         List {
+            if !desk.tools.isEmpty {
+                let pending = desk.tools.flatMap(\.versions).reduce(0) { $0 + $1.pending }
+                Section {
+                    Toggle(isOn: $needsReview) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(pending) 份待审批").font(.title3.bold().monospacedDigit())
+                            Text("只看待审批 · 含历史版本").font(.footnote).foregroundStyle(HoursInk.muted)
+                        }
+                    }
+                }
+            }
+            Section {
+                NavigationLink {
+                    DepartmentToolProgressSetup(desk: desk)
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "chart.bar.doc.horizontal")
+                            .frame(width: 40, height: 40).background(HoursInk.soft, in: Circle())
+                            .foregroundStyle(HoursInk.accent)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("新建任务进度演练").font(.headline)
+                            Text("仅模拟数据 · 审批后更新演练看板")
+                                .font(.subheadline).foregroundStyle(HoursInk.muted)
+                        }
+                    }.padding(.vertical, 6)
+                }.accessibilityIdentifier("weekly.tools.progress")
+            }
             if desk.tools.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     Image(systemName: "rectangle.stack.badge.plus").font(.largeTitle).foregroundStyle(HoursInk.accent)
@@ -113,7 +142,13 @@ struct DepartmentToolsView: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(tool.current.form.title).font(.headline)
                                     Text("第 \(tool.versions.count) 版 · \(tool.current.stateLabel)")
-                                    Text("登记 \(tool.current.records.count) · 待审批 \(tool.current.pending)")
+                                    Text("本版登记 \(tool.current.records.count) · 待审批 \(tool.current.pending)")
+                                    let earlier = tool.versions.dropLast().reduce(0) { $0 + $1.pending }
+                                    if earlier > 0 {
+                                        Text("历史版本 \(earlier) 份待审批").foregroundStyle(HoursInk.warning)
+                                    }
+                                    Text(tool.current.form.end.formatted(date: .abbreviated, time: .shortened) + " 截止")
+                                        .foregroundStyle(HoursInk.muted)
                                 }
                                 .font(.subheadline).foregroundStyle(HoursInk.text).padding(.vertical, 6)
                             }

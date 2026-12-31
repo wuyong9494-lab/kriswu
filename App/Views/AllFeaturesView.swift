@@ -48,6 +48,7 @@ struct AllFeaturesView: View {
                 feature("待休变化", "待休天数怎么变过来的", "chart.line.uptrend.xyaxis", keywords: "调休 休息 余额") { RestTrendView() },
             ]),
             FeatureGroup(title: "统计", features: [
+                feature("工作档案", "按周、月、年查看与导出报告", "chart.bar.doc.horizontal", keywords: "报表 对比 Word Excel PPT 周报 月报 年报") { DutyReportCenterView() },
                 feature("工作量", "这个月每个人上了几天、算不算工作量", "chart.bar", keywords: "上班天数 统计 加班") { WorkloadView() },
                 feature("全年统计", "一年的工作量、节假日上班", "calendar.badge.clock", keywords: "年度 一年") { YearStatsView() },
                 feature("年度总结", "这一年值了几次遥测、休了几天", "sparkles", keywords: "总结 回顾") { YearSummaryView(year: today.year) },
@@ -57,6 +58,8 @@ struct AllFeaturesView: View {
                 feature("排班规律", "网站怎么排遥测、推算准不准", "wand.and.stars", keywords: "规律 推法", access: .manager) { SchedulePatternsView() },
             ]),
             FeatureGroup(title: "工作", features: [
+                feature("数传执行", "核对导入批次、逐条登记结果与交接", "antenna.radiowaves.left.and.right", keywords: "计划 轨道 手动 过站") { DutyExecutionView() },
+                feature("跨设备清单", "加密传送自建事项，核对勾选变化", "ipad.and.iphone", keywords: "同步 设备 本班自建") { DutyDeviceView() },
                 feature("部门周工作台", "我的工作、部门看板与周例会", "rectangle.3.group.bubble", keywords: "周会 周报 周工作台 计划 看板 例会 部门 satops") { DepartmentPlannerView() },
                 feature("发数传计划", "原相机拍计划，支持手动改错与按顺序依次发送", "paperplane", keywords: "数传 计划 运营商 微信 拍照 原相机 顺序 地面站") { PassPlanView() },
                 feature("数传历史与词库", "历次批次对比、增量重发变更与自动纠偏词库", "clock.arrow.2.circlepath", keywords: "数传 历史 变更 对比 增量 词库 纠偏 批次") { PassPlanHistoryDiffView() },
@@ -94,6 +97,8 @@ struct AllFeaturesView: View {
     }
 
     private func allowed(_ f: Feature) -> Bool {
+        if ["数传执行", "跨设备清单"].contains(f.title),
+           store.role == .manager || AppAccountManager.shared.isExternalRestricted { return false }
         switch f.access {
         case .everyone: return true
         case .manager: return store.role != .user
@@ -111,6 +116,17 @@ struct AllFeaturesView: View {
             })
         }.filter { !$0.features.isEmpty }
         List {
+            if !q.isEmpty {
+                DutyLocalMatches(query: q)
+                let matchingNames = store.roster.keys.filter { PinyinMatcher.matches(name: $0, query: q) }.sorted()
+                if !matchingNames.isEmpty && !AppAccountManager.shared.isExternalRestricted {
+                    Section("成员排班") {
+                        ForEach(matchingNames.prefix(12), id: \.self) { name in
+                            NavigationLink { MemberScheduleView(name: name) } label: { Label(name, systemImage: "person") }
+                        }
+                    }
+                }
+            }
             if showWuMind {
                 Section {
                     Button {
@@ -130,7 +146,7 @@ struct AllFeaturesView: View {
             }
             if visible.isEmpty && !showWuMind {
                 Section {
-                    EmptyState(icon: "magnifyingglass", title: "没找到「\(q)」",
+                    EmptyState(icon: "magnifyingglass", title: "未找到名称匹配的功能",
                                message: "账号、提醒、微信推送、外观显示这些设置可以在「设置」页找到。")
                     Button("浏览全部功能") { query = "" }
                 }
@@ -166,6 +182,6 @@ struct AllFeaturesView: View {
         .navigationTitle("全部功能")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜功能，比如「请假」「欠班」")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜功能、成员、岗位、自建事项或日期")
     }
 }

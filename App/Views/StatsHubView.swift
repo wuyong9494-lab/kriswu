@@ -25,7 +25,7 @@ struct StatsHubView: View {
     }
 
     enum MoreTool: String, Identifiable {
-        case yearStats, multiYear, burden, holidayDuty, patterns, preview, leave, check, teamChanges, profiles
+        case reports, yearStats, multiYear, burden, holidayDuty, patterns, preview, leave, check, teamChanges, profiles
         var id: String { rawValue }
     }
 
@@ -83,6 +83,10 @@ struct StatsHubView: View {
                         WorkspaceHomeButton(action: onReturnHome)
                     }
                 }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { activeTool = .reports } label: { Label("工作档案", systemImage: "doc.text.magnifyingglass") }
+                        .accessibilityIdentifier("stats.toolbar.reports")
+                }
                 if !activeExport.isEmpty {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Menu {
@@ -135,6 +139,7 @@ struct StatsHubView: View {
     @ViewBuilder
     private func toolView(_ tool: MoreTool) -> some View {
         switch tool {
+        case .reports: DutyReportCenterView()
         case .yearStats: YearStatsView()
         case .multiYear: MultiYearStatsView()
         case .burden: DutyBurdenView()

@@ -486,6 +486,14 @@ struct PassPlanView: View {
                 lastDispatchedOperator = nil
                 activeSystemShare = nil
             }
+            .onChange(of: DutyPlannerDrafts.scope(store)) { _ in
+                if store.passPlan.executionOwner != DutyPlannerDrafts.scope(store) {
+                    store.passPlan = PassPlanSession()
+                    latestImportDiff = nil
+                    deltaFilterOperators = nil
+                    store.scheduleUpcomingPassRemindersNow()
+                }
+            }
             .onChange(of: initial) { _ in prepareOnAppear() }
             .onChange(of: autoScan) { _ in prepareOnAppear() }
             .onChange(of: dataSignature) { _ in refreshDerivedIfNeeded() }
@@ -536,6 +544,18 @@ struct PassPlanView: View {
                     captureCard
                         .padding(.bottom, DS.Space.m)
                     if !rows.isEmpty {
+                        if store.passPlan.isHistory {
+                            Label("历史批次仅供查看和重发，不进入执行队列或提醒。", systemImage: "clock.arrow.circlepath")
+                                .font(.subheadline).foregroundStyle(DS.Palette.warning)
+                                .padding(.bottom, DS.Space.s)
+                        } else if DutyPlannerDrafts.scope(store) != nil {
+                            NavigationLink { DutyExecutionView() } label: {
+                                Label("数传执行", systemImage: "checklist")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.bordered).padding(.bottom, DS.Space.s)
+                            .accessibilityIdentifier("passplan.execution")
+                        }
                         lifecycleBanner(snap)
                             .padding(.bottom, DS.Space.s)
                         sequentialDispatchCard(snap)
@@ -2192,7 +2212,9 @@ struct PassPlanView: View {
                 Button("全部清空", role: .destructive) {
                     cancelAutoAdvance()
                     restoreReminderIfNeeded()
+                    DutyExecutionSource.deactivate(store)
                     store.passPlan = PassPlanSession()
+                    store.scheduleUpcomingPassRemindersNow()
                     problem = nil
                 }
             }
@@ -2440,13 +2462,17 @@ struct PassPlanView: View {
                     currentLayout: layout,
                     currentBatchRoutes: store.passPlan.batchRoutes,
                     onLoadSnapshot: { snap in
+                        guard snap.executionOwner == nil || snap.executionOwner == DutyPlannerDrafts.scope(store) else { return }
                         restoreReminderIfNeeded()
+                        DutyExecutionSource.deactivate(store)
                         store.passPlan = PassPlanSession(
                             fromPhotos: false,
                             fromDeepSeek: false,
                             rows: snap.rows,
                             layout: snap.layout,
                             delivery: snap.ledger,
+                            executionOwner: DutyPlannerDrafts.scope(store),
+                            isHistory: true,
                             batchRoutes: snap.batchRoutes
                         )
                         latestImportDiff = nil
@@ -2579,14 +2605,16 @@ struct PassPlanView: View {
                 invalidateDelivery(name)
             }
         } else if let saved {
+            if store.passPlan.rows.isEmpty {
+                store.passPlan = PassPlanSession(importedAt: Date(), executionOwner: DutyPlannerDrafts.scope(store))
+            }
             store.passPlan.rows.append(saved)
             store.passPlan.changesRecordedAt = Date()
         }
         if let saved, let name = resolved(saved.station), target.index == nil || editedPayload(target.row, saved) {
             invalidateDelivery(name)
         }
-        store.savePassPlanSnapshot()
-        store.scheduleUpcomingPassRemindersNow()
+        DutyExecutionSource.persist(store)
     }
 
     // MARK: - 拍照与选图流程（默认 iOS 系统原相机，不强制扫描，支持多页与相册连选）
@@ -2827,13 +2855,29 @@ struct PassPlanView: View {
     }
 
     private func prepareOnAppear() {
+        let scope = DutyPlannerDrafts.scope(store)
+        if store.passPlan.executionOwner != scope {
+            store.passPlan = PassPlanSession()
+            latestImportDiff = nil
+            deltaFilterOperators = nil
+        }
         let actions = entryState.consume(initial: initial, autoScan: autoScan)
         if let initial = actions.reading {
             restoreReminderIfNeeded()
             store.passPlan = PassPlanSession(
                 fromPhotos: initial.header != nil || initial.rows.contains { $0.region != nil },
-                rows: initial.rows, layout: initial.layout, header: initial.header, strips: initial.strips
+                rows: initial.rows, layout: initial.layout,
+                importedAt: AppStore.isDemo || initial.rows == Self.demoRows ? nil : Date(),
+                executionOwner: scope,
+                header: initial.header, strips: initial.strips
             )
+            if store.passPlan.importedAt != nil { DutyExecutionSource.persist(store, summary: "打开计划") }
+        } else if store.passPlan.rows.isEmpty,
+                  let batch = DutyExecutionSource.active(store, now: Date()), batch.restored,
+                  let snap = store.passPlanHistory.first(where: { $0.id == batch.id }) {
+            store.passPlan = PassPlanSession(sourceID: batch.id, rows: batch.rows, layout: batch.layout,
+                                             delivery: snap.ledger, importedAt: batch.importedAt,
+                                             executionOwner: scope, batchRoutes: snap.batchRoutes)
         }
         if actions.autoScan {
             Task { @MainActor in
@@ -2880,6 +2924,7 @@ struct PassPlanView: View {
                            _ work: @escaping @MainActor () async throws -> (PassPlan.Reading, [Data])) {
         guard !reading else { return }
         let sourceID = store.passPlan.sourceID
+        let owner = DutyPlannerDrafts.scope(store)
         let generation = UUID()
         readingGeneration = generation
         reading = true
@@ -2895,11 +2940,12 @@ struct PassPlanView: View {
             }
             do {
                 let (result, sourcePages) = try await work()
-                guard readingGeneration == generation, store.passPlan.sourceID == sourceID else { return }
+                guard readingGeneration == generation, store.passPlan.sourceID == sourceID,
+                      owner == DutyPlannerDrafts.scope(store) else { return }
                 let aliasApplied = store.passPlanAliases.apply(to: result.rows)
                 let found = aliasApplied.rows
-                let priorSnapshot = store.passPlanHistory.first.flatMap {
-                    Date().timeIntervalSince($0.createdAt) < 24 * 3600 ? $0 : nil
+                let priorSnapshot = DutyExecutionSource.ownedHistory(store).first {
+                    DutyExecution.eligible(importedAt: $0.importedAt, now: Date())
                 }
                 let batchDiff = priorSnapshot.map {
                     PassPlanBatchDiff.compare(previous: $0.rows, current: found, layout: result.layout ?? $0.layout)
@@ -2911,6 +2957,8 @@ struct PassPlanView: View {
                         fromDeepSeek: fromDeepSeek,
                         rows: found,
                         layout: result.layout,
+                        importedAt: Date(),
+                        executionOwner: owner,
                         sourcePage: sourcePages.first,
                         sourcePages: sourcePages,
                         header: result.header,
@@ -2920,8 +2968,7 @@ struct PassPlanView: View {
                     deltaFilterOperators = nil
                     latestImportDiff = (batchDiff?.isEmpty == false) ? batchDiff : nil
                 }
-                store.savePassPlanSnapshot(sourceSummary: fromDeepSeek ? "DeepSeek识别" : (result.header != nil ? "拍照识别" : "表格导入"))
-                store.scheduleUpcomingPassRemindersNow()
+                DutyExecutionSource.persist(store, summary: fromDeepSeek ? "DeepSeek识别" : (result.header != nil ? "拍照识别" : "表格导入"))
                 refreshDerivedIfNeeded()
                 let snap = currentDerived
                 let doubtful = snap.grouped.doubtful
@@ -2991,6 +3038,7 @@ struct PassPlanView: View {
         store.passPlan.rows.remove(at: index)
         store.passPlan.changesRecordedAt = Date()
         if let name = resolved(row.station) { invalidateDelivery(name) }
+        DutyExecutionSource.persist(store)
     }
 
     // MARK: - 逐家发送（稳健前台自动跳下一家、零后台强关、零锁死）
@@ -3227,6 +3275,7 @@ struct PassPlanView: View {
         store.passPlan.rows = cleaned.rows
         store.passPlan.changesRecordedAt = Date()
         invalidateAllDelivery()
+        DutyExecutionSource.persist(store)
         ToastCenter.shared.show("已一键清理 \(cleaned.removedCount) 条完全重复计划", style: .success)
     }
 
@@ -3485,6 +3534,7 @@ struct PassPlanView: View {
         store.passPlan.changesRecordedAt = Date()
         if let old { invalidateDelivery(old) }
         invalidateDelivery(chosen.name)
+        DutyExecutionSource.persist(store)
         ToastCenter.shared.show("仅本批改为「\(chosen.name)」", style: .success)
     }
 

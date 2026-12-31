@@ -12,16 +12,33 @@ struct BackupView: View {
     @State private var verifying = false
     @State private var verifiedSummary: String?
     @State private var restoreRevision: Int?
+    @State private var settingsBeforeRestore: AppSettings?
+    @State private var recordsBeforeRestore: RecordsState?
     @State private var verifiedExport: String?
     @State private var showImporter = false
     @State private var confirmRestore: Data?
     @State private var restoreSummary = ""
     @State private var message: String?
 
+    @State private var encryptedExport: Data?
+    @State private var lockedBackup: Data?
+    @State private var openedBackup: Data?
+
     var body: some View {
         Form {
             Section {
                 if let backupURL {
+                    if store.canEdit {
+                        Button {
+                            guard store.canEdit, !store.persistenceBlocked, !store.recordsBlocked,
+                                  let bytes = try? store.backupData(), (try? BackupArchive(data: bytes)) != nil else {
+                                message = "请重新打开备份页并核对管理员权限。"
+                                return
+                            }
+                            encryptedExport = bytes
+                        } label: { Label("导出加密备份", systemImage: "lock.doc") }
+                        .accessibilityIdentifier("backup.encrypted")
+                    }
                     if let verifiedExport {
                         Label(verifiedExport, systemImage: "checkmark.shield")
                             .font(.footnote.monospacedDigit())
@@ -144,27 +161,32 @@ struct BackupView: View {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
-                    let data = try Data(contentsOf: url)
-                    let archive = try BackupArchive(data: data)
-                    let dates = archive.schedule.keys.sorted()
-                    let range: String
-                    if let first = dates.first, let last = dates.last {
-                        range = "\(first) 至 \(last)"
-                    } else { range = "个人排班为空" }
-                    let summary = "\(range) · 个人排班 \(dates.count) 天 · 全员表 \(archive.roster.count) 人。"
-                    if verifying {
-                        verifiedSummary = "试读通过 · " + summary + "本机数据未改动。"
-                        message = nil
+                    let meta = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                    guard meta.isRegularFile == true, let size = meta.fileSize, size <= 65 * 1024 * 1024 else {
+                        message = "请选择已下载的备份文件，大小应在 65 MB 以内。"
                         return
                     }
-                    restoreRevision = store.dataRevision
-                    restoreSummary = summary + "将替换本机设置与排班。"
-                    confirmRestore = data
+                    let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                    if data.starts(with: DutySealedFile.backup.header) {
+                        lockedBackup = data
+                    } else {
+                        inspectBackup(data)
+                    }
                 } catch {
                     message = "读取文件失败：\(error.localizedDescription)"
                 }
             case .failure(let error):
                 message = "打开文件失败：\(error.localizedDescription)"
+            }
+        }
+        .sheet(isPresented: Binding(get: { encryptedExport != nil }, set: { if !$0 { encryptedExport = nil } })) {
+            if let encryptedExport, store.canEdit { DutySecureExport(kind: .backup, bytes: encryptedExport) }
+        }
+        .sheet(isPresented: Binding(get: { lockedBackup != nil }, set: { if !$0 { lockedBackup = nil } }), onDismiss: {
+            if let data = openedBackup { openedBackup = nil; inspectBackup(data) }
+        }) {
+            if let lockedBackup, store.canEdit {
+                DutySecureOpen(kind: .backup, bytes: lockedBackup) { openedBackup = $0 }
             }
         }
         .confirmationDialog("用这个备份替换现在的设置和排班吗？",
@@ -173,6 +195,8 @@ struct BackupView: View {
             Button("恢复", role: .destructive) {
                 guard let data = confirmRestore else { return }
                 guard restoreRevision == store.dataRevision, store.canEdit,
+                      settingsBeforeRestore == store.settings, recordsBeforeRestore == store.records,
+                      !store.recordsBlocked,
                       !store.isSyncing, !store.persistenceBlocked else {
                     confirmRestore = nil
                     message = "权限、存储状态或本机班表有变化。请先核对，再重新选取备份。"
@@ -190,6 +214,31 @@ struct BackupView: View {
             }
         } message: {
             Text(restoreSummary)
+        }
+    }
+
+    private func inspectBackup(_ data: Data) {
+        guard store.canEdit else { message = "请以管理员身份核对备份。"; return }
+        do {
+            let archive = try BackupArchive(data: data)
+            let dates = archive.schedule.keys.sorted()
+            let range: String
+            if let first = dates.first, let last = dates.last {
+                range = "\(first) 至 \(last)"
+            } else { range = "个人排班为空" }
+            let summary = "\(range) · 个人排班 \(dates.count) 天 · 全员表 \(archive.roster.count) 人。"
+            if verifying {
+                verifiedSummary = "试读通过 · " + summary + "本机数据未改动。"
+                message = nil
+                return
+            }
+            restoreRevision = store.dataRevision
+            settingsBeforeRestore = store.settings
+            recordsBeforeRestore = store.records
+            restoreSummary = summary + "将替换本机设置与排班。"
+            confirmRestore = data
+        } catch {
+            message = "这份备份未通过校验，本机数据未改动。"
         }
     }
 }

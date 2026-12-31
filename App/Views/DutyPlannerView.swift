@@ -61,9 +61,8 @@ private struct DutyPlannerSession: View {
     }
 
     private func content(now: Date) -> some View {
-        let history = store.passPlanHistory.first?.id.uuidString ?? ""
-        let stamp = "\(store.passPlan.sourceID)-\(store.passPlan.revision)-\(store.passPlan.changesRecordedAt?.timeIntervalSince1970 ?? 0)-\(history)-\(DayKey(date: now, calendar: .app))-\(Calendar.app.timeZone.identifier)"
-        let refresh = store.passPlan.rows.isEmpty && !history.isEmpty ? Int(now.timeIntervalSince1970 / 60) : 0
+        let active = DutyExecutionSource.active(store, now: now)
+        let stamp = (active?.stamp ?? "none") + "-" + Calendar.app.timeZone.identifier
         let shifts = DutyPlannerSource.shifts(store: store, now: now)
         let stale = store.syncLooksBroken || store.pendingScheduleReview != nil || store.settings.syncState?.isFailure == true
         return ScrollView {
@@ -109,10 +108,8 @@ private struct DutyPlannerSession: View {
             .id(page)
         }
         .scrollDismissesKeyboard(.interactively)
-        .task(id: "\(stamp)-\(refresh)") {
-            if let known = loaded, known.stamp == stamp {
-                if !known.history || known.passes.batchDate.map({ now.timeIntervalSince($0) < 86_400 }) == true { return }
-            }
+        .task(id: stamp) {
+            if loaded?.stamp == stamp { return }
             let batch = DutyPlannerSource.batch(store: store, now: now)
             let calendar = Calendar.app
             let result = await Task.detached(priority: .utility) { batch.parsed(at: now, calendar: calendar) }.value
@@ -182,7 +179,7 @@ private struct DutyPlanTimeline: View {
             Toggle("仅看需核对的班次与圈次", isOn: $review)
                 .font(.subheadline).tint(DS.Palette.accent)
             if history {
-                Text("使用最近 24 小时内保存的历史批次，请核对原计划。").font(.footnote).foregroundStyle(DS.Palette.warning)
+                Text("已恢复本账号上次导入的有效批次。").font(.footnote).foregroundStyle(DS.Palette.warning)
             }
             if passes.missingStart > 0 {
                 Text("有 \(passes.missingStart) 条计划缺少可靠起始时间，未排入时间线。").font(.footnote).foregroundStyle(DS.Palette.warning)
@@ -194,6 +191,9 @@ private struct DutyPlanTimeline: View {
 
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         layout {
+            NavigationLink { DutyExecutionView() } label: {
+                Label("数传执行", systemImage: "checklist").frame(maxWidth: .infinity, minHeight: 44)
+            }
             NavigationLink { PassPlanView() } label: {
                 Label("数传计划", systemImage: "antenna.radiowaves.left.and.right").frame(maxWidth: .infinity, minHeight: 44)
             }

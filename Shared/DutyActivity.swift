@@ -21,6 +21,7 @@ struct DutyAttributes: ActivityAttributes {
         var nextPassStart: Date? = nil
         var nextPassEnd: Date? = nil
         var upcomingPassCount: Int? = nil
+        var passReference: String? = nil
 
         /// 「清单 2/5 · 下一项：巡检机房」「清单 5/5 全部做完」
         var tasksLine: String? {

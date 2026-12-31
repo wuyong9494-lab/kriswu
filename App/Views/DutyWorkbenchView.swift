@@ -57,7 +57,7 @@ struct DutyWorkbenchCard: View {
             }
             if !knownPasses.isEmpty {
                 ForEach(knownPasses) { pass in
-                    NavigationLink { PassPlanView() } label: {
+                    NavigationLink { DutyExecutionView() } label: {
                         DutyAgendaRow(time: timeLabel(pass.start, today: today),
                                       title: pass.start <= now ? "过境时段中" : "过境计划",
                                       detail: pass.satellite + " · " + pass.station)
@@ -168,6 +168,7 @@ struct DutyWorkbenchCard: View {
     }
 
     private func allPlanRecipientsConfirmed(in window: DutyWorkbench.Window) -> Bool {
+        guard DutyExecutionSource.active(store, now: now)?.id == store.passPlan.sourceID else { return false }
         let rules = store.settings.passPlanOperators.filter { !$0.name.isEmpty }
         let skipped = Set(store.settings.passPlanSkipped)
         let groups = PassPlan.grouped(store.passPlan.rows, rules: rules, batchRoutes: store.passPlan.batchRoutes)
@@ -297,7 +298,12 @@ struct DutyHandoffView: View {
     private var endDay: DayKey { DayKey(date: window.end, calendar: .app) }
 
     private var passPlanSnapshotForWindow: PassPlanBatchSnapshot? {
-        DutyAgenda.latestSnapshot(store.passPlanHistory, window: window, now: Date())
+        DutyAgenda.latestSnapshot(DutyExecutionSource.ownedHistory(store), window: window, now: Date())
+    }
+
+    private var currentPlan: PassPlanSession? {
+        guard DutyExecutionSource.active(store, now: Date())?.id == store.passPlan.sourceID else { return nil }
+        return store.passPlan
     }
 
     private var workLogHighlights: [String] {
@@ -325,7 +331,7 @@ struct DutyHandoffView: View {
         let tasks = store.taskEntries(on: window.day)
         let todo = tasks.filter { !store.isTaskDone($0, on: window.day) }.count
         let changes = DutyWorkbench.changes(store.rosterLog.filter { store.isMe($0.name) }, in: window, now: Date())
-        let edited = store.passPlan.changesRecordedAt.map { window.contains($0) && $0 <= Date() } == true
+        let edited = currentPlan?.changesRecordedAt.map { window.contains($0) && $0 <= Date() } == true
         return Section("交接核对") {
             LabeledContent("清单未完成", value: tasks.isEmpty ? "无清单" : "\(todo) 项")
             LabeledContent("未闭环故障", value: "\(incidentStore.openIncidents.count) 条")
@@ -382,7 +388,7 @@ struct DutyHandoffView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPassPlanHistory) {
-            PassPlanHistoryDiffView(currentRows: store.passPlan.rows, currentLayout: store.passPlan.layout)
+            PassPlanHistoryDiffView(currentRows: currentPlan?.rows ?? [], currentLayout: currentPlan?.layout, onlyOwned: true)
         }
         .task(id: "\(window.day.description)|\(personScope)") { loadMemo() }
         .task(id: memo) {
@@ -491,8 +497,8 @@ struct DutyHandoffView: View {
     private var planSection: some View {
         let now = Date()
         let changes = DutyWorkbench.changes(store.rosterLog.filter { store.isMe($0.name) }, in: window, now: now)
-        let edited = store.passPlan.changesRecordedAt.flatMap { window.contains($0) && $0 <= now ? $0 : nil }
-        let receipts = DutyWorkbench.confirmed(store.passPlan.confirmedReceipts, in: window, now: now)
+        let edited = currentPlan?.changesRecordedAt.flatMap { window.contains($0) && $0 <= now ? $0 : nil }
+        let receipts = DutyWorkbench.confirmed(currentPlan?.confirmedReceipts ?? [:], in: window, now: now)
         let persisted = passPlanSnapshotForWindow
         return Section {
             if let edited {
@@ -522,6 +528,9 @@ struct DutyHandoffView: View {
             }
             if !receipts.isEmpty {
                 Text("当前批次人工确认收到：" + receipts.joined(separator: "、"))
+            }
+            if window.contains(now), let batch = DutyExecutionSource.active(store, now: now) {
+                DutyExecutionHandover(window: window).id(batch.stamp)
             }
             NavigationLink("查看数传计划") { PassPlanView() }
             Button("查看数传历史与变更对比") { showingPassPlanHistory = true }
@@ -652,7 +661,7 @@ struct DutyHandoffView: View {
         let workLogSummary = WorkLogStore.shared.handoverSummary(for: window.day, store: store, window: window)
         let passSummary: String? = {
             let now = Date()
-            if !store.passPlan.rows.isEmpty, let edit = store.passPlan.changesRecordedAt,
+            if let plan = currentPlan, !plan.rows.isEmpty, let edit = plan.changesRecordedAt,
                window.contains(edit), edit <= now {
                 let sendable = store.passPlan.rows.filter { !PassPlan.isExcludedFromSending($0) }.count
                 let confirmed = DutyWorkbench.confirmed(store.passPlan.confirmedReceipts, in: window, now: now).count
@@ -682,6 +691,9 @@ struct DutyHandoffView: View {
             passPlanSummary: passSummary
         )
         var brief = DutyIntelligenceEngine.buildWeChatHandoverBrief(input)
+        if let summary = DutyExecutionSource.handover(store, from: window.start, until: window.end, now: Date()) {
+            brief += "\n" + summary
+        }
         if let changes = shiftChangesText { brief += "\n" + changes }
         return brief
     }

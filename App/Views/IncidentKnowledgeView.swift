@@ -9,6 +9,7 @@ struct IncidentKnowledgeView: View {
     @State private var query = ""
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var statusFilter: DutyIncident.Status? = nil
+    @State private var categoryFilter: DutyIncident.Category?
     @State private var editingTarget: EditorTarget?
 
     private struct EditorTarget: Identifiable {
@@ -19,12 +20,22 @@ struct IncidentKnowledgeView: View {
     }
 
     private var filtered: [DutyIncident] {
-        IncidentKnowledgeMatcher.search(query, status: statusFilter, in: incidents.incidents)
+        let matches = IncidentKnowledgeMatcher.search(query, status: statusFilter, in: incidents.incidents)
+        guard let categoryFilter else { return matches }
+        return matches.filter { $0.category == categoryFilter }
     }
 
     var body: some View {
         List {
             Section {
+                if !incidents.incidents.isEmpty {
+                    Picker("记录类别", selection: $categoryFilter) {
+                        Text("全部类别").tag(nil as DutyIncident.Category?)
+                        ForEach(DutyIncident.Category.allCases) { category in
+                            Text(category.title).tag(Optional(category))
+                        }
+                    }
+                }
                 let layout = textSize >= .xLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                     : AnyLayout(HStackLayout(spacing: 6))
                 layout {
@@ -33,6 +44,8 @@ struct IncidentKnowledgeView: View {
                     statusChip(title: "已闭环", target: .resolved)
                 }
                 .padding(.vertical, 2)
+            } footer: {
+                Text("状态来自本机手动登记。")
             }
 
             if filtered.isEmpty {
@@ -45,7 +58,7 @@ struct IncidentKnowledgeView: View {
                             : "试试其他关键词，或切换处理状态。"
                     )
                     if !incidents.incidents.isEmpty {
-                        Button("清除筛选") { statusFilter = nil; query = "" }
+                        Button("清除筛选") { categoryFilter = nil; statusFilter = nil; query = "" }
                     }
                 }
             } else {
@@ -57,7 +70,7 @@ struct IncidentKnowledgeView: View {
                             incidentRow(item)
                         }
                         .buttonStyle(.plain)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
                                 incidents.delete(id: item.id)
                             } label: {

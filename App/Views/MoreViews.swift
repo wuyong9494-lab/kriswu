@@ -94,13 +94,13 @@ struct TaskChecklistCard: View {
                 }
 
                 if entries.isEmpty {
-                    Text("暂无待办")
+                    Text("未读取到组别清单，可添加本班待办。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(groupOrder, id: \.self) { group in
-                        if groupOrder.count > 1 {
-                            Text(group)
+                        if !group.isEmpty {
+                            Text(group == AppStore.personalTaskGroup ? "本班自建" : "\(group) · 组别说明")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 2)

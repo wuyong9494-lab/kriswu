@@ -155,6 +155,7 @@ struct CalendarView: View {
                         onOpenEditor: { editing = selectedDay }
                     )
 
+                    DutyCalendarIndex(days: monthDays, selected: selectedDay, select: select)
                     MonthSummary(days: monthDays, isWeek: mode == .week, selectedShiftName: $highlightShiftName)
                 }
                 .padding(DS.Space.m)

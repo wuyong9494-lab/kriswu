@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Takes only the local roster, checklist and the current (or latest recent) batch.
+/// Takes only the local roster, checklist and the active, account-bound batch.
 /// No model, remote request, chat record, incident or locked work-log access.
 @MainActor
 enum DutyPlannerSource {
@@ -17,16 +17,8 @@ enum DutyPlannerSource {
 
     static func batch(store: AppStore, now: Date) -> Batch {
         let empty = Batch(rows: [], date: nil, history: false)
-        guard !AppAccountManager.shared.isExternalRestricted else { return empty }
-        let current = store.passPlan
-        if !current.rows.isEmpty {
-            let date = current.changesRecordedAt ?? store.passPlanHistory.first { $0.rows == current.rows }?.createdAt
-            return Batch(rows: current.rows, date: date, history: false)
-        }
-        // Do not resurrect a previous day's plan as a current schedule.
-        guard let recent = store.passPlanHistory.filter({ $0.createdAt <= now }).max(by: { $0.createdAt < $1.createdAt }),
-              now.timeIntervalSince(recent.createdAt) < 86_400 else { return empty }
-        return Batch(rows: recent.rows, date: recent.createdAt, history: true)
+        guard let batch = DutyExecutionSource.active(store, now: now) else { return empty }
+        return Batch(rows: batch.rows, date: batch.importedAt, history: batch.restored)
     }
 
     static func shift(store: AppStore, day: DayKey) -> DutyPlanner.Shift? {

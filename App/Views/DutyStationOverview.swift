@@ -171,6 +171,8 @@ struct DutyStationOverview: View {
     private struct PositionEditor: View {
         @Environment(\.dismiss) private var dismiss
         @EnvironmentObject private var store: AppStore
+        private enum Field { case latitude, longitude }
+        @FocusState private var field: Field?
         @State private var latitude: String
         @State private var longitude: String
         @State private var error: String?
@@ -188,7 +190,13 @@ struct DutyStationOverview: View {
                 Form {
                     Section {
                         TextField("纬度（−90 至 90）", text: $latitude)
+                            .focused($field, equals: .latitude)
+                            .submitLabel(.next).onSubmit { field = .longitude }
+                            .accessibilityIdentifier("station.position.latitude")
                         TextField("经度（−180 至 180）", text: $longitude)
+                            .focused($field, equals: .longitude)
+                            .submitLabel(.done).onSubmit { field = nil }
+                            .accessibilityIdentifier("station.position.longitude")
                     } header: {
                         Text(station.rule.name)
                     } footer: {
@@ -203,11 +211,18 @@ struct DutyStationOverview: View {
                             }
                     }
                 }
+                .appList()
                 .navigationTitle("编辑位置")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) { Button("保存") { save(remove: false) } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") { field = nil; save(remove: false) }.accessibilityIdentifier("station.position.save")
+                    }
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("收起键盘") { field = nil }
+                    }
                 }
             }
         }

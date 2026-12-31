@@ -210,6 +210,48 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertFalse(app.webViews.firstMatch.exists)
     }
 
+    func testExecutionAndArchiveRespectSourceAvailability() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let execution = app.buttons["today.sources.execution"]
+        scrollToDutyControl(execution, in: app)
+        XCTAssertTrue(execution.isHittable)
+        let home = XCTAttachment(screenshot: app.screenshot())
+        home.name = "duty-sources"
+        home.lifetime = .keepAlways
+        add(home)
+        execution.tap()
+        let page = app.navigationBars["数传执行"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["导入数传计划"].exists)
+        XCTAssertFalse(app.buttons["执行记录"].exists)
+        page.buttons.firstMatch.tap()
+        let tab = app.buttons["app.tab.统计"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 8))
+        tab.tap()
+        let reports = app.buttons["stats.toolbar.reports"]
+        XCTAssertTrue(reports.waitForExistence(timeout: 8))
+        reports.tap()
+        XCTAssertTrue(app.navigationBars["工作档案"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["duty.report.compose"].exists)
+        XCTAssertFalse(app.buttons["duty.report.export"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "duty-report-access"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testDeviceAndRecoveryFromDirectory() {
+        review([("跨设备清单", "跨设备清单"), ("备份与恢复", "备份与恢复")]) { feature, app in
+            if feature == "跨设备清单" {
+                XCTAssertFalse(app.buttons["发送本机清单"].exists)
+                XCTAssertFalse(app.buttons["接收另一台设备的清单"].exists)
+            } else {
+                XCTAssertTrue(app.buttons["backup.verifyOnly"].waitForExistence(timeout: 10))
+            }
+        }
+    }
+
     func testTodayGamesVisibleWithoutScrolling() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }

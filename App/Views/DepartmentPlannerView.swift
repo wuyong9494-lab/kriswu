@@ -226,14 +226,22 @@ struct SatOpsLoginForm: View {
                     }
                 }
             } header: {
-                Text(account.changingPassword ? "首次登录需修改密码" : "部门账号 · satops.jl1.cn")
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(account.changingPassword ? "首次登录需修改密码" : changing ? "更新部门密码" : "登录部门账号",
+                          systemImage: changing ? "key" : "person.crop.circle")
+                        .font(.title3.bold()).foregroundStyle(DS.Palette.textPrimary)
+                    Text("satops.jl1.cn").font(.subheadline.monospaced()).textCase(nil)
+                }.padding(.vertical, 6)
             }
             .disabled(account.busy)
             Section {
                 Toggle("我已连接可信的部门网络", isOn: $trustedNetwork)
                     .disabled(account.busy)
             } footer: {
-                Text("部门服务使用 HTTP，密码和周报内容传输时未加密。请勿在公共网络使用。密码不会保存到本机。")
+                Label("部门服务使用 HTTP，密码和周报内容传输时未加密。请勿在公共网络使用。密码不会保存到本机。",
+                      systemImage: "exclamationmark.shield")
+                    .foregroundStyle(DS.Palette.warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let error = account.error {
                 Section { AppErrorBannerCard(message: error).accessibilityIdentifier("department.error") }
@@ -246,6 +254,7 @@ struct SatOpsLoginForm: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(!canSubmit)
                 .accessibilityIdentifier("department.submit")
                 if account.changingPassword {
@@ -253,6 +262,7 @@ struct SatOpsLoginForm: View {
                 }
             }
         }
+        .appList()
         .navigationTitle(changing ? "修改密码" : "部门周工作台")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)

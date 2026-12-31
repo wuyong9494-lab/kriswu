@@ -37,6 +37,15 @@ struct DepartmentToolDetail: View {
         let online = revision.state == .online
         return List {
             summary(tool, revision)
+            if DepartmentToolProgress.recognizes(revision.form) {
+                Section {
+                    NavigationLink {
+                        DepartmentToolProgressView(desk: desk, id: id, version: revision.id)
+                    } label: {
+                        Label("查看演练进度与待审批", systemImage: "chart.bar").font(.headline)
+                    }.accessibilityIdentifier("weekly.tools.progress.view")
+                } footer: { Text("仅模拟数据。演练结果不写入部门工作台。") }
+            }
             if revision.open {
                 Section {
                     NavigationLink {
@@ -44,6 +53,13 @@ struct DepartmentToolDetail: View {
                     } label: {
                         Label("本机登记", systemImage: "square.and.pencil").foregroundStyle(HoursInk.accent)
                     }
+                    #if HOURS_CLOUDBASE_TRIAL
+                    if revision.state == .local {
+                        Button { publication = true } label: {
+                            Label("创建微信测试链接", systemImage: "link")
+                        }
+                    }
+                    #endif
                     if let url = desk.link(revision) {
                         ShareLink(item: url, subject: Text(revision.form.title), message: Text("仅测试，请使用模拟数据")) {
                             Label("分享微信测试链接", systemImage: "square.and.arrow.up")
@@ -201,13 +217,6 @@ struct DepartmentToolDetail: View {
 
     private func collection(_ revision: DepartmentToolRevision) -> some View {
         Section {
-            #if HOURS_CLOUDBASE_TRIAL
-            if revision.state == .local {
-                Button { publication = true } label: {
-                    Label("创建微信测试链接", systemImage: "link")
-                }
-            }
-            #endif
             Button { export(revision, excel: false) } label: {
                 Label("分享离线空表", systemImage: "doc.badge.arrow.up")
             }

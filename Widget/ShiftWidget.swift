@@ -223,6 +223,17 @@ struct ShiftWidgetBundle: WidgetBundle {
 
 /// 值遥测时锁屏和灵动岛上的倒计时 2.0：SF Symbol 徽章、进度条、灵动岛 isStale 态、iOS 17+ 锁屏一键勾清单
 struct DutyLiveActivity: Widget {
+    // ActivityKit may retain the shift after an individual pass has ended.
+    // Require the same live batch without expiring the whole shift countdown.
+    private func showsPass(_ state: DutyAttributes.ContentState) -> Bool {
+        let now = Date()
+        guard !WidgetStore.isExternalRestricted, let id = state.passReference,
+              let end = state.nextPassEnd, end > now,
+              let shared = WidgetStore.load(), shared.passReference == id,
+              shared.hasValidPassBatch(at: now) else { return false }
+        return shared.passWindows?.contains { $0.start == state.nextPassStart && $0.end == end } == true
+    }
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DutyAttributes.self) { context in
             let range = context.state.start...max(context.state.start, context.state.end)
@@ -262,7 +273,7 @@ struct DutyLiveActivity: Widget {
                     ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
                         .tint(accent)
                 }
-                if !context.isStale, let sat = context.state.nextPassSatellite {
+                if !context.isStale, let sat = context.state.nextPassSatellite, showsPass(context.state) {
                     HStack(spacing: 6) {
                         if let link = URL(string: "shiftreminder://duty-plan"), !WidgetStore.isExternalRestricted {
                             Link(destination: link) {
@@ -281,7 +292,7 @@ struct DutyLiveActivity: Widget {
                                     .font(.caption.monospacedDigit().weight(.bold))
                                     .foregroundStyle(accent)
                             } else {
-                                Text("过境中")
+                                Text("计划时段")
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(accent)
                             }
@@ -348,7 +359,7 @@ struct DutyLiveActivity: Widget {
                             ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
                                 .tint(accent)
                         }
-                        if !context.isStale, let sat = context.state.nextPassSatellite {
+                        if !context.isStale, let sat = context.state.nextPassSatellite, showsPass(context.state) {
                             HStack(spacing: 5) {
                                 Image(systemName: "paperplane.fill").font(.caption2).foregroundStyle(accent)
                                 Text(WidgetStore.showsLockDetails ? "\(sat) · \(context.state.nextPassStation ?? "")" : "下次过境").privacySensitive(WidgetStore.showsLockDetails)
@@ -362,7 +373,7 @@ struct DutyLiveActivity: Widget {
                                             .font(.caption.monospacedDigit().weight(.bold))
                                             .foregroundStyle(accent)
                                     } else {
-                                        Text("过境中").font(.caption2.weight(.bold)).foregroundStyle(accent)
+                                        Text("计划时段").font(.caption2.weight(.bold)).foregroundStyle(accent)
                                     }
                                 }
                             }

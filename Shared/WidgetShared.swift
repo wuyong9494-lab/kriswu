@@ -43,6 +43,15 @@ struct WidgetSnapshot: Codable {
     /// 每天谁值遥测（yyyy-MM-dd → 「张三、李四」），给「谁值遥测」小组件用
     var teamDuty: [String: String]? = nil
     var passWindows: [WidgetPassWindow]? = nil
+    // Only a random batch identifier and absolute times cross into the app group.
+    // A task toggle or unrelated roster refresh must never renew an old plan.
+    var passReference: String? = nil
+    var passExpiresAt: Date? = nil
+
+    func hasValidPassBatch(at date: Date) -> Bool {
+        guard let expiry = passExpiresAt, passReference != nil else { return false }
+        return updated <= date && date < expiry && date >= expiry.addingTimeInterval(-86_400)
+    }
 }
 
 enum WidgetStore {

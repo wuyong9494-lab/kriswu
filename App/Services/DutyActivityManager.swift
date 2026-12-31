@@ -47,11 +47,13 @@ enum DutyActivityManager {
         let tasks = AppStore.shared.liveTaskRecord(on: day)
         let nextEntry = AppStore.shared.nextUndoneTaskEntry(on: day)
         // 下一圈待执行/进行中过境计划（排除 test 行，仅展示未来或进行中圈次）
+        let batch = DutyExecutionSource.active(AppStore.shared, now: now)
+        let shiftEnd = next.date(calendar: cal, hour: handover.hour, minute: handover.minute)
         let upcoming = PassPlanSchedule.extractUpcomingPasses(
-            from: AppStore.shared.activeOrRecentPassPlanRows(),
+            from: AppStore.shared.activeOrRecentPassPlanRows(now: now),
             referenceDate: now,
             calendar: cal
-        )
+        ).filter { $0.start < shiftEnd }
         let nextPass = upcoming.first
         return Target(day: day, post: matcher.displayName(schedule[day] ?? "遥测"),
                       state: .init(start: day.date(calendar: cal, hour: handover.hour, minute: handover.minute),
@@ -63,7 +65,8 @@ enum DutyActivityManager {
                                    nextPassStation: nextPass?.station,
                                    nextPassStart: nextPass?.start,
                                    nextPassEnd: nextPass?.end,
-                                   upcomingPassCount: upcoming.isEmpty ? nil : upcoming.count))
+                                   upcomingPassCount: upcoming.isEmpty ? nil : upcoming.count,
+                                   passReference: batch?.passReference))
     }
 
     private static let shownDayKey = "dutyActivityShownDay"

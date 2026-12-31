@@ -65,7 +65,8 @@ public enum DutyPlanner {
         let anchor = batchDate.flatMap { $0 <= now ? $0 : nil }
         var events = [Pass](), missing = 0
         for (index, row) in rows.enumerated() where !PassPlan.isExcludedFromSending(row) {
-            if ["取消", "已取消", "作废", "已作废", "cancelled", "canceled"].contains(row.status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) {
+            if ["取消", "已取消", "作废", "已作废", "已撤销", "撤销", "过期", "已过期", "失效", "已失效",
+                "cancelled", "canceled", "expired", "revoked"].contains(row.status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) {
                 continue
             }
             guard let start = timestamp(row.start, anchor: anchor ?? now, allowClock: anchor != nil, calendar: calendar) else {
@@ -204,25 +205,28 @@ public enum DutyPlanner {
         return Trial(changes: changes, warnings: warnings)
     }
 
-    public static func draft(shift: Shift, next: Shift?, passes: Passes, now: Date, calendar: Calendar = .dayMath) -> String {
+    public static func draft(shift: Shift, next: Shift?, passes: Passes, now: Date, calendar: Calendar = .dayMath,
+                             execution: String? = nil) -> String {
         let upcoming = passes.between(max(now, shift.start), shift.end)
         let conflicts = upcoming.filter { !$0.overlaps.isEmpty }
         let tasks = shift.todo.isEmpty ? (shift.done == 0 ? "未取得任务清单" : "清单已全部勾选") : shift.todo.joined(separator: "、")
         var lines = ["\(shift.day) 值班交接", "本班遥测  \(shift.coverage)", "下一班  \(next?.coverage ?? "待核对")",
                      "已勾选 \(shift.done) 项  ·  待办  \(tasks)"]
         if !shift.contradictions.isEmpty { lines.append("出勤与休假记录重叠  " + shift.contradictions.joined(separator: "、")) }
-        if now >= shift.end {
+        if let execution, now >= shift.start, now < shift.end {
+            lines.append(execution)
+        } else if now >= shift.end {
             lines.append("班次已结束，请核对当时的数传计划与回执")
         } else {
             lines.append(upcoming.isEmpty ? "本班剩余时段未见已载入的数传计划" : "本班余下数传计划 \(upcoming.count) 圈，重叠待核 \(conflicts.count) 圈")
         }
-        for pass in upcoming.prefix(4) {
+        for pass in upcoming.prefix(execution == nil ? 4 : 0) {
             let date = DayKey(date: pass.start, calendar: calendar)
             let time = ClockTime(hour: calendar.component(.hour, from: pass.start), minute: calendar.component(.minute, from: pass.start))
             let notes = pass.end == nil ? "时间待核" : pass.overlaps.sorted().joined(separator: "、")
             lines.append("\(date.month)/\(date.day) \(time.text)  \(pass.title)" + (notes.isEmpty ? "" : "（\(notes)）"))
         }
-        if upcoming.count > 4 { lines.append("其余 \(upcoming.count - 4) 圈请查看数传计划") }
+        if execution == nil, upcoming.count > 4 { lines.append("其余 \(upcoming.count - 4) 圈请查看数传计划") }
         if now < shift.end, passes.missingStart > 0 { lines.append("另有 \(passes.missingStart) 条时间不明，请核原表") }
         lines.append("异常与补充  待交班人确认")
         return lines.joined(separator: "\n")

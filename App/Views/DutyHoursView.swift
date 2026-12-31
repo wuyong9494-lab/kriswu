@@ -567,6 +567,7 @@ struct DutyHoursView: View {
 
     @State private var showIdentity = false
     @State private var viewingHistory = false
+    @State private var taskSearch = ""
     @State private var historyMonth: String?
     @State private var pickerMonth: String?
     @State private var removingHistory: DutyHoursSavedHistory?
@@ -602,6 +603,32 @@ struct DutyHoursView: View {
     }
 
     @Environment(\.dynamicTypeSize) private var textSize
+    private var matchingTasks: [DutyHoursCollection] {
+        let term = taskSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return desk.tasks }
+        return desk.tasks.filter { task in
+            ([task.originalName, task.invitationPeriod, task.collectionState] + task.months.map(\.key))
+                .contains { $0.localizedStandardContains(term) }
+        }
+    }
+
+    private var taskSearchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(HoursInk.muted)
+            TextField("搜索月份、原表或状态", text: $taskSearch)
+                .autocorrectionDisabled().submitLabel(.search)
+                .accessibilityIdentifier("hours.index.search")
+            if !taskSearch.isEmpty {
+                Button { taskSearch = "" } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                }.buttonStyle(.borderless).accessibilityLabel("清除任务搜索")
+            }
+        }
+        .frame(minHeight: 46).padding(.horizontal, 12)
+        .background(HoursInk.wash, in: RoundedRectangle(cornerRadius: 14))
+        .hoursRow(20, vertical: 6)
+    }
+
     private var index: some View {
         List {
             VStack(alignment: .leading, spacing: 12) {
@@ -670,6 +697,7 @@ struct DutyHoursView: View {
             #if HOURS_CLOUDBASE_TRIAL
             if !desk.busy && (desk.legacy || DutyHoursFiles.hasLegacyDirectory(for: department) || (viewingHistory && WuMindIdentityPolicy.isWallet(WuMindStore.shared.managedAccountID))) {
                 Button {
+                    taskSearch = ""
                     desk.legacy.toggle()
                     desk.invalidate()
                     viewingHistory = false
@@ -713,7 +741,13 @@ struct DutyHoursView: View {
                         .accessibilityIdentifier("hours.import.next")
                         .hoursRow(20, vertical: 4)
                     }
-                    ForEach(desk.tasks) { task in taskRow(task, month: nil) }
+                    if desk.tasks.count > 1 || !taskSearch.isEmpty { taskSearchField }
+                    let matches = matchingTasks
+                    if matches.isEmpty && !taskSearch.isEmpty {
+                        Button("没有匹配的任务，清除搜索") { taskSearch = "" }
+                            .frame(minHeight: 44).hoursRow(20, vertical: 8)
+                    }
+                    ForEach(matches) { task in taskRow(task, month: nil) }
                 }
             }
             #if HOURS_CLOUDBASE_TRIAL
@@ -755,6 +789,9 @@ struct DutyHoursView: View {
             }
         }
         .listStyle(.plain)
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: viewingHistory) { _ in taskSearch = "" }
+        .onChange(of: desk.session) { _ in taskSearch = "" }
         .scrollContentBackground(.hidden)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if desk.loaded && !desk.legacy {
@@ -867,7 +904,11 @@ struct DutyHoursView: View {
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     Text(task.invitationPeriod + "工时填报").font(.headline)
-                    Text(task.originalName).font(.caption).foregroundStyle(HoursInk.muted)
+                    Text(task.originalName).font(.footnote).foregroundStyle(HoursInk.muted)
+                    if !task.closed && !task.expired && task.status != nil {
+                        Label(task.deadline.formatted(date: .abbreviated, time: .shortened) + " 截止", systemImage: "clock")
+                            .font(.footnote.monospacedDigit()).foregroundStyle(HoursInk.muted)
+                    }
                     #if HOURS_CLOUDBASE_TRIAL
                     Text(task.expired ? "本机记录" : task.awaitingTransfer ? "待核对腾讯云" : "腾讯云收表")
                         .font(.caption.weight(.medium)).foregroundStyle(HoursInk.muted)

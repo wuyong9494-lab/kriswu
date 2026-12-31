@@ -78,6 +78,7 @@ extension AppStore {
     func scheduleUpcomingPassRemindersNow() {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            self.updateWidget()
             await self.scheduleUpcomingPassReminders()
             if self.role != .manager {
                 DutyActivityManager.update(schedule: self.mySchedule, matcher: self.matcher, enabled: self.settings.liveActivity)
@@ -85,14 +86,36 @@ extension AppStore {
         }
     }
 
+    // Serialize edits, clear, sign-out and full reschedules. The notification
+    // service replaces all pass IDs, so concurrent writes could revive old ones.
+    private static var passScheduleTask: Task<Void, Never>?
+    private static var passScheduleRequested = false
+
     func scheduleUpcomingPassReminders() async {
-        guard settings.passUpcomingReminder, !Self.isDemo, role != .manager else {
+        Self.passScheduleRequested = true
+        if let running = Self.passScheduleTask { await running.value; return }
+        let work = Task { @MainActor [weak self] in
+            defer { Self.passScheduleTask = nil }
+            while let self, Self.passScheduleRequested {
+                Self.passScheduleRequested = false
+                await self.schedulePassBatchOnce()
+            }
+        }
+        Self.passScheduleTask = work
+        await work.value
+    }
+
+    private func schedulePassBatchOnce() async {
+        guard settings.passUpcomingReminder, !Self.isDemo, role != .manager,
+              !AppAccountManager.shared.isExternalRestricted else {
             await NotificationService.scheduleUpcomingPassReminders([], calendar: .app)
             return
         }
+        let now = Date()
+        let source = DutyExecutionSource.active(self, now: now)?.stamp
         let passes = PassPlanSchedule.extractUpcomingPasses(
-            from: activeOrRecentPassPlanRows(),
-            referenceDate: Date(),
+            from: activeOrRecentPassPlanRows(now: now),
+            referenceDate: now,
             calendar: .app
         )
         let planned = NotificationPlanner.planUpcomingPassReminders(
@@ -107,6 +130,9 @@ extension AppStore {
             timeSensitive: settings.dutyTimeSensitive,
             calendar: .app
         )
+        if source != DutyExecutionSource.active(self, now: Date())?.stamp {
+            Self.passScheduleRequested = true
+        }
     }
 
     private func performTaskDeadlineScheduleOnce() async {
@@ -334,16 +360,19 @@ extension AppStore {
             + widgetTasks(for: today.adding(days: 1))
         )
         // Only share dates. Satellite, station, operator and orbit stay inside the app.
-        let windows = PassPlanSchedule.extractUpcomingPasses(from: activeOrRecentPassPlanRows(),
-            referenceDate: Date(), calendar: .app).prefix(12).map { WidgetPassWindow(start: $0.start, end: $0.end) }
-        WidgetStore.save(WidgetSnapshot(days: days, updated: Date(),
+        let now = Date()
+        let batch = DutyExecutionSource.active(self, now: now)
+        let windows = PassPlanSchedule.extractUpcomingPasses(from: activeOrRecentPassPlanRows(now: now),
+            referenceDate: now, calendar: .app).prefix(12).map { WidgetPassWindow(start: $0.start, end: $0.end) }
+        WidgetStore.save(WidgetSnapshot(days: days, updated: now,
                                         tasks: exportedTasks,
                                         nextDuty: turn?.day?.description, nextDutyPredicted: turn.map { !$0.scheduled },
                                         nextDutyAhead: turn?.ahead, nextDutyLine: turn?.line,
                                         lastSync: settings.lastSync,
                                         restBalance: myRosterName.flatMap { settings.restBalance[$0] },
                                         teamDuty: teamDutyForWidget(from: today),
-                                        passWindows: windows))
+                                        passWindows: windows, passReference: batch?.passReference,
+                                        passExpiresAt: batch?.expiresAt))
     }
 
     /// 昨天到 8 天后，每天谁值遥测（覆盖第 7 天 timeline 条目显示的「明天」即第 8 天）

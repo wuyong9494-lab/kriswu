@@ -12,27 +12,39 @@ struct PassPlanHistoryDiffView: View {
     var onLoadSnapshot: ((PassPlanBatchSnapshot) -> Void)? = nil
     var onApplyDeltaFilter: ((PassPlanBatchDiff, Set<String>) -> Void)? = nil
 
+    var onlyOwned = false
+    var preferredBaselineID: UUID?
+
     @State private var tab = 0
     @State private var selectedBaselineID: UUID?
+
+    private var visibleHistory: [PassPlanBatchSnapshot] {
+        guard !AppAccountManager.shared.isExternalRestricted else { return [] }
+        if onlyOwned { return DutyExecutionSource.ownedHistory(store) }
+        let scope = DutyPlannerDrafts.scope(store)
+        return store.passPlanHistory.filter { $0.executionOwner == nil || $0.executionOwner == scope }
+    }
 
     private var rules: [PassPlan.OperatorRule] {
         store.settings.passPlanOperators.filter { !$0.name.isEmpty }
     }
 
     private var activeBaseline: PassPlanBatchSnapshot? {
-        if let id = selectedBaselineID, let match = store.passPlanHistory.first(where: { $0.id == id }) {
+        if let id = selectedBaselineID, let match = visibleHistory.first(where: { $0.id == id }) {
             return match
         }
+        if let id = preferredBaselineID, let match = visibleHistory.first(where: { $0.id == id }) { return match }
+        if onlyOwned && !currentRows.isEmpty { return nil }
         // 默认优先找与当前批次内容不同的最近一次历史批次
         if !currentRows.isEmpty {
-            return store.passPlanHistory.first(where: { $0.rows != currentRows }) ?? store.passPlanHistory.first
+            return visibleHistory.first(where: { $0.rows != currentRows }) ?? visibleHistory.first
         }
-        return store.passPlanHistory.count > 1 ? store.passPlanHistory[1] : store.passPlanHistory.first
+        return visibleHistory.count > 1 ? visibleHistory[1] : visibleHistory.first
     }
 
     private var activeCurrentRows: [PassPlanRow] {
         if !currentRows.isEmpty { return currentRows }
-        return store.passPlanHistory.first?.rows ?? []
+        return visibleHistory.first?.rows ?? []
     }
 
     private var diff: PassPlanBatchDiff? {
@@ -93,7 +105,7 @@ struct PassPlanHistoryDiffView: View {
                             get: { selectedBaselineID ?? baseline.id },
                             set: { selectedBaselineID = $0 }
                         )) {
-                            ForEach(store.passPlanHistory) { snap in
+                            ForEach(visibleHistory) { snap in
                                 Text("\(snap.label)（\(snap.sendableCount)条）").tag(snap.id)
                             }
                         }
@@ -128,6 +140,7 @@ struct PassPlanHistoryDiffView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
+                        .disabled(sortedOps.isEmpty)
 
                         if let onApplyDeltaFilter, !sortedOps.isEmpty {
                             Button {
@@ -161,7 +174,7 @@ struct PassPlanHistoryDiffView: View {
                                 badge: "~",
                                 color: DS.Palette.warning,
                                 row: item.after,
-                                detail: "改动：\(item.changedFields.joined(separator: "、"))（原 \(item.before.station) \(item.before.start)）"
+                                detail: comparisonDetail(item)
                             )
                         }
                     }
@@ -202,6 +215,15 @@ struct PassPlanHistoryDiffView: View {
         .background(DS.Palette.cardElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
+    private func comparisonDetail(_ item: PassPlanBatchDiff.ModifiedRow) -> String {
+        func describe(_ row: PassPlanRow) -> String {
+            [row.satellite, row.satelliteID, row.station, row.orbit, row.start, row.end, row.status, row.info]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        return "改动 " + item.changedFields.joined(separator: "、") +
+            "\n原  " + describe(item.before) + "\n现  " + describe(item.after)
+    }
+
     private func diffRowView(badge: String, color: Color, row: PassPlanRow, detail: String?) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(badge)
@@ -230,7 +252,7 @@ struct PassPlanHistoryDiffView: View {
 
     private var historyTab: some View {
         List {
-            if store.passPlanHistory.isEmpty {
+            if visibleHistory.isEmpty {
                 Section {
                     Text("还没有保存过历史批次。每次导入识别完成后会自动存档（最多保留最近 20 批）。")
                         .font(.subheadline)
@@ -238,7 +260,7 @@ struct PassPlanHistoryDiffView: View {
                 }
             } else {
                 Section {
-                    ForEach(store.passPlanHistory) { snap in
+                    ForEach(visibleHistory) { snap in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(snap.label).font(.subheadline.weight(.semibold))
@@ -246,6 +268,9 @@ struct PassPlanHistoryDiffView: View {
                                 Text("\(snap.sendableCount) 条可发")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
+                            }
+                            if snap.executionOwner == nil {
+                                Text("旧版或未绑定归档 · 仅供手动核对").font(.caption).foregroundStyle(.secondary)
                             }
                             HStack(spacing: 12) {
                                 Text(snap.createdAt.formatted(date: .abbreviated, time: .shortened))
@@ -278,7 +303,10 @@ struct PassPlanHistoryDiffView: View {
                         .padding(.vertical, 4)
                     }
                     .onDelete { offsets in
-                        store.passPlanHistory.remove(atOffsets: offsets)
+                        let rows = visibleHistory
+                        let ids = Set(offsets.compactMap { rows.indices.contains($0) ? rows[$0].id : nil })
+                        store.passPlanHistory.removeAll { ids.contains($0.id) }
+                        store.scheduleUpcomingPassRemindersNow()
                     }
                 } header: {
                     Text("最近保存的批次（最多 20 批）")

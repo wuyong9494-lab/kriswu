@@ -85,6 +85,7 @@ struct WorkLogView: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showGuide = false
     @State private var filter: WorkLogEntry.Kind?
+    @State private var unfinishedOnly = false
     @State private var pendingDelete: [WorkLogEntry] = []
     @State private var sharing: ShareBundle?
 
@@ -191,12 +192,21 @@ struct WorkLogView: View {
         let taskDays: [DayKey] = filter != nil ? [] : history.compactMap { key, record -> DayKey? in
             query.isEmpty || record.matches(query) ? DayKey(string: key) : nil
         }
-        let days = Set(groups.keys).union(taskDays).sorted(by: >)
+        let allDays = Set(groups.keys).union(taskDays)
+        let days = allDays.filter { day in
+            !unfinishedOnly || history[day.description]?.todo.isEmpty == false
+        }.sorted(by: >)
         return List {
-            if filter != nil || !query.isEmpty {
+            if !history.isEmpty || unfinishedOnly {
                 Section {
-                    LabeledContent(filter?.title ?? "全部类型", value: "\(shown.count) 条留痕 · \(days.count) 天")
-                    Button("清除搜索与筛选") { filter = nil; query = "" }
+                    Toggle("仅看存档中有未完事项的日期", isOn: $unfinishedOnly)
+                }
+            }
+            if filter != nil || !query.isEmpty || unfinishedOnly {
+                Section {
+                    let count = days.reduce(0) { $0 + (groups[$1]?.count ?? 0) }
+                    LabeledContent(filter?.title ?? "全部类型", value: "\(count) 条留痕 · \(days.count) 天")
+                    Button("清除搜索与筛选") { unfinishedOnly = false; filter = nil; query = "" }
                 }
             }
             Section {
@@ -217,7 +227,7 @@ struct WorkLogView: View {
             }
             if days.isEmpty {
                 Section {
-                    if !query.isEmpty {
+                    if !query.isEmpty || unfinishedOnly {
                         AppEmptyStateCard(icon: "magnifyingglass", title: "没有匹配的记录", message: "试试其他关键词或筛选条件。")
                     } else if let filter {
                         AppEmptyStateCard(icon: filter.symbol, title: "还没有\(filter.title)记录", message: "")

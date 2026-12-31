@@ -191,6 +191,7 @@ struct WeeklyHistoryAndLogsView: View {
             }
         }
         .appList()
+        .scrollDismissesKeyboard(.interactively)
         .refreshable {
             await store.refreshWeeklyPlannerDetached(silent: false)
         }
@@ -282,7 +283,8 @@ struct WeeklyHistoryAndLogsView: View {
                 statPill(label: "匹配总数", value: "\(kpi.total)", color: DS.Palette.accent)
                 statPill(label: "已完成", value: "\(kpi.done)", color: DS.Palette.success)
                 statPill(label: "计划中", value: "\(kpi.planningCount)", color: DS.Palette.info)
-                statPill(label: "计划完成率", value: "\(kpi.planCompletionRate)%", color: .indigo)
+                statPill(label: "计划完成率", value: kpi.dueCount > 0 ? "\(kpi.planCompletionRate)%" : "—",
+                         color: kpi.dueCount > 0 ? DS.Palette.accent : DS.Palette.textSecondary)
             }
             .padding(.vertical, 2)
         }
@@ -433,8 +435,8 @@ struct WeeklyHistoryAndLogsView: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(active ? DS.Palette.accent : DS.Palette.surfaceSunken, in: Capsule())
-                .foregroundStyle(active ? Color.white : Color.primary)
+                .background(active ? DS.Palette.accentSoft : DS.Palette.surfaceSunken, in: Capsule())
+                .foregroundStyle(active ? DS.Palette.accent : DS.Palette.textPrimary)
                 .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -510,6 +512,8 @@ struct WeeklyAdminView: View {
     @State private var inspectingMember: WeeklyProfile?
     @State private var editingMember: WeeklyProfile?
     @State private var memberToDelete: WeeklyProfile?
+    @State private var membershipDecision: WeeklyProfile?
+    @State private var membershipBusy = false
     @State private var localEditingWork: WeeklyWork?
     @State private var localAddingWorkForMember: WeeklyProfile?
 
@@ -559,6 +563,20 @@ struct WeeklyAdminView: View {
 
     private func workCountThisWeek(for member: WeeklyProfile) -> Int {
         snap.works.filter { $0.ownerID == member.userID && $0.weekKey == currentWeekKey }.count
+    }
+
+    private func decide(_ member: WeeklyProfile, approve: Bool) {
+        guard !membershipBusy, !store.isSyncingWeeklyPlanner, canApprove,
+              pendingMembers.filter({ $0.userID == member.userID }) == [member] else {
+            ToastCenter.shared.show("申请或权限已变化，请刷新后重新核对。", style: .warning)
+            return
+        }
+        membershipBusy = true
+        Task { @MainActor in
+            defer { membershipBusy = false }
+            guard canApprove, pendingMembers.contains(member) else { return }
+            _ = await store.approveWeeklyMember(member, pass: approve)
+        }
     }
 
     private func toggleGroup(_ key: String) {
@@ -624,20 +642,9 @@ struct WeeklyAdminView: View {
                                     .foregroundStyle(.secondary)
                             }
                             if !stacked { Spacer() }
-                            HStack(spacing: DS.Space.s) {
-                                Button("拒绝", role: .destructive) {
-                                    Task { await store.approveWeeklyMember(p, pass: false) }
-                                }
+                            Button("核对申请") { membershipDecision = p }
                                 .buttonStyle(.bordered)
-                                .font(.caption.weight(.semibold))
-
-                                Button("批准") {
-                                    Task { await store.approveWeeklyMember(p, pass: true) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(DS.Palette.success)
-                                .font(.caption.weight(.semibold))
-                            }
+                                .disabled(membershipBusy || store.isSyncingWeeklyPlanner)
                         }
                         .padding(.vertical, 2)
                     }
@@ -882,6 +889,16 @@ struct WeeklyAdminView: View {
         .appList()
         .refreshable {
             await store.refreshWeeklyPlannerDetached(silent: false)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .confirmationDialog("核对加入申请", isPresented: Binding(
+            get: { membershipDecision != nil }, set: { if !$0 { membershipDecision = nil } }
+        ), titleVisibility: .visible, presenting: membershipDecision) { member in
+            Button("批准加入") { decide(member, approve: true) }
+            Button("拒绝申请", role: .destructive) { decide(member, approve: false) }
+            Button("取消", role: .cancel) {}
+        } message: { member in
+            Text("\(member.displayName) · \(snap.groupName(for: member.groupID) ?? "未选择分组") · \(member.role.label)")
         }
         .sheet(isPresented: $addingGroup) {
             WeeklyGroupEditorSheet(group: nil)

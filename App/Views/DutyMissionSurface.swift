@@ -119,15 +119,16 @@ struct DutyMissionLinks: View {
             }
         }
         .padding(4)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        .background(Color(light: 0xFFFFFF, dark: 0x17253B), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous)
-            .strokeBorder(.white.opacity(0.23), lineWidth: 0.7).allowsHitTesting(false))
+            .strokeBorder(DS.Palette.hairline, lineWidth: 0.5).allowsHitTesting(false))
         .buttonStyle(PressableStyle())
     }
 
     private func entry(_ title: String, _ icon: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).foregroundStyle(Color(light: 0x2454A7, dark: 0x96C8FF))
+        let content = typeSize >= .xxLarge ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 5))
+        return content {
+            Image(systemName: icon).font(.title3.weight(.medium)).symbolRenderingMode(.hierarchical).foregroundStyle(Color(light: 0x2454A7, dark: 0x96C8FF))
                 .accessibilityHidden(true)
             Text(title).font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
@@ -138,7 +139,7 @@ struct DutyMissionLinks: View {
         }
         .foregroundStyle(.primary)
         .padding(.horizontal, typeSize >= .xxLarge ? 14 : 2)
-        .frame(maxWidth: .infinity, minHeight: 46)
+        .frame(maxWidth: .infinity, minHeight: typeSize >= .xxLarge ? 48 : 60)
         .contentShape(Rectangle())
     }
 }

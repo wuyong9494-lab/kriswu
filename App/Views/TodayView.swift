@@ -39,7 +39,7 @@ struct TodayView: View {
                                 .id("today.top")
                             DutyMissionLinks()
                             TimelineView(.everyMinute) { context in
-                                TodaySummary(now: context.date, wide: wide, onLogin: { loggingIn = true }) { day in
+                                TodaySummary(now: max(context.date, Date()), wide: wide, onLogin: { loggingIn = true }) { day in
                                     Haptics.tap()
                                     editing = day
                                 }
@@ -204,7 +204,8 @@ private struct TodaySummary: View {
     @State private var passes: [UpcomingPass] = []
 
     private func sourceStamp(_ active: DutyWorkbench.Window?) -> String {
-        "\(store.passPlan.sourceID.uuidString)/\(store.passPlan.revision)/\(Int(now.timeIntervalSince1970 / 60))/\(active?.end.timeIntervalSince1970 ?? 0)"
+        let batch = DutyExecutionSource.active(store, now: now)
+        return "\(batch?.stamp ?? "none")/\(Int(now.timeIntervalSince1970 / 60))/\(active?.end.timeIntervalSince1970 ?? 0)"
     }
 
     private func nextAssignment(after today: DayKey, active: DutyWorkbench.Window?) -> DayKey? {
@@ -237,19 +238,22 @@ private struct TodaySummary: View {
             layout {
                 TodayHero(day: day, now: now, activeDuty: active, focus: focus, onToday: { edit(day) },
                           onTomorrow: { edit(day.adding(days: 1)) })
-                DutyWorkbenchCard(now: now, active: active, knownPasses: knownPasses,
-                                  assignment: assignment, upcomingDuty: upcoming)
+                VStack(spacing: DS.Space.s) {
+                    DutySourceStrip(now: now)
+                    DutyWorkbenchCard(now: now, active: active, knownPasses: knownPasses,
+                                      assignment: assignment, upcomingDuty: upcoming)
+                }
             }
         }
         .task(id: stamp) {
-            guard !store.passPlan.rows.isEmpty else { passes = []; passStamp = stamp; return }
-            let rows = store.passPlan.rows
-            let batchDate = store.passPlan.changesRecordedAt
+            guard let batch = DutyExecutionSource.active(store, now: now) else { passes = []; passStamp = stamp; return }
+            let batchDate = batch.importedAt
             let end = active?.end ?? day.adding(days: 1).date(calendar: .app)
             let reference = now
             let calendar = Calendar.app
             let parsed = await Task.detached(priority: .utility) {
-                DutyAgenda.nextPasses(rows, batchDate: batchDate, now: reference, until: end, calendar: calendar)
+                let rows = DutyExecution.reminderRows(batch.parsed(at: reference, calendar: calendar), now: reference, calendar: calendar)
+                return DutyAgenda.nextPasses(rows, batchDate: batchDate, now: reference, until: end, calendar: calendar)
             }.value
             guard !Task.isCancelled, sourceStamp(active) == stamp else { return }
             passes = parsed
@@ -376,7 +380,7 @@ private struct DateHeader: View {
         let day = DayKey(date: date, calendar: .app)
         return VStack(alignment: .leading, spacing: DS.Space.xxs) {
             Text(greetingLine)
-                .font(DS.Font.callout)
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(DS.Palette.textSecondary)
             Text(verbatim: "\(day.month)月\(day.day)日  \(day.weekdayText)")
                 .font(DS.Font.number)
@@ -405,11 +409,11 @@ private struct TodayPriority: View {
         Group {
             switch focus {
             case .pass(let pass):
-                NavigationLink { PassPlanView() } label: {
+                NavigationLink { DutyExecutionView() } label: {
                     let started = pass.start <= now
-                    let time = started ? "正在过境" : clock(pass.start) + " 过境"
+                    let time = started ? "计划时段内" : clock(pass.start) + " 计划过境"
                     let detail = started ? pass.station : "还有 " + DutyAgenda.countdown(to: pass.start, now: now)
-                    tile(time + " · " + pass.satellite, detail, "查看计划")
+                    tile(time + " · " + pass.satellite, detail, "查看执行")
                 }
             case .handover(let window):
                 NavigationLink {
@@ -573,7 +577,7 @@ private struct TodayHero: View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
             Button(action: onToday) {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    let head = typeSize.isAccessibilitySize
+                    let head = typeSize >= .xxLarge
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
                         : AnyLayout(HStackLayout(spacing: DS.Space.s))
                     head {
@@ -595,7 +599,7 @@ private struct TodayHero: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        if !typeSize.isAccessibilitySize {
+                        if typeSize < .xxLarge {
                             ShiftOrbit(symbol: heroDisplay?.symbol ?? "calendar", tint: color,
                                        fraction: progress?.fraction)
                         }
@@ -604,7 +608,7 @@ private struct TodayHero: View {
                         Text(progress.label)
                             .font(DS.Font.headline.monospacedDigit())
                             .foregroundStyle(.white)
-                        if typeSize.isAccessibilitySize {
+                        if typeSize >= .xxLarge {
                             ProgressView(value: progress.fraction).tint(.white)
                         }
                     }
@@ -1373,6 +1377,7 @@ struct ManagerHomeView: View {
                     }
                     DutyMissionLinks()
                     ScheduleReviewLink()
+                    TimelineView(.everyMinute) { DutySourceStrip(now: max($0.date, Date())) }
                     Label("管理者 · 只读", systemImage: "eye")
                         .font(DS.Font.caption)
                         .foregroundStyle(.secondary)
