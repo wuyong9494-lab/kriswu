@@ -334,7 +334,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             let hits = view.hitTest(press.location(in: view), options: [
                 .searchMode: SCNHitTestSearchMode.all.rawValue, .backFaceCulling: true
             ])
-            guard let hit = hits.filter({ $0.node.name == "surface" }).min(by: { $0.distance < $1.distance }) else { return }
+            guard let hit = hits.first(where: { $0.node.name == "surface" }) else { return }
             let p = hit.worldCoordinates
             pickGround?(DutyGlobe.Vector(x: Double(p.x), y: Double(p.y), z: Double(p.z)).coordinate())
         }
