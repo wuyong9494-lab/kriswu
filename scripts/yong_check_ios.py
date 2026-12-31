@@ -19,7 +19,7 @@ def main():
     inputs = list(app_files())
     cmd = ["xcrun", "swiftc", "-typecheck", "-whole-module-optimization", "-parse-as-library", "-module-name", "ShiftReminder",
            "-target", "arm64-apple-ios16.2", "-sdk", sdk, "-swift-version", "5", "-suppress-warnings",
-           "-strict-concurrency=complete", "-D", "HOURS_CLOUDBASE_TRIAL"]
+           "-strict-concurrency=complete", "-D", "HOURS_CLOUDBASE_TRIAL", "-D", "DUTY_CLOUD_TESTING"]
     print(f"Checking {len(inputs)} Swift files with the iOS SDK.", flush=True)
     result = subprocess.run(cmd + inputs, capture_output=True, text=True)
     if result.returncode:

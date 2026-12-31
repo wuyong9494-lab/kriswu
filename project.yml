@@ -115,7 +115,7 @@ targets:
         Testing:
           DUTY_HOURS_WECHAT_URL: "https://causal-kiwi-d1gnar819bb5e9a9b-1302433079.ap-shanghai.app.tcloudbase.com/collect"
           # Verified workers.dev origin. Distribution also requires live D1 and API checks.
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(L12_INTERNAL_PREVIEW_CONDITION) HOURS_CLOUDBASE_TRIAL"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(L12_INTERNAL_PREVIEW_CONDITION) HOURS_CLOUDBASE_TRIAL DUTY_CLOUD_TESTING"
           WUMIND_TEST_GATEWAY_URL: "https://wumind-bulling-gateway-test.wuyong9494.workers.dev"
           WUMIND_BUILD_GATEWAY_URL: "$(WUMIND_TEST_GATEWAY_URL)"
           # Keep release optimization while avoiding a single, memory-heavy

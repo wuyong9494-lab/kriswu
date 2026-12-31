@@ -214,6 +214,66 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertTrue(app.buttons["duty.orbit.last"].waitForExistence(timeout: 10))
     }
 
+    func testGlobeFullScreenAndLocalPlace() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        app.buttons["today.mission.globe"].tap()
+        let expand = app.buttons["duty.globe.expand"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 15))
+        expand.tap()
+        let menu = app.buttons["duty.globe.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        let full = XCTAttachment(screenshot: app.screenshot())
+        full.name = "orbit-full"
+        full.lifetime = .keepAlways
+        add(full)
+        app.buttons["duty.orbit.places"].tap()
+        let search = app.textFields["duty.places.query"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Beijing")
+        let city = app.buttons["duty.places.local.1159151595"]
+        XCTAssertTrue(city.waitForExistence(timeout: 10))
+        city.tap()
+        XCTAssertTrue(expand.waitForExistence(timeout: 12))
+        expand.tap()
+        XCTAssertTrue(app.buttons["duty.orbit.fromPin"].waitForExistence(timeout: 12))
+        let sky = app.buttons["duty.orbit.sky"]
+        XCTAssertTrue(sky.waitForExistence(timeout: 8))
+        if !sky.isHittable { app.swipeUp() }
+        sky.tap()
+        let no = app.alerts.buttons["取消"]
+        XCTAssertTrue(no.waitForExistence(timeout: 10))
+        no.tap()
+    }
+
+    func testGlobeManualElementsStart() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        app.buttons["today.mission.globe"].tap()
+        let entry = app.buttons["duty.orbit.elements"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 15))
+        entry.tap()
+        let a = app.textFields["duty.elements.a"]
+        XCTAssertTrue(a.waitForExistence(timeout: 10))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "orbit-six-elements"
+        shot.lifetime = .keepAlways
+        add(shot)
+        for (id, value) in [("a","7000"),("e","0"),("i","52"),("raan","35"),("argument","40"),("anomaly","90")] {
+            let field = app.textFields["duty.elements." + id]
+            if !field.exists || !field.isHittable { app.swipeUp() }
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            field.tap()
+            field.typeText(value)
+            if app.buttons["收起"].firstMatch.isHittable { app.buttons["收起"].firstMatch.tap() }
+        }
+        app.buttons["duty.elements.submit"].tap()
+        let source = app.descendants(matching: .any).matching(identifier: "duty.globe.local").firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 12))
+        XCTAssertTrue(source.label.contains("六根数"))
+    }
+
     func testGlobeMapConsentAndPointSelection() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }

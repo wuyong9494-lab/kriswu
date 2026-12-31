@@ -555,6 +555,10 @@ CHANGES['DutyMonitorView'] = '预留部门前台只读监控，默认断开，�
 
 
 for name, title, change in [
+    ("DutyGlobePlaces", "查找地名", "离线地名查询，主动选择后使用 Apple 地图检索"),
+    ("DutyCloudCoverPanel", "点位云量", "仅测试环境，经同意按近似点位获取模型云量"),
+    ("DutyOrbitCatalog", "吉林一号与两行根数", "按 NORAD 选星、目录缓存与 SGP4 预报"),
+    ("DutyOrbitElements", "手输六根数", "输入 UTC 历元及瞬时根数，二体推演一天"),
     ("DutyGlobeSearch", "双向过境查询", "卫星查点和点位查星，设置高度、时段与最低仰角"),
     ("DutyGlobeMap", "实景地图", "同意后加载 Apple 地图，长按选点、星下点跟随和一公里视图"),
     ("DutyOrbitSamples", "星下点轨迹", "采样经纬度、星高和跳转"),
@@ -564,7 +568,7 @@ for name, title, change in [
     ROUTES[name] = "值班 → 今天 → 三维地球 → " + title
     LABELS[name] = title
     CHANGES[name] = change
-STATES["DutyGlobeView"] += ["双向查询", "地球选点", "地图授权", "卫星影像", "地固系 OEM", "结果回看"]
+STATES["DutyGlobeView"] += ["双向查询", "地球选点", "地图授权", "卫星影像", "地固系 OEM", "结果回看", "全屏", "NOAA 红外观测", "地图分级地名", "吉林一号", "手输六根数"]
 CHANGES["DutyGlobeView"] = "球面选点、轨道与实景联动，WGS84 正反查与时间回看"
 CHANGES["DutyGlobeHelp"] = "补充地固系星历、过境约束和实景地图隐私说明"
 

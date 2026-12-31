@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DutyOrbitTool: String, Identifiable {
-    case forward, reverse, samples, paste
+    case forward, reverse, samples, paste, elements, jilin, tle, places, weather
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -9,6 +9,11 @@ enum DutyOrbitTool: String, Identifiable {
         case .reverse: return "点位查星"
         case .samples: return "星下点轨迹"
         case .paste: return "粘贴星历"
+        case .elements: return "手输六根数"
+        case .jilin: return "吉林一号"
+        case .tle: return "导入 TLE"
+        case .places: return "查地点"
+        case .weather: return "点位云量"
         }
     }
 }

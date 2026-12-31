@@ -9,6 +9,7 @@ struct DutyGlobeMap: View {
     let revision: Int
     let pick: (DutyGlobe.Point) -> Void
     let seek: (Date) -> Void
+    let clouds: UIImage?
 
     @State private var camera = Camera()
     @State private var failed = false
@@ -45,7 +46,7 @@ struct DutyGlobeMap: View {
         let canFollow = target == nil && frame.focus != nil
         let following = canFollow && camera.pausedRevision != revision
         Surface(frame: frame, target: target, revision: revision, camera: camera, following: following,
-                pick: pick, seek: seek, pause: { camera.pausedRevision = revision }, failed: $failed)
+                pick: pick, seek: seek, clouds: clouds, pause: { camera.pausedRevision = revision }, failed: $failed)
             .id(attempt)
             .overlay(alignment: .topTrailing) {
                 VStack(spacing: 0) {
@@ -121,6 +122,7 @@ struct DutyGlobeMap: View {
         let following: Bool
         let pick: (DutyGlobe.Point) -> Void
         let seek: (Date) -> Void
+        let clouds: UIImage?
         let pause: () -> Void
         @Binding var failed: Bool
 
@@ -168,6 +170,7 @@ struct DutyGlobeMap: View {
         private var routeDate: Date?
         private var paths: [[DutyGlobe.Sample]] = []
         private var initial = true
+        private var mosaic: DutyWeatherOverlay?
 
         init(_ source: Surface) {
             self.source = source
@@ -179,6 +182,11 @@ struct DutyGlobeMap: View {
             let layerChanged = initial || previous.camera.layer != next.camera.layer
             if layerChanged { map.preferredConfiguration = next.camera.layer.configuration }
 
+            if initial || previous.clouds !== next.clouds {
+                if let mosaic { map.removeOverlay(mosaic) }
+                mosaic = next.clouds?.cgImage.flatMap { DutyWeatherOverlay($0) }
+                if let mosaic { map.addOverlay(mosaic, level: .aboveRoads) }
+            }
             let frame = next.frame
             if layerChanged || previous.frame.track?.id != frame.track?.id ||
                 abs(frame.date.timeIntervalSince(routeDate ?? .distantPast)) >= 90 {
@@ -236,6 +244,7 @@ struct DutyGlobeMap: View {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let mosaic = overlay as? DutyWeatherOverlay { return DutyWeatherRenderer(overlay: mosaic) }
             guard let path = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let renderer = MKPolylineRenderer(polyline: path)
             renderer.strokeColor = source.camera.layer == .street ? .systemBlue : .cyan

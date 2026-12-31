@@ -48,6 +48,8 @@ struct DutyGlobeCanvas: View {
     let centerRevision: Int
     let select: (String) -> Void
     let pickGround: (DutyGlobe.Point) -> Void
+    let showPlaces: Bool
+    let clouds: UIImage?
     private static let hasGPU = MTLCreateSystemDefaultDevice() != nil
 
     var body: some View {
@@ -65,10 +67,13 @@ struct DutyGlobeCanvas: View {
             }
             if Self.hasGPU {
                 DutyGlobeRenderer(frame: frame, following: $following, center: center,
-                                  centerRevision: centerRevision, select: select, pickGround: pickGround)
+                                  centerRevision: centerRevision, select: select, pickGround: pickGround, showPlaces: showPlaces, clouds: clouds)
             } else {
                 VStack {
                     Image("DutyGlobe-earth").resizable().aspectRatio(2, contentMode: .fit)
+                        .overlay {
+                            if let clouds { Image(uiImage: clouds).resizable().opacity(0.45) }
+                        }
                         .overlay {
                             GeometryReader { geo in
                                 ForEach(frame.contacts) {
@@ -112,6 +117,8 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
     let centerRevision: Int
     let select: (String) -> Void
     let pickGround: (DutyGlobe.Point) -> Void
+    let showPlaces: Bool
+    let clouds: UIImage?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -139,6 +146,10 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         private let scene = SCNScene()
         private let camera = SCNNode()
         private let sun = SCNNode()
+        private let weather = SCNNode()
+        private let labels = DutyPlaceLayer()
+        private var lastImage: UIImage?
+        private var placeNames = true
         private weak var view: SCNView?
         private var latitude = 32.0
         private var longitude = 111.0
@@ -150,6 +161,8 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         private var lastOrbitTime: Date?
         private var lastTrack: String?
         private var footprint: Double?
+        private var lastSites: [String] = []
+        private var lastMask: Double?
         private let selected = UIColor(red: 1, green: 0.81, blue: 0.33, alpha: 1)
         private let sea = UIColor(red: 0.22, green: 0.94, blue: 1, alpha: 1)
         private let contact = UIColor(red: 0.23, green: 1, blue: 0.66, alpha: 1)
@@ -163,6 +176,22 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             let earth = SCNNode(geometry: mesh())
             earth.name = "surface"
             root.addChildNode(earth)
+            labels.frame = view.bounds
+            labels.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            labels.backgroundColor = .clear
+            labels.isUserInteractionEnabled = false
+            view.addSubview(labels)
+            if let layer = earth.geometry?.copy() as? SCNGeometry {
+                let material = SCNMaterial()
+                material.transparency = 0.45
+                material.lightingModel = .constant
+                material.writesToDepthBuffer = false
+                layer.materials = [material]
+                weather.geometry = layer
+                weather.scale = SCNVector3(1.002, 1.002, 1.002)
+                weather.isHidden = true
+                root.addChildNode(weather)
+            }
             for (r, alpha) in [(1.008, 0.35), (1.022, 0.10), (1.042, 0.045)] {
                 let glow = sphere(r, color: sea.withAlphaComponent(alpha))
                 glow.geometry?.firstMaterial?.cullMode = .front
@@ -204,6 +233,12 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 SCNTransaction.commit()
                 view?.setNeedsDisplay()
             }
+            placeNames = renderer.showPlaces
+            if renderer.clouds !== lastImage {
+                lastImage = renderer.clouds
+                weather.geometry?.firstMaterial?.diffuse.contents = lastImage
+                weather.isHidden = lastImage == nil
+            }
             sun.position = (frame.sunlight.normal * 4).scene
             sun.look(at: SCNVector3Zero)
             if renderer.centerRevision != centerRevision {
@@ -230,7 +265,13 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 let scale: Float = isSelected ? 1.5 : 1
                 node.scale = SCNVector3(scale, scale, scale)
             }
-            let active = Set(frame.contacts.map(\.id))
+            let names = frame.contacts.map(\.id)
+            if lastSites != names || lastMask != frame.minimum {
+                lastSites = names
+                lastMask = frame.minimum
+                footprint = nil
+            }
+            let active = Set(names)
             for id in sites.keys.filter({ !active.contains($0) }) { sites.removeValue(forKey: id)?.removeFromParentNode() }
             for site in frame.contacts {
                 let node = sites[site.id] ?? sphere(0.019, color: .white)
@@ -269,6 +310,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             let point = DutyGlobe.Point(latitude: latitude, longitude: longitude)
             camera.position = (point.normal * distance).scene
             camera.look(at: SCNVector3Zero)
+            labels.display(toward: point.normal, distance: distance, enabled: placeNames)
             view?.setNeedsDisplay()
         }
 
@@ -282,7 +324,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         }
 
         @objc private func zoom(_ pinch: UIPinchGestureRecognizer) {
-            distance = min(6, max(1.55, 1 + (distance - 1) / max(0.1, Double(pinch.scale))))
+            distance = min(6, max(1.10, 1 + (distance - 1) / max(0.1, Double(pinch.scale))))
             pinch.scale = 1
             moveCamera()
         }
