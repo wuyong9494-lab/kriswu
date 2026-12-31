@@ -1869,7 +1869,7 @@ export async function handleRealtimeWebSocketProxy(request, env, { json, authent
     return json({ error: "网关尚未配置实时语音上游 API Key（AIHUBMIX_API_KEY / OPENAI_API_KEY）。", code: "upstream_key_missing" }, 503);
   }
   const upstreamOrigin = aihubmixKey ? resolveAIHubMixBaseOrigin(env) : "https://api.openai.com";
-  const candidateModels = (aihubmixKey && model !== "gpt-4o-realtime-preview")
+  const candidateModels = (!env.requireExactVoiceModel && aihubmixKey && model !== "gpt-4o-realtime-preview")
     ? [model, "gpt-4o-realtime-preview"]
     : [model];
 

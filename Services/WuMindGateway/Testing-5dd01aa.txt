@@ -2951,9 +2951,9 @@ async function handleAdminDiscoverModels(request, env, { json: json2, verifyAdmi
             const pubData = await pubRes.json().catch(() => null);
             const pubList = Array.isArray(pubData?.data) ? pubData.data : [];
             const pubMap = /* @__PURE__ */ new Map();
-            for (const entry of pubList) {
-              const key = String(entry?.model_id || entry?.id || "").trim().toLowerCase();
-              if (key) pubMap.set(key, entry);
+            for (const entry2 of pubList) {
+              const key = String(entry2?.model_id || entry2?.id || "").trim().toLowerCase();
+              if (key) pubMap.set(key, entry2);
             }
             for (let i = 0; i < rawItems.length; i++) {
               const it = rawItems[i];
@@ -4252,9 +4252,9 @@ async function refreshOfficialPricesFromAIHubMix(env) {
   const data = await res.json().catch(() => null);
   const items = Array.isArray(data?.data) ? data.data : [];
   const pubMap = /* @__PURE__ */ new Map();
-  for (const entry of items) {
-    const key = String(entry?.model_id || entry?.id || "").trim().toLowerCase();
-    if (key) pubMap.set(key, entry);
+  for (const entry2 of items) {
+    const key = String(entry2?.model_id || entry2?.id || "").trim().toLowerCase();
+    if (key) pubMap.set(key, entry2);
   }
   const rowsRes = await env.DB.prepare("SELECT * FROM model_catalog WHERE deprecated = 0").all();
   const rows = rowsRes.results || [];
@@ -4389,10 +4389,10 @@ function mergeKlingOfficialDirectModels(list, env) {
   if (!buildUpstreamSupplyEndpoints("kling_official", env)) return list;
   const existingIDs = new Set(list.map((m) => String(m?.id || "").trim()));
   const merged = [...list];
-  for (const entry of KLING_OFFICIAL_DIRECT_MODELS) {
-    if (existingIDs.has(entry.id)) continue;
-    merged.push(buildKlingOfficialCatalogEntry(entry.id, env));
-    existingIDs.add(entry.id);
+  for (const entry2 of KLING_OFFICIAL_DIRECT_MODELS) {
+    if (existingIDs.has(entry2.id)) continue;
+    merged.push(buildKlingOfficialCatalogEntry(entry2.id, env));
+    existingIDs.add(entry2.id);
   }
   return merged;
 }
@@ -4501,7 +4501,8 @@ async function getPublicCallableModels(env, legacyPricing, parseAIHubMixAllowlis
       });
     }
   }
-  return mergeKlingOfficialDirectModels(callable, env);
+  const existing = mergeKlingOfficialDirectModels(callable, env);
+  return !openAll && typeof env.testingDirectory?.extend === "function" ? env.testingDirectory.extend(existing, legacyPricing) : existing;
 }
 async function resolveCatalogModelForExecution(env, config, requestedModelID, requiredCapability, parseAIHubMixAllowlist2) {
   const openAll = isOpenAllModelsEnabled(env);
@@ -4579,6 +4580,10 @@ async function resolveCatalogModelForExecution(env, config, requestedModelID, re
       model.pricingStatus = "priced";
     }
     return { model, supply };
+  }
+  if (!openAll && typeof env.testingDirectory?.resolve === "function") {
+    const route = env.testingDirectory.resolve(modelID, requiredCapability);
+    if (route) return route;
   }
   if (requiredCapability === "video" && modelID.toLowerCase().startsWith("kling-")) {
     const klingSupply = buildUpstreamSupplyEndpoints("kling_official", env);
@@ -6346,7 +6351,7 @@ async function handleRealtimeWebSocketProxy(request, env, { json: json2, authent
     return json2({ error: "网关尚未配置实时语音上游 API Key（AIHUBMIX_API_KEY / OPENAI_API_KEY）。", code: "upstream_key_missing" }, 503);
   }
   const upstreamOrigin = aihubmixKey ? resolveAIHubMixBaseOrigin2(env) : "https://api.openai.com";
-  const candidateModels = aihubmixKey && model !== "gpt-4o-realtime-preview" ? [model, "gpt-4o-realtime-preview"] : [model];
+  const candidateModels = !env.requireExactVoiceModel && aihubmixKey && model !== "gpt-4o-realtime-preview" ? [model, "gpt-4o-realtime-preview"] : [model];
   let upstreamResp = null;
   let connectedModel = model;
   let lastStatus = 0;
@@ -7373,12 +7378,12 @@ async function handleManagedImageRoute(request, env, forceEditMode, {
           const collectedImages = [];
           const collectedRejects = [];
           let firstFailure = null;
-          for (const entry of settled) {
-            if (entry.status !== "fulfilled") {
-              if (!firstFailure) firstFailure = { res: new Response("", { status: 502 }), text: String(entry.reason?.message || entry.reason || "network_error") };
+          for (const entry2 of settled) {
+            if (entry2.status !== "fulfilled") {
+              if (!firstFailure) firstFailure = { res: new Response("", { status: 502 }), text: String(entry2.reason?.message || entry2.reason || "network_error") };
               continue;
             }
-            const { res, text } = entry.value;
+            const { res, text } = entry2.value;
             if (!res.ok) {
               if (!firstFailure) firstFailure = { res, text };
               continue;
@@ -14838,6 +14843,102 @@ function claudeRefusalFrame() {
 `;
 }
 
+// src/testing-catalog.js
+var source = "testing-supply-v1";
+var memo;
+async function availableIDs(supply) {
+  const fingerprint = new Uint8Array(await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(supply.modelsURL + "\0" + supply.key)
+  ));
+  if (memo && memo.expires > Date.now() && fingerprint.every((b, i) => b === memo.fingerprint[i])) {
+    return memo.ids;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5e3);
+  let ids = /* @__PURE__ */ new Set();
+  try {
+    const res = await fetch(supply.modelsURL, {
+      method: "GET",
+      redirect: "error",
+      signal: controller.signal,
+      headers: { ...supply.extraHeaders, Accept: "application/json", Authorization: "Bearer " + supply.key }
+    });
+    if (res.ok && Number(res.headers.get("content-length") || 0) <= 4e6) {
+      const body = await res.json();
+      const items = body?.data ?? body?.models;
+      if (Array.isArray(items)) {
+        for (const row of items) {
+          const id = typeof row === "string" ? row : row?.id;
+          if (typeof id === "string" && Object.hasOwn(VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD, id) && row?.enabled !== false && row?.deprecated !== true && !isRetiredVideoModel("aihubmix", id)) ids.add(id);
+        }
+      }
+    }
+  } catch {
+  } finally {
+    clearTimeout(timer);
+  }
+  memo = { fingerprint, ids, expires: Date.now() + (ids.size ? 9e5 : 45e3) };
+  return ids;
+}
+function entry(id, env) {
+  const meta = classifyModelMetadata(id, "aihubmix");
+  const official = VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD[id];
+  if (!meta || meta.pricingMode !== official.mode) return null;
+  const price = resolveOpenAllRetailPricing(id, meta.pricingMode, meta.capabilities, official, env);
+  if (price.pricingStatus !== "priced") return null;
+  const video = resolveVideoResolutionPricingMaps(id, price.fxUsdToCny, price.markupMultiplier);
+  return {
+    id,
+    upstreamProvider: "aihubmix",
+    provider: "aihubmix",
+    vendor: meta.vendor,
+    displayName: meta.displayName,
+    capabilities: meta.capabilities,
+    declaredCapabilities: meta.capabilities,
+    verifiedCapabilities: [],
+    pricingMode: meta.pricingMode,
+    ...price,
+    supportsThinking: Boolean(meta.supportsThinking),
+    supportsReferenceImage: meta.capabilities.includes("image_edit"),
+    supportedParams: { ...meta.supportedParams, ...video },
+    enabled: true,
+    probeStatus: "unverified",
+    deprecated: false,
+    discoveredFrom: source
+  };
+}
+function testingDirectory(env) {
+  const supply = buildUpstreamSupplyEndpoints("aihubmix", env);
+  if (!supply || supply.modelsURL !== "https://aihubmix.com/v1/models" || String(env.AIHUBMIX_ALLOWED_MODELS || "").trim() !== "gpt-4o") return void 0;
+  let pending;
+  const approved = /* @__PURE__ */ new Map();
+  return {
+    async extend(existing, pricing) {
+      const seen = new Set(existing.map((m) => m.id));
+      const disabled = new Set((pricing || []).filter((m) => m.enabled === false).map((m) => m.id));
+      const ids = await (pending ??= availableIDs(supply));
+      const result = [...existing];
+      for (const id of Object.keys(VERIFIED_AIHUBMIX_OFFICIAL_PRICING_USD)) {
+        if (!ids.has(id) || disabled.has(id) || seen.has(id)) continue;
+        const model = entry(id, env);
+        if (!model) continue;
+        approved.set(id, model);
+        result.push(model);
+      }
+      return result;
+    },
+    resolve(id, capability) {
+      const model = approved.get(id);
+      if (!model) return null;
+      if (!model.capabilities.includes(capability)) {
+        return { error: "所选模型不支持本次操作，请切换模型。", code: "capability_mismatch", status: 400 };
+      }
+      return { model, supply };
+    }
+  };
+}
+
 // src/duty-hours.js
 var DAY = 86400;
 var RETENTION = 30 * DAY;
@@ -17439,7 +17540,7 @@ var testing_default = {
       if (path === "/v1/hours/access") return hoursResult({ organizer: true });
       return handleDutyHours(request, env, user.id, transferNotice);
     }
-    return index_default.fetch(request, { ...env, ALLOW_APPLE_PRODUCTION_IAP: "false" }, ctx);
+    return index_default.fetch(request, { ...env, testingDirectory: testingDirectory(env), requireExactVoiceModel: true, ALLOW_APPLE_PRODUCTION_IAP: "false" }, ctx);
   },
   scheduled(event, env, ctx) {
     if (env.WUMIND_TEST_SCHEDULES_ENABLED === "true") {

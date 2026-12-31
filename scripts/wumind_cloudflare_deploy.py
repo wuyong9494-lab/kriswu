@@ -18,7 +18,7 @@ from wumind_testflight import (ENROLLED_POLICY, GATEWAY_ADMIN_POLICY, FlightErro
                                validate_health, validate_config)
 
 BUNDLE = Path(__file__).resolve().parents[1] / "Services/WuMindGateway/Testing-5dd01aa.txt"
-DIGEST = "54b95a7098064312cd157304fd4b5712b8ec32af07da19051bd71e6943e5d7a8"
+DIGEST = "78574e30fdc508590c927c5fe3acf3bb2d7e0dc82aa564dd31b1ddf80c7d425b"
 API = "https://api.cloudflare.com/client/v4"
 TAG = "WuMind Testing " + DIGEST[:16]
 SIGNER = "DUTY_HOURS_SIGNING_KEY_V1"

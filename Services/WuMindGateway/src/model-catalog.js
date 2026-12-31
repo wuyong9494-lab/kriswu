@@ -100,7 +100,7 @@ function isRowUsingFallbackPricing(row) {
   return note.includes("默认统一");
 }
 
-function resolveOpenAllRetailPricing(modelID, pricingMode, capabilities, official, env) {
+export function resolveOpenAllRetailPricing(modelID, pricingMode, capabilities, official, env) {
   const fx = Number(env?.USD_TO_CNY_RATE || DEFAULT_FX_USD_TO_CNY);
   const safeFx = Number.isFinite(fx) && fx > 0 ? fx : DEFAULT_FX_USD_TO_CNY;
   const resolvedOfficial = official || lookupVerifiedOfficialPricingUSD(modelID, pricingMode);
@@ -3161,7 +3161,9 @@ export async function getPublicCallableModels(env, legacyPricing, parseAIHubMixA
     }
   }
 
-  return mergeKlingOfficialDirectModels(callable, env);
+  const existing = mergeKlingOfficialDirectModels(callable, env);
+  return !openAll && typeof env.testingDirectory?.extend === "function"
+    ? env.testingDirectory.extend(existing, legacyPricing) : existing;
 }
 
 /**
@@ -3246,6 +3248,13 @@ export async function resolveCatalogModelForExecution(env, config, requestedMode
       model.pricingStatus = "priced";
     }
     return { model, supply };
+  }
+
+  // Testing can supply a request-local, priced directory only after the empty
+  // D1 check above in getPublicCallableModels. Never accept IDs from a request body.
+  if (!openAll && typeof env.testingDirectory?.resolve === "function") {
+    const route = env.testingDirectory.resolve(modelID, requiredCapability);
+    if (route) return route;
   }
 
   // Direct official Kling execution when Admin has configured KLING_ACCESS_KEY + KLING_SECRET_KEY

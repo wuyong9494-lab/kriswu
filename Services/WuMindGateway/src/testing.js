@@ -1,6 +1,7 @@
 // Dashboard entry for the isolated Testing Worker only. No credentials are
 // bundled. The production Wrangler entry continues to use src/index.js.
 import gateway, { authenticateUser } from "./index.js";
+import { testingDirectory } from "./testing-catalog.js";
 import { transferNotice, movedPage, relocate } from "./duty-hours-transfer.js";
 import { handleDutyHours, pruneDutyHours } from "./duty-hours.js";
 import { dutyHoursCoverPath, dutyHoursPage } from "./duty-hours-web.js";
@@ -389,7 +390,7 @@ export default {
       if (path === "/v1/hours/access") return hoursResult({ organizer:true });
       return handleDutyHours(request, env, user.id, transferNotice);
     }
-    return gateway.fetch(request, { ...env, ALLOW_APPLE_PRODUCTION_IAP: "false" }, ctx);
+    return gateway.fetch(request, { ...env, testingDirectory: testingDirectory(env), requireExactVoiceModel:true, ALLOW_APPLE_PRODUCTION_IAP: "false" }, ctx);
   },
 
   scheduled(event, env, ctx) {
