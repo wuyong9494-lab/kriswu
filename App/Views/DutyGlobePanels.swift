@@ -5,7 +5,8 @@ struct DutyGlobeTransport: View {
     @Binding var playing: Bool
     @Binding var speed: Int
     let interval: ClosedRange<Date>?
-    let clear: (() -> Void)?
+    let hasImport: Bool
+    let clear: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -74,7 +75,7 @@ struct DutyGlobeTransport: View {
                 Text(clock.date, format: .dateTime.hour().minute().second())
                     .font(.caption.monospacedDigit())
             }
-            if let clear {
+            if hasImport {
                 Divider()
                 if let interval {
                     Button {

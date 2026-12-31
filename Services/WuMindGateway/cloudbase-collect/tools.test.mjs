@@ -134,3 +134,30 @@ for(const [engine,executablePath,os,colorScheme] of [["chromium",process.env.HOU
     assert.deepEqual(errors,[]);
   });
 }
+
+let PGlite;
+try { ({PGlite}=createRequire(import.meta.url)("@electric-sql/pglite")); }
+catch(error) { if(error.code!=="MODULE_NOT_FOUND") throw error; }
+test("test roles cannot read tools or alter hours. A closed form is immutable",
+  {skip:!PGlite && "Optional PGlite not installed"},async t=>{
+    const db=new PGlite();
+    t.after(()=>db.close());
+    const {readFile}=await import("node:fs/promises");
+    await db.exec("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;");
+    await db.exec(await readFile(new URL("./schema.sql",import.meta.url),"utf8"));
+    await db.exec(await readFile(new URL("./tools.sql",import.meta.url),"utf8"));
+    for(const role of ["anon","authenticated"]){
+      await db.exec("SET ROLE "+role);
+      await assert.rejects(db.query("SELECT * FROM department_tools_v1"),{code:"42501"});
+      await db.exec("RESET ROLE");
+    }
+    await db.exec("SET ROLE service_role");
+    const task=randomUUID(),deadline=clock()+86400,owner="b".repeat(64);
+    const snapshot={form:{id:task,deadline,fields,title:"模拟数据"},items:[],closed:false};
+    await db.query("INSERT INTO department_tools_v1 VALUES($1,$2,1,$3,$4)",[task,owner,deadline,JSON.stringify(snapshot)]);
+    assert.equal((await db.query("SELECT COUNT(*) AS n FROM hours_wx_collect")).rows[0].n,0);
+    await assert.rejects(db.query("UPDATE department_tools_v1 SET owner=$1",["a".repeat(64)]),{code:"42501"});
+    await assert.rejects(db.query("UPDATE department_tools_v1 SET revision=3"),/stale/);
+    await db.query("UPDATE department_tools_v1 SET revision=2,snapshot=$1",[JSON.stringify({...snapshot,closed:true})]);
+    await assert.rejects(db.query("UPDATE department_tools_v1 SET revision=3"),/stale/);
+  });

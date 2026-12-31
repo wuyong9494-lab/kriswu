@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import ShiftCore
 
-final class DepartmentToolTests: XCTestCase {
+final class DutyDepartmentToolTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     func testDepartmentToolsMapRequestLocallyWithoutSendingOriginalOrPersonalFields() throws {

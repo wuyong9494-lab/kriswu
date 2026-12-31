@@ -516,6 +516,7 @@ final class AppStore: ObservableObject {
         #if HOURS_CLOUDBASE_TRIAL
         dutyHoursSession = nil
         #endif
+        DutyHoursReminder.clearAfterSignOut()
         dutyAdminLoginID = nil
         role = .admin
         loadDemoData()
@@ -527,6 +528,7 @@ final class AppStore: ObservableObject {
         #if HOURS_CLOUDBASE_TRIAL
         dutyHoursSession = nil
         #endif
+        DutyHoursReminder.clearAfterSignOut()
         dutyAdminLoginID = nil
         isRestoringPersistedState = true
         defer { isRestoringPersistedState = false }
@@ -906,6 +908,7 @@ final class AppStore: ObservableObject {
     func expireHoursLogin(_ id: UUID) {
         guard dutyAdminLoginID == id else { return }
         dutyHoursSession = nil
+        DutyHoursReminder.clearAfterSignOut()
         dutyAdminLoginID = nil
     }
     #endif
@@ -931,6 +934,7 @@ final class AppStore: ObservableObject {
             dutyHoursSession = DutyHoursPasswordSession(credential: credential)
         }
         #endif
+        if dutyAdminLoginID != nil && r != .admin { DutyHoursReminder.clearAfterSignOut() }
         dutyAdminLoginID = r == .admin && !Self.isDemo ? UUID() : nil
         let wasManager = role == .manager
         role = r

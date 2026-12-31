@@ -1,8 +1,8 @@
 页面,类型,入口路径或静态调用链,权限与主题线索,改动,验证状态,所属视图,代码位置
 当前账号的对话或作品,系统入口,Spotlight → 当前账号的对话或作品,内外部角色分支,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
-微信试填汇总,其他入口,Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总,值班管理员及已批准部门账号，读取本人任务需服务授权,只读模拟快照，与原任务和历史隔离,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
-分享试填链接,其他入口,Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总 → 分享试填链接,值班管理员及已批准部门账号，读取本人任务需服务授权,只读模拟快照，与原任务和历史隔离,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
-导出模拟 Excel,其他入口,Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总 → 导出模拟 Excel,值班管理员及已批准部门账号，读取本人任务需服务授权,只读模拟快照，与原任务和历史隔离,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
+微信试填汇总,其他入口,Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总,值班管理员及已批准部门账号，读取本人任务需服务授权,只读模拟快照，与原任务和历史隔离,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
+分享试填链接,其他入口,Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总 → 分享试填链接,值班管理员及已批准部门账号，读取本人任务需服务授权,只读模拟快照，与原任务和历史隔离,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
+导出模拟 Excel,其他入口,Testing → 值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总 → 导出模拟 Excel,值班管理员及已批准部门账号，读取本人任务需服务授权,只读模拟快照，与原任务和历史隔离,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
 RootWuMindWorkspaceView,页面,WuMind,内外部角色分支,外部账户底栏单独测量，忽略细小位置变化,静态登记，未上机验收,RootWuMindWorkspaceView,ShiftApp.swift:869
 选择 3D 视角,页面,WuMind → PPT 或短剧 → 选择 3D 视角,继承入口条件,3D 视角选择和来源标注,静态登记，未上机验收,WuMindSceneReferencePicker,WuMindSpatial3DStudioView.swift:1666
 聊天,页面,WuMind → 对话,内外部角色分支、登录分支,按账号恢复阅读位置并提示新消息,静态登记，未上机验收,WuMindWorkspaceView,WuMindView.swift:103
@@ -743,7 +743,9 @@ pickedItem,照片选取,WuMind → 资产 → 新建角色资产 → pickedItem,
 当天值班详情（缺日期则今天）,深链,shiftreminder://checklist/{date},内外部角色分支、内部身份,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
 指定日期,深链,shiftreminder://day/{date},内外部角色分支、内部身份,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
 诊断,深链,shiftreminder://diagnostics,内外部角色分支、内部身份,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
+值班推演,深链,shiftreminder://duty-plan,内外部角色分支、内部身份,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
 值班预测,深链,shiftreminder://forecast,内外部角色分支、内部身份,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
+三维地球,深链,shiftreminder://globe,内外部角色分支、内部身份,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
 人员日历,深链,shiftreminder://managed-calendar/{date},内外部角色分支、内部身份,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
 待休变化,深链,shiftreminder://rest,内外部角色分支、内部身份,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
 待休变化,深链,shiftreminder://restTrend,内外部角色分支、内部身份,路由登记,静态登记，未上机验收,RootView,ShiftApp.swift
@@ -790,10 +792,11 @@ ManagerHomeView,页面,值班 → 今天 → ManagerHomeView,继承入口条件,
 DateHeader,子视图或组件,值班 → 今天 → ManagerHomeView → DateHeader,管理权限分支,仅盘点,静态登记，未上机验收,DateHeader,TodayView.swift:293
 GamesHomeView,导航,值班 → 今天 → ManagerHomeView → DateHeader → GamesHomeView,管理权限分支,入口登记,静态登记，未上机验收,DateHeader,TodayView.swift:316
 DayRosterView,导航,值班 → 今天 → ManagerHomeView → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1410
-DutyMissionLinks,子视图或组件,值班 → 今天 → ManagerHomeView → DutyMissionLinks,继承入口条件,仅盘点,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:86
-DutyGlobeView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyGlobeView,继承入口条件,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:91
-DutyPlannerView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyPlannerView,继承入口条件,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:94
-DutyPlannerView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyPlannerView,继承入口条件,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:97
+DutyMissionLinks,子视图或组件,值班 → 今天 → ManagerHomeView → DutyMissionLinks,管理权限分支,今天页直达三维地球、值班推演和交接稿，管理者直达问班表,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:86
+DutyGlobeView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyGlobeView,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:92
+DutyPlannerView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyPlannerView,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:103
+DutyPlannerView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyPlannerView,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:95
+DutyPlannerView,导航,值班 → 今天 → ManagerHomeView → DutyMissionLinks → DutyPlannerView,管理权限分支,入口登记,静态登记，未上机验收,DutyMissionLinks,DutyMissionSurface.swift:99
 MemberSearchSheet,面板,值班 → 今天 → ManagerHomeView → MemberSearchSheet,继承入口条件,入口登记,静态登记，未上机验收,ManagerHomeView,TodayView.swift:1404
 ScheduleReviewLink,子视图或组件,值班 → 今天 → ManagerHomeView → ScheduleReviewLink,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,ScheduleReviewLink,TodayView.swift:1459
 核对改班,导航,值班 → 今天 → ManagerHomeView → ScheduleReviewLink → 核对改班,继承入口条件,入口登记,静态登记，未上机验收,ScheduleReviewLink,TodayView.swift:1464
@@ -856,7 +859,49 @@ RecorderSheet,面板,值班 → 今天 → WorkLogCard → RecorderSheet,继承�
 WorkLogView,导航,值班 → 今天 → WorkLogCard → WorkLogView,继承入口条件,入口登记,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:17
 camera,全屏,值班 → 今天 → WorkLogCard → camera,继承入口条件,入口登记,静态登记，未上机验收,WorkLogCard,WorkLogView.swift:47
 WorkspaceHomeButton,子视图或组件,值班 → 今天 → WorkspaceHomeButton,继承入口条件,仅盘点,静态登记，未上机验收,WorkspaceHomeButton,Theme.swift:873
-部门周工作台,其他入口,值班 → 今天 → 周工作台快捷按钮,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:113
+三维地球,页面,值班 → 今天 → 三维地球,内外部角色分支,模拟与本机数据区分，查看星轨、日照和站点可见性,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
+DutyGlobeExplorer,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer,内外部角色分支,复用列表或卡片样式,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:30
+DutyGlobeCanvas,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeCanvas,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeCanvas,DutyGlobeScene.swift:44
+DutyGlobeRenderer,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeCanvas → DutyGlobeRenderer,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeRenderer,DutyGlobeScene.swift:107
+DutyGlobePlans,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobePlans,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyGlobePlans,DutyGlobePanels.swift:177
+DutyGlobeStations,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:111
+…)°,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations → …)°,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:128
+导航,导航,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations → 导航,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:167
+DutyGlobeTransport,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeTransport,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeTransport,DutyGlobePanels.swift:3
+…×,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeTransport → …×,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeTransport,DutyGlobePanels.swift:42
+picking,导入,值班 → 今天 → 三维地球 → DutyGlobeExplorer → picking,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:118
+showingHelp,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → showingHelp,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:117
+三维地球使用说明,页面,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 三维地球使用说明,继承入口条件,查看输入字段与下载模拟数据,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:31
+exporting,导出,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 三维地球使用说明 → exporting,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:65
+保存失败，请检查文件位置和剩余空间。,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 三维地球使用说明 → 保存失败，请检查文件位置和剩余空间。,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:69
+导入失败,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 导入失败,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:124
+菜单,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 菜单,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:227
+数传计划定位,页内状态,值班 → 今天 → 三维地球 → 数传计划定位,内外部角色分支,模拟与本机数据区分，查看星轨、日照和站点可见性,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
+时间轴与可见圈,页内状态,值班 → 今天 → 三维地球 → 时间轴与可见圈,内外部角色分支,模拟与本机数据区分，查看星轨、日照和站点可见性,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
+星历导入及错误,页内状态,值班 → 今天 → 三维地球 → 星历导入及错误,内外部角色分支,模拟与本机数据区分，查看星轨、日照和站点可见性,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
+本机星历与地面站,页内状态,值班 → 今天 → 三维地球 → 本机星历与地面站,内外部角色分支,模拟与本机数据区分，查看星轨、日照和站点可见性,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
+模拟数据,页内状态,值班 → 今天 → 三维地球 → 模拟数据,内外部角色分支,模拟与本机数据区分，查看星轨、日照和站点可见性,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
+DutyDraftEditor,页面,值班 → 今天 → 交接稿 → 选择班次,内外部角色分支,按值班日编辑并在本机保存交接稿,静态登记，未上机验收,DutyDraftEditor,DutyPlannerActions.swift:194
+用最新记录替换当前编辑内容？,确认面板,值班 → 今天 → 交接稿 → 选择班次 → 用最新记录替换当前编辑内容？,内外部角色分支,入口登记,静态登记，未上机验收,DutyDraftEditor,DutyPlannerActions.swift:244
+值班推演,页面,值班 → 今天 → 值班推演,内外部角色分支,推演未来一至七天的排班、过境及换班影响，支持本机查询和交接,静态登记，未上机验收,DutyPlannerView,DutyPlannerView.swift:4
+DutyPlannerSession,子视图或组件,值班 → 今天 → 值班推演 → DutyPlannerSession,内外部角色分支,仅盘点,静态登记，未上机验收,DutyPlannerSession,DutyPlannerView.swift:37
+DutyPlanTimeline,子视图或组件,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlanTimeline,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:126
+DayRosterView,导航,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:227
+DutyChecklistView,导航,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → DutyChecklistView,继承入口条件,入口登记,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:248
+DutyGlobeView,导航,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → DutyGlobeView,继承入口条件,入口登记,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:200
+DutyPlanStrip,子视图或组件,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → DutyPlanStrip,继承入口条件,仅盘点,静态登记，未上机验收,DutyPlanStrip,DutyPlannerView.swift:282
+PassPlanView,导航,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → PassPlanView,继承入口条件,入口登记,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:197
+DutyPlannerHandover,子视图或组件,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlannerHandover,管理权限分支,仅盘点,静态登记，未上机验收,DutyPlannerHandover,DutyPlannerActions.swift:140
+DayRosterView,导航,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlannerHandover → DayRosterView,管理权限分支,入口登记,静态登记，未上机验收,DutyPlannerHandover,DutyPlannerActions.swift:186
+DutyHandoffView,导航,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlannerHandover → DutyHandoffView,管理权限分支,入口登记,静态登记，未上机验收,DutyPlannerHandover,DutyPlannerActions.swift:171
+DutyPlannerQuestions,子视图或组件,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlannerQuestions,管理权限分支,复用列表或卡片样式,静态登记，未上机验收,DutyPlannerQuestions,DutyPlannerActions.swift:89
+DutyPlannerTrial,子视图或组件,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlannerTrial,管理权限分支,复用列表或卡片样式,静态登记，未上机验收,DutyPlannerTrial,DutyPlannerActions.swift:5
+SwapHelperView,导航,值班 → 今天 → 值班推演 → DutyPlannerSession → DutyPlannerTrial → SwapHelperView,管理权限分支,入口登记,静态登记，未上机验收,DutyPlannerTrial,DutyPlannerActions.swift:55
+交接稿,页内状态,值班 → 今天 → 值班推演 → 交接稿,内外部角色分支,推演未来一至七天的排班、过境及换班影响，支持本机查询和交接,静态登记，未上机验收,DutyPlannerView,DutyPlannerView.swift:4
+换班推演,页内状态,值班 → 今天 → 值班推演 → 换班推演,内外部角色分支,推演未来一至七天的排班、过境及换班影响，支持本机查询和交接,静态登记，未上机验收,DutyPlannerView,DutyPlannerView.swift:4
+时间线,页内状态,值班 → 今天 → 值班推演 → 时间线,内外部角色分支,推演未来一至七天的排班、过境及换班影响，支持本机查询和交接,静态登记，未上机验收,DutyPlannerView,DutyPlannerView.swift:4
+问班表,页内状态,值班 → 今天 → 值班推演 → 问班表,内外部角色分支,推演未来一至七天的排班、过境及换班影响，支持本机查询和交接,静态登记，未上机验收,DutyPlannerView,DutyPlannerView.swift:4
+部门周工作台,其他入口,值班 → 今天 → 周工作台快捷按钮,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:114
 城市天气,页面,值班 → 今天 → 城市天气,继承入口条件,选择城市后才联网，按半小时缓存，不申请定位,静态登记，未上机验收,DutyCityWeather,DutyCityWeather.swift:78
 editing,面板,值班 → 今天 → 城市天气 → editing,继承入口条件,入口登记,静态登记，未上机验收,DutyCityWeather,DutyCityWeather.swift:131
 关闭天气,页内状态,值班 → 今天 → 城市天气 → 关闭天气,继承入口条件,选择城市后才联网，按半小时缓存，不申请定位,静态登记，未上机验收,DutyCityWeather,DutyCityWeather.swift:78
@@ -868,10 +913,10 @@ BrowserStatusNote,子视图或组件,值班 → 今天 → 网页登录 → Brow
 DutyBrowserPage,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage,继承入口条件,加载状态、失败重试、空白页与辅助功能提示,静态登记，未上机验收,DutyBrowserPage,WebLoginView.swift:160
 WebView,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage → WebView,继承入口条件,仅盘点,静态登记，未上机验收,WebView,WebLoginView.swift:403
 ImportView,面板,值班 → 今天 → 网页登录 → ImportView,继承入口条件,入口登记,静态登记，未上机验收,WebLoginView,WebLoginView.swift:131
-部门周工作台,页面,值班 → 今天 → 部门周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:113
-DepartmentPlannerDemo,子视图或组件,值班 → 今天 → 部门周工作台 → DepartmentPlannerDemo,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentPlannerDemo,DepartmentPlannerView.swift:159
+部门周工作台,页面,值班 → 今天 → 部门周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:114
+DepartmentPlannerDemo,子视图或组件,值班 → 今天 → 部门周工作台 → DepartmentPlannerDemo,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentPlannerDemo,DepartmentPlannerView.swift:160
 部门周工作台卡片,页面,值班 → 今天 → 部门周工作台卡片,继承入口条件,当前工作周和待办摘要,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:5
-DepartmentWeekSummary,子视图或组件,值班 → 今天 → 部门周工作台卡片 → DepartmentWeekSummary,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentWeekSummary,DepartmentPlannerView.swift:295
+DepartmentWeekSummary,子视图或组件,值班 → 今天 → 部门周工作台卡片 → DepartmentWeekSummary,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentWeekSummary,DepartmentPlannerView.swift:296
 部门周工作台,导航,值班 → 今天 → 部门周工作台卡片 → 部门周工作台,继承入口条件,入口登记,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:13
 值班表,页面,值班 → 值班表,继承入口条件,筛选与休假、排班人数分开,静态登记，未上机验收,DayRosterView,DayRosterView.swift:5
 Avatar,子视图或组件,值班 → 值班表 → Avatar,继承入口条件,仅盘点,静态登记，未上机验收,Avatar,Theme.swift:806
@@ -1082,7 +1127,7 @@ browsing,全屏,值班 → 全部功能 → 读到的页面 → browsing,继承�
 身份,功能目录,值班 → 全部功能 → 身份,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:85
 身份,页面,值班 → 全部功能 → 身份,管理权限分支,验证防连点与隐私,静态登记，未上机验收,RoleView,SettingsView.swift:1563
 部门周工作台,功能目录,值班 → 全部功能 → 部门周工作台,管理权限分支,入口登记,静态登记，未上机验收,AllFeaturesView,AllFeaturesView.swift:60
-部门周工作台,其他入口,值班 → 全部功能 → 部门周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:113
+部门周工作台,其他入口,值班 → 全部功能 → 部门周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:114
 地面站与运营商,页面,值班 → 发数传计划 → 地面站与运营商,继承入口条件,站名归属试查,静态登记，未上机验收,PassPlanOperatorsView,PassPlanOperatorsView.swift:6
 地面站位置,页面,值班 → 发数传计划 → 地面站与运营商 → 地面站位置,继承入口条件,手动录入本机位置，主动打开地图，坐标不随规则复制,静态登记，未上机验收,DutyStationOverview,DutyStationOverview.swift:27
 PositionEditor,面板,值班 → 发数传计划 → 地面站与运营商 → 地面站位置 → PositionEditor,继承入口条件,入口登记,静态登记，未上机验收,DutyStationOverview,DutyStationOverview.swift:151
@@ -1101,7 +1146,7 @@ AppSaveToolbarButton,子视图或组件,值班 → 发数传计划 → 地面站
 编辑地面站,页内状态,值班 → 发数传计划 → 地面站与运营商 → 添加或编辑 → 编辑地面站,继承入口条件,固定保存与错误定位,静态登记，未上机验收,GroundStationRuleEditorView,PassPlanOperatorsView.swift:315
 添加或编辑地面站,导航目标,值班 → 发数传计划 → 地面站与运营商 → 添加或编辑地面站,继承入口条件,入口登记,静态登记，未上机验收,PassPlanOperatorsView,PassPlanOperatorsView.swift:169
 读到 … 家运营商,确认面板,值班 → 发数传计划 → 地面站与运营商 → 读到 … 家运营商,继承入口条件,入口登记,静态登记，未上机验收,PassPlanOperatorsView,PassPlanOperatorsView.swift:179
-部门周工作台,其他入口,值班 → 工作留痕 → 详情 → 转为本周周报 → 部门周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:113
+部门周工作台,其他入口,值班 → 工作留痕 → 详情 → 转为本周周报 → 部门周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:114
 排班日历,页面,值班 → 日历,管理权限分支,月、周和时间轴切换，保留班次与日期入口,静态登记，未上机验收,CalendarView,CalendarView.swift:5
 CalendarConflictStrip,子视图或组件,值班 → 日历 → CalendarConflictStrip,继承入口条件,仅盘点,静态登记，未上机验收,CalendarConflictStrip,CalendarView.swift:500
 DayCell,子视图或组件,值班 → 日历 → DayCell,继承入口条件,仅盘点,静态登记，未上机验收,DayCell,CalendarView.swift:524
@@ -1119,7 +1164,7 @@ showingICS,面板,值班 → 日历 → showingICS,管理权限分支,入口登�
 分享 … 条排班,分享,值班 → 日历 → 分享 → 导出日历文件 → 分享 … 条排班,继承入口条件,入口登记,静态登记，未上机验收,CalendarShareRange,CalendarView.swift:1066
 我的排班.ics,分享预览,值班 → 日历 → 分享 → 导出日历文件 → 我的排班.ics,继承入口条件,入口登记,静态登记，未上机验收,CalendarShareRange,CalendarView.swift:1067
 菜单,菜单,值班 → 日历 → 菜单,管理权限分支,入口登记,静态登记，未上机验收,CalendarView,CalendarView.swift:277
-部门周工作台,其他入口,值班 → 管理者 → 周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:113
+部门周工作台,其他入口,值班 → 管理者 → 周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:114
 统计与洞察,页面,值班 → 统计,继承入口条件,切换板块时清除旧导出状态,静态登记，未上机验收,StatsHubView,StatsHubView.swift:11
 0,导航目标,值班 → 统计 → 0,继承入口条件,入口登记,静态登记，未上机验收,StatsHubView,StatsHubView.swift:72
 全年统计,菜单,值班 → 统计 → 全年统计,继承入口条件,入口登记,静态登记，未上机验收,StatsHubView,StatsHubView.swift:103
@@ -1248,39 +1293,6 @@ RosterLogView,页面,值班 → 通知或快捷入口 → RosterLogView,继承�
 SiteView,子视图或组件,值班 → 通知或快捷入口 → SiteView,继承入口条件,新值班网址、来源校验与站内登录,静态登记，未上机验收,SiteView,SiteView.swift:5
 SiteWebContent,页面,值班 → 通知或快捷入口 → SiteView → SiteWebContent,继承入口条件,网页控制栏与同步操作分开，未完成加载不能使用旧页,静态登记，未上机验收,SiteWebContent,SiteView.swift:178
 WebLoginView,全屏,值班 → 通知或快捷入口 → SiteView → WebLoginView,继承入口条件,入口登记,静态登记，未上机验收,SiteView,SiteView.swift:55
-三维地球,页面,值班 → 通知或快捷入口 → 三维地球,内外部角色分支,仅盘点,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
-DutyGlobeExplorer,子视图或组件,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer,内外部角色分支,复用列表或卡片样式,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:30
-DutyGlobeCanvas,子视图或组件,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → DutyGlobeCanvas,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeCanvas,DutyGlobeScene.swift:44
-DutyGlobeRenderer,子视图或组件,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → DutyGlobeCanvas → DutyGlobeRenderer,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeRenderer,DutyGlobeScene.swift:107
-DutyGlobePlans,子视图或组件,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → DutyGlobePlans,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyGlobePlans,DutyGlobePanels.swift:176
-DutyGlobeStations,子视图或组件,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:110
-…)°,菜单,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations → …)°,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:127
-导航,导航,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations → 导航,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:166
-DutyGlobeTransport,子视图或组件,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → DutyGlobeTransport,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeTransport,DutyGlobePanels.swift:3
-…×,菜单,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → DutyGlobeTransport → …×,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeTransport,DutyGlobePanels.swift:41
-picking,导入,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → picking,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:118
-showingHelp,面板,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → showingHelp,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:117
-三维地球使用说明,页面,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → 三维地球使用说明,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:31
-exporting,导出,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → 三维地球使用说明 → exporting,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:65
-保存失败，请检查文件位置和剩余空间。,警告框,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → 三维地球使用说明 → 保存失败，请检查文件位置和剩余空间。,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:69
-导入失败,警告框,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → 导入失败,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:124
-菜单,菜单,值班 → 通知或快捷入口 → 三维地球 → DutyGlobeExplorer → 菜单,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:227
-值班推演,页面,值班 → 通知或快捷入口 → 值班推演,内外部角色分支,仅盘点,静态登记，未上机验收,DutyPlannerView,DutyPlannerView.swift:4
-DutyPlannerSession,子视图或组件,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession,内外部角色分支,仅盘点,静态登记，未上机验收,DutyPlannerSession,DutyPlannerView.swift:37
-DutyPlanTimeline,子视图或组件,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlanTimeline,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:126
-DayRosterView,导航,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → DayRosterView,继承入口条件,入口登记,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:227
-DutyChecklistView,导航,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → DutyChecklistView,继承入口条件,入口登记,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:248
-DutyGlobeView,导航,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → DutyGlobeView,继承入口条件,入口登记,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:200
-DutyPlanStrip,子视图或组件,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → DutyPlanStrip,继承入口条件,仅盘点,静态登记，未上机验收,DutyPlanStrip,DutyPlannerView.swift:282
-PassPlanView,导航,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlanTimeline → PassPlanView,继承入口条件,入口登记,静态登记，未上机验收,DutyPlanTimeline,DutyPlannerView.swift:197
-DutyPlannerHandover,子视图或组件,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlannerHandover,管理权限分支,仅盘点,静态登记，未上机验收,DutyPlannerHandover,DutyPlannerActions.swift:140
-DayRosterView,导航,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlannerHandover → DayRosterView,管理权限分支,入口登记,静态登记，未上机验收,DutyPlannerHandover,DutyPlannerActions.swift:186
-DutyDraftEditor,页面,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlannerHandover → DutyDraftEditor,内外部角色分支,复用列表或卡片样式,静态登记，未上机验收,DutyDraftEditor,DutyPlannerActions.swift:194
-用最新记录替换当前编辑内容？,确认面板,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlannerHandover → DutyDraftEditor → 用最新记录替换当前编辑内容？,内外部角色分支,入口登记,静态登记，未上机验收,DutyDraftEditor,DutyPlannerActions.swift:244
-DutyHandoffView,导航,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlannerHandover → DutyHandoffView,管理权限分支,入口登记,静态登记，未上机验收,DutyPlannerHandover,DutyPlannerActions.swift:171
-DutyPlannerQuestions,子视图或组件,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlannerQuestions,管理权限分支,复用列表或卡片样式,静态登记，未上机验收,DutyPlannerQuestions,DutyPlannerActions.swift:89
-DutyPlannerTrial,子视图或组件,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlannerTrial,管理权限分支,复用列表或卡片样式,静态登记，未上机验收,DutyPlannerTrial,DutyPlannerActions.swift:5
-SwapHelperView,导航,值班 → 通知或快捷入口 → 值班推演 → DutyPlannerSession → DutyPlannerTrial → SwapHelperView,管理权限分支,入口登记,静态登记，未上机验收,DutyPlannerTrial,DutyPlannerActions.swift:55
 全员换班记录,页面,值班 → 通知或快捷入口 → 全员换班记录,继承入口条件,姓名拼音和岗位检索,静态登记，未上机验收,TeamChangesView,InsightViews.swift:229
 ConfirmButton,子视图或组件,值班 → 通知或快捷入口 → 全员换班记录 → ConfirmButton,继承入口条件,仅盘点,静态登记，未上机验收,ConfirmButton,Theme.swift:1210
 取消,确认面板,值班 → 通知或快捷入口 → 全员换班记录 → ConfirmButton → 取消,继承入口条件,入口登记,静态登记，未上机验收,ConfirmButton,Theme.swift:1220
@@ -1324,91 +1336,94 @@ WebLoginView,全屏,值班 → 通知或快捷入口 → 自检与诊断 → Web
 放弃这条尚未保存的记录？,确认面板,值班 → 通知或快捷入口 → 记一笔 → 放弃这条尚未保存的记录？,继承入口条件,入口登记,静态登记，未上机验收,NoteSheet,WorkLogView.swift:845
 记录例会结论,页面,值班 → 部门周工作台 → 周例会 → 记录例会结论,内外部角色分支、部门权限分支,按会议结论核对逐项提交，跳过已保存项并检查身份与快照,静态登记，未上机验收,WeeklyDecisionsView,WeeklyDecisionsView.swift:5
 放弃未保存的变更？,确认面板,值班 → 部门周工作台 → 周例会 → 记录例会结论 → 放弃未保存的变更？,内外部角色分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyDecisionsView,WeeklyDecisionsView.swift:78
-工时填报,页面,值班 → 部门周工作台 → 工时填报,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:537
-HoursHistoryOverview,子视图或组件,值班 → 部门周工作台 → 工时填报 → HoursHistoryOverview,值班管理员及已批准部门账号，读取本人任务需服务授权,全年月历、历史进度和按月导入,静态登记，未上机验收,HoursHistoryOverview,DutyHoursView.swift:1093
-HoursOrbit,子视图或组件,值班 → 部门周工作台 → 工时填报 → HoursOrbit,继承入口条件,仅盘点,静态登记，未上机验收,HoursOrbit,DutyHoursStyle.swift:64
-HoursPreviousPeriod,子视图或组件,值班 → 部门周工作台 → 工时填报 → HoursPreviousPeriod,继承入口条件,仅盘点,静态登记，未上机验收,HoursPreviousPeriod,DutyHoursView.swift:1059
+工时填报,页面,值班 → 部门周工作台 → 工时填报,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:557
+HoursHistoryOverview,子视图或组件,值班 → 部门周工作台 → 工时填报 → HoursHistoryOverview,值班管理员及已批准部门账号，读取本人任务需服务授权,全年月历、历史进度和按月导入,静态登记，未上机验收,HoursHistoryOverview,DutyHoursView.swift:1113
+HoursPreviousPeriod,子视图或组件,值班 → 部门周工作台 → 工时填报 → HoursPreviousPeriod,继承入口条件,仅盘点,静态登记，未上机验收,HoursPreviousPeriod,DutyHoursView.swift:1079
 HoursRing,子视图或组件,值班 → 部门周工作台 → 工时填报 → HoursRing,继承入口条件,仅盘点,静态登记，未上机验收,HoursRing,DutyHoursStyle.swift:129
-HoursShareSheet,页面,值班 → 部门周工作台 → 工时填报 → HoursShareSheet,继承入口条件,群链接与海报分享状态,静态登记，未上机验收,HoursShareSheet,DutyHoursView.swift:2837
-YongIdentityView,面板,值班 → 部门周工作台 → 工时填报 → YongIdentityView,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:907
-创建重试,页内状态,值班 → 部门周工作台 → 工时填报 → 创建重试,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:537
-加密工时归档,面板,值班 → 部门周工作台 → 工时填报 → 加密工时归档,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:966
-历史月份,页内状态,值班 → 部门周工作台 → 工时填报 → 历史月份,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:537
-填报表和个人项目明细,面板,值班 → 部门周工作台 → 工时填报 → 填报表和个人项目明细,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:887
-核对填报任务,页面,值班 → 部门周工作台 → 工时填报 → 导入上级原表,值班管理员及已批准部门账号，读取本人任务需服务授权,匹配目标月份，核对工时与跨月人员和项目变动,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:1223
-原表已填离职 · … 人,展开面板,值班 → 部门周工作台 → 工时填报 → 导入上级原表 → 原表已填离职 · … 人,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:1274
-同人项目编号相近 · … 组,展开面板,值班 → 部门周工作台 → 工时填报 → 导入上级原表 → 同人项目编号相近 · … 组,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:1254
-逐项核对人员与项目,展开面板,值班 → 部门周工作台 → 工时填报 → 导入上级原表 → 逐项核对人员与项目,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:1283
-导入其他月份原表,页内状态,值班 → 部门周工作台 → 工时填报 → 导入其他月份原表,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:537
-工时填报,警告框,值班 → 部门周工作台 → 工时填报 → 工时填报,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:974
-加密工时归档,页面,值班 → 部门周工作台 → 工时填报 → 打开归档,值班管理员及已批准部门账号，读取本人任务需服务授权,加密归档，仅授权账号可读,静态登记，未上机验收,HoursArchiveSheet,DutyHoursView.swift:2633
-ActivityView,面板,值班 → 部门周工作台 → 工时填报 → 打开归档 → ActivityView,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursArchiveSheet,DutyHoursView.swift:2684
+HoursShareSheet,页面,值班 → 部门周工作台 → 工时填报 → HoursShareSheet,继承入口条件,群链接与海报分享状态,静态登记，未上机验收,HoursShareSheet,DutyHoursView.swift:2860
+YongIdentityView,面板,值班 → 部门周工作台 → 工时填报 → YongIdentityView,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:927
+创建重试,页内状态,值班 → 部门周工作台 → 工时填报 → 创建重试,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:557
+加密工时归档,面板,值班 → 部门周工作台 → 工时填报 → 加密工时归档,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:986
+历史月份,页内状态,值班 → 部门周工作台 → 工时填报 → 历史月份,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:557
+填报表和个人项目明细,面板,值班 → 部门周工作台 → 工时填报 → 填报表和个人项目明细,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:907
+核对填报任务,页面,值班 → 部门周工作台 → 工时填报 → 导入上级原表,值班管理员及已批准部门账号，读取本人任务需服务授权,匹配目标月份，核对工时与跨月人员和项目变动,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:1243
+原表已填离职 · … 人,展开面板,值班 → 部门周工作台 → 工时填报 → 导入上级原表 → 原表已填离职 · … 人,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:1294
+同人项目编号相近 · … 组,展开面板,值班 → 部门周工作台 → 工时填报 → 导入上级原表 → 同人项目编号相近 · … 组,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:1274
+逐项核对人员与项目,展开面板,值班 → 部门周工作台 → 工时填报 → 导入上级原表 → 逐项核对人员与项目,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursPreview,DutyHoursView.swift:1303
+导入其他月份原表,页内状态,值班 → 部门周工作台 → 工时填报 → 导入其他月份原表,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:557
+工时填报,警告框,值班 → 部门周工作台 → 工时填报 → 工时填报,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:994
+加密工时归档,页面,值班 → 部门周工作台 → 工时填报 → 打开归档,值班管理员及已批准部门账号，读取本人任务需服务授权,加密归档，仅授权账号可读,静态登记，未上机验收,HoursArchiveSheet,DutyHoursView.swift:2656
+ActivityView,面板,值班 → 部门周工作台 → 工时填报 → 打开归档 → ActivityView,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursArchiveSheet,DutyHoursView.swift:2707
 ActivityView,子视图或组件,值班 → 部门周工作台 → 工时填报 → 打开归档 → ActivityView,继承入口条件,仅盘点,静态登记，未上机验收,ActivityView,WorkLogView.swift:896
 HoursNotice,子视图或组件,值班 → 部门周工作台 → 工时填报 → 打开归档 → HoursNotice,继承入口条件,仅盘点,静态登记，未上机验收,HoursNotice,DutyHoursStyle.swift:176
-picking,导入,值班 → 部门周工作台 → 工时填报 → 打开归档 → picking,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursArchiveSheet,DutyHoursView.swift:2678
-打开微信试填汇总（仅 Testing）,导入,值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总（仅 Testing）,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:710
-提醒同事,页面,值班 → 部门周工作台 → 工时填报 → 提醒同事,值班管理员及已批准部门账号，读取本人任务需服务授权,催报名单预览与无人员信息分享,静态登记，未上机验收,HoursReminderSheet,DutyHoursView.swift:2856
-填报进度与汇总,页面,值班 → 部门周工作台 → 工时填报 → 本机任务,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-本机任务,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:537
+picking,导入,值班 → 部门周工作台 → 工时填报 → 打开归档 → picking,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursArchiveSheet,DutyHoursView.swift:2701
+打开微信试填汇总（仅 Testing）,导入,值班 → 部门周工作台 → 工时填报 → 打开微信试填汇总（仅 Testing）,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:730
+提醒同事,页面,值班 → 部门周工作台 → 工时填报 → 提醒同事,值班管理员及已批准部门账号，读取本人任务需服务授权,催报名单预览与无人员信息分享,静态登记，未上机验收,HoursReminderSheet,DutyHoursView.swift:2879
+填报进度与汇总,页面,值班 → 部门周工作台 → 工时填报 → 本机任务,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+本机任务,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:557
 HoursAvatar,子视图或组件,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursAvatar,继承入口条件,仅盘点,静态登记，未上机验收,HoursAvatar,DutyHoursStyle.swift:164
-HoursBriefPreview,子视图或组件,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursBriefPreview,继承入口条件,仅盘点,静态登记，未上机验收,HoursBriefPreview,DutyHoursView.swift:2893
-分享催办文字,分享,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursBriefPreview → 分享催办文字,继承入口条件,入口登记,静态登记，未上机验收,HoursBriefPreview,DutyHoursView.swift:2909
-分享月报,分享,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursBriefPreview → 分享月报,继承入口条件,入口登记,静态登记，未上机验收,HoursBriefPreview,DutyHoursView.swift:2903
-月报草稿,展开面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursBriefPreview → 月报草稿,继承入口条件,入口登记,静态登记，未上机验收,HoursBriefPreview,DutyHoursView.swift:2899
-HoursMonthStrip,子视图或组件,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursMonthStrip,值班管理员及已批准部门账号，读取本人任务需服务授权,任务月份切换和历史回看,静态登记，未上机验收,HoursMonthStrip,DutyHoursView.swift:1177
-上次导出,展开面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 上次导出,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1674
-分享催报通知,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享催报通知,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-分享群链接,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享群链接,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-分享邀请卡,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享邀请卡,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-成员填报,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2095
-撤销核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 撤销核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2095
-未交或已退回,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 未交或已退回,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2095
-核对通过,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 核对通过,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2095
-退回重填,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 退回重填,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2095
-项目明细,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 项目明细,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2095
-启用新项目与离职填报,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 启用新项目与离职填报,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-填报表和个人项目明细,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 填报表和个人项目明细,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1878
-复制群链接,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 复制群链接,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-导出 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 导出 Excel,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-已交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 已交,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-已核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 已核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-延长截止时间,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 延长截止时间,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-延长截止时间,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 延长截止时间,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1881
-开始核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 开始核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-待交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 待交,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-成员填报,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 成员填报,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1845
-按原表导出 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 按原表导出 Excel,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-提醒同事,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 提醒同事,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1836
-提醒未交人员,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 提醒未交人员,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-搜索名单,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 搜索名单,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-查看填报表,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-填报表和个人项目明细,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
-ActivityView,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → ActivityView,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2396
-preview,快速预览,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → preview,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2394
-全部,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 全部,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
-原表预览,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 原表预览,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
-已交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 已交,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
-按项目编号汇总,展开面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 按项目编号汇总,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2506
-整表,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 整表,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2416
-新增项目,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 新增项目,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
-离职,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 离职,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
-需核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 需核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2324
-汇总与原表,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 汇总与原表,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-汇总与原表,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 汇总与原表,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1842
-汇总与原表,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 汇总与原表,值班管理员及已批准部门账号，读取本人任务需服务授权,核对导出后变更和清理时间,静态登记，未上机验收,HoursSummarySheet,DutyHoursView.swift:2234
-生成 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 生成 Excel,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-确认任务操作,确认面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 确认任务操作,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1909
-筛选名单,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → 筛选名单,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1726
-管理工时任务,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → 管理工时任务,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1417
-需核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 需核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1329
-核对填报任务,导入,值班 → 部门周工作台 → 工时填报 → 核对填报任务,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:938
-核对填报任务,面板,值班 → 部门周工作台 → 工时填报 → 核对填报任务,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:952
-移除本机历史副本,菜单,值班 → 部门周工作台 → 工时填报 → 移除本机历史副本,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:828
-移除本机历史副本？,警告框,值班 → 部门周工作台 → 工时填报 → 移除本机历史副本？,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:890
-系统分享,面板,值班 → 部门周工作台 → 工时填报 → 系统分享,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:971
-菜单,菜单,值班 → 部门周工作台 → 工时填报 → 菜单,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:765
-验证管理员,页面,值班 → 部门周工作台 → 工时填报 → 重新验证管理员,值班管理员及已批准部门账号，读取本人任务需服务授权,核验失败聚焦、后台清空密码,静态登记，未上机验收,HoursAdminUnlock,DutyHoursView.swift:982
-首次连接,页内状态,值班 → 部门周工作台 → 工时填报 → 首次连接,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:537
+HoursBriefPreview,子视图或组件,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursBriefPreview,内部值班管理员登录且部门批准，演示禁用,本机生成不带姓名和工号的月末摘要,静态登记，未上机验收,HoursBriefPreview,DutyHoursView.swift:2916
+分享催办文字,分享,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursBriefPreview → 分享催办文字,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,HoursBriefPreview,DutyHoursView.swift:2932
+分享月报,分享,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursBriefPreview → 分享月报,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,HoursBriefPreview,DutyHoursView.swift:2926
+月报草稿,展开面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursBriefPreview → 月报草稿,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,HoursBriefPreview,DutyHoursView.swift:2922
+HoursMonthStrip,子视图或组件,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursMonthStrip,值班管理员及已批准部门账号，读取本人任务需服务授权,任务月份切换和历史回看,静态登记，未上机验收,HoursMonthStrip,DutyHoursView.swift:1197
+HoursReminderMenu,子视图或组件,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursReminderMenu,内部值班管理员登录且部门批准，演示禁用,个人截止提醒，需系统通知权限,静态登记，未上机验收,HoursReminderMenu,DutyHoursView.swift:2944
+提前 … 小时,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → HoursReminderMenu → 提前 … 小时,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,HoursReminderMenu,DutyHoursView.swift:2951
+上次导出,展开面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 上次导出,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1694
+分享催报通知,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享催报通知,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+分享群链接,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享群链接,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+分享邀请卡,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 分享邀请卡,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+成员填报,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2118
+撤销核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 撤销核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2118
+未交或已退回,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 未交或已退回,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2118
+核对通过,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 核对通过,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2118
+退回重填,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 退回重填,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2118
+项目明细,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 名单成员 → 项目明细,值班管理员及已批准部门账号，读取本人任务需服务授权,按月对比原表、差额和提交版本,静态登记，未上机验收,HoursMemberSheet,DutyHoursView.swift:2118
+启用新项目与离职填报,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 启用新项目与离职填报,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+填报表和个人项目明细,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 填报表和个人项目明细,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1901
+复制群链接,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 复制群链接,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+导出 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 导出 Excel,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+已交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 已交,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+已核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 已核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+延长截止时间,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 延长截止时间,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+延长截止时间,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 延长截止时间,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1904
+开始核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 开始核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+待交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 待交,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+成员填报,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 成员填报,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1868
+按原表导出 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 按原表导出 Excel,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+提醒同事,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 提醒同事,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1859
+提醒未交人员,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 提醒未交人员,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+搜索名单,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 搜索名单,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+月末核对 → 截止前提醒我核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 月末核对 → 截止前提醒我核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+月末核对 → 月报草稿,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 月末核对 → 月报草稿,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+查看填报表,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+填报表和个人项目明细,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
+ActivityView,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → ActivityView,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2419
+preview,快速预览,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → preview,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2417
+全部,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 全部,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
+原表预览,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 原表预览,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
+已交,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 已交,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
+按项目编号汇总,展开面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 按项目编号汇总,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2529
+整表,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 整表,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2439
+新增项目,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 新增项目,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
+离职,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 离职,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
+需核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 查看填报表或成员项目明细 → 需核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月份过滤有出勤项目并显示小计,静态登记，未上机验收,HoursProjectSheet,DutyHoursView.swift:2347
+汇总与原表,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 汇总与原表,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+汇总与原表,面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 汇总与原表,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1865
+汇总与原表,页面,值班 → 部门周工作台 → 工时填报 → 本机任务 → 汇总与原表,值班管理员及已批准部门账号，读取本人任务需服务授权,核对导出后变更和清理时间,静态登记，未上机验收,HoursSummarySheet,DutyHoursView.swift:2257
+生成 Excel,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 生成 Excel,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+确认任务操作,确认面板,值班 → 部门周工作台 → 工时填报 → 本机任务 → 确认任务操作,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1932
+筛选名单,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → 筛选名单,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1749
+管理工时任务,菜单,值班 → 部门周工作台 → 工时填报 → 本机任务 → 管理工时任务,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1437
+需核对,页内状态,值班 → 部门周工作台 → 工时填报 → 本机任务 → 需核对,值班管理员及已批准部门账号，读取本人任务需服务授权,按月查看、其他月份、历史月份、人数筛选、差异复核与撤销、分享、退回、延期、封存、进度及原表回读复核,静态登记，未上机验收,HoursDetail,DutyHoursView.swift:1349
+核对填报任务,导入,值班 → 部门周工作台 → 工时填报 → 核对填报任务,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:958
+核对填报任务,面板,值班 → 部门周工作台 → 工时填报 → 核对填报任务,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:972
+移除本机历史副本,菜单,值班 → 部门周工作台 → 工时填报 → 移除本机历史副本,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:848
+移除本机历史副本？,警告框,值班 → 部门周工作台 → 工时填报 → 移除本机历史副本？,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:910
+系统分享,面板,值班 → 部门周工作台 → 工时填报 → 系统分享,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:991
+菜单,菜单,值班 → 部门周工作台 → 工时填报 → 菜单,值班管理员及已批准部门账号，读取本人任务需服务授权,入口登记,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:785
+验证管理员,页面,值班 → 部门周工作台 → 工时填报 → 重新验证管理员,值班管理员及已批准部门账号，读取本人任务需服务授权,核验失败聚焦、后台清空密码,静态登记，未上机验收,HoursAdminUnlock,DutyHoursView.swift:1002
+首次连接,页内状态,值班 → 部门周工作台 → 工时填报 → 首次连接,值班管理员及已批准部门账号，读取本人任务需服务授权,导出后变更、归档、催报和节流刷新,静态登记，未上机验收,DutyHoursView,DutyHoursView.swift:557
 制作周报与 PPT,页面,值班 → 部门周工作台 → 更多 → 制作周报与 PPT,内外部角色分支,仅选授权事项，本机汇总、可编辑、脱敏确认、PPT 和 PDF,静态登记，未上机验收,WeeklyBriefView,WeeklyBriefView.swift:5
 0,面板,值班 → 部门周工作台 → 更多 → 制作周报与 PPT → 0,内外部角色分支,入口登记,静态登记，未上机验收,WeeklyBriefView,WeeklyBriefView.swift:158
 WuMindPPTChartView,页面,值班 → 部门周工作台 → 更多 → 制作周报与 PPT → WuMindPPTChartView,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WuMindPPTChartView,WuMindPPTChartView.swift:7
@@ -1426,19 +1441,19 @@ expanded,面板,值班 → 部门周工作台 → 更多 → 制作周报与 PPT
 AppErrorBannerCard,子视图或组件,值班 → 部门周工作台 → 登录后 → AppErrorBannerCard,继承入口条件,仅盘点,静态登记，未上机验收,AppErrorBannerCard,WuMindDesignComponents.swift:335
 DepartmentToolsView,面板,值班 → 部门周工作台 → 登录后 → DepartmentToolsView,内外部角色分支、管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:186
 DutySectionLabel,子视图或组件,值班 → 部门周工作台 → 登录后 → DutySectionLabel,继承入口条件,仅盘点,静态登记，未上机验收,DutySectionLabel,Theme.swift:352
-WeeklyDashboardTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:713
-0,菜单,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab → 0,继承入口条件,入口登记,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:991
-WeeklyFocusPanel,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab → WeeklyFocusPanel,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyFocusPanel,WeeklyPlannerView.swift:2232
-WeeklyDepartmentTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDepartmentTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyDepartmentTab,WeeklyPlannerView.swift:1497
-WeeklyMeetingTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab,部门权限分支,已获授权的本周工作按项确认完成、延期或待协调,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1754
-ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1960
-ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1963
+WeeklyDashboardTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:714
+0,菜单,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab → 0,继承入口条件,入口登记,静态登记，未上机验收,WeeklyDashboardTab,WeeklyPlannerView.swift:993
+WeeklyFocusPanel,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDashboardTab → WeeklyFocusPanel,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyFocusPanel,WeeklyPlannerView.swift:2234
+WeeklyDepartmentTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyDepartmentTab,部门权限分支,复用列表或卡片样式,静态登记，未上机验收,WeeklyDepartmentTab,WeeklyPlannerView.swift:1499
+WeeklyMeetingTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab,部门权限分支,已获授权的本周工作按项确认完成、延期或待协调,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1756
+ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1962
+ActivityView,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → ActivityView,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1965
 WeeklyStatusBadge,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → WeeklyStatusBadge,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyStatusBadge,WeeklyPlannerSheets.swift:73
-例会基本信息与决议纪要,展开面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → 例会基本信息与决议纪要,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1824
-记录例会结论,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → 记录例会结论,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1957
-WeeklyMyWorksTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyMyWorksTab,WeeklyPlannerView.swift:1356
-WeeklyWorkRowView,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2100
-菜单,菜单,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2190
+例会基本信息与决议纪要,展开面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → 例会基本信息与决议纪要,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1826
+记录例会结论,面板,值班 → 部门周工作台 → 登录后 → WeeklyMeetingTab → 记录例会结论,部门权限分支,入口登记,静态登记，未上机验收,WeeklyMeetingTab,WeeklyPlannerView.swift:1959
+WeeklyMyWorksTab,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,WeeklyMyWorksTab,WeeklyPlannerView.swift:1358
+WeeklyWorkRowView,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2102
+菜单,菜单,值班 → 部门周工作台 → 登录后 → WeeklyMyWorksTab → WeeklyWorkRowView → 菜单,继承入口条件,入口登记,静态登记，未上机验收,WeeklyWorkRowView,WeeklyPlannerView.swift:2192
 WeeklyTagPill,子视图或组件,值班 → 部门周工作台 → 登录后 → WeeklyTagPill,继承入口条件,仅盘点,静态登记，未上机验收,WeeklyTagPill,WeeklyPlannerSheets.swift:90
 WeeklyWorkEditorSheet,面板,值班 → 部门周工作台 → 登录后 → WeeklyWorkEditorSheet,内外部角色分支、管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:280
 WeeklyWorkLogImportSheet,面板,值班 → 部门周工作台 → 登录后 → WeeklyWorkLogImportSheet,内外部角色分支、管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:277
@@ -1466,38 +1481,45 @@ WeeklyWorkEditorSheet,面板,值班 → 部门周工作台 → 登录后 → 组
 移出成员「\(memberToDelete?.displayName ??,确认面板,值班 → 部门周工作台 → 登录后 → 组织与权限 → 移出成员「\(memberToDelete?.displayName ??,管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyAdminView,WeeklyPlannerAdminAndHistoryViews.swift:964
 编辑成员权限,页面,值班 → 部门周工作台 → 登录后 → 组织与权限 → 编辑成员权限,继承入口条件,角色和分组调整前后对比,静态登记，未上机验收,WeeklyMemberEditorSheet,WeeklyPlannerAdminAndHistoryViews.swift:1323
 退出部门周工作台登录？,确认面板,值班 → 部门周工作台 → 登录后 → 退出部门周工作台登录？,内外部角色分支、管理权限分支、部门权限分支,入口登记,静态登记，未上机验收,WeeklyPlannerView,WeeklyPlannerView.swift:301
-部门小应用,页面,值班 → 部门周工作台 → 登录后 → 部门小应用,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolsView,DepartmentToolsView.swift:22
-compose,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → compose,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolsView,DepartmentToolsView.swift:56
-导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolsView,DepartmentToolsView.swift:107
-收集与审批,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:5
-DepartmentToolEditor,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolEditor,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:107
-DepartmentToolEntry,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolEntry,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolEntry,DepartmentToolEntry.swift:4
-DepartmentToolInput,子视图或组件,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolEntry → DepartmentToolInput,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolInput,DepartmentToolEntry.swift:58
-DepartmentToolShareFile,子视图或组件,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolShareFile,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolShareFile,DepartmentToolDetail.swift:305
-file,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → file,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:30
-publication,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → publication,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:102
-仅测试，请使用模拟数据,分享,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 仅测试，请使用模拟数据,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:48
-全部,菜单,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 全部,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:191
-审批登记,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 审批登记,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolReview,DepartmentToolEntry.swift:159
-DepartmentToolAnswers,子视图或组件,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 审批登记 → DepartmentToolAnswers,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolAnswers,DepartmentToolEntry.swift:98
-导入回执,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导入回执,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolReturn,DepartmentToolEntry.swift:110
-导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:179
-导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:214
-导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:42
-导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:69
-核对空表,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 核对空表,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolPublication,DepartmentToolDetail.swift:261
-汇总统计,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 汇总统计,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolStats,DepartmentToolDetail.swift:238
-第 … 版 · … · … 待审批,菜单,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 第 … 版 · … · … 待审批,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:147
-结束后本版本不可继续提交或导入，已有数据仍可查看、审批和导出。,确认面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 结束后本版本不可继续提交或导入，已有数据仍可查看、审批和导出。,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:117
-新建小应用,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolComposer,DepartmentToolsView.swift:132
-DepartmentToolEditor,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用 → DepartmentToolEditor,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolEditor,DepartmentToolEditor.swift:4
-DepartmentToolEditor,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用 → DepartmentToolEditor,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolComposer,DepartmentToolsView.swift:169
-DepartmentToolFieldEditor,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用 → DepartmentToolEditor → DepartmentToolFieldEditor,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolEditor,DepartmentToolEditor.swift:69
-preview,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用 → DepartmentToolEditor → preview,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolEditor,DepartmentToolEditor.swift:77
-当前版本将封存，记录和审批保留在原版本。,确认面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用 → DepartmentToolEditor → 当前版本将封存，记录和审批保留在原版本。,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolEditor,DepartmentToolEditor.swift:66
-编辑字段,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用 → DepartmentToolEditor → 编辑字段,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolFieldEditor,DepartmentToolEditor.swift:96
-部门账号登录与改密,页面,值班 → 部门周工作台 → 登录或改密,继承入口条件,账号登录、可信网络确认、首次改密和失败提示,静态登记，未上机验收,SatOpsLoginForm,DepartmentPlannerView.swift:173
-部门周工作台,其他入口,值班 → 部门工作台通知,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:113
+部门账号登录与改密,页面,值班 → 部门周工作台 → 登录或改密,继承入口条件,账号登录、可信网络确认、首次改密和失败提示,静态登记，未上机验收,SatOpsLoginForm,DepartmentPlannerView.swift:174
+部门小应用,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用,内部值班管理员登录且部门批准，演示禁用,按描述选模板，本机制作、登记、复用表单,静态登记，未上机验收,DepartmentToolsView,DepartmentToolsView.swift:22
+HoursOrbit,子视图或组件,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → HoursOrbit,继承入口条件,仅盘点,静态登记，未上机验收,HoursOrbit,DutyHoursStyle.swift:64
+compose,面板,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → compose,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolsView,DepartmentToolsView.swift:56
+导航,导航,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 导航,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolsView,DepartmentToolsView.swift:107
+收集与审批,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批,内部值班管理员登录且部门批准，演示禁用,登记、回执、审批、统计、版本及导出,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:5
+DepartmentToolEditor,面板,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → DepartmentToolEditor,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:107
+DepartmentToolEntry,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → DepartmentToolEntry,内部值班管理员登录且部门批准，演示禁用,按字段类型填写并校验,静态登记，未上机验收,DepartmentToolEntry,DepartmentToolEntry.swift:4
+DepartmentToolInput,子视图或组件,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → DepartmentToolEntry → DepartmentToolInput,内部值班管理员登录且部门批准，演示禁用,仅盘点,静态登记，未上机验收,DepartmentToolInput,DepartmentToolEntry.swift:58
+DepartmentToolShareFile,子视图或组件,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → DepartmentToolShareFile,内部值班管理员登录且部门批准，演示禁用,仅盘点,静态登记，未上机验收,DepartmentToolShareFile,DepartmentToolDetail.swift:305
+file,面板,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → file,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:30
+publication,面板,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → publication,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:102
+仅测试，请使用模拟数据,分享,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 仅测试，请使用模拟数据,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:48
+全部,菜单,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 全部,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:191
+历史版本,页内状态,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 历史版本,内部值班管理员登录且部门批准，演示禁用,登记、回执、审批、统计、版本及导出,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:5
+审批及统计,页内状态,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 审批及统计,内部值班管理员登录且部门批准，演示禁用,登记、回执、审批、统计、版本及导出,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:5
+审批登记,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 审批登记,内部值班管理员登录且部门批准，演示禁用,按回执审批并记录意见,静态登记，未上机验收,DepartmentToolReview,DepartmentToolEntry.swift:159
+DepartmentToolAnswers,子视图或组件,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 审批登记 → DepartmentToolAnswers,内部值班管理员登录且部门批准，演示禁用,仅盘点,静态登记，未上机验收,DepartmentToolAnswers,DepartmentToolEntry.swift:98
+导入回执,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 导入回执,内部值班管理员登录且部门批准，演示禁用,导入本版本的离线回执,静态登记，未上机验收,DepartmentToolReturn,DepartmentToolEntry.swift:110
+导出 Excel,页内状态,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 导出 Excel,内部值班管理员登录且部门批准，演示禁用,登记、回执、审批、统计、版本及导出,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:5
+导航,导航,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 导航,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:179
+导航,导航,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 导航,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:214
+导航,导航,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 导航,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:42
+导航,导航,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 导航,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:69
+本机登记,页内状态,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 本机登记,内部值班管理员登录且部门批准，演示禁用,登记、回执、审批、统计、版本及导出,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:5
+核对空表,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 核对空表,内部值班管理员登录且部门批准，演示禁用,发布前核对字段和测试环境限制,静态登记，未上机验收,DepartmentToolPublication,DepartmentToolDetail.swift:261
+汇总统计,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 汇总统计,内部值班管理员登录且部门批准，演示禁用,数字及单选题汇总,静态登记，未上机验收,DepartmentToolStats,DepartmentToolDetail.swift:238
+测试链接,页内状态,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 测试链接,内部值班管理员登录且部门批准，演示禁用,登记、回执、审批、统计、版本及导出,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:5
+离线空表及回执,页内状态,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 离线空表及回执,内部值班管理员登录且部门批准，演示禁用,登记、回执、审批、统计、版本及导出,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:5
+第 … 版 · … · … 待审批,菜单,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 第 … 版 · … · … 待审批,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:147
+结束后本版本不可继续提交或导入，已有数据仍可查看、审批和导出。,确认面板,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 收集与审批 → 结束后本版本不可继续提交或导入，已有数据仍可查看、审批和导出。,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:117
+新建小应用,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 新建小应用,内部值班管理员登录且部门批准，演示禁用,用中文或模板新建小应用,静态登记，未上机验收,DepartmentToolComposer,DepartmentToolsView.swift:132
+DepartmentToolEditor,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 新建小应用 → DepartmentToolEditor,内部值班管理员登录且部门批准，演示禁用,编辑结构、截止日期及新版本,静态登记，未上机验收,DepartmentToolEditor,DepartmentToolEditor.swift:4
+DepartmentToolEditor,导航,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 新建小应用 → DepartmentToolEditor,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolComposer,DepartmentToolsView.swift:169
+DepartmentToolFieldEditor,面板,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 新建小应用 → DepartmentToolEditor → DepartmentToolFieldEditor,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolEditor,DepartmentToolEditor.swift:69
+preview,面板,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 新建小应用 → DepartmentToolEditor → preview,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolEditor,DepartmentToolEditor.swift:77
+当前版本将封存，记录和审批保留在原版本。,确认面板,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 新建小应用 → DepartmentToolEditor → 当前版本将封存，记录和审批保留在原版本。,内部值班管理员登录且部门批准，演示禁用,入口登记,静态登记，未上机验收,DepartmentToolEditor,DepartmentToolEditor.swift:66
+编辑字段,页面,值班 → 部门周工作台 → 看板或更多 → 部门小应用 → 新建小应用 → DepartmentToolEditor → 编辑字段,内部值班管理员登录且部门批准，演示禁用,必填、单选、文本、日期及数字字段,静态登记，未上机验收,DepartmentToolFieldEditor,DepartmentToolEditor.swift:96
+部门周工作台,其他入口,值班 → 部门工作台通知,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:114
 值班倒计时,实时活动,值班中 → 锁屏或灵动岛,继承入口条件,保留倒计时，默认隐藏任务及卫星和地面站名称,静态登记，未上机验收,DutyLiveActivity,Widget/ShiftWidget.swift:225
 工作区首页,页面,启动,内外部角色分支、管理权限分支,双入口适配横屏，静态轨道与减少透明度,静态登记，未上机验收,WorkspaceLauncherHomeView,WorkspaceLauncherHomeView.swift:15
 AppBackground,子视图或组件,启动 → AppBackground,继承入口条件,仅盘点,静态登记，未上机验收,AppBackground,Theme.swift:189

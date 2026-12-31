@@ -130,15 +130,15 @@ final class DutyPageReviewTests: XCTestCase {
         let plan = app.buttons["today.mission.plan"]
         XCTAssertTrue(plan.waitForExistence(timeout: 10) && plan.isHittable)
         plan.tap()
-        XCTAssertTrue(app.navigationBars["值班助手"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["时间线"].isSelected)
+        XCTAssertTrue(app.navigationBars["值班推演"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["时间线"].waitForExistence(timeout: 10) && app.buttons["时间线"].isSelected)
         app.buttons["换班推演"].tap()
         XCTAssertTrue(app.buttons["换班推演"].isSelected)
         app.buttons["问班表"].tap()
         let prompt = app.buttons["下一班谁值班？"]
         scrollToDutyControl(prompt, in: app)
         prompt.tap()
-        let answer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "重新查询")).firstMatch
+        let answer = app.buttons["duty.planner.repeat"]
         XCTAssertTrue(answer.waitForExistence(timeout: 10))
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "duty-plan-question"
@@ -152,7 +152,7 @@ final class DutyPageReviewTests: XCTestCase {
         let entry = app.buttons["today.mission.handover"]
         XCTAssertTrue(entry.waitForExistence(timeout: 10) && entry.isHittable)
         entry.tap()
-        XCTAssertTrue(app.navigationBars["值班助手"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["值班推演"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["交接稿"].firstMatch.isSelected)
         XCTAssertFalse(app.webViews.firstMatch.exists)
     }

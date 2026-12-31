@@ -98,6 +98,7 @@ final class SatOpsAccount: ObservableObject {
         if let sender, workspace !== sender { return }
         attempt = UUID()
         let previous = workspace
+        if previous != nil { DutyHoursReminder.clearAfterSignOut() }
         workspace = nil
         previous?.invalidateDepartment()
         changingPassword = false

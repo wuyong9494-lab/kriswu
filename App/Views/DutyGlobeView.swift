@@ -247,10 +247,12 @@ private struct DutyGlobeExplorer: View {
     }
 
     private var transport: some View {
-        DutyGlobeTransport(clock: $clock, playing: $playing, speed: $speed, interval: data.interval,
-                           clear: demo || imported == nil ? nil : clearImport)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .card()
+        let hasImport = !demo && imported != nil
+        let panel = DutyGlobeTransport(clock: $clock, playing: $playing, speed: $speed,
+                                       interval: data.interval, hasImport: hasImport) {
+            clearImport()
+        }
+        return panel.frame(maxWidth: .infinity, alignment: .leading).card()
     }
 
     private func center(_ point: DutyGlobe.Point?) {

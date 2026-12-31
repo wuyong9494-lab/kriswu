@@ -20,6 +20,15 @@ final class DutyHoursHistorySummaryTests: XCTestCase {
         return task
     }
 
+    func testReminderNeverSchedulesPastOrUnrecognizedOffsets() {
+        let now = Date(timeIntervalSince1970: 123456789)
+        let deadline = now.addingTimeInterval(24 * 3600 + 60)
+        XCTAssertEqual(DutyHoursBrief.reminderDate(deadline: deadline, hours: 24, now: now), now.addingTimeInterval(60))
+        XCTAssertNil(DutyHoursBrief.reminderDate(deadline: deadline, hours: 24, now: now.addingTimeInterval(1)))
+        XCTAssertNil(DutyHoursBrief.reminderDate(deadline: deadline, hours: -1, now: now))
+        XCTAssertNil(DutyHoursBrief.reminderDate(deadline: deadline, hours: 1, now: deadline))
+    }
+
     func testBriefDistinguishesBlankZeroAndPartialWithoutNamesOrLinks() throws {
         let blank = try file("no-receipt", ["2026-03"])
         let zero = try file("one", ["2026-03"], [0])

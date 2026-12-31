@@ -242,6 +242,22 @@ private final class HoursDesk: ObservableObject {
     }
 
     @discardableResult
+    func remind(_ task: Item, hours: Int) async -> Date? {
+        guard let connection, !busy, activeID == task.id else { return nil }
+        let started = session
+        do {
+            return try await DutyHoursReminder.set(task, hours: hours) {
+                guard started == self.session, self.activeID == task.id, let current = self.active,
+                      current.deadline == task.deadline, !current.closed else { return false }
+                do { try connection.validate(); return true } catch { return false }
+            }
+        } catch is CancellationError { return nil }
+        catch {
+            if session == started { handle(error) }
+            return nil
+        }
+    }
+
     func perform(_ action: String, ref: String? = nil, extensionDate: Date? = nil,
                  expectedVersion: Int? = nil) async -> Bool {
         guard !busy, let original = active, let client = connection else { return false }
@@ -268,6 +284,7 @@ private final class HoursDesk: ObservableObject {
                 try client.validate()
                 guard session == started else { return false }
                 try DutyHoursFiles.remove(original, scope: client.scope)
+                DutyHoursReminder.cancel(original.id)
                 tasks.removeAll { $0.id == original.id }
                 activeID = nil
                 return true
@@ -280,6 +297,9 @@ private final class HoursDesk: ObservableObject {
             // A failed save leaves the prior route unshareable and safe to retry.
             try DutyHoursFiles.save(item, scope: client.scope)
             tasks[index] = item
+            if item.closed || item.deadline != original.deadline {
+                DutyHoursReminder.cancel(item.id)
+            }
             // New imports include consent for the catalog. Older invitations
             // stay unchanged until the organizer enables it from the task.
             if action == "create", original.invitation.format == 2, !item.enhanced, !item.closed {
@@ -1675,6 +1695,9 @@ private struct HoursDetail: View {
             VStack(alignment: .leading, spacing: 2) {
                 if showChecklist {
                     HoursBriefPreview(value: DutyHoursBrief(task: task, history: DutyHoursHistory(desk.timeline)))
+                    if !task.closed && !task.awaitingTransfer {
+                        HoursReminderMenu(desk: desk, task: task).id(task.id + String(task.deadline.timeIntervalSince1970))
+                    }
                 }
                 checkRow(.pending, task.pending.count)
                 checkRow(.review, task.exceptions.count)
@@ -2915,5 +2938,39 @@ private struct HoursBriefPreview: View {
             .accessibilityIdentifier("hours.brief")
             Divider()
         }.padding(.top, 6)
+    }
+}
+
+private struct HoursReminderMenu: View {
+    @ObservedObject var desk: HoursDesk
+    let task: DutyHoursCollection
+    @State private var pending: Date?
+    @State private var changing = false
+
+    var body: some View {
+        Menu {
+            ForEach([24, 1], id: \.self) { hours in
+                Button("提前 \(hours) 小时") {
+                    changing = true
+                    Task {
+                        if let result = await desk.remind(task, hours: hours) { pending = result }
+                        changing = false
+                    }
+                }.disabled(DutyHoursBrief.reminderDate(deadline: task.deadline, hours: hours) == nil)
+            }
+            if pending != nil {
+                Button("取消本机提醒", role: .destructive) {
+                    DutyHoursReminder.cancel(task.id)
+                    pending = nil
+                }
+            }
+        } label: {
+            Label(pending.map { "提醒我核对 · " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "截止前提醒我核对",
+                  systemImage: pending == nil ? "bell" : "bell.badge")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+        .task { pending = await DutyHoursReminder.pending(task.id) }
+        .disabled(changing || (pending == nil && DutyHoursBrief.reminderDate(deadline: task.deadline, hours: 1) == nil))
+        .accessibilityIdentifier("hours.remind.organizer")
     }
 }

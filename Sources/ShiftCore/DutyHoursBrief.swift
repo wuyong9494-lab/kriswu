@@ -17,6 +17,12 @@ struct DutyHoursBrief: Sendable {
         case archive = "保存加密归档"
     }
 
+    static func reminderDate(deadline: Date, hours: Int, now: Date = Date()) -> Date? {
+        guard [1, 24].contains(hours) else { return nil }
+        let fire = deadline.addingTimeInterval(-TimeInterval(hours * 3600))
+        return fire.timeIntervalSince(now) >= 60 ? fire : nil
+    }
+
     let step: Step
     let report: String
     let reminder: String?

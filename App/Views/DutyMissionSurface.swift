@@ -84,6 +84,7 @@ struct DutyHorizon: View {
 
 @MainActor
 struct DutyMissionLinks: View {
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
@@ -94,9 +95,15 @@ struct DutyMissionLinks: View {
             NavigationLink { DutyPlannerView() } label: {
                 entry("值班推演", "calendar.badge.clock")
             }.accessibilityIdentifier("today.mission.plan")
-            NavigationLink { DutyPlannerView(start: .handover) } label: {
-                entry("交接稿", "doc.text")
-            }.accessibilityIdentifier("today.mission.handover")
+            if store.role == .manager {
+                NavigationLink { DutyPlannerView(start: .questions) } label: {
+                    entry("问班表", "magnifyingglass")
+                }.accessibilityIdentifier("today.mission.questions")
+            } else {
+                NavigationLink { DutyPlannerView(start: .handover) } label: {
+                    entry("交接稿", "doc.text")
+                }.accessibilityIdentifier("today.mission.handover")
+            }
         }
         .padding(4)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 19, style: .continuous))

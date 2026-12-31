@@ -111,7 +111,7 @@ struct DutyPlannerQuestions: View {
                 Divider()
                 Button { ask(submitted) } label: {
                     Label("重新查询 · \(checkedAt.formatted(date: .omitted, time: .shortened))", systemImage: "arrow.clockwise")
-                }
+                }.accessibilityIdentifier("duty.planner.repeat")
             }.frame(maxWidth: .infinity, alignment: .leading).card(tint: DS.Palette.accent)
         }
         let prompts = ["下一班谁值班？", "未来三天有岗位缺口吗？", "未来24小时数传有重叠吗？", "明天谁出差？"]

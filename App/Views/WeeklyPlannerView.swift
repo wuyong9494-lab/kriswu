@@ -571,7 +571,8 @@ struct WeeklyPlannerView: View {
                 startWeekKey: $dashboardStartWeekKey,
                 endWeekKey: $dashboardEndWeekKey,
                 focus: $dashboardFocus,
-                openTools: canUseTools ? { showDepartmentTools = true } : nil,
+                canUseTools: canUseTools,
+                openTools: { if canUseTools { showDepartmentTools = true } },
                 makeBrief: {
                     guard store.isWeeklyPlannerSignedIn, me?.approved == true else { return }
                     makingBrief = true
@@ -719,7 +720,8 @@ private struct WeeklyDashboardTab: View {
     @Binding var focus: WeeklyWorkFocus?
     @State private var showingRange = false
     @Environment(\.dynamicTypeSize) private var typeSize
-    let openTools: (() -> Void)?
+    let canUseTools: Bool
+    let openTools: () -> Void
     let makeBrief: () -> Void
     let onDrillDownGroup: (String, String) -> Void
     let onDrillDownOwner: (String, String) -> Void
@@ -841,7 +843,7 @@ private struct WeeklyDashboardTab: View {
                         if store.isWeeklyPlannerSignedIn && store.weeklyPlannerMe?.approved == true {
                             Divider()
                             reportAction
-                            if let openTools {
+                            if canUseTools {
                                 Divider()
                                 Button(action: openTools) {
                                     HStack {

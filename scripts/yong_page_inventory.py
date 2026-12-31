@@ -57,6 +57,10 @@ ROUTES = {
     'WuMindAdminUserDetailPage':'值班 → 设置 → 商业计费管理 → 用户与账单 → 用户详情',
     'AllFeaturesView':'值班 → 全部功能',
     'TodayView':'值班 → 今天',
+    'DutyGlobeView':'值班 → 今天 → 三维地球',
+    'DutyPlannerView':'值班 → 今天 → 值班推演',
+    'DutyDraftEditor':'值班 → 今天 → 交接稿 → 选择班次',
+    'DepartmentToolsView':'值班 → 部门周工作台 → 看板或更多 → 部门小应用',
     'DutyHandoffView':'值班 → 全部功能 → 交接班报告',
     'DepartmentPlannerView':'值班 → 今天 → 部门周工作台',
     'WeeklyPlannerView':'值班 → 部门周工作台 → 登录后',
@@ -87,12 +91,15 @@ KINDS = {
 }
 # Independent layout states rendered without a sheet or navigation link.
 STATES = {
+    'DutyGlobeView':['模拟数据','本机星历与地面站','星历导入及错误','时间轴与可见圈','数传计划定位'],
+    'DutyPlannerView':['时间线','换班推演','交接稿','问班表'],
+    'DepartmentToolDetail':['本机登记','离线空表及回执','测试链接','历史版本','审批及统计','导出 Excel'],
     'YongIdentityView':['核验当前账号','验证本人并重新连接','加密备份与设备配对'],
     'DutyCityWeather':['关闭天气','选择城市'],
     'DutyHoursView':['历史月份','导入其他月份原表','首次连接','本机任务','创建重试'],
     'HoursProjectSheet':['已交','全部','新增项目','离职','需核对','原表预览'],
     'HoursMemberSheet':['项目明细','退回重填','核对通过','撤销核对','未交或已退回'],
-    'HoursDetail':['汇总与原表','搜索名单','开始核对','提醒未交人员','查看填报表','导出 Excel','启用新项目与离职填报','已交','待交','已核对','需核对','分享群链接','分享邀请卡','复制群链接','分享催报通知','延长截止时间','按原表导出 Excel','生成 Excel'],
+    'HoursDetail':['月末核对 → 月报草稿','月末核对 → 截止前提醒我核对','汇总与原表','搜索名单','开始核对','提醒未交人员','查看填报表','导出 Excel','启用新项目与离职填报','已交','待交','已核对','需核对','分享群链接','分享邀请卡','复制群链接','分享催报通知','延长截止时间','按原表导出 Excel','生成 Excel'],
     'WuMindShortDramaView': ['剧本', '角色场景', '分镜', '剪辑', '成片'],
     'WuMindPPTStudioView':['新建演示文稿', '当前页预览', '大纲', '本页编辑', '导出与分享'],
     'WuMindSpatial3DStudioView':['场景视口','创作','已选对象','交付文件','场景层级'],
@@ -118,6 +125,7 @@ LINKS = {
     **{'capture/' + slug:title for slug,title in [
         ('photo','拍照'), ('record','录音'), ('note','记一笔'), ('plan','拍数传计划'), ('sync','同步排班'),
     ]},
+    'globe':'三维地球', 'duty-plan':'值班推演',
     'forecast':'值班预测', 'rest':'待休变化', 'restTrend':'待休变化',
     'diagnostics':'诊断', 'site':'原网站', 'checklist/{date}':'当天值班详情（缺日期则今天）',
 }
@@ -162,6 +170,23 @@ CHANGES = {
     'IncidentEditorSheet':'键盘保存、复用相似条目结果，图片存储失败保留表单',
     'WeeklyPlannerHomeCard':'直接进入原生部门工作台，停用旧记录和推送入口',
     'DepartmentPlannerView':'独立部门服务会话，按角色显示工时填报和现有工作模块',
+    'DutyMissionLinks':'今天页直达三维地球、值班推演和交接稿，管理者直达问班表',
+    'DutyGlobeView':'模拟与本机数据区分，查看星轨、日照和站点可见性',
+    'DutyGlobeHelp':'查看输入字段与下载模拟数据',
+    'DutyPlannerView':'推演未来一至七天的排班、过境及换班影响，支持本机查询和交接',
+    'DutyDraftEditor':'按值班日编辑并在本机保存交接稿',
+    'DepartmentToolsView':'按描述选模板，本机制作、登记、复用表单',
+    'DepartmentToolComposer':'用中文或模板新建小应用',
+    'DepartmentToolEditor':'编辑结构、截止日期及新版本',
+    'DepartmentToolFieldEditor':'必填、单选、文本、日期及数字字段',
+    'DepartmentToolDetail':'登记、回执、审批、统计、版本及导出',
+    'DepartmentToolStats':'数字及单选题汇总',
+    'DepartmentToolEntry':'按字段类型填写并校验',
+    'DepartmentToolReview':'按回执审批并记录意见',
+    'DepartmentToolReturn':'导入本版本的离线回执',
+    'DepartmentToolPublication':'发布前核对字段和测试环境限制',
+    'HoursBriefPreview':'本机生成不带姓名和工号的月末摘要',
+    'HoursReminderMenu':'个人截止提醒，需系统通知权限',
     'HoursAdminUnlock':'重启后重新验证值班管理员身份',
     'DutyHoursView':'管理员授权通过后按本机账号和年月索引原表与任务',
     'HoursPreview':'核对本期原表、上期人员变化、截止时间和推荐范围',
@@ -529,6 +554,8 @@ def inventory():
         if re.search(r'\b(?:isLoggedIn|isSignedIn|hasSession|managedSessionToken)\b',body): flags.append('登录分支')
         if '.preferredColorScheme(' in body: flags.append('指定主题')
         if name.startswith('WuMindAdmin') or title in ('管理员后台','管理员工具'): flags.append('管理员')
+        if name.startswith('DepartmentTool') or name in ('HoursReminderMenu','HoursBriefPreview'):
+            flags.append('内部值班管理员登录且部门批准，演示禁用')
         if name in ('HoursAdminUnlock','HoursHistoryOverview','HoursMonthStrip','DutyHoursView','HoursPreview','HoursDetail','HoursMemberSheet','HoursSummarySheet','HoursProjectSheet','HoursReminderSheet','HoursArchiveSheet'): flags.append('值班管理员及已批准部门账号，读取本人任务需服务授权')
         if 'WeeklyPermissions' in body: flags.append('部门权限分支')
         if src in feature_roles: flags.append('管理员' if feature_roles[src]=='admin' else '管理者及以上')
