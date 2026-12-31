@@ -35,6 +35,151 @@ function wxFixture(t) {
   return { sqlite, env, publicKey, input, send, sha };
 }
 
+async function dutyFixture(t) {
+  const fixture = wxFixture(t);
+  const { env, sha } = fixture;
+  // Initialize the same existing operational tables as the Testing preflight.
+  assert.equal((await call(env, "/v1/health")).status, 200);
+  const proof = sha(crypto.randomUUID());
+  const owner = sha(crypto.randomUUID());
+  const salt = "测试-" + crypto.randomUUID();
+  const digest = sha(Buffer.concat([Buffer.from(proof,"hex"),Buffer.from(salt)]));
+  env.DUTY_HOURS_ROLE_VERIFIER_V1 = JSON.stringify({salt,digest});
+  const login = (body = {proof, owner}, headers = {}, suffix = "", base = origin) => worker.fetch(
+    new Request(base + "/v1/hours/admin-session" + suffix, {
+      method:"POST", headers:{"Content-Type":"application/json", ...headers},
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }), env);
+  const use = (token, path = "/v1/hours/access", body = {}, headers = {}) => worker.fetch(
+    new Request(origin + path, {method:"POST", headers:{
+      "Content-Type":"application/json", Authorization:"Hours " + token, ...headers,
+    }, body:JSON.stringify(body)}), env);
+  const ready = async () => (await call(env, "/v1/hours/ready")).json();
+  return { ...fixture, login, use, proof, owner, digest, ready };
+}
+
+test("duty login issues scoped 30-minute sessions and leaves existing wallet access intact", async t => {
+  const { sqlite, login, use, ready, owner, proof, input, send, sha, publicKey } = await dutyFixture(t);
+  assert.deepEqual(await ready(), {organizerPolicy:"enrolled-v1", dutyAdmin:true});
+  const start = Math.floor(Date.now()/1000);
+  const response = await login();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("Cache-Control"), /no-store/);
+  const session = await response.json();
+  assert.deepEqual(Object.keys(session).sort(), ["expiresAt","token"]);
+  assert.match(session.token, /^ha1\.[\w-]{1,512}\.[\w-]{86}$/);
+  assert.ok(Number.isInteger(session.expiresAt) && session.expiresAt >= start + 1800 &&
+    session.expiresAt <= Math.floor(Date.now()/1000) + 1800);
+  assert.deepEqual(await (await use(session.token)).json(), {organizer:true});
+  const grantOwner = async response => {
+    assert.equal(response.status,200);
+    const {grant} = await response.json();
+    const [segment, signature] = grant.split(".");
+    assert.ok(verify("sha256",Buffer.from(segment), {key:publicKey,dsaEncoding:"ieee-p1363"},
+      Buffer.from(signature,"base64url")));
+    const claims = JSON.parse(Buffer.from(segment,"base64url"));
+    assert.equal(claims.aud, "hours-wx-collect");
+    assert.equal(claims.digest, input.digest);
+    assert.equal(claims.id, input.id);
+    return claims.owner;
+  };
+  const grant = token => use(token,"/v1/hours/wx-grant",input);
+  const original = await grantOwner(await grant(session.token));
+  assert.equal(original,sha("hours-wx-collect:duty-admin:" + owner));
+  assert.equal(await grantOwner(await grant((await (await login()).json()).token)), original);
+  const second = (await (await login({proof,owner:sha("different department")})).json()).token;
+  assert.notEqual(await grantOwner(await grant(second)),original);
+  assert.equal(await grantOwner(await send()),sha("hours-wx-collect:WM-000001"));
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM users").get().n,1);
+});
+
+test("duty login rejects the stored digest, wrong proof, untrusted or oversized inputs and closed policy", async t => {
+  const { env, login, ready, use, proof, owner, digest, send } = await dutyFixture(t);
+  const {token} = await (await login()).json();
+  for (const invalid of [digest, "a".repeat(64)]) {
+    const response = await login({owner,proof:invalid});
+    assert.equal(response.status,401);
+    assert.deepEqual(Object.keys(await response.json()), ["error"]);
+  }
+  for (const body of [{owner}, {proof}, {proof, owner:"WM-000001"}, {proof,owner,user:"WM-000001"},
+    {proof,owner:[owner]}, {proof:"A".repeat(64),owner}, "{}", "{", null,
+    '{"proof":"' + proof + '","owner":"f","owner":"' + owner + '"}']) {
+    assert.equal((await login(body)).status,400);
+  }
+  assert.equal((await login(JSON.stringify({proof,owner}).padEnd(257))).status,413);
+  assert.equal((await login(undefined,{"Content-Type":"text/plain"})).status,400);
+  assert.equal((await login(undefined,{Authorization:"Bearer test"})).status,400);
+  assert.equal((await login(undefined,{Origin:origin})).status,403);
+  assert.equal((await login(undefined,{},"?admin=true")).status,403);
+  assert.equal((await login(undefined,{},"",origin.replace("https:","http:"))).status,421);
+  assert.equal((await call(env,"/v1/hours/admin-session")).status,405);
+  for (const [field, value] of [["DUTY_HOURS_ADMIN_IDS","*"],["DUTY_HOURS_SIGNING_KEY_V1","invalid"],
+    ...[undefined,"{","{}",JSON.stringify({salt:"",digest}),JSON.stringify({salt:"x",digest:42})]
+       .map(x => ["DUTY_HOURS_ROLE_VERIFIER_V1",x])]) {
+    const original = env[field];
+    env[field] = value;
+    assert.equal((await ready()).dutyAdmin,undefined);
+    assert.equal((await login()).status,503);
+    assert.equal((await use(token)).status,503);
+    if (field === "DUTY_HOURS_ROLE_VERIFIER_V1") assert.equal((await send()).status,200);
+    env[field] = original;
+  }
+  delete env.DUTY_HOURS_ADMIN_IDS;
+  env.DUTY_HOURS_AUTH_MODE = "gateway-admin-v1";
+  env.ADMIN_SECRET = crypto.randomUUID();
+  assert.deepEqual(await ready(), {organizerPolicy:"gateway-admin-v1"});
+  assert.equal((await login()).status,503);
+  assert.equal((await use(token)).status,503);
+});
+
+test("duty sessions reject signature, scope and time changes and cannot authorize unrelated APIs", async t => {
+  const { env, login, use, send, input } = await dutyFixture(t);
+  const {token,expiresAt} = await (await login()).json();
+  for (const path of ["/v1/hours/relocate", "/v1/hours/create","/v1/hours/submit","/v1/hours/form",
+    "/v1/hours/admin-session","/v1/account/register","/v1/account/me","/v1/chat/completions"]) {
+    assert.equal((await use(token,path)).status,403);
+  }
+  assert.equal((await use(token,undefined,{}, {Origin:origin})).status,403);
+  assert.equal((await use(token,"/v1/hours/access?owner=1")).status,403);
+  assert.equal((await use(token,undefined,{owner:"WM-000001"})).status,400);
+  for (const fields of [{owner:"WM-000001"},{action:"transfer"}])
+    assert.equal((await use(token,"/v1/hours/wx-grant",{...input,...fields})).status,400);
+  const [prefix,segment,signature] = token.split(".");
+  const data = JSON.parse(Buffer.from(segment,"base64url"));
+  const changed = Buffer.from(JSON.stringify({...data,owner:"a".repeat(64)})).toString("base64url");
+  const {grant} = await (await send()).json();
+  for (const bad of [grant,"ha1."+grant,token+"x",prefix+"."+changed+"."+signature,"bad",token.slice(0,-10)])
+    assert.equal((await use(bad)).status,401);
+  const clock = t.mock.method(Date,"now",() => (expiresAt-1)*1000);
+  assert.equal((await use(token)).status,200);
+  clock.mock.mockImplementation(() => expiresAt*1000);
+  assert.equal((await use(token)).status,401);
+  clock.mock.mockImplementation(() => (expiresAt-1801)*1000);
+  assert.equal((await use(token)).status,401);
+  clock.mock.restore();
+  env.DUTY_HOURS_ROLE_VERIFIER_V1 = JSON.stringify({salt:"new",digest:"a".repeat(64)});
+  assert.equal((await use(token)).status,401);
+});
+
+test("failed duty logins are throttled across owner changes without retaining credentials", async t => {
+  const { env, sqlite, login, sha } = await dutyFixture(t);
+  const proof = sha("invalid login");
+  const address = {"CF-Connecting-IP":"192.0.2.1"};
+  for (let i=0; i<5; i++) assert.equal((await login({proof,owner:sha(String(i))},address)).status,401);
+  const blocked = await login(undefined,address);
+  assert.equal(blocked.status,429);
+  assert.ok((await blocked.json()).retryAfterSeconds>0);
+  assert.equal((await login(undefined,{"CF-Connecting-IP":"192.0.2.2"})).status,200);
+  const rows = sqlite.prepare("SELECT * FROM gateway_rate_limits WHERE bucket_key LIKE 'hours-login:%'").all();
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].bucket_key,"hours-login:" + sha(address["CF-Connecting-IP"]));
+  assert.equal(rows[0].count,5);
+  sqlite.prepare("UPDATE gateway_rate_limits SET window_start_epoch = window_start_epoch - 301").run();
+  assert.equal((await login(undefined,address)).status,200);
+  env.DB = {prepare() { throw new Error("unavailable"); }};
+  assert.equal((await login()).status,503);
+});
+
 test("enrolled hours grants verify against the public SPKI and bind each action to the exact body digest", async t => {
   const { env, publicKey, input, send, sha } = wxFixture(t);
   const issuer = await worker.fetch(new Request(origin + "/v1/hours/wx-issuer"),

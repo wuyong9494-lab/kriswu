@@ -6,7 +6,7 @@ import { handleDutyHours, pruneDutyHours } from "./duty-hours.js";
 import { dutyHoursCoverPath, dutyHoursPage } from "./duty-hours-web.js";
 import { coverPNG, legacyCoverPNG } from "./duty-hours-cover.js";
 import { ensureSchemaUpgraded } from "./schema-upgrade.js";
-import { pruneExpiredOperationalRows } from "./observability.js";
+import { peekRateLimit, pruneExpiredOperationalRows } from "./observability.js";
 
 const origin = "https://wumind-bulling-gateway-test.wuyong9494.workers.dev";
 const utf8 = new TextEncoder();
@@ -109,15 +109,133 @@ async function wxSigningKey(env, extractable) {
   return crypto.subtle.importKey("pkcs8", der, wxCurve, extractable, ["sign"]);
 }
 
+async function wxPublicKey(env) {
+  const key = await wxSigningKey(env, true);
+  const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", key);
+  return crypto.subtle.importKey("jwk", { kty, crv, x, y }, wxCurve, true, ["verify"]);
+}
+
 async function wxIssuer(env) {
   try {
-    const key = await wxSigningKey(env, true);
-    const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", key);
-    const pub = await crypto.subtle.importKey("jwk", { kty, crv, x, y }, wxCurve, true, ["verify"]);
+    const pub = await wxPublicKey(env);
     return hoursResult({ publicKey: base64(await crypto.subtle.exportKey("spki", pub)) });
   } catch {
     return hoursResult({ error: "收表授权暂不可用，请联系管理员。" }, 503);
   }
+}
+
+// Testing only. A duty login cannot select a wallet, transfer legacy tasks,
+// issue a WeChat grant directly, or authenticate to any other gateway API.
+const dutyAudience = "hours-duty-admin";
+const dutyLifetime = 1800;
+const dutySignature = { name: "ECDSA", hash: "SHA-256" };
+const hex32 = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+
+function dutyVerifier(env, policy) {
+  if (policy !== "enrolled-v1" || typeof env.DUTY_HOURS_ROLE_VERIFIER_V1 !== "string") return null;
+  try {
+    const config = JSON.parse(env.DUTY_HOURS_ROLE_VERIFIER_V1);
+    return config && Object.keys(config).length === 2 && hex32(config.digest) &&
+      typeof config.salt === "string" && config.salt.trim() && utf8.encode(config.salt).length <= 256
+      ? config : null;
+  } catch { return null; }
+}
+
+// Include the current verifier only in the signed bytes (never in the token).
+// Rotation invalidates active sessions. The prefix cannot be a WeChat grant.
+function dutySignedBytes(segment, verifier) {
+  return utf8.encode(["ha1", origin, verifier.digest, verifier.salt, segment].join("\n"));
+}
+
+async function checkDutyProof(proof, verifier) {
+  const salt = utf8.encode(verifier.salt);
+  const input = new Uint8Array(32 + salt.length);
+  input.set(Uint8Array.from(proof.match(/../g), pair => parseInt(pair,16)));
+  input.set(salt,32);
+  const actual = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
+  const expected = Uint8Array.from(verifier.digest.match(/../g), pair => parseInt(pair,16));
+  if (crypto.subtle.timingSafeEqual) return crypto.subtle.timingSafeEqual(actual, expected);
+  let mismatch = 0;
+  for (let i = 0; i < expected.length; i++) mismatch |= actual[i] ^ expected[i];
+  return mismatch === 0;
+}
+
+async function dutyLogin(request, env, verifier) {
+  if (request.headers.has("Authorization") || !request.body ||
+      !/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get("Content-Type") || "")) {
+    return hoursResult({error:"请重新打开工时填报。"}, 400);
+  }
+  let input;
+  try {
+    const body = await readHoursBody(request, 256);
+    if (!body) return hoursResult({error:"登录请求过大。"}, 413);
+    const text = new TextDecoder("utf-8", { fatal:true }).decode(body);
+    input = JSON.parse(text);
+    // Two plain hex strings cannot contain colons. Reject duplicate keys too.
+    if (!input || text.split(":").length !== 3 || Object.keys(input).length !== 2 ||
+        !hex32(input.owner) || !hex32(input.proof)) throw new Error();
+  } catch { return hoursResult({error:"登录请求格式无效。"}, 400); }
+
+  // Use the existing shared D1 limiter table. Never store the proof, owner,
+  // raw client address or session. Client-chosen owner IDs cannot reset limits.
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const bucketKey = "hours-login:" + await sha256Hex(utf8.encode(ip));
+  const limit = await peekRateLimit(env, {bucketKey, limit:5, windowSeconds:300});
+  if (!limit.allowed) return hoursResult({error:"验证次数过多，请稍后重试。",retryAfterSeconds:limit.retryAfterSeconds},429);
+  if (!await checkDutyProof(input.proof, verifier)) {
+    await env.DB.prepare(`INSERT INTO gateway_rate_limits (bucket_key,count,window_start_epoch)
+      VALUES (?,1,?) ON CONFLICT(bucket_key) DO UPDATE SET
+      count = CASE WHEN excluded.window_start_epoch - window_start_epoch >= 300 THEN 1 ELSE count+1 END,
+      window_start_epoch = CASE WHEN excluded.window_start_epoch - window_start_epoch >= 300
+        THEN excluded.window_start_epoch ELSE window_start_epoch END, updated_at = datetime('now')`)
+      .bind(bucketKey, Math.floor(Date.now()/1000)).run();
+    return hoursResult({error:"管理员身份核验失败，请重新登录。"},401);
+  }
+  const iat = Math.floor(Date.now()/1000);
+  const expiresAt = iat + dutyLifetime;
+  const segment = base64url(utf8.encode(JSON.stringify({
+    v:1, aud:dutyAudience, owner:input.owner, iat, exp:expiresAt,
+  })));
+  const signature = await crypto.subtle.sign(dutySignature, await wxSigningKey(env,false),
+    dutySignedBytes(segment,verifier));
+  return hoursResult({token:"ha1." + segment + "." + base64url(signature), expiresAt});
+}
+
+function decodeSegment(segment) {
+  const bytes = Uint8Array.from(atob(segment.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0));
+  if (base64url(bytes) !== segment) throw new Error();
+  return bytes;
+}
+
+async function dutyOwner(auth, env, verifier) {
+  const match = /^Hours ha1\.([a-zA-Z0-9_-]{1,512})\.([a-zA-Z0-9_-]{86})$/.exec(auth);
+  if (!match) return null;
+  const key = await wxPublicKey(env);
+  try {
+    if (!await crypto.subtle.verify(dutySignature, key, decodeSegment(match[2]), dutySignedBytes(match[1],verifier))) return null;
+    const data = JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(decodeSegment(match[1])));
+    const now = Math.floor(Date.now()/1000);
+    if (data.v !== 1 || data.aud !== dutyAudience || !hex32(data.owner) || !Number.isSafeInteger(data.iat) ||
+        data.exp !== data.iat + dutyLifetime || now < data.iat || now >= data.exp) return null;
+    return "duty-admin:" + data.owner;
+  } catch { return null; }
+}
+
+async function dutyRequest(request, url, env, verifier) {
+  if (request.headers.has("Origin") || url.href !== origin + url.pathname)
+    return hoursResult({error:"请从值班 App 打开。"},403);
+  try {
+    if (!verifier || !env.DUTY_HOURS_SIGNING_KEY_V1) throw new Error();
+    if (url.pathname === "/v1/hours/admin-session") return await dutyLogin(request, env, verifier);
+    const owner = await dutyOwner(request.headers.get("Authorization"),env,verifier);
+    if (!owner) return hoursResult({error:"请重新验证值班管理员身份。"},401);
+    if (url.pathname === "/v1/hours/wx-grant") return await wxGrant(request, env, owner);
+    if (url.pathname !== "/v1/hours/access") return hoursResult({error:"权限不足。"},403);
+    if (!request.body || !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") || "") ||
+        !/^\s*\{\s*\}\s*$/.test(new TextDecoder().decode(await readHoursBody(request,64) || new Uint8Array())))
+      return hoursResult({error:"请求格式无效。"},400);
+    return hoursResult({organizer:true});
+  } catch { return hoursResult({error:"收表授权暂不可用，请稍后重试。"},503); }
 }
 
 async function wxGrant(request, env, userID) {
@@ -192,6 +310,9 @@ export default {
       return Response.json({ error: "Testing origin required" }, { status: 421 });
     }
     const path = url.pathname;
+    const dutyAuth = /^Hours(?:\s|$)/i.test(request.headers.get("Authorization") || "");
+    if (dutyAuth && (request.method !== "POST" || !["/v1/hours/access","/v1/hours/wx-grant"].includes(path)))
+      return hoursResult({error:"该会话仅用于工时收表。"},403);
     const head = request.method === "HEAD";
     if (path === dutyHoursCoverPath || path === "/hours/cover-v1.png") {
       if (!head && request.method !== "GET") {
@@ -229,9 +350,17 @@ export default {
       const admins = hoursOrganizers(env);
       const policy = hoursPolicy(env, admins);
       if (path === "/v1/hours/ready" && request.method === "GET") {
+        if (dutyVerifier(env,policy)) {
+          try {
+            await wxPublicKey(env);
+            return hoursResult({organizerPolicy:policy, dutyAdmin:true});
+          } catch { /* Existing wallet access is independent of duty login. */ }
+        }
         return hoursResult({ organizerPolicy: policy });
       }
       if (request.method !== "POST") return hoursResult({ error:"请使用 POST。" },405);
+      if (path === "/v1/hours/admin-session" || dutyAuth)
+        return dutyRequest(request,url,env,dutyVerifier(env,policy));
       if (request.headers.has("Origin") && request.headers.get("Origin") !== origin) {
         return hoursResult({ error:"请从值班 App 打开。" },403);
       }

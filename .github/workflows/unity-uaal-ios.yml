@@ -69,6 +69,8 @@ jobs:
           sparse-checkout: |
             scripts
             Services/WuMindGateway
+            App/Services/Roles.swift
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Verify the pinned module before using any credentials
         run: |

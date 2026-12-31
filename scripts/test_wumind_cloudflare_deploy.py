@@ -1,6 +1,8 @@
 """Test Worker-only planning, version staging, isolation and rollback with no network."""
 from dataclasses import replace
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace as Record
 import unittest
 from unittest.mock import Mock, patch
@@ -122,6 +124,92 @@ class DeploymentTests(unittest.TestCase):
         entries = json.loads(self.writer.post.call_args.kwargs["files"]["metadata"][1])["bindings"]
         self.assertEqual(entries[-1], {"type":"secret_text","name":deploy.SIGNER,"text":"dummy"})
         self.assertTrue(all(entry["type"] == "inherit" for entry in entries[:-1]))
+
+    def role_fixture(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "Roles.swift"
+        self.dummy = {"salt": "sample-role-salt-001", "digest": "ab" * 32}
+        path.write_text(f'    private static let salt = "{self.dummy["salt"]}"\n'
+                        f'    private static let adminHash = "{self.dummy["digest"]}"\n')
+        override = patch.object(deploy, "ROLE_SOURCE", path)
+        override.start()
+        self.addCleanup(override.stop)
+        return path
+
+    def run_role_update(self, *, inherited=False, ready=True, already=False, provision=True):
+        prior = self.target.bindings | {deploy.SIGNER_BINDING}
+        if inherited:
+            prior |= {deploy.ROLE_BINDING}
+        target = replace(self.target, bindings=prior)
+        expected = replace(target, version=self.new, bindings=prior | ({deploy.ROLE_BINDING} if provision else set()))
+        self.bindings[:] = [self.bindings[0]] + [
+            {"name": name, "type": kind} for name, kind in expected.bindings if name != "DB"]
+        def fetch(url):
+            if url == deploy.TEST_ORIGIN + "/v1/hours/wx-issuer":
+                return {"publicKey": "x" * 124}
+            if url == deploy.TEST_ORIGIN + "/v1/hours/ready":
+                return self.policy if ready is None else dict(self.policy, dutyAdmin=ready)
+            if url == deploy.TEST_ORIGIN + "/v1/health":
+                return self.health
+            self.assertEqual(url, deploy.TEST_ORIGIN + "/v1/public/config")
+            return self.config
+        with patch.object(deploy, "isolated_target", side_effect=[target, expected]), \
+             patch.object(deploy, "active_version", side_effect=[self.new, self.old]):
+            return deploy.update(self.reader, self.writer, {}, target, (9, {}, already), deploy.module_bytes(),
+                                 fetch=fetch, sleep=lambda _: None, provision=provision)
+
+    def test_add_role_only_to_already_enrolled_signed_testing_instance(self):
+        self.role_fixture()
+        with patch("builtins.print") as output:
+            self.assertTrue(self.run_role_update(already=True))
+        entries = json.loads(self.writer.post.call_args.kwargs["files"]["metadata"][1])["bindings"]
+        self.assertEqual(entries[-1]["name"], deploy.ROLE_VERIFIER)
+        self.assertEqual(entries[-1]["type"], "secret_text")
+        self.assertEqual(json.loads(entries[-1]["text"]), self.dummy)
+        self.assertTrue(all(row["type"] == "inherit" for row in entries[:-1]))
+        for value in self.dummy.values():
+            self.assertNotIn(value, str(output.mock_calls))
+        self.activate.assert_called_once()
+
+    def test_existing_role_inherits_without_reading_source_and_no_provision_stays_unchanged(self):
+        with patch.object(deploy, "role_parameters") as parameters:
+            self.assertTrue(self.run_role_update(inherited=True))
+            entries = json.loads(self.writer.post.call_args.kwargs["files"]["metadata"][1])["bindings"]
+            self.assertIn({"name": deploy.ROLE_VERIFIER, "type": "inherit"}, entries)
+            self.assertFalse(self.run_role_update(inherited=True, already=True, ready=False))
+            self.assertTrue(self.run_role_update(provision=False, ready=None))
+            entries = json.loads(self.writer.post.call_args.kwargs["files"]["metadata"][1])["bindings"]
+            self.assertNotIn(deploy.ROLE_VERIFIER, [row["name"] for row in entries])
+            parameters.assert_not_called()
+
+    def test_invalid_role_source_never_uploaded_or_logged(self):
+        source = self.role_fixture()
+        original = source.read_text()
+        for malformed in ("", original + original, original.replace(self.dummy["digest"], "A" * 64),
+                          original.replace(self.dummy["salt"], "short"), original.replace("salt =", "other ="),
+                          original.replace(self.dummy["salt"], "interpolated\\(name)")):
+            source.write_text(malformed)
+            with self.assertRaisesRegex(FlightError, "^Invalid Testing role verification parameters[.]$"):
+                self.run_role_update()
+        self.writer.post.assert_not_called()
+        self.activate.assert_not_called()
+
+    def test_role_preconditions_and_rollback_on_missing_or_nonboolean_readiness(self):
+        self.role_fixture()
+        invalid_role = (deploy.ROLE_VERIFIER, "plain_text")
+        for extra in ({deploy.ROLE_BINDING}, {deploy.SIGNER_BINDING, invalid_role}):
+            with self.assertRaises(FlightError):
+                deploy.organizer_policy(replace(self.target, bindings=self.target.bindings | extra))
+        with patch.dict(self.policy, organizerPolicy="unavailable"), self.assertRaises(FlightError):
+            self.run_role_update()
+        self.writer.post.assert_not_called()
+        for ready in (None, False, 1, "true"):
+            self.activate.reset_mock()
+            with self.assertRaisesRegex(FlightError, "restored"):
+                self.run_role_update(ready=ready)
+            self.assertEqual([a.kwargs["versions"][0]["version_id"] for a in self.activate.call_args_list],
+                             [self.new, self.old])
 
     def test_existing_selector_is_inherited_and_roster_has_priority(self):
         current = self.gateway_admin(existing=True)

@@ -18,11 +18,14 @@ from wumind_testflight import (ENROLLED_POLICY, GATEWAY_ADMIN_POLICY, FlightErro
                                validate_health, validate_config)
 
 BUNDLE = Path(__file__).resolve().parents[1] / "Services/WuMindGateway/Testing-5dd01aa.txt"
-DIGEST = "ccaeeebbac5a0b2050142748e8f9402b93c9e3a1f1697332fbf4e002a6d74bc8"
+DIGEST = "54b95a7098064312cd157304fd4b5712b8ec32af07da19051bd71e6943e5d7a8"
 API = "https://api.cloudflare.com/client/v4"
 TAG = "WuMind Testing " + DIGEST[:16]
 SIGNER = "DUTY_HOURS_SIGNING_KEY_V1"
 SIGNER_BINDING = (SIGNER, "secret_text")
+ROLE_SOURCE = Path(__file__).resolve().parents[1] / "App/Services/Roles.swift"
+ROLE_VERIFIER = "DUTY_HOURS_ROLE_VERIFIER_V1"
+ROLE_BINDING = (ROLE_VERIFIER, "secret_text")
 SELECTOR = "DUTY_HOURS_AUTH_MODE"
 SELECTOR_BINDING = (SELECTOR, "plain_text")
 # Exact prior/candidate/module tuple confirmed by read-only run 52494524358.
@@ -33,6 +36,10 @@ REVIEWED_SELECTOR_STAGE = "86e5ac44d5409042008b2aea7ff4f9b68f33681efd5df2384e7c2
 def organizer_policy(target, allow_new_selector=False):
     names = dict(target.bindings)
     require(len(names) == len(target.bindings), "Duplicate test Worker bindings.")
+    if ROLE_VERIFIER in names:
+        require(ROLE_BINDING in target.bindings and SIGNER_BINDING in target.bindings
+                and names.get("DUTY_HOURS_ADMIN_IDS") == "secret_text",
+                "Testing role verification requires protected enrollment and an active issuer.")
     if SELECTOR in names:
         require(names[SELECTOR] == "plain_text", "Unexpected hours policy binding type.")
     if "DUTY_HOURS_EXTRA_ORGANIZER" in names:
@@ -51,6 +58,25 @@ def module_bytes():
     data = BUNDLE.read_bytes()
     require(sha256(data).hexdigest() == DIGEST, "Testing module checksum mismatch.")
     return data
+
+
+def role_parameters():
+    """Read only the two literal verification parameters. Do not execute Swift or log their values."""
+    error = "Invalid Testing role verification parameters."
+    try:
+        require(ROLE_SOURCE.is_file() and not ROLE_SOURCE.is_symlink()
+                and ROLE_SOURCE.stat().st_size <= 128 * 1024, error)
+        source = ROLE_SOURCE.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise FlightError(error) from None
+    values = {}
+    for key, field, pattern in (("salt", "salt", r"[!-~]{16,64}"), ("adminHash", "digest", r"[0-9a-f]{64}")):
+        declarations = re.findall(rf"(?m)^[ \t]*private static let {key}\b(.*)$", source)
+        require(len(declarations) == 1, error)
+        literal = re.fullmatch(r'[ \t]*=[ \t]*"([^"\\]+)"[ \t]*', declarations[0])
+        require(literal and re.fullmatch(pattern, literal[1]), error)
+        values[field] = literal[1]
+    return json.dumps(values, separators=(",", ":"))
 
 
 def script_path(account):
@@ -139,7 +165,7 @@ def new_issuer():
     return base64.b64encode(secret).decode(), base64.b64encode(public).decode()
 
 
-def stage(writer, target, runtime, module, *, add_selector=False, issuer=None):
+def stage(writer, target, runtime, module, *, add_selector=False, issuer=None, add_role=False):
     metadata = {
         "main_module": "worker.js",
         "annotations": {"workers/message": TAG},
@@ -156,6 +182,12 @@ def stage(writer, target, runtime, module, *, add_selector=False, issuer=None):
         require(not add_selector and organizer_policy(target) == ENROLLED_POLICY and SIGNER not in dict(target.bindings),
                 "Refusing to replace an existing Testing issuer.")
         metadata["bindings"].append({"type": "secret_text", "name": SIGNER, "text": issuer})
+    if add_role:
+        require(not add_selector and not issuer and target.origin == TEST_ORIGIN
+                and sha256(module).hexdigest() == DIGEST and organizer_policy(target) == ENROLLED_POLICY
+                and SIGNER_BINDING in target.bindings and ROLE_VERIFIER not in dict(target.bindings),
+                "Refusing to add or replace the Testing role verifier.")
+        metadata["bindings"].append({"type": "secret_text", "name": ROLE_VERIFIER, "text": role_parameters()})
     if runtime.get("limits"):
         metadata["limits"] = runtime["limits"]
     result = writer.post(script_path(target.account) + "/versions", cast_to=dict[str, object],
@@ -169,6 +201,16 @@ def stage(writer, target, runtime, module, *, add_selector=False, issuer=None):
 def activate(writer, target, version):
     writer.workers.scripts.deployments.create(TEST, account_id=target.account, strategy="percentage",
                                               versions=[{"version_id": version_id(version), "percentage": 100}])
+
+
+def role_checked(fetch):
+    """Check the same readiness response used for policy validation, with no second request."""
+    def checked(url):
+        data = fetch(url)
+        if url == TEST_ORIGIN + "/v1/hours/ready":
+            require(data.get("dutyAdmin") is True, "Testing duty administrator verification unavailable.")
+        return data
+    return checked
 
 
 def readiness(origin, fetch=read_json, expected=None):
@@ -187,6 +229,7 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
     add_selector = policy == GATEWAY_ADMIN_POLICY and SELECTOR_BINDING not in target.bindings
     number, runtime, already = previous
     issuer = public = None
+    add_role = False
     if provision:
         require(policy == ENROLLED_POLICY and not reviewed_stage and target.origin == TEST_ORIGIN,
                 "A registered Testing organizer is required.")
@@ -196,7 +239,13 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
             require(SIGNER_BINDING in target.bindings, "Unexpected Testing issuer binding.")
             public = fetch(TEST_ORIGIN + "/v1/hours/wx-issuer").get("publicKey")
             require(isinstance(public, str) and len(public) == 124, "Existing Testing issuer unavailable.")
-    if already and not add_selector and not issuer:
+            if ROLE_VERIFIER not in dict(target.bindings):
+                # Only a live, previously enrolled Testing installation may receive the binding.
+                verify_organizer_policy(fetch, ENROLLED_POLICY)
+                add_role = True
+    if add_role or ROLE_BINDING in target.bindings:
+        fetch = role_checked(fetch)
+    if already and not add_selector and not issuer and not add_role:
         print("Testing Worker already has the reviewed revision. Skipping upload.")
         return readiness(target.origin, fetch, policy)
     require(sha256(module).hexdigest() == DIGEST and target.origin == TEST_ORIGIN, "Unverified update.")
@@ -208,16 +257,18 @@ def update(reader, writer, env, target, previous, module, fetch=read_json, sleep
         candidate = staged[2]
         print("Reusing the verified staged Testing version without a new upload.")
     else:
-        candidate = stage(writer, target, runtime, module, add_selector=add_selector, issuer=issuer)
+        candidate = stage(writer, target, runtime, module, add_selector=add_selector, issuer=issuer, add_role=add_role)
     require(candidate != target.version, "Unexpected duplicate test version.")
     bindings = target.bindings | {SELECTOR_BINDING} if add_selector else target.bindings
     if issuer:
         bindings = bindings | {SIGNER_BINDING}
+    if add_role:
+        bindings = bindings | {ROLE_BINDING}
     expected = replace(target, version=candidate, bindings=bindings)
     new_number, _, _ = version_info(reader, expected, candidate)
     # Cloudflare settings may reflect the newest uploaded version while the
     # deployment endpoint still reports the old version at 100% traffic.
-    # Only the explicit selector or first signing binding may be added.
+    # Only the reviewed selector, first signing binding or role verifier may be added.
     current = isolated_target(reader, env)
     require(new_number == number + 1 and current in (target, replace(target, bindings=bindings)),
             "Testing deployment changed while staging. No traffic switched.")
@@ -296,7 +347,8 @@ def main():
                 except FlightError:
                     print("Testing gateway currently ready: False (organizer policy not configured)")
                 else:
-                    print("Testing gateway currently ready:", readiness(target.origin, expected=policy))
+                    fetch = role_checked(read_json) if ROLE_BINDING in target.bindings else read_json
+                    print("Testing gateway currently ready:", readiness(target.origin, fetch, expected=policy))
                 return
             require(os.getenv("GITHUB_REPOSITORY") == "wuyong9494-lab/kriswu"
                     and os.getenv("GITHUB_REF") == "refs/heads/codex/yong-reliability-review"
