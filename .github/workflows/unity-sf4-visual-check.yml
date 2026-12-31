@@ -46,9 +46,9 @@ jobs:
           echo "::add-mask::$AUTH_B64"
           rm -rf /tmp/duel-private-assets /tmp/duel-unpack
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-            clone --depth 1 --branch codex/wu-motion-review https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
+            clone --depth 1 --branch codex/wu-arm-fit-internal https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git /tmp/duel-private-assets
           test -s /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip
-          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "834de0731d852886ead216069c8e8c61db3ceab2"
+          test "$(git -C /tmp/duel-private-assets rev-parse HEAD)" = "05443d38ab57ee782f0311ca0d5038b9aadaf846"
           (cd /tmp/duel-private-assets && sha256sum -c SHA256SUMS.txt)
           unzip -q -o /tmp/duel-private-assets/duel-all4-new-heroes-pack.zip -d /tmp/duel-unpack
           find /tmp/duel-unpack -type f \( -name 'DuelChar_*.glb' -o -name 'DuelChar_*.json' -o -name 'DuelWeapon*.glb' -o -name 'DuelProp_*.glb' \) \
@@ -307,9 +307,9 @@ jobs:
           STAGE=$(mktemp -d "$RUNNER_TEMP/lobby-pack.XXXXXX")
           trap 'rm -rf "$STAGE"' EXIT
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH_B64" \
-            clone -q --depth 1 --branch codex/wu-motion-review https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git "$STAGE/pack"
+            clone -q --depth 1 --branch codex/wu-arm-fit-internal https://github.com/wuyong9494-lab/kriswu-duel-private-assets.git "$STAGE/pack"
           unset AUTH_B64 PRIVATE_ASSETS_TOKEN
-          test "$(git -C "$STAGE/pack" rev-parse HEAD)" = "834de0731d852886ead216069c8e8c61db3ceab2"
+          test "$(git -C "$STAGE/pack" rev-parse HEAD)" = "05443d38ab57ee782f0311ca0d5038b9aadaf846"
           (cd "$STAGE/pack" && shasum -a 256 -c SHA256SUMS.txt >/dev/null)
           unzip -qo "$STAGE/pack/duel-all4-new-heroes-pack.zip" -d "$STAGE/unpack"
           DEST=App/Resources/DuelCharacters

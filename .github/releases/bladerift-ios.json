@@ -3,10 +3,10 @@
   "bundle_id": "com.kriswu.bladerift",
   "engine": "unity-urp-2022.3.55f1",
   "version": "1.0.0",
-  "trigger_seq": 15,
-  "note": "吴庸实战挥刀内测。首刀先抬肘再下劈，二连从身侧带刀，重斩加大下压幅度。调整前斩、后斩、下斩、上挑与弹刀回锋。请在单人对战或练习里，左右换位试试轻击、连击和重斩。弹刀后按武器可回锋，加前追步，加下扫腿。",
+  "trigger_seq": 16,
+  "note": "吴庸骨架与只狼战斗核心重构内测。1）模型与姿势根治：统一 DuelChar_wuYong.glb 双轨骨骼动画（0.00° 误差）并合并零偏移权重，移除强行世界空间姿态覆盖，大厅与实战动作自然一致。2）只狼节奏重构：12 帧弹反窗口（连按衰减+精准弹反重置）与攻转防取消、多段连击拼刀节奏、危技「危」提示（突刺看破、下扫踩头）、架势崩溃红点忍杀，以及战技一文字/不死斩。",
   "verified_run": "51333951054",
-  "verified_source": "d94d60d76ae7ac60dad7df23585d7d7fd7e75296",
-  "verified_unity_source": "d94d60d76ae7ac60dad7df23585d7d7fd7e75296",
+  "verified_source": "0aa301e2d8a11cc291283ee0a8751980ae56c078",
+  "verified_unity_source": "0aa301e2d8a11cc291283ee0a8751980ae56c078",
   "verified_reply_run": "51333811602"
 }

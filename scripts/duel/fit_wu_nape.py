@@ -11,7 +11,10 @@ import math
 from pathlib import Path
 import struct
 
-PIN = "d08d9f98d8ae465bafed7a4942db389337bd340e2f22dc5ac595e131f324b32b"
+PINS = {
+    "d08d9f98d8ae465bafed7a4942db389337bd340e2f22dc5ac595e131f324b32b",
+    "c0f84a67bda0c0b157391f67b64c6bc404f7cc12750ed0e51008d8fba9999f94",
+}
 VERSION = "cervical-ring-1"
 
 
@@ -33,7 +36,7 @@ def fit(source, dest):
         if source != dest:
             dest.write_bytes(original)
         return
-    if hashlib.sha256(original).hexdigest() != PIN:
+    if hashlib.sha256(original).hexdigest() not in PINS:
         raise ValueError("Unrecognised Wu rig. Refit to its own cervical edge before staging.")
     blob = bytearray(original[28+size:])
 
