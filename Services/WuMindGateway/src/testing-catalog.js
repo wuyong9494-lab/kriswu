@@ -35,16 +35,26 @@ async function availableIDs(supply) {
       const body = await res.json();
       const items = Array.isArray(body) ? body : body?.data ?? body?.models;
       if (Array.isArray(items)) {
-        const names = new Set();
+        const names = new Set(), blocked = new Set();
         for (const row of items) {
           const id = typeof row === "string" ? row : (row?.id || row?.model_id);
-          if (typeof id !== "string" || row?.enabled === false || row?.deprecated === true ||
-              ["retired","deprecated","disabled"].includes(row?.retire_stage)) continue;
+          if (typeof id !== "string") continue;
+          if (row?.enabled === false || row?.deprecated === true ||
+              ["retired","deprecated","disabled"].includes(row?.retire_stage)) {
+            blocked.add(id); names.delete(id); ids.delete(id); continue;
+          }
+          if (blocked.has(id)) continue;
           if (Object.hasOwn(reviewed,id) && !isRetiredVideoModel("aihubmix", id)) ids.set(id, reviewed[id]);
           if (modern.has(id)) names.add(id);
         }
         state = items.length === 0 ? "empty" : "limited";
-        if (names.size) {
+        // AIHubMix omits entire dedicated media interfaces from the chat listing.
+        // Only enrich a healthy multi-model listing. Do not expand a key that
+        // lists a subset of a media family or explicitly disables a route.
+        const hasVideo = [...ids.values()].some(item => item.mode === "per_second");
+        const hasVoice = [...ids.values()].some(item => item.mode === "per_minute");
+        const multi = ids.size + names.size > 1;
+        if (names.size || (multi && (!hasVideo || !hasVoice))) {
           try {
             // Anonymous product metadata must never be sent a gateway credential.
             const metadata = await fetch("https://aihubmix.com/api/v1/models", {
@@ -52,7 +62,16 @@ async function availableIDs(supply) {
             });
             if (metadata.ok) for (const row of (await metadata.json())?.data ?? []) {
               const id = row?.model_id;
-              if (!names.has(id) || row.retire_stage !== "active" ||
+              if (typeof id !== "string" || blocked.has(id) || row.retire_stage !== "active" ||
+                  row.enabled === false || row.deprecated === true) continue;
+              const types = String(row.types).split(",");
+              if (multi && Object.hasOwn(reviewed,id) && !isRetiredVideoModel("aihubmix",id)) {
+                const rate = reviewed[id];
+                const video = !hasVideo && rate.mode === "per_second" && types.includes("video");
+                const voice = !hasVoice && rate.mode === "per_minute" && types.includes("tts") && types.includes("stt");
+                if (video || voice) ids.set(id, { ...rate, dedicated:true });
+              }
+              if (!names.has(id) ||
                   !String(row.endpoints).split(",").includes("chat_completions") ||
                   row.pricing?.tiers?.length || !row.pricing) continue;
               const price = lookupVerifiedOfficialPricingUSD(id,"token",row);
@@ -82,7 +101,7 @@ function entry(id, env, official) {
     pricingMode:meta.pricingMode, ...price, supportsThinking:Boolean(meta.supportsThinking),
     supportsReferenceImage:meta.capabilities.includes("image_edit"),
     supportedParams:{ ...meta.supportedParams, ...video },
-    enabled:true, probeStatus:"unverified", deprecated:false, discoveredFrom:source
+    enabled:true, probeStatus:"unverified", deprecated:false, discoveredFrom:official.dedicated ? "testing-media-directory" : source
   };
 }
 

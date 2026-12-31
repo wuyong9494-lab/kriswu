@@ -121,3 +121,22 @@ test("A redirect never forwards provider credentials, even to a second official-
   assert.equal(cfg.testingCatalogStatus,"unavailable");
   assert.deepEqual(cfg.callableModels.map(m=>m.id),["gpt-4o"]);
 });
+test("Dedicated media listings require active typed entries, flat reviewed unit rates and a healthy account listing",async t=>{
+  const {call}=fixture(t);
+  const media=[
+    {model_id:"kling-v3-omni",types:"video"},{model_id:"gpt-realtime-2.1",types:"tts,stt"},
+    {model_id:"kling-v3",types:"video"},{model_id:"gpt-realtime-mini",types:"tts"},
+    {model_id:"unpriced",types:"video"},{model_id:"gpt-5",types:"llm"},
+    {model_id:"doubao-seedance-2-5-260628",types:"video",retire_stage:"deprecated"}
+  ];
+  globalThis.fetch=async url=>Response.json({data:url.includes("/api/")?
+      media.map(m=>({retire_stage:"active",...m})):
+      [{id:"gpt-4o"},{id:"gpt-4o-mini"},{id:"kling-v3",enabled:false}]});
+  const cfg=await(await call("/v1/public/config")).json();
+  assert.deepEqual(cfg.callableModels.map(m=>m.id).sort(),["gpt-4o","gpt-4o-mini","gpt-realtime-2.1","kling-v3-omni"]);
+  for(const m of cfg.callableModels.slice(2)){
+    assert.equal(m.discoveredFrom,"testing-media-directory");
+    assert.equal(m.probeStatus,"unverified");
+    assert.ok(m.unitPriceYuan>0);
+  }
+});
