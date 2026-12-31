@@ -151,6 +151,7 @@ public enum WuMindPPTXExporter {
         var hasPNG = false
 
         var logoFilename: String? = nil
+        var logoAspect: Double?
         if let logoB64 = deck.logoDataBase64,
            let rawLogo = Data(base64Encoded: logoB64),
            rawLogo.count > 16 {
@@ -159,6 +160,7 @@ public enum WuMindPPTXExporter {
             if isPNG { hasPNG = true } else { hasJPEG = true }
             let fname = "logo.\(ext)"
             logoFilename = fname
+            logoAspect = WuMindSlideImage.aspect(rawLogo)
             images.append(ImageArtifact(filename: fname, data: rawLogo))
         }
 
@@ -198,6 +200,7 @@ public enum WuMindPPTXExporter {
             }
 
             var imageRelID: String? = nil
+            var imageAspect: Double?
             if chartRelID == nil,
                slide.table == nil,
                let b64 = slide.imageDataBase64,
@@ -210,6 +213,7 @@ public enum WuMindPPTXExporter {
                 let fname = "image\(slideImageCounter).\(ext)"
                 let rId = "rId4"
                 imageRelID = rId
+                imageAspect = WuMindSlideImage.aspect(rawImg)
                 slideRels.append(
                     rel(id: rId, type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", target: "../media/\(fname)")
                 )
@@ -232,8 +236,8 @@ public enum WuMindPPTXExporter {
                 totalSlides: total,
                 colors: colors,
                 chartRelID: chartRelID,
-                imageRelID: imageRelID,
-                logoRelID: logoRelID
+                imageRelID: imageRelID, imageAspect: imageAspect,
+                logoRelID: logoRelID, logoAspect: logoAspect
             )
             let notesXML = buildNotesSlideXML(
                 notesText: slide.speakerNotes,
@@ -311,8 +315,8 @@ public enum WuMindPPTXExporter {
         totalSlides: Int,
         colors: ThemeColors,
         chartRelID: String?,
-        imageRelID: String?,
-        logoRelID: String?
+        imageRelID: String?, imageAspect: Double?,
+        logoRelID: String?, logoAspect: Double?
     ) -> String {
         var nextID = 2
         func allocID() -> Int {
@@ -340,7 +344,7 @@ public enum WuMindPPTXExporter {
                 id: allocID(),
                 name: "CompanyLogo",
                 x: logoX, y: logoY, cx: logoW, cy: logoH,
-                relID: logoRelID
+                relID: logoRelID, aspect: logoAspect
             ))
         }
 
@@ -557,7 +561,7 @@ public enum WuMindPPTXExporter {
                     id: allocID(),
                     name: "SlideVisual",
                     x: 6_740_000, y: contentTop, cx: 4_765_000, cy: contentHeight,
-                    relID: imageRelID
+                    relID: imageRelID, aspect: imageAspect
                 ))
             } else {
                 // Full-width structured bullets / agenda / summary card
@@ -1124,8 +1128,11 @@ public enum WuMindPPTXExporter {
         """
     }
 
-    private static func pictureElement(id: Int, name: String, x: Int, y: Int, cx: Int, cy: Int, relID: String) -> String {
-        """
+    private static func pictureElement(id: Int, name: String, x: Int, y: Int, cx: Int, cy: Int, relID: String, aspect: Double?) -> String {
+        let fit = WuMindSlideImage.fitted(aspect, in: CGRect(x: x, y: y, width: cx, height: cy))
+        let left = Int(fit.minX.rounded()), top = Int(fit.minY.rounded())
+        let width = max(1, Int(fit.width.rounded())), height = max(1, Int(fit.height.rounded()))
+        return """
         <p:pic>
           <p:nvPicPr>
             <p:cNvPr id="\(id)" name="\(escapeXML(name))"/>
@@ -1137,7 +1144,7 @@ public enum WuMindPPTXExporter {
             <a:stretch><a:fillRect/></a:stretch>
           </p:blipFill>
           <p:spPr>
-            <a:xfrm><a:off x="\(x)" y="\(y)"/><a:ext cx="\(cx)" cy="\(cy)"/></a:xfrm>
+            <a:xfrm><a:off x="\(left)" y="\(top)"/><a:ext cx="\(width)" cy="\(height)"/></a:xfrm>
             <a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 4000"/></a:avLst></a:prstGeom>
           </p:spPr>
         </p:pic>

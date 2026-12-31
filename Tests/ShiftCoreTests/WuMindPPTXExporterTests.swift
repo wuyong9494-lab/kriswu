@@ -11,6 +11,32 @@ import XCTest
 /// - Automated quality self-repair (text overflow, element overlap, blank slides, chart/table alignment)
 final class WuMindPPTXExporterTests: XCTestCase {
 
+    func testStationViewsAndLogoKeepTheirAspectInPPTX() throws {
+        let jpg = Data([0xff,0xd8, 0xff,0xe1,0,4,0,0, 0xff,0xc2,0,11,8,5,160,3,42,1,1,17,0])
+        let png = Data([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,6,64,0,0,3,132])
+        XCTAssertEqual(WuMindSlideImage.aspect(jpg), 9.0/16.0)
+        XCTAssertEqual(WuMindSlideImage.aspect(png), 16.0/9.0)
+        for bytes in [jpg, png] {
+            for n in 0..<bytes.count { XCTAssertNil(WuMindSlideImage.aspect(bytes.prefix(n))) }
+        }
+        XCTAssertNil(WuMindSlideImage.aspect(Data([255,216,255,225,0,0,255,217])))
+        let frame = CGRect(x: 1120, y: 260, width: 690, height: 560)
+        let fit = WuMindSlideImage.fitted(WuMindSlideImage.aspect(jpg), in: frame)
+        XCTAssertEqual(fit.width, 315)
+        XCTAssertEqual(fit.midX, frame.midX)
+        XCTAssertEqual(fit.midY, frame.midY)
+        let demo = WuMindPPTDeck(title: "模拟", subtitle: "", slides: [
+            .init(id: 1, title: "封面", layout: .cover, bullets: []),
+            .init(id: 2, title: "机位", bullets: ["站区"], imageDataBase64: jpg.base64EncodedString())
+        ], logoDataBase64: png.base64EncodedString())
+        let archive = unpackZIP(try WuMindPPTXExporter.make(deck: demo))
+        let slide = String(decoding: try XCTUnwrap(archive["ppt/slides/slide2.xml"]), as: UTF8.self)
+        let dims = WuMindPPTXExporter.computeSlideGeometry(for: "机位", hasLogo: true)
+        let width = Int((Double(dims.contentHeight)*9/16).rounded())
+        XCTAssertTrue(slide.contains("cx=\"\(width)\" cy=\"\(dims.contentHeight)\""))
+        XCTAssertTrue(slide.contains("cx=\"782222\" cy=\"440000\""))
+    }
+
     // MARK: - Acceptance Scenario 1: 一句话「做一份 8 页年终工作总结」不虚构业绩数字 + 真 .pptx
 
     func testAcceptanceScenario1_EightSlideYearEndSummaryNoFabricationAndValidPPTX() throws {

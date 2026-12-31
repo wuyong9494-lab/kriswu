@@ -1378,9 +1378,9 @@ struct WuMindPPTStudioView: View {
 
                             if let b64 = slide.imageDataBase64, !b64.isEmpty {
                                 WuMindAsyncThumbnailView(
-                                    source: .base64(cacheKey: "ppt-slide-\(slide.id)-\(b64.count)", base64: b64),
+                                    source: .base64(cacheKey: "ppt-slide-\(deck.id)-\(slide.id)-\(b64.hashValue)", base64: b64),
                                     maxPixelSize: 320,
-                                    contentMode: .fill
+                                    contentMode: .fit
                                 ) {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .fill(palette.accent.opacity(0.12))
@@ -1870,10 +1870,13 @@ enum WuMindPPTPDFRenderer {
                                   let raw = Data(base64Encoded: b64),
                                   let img = UIImage(data: raw) {
                             bulletWidth = 960
-                            let imgRect = CGRect(x: 1120, y: 260, width: 690, height: 560)
+                            let frame = CGRect(x: 1120, y: 260, width: 690, height: 560)
+                            let ratio = Double(img.size.width / max(1, img.size.height))
+                            let imgRect = WuMindSlideImage.fitted(ratio, in: frame)
+                            cg.saveGState()
                             UIBezierPath(roundedRect: imgRect, cornerRadius: 24).addClip()
                             img.draw(in: imgRect)
-                            cg.resetClip()
+                            cg.restoreGState()
                         }
                         drawPDFBullets(slide.bullets.prefix(5), in: CGRect(x: bulletLeftX, y: 265, width: bulletWidth, height: 630), palette: palette)
                     }
