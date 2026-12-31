@@ -13,8 +13,8 @@ const auth={id:random(),device:random(),proof:random()+random()};
 const submit={...auth,values:[[21,23]],version:0,confirm:false};
 const pair=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
 const issuer=pair.publicKey.export({type:"spki",format:"der"}).toString("base64");
-async function site(t,store={}) {
-  const endpoint=server({origin,store,issuer});
+async function site(t,store={},tools) {
+  const endpoint=server({origin,store,issuer,tools});
   endpoint.listen(0,"127.0.0.1");
   await once(endpoint,"listening");
   t.after(()=>{endpoint.close();endpoint.closeAllConnections();});
@@ -172,4 +172,66 @@ test("only an exact server-issued transfer grant imports a task and returns the 
   const form=await post("form");
   assert.equal(form.status,200);
   assert.deepEqual((await form.json()).values,[[23]]);
+});
+
+test("department links use duty sessions, preserve owner across renewal, and cannot write hours", async t => {
+  const db=new DatabaseSync(":memory:");
+  t.after(()=>db.close());
+  db.exec(schemaSql);
+  const {DB}=makeEnv(db);
+  const sha=value=>createHash("sha256").update(value).digest("hex");
+  const proof=sha(random()), owner=sha(random()), salt=random();
+  const digest=sha(Buffer.concat([Buffer.from(proof,"hex"),Buffer.from(salt)]));
+  const env={DB,DUTY_HOURS_ADMIN_IDS:"WM-000001",
+    DUTY_HOURS_ROLE_VERIFIER_V1:JSON.stringify({salt,digest}),
+    DUTY_HOURS_SIGNING_KEY_V1:pair.privateKey.export({type:"pkcs8",format:"der"}).toString("base64")};
+  assert.equal((await workerApp.fetch(new Request(worker+"/v1/health"),env)).status,200);
+  const call=(action,body,session)=>workerApp.fetch(new Request(worker+"/v1/hours/"+action,{
+    method:"POST",headers:{"Content-Type":"application/json",...(session?{Authorization:"Hours "+session}:{})},
+    body:JSON.stringify(body)
+  }),env);
+  async function login(owner){
+    const r=await call("admin-session",{owner,proof});
+    assert.equal(r.status,200);
+    return (await r.json()).token;
+  }
+  const id=crypto.randomUUID(), field=crypto.randomUUID();
+  const form={id,deadline:Math.floor(Date.now()/1000)+3000,title:"模拟登记",
+    fields:[{id:field,kind:"number",label:"天数",required:true,options:[]}]};
+  let saved, hoursCalls=0;
+  const {base,post}=await site(t,{read(){hoursCalls++;},write(){hoursCalls++;}},{
+    ready:async()=>true,read:async()=>structuredClone(saved),
+    write:async record=>{saved=structuredClone(record);return true;}
+  });
+  async function manage(session,operation,payload={id}) {
+    const body=JSON.stringify({kind:"department-tool-v1",operation,payload});
+    const action=({publish:"create",list:"status",close:"close"})[operation];
+    const ticket=await call("wx-grant",{action,id:id.replaceAll("-",""),digest:sha(body)},session);
+    assert.equal(ticket.status,200);
+    const grant=(await ticket.json()).grant;
+    const r=await fetch(base+"/collect/tools/manage/"+operation,{method:"POST",body,
+      headers:{"Content-Type":"application/json","X-Hours-Grant":grant}});
+    assert.equal(r.headers.get("x-hours-result"),"collection-v1");
+    assert.equal(r.headers.get("x-department-tools"),"v1");
+    return r;
+  }
+  const ready=await fetch(base+"/collect/tools/ready");
+  assert.deepEqual(await ready.json(),{kind:"department-tool-v1"});
+  const session=await login(owner);
+  const published=await manage(session,"publish",form);
+  assert.equal(published.status,200);
+  assert.equal((await published.json()).url,origin+"/collect/tools/"+id);
+  assert.deepEqual(await (await post("tools/form",{id})).json(),form);
+  const entry={id,request:crypto.randomUUID(),values:{[field]:"0"}};
+  for(let i=0;i<2;i++)assert.equal((await post("tools/submit",entry)).status,200);
+  const other=await login(sha(random()));
+  assert.equal((await manage(other,"list")).status,404);
+  assert.equal((await manage(other,"close")).status,404);
+  const renewed=await login(owner);
+  const snapshot=await (await manage(renewed,"list")).json();
+  assert.equal(snapshot.items.length,1);
+  assert.deepEqual(snapshot.items[0].values,entry.values);
+  assert.equal((await (await manage(renewed,"close")).json()).closed,true);
+  assert.equal((await post("tools/submit",{...entry,request:crypto.randomUUID()})).status,410);
+  assert.equal(hoursCalls,0);
 });
