@@ -3,6 +3,41 @@ import XCTest
 @testable import ShiftCore
 
 final class WuMindSpatialDeliveryTests: XCTestCase {
+    func testGLBCylinderNormalsMatchWindingIncludingBothCaps() throws {
+        var scene = WuMindMissionPreset.station.scene()
+        var cylinder = try XCTUnwrap(scene.nodes.first)
+        cylinder.category = .exhibitStage
+        cylinder.detailProfile.isCylindrical = true
+        scene.nodes = [cylinder]
+        let glb = try WuMindSpatialGLBExporter.exportGLB(scene: scene)
+        func word(_ offset: Int) -> UInt32 {
+            glb.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self)) }
+        }
+        let end = 20 + Int(word(12))
+        let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: glb[20..<end]) as? [String:Any])
+        let views = try XCTUnwrap(doc["bufferViews"] as? [[String:Int]])
+        // A single primitive contains tightly packed position, normal and UInt16 index buffers.
+        let offsets = views.compactMap { $0["byteOffset"] }.map { end + 8 + $0 }
+        guard offsets.count == 3 else { return XCTFail("Missing cylinder buffers") }
+        let bytes = try XCTUnwrap(views[2]["byteLength"])
+        func readVertex(_ start: Int, _ i: Int) -> SIMD3<Float> {
+            let k = start + 12 * i
+            return .init(Float(bitPattern: word(k)), Float(bitPattern: word(k+4)), Float(bitPattern: word(k+8)))
+        }
+        var caps = [0, 0], sides = 0, inverted = 0
+        for j in stride(from: offsets[2], to: offsets[2] + bytes, by: 6) {
+            let ids = [j, j+2, j+4].map { Int(glb[$0]) + 256 * Int(glb[$0+1]) }
+            let vertices = ids.map { readVertex(offsets[0], $0) }
+            let a = vertices[1] - vertices[0], b = vertices[2] - vertices[0]
+            let face = SIMD3<Float>(a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x)
+            if face.y > 0 { caps[0] += 1 } else if face.y < 0 { caps[1] += 1 } else { sides += 1 }
+            if ids.contains(where: { (readVertex(offsets[1], $0) * face).sum() <= 0 }) { inverted += 1 }
+        }
+        XCTAssertGreaterThan(sides, 0)
+        XCTAssertEqual(caps, [sides/2, sides/2])
+        XCTAssertEqual(inverted, 0)
+    }
+
     func testGodotArchiveUsesFixedPathsAndValidGeometry() throws {
         var scene = WuMindSpatial3DEngine.buildRedRiverTown()
         scene.title = "../external/未经核对.glb"

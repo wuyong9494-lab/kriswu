@@ -499,7 +499,7 @@ public enum WuMindSpatialGLBExporter {
 
         for i in 0..<segs {
             let a0 = Float(i) / Float(segs) * 2.0 * .pi
-            let a1 = Float(i + 1) / Float(segs) * 2.0 * .pi
+            let a1 = Float((i + 1) % segs) / Float(segs) * 2.0 * .pi
             let c0 = cos(a0), s0 = sin(a0)
             let c1 = cos(a1), s1 = sin(a1)
 
@@ -511,13 +511,18 @@ public enum WuMindSpatialGLBExporter {
             let base = UInt16(pos.count / 3)
             pos.append(contentsOf: [b0.0, b0.1, b0.2, b1.0, b1.1, b1.2, t1.0, t1.1, t1.2, t0.0, t0.1, t0.2])
             norm.append(contentsOf: [c0, 0, s0, c1, 0, s1, c1, 0, s1, c0, 0, s0])
-            idx.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
+            // Increasing angle runs from +X toward +Z. In glTF the outward faces
+            // must be counter-clockwise, even for double-sided materials.
+            idx.append(contentsOf: [base, base + 2, base + 1, base, base + 3, base + 2])
 
-            // Top cap triangle
             let capBase = UInt16(pos.count / 3)
             pos.append(contentsOf: [cx, topY, cz, t0.0, t0.1, t0.2, t1.0, t1.1, t1.2])
             norm.append(contentsOf: [0, 1, 0, 0, 1, 0, 0, 1, 0])
-            idx.append(contentsOf: [capBase, capBase + 1, capBase + 2])
+            idx.append(contentsOf: [capBase, capBase + 2, capBase + 1])
+
+            pos.append(contentsOf: [cx, baseY, cz, b0.0, b0.1, b0.2, b1.0, b1.1, b1.2])
+            norm.append(contentsOf: [0, -1, 0, 0, -1, 0, 0, -1, 0])
+            idx.append(contentsOf: [capBase + 3, capBase + 4, capBase + 5])
         }
 
         return RawPrimitive(positions: pos, normals: norm, indices: idx, materialIndex: materialIndex)
