@@ -37,6 +37,46 @@ enum DutyGlobeCSV {
         return Data((rows.joined(separator: "\r\n") + "\r\n").utf8)
     }
 
+    /// ISO UTC only. Conversion of the same day many thousands of times dominates a large import.
+    private struct UTCParser {
+        private var calendar: Calendar = {
+            var result = Calendar(identifier: .gregorian)
+            result.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+            return result
+        }()
+        private var days: [Int: Date] = [:]
+
+        mutating func date(_ source: String) -> Date? {
+            let bytes = Array(source.utf8)
+            guard (bytes.count == 20 || bytes.count == 24),
+                  bytes[4] == 45, bytes[7] == 45, bytes[10] == 84, bytes[13] == 58,
+                  bytes[16] == 58, bytes.last == 90 else { return nil }
+            func integer(_ range: Range<Int>) -> Int? {
+                var total = 0
+                for digit in bytes[range] {
+                    guard (48...57).contains(digit) else { return nil }
+                    total = total * 10 + Int(digit) - 48
+                }
+                return total
+            }
+            guard let year = integer(0..<4), year >= 1583, let month = integer(5..<7), let day = integer(8..<10),
+                  let hour = integer(11..<13), hour < 24, let minute = integer(14..<16), minute < 60,
+                  let second = integer(17..<19), second < 60 else { return nil }
+            var milliseconds = 0
+            if bytes.count == 24 {
+                guard bytes[19] == 46, let fractional = integer(20..<23) else { return nil }
+                milliseconds = fractional
+            }
+            let stamp = year * 10_000 + month * 100 + day
+            if days[stamp] == nil {
+                let components = DateComponents(year: year, month: month, day: day)
+                guard let date = calendar.date(from: components), calendar.date(date, matchesComponents: components) else { return nil }
+                days[stamp] = date
+            }
+            return days[stamp]?.addingTimeInterval(Double(hour * 3_600 + minute * 60 + second) + Double(milliseconds) / 1_000)
+        }
+    }
+
     static func parse(_ data: Data) throws -> DutyGlobe.Dataset {
         guard data.count <= limit else { throw Problem("文件超过 8 MB，请按日期分出较小的 CSV。") }
         guard let text = String(data: data, encoding: .utf8) else { throw Problem("请使用 UTF-8 编码的 CSV。") }
@@ -46,9 +86,7 @@ enum DutyGlobeCSV {
             throw Problem("表头与模板不同，请下载示例 CSV 核对。")
         }
         guard lines.count <= maxRows + 2 else { throw Problem("一次最多导入 60,000 行。") }
-        let iso = ISO8601DateFormatter()
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var utcParser = UTCParser()
         var stations: [DutyGlobe.Station] = []
         var samples: [String: [DutyGlobe.Sample]] = [:]
         var timestamps: [String: Set<Date>] = [:]
@@ -82,10 +120,7 @@ enum DutyGlobeCSV {
                 guard let altitude = Double(fields[5]), (80...50_000).contains(altitude) else {
                     throw Problem("卫星高度应在 80 至 50,000 千米之间。", line: row)
                 }
-                let utc = fields[2]
-                guard utc.hasSuffix("Z"), (utc.count == 20 || utc.count == 24),
-                      let date = (utc.count == 20 ? iso : fractional).date(from: utc),
-                      iso.string(from: date).prefix(19) == utc.prefix(19) else {
+                guard let date = utcParser.date(fields[2]) else {
                     throw Problem("请用 UTC 时间，例如 2026-01-01T00:00:00Z。", line: row)
                 }
                 guard timestamps[name, default: []].insert(date).inserted else {

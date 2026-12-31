@@ -1470,25 +1470,25 @@ WeeklyWorkEditorSheet,面板,值班 → 部门周工作台 → 登录后 → 组
 compose,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → compose,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolsView,DepartmentToolsView.swift:56
 导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolsView,DepartmentToolsView.swift:107
 收集与审批,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:5
-DepartmentToolEditor,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolEditor,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:105
+DepartmentToolEditor,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolEditor,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:107
 DepartmentToolEntry,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolEntry,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolEntry,DepartmentToolEntry.swift:4
 DepartmentToolInput,子视图或组件,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolEntry → DepartmentToolInput,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolInput,DepartmentToolEntry.swift:58
-DepartmentToolShareFile,子视图或组件,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolShareFile,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolShareFile,DepartmentToolDetail.swift:303
+DepartmentToolShareFile,子视图或组件,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → DepartmentToolShareFile,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolShareFile,DepartmentToolDetail.swift:305
 file,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → file,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:30
-publication,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → publication,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:100
+publication,面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → publication,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:102
 仅测试，请使用模拟数据,分享,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 仅测试，请使用模拟数据,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:48
-全部,菜单,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 全部,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:189
+全部,菜单,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 全部,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:191
 审批登记,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 审批登记,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolReview,DepartmentToolEntry.swift:159
 DepartmentToolAnswers,子视图或组件,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 审批登记 → DepartmentToolAnswers,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolAnswers,DepartmentToolEntry.swift:98
 导入回执,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导入回执,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolReturn,DepartmentToolEntry.swift:110
-导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:177
-导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:212
+导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:179
+导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:214
 导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:42
 导航,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 导航,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:69
-核对空表,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 核对空表,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolPublication,DepartmentToolDetail.swift:259
-汇总统计,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 汇总统计,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolStats,DepartmentToolDetail.swift:236
-第 … 版 · … · … 待审批,菜单,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 第 … 版 · … · … 待审批,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:145
-结束后本版本不可继续提交或导入，已有数据仍可查看、审批和导出。,确认面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 结束后本版本不可继续提交或导入，已有数据仍可查看、审批和导出。,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:115
+核对空表,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 核对空表,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolPublication,DepartmentToolDetail.swift:261
+汇总统计,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 汇总统计,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolStats,DepartmentToolDetail.swift:238
+第 … 版 · … · … 待审批,菜单,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 第 … 版 · … · … 待审批,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:147
+结束后本版本不可继续提交或导入，已有数据仍可查看、审批和导出。,确认面板,值班 → 部门周工作台 → 登录后 → 部门小应用 → 收集与审批 → 结束后本版本不可继续提交或导入，已有数据仍可查看、审批和导出。,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolDetail,DepartmentToolDetail.swift:117
 新建小应用,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolComposer,DepartmentToolsView.swift:132
 DepartmentToolEditor,页面,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用 → DepartmentToolEditor,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentToolEditor,DepartmentToolEditor.swift:4
 DepartmentToolEditor,导航,值班 → 部门周工作台 → 登录后 → 部门小应用 → 新建小应用 → DepartmentToolEditor,继承入口条件,入口登记,静态登记，未上机验收,DepartmentToolComposer,DepartmentToolsView.swift:169
