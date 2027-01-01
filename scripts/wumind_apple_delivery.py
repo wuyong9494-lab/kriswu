@@ -227,9 +227,37 @@ def distribute(asc, app, target, notes, sleep=time.sleep):
     raise FlightError("Availability unconfirmed. Inspect the original build without uploading again.")
 
 
+def has_test_push(asc):
+    """Look for a pre-existing push capability, never enable one or modify a profile."""
+    try:
+        found = asc("GET", "/v1/bundleIds?filter[identifier]=" + BUNDLE + "&limit=2")
+        items = found["data"]
+        if len(items) != 1 or found.get("links", {}).get("next"):
+            return False
+        bundle = items[0]
+        if (bundle["type"] != "bundleIds" or bundle["attributes"]["identifier"] != BUNDLE
+                or bundle["attributes"]["platform"] not in ("IOS", "UNIVERSAL")
+                or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", bundle["id"])):
+            return False
+        result = asc("GET", "/v1/bundleIds/" + bundle["id"] + "/bundleIdCapabilities?limit=200")
+        return any(item["type"] == "bundleIdCapabilities"
+                   and item["attributes"]["capabilityType"] == "PUSH_NOTIFICATIONS"
+                   and item["attributes"].get("enabled", True) is True for item in result["data"])
+    except (KeyError, ValueError, TypeError, AttributeError, OSError, FlightError):
+        return False
+
+
 def main(action, env, asc=request_apple):
     if action == "next":
-        print(next_build(asc, get_app(asc)))
+        number = next_build(asc, get_app(asc))
+        if (env.get("GITHUB_ACTIONS") == "true" and env.get("GITHUB_ENV")
+                and env.get("GITHUB_REF") == "refs/heads/codex/yong-reliability-review"):
+            available = has_test_push(asc)
+            with open(env["GITHUB_ENV"], "a", encoding="utf-8") as out:
+                print("DUTY_TEST_APNS_ENABLED=" + ("1" if available else "0"), file=out)
+            print("APNs capability " + ("verified for TestFlight." if available
+                  else "unconfirmed. Offline testing only."), file=sys.stderr)
+        print(number)
         return
     target = env["TARGET_BUILD"]
     if action == "inspect":

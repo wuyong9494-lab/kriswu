@@ -52,11 +52,19 @@ def bundles(app):
     return result
 
 
+def signed_test_push(identifier):
+    return (identifier == BUNDLE and os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_REF") == "refs/heads/codex/yong-reliability-review"
+            and os.environ.get("DUTY_TEST_APNS_ENABLED") == "1")
+
+
 def check_permissions(values, identifier, team):
     require(values.get("com.apple.security.application-groups") == [GROUP],
             "The shared App Group must be preserved.")
     if identifier == BUNDLE:
         require(all(values.get(c) is True for c in CAPABILITIES), "Missing app capabilities.")
+    if signed_test_push(identifier):
+        require(values.get("aps-environment") == "production", "Expected the TestFlight APNs entitlement.")
     require(values.get("application-identifier") == team + "." + identifier and
             values.get("com.apple.developer.team-identifier") == team, "Unexpected team or application identifier.")
     require(not values.get("get-task-allow"), "Debug permissions are prohibited.")
@@ -81,6 +89,10 @@ def prepare(app, team):
             values["application-identifier"] = team + "." + identifier
             values["com.apple.developer.team-identifier"] = team
             values["get-task-allow"] = False
+            # Apple uses its distribution APNs entitlement for TestFlight. Only
+            # the temporary test archive is signed, no app service is enabled.
+            if signed_test_push(identifier):
+                values["aps-environment"] = "production"
             check_permissions(values, identifier, team)
             entitlements = Path(temp) / "permissions.plist"
             entitlements.write_bytes(plistlib.dumps(values))
