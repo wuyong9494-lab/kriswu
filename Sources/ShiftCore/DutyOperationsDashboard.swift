@@ -75,7 +75,8 @@ extension DutyOperations {
                   level: .critical, state: .active, firstAt: at(-87))
         ]
         let attempts: [Uplink] = [
-            Uplink(id: "U3", revision: 1, changedAt: at(-1), passID: "SIM-03", batch: "示例批次 C", attempt: 1, status: .sent),
+            Uplink(id: "U3", revision: 1, changedAt: at(-1), passID: "SIM-03", batch: "示例批次 C", attempt: 2, status: .sent),
+            Uplink(id: "U3-1", revision: 1, changedAt: at(-4), passID: "SIM-03", batch: "示例批次 C", attempt: 1, status: .failed),
             Uplink(id: "U2", revision: 2, changedAt: at(-42), passID: "SIM-02", batch: "示例批次 B", attempt: 1, status: .confirmed),
             Uplink(id: "U1", revision: 2, changedAt: at(-88), passID: "SIM-01", batch: "示例批次 A", attempt: 1, status: .confirmed)
         ]
@@ -91,11 +92,18 @@ extension DutyOperations {
             Receipt(id: "R1", revision: 2, changedAt: at(-70), passID: "SIM-01", status: .overduePartial,
                     dueAt: at(-70), completeAt: nil)
         ]
+        let equipment: [Device] = [
+            Device(id: "D1", revision: 1, changedAt: at(-3), deviceID: "SIM-POWER-B", device: "供电柜 B",
+                   station: "示例南站", code: "温度越限", level: .warning, state: .active, firstAt: at(-3), passIDs: []),
+            Device(id: "D2", revision: 1, changedAt: at(-87), deviceID: "SIM-RX-A", device: "接收机 A",
+                   station: "示例东站", code: "信号中断", level: .critical, state: .active, firstAt: at(-87), passIDs: ["SIM-01"])
+        ]
         return Snapshot(version: 0, generatedAt: anchor, shiftID: "#local-example", startsAt: at(-210), endsAt: at(510),
                         passes: Source(asOf: anchor, complete: true, rows: passes),
                         telemetry: Source(asOf: anchor, complete: true, rows: alarms),
                         uplinks: Source(asOf: anchor, complete: true, rows: attempts),
                         production: Source(asOf: anchor, complete: true, rows: jobs),
-                        returns: Source(asOf: anchor, complete: true, rows: receipts))
+                        returns: Source(asOf: anchor, complete: true, rows: receipts),
+                        devices: Source(asOf: anchor, complete: true, rows: equipment))
     }()
 }

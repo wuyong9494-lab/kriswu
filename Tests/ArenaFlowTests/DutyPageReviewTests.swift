@@ -161,7 +161,7 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "手动改")).firstMatch.waitForExistence(timeout: 8))
     }
 
-    func testTodayOperationsPreviewAndFourDetails() {
+    func testTodayOperationsPreviewAndFiveDetails() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
         func capture(_ name: String) {
@@ -179,12 +179,17 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["交接稿"].exists)
         XCTAssertTrue(app.buttons["today.mission.globe"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["today.monitor.snapshot"].exists)
-        for (key, label) in [("telemetry", "遥测异常"), ("uplinks", "上注状态"),
-                             ("production", "异常生产任务"), ("returns", "回传超时")] {
+        for (key, label) in [("telemetry", "遥测异常"), ("production", "生产异常"),
+                             ("uplinks", "上注异常"), ("returns", "回传异常"), ("devices", "设备异常")] {
             let tile = app.buttons["today.monitor." + key]
             XCTAssertTrue(tile.waitForExistence(timeout: 10))
             if !tile.isHittable { scrollToDutyControl(tile, in: app) }
             XCTAssertTrue(tile.label.contains("模拟") && tile.label.contains("未接入"))
+            XCTAssertTrue(tile.label.contains(label))
+            if key == "uplinks" {
+                XCTAssertTrue(tile.label.contains("1 次失败") && tile.label.contains("1 次待核对"))
+            }
+            if key == "devices" { XCTAssertTrue(tile.label.contains("2 台未恢复")) }
             if key == "telemetry" { capture("home") }
             tile.tap()
             XCTAssertTrue(app.staticTexts["today.monitor.demo"].waitForExistence(timeout: 10))
@@ -201,11 +206,34 @@ final class DutyPageReviewTests: XCTestCase {
                 XCTAssertTrue(pass.waitForExistence(timeout: 10))
                 XCTAssertTrue(pass.label.contains("模拟星 A"))
                 capture("pass")
+            } else if key == "devices" {
+                let search = app.textFields["today.monitor.search"].firstMatch
+                XCTAssertTrue(search.waitForExistence(timeout: 8))
+                search.tap()
+                search.typeText("SIM-POWER-B")
+                let device = app.staticTexts["today.monitor.device.name"].firstMatch
+                let filtered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "供电柜 B"), object: device)
+                XCTAssertEqual(XCTWaiter.wait(for: [filtered], timeout: 8), .completed)
+                XCTAssertTrue(app.staticTexts["today.monitor.independent"].firstMatch.waitForExistence(timeout: 8))
+                capture("independent")
+                app.buttons["today.monitor.search.clear"].firstMatch.tap()
+                let linked = app.buttons["today.monitor.open.SIM-01"].firstMatch
+                XCTAssertTrue(linked.waitForExistence(timeout: 8))
+                if !linked.isHittable { scrollToDutyControl(linked, in: app) }
+                linked.tap()
+                let pass = app.staticTexts["today.monitor.detail.pass"].firstMatch
+                XCTAssertTrue(pass.waitForExistence(timeout: 8))
+                XCTAssertTrue(pass.label.contains("模拟星 A"))
+                app.buttons["today.monitor.backToCategory"].tap()
+                XCTAssertTrue(title.waitForExistence(timeout: 8))
+                XCTAssertEqual(title.label, label)
             }
             app.buttons["today.monitor.close"].tap()
             XCTAssertTrue(status.waitForExistence(timeout: 10))
         }
-        app.buttons["today.monitor.settings"].tap()
+        let settings = app.buttons["today.monitor.settings"].firstMatch
+        if !settings.isHittable { scrollToDutyControl(settings, in: app) }
+        settings.tap()
         XCTAssertTrue(app.navigationBars["遥测异常提醒"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         XCTAssertFalse(app.buttons["duty.monitor.connect"].exists)

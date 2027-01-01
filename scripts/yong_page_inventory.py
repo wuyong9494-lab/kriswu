@@ -575,8 +575,9 @@ CHANGES["DutyGlobeHelp"] = "补充地固系星历、过境约束和实景地图�
 
 
 for name, path, detail in [
-    ("DutyOperationsCard", "今天 → 运行监控", "未接入标明模拟，授权后仅显示本班真实快照，实网未验收"),
-    ("OperationsSheet", "今天 → 运行监控 → 全部圈次", "按圈次、上注批次和事件查看，授权失效隐藏"),
+    ("DutyOperationsCard", "今天 → 运行监控", "五类异常常驻，未接入标明模拟，授权后仅显示本班真实快照，实网未验收"),
+    ("OperationsSheet", "今天 → 运行监控 → 全部圈次", "按圈次、上注批次和设备查看，授权失效隐藏"),
+    ("OperationsRecords", "今天 → 运行监控 → 五类异常 → 详情", "支持查站、查星、查设备和独立告警，点关联圈次查看本圈记录"),
     ("DutyPassCoverageSection", "今天 → 数传执行 → 过境提醒", "核对本机待发通知，区分未确认、旧条目和候补"),
     ("DutyShiftReviewView", "统计 → 更多 → 整班复盘", "本人已发布遥测班回看，按账号隔离"),
     ("DutyReviewDashboard", "统计 → 整班复盘 → 时间轴", "切换时刻、版本、执行结果与交接稿"),
@@ -592,7 +593,7 @@ for name, path, detail in [
 STATES["DutyMonitorView"] += ["近期事件 v1", "本班快照 v2", "来源过期", "授权撤销"]
 STATES["DutyGlobeView"] += ["多星多站", "整班复盘时刻", "底图重试", "过境云量", "常用地点"]
 CHANGES["DutyCloudCoverPanel"] = "获准测试按同一点位比对多个未来窗口的整点云量，未覆盖显示未知"
-CHANGES["TodayView"] = "不读手动数传计划，四项监控常驻，模拟和单位数据分离"
+CHANGES["TodayView"] = "不读手动数传计划，五类异常常驻，模拟和单位数据分离"
 
 def inventory():
     # project.yml excludes Duel*.swift from ShiftReminder (BladeRift target).

@@ -6,13 +6,14 @@ enum DutyOperations {
     typealias Failure = DutyMonitor.Failure
 
     enum Channel: String, CaseIterable, Sendable {
-        case telemetry, uplinks, production, returns
+        case telemetry, production, uplinks, returns, devices
         var name: String {
             switch self {
             case .telemetry: return "遥测异常"
-            case .uplinks: return "上注状态"
-            case .production: return "异常生产任务"
-            case .returns: return "回传超时"
+            case .production: return "生产异常"
+            case .uplinks: return "上注异常"
+            case .returns: return "回传异常"
+            case .devices: return "设备异常"
             }
         }
     }
@@ -76,7 +77,8 @@ enum DutyOperations {
         let status: Status
         var valid: Bool { label(batch) && (1...9999).contains(attempt) }
         var links: [String] { [passID] }
-        var requiresAttention: Bool { status == .failed || status == .unknown || status == .sent }
+        var unconfirmed: Bool { status == .unknown || status == .sent }
+        var requiresAttention: Bool { status == .failed || unconfirmed }
         var alertState: DutyMonitor.State? {
             switch status {
             case .failed: return .active
@@ -138,6 +140,26 @@ enum DutyOperations {
         }
     }
 
+    /// A device may have multiple simultaneous incidents. `id` identifies the
+    /// incident, `deviceID` identifies the equipment. Never join by a label.
+    struct Device: Row {
+        let id: String
+        let revision: Int
+        let changedAt: Date
+        let deviceID, device, station, code: String
+        let level: DutyMonitor.Level
+        let state: DutyMonitor.State
+        let firstAt: Date
+        let passIDs: [String]
+        var valid: Bool {
+            token(deviceID) && [device, station, code].allSatisfy(label) &&
+            firstAt <= changedAt && passIDs.count <= 128 && Set(passIDs).count == passIDs.count
+        }
+        var links: [String] { passIDs }
+        var requiresAttention: Bool { state == .active }
+        var alertState: DutyMonitor.State? { state }
+    }
+
     struct Snapshot: Decodable, Equatable, Sendable {
         let version: Int
         let generatedAt: Date
@@ -148,6 +170,13 @@ enum DutyOperations {
         var uplinks: Source<Uplink>?
         var production: Source<Job>?
         var returns: Source<Receipt>?
+        var devices: Source<Device>?
+
+        /// Supplementary status only. Present this alongside a non-nil
+        /// total(.uplinks, now:) so missing/expired data is never shown as zero.
+        var unconfirmedUplinkCount: Int {
+            uplinks?.rows.filter(\.unconfirmed).count ?? 0
+        }
 
         var channels: [Channel] { Channel.allCases.filter { stamp($0) != nil } }
 
@@ -157,6 +186,7 @@ enum DutyOperations {
             case .uplinks: return uplinks?.asOf
             case .production: return production?.asOf
             case .returns: return returns?.asOf
+            case .devices: return devices?.asOf
             }
         }
 
@@ -167,6 +197,7 @@ enum DutyOperations {
             case .uplinks: return uplinks?.current(now) == true
             case .production: return production?.current(now) == true
             case .returns: return returns?.current(now) == true
+            case .devices: return devices?.current(now) == true
             }
         }
 
@@ -174,11 +205,14 @@ enum DutyOperations {
             guard current(channel, now: now) else { return nil }
             switch channel {
             case .telemetry: return telemetry?.rows.filter(\.requiresAttention).count
-            case .uplinks: return uplinks?.rows.filter(\.requiresAttention).count
+            case .uplinks: return uplinks?.rows.filter { $0.status == .failed }.count
             case .production: return production?.rows.filter(\.requiresAttention).count
             case .returns:
                 guard let returns, !returns.rows.contains(where: { $0.status == .unknown }) else { return nil }
                 return Set(returns.rows.filter(\.overdue).map(\.passID)).count
+            case .devices:
+                guard let devices else { return nil }
+                return Set(devices.rows.filter(\.requiresAttention).map(\.deviceID)).count
             }
         }
 
@@ -188,6 +222,7 @@ enum DutyOperations {
             case .uplinks: return uplinks?.rows ?? []
             case .production: return production?.rows ?? []
             case .returns: return returns?.rows ?? []
+            case .devices: return devices?.rows ?? []
             }
         }
 
@@ -234,7 +269,8 @@ enum DutyOperations {
 
     /// Same revision with distinct contents is a protocol error. Never infer a
     /// resolution from a missing record, even if the server reports completeness.
-    private static func reconcile<T>(_ next: Source<T>?, _ old: Source<T>?, at date: Date) throws -> Source<T>? {
+    private static func reconcile<T>(_ next: Source<T>?, _ old: Source<T>?, at date: Date,
+                                     entity: (T) -> String = { $0.id }) throws -> Source<T>? {
         guard let next else { return nil }
         guard next.asOf <= date, next.rows.count <= 512 else { throw Failure.invalidFormat }
         let byID = Dictionary(grouping: next.rows, by: \.id)
@@ -246,7 +282,8 @@ enum DutyOperations {
                 guard row.valid, row.links.allSatisfy(token), (1...2_147_483_647).contains(row.revision),
                       row.changedAt <= next.asOf else { throw Failure.invalidFormat }
                 if let prior {
-                    guard row.changedAt >= prior.changedAt,
+                    guard entity(row) == entity(prior),
+                          row.changedAt >= prior.changedAt,
                           row.revision != prior.revision || row == prior else { throw Failure.conflict }
                 }
                 prior = row
@@ -262,7 +299,8 @@ enum DutyOperations {
                     latest[previous.id] = previous
                     continue
                 }
-                guard updated.changedAt >= previous.changedAt,
+                guard entity(updated) == entity(previous),
+                      updated.changedAt >= previous.changedAt,
                       previous.revision != updated.revision || previous == updated else { throw Failure.conflict }
             }
         }
@@ -282,7 +320,8 @@ enum DutyOperations {
             "telemetry": ["passID","code","level","state","firstAt"],
             "uplinks": ["passID","batch","attempt","status"],
             "production": ["passIDs","stage","reason","state","firstAt"],
-            "returns": ["passID","status","dueAt","completeAt"]
+            "returns": ["passID","status","dueAt","completeAt"],
+            "devices": ["deviceID","device","station","code","level","state","firstAt","passIDs"]
         ]
         guard Set(root.keys).isSubset(of: Set(columns.keys).union(["version","generatedAt","shiftID","startsAt","endsAt"]))
         else { throw Failure.invalidFormat }
@@ -318,6 +357,7 @@ enum DutyOperations {
         packet.uplinks = try reconcile(packet.uplinks, old?.uplinks, at: time)
         packet.production = try reconcile(packet.production, old?.production, at: time)
         packet.returns = try reconcile(packet.returns, old?.returns, at: time)
+        packet.devices = try reconcile(packet.devices, old?.devices, at: time, entity: { $0.deviceID })
         return packet
     }
 }
@@ -356,6 +396,16 @@ extension DutyOperations.Snapshot {
                 let urgent = open.filter { $0.level == .critical }.count
                 if urgent > 0 { lines.append("紧急遥测异常 \(urgent) 条") }
                 if open.count > urgent { lines.append("遥测异常 \(open.count - urgent) 条") }
+            } else if channel == .devices, let devices, !open.isEmpty {
+                let ids = Set(open.map(\.id))
+                let affected = Set(devices.rows.filter {
+                    ids.contains(channel.rawValue + "." + $0.id)
+                }.map(\.deviceID))
+                let urgent = Set(devices.rows.filter {
+                    $0.requiresAttention && $0.level == .critical && affected.contains($0.deviceID)
+                }.map(\.deviceID)).count
+                if urgent > 0 { lines.append("紧急设备异常 \(urgent) 台") }
+                if affected.count > urgent { lines.append("设备异常 \(affected.count - urgent) 台") }
             } else if !open.isEmpty {
                 let kind = channel == .uplinks ? "上注失败" : channel.name
                 lines.append("\(kind) \(open.count) 条")

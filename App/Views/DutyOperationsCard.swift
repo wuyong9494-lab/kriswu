@@ -12,7 +12,7 @@ private extension DutyMonitorSession {
     }
 }
 
-/// The four destinations are permanent. Only an active, authorized v2 session
+/// The five destinations are permanent. Only an active, authorized v2 session
 /// can replace the entire offline preview. Opening a preview never connects.
 struct DutyOperationsCard: View {
     @EnvironmentObject private var store: AppStore
@@ -36,6 +36,7 @@ private extension DutyOperations.Channel {
         case .uplinks: return "arrow.up.to.line"
         case .production: return "square.stack.3d.up"
         case .returns: return "clock.arrow.circlepath"
+        case .devices: return "server.rack"
         }
     }
 
@@ -45,15 +46,17 @@ private extension DutyOperations.Channel {
         case .uplinks: return Color(light: 0x285BBB, dark: 0x8CC4FF)
         case .production: return Color(light: 0x6852B2, dark: 0xC7B4FF)
         case .returns: return DS.Palette.warning
+        case .devices: return Color(light: 0x00746E, dark: 0x71DACC)
         }
     }
 
     var unit: String {
         switch self {
         case .telemetry: return "条未恢复"
-        case .uplinks: return "条待核对"
+        case .uplinks: return "次失败"
         case .production: return "项异常"
-        case .returns: return "圈未回齐"
+        case .returns: return "圈超时未齐"
+        case .devices: return "台未恢复"
         }
     }
 }
@@ -93,18 +96,27 @@ private struct OperationsHome: View {
         return channel
     }
 
-    private var grid: [GridItem] {
-        let wide = horizontal == .regular && size <= .large
-        let columns = size >= .xxLarge ? 1 : wide ? 4 : 2
-        return Array(repeating: GridItem(.flexible(minimum: 0), spacing: DS.Space.xs), count: columns)
+    @ViewBuilder private var tiles: some View {
+        if size >= .xxLarge {
+            ForEach(MonitorChannel.allCases, id: \.self) { tile($0) }
+        } else if horizontal == .regular && size <= .large {
+            VStack(spacing: DS.Space.xs) {
+                HStack(spacing: DS.Space.xs) { tile(.telemetry); tile(.production); tile(.uplinks) }
+                HStack(spacing: DS.Space.xs) { tile(.returns); tile(.devices) }
+            }
+        } else {
+            Grid(horizontalSpacing: DS.Space.xs, verticalSpacing: DS.Space.xs) {
+                GridRow { tile(.telemetry); tile(.production) }
+                GridRow { tile(.uplinks); tile(.returns) }
+                GridRow { tile(.devices, expanded: true).gridCellColumns(2) }
+            }
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             header
-            LazyVGrid(columns: grid, spacing: DS.Space.xs) {
-                ForEach(MonitorChannel.allCases, id: \.self) { item in tile(item) }
-            }
+            tiles
             if case let .active(packet, offline) = board {
                 liveRows(packet, offline: offline)
             }
@@ -170,62 +182,90 @@ private struct OperationsHome: View {
         case .preview, .active:
             guard board.packet?.stamp(item) != nil else { return "未接入" }
             guard let count = board.total(item, now: now) else { return "数据待核对" }
-            return (board.simulated ? "模拟 · " : "") + "\(count) " + item.unit
+            let prefix = board.simulated ? "模拟 · " : ""
+            return prefix + "\(count) " + item.unit
         }
     }
 
     private func choose(_ item: MonitorChannel) {
         guard let packet = board.packet else { setup = true; return }
-        if board.simulated || packet.passes == nil || packet.stamp(item) == nil || !packet.unlinked(item).isEmpty {
-            target = MonitorTarget(shift: packet.shiftID, filter: item)
-        } else {
-            channel = item == filter ? nil : item
-            pending = false
-        }
+        target = MonitorTarget(shift: packet.shiftID, filter: item)
     }
 
-    private func tile(_ item: MonitorChannel) -> some View {
-        let selected = item == filter && !board.simulated
+    private func tile(_ item: MonitorChannel, expanded: Bool = false) -> some View {
         let detail = caption(item)
-        let warning = !board.simulated && (board.total(item, now: now) ?? 0) > 0
+        let count = board.total(item, now: now)
+        let pendingChecks = item == .uplinks && count != nil ? board.packet?.unconfirmedUplinkCount ?? 0 : 0
+        let warning = !board.simulated && ((count ?? 0) > 0 || pendingChecks > 0)
+        let checks = pendingChecks > 0 ? "另有 \(pendingChecks) 次待核对" : ""
+        let wide = horizontal == .regular && size <= .large
+        let sharesUplinkRow = item == .uplinks || (wide ? item == .telemetry || item == .production : item == .returns)
+        let extraLine = sharesUplinkRow && board.total(.uplinks, now: now) != nil
+            && (board.packet?.unconfirmedUplinkCount ?? 0) > 0
+        let height: CGFloat = expanded ? 48 : (extraLine ? 76 : 58)
         return Button { choose(item) } label: {
             HStack(alignment: .center, spacing: DS.Space.xs) {
-                Image(systemName: selected ? "checkmark.circle.fill" : item.icon)
+                Image(systemName: item.icon)
                     .font(.title3.weight(.medium))
                     .symbolRenderingMode(.hierarchical)
                     .frame(width: 23)
                     .foregroundStyle(item.tint)
-                VStack(alignment: .leading, spacing: 4) {
+                let stack = expanded ? AnyLayout(HStackLayout(spacing: DS.Space.xs))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                stack {
                     Text(item.name).font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.textPrimary)
-                    Text(detail).font(.caption.weight(.medium)).monospacedDigit()
-                        .foregroundStyle(warning ? DS.Palette.warning : DS.Palette.textSecondary)
-                    if !board.simulated, let date = board.packet?.stamp(item) {
-                        Text(date.monitorTime).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    if expanded { Spacer(minLength: 0) }
+                    VStack(alignment: expanded ? .trailing : .leading, spacing: 3) {
+                        Text(detail).font(.caption.weight(.medium)).monospacedDigit()
+                            .foregroundStyle(warning ? DS.Palette.warning : DS.Palette.textSecondary)
+                        if !checks.isEmpty {
+                            Text(checks).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        if !board.simulated, let date = board.packet?.stamp(item) {
+                            Text(date.formatted(date: .omitted, time: .standard))
+                                .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                if expanded {
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                }
             }
             .padding(.horizontal, DS.Space.xs)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-            .background(item.tint.opacity(selected ? 0.18 : 0.075), in: RoundedRectangle(cornerRadius: DS.Radius.m))
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+            .background(item.tint.opacity(0.085), in: RoundedRectangle(cornerRadius: DS.Radius.m))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
-        .accessibilityLabel(item.name + "，" + status + "，" + detail)
+        .accessibilityLabel(item.name + "，" + status + "，" + detail + checks)
         .accessibilityHint(board.simulated ? "查看模拟数据" : (board.packet == nil ? "查看接入设置" : "核对这类记录"))
         .accessibilityIdentifier("today.monitor." + item.rawValue)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
     private func liveRows(_ packet: MonitorSnapshot, offline: Bool) -> some View {
         let visible = packet.orderedPasses(channel: filter, pending: pending)
         let stale = offline || now >= packet.endsAt || now < packet.startsAt
-        Text((stale ? "上次记录 · 待更新  " : "本班快照  ") + packet.generatedAt.monitorTime)
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(stale ? DS.Palette.warning : DS.Palette.textSecondary)
-            .accessibilityIdentifier("today.monitor.snapshot")
+        HStack {
+            Text((stale ? "上次记录 · 待更新  " : "本班快照  ") + packet.generatedAt.monitorTime)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(stale ? DS.Palette.warning : DS.Palette.textSecondary)
+                .accessibilityIdentifier("today.monitor.snapshot")
+            Spacer(minLength: 4)
+            if packet.passes != nil {
+                Picker("筛选圈次类别", selection: $channel) {
+                    Text("全类别").tag(Optional<MonitorChannel>.none)
+                    ForEach(packet.channels, id: \.self) { item in
+                        Text(item.name).tag(Optional(item))
+                    }
+                }.pickerStyle(.menu)
+            }
+        }
+        if let filter, !packet.unlinked(filter).isEmpty {
+            Text("另有未关联或待核对记录，点「查看该类记录」查看。").font(.caption).foregroundStyle(.secondary)
+        }
         if let feed = packet.passes {
             if stale || !feed.current(now) {
                 Text("圈次清单待核对 · " + feed.asOf.monitorTime).font(.caption).foregroundStyle(DS.Palette.warning)
@@ -293,6 +333,11 @@ private struct MonitorPassLine: View {
         case .returns:
             let states = packet.returns?.rows.filter { $0.passID == pass.id }.map { $0.status.title } ?? []
             return states.isEmpty ? nil : "数传 " + Set(states).sorted().joined(separator: "、")
+        case .devices:
+            let devices = packet.devices?.rows.filter { $0.passIDs.contains(pass.id) } ?? []
+            guard !devices.isEmpty else { return nil }
+            let open = Set(devices.filter(\.requiresAttention).map(\.deviceID))
+            return open.isEmpty ? "设备异常已恢复" : "设备异常 \(open.count) 台"
         }
     }
 
@@ -360,10 +405,14 @@ private struct OperationsSheet: View {
                                         Text("当前快照未包含该圈次，请返回清单。").padding()
                                     } else {
                                         ScrollView {
-                                            OperationsRecords(packet: packet, passID: selected, focused: focused,
-                                                              now: now, offline: board.offline)
-                                                .padding()
-                                        }.id(selected)
+                                            OperationsRecords(packet: packet, passID: selected,
+                                                              focused: showingPass ? nil : focused,
+                                                              now: now, offline: board.offline) { id in
+                                                selected = id
+                                            }.padding()
+                                        }
+                                        .scrollDismissesKeyboard(.immediately)
+                                        .id(selected)
                                     }
                                 }
                             }
@@ -377,7 +426,10 @@ private struct OperationsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if selected != nil {
+                    if showingPass && focused != nil {
+                        Button("返回分类") { selected = "" }
+                            .accessibilityIdentifier("today.monitor.backToCategory")
+                    } else if selected != nil {
                         Button("圈次") { focused = nil; selected = nil }
                             .accessibilityIdentifier("today.monitor.passes")
                     }
@@ -390,6 +442,8 @@ private struct OperationsSheet: View {
         }
         .privacySensitive()
     }
+
+    private var showingPass: Bool { !(selected ?? "").isEmpty }
 
     private func index(_ packet: MonitorSnapshot, now: Date, offline: Bool) -> some View {
         List {
@@ -449,6 +503,7 @@ private struct OperationsRecords: View {
     let focused: MonitorChannel?
     let now: Date
     let offline: Bool
+    let openPass: (String) -> Void
 
     private enum RecordFilter: String, CaseIterable {
         case all = "全部状态"
@@ -457,16 +512,45 @@ private struct OperationsRecords: View {
         case unlinked = "未关联或关联待核对"
     }
     @State private var scope = RecordFilter.all
+    @State private var keyword = ""
+    @FocusState private var searching: Bool
 
-    private func records(_ channel: MonitorChannel) -> [any DutyOperations.Row] {
+    private func records(_ channel: MonitorChannel, index: [String: DutyOperations.Pass]) -> [any DutyOperations.Row] {
         let list = scope == .unlinked ? packet.unlinked(channel) : packet.rows(channel)
+        let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         return list.filter { row in
-            if let pass, !row.links.contains(pass.id) { return false }
+            if let passID, !passID.isEmpty, !row.links.contains(passID) { return false }
+            if !query.isEmpty, !matches(row, query: query, index: index) { return false }
             switch scope {
             case .all, .unlinked: return true
             case .pending: return row.requiresAttention
             case .resolved: return row.alertState == .recovered
             }
+        }.sorted { a, b in
+            if a.requiresAttention != b.requiresAttention { return a.requiresAttention }
+            if a.level != b.level { return a.level == .critical }
+            return a.changedAt > b.changedAt
+        }
+    }
+
+    private func matches(_ row: any DutyOperations.Row, query: String, index: [String: DutyOperations.Pass]) -> Bool {
+        var terms = [row.id]
+        if let device = row as? DutyOperations.Device {
+            terms += [device.deviceID, device.station, device.device, device.code]
+        } else if let alarm = row as? DutyOperations.Alarm {
+            terms.append(alarm.code)
+        } else if let job = row as? DutyOperations.Job {
+            terms += [job.stage, job.reason]
+        } else if let up = row as? DutyOperations.Uplink {
+            terms += [up.batch, up.status.title]
+        } else if let receipt = row as? DutyOperations.Receipt {
+            terms.append(receipt.status.title)
+        }
+        if terms.contains(where: { $0.localizedStandardContains(query) }) { return true }
+        return row.links.contains { id in
+            if id.localizedStandardContains(query) { return true }
+            guard let item = index[id] else { return false }
+            return [item.satellite, item.orbit, item.station].contains { $0.localizedStandardContains(query) }
         }
     }
 
@@ -477,7 +561,8 @@ private struct OperationsRecords: View {
     private var pass: DutyOperations.Pass? { packet.passes?.rows.first { $0.id == passID } }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        let index = Dictionary(uniqueKeysWithValues: (packet.passes?.rows ?? []).map { ($0.id, $0) })
+        return LazyVStack(alignment: .leading, spacing: 12) {
             if let pass {
                 if packet.passes?.current(now) != true || offline {
                     Text("圈次清单待核对").font(.caption).foregroundStyle(DS.Palette.warning)
@@ -489,6 +574,25 @@ private struct OperationsRecords: View {
                 Text(focused?.name ?? "本班全部记录").font(.title3.bold())
                     .accessibilityIdentifier("today.monitor.detail.title")
                 Text("\(packet.startsAt.monitorTime) — \(packet.endsAt.monitorTime)").font(.subheadline.monospacedDigit())
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(focused == .devices ? "设备、站点或告警" : "卫星、圈次、站点或关键词", text: $keyword)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .focused($searching)
+                        .submitLabel(.search)
+                        .accessibilityIdentifier("today.monitor.search")
+                    if !keyword.isEmpty {
+                        Button { keyword = ""; searching = false } label: {
+                            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("清空搜索")
+                        .accessibilityIdentifier("today.monitor.search.clear")
+                    }
+                }
+                .frame(minHeight: 44)
+                .padding(.horizontal, 10)
+                .background(DS.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 12))
             }
             Picker("筛选记录", selection: $scope) {
                 ForEach(RecordFilter.allCases, id: \.self) { option in
@@ -497,7 +601,7 @@ private struct OperationsRecords: View {
             }.pickerStyle(.menu)
             if channels.isEmpty { Text("本次快照没有这一类数据。请核对平台授权范围和接口配置。").foregroundStyle(.secondary) }
             ForEach(channels, id: \.self) { item in
-                let records = self.records(item)
+                let records = self.records(item, index: index)
                 Divider()
                 if focused == nil { Label(item.name, systemImage: item.icon).font(.headline) }
                 if let stamp = packet.stamp(item) {
@@ -506,27 +610,56 @@ private struct OperationsRecords: View {
                 }
                 if records.isEmpty { Text("本次没有匹配的记录").font(.callout).foregroundStyle(.secondary) }
                 ForEach(Array(records.enumerated()), id: \.offset) { _, row in
-                    entry(row)
+                    entry(row, index: index)
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func entry(_ row: any DutyOperations.Row) -> some View {
-        let ids = Set(packet.passes?.rows.map(\.id) ?? [])
-        let unmatched = !Set(row.links).isSubset(of: ids)
-        return VStack(alignment: .leading, spacing: 5) {
-            if pass == nil {
-                let refs = row.links.map { id -> String in
-                    guard let site = packet.passes?.rows.first(where: { $0.id == id }) else { return id }
-                    return "\(site.satellite) · \(site.orbit) 圈 · \(site.station)"
-                }
-                let label = refs.isEmpty ? "未关联圈次" : refs.joined(separator: "、") + (unmatched ? " · 关联待核对" : "")
-                Text(label).font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder private func references(_ row: any DutyOperations.Row, index: [String: DutyOperations.Pass]) -> some View {
+        let links = row.links.compactMap { index[$0] }
+        if row.links.isEmpty {
+            Text("未关联圈次").font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("today.monitor.independent")
+        } else if links.count == 1, let site = links.first {
+            Button { openPass(site.id) } label: {
+                HStack {
+                    Text("\(site.satellite) · \(site.orbit) 圈 · \(site.station)")
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.caption)
+                }.font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
             }
+            .accessibilityIdentifier(packet.version == 0 ? "today.monitor.open." + site.id : "today.monitor.open")
+        } else if links.count > 1 {
+            Menu {
+                ForEach(links) { site in
+                    Button("\(site.satellite) · \(site.orbit) 圈 · \(site.station)") { openPass(site.id) }
+                }
+            } label: {
+                Label("查看关联的 \(links.count) 圈", systemImage: "list.bullet").frame(minHeight: 44)
+            }
+        }
+        if links.count < row.links.count {
+            let missing = row.links.filter { index[$0] == nil }
+            Text("关联待核对 · " + missing.joined(separator: "、")).font(.caption).foregroundStyle(.secondary)
+        }
+        if !links.isEmpty && (offline || packet.passes?.current(now) != true) {
+            Text("圈次清单待核对").font(.caption).foregroundStyle(DS.Palette.warning)
+        }
+    }
+
+    private func entry(_ row: any DutyOperations.Row, index: [String: DutyOperations.Pass]) -> some View {
+        return VStack(alignment: .leading, spacing: 5) {
             if let alarm = row as? DutyOperations.Alarm {
                 Text("\(alarm.level == .critical ? "紧急" : "异常") · \(alarm.code) · \(alarm.state == .active ? "未恢复" : "已恢复")")
                 Text("首次出现 " + alarm.firstAt.monitorTime).font(.footnote)
+            } else if let device = row as? DutyOperations.Device {
+                Text("\(device.station) · \(device.device)").font(.headline)
+                    .accessibilityIdentifier("today.monitor.device.name")
+                Text("\(device.level == .critical ? "紧急" : "异常") · \(device.code) · \(device.state == .active ? "未恢复" : "已恢复")")
+                let end = device.state == .active ? packet.devices?.asOf ?? device.changedAt : device.changedAt
+                Text("首次出现 " + device.firstAt.monitorTime + " · 持续 " + duration(end.timeIntervalSince(device.firstAt)))
+                    .font(.footnote)
             } else if let up = row as? DutyOperations.Uplink {
                 Text("\(up.batch) · 第 \(up.attempt) 次 · \(up.status.title)")
             } else if let job = row as? DutyOperations.Job {
@@ -543,6 +676,7 @@ private struct OperationsRecords: View {
                 }
             }
             Text("状态变更 " + row.changedAt.monitorTime).font(.caption).foregroundStyle(.secondary)
+            if pass == nil { references(row, index: index) }
         }
         .font(.body.weight(.medium))
         .padding(12)

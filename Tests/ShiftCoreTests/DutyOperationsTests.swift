@@ -102,7 +102,8 @@ final class DutyOperationsTests: XCTestCase {
         XCTAssertEqual(data.production?.rows.count,3)
         XCTAssertEqual(data.unlinked(.production).count,2)
         XCTAssertEqual(data.total(.production,now:now),3)
-        XCTAssertEqual(data.total(.uplinks,now:now),2)
+        XCTAssertEqual(data.total(.uplinks,now:now),1)
+        XCTAssertEqual(data.unconfirmedUplinkCount,1)
         XCTAssertEqual(data.uplinks?.rows.count,3)
         XCTAssertEqual(data.orderedPasses(channel:.production,pending:true).map(\.id),["P","Q"])
         XCTAssertEqual(data.orderedPasses(channel:.uplinks,pending:false).map(\.id),["P"])
@@ -110,7 +111,7 @@ final class DutyOperationsTests: XCTestCase {
         var ledger = DutyMonitor.Ledger()
         let summary = try XCTUnwrap(data.announcements(now:now,ledger:&ledger))
         XCTAssertTrue(summary.contains("上注失败"))
-        XCTAssertTrue(summary.contains("异常生产任务"))
+        XCTAssertTrue(summary.contains("生产异常"))
     }
     func testOnlyExplicitReturnStatusMayCountAndLateReceiptClosesIt() throws {
         func receipt(_ id: String, _ status: String) -> Object {
@@ -132,15 +133,19 @@ final class DutyOperationsTests: XCTestCase {
         XCTAssertThrowsError(try packet(["returns":source([receipt("X","complete")])]))
     }
 
-    func testDashboardShowsFourFrozenExamplesOnlyWhenDisconnected() throws {
+    func testDashboardShowsFiveFrozenExamplesOnlyWhenDisconnected() throws {
         let idle = Feed.Dashboard(running: false, authorized: false, failed: false, received: false, packet: nil)
         XCTAssertTrue(idle.simulated)
         let sample = try XCTUnwrap(idle.packet)
         XCTAssertEqual(sample.channels, Feed.Channel.allCases)
-        XCTAssertEqual(Feed.Channel.allCases.map { idle.total($0, now: .distantFuture) }, [2, 1, 1, 1])
+        XCTAssertEqual(Feed.Channel.allCases.map { idle.total($0, now: .distantFuture) }, [2, 1, 1, 1, 2])
         XCTAssertEqual(sample.orderedPasses(channel: nil, pending: false).map(\.id), ["SIM-01", "SIM-02", "SIM-03"])
         XCTAssertEqual(sample.orderedPasses(channel: .production, pending: false).map(\.id), ["SIM-01", "SIM-02"])
-        XCTAssertTrue(sample.channels.allSatisfy { sample.unlinked($0).isEmpty })
+        XCTAssertEqual(sample.channels.map(\.name), ["遥测异常", "生产异常", "上注异常", "回传异常", "设备异常"])
+        XCTAssertTrue(sample.channels.filter { $0 != .devices }.allSatisfy { sample.unlinked($0).isEmpty })
+        XCTAssertEqual(sample.unlinked(.devices).count, 1)
+        XCTAssertEqual(sample.orderedPasses(channel: .devices, pending: true).map(\.id), ["SIM-01"])
+        XCTAssertEqual(sample.unconfirmedUplinkCount, 1)
         XCTAssertTrue(sample.channels.allSatisfy { sample.rows($0).allSatisfy(\.valid) })
         var ledger = DutyMonitor.Ledger()
         XCTAssertNil(try sample.announcements(now: sample.generatedAt, ledger: &ledger))
@@ -183,5 +188,122 @@ final class DutyOperationsTests: XCTestCase {
         let stopped = Feed.Dashboard(running: false, authorized: false, failed: false, received: false, packet: data)
         XCTAssertEqual(stopped.packet, Feed.example)
         XCTAssertNotEqual(stopped.packet?.shiftID, data.shiftID)
+    }
+
+    private func equipment(_ id: String, deviceID: String = "unit-1", revision: Int = 1,
+                           state: String = "active", level: String = "warning", passes: [String] = [],
+                           changed: Double = -20) -> Object {
+        row(id, ["deviceID": deviceID, "device": "RX-A", "station": "测试站", "code": "ERR-A",
+                 "level": level, "state": state, "firstAt": at(-120), "passIDs": passes],
+            revision: revision, change: changed)
+    }
+
+    func testDeviceOnlyAndLegacySnapshotsStaySeparateWhenVisibilityChanges() throws {
+        let legacy: Object = ["telemetry": source([]), "production": source([]),
+                              "uplinks": source([]), "returns": source([])]
+        let four = try packet(legacy)
+        XCTAssertEqual(four.channels, [.telemetry, .production, .uplinks, .returns])
+        XCTAssertNil(four.devices)
+        XCTAssertNil(four.total(.devices, now: now))
+        let only = try packet(["devices": source([equipment("e1")])], previous: four)
+        XCTAssertEqual(only.channels, [.devices])
+        XCTAssertEqual(only.total(.devices, now: now), 1)
+        XCTAssertNil(only.total(.telemetry, now: now))
+        XCTAssertTrue(only.orderedPasses(channel: .devices, pending: false).isEmpty)
+        XCTAssertEqual(only.unlinked(.devices).map { $0.id }, ["e1"])
+        let removed = try packet(legacy, previous: only)
+        let board = Feed.Dashboard(running: true, authorized: true, failed: false, received: true, packet: removed)
+        XCTAssertNil(board.total(.devices, now: now))
+        XCTAssertTrue(removed.rows(.devices).isEmpty)
+        let empty = try packet(["devices": source([])])
+        XCTAssertEqual(empty.total(.devices, now: now), 0)
+        XCTAssertNil(empty.total(.devices, now: now.addingTimeInterval(121)))
+        XCTAssertNil(try packet(["devices": source([], complete: false)]).total(.devices, now: now))
+    }
+
+    func testDeviceTotalsCountEquipmentOnceAndKeepEveryAlarmAndIndependentRow() throws {
+        let linked = equipment("e1", passes: ["P", "Q"])
+        let critical = equipment("e2", level: "critical", passes: ["P"])
+        let independent = equipment("e3", deviceID: "unit-2")
+        let done = equipment("e4", deviceID: "unit-3", state: "recovered", passes: ["Z"])
+        let data = try packet(["passes": source([pass("Q"), pass("P")]),
+                               "devices": source([linked, critical, independent, linked, done])])
+        XCTAssertEqual(data.rows(.devices).count, 4)
+        XCTAssertEqual(data.total(.devices, now: now), 2)
+        XCTAssertEqual(data.orderedPasses(channel: .devices, pending: true).map(\.id), ["P", "Q"])
+        XCTAssertEqual(data.unlinked(.devices).map { $0.id }, ["e3", "e4"])
+        var ledger = DutyMonitor.Ledger()
+        let spoken = try XCTUnwrap(data.announcements(now: now, ledger: &ledger))
+        XCTAssertTrue(spoken.contains("紧急设备异常 1 台，设备异常 1 台"))
+        for privateText in ["unit-1", "RX-A", "测试站", "ERR-A", "e2"] { XCTAssertFalse(spoken.contains(privateText)) }
+        XCTAssertNil(try data.announcements(now: now, ledger: &ledger))
+        let recovered = equipment("e1", revision: 2, state: "recovered", passes: ["P","Q"], changed: -10)
+        let revised = try packet(["devices": source([recovered, critical, independent, done])], previous: data)
+        XCTAssertEqual(revised.total(.devices, now: now), 2)
+        XCTAssertEqual(revised.orderedPasses(channel: .devices, pending: true).count, 0)
+        let clear = equipment("e2", revision: 2, state: "recovered", level: "critical", passes: ["P"], changed: -5)
+        let latest = try packet(["devices": source([recovered, critical, clear, independent, done])], previous: revised)
+        XCTAssertEqual(latest.total(.devices, now: now), 1)
+    }
+
+    func testDeviceDowngradeConflictSilenceAndReassignmentAreNotResolutions() throws {
+        let event = equipment("e", revision: 2)
+        let data = try packet(["devices": source([event])])
+        for rows in [[], [equipment("e")]] {
+            let incomplete = try packet(["devices": source(rows)], previous: data)
+            XCTAssertNil(incomplete.total(.devices, now: now))
+            XCTAssertEqual(incomplete.devices?.rows.first?.revision, 2)
+            XCTAssertEqual(incomplete.devices?.rows.first?.state, .active)
+        }
+        let replacement = equipment("e", deviceID: "other", revision: 3, state: "recovered")
+        XCTAssertThrowsError(try packet(["devices": source([replacement])], previous: data))
+        XCTAssertThrowsError(try packet(["devices": source([replacement, event])]))
+        XCTAssertThrowsError(try packet(["devices": source([event, equipment("e", revision: 2, state: "recovered")])]))
+        XCTAssertThrowsError(try packet(["devices": source([equipment("e", revision: 3, changed: -25)])], previous: data))
+        let stale = try packet(["devices": source([event], -1)], previous: data)
+        var ledger = DutyMonitor.Ledger()
+        XCTAssertNil(stale.total(.devices, now: now))
+        XCTAssertNil(try stale.announcements(now: now, ledger: &ledger))
+    }
+
+    func testStrictDeviceFieldsAndMissingLinkListRejected() throws {
+        let base = equipment("e")
+        for field in ["deviceID", "device", "station", "code", "state", "level", "firstAt", "passIDs"] {
+            var missing = base
+            missing.removeValue(forKey: field)
+            XCTAssertThrowsError(try packet(["devices": source([missing])]), field)
+        }
+        let malformed: [Object] = [
+            ["deviceID": "-x"], ["deviceID": String(repeating: "u", count: 49)],
+            ["device": "    "], ["station": "http://test.example"], ["code": "a\u{202e}"],
+            ["firstAt": at(-5)], ["state": "idle"], ["level": "unknown"], ["notes": "secret"],
+            ["passIDs": ["A", "A"]], ["passIDs": [""]], ["passIDs": ["not a token"]],
+            ["passIDs": (0..<129).map { "P-\($0)" }]
+        ]
+        for invalid in malformed {
+            XCTAssertThrowsError(try packet(["devices": source([base.merging(invalid) { _, new in new }])]))
+        }
+        let boundary = equipment("ok", deviceID: String(repeating: "A", count: 48),
+                                 passes: (0..<128).map { "P-\($0)" })
+        XCTAssertEqual(try packet(["devices": source([boundary])]).total(.devices, now: now), 1)
+    }
+
+    func testSentAndUnknownArePendingReviewButNotFailures() throws {
+        func attempt(_ id: String, _ n: Int, _ state: String) -> Object {
+            row(id, ["passID": "P", "batch": "A", "attempt": n, "status": state])
+        }
+        let rows = [attempt("u1", 1, "sent"), attempt("u2", 2, "unknown"), attempt("u3", 3, "pending"),
+                    attempt("u4", 4, "running"), attempt("u5", 5, "confirmed"), attempt("u6", 6, "notRequired")]
+        let data = try packet(["passes": source([pass("P")]), "uplinks": source(rows + [rows[0]])])
+        XCTAssertEqual(data.total(.uplinks, now: now), 0)
+        XCTAssertEqual(data.unconfirmedUplinkCount, 2)
+        XCTAssertEqual(data.orderedPasses(channel: .uplinks, pending: true).map(\.id), ["P"])
+        var ledger = DutyMonitor.Ledger()
+        XCTAssertNil(try data.announcements(now: now, ledger: &ledger))
+        let failed = attempt("u7", 7, "failed")
+        let bad = try packet(["uplinks": source(rows + [failed, failed])], previous: data)
+        XCTAssertEqual(bad.total(.uplinks, now: now), 1)
+        XCTAssertEqual(bad.unconfirmedUplinkCount, 2)
+        XCTAssertTrue(try XCTUnwrap(bad.announcements(now: now, ledger: &ledger)).contains("上注失败 1 条"))
     }
 }

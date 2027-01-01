@@ -776,7 +776,7 @@ WuMind 快捷入口,小组件,主屏幕或锁屏 → WuMind,继承入口条件,�
 DutyMonitorStatus,子视图或组件,值班 → DutyMonitorStatus,继承入口条件,仅盘点,静态登记，未上机验收,DutyMonitorStatus,DutyMonitorView.swift:122
 DutyMonitorView,面板,值班 → DutyMonitorStatus → DutyMonitorView,继承入口条件,入口登记,静态登记，未上机验收,DutyMonitorStatus,DutyMonitorView.swift:144
 FloatingTabBar,子视图或组件,值班 → FloatingTabBar,继承入口条件,仅盘点,静态登记，未上机验收,FloatingTabBar,Theme.swift:1023
-今天,页面,值班 → 今天,管理权限分支,不读手动数传计划，四项监控常驻，模拟和单位数据分离,静态登记，未上机验收,TodayView,TodayView.swift:8
+今天,页面,值班 → 今天,管理权限分支,不读手动数传计划，五类异常常驻，模拟和单位数据分离,静态登记，未上机验收,TodayView,TodayView.swift:8
 DateHeader,子视图或组件,值班 → 今天 → DateHeader,管理权限分支,仅盘点,静态登记，未上机验收,DateHeader,TodayView.swift:306
 GamesHomeView,导航,值班 → 今天 → DateHeader → GamesHomeView,管理权限分支,入口登记,静态登记，未上机验收,DateHeader,TodayView.swift:329
 DutyInsightCard,子视图或组件,值班 → 今天 → DutyInsightCard,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyInsightCard,TodayView.swift:1229
@@ -979,13 +979,14 @@ BrowserStatusNote,子视图或组件,值班 → 今天 → 网页登录 → Brow
 DutyBrowserPage,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage,继承入口条件,加载状态、失败重试、空白页与辅助功能提示,静态登记，未上机验收,DutyBrowserPage,WebLoginView.swift:160
 WebView,子视图或组件,值班 → 今天 → 网页登录 → DutyBrowserPage → WebView,继承入口条件,仅盘点,静态登记，未上机验收,WebView,WebLoginView.swift:403
 ImportView,面板,值班 → 今天 → 网页登录 → ImportView,继承入口条件,入口登记,静态登记，未上机验收,WebLoginView,WebLoginView.swift:131
-运行监控,页面,值班 → 今天 → 运行监控,继承入口条件,未接入标明模拟，授权后仅显示本班真实快照，实网未验收,静态登记，未上机验收,DutyOperationsCard,DutyOperationsCard.swift:17
-OperationsHome,子视图或组件,值班 → 今天 → 运行监控 → OperationsHome,继承入口条件,仅盘点,静态登记，未上机验收,OperationsHome,DutyOperationsCard.swift:68
-DutyMonitorView,面板,值班 → 今天 → 运行监控 → OperationsHome → DutyMonitorView,继承入口条件,入口登记,静态登记，未上机验收,OperationsHome,DutyOperationsCard.swift:124
-全部圈次,面板,值班 → 今天 → 运行监控 → OperationsHome → 全部圈次,继承入口条件,入口登记,静态登记，未上机验收,OperationsHome,DutyOperationsCard.swift:123
-全部圈次,页面,值班 → 今天 → 运行监控 → 全部圈次,继承入口条件,按圈次、上注批次和事件查看，授权失效隐藏,静态登记，未上机验收,OperationsSheet,DutyOperationsCard.swift:314
-MonitorPassLine,子视图或组件,值班 → 今天 → 运行监控 → 全部圈次 → MonitorPassLine,继承入口条件,仅盘点,静态登记，未上机验收,MonitorPassLine,DutyOperationsCard.swift:271
-OperationsRecords,子视图或组件,值班 → 今天 → 运行监控 → 全部圈次 → OperationsRecords,继承入口条件,仅盘点,静态登记，未上机验收,OperationsRecords,DutyOperationsCard.swift:446
+运行监控,页面,值班 → 今天 → 运行监控,继承入口条件,五类异常常驻，未接入标明模拟，授权后仅显示本班真实快照，实网未验收,静态登记，未上机验收,DutyOperationsCard,DutyOperationsCard.swift:17
+OperationsHome,子视图或组件,值班 → 今天 → 运行监控 → OperationsHome,继承入口条件,仅盘点,静态登记，未上机验收,OperationsHome,DutyOperationsCard.swift:71
+DutyMonitorView,面板,值班 → 今天 → 运行监控 → OperationsHome → DutyMonitorView,继承入口条件,入口登记,静态登记，未上机验收,OperationsHome,DutyOperationsCard.swift:136
+全部圈次,面板,值班 → 今天 → 运行监控 → OperationsHome → 全部圈次,继承入口条件,入口登记,静态登记，未上机验收,OperationsHome,DutyOperationsCard.swift:135
+详情,页面,值班 → 今天 → 运行监控 → 五类异常 → 详情,继承入口条件,支持查站、查星、查设备和独立告警，点关联圈次查看本圈记录,静态登记，未上机验收,OperationsRecords,DutyOperationsCard.swift:500
+菜单,菜单,值班 → 今天 → 运行监控 → 五类异常 → 详情 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,OperationsRecords,DutyOperationsCard.swift:634
+全部圈次,页面,值班 → 今天 → 运行监控 → 全部圈次,继承入口条件,按圈次、上注批次和设备查看，授权失效隐藏,静态登记，未上机验收,OperationsSheet,DutyOperationsCard.swift:359
+MonitorPassLine,子视图或组件,值班 → 今天 → 运行监控 → 全部圈次 → MonitorPassLine,继承入口条件,仅盘点,静态登记，未上机验收,MonitorPassLine,DutyOperationsCard.swift:311
 部门周工作台,页面,值班 → 今天 → 部门周工作台,内外部角色分支,独立部门服务会话，按角色显示工时填报和现有工作模块,静态登记，未上机验收,DepartmentPlannerView,DepartmentPlannerView.swift:114
 DepartmentPlannerDemo,子视图或组件,值班 → 今天 → 部门周工作台 → DepartmentPlannerDemo,继承入口条件,仅盘点,静态登记，未上机验收,DepartmentPlannerDemo,DepartmentPlannerView.swift:160
 部门周工作台卡片,页面,值班 → 今天 → 部门周工作台卡片,继承入口条件,当前工作周和待办摘要,静态登记，未上机验收,WeeklyPlannerHomeCard,WeeklyPlannerView.swift:5

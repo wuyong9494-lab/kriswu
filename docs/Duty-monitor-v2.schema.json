@@ -47,16 +47,6 @@
         }
       ]
     },
-    "uplinks": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/uplinks"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "production": {
       "anyOf": [
         {
@@ -67,10 +57,30 @@
         }
       ]
     },
+    "uplinks": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/uplinks"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "returns": {
       "anyOf": [
         {
           "$ref": "#/$defs/returns"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "devices": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/devices"
         },
         {
           "type": "null"
@@ -91,16 +101,6 @@
     },
     {
       "required": [
-        "uplinks"
-      ],
-      "properties": {
-        "uplinks": {
-          "type": "object"
-        }
-      }
-    },
-    {
-      "required": [
         "production"
       ],
       "properties": {
@@ -111,10 +111,30 @@
     },
     {
       "required": [
+        "uplinks"
+      ],
+      "properties": {
+        "uplinks": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "required": [
         "returns"
       ],
       "properties": {
         "returns": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "required": [
+        "devices"
+      ],
+      "properties": {
+        "devices": {
           "type": "object"
         }
       }
@@ -272,75 +292,6 @@
         }
       }
     },
-    "uplinks": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "asOf",
-        "complete",
-        "rows"
-      ],
-      "properties": {
-        "asOf": {
-          "$ref": "#/$defs/timestamp"
-        },
-        "complete": {
-          "type": "boolean"
-        },
-        "rows": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "id",
-              "revision",
-              "changedAt",
-              "passID",
-              "batch",
-              "attempt",
-              "status"
-            ],
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/id"
-              },
-              "revision": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 2147483647
-              },
-              "changedAt": {
-                "$ref": "#/$defs/timestamp"
-              },
-              "passID": {
-                "$ref": "#/$defs/id"
-              },
-              "batch": {
-                "$ref": "#/$defs/label"
-              },
-              "attempt": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 9999
-              },
-              "status": {
-                "enum": [
-                  "notRequired",
-                  "pending",
-                  "running",
-                  "sent",
-                  "confirmed",
-                  "failed",
-                  "unknown"
-                ]
-              }
-            }
-          },
-          "maxItems": 512
-        }
-      }
-    },
     "production": {
       "type": "object",
       "additionalProperties": false,
@@ -405,6 +356,75 @@
               },
               "firstAt": {
                 "$ref": "#/$defs/timestamp"
+              }
+            }
+          },
+          "maxItems": 512
+        }
+      }
+    },
+    "uplinks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asOf",
+        "complete",
+        "rows"
+      ],
+      "properties": {
+        "asOf": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "revision",
+              "changedAt",
+              "passID",
+              "batch",
+              "attempt",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "changedAt": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "passID": {
+                "$ref": "#/$defs/id"
+              },
+              "batch": {
+                "$ref": "#/$defs/label"
+              },
+              "attempt": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9999
+              },
+              "status": {
+                "enum": [
+                  "notRequired",
+                  "pending",
+                  "running",
+                  "sent",
+                  "confirmed",
+                  "failed",
+                  "unknown"
+                ]
               }
             }
           },
@@ -511,6 +531,92 @@
                 "completeAt": {
                   "type": "null"
                 }
+              }
+            }
+          },
+          "maxItems": 512
+        }
+      }
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asOf",
+        "complete",
+        "rows"
+      ],
+      "properties": {
+        "asOf": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "revision",
+              "changedAt",
+              "deviceID",
+              "device",
+              "station",
+              "code",
+              "level",
+              "state",
+              "firstAt",
+              "passIDs"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "changedAt": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "deviceID": {
+                "$ref": "#/$defs/id"
+              },
+              "device": {
+                "$ref": "#/$defs/label"
+              },
+              "station": {
+                "$ref": "#/$defs/label"
+              },
+              "code": {
+                "$ref": "#/$defs/label"
+              },
+              "level": {
+                "enum": [
+                  "warning",
+                  "critical"
+                ]
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "recovered"
+                ]
+              },
+              "firstAt": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "passIDs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/id"
+                },
+                "maxItems": 128,
+                "uniqueItems": true
               }
             }
           },
