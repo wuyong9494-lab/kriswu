@@ -64,8 +64,8 @@ struct DutySkyView: View {
             }
             .task(id: key) { await predict(key) }
             .sheet(isPresented: $searching) {
-                DutyGlobePlaces { point in
-                    site = .init(name: "地图选点", point: point)
+                DutyGlobePlaces { place in
+                    site = place
                     instant = anchor
                 }
             }

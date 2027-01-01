@@ -65,7 +65,7 @@ struct DutyWorldPlace: Identifiable, Sendable {
 
 @MainActor
 struct DutyGlobePlaces: View {
-    let onPick: (DutyGlobe.Point) -> Void
+    let onPick: (DutyGlobe.Station) -> Void
 
     private struct OnlinePlace: Identifiable {
         let id: Int
@@ -185,7 +185,7 @@ struct DutyGlobePlaces: View {
     private func row(_ name: String, detail: String, point: DutyGlobe.Point, icon: String, id: String) -> some View {
         Button {
             resetOnline()
-            onPick(point)
+            onPick(.init(name: name, point: point))
             dismiss()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {

@@ -489,8 +489,16 @@ private struct DutyGlobeExplorer: View {
                 reader.scrollTo("start", anchor: .top)
             }
         case .places:
-            DutyGlobePlaces { point in
-                choose(point)
+            DutyGlobePlaces { place in
+                // Stations use names as identifiers. Never alias a search result
+                // to a different station just because its name happens to match.
+                if let duplicate = data.stations.first(where: { $0.name == place.name }),
+                   duplicate.point.latitude != place.point.latitude || duplicate.point.longitude != place.point.longitude
+                    || duplicate.point.altitude != place.point.altitude {
+                    focusOn(.init(name: place.name + " · " + place.point.orbitLabel, point: place.point))
+                } else {
+                    focusOn(place)
+                }
                 reader.scrollTo("start", anchor: .top)
             }
         case .weather:

@@ -133,7 +133,7 @@ struct DutyImagingTargets: View {
                 Button("知道了") { message = nil }
             } message: { Text(message ?? "") }
             .sheet(isPresented: $openPlaces) {
-                DutyGlobePlaces { point in accept(point) }.environmentObject(bookmarks)
+                DutyGlobePlaces { site in accept(site.point, name: site.name) }.environmentObject(bookmarks)
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { result in
                 switch result {

@@ -464,6 +464,50 @@ final class DutyPageReviewTests: XCTestCase {
         no.tap()
     }
 
+    func testGlobeNamedCityOnHybridMap() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        app.buttons["today.mission.globe"].tap()
+        let expand = app.buttons["duty.globe.expand"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 15))
+        expand.tap()
+        let places = app.buttons["duty.orbit.places"]
+        XCTAssertTrue(places.waitForExistence(timeout: 10))
+        places.tap()
+        let search = app.textFields["duty.places.query"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Paris")
+        let city = app.buttons["duty.places.local.1159151613"]
+        XCTAssertTrue(city.waitForExistence(timeout: 10))
+        city.tap()
+        XCTAssertTrue(expand.waitForExistence(timeout: 12))
+        expand.tap()
+        let selected = app.buttons["duty.orbit.fromPin"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 12))
+        XCTAssertTrue(selected.label.contains("巴黎"))
+        app.buttons["duty.globe.map"].tap()
+        let enable = app.buttons["开启实景地图"]
+        XCTAssertTrue(enable.waitForExistence(timeout: 10))
+        enable.tap()
+        let detail = app.buttons["duty.globe.map.detail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 15))
+        let loading = app.descendants(matching: .any).matching(identifier: "duty.globe.map.loading").firstMatch
+        if loading.waitForExistence(timeout: 3) {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: loading)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 18), .completed)
+        }
+        recordOrbit("orbit-paris", app)
+        detail.tap()
+        XCTAssertTrue(app.buttons["duty.globe.map.layer"].waitForExistence(timeout: 8))
+        XCTAssertTrue(selected.label.contains("巴黎"))
+        recordOrbit("orbit-paris-detail", app)
+        app.buttons["duty.imaging.open"].firstMatch.tap()
+        let target = app.buttons["duty.imaging.target"]
+        XCTAssertTrue(target.waitForExistence(timeout: 10))
+        XCTAssertTrue(target.label.contains("巴黎"))
+    }
+
     func testGlobeManualElementsStart() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
@@ -763,6 +807,15 @@ final class DutyPageReviewTests: XCTestCase {
         assertNoLegacyPlanner(app)
         entry.tap()
         checkReportDestinationAndClose(app)
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        let more = app.buttons["today.cards.more"]
+        scrollToDutyControl(more, in: app)
+        for value in ["已展开", "已收起"] {
+            more.tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: more)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed)
+        }
+        XCTAssertTrue(app.buttons["app.tab.今天"].isHittable)
     }
 
     private func assertNoLegacyPlanner(_ app: XCUIApplication) {
@@ -828,11 +881,14 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertTrue(app.buttons["weekly.work.save"].waitForExistence(timeout: 6))
         app.buttons["取消"].firstMatch.tap()
         XCTAssertTrue(report.waitForExistence(timeout: 5))
-        let back = report.buttons.firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        let back = report.buttons.matching(NSPredicate(
+            format: "identifier == 'BackButton' OR label == '返回' OR label == 'Back' OR label CONTAINS '全部功能' OR label == '今天'"
+        )).firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8) && back.isHittable)
         back.tap()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: report)
-        wait(for: [closed], timeout: 5)
+        wait(for: [closed], timeout: 18)
+        XCTAssertFalse(app.buttons["weekly.addWork"].exists)
     }
 
     func testStatisticsAndWorkPagesFromSettingsDirectory() {
