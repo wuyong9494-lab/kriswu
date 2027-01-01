@@ -161,6 +161,77 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "手动改")).firstMatch.waitForExistence(timeout: 8))
     }
 
+    func testTodayOperationsPreviewAndFourDetails() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "duty-monitor-" + name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let status = app.staticTexts["today.monitor.status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 12))
+        XCTAssertEqual(status.label, "未接入")
+        XCTAssertFalse(app.descendants(matching: .any)["today.monitor.snapshot"].exists)
+        for (key, label) in [("telemetry", "遥测异常"), ("uplinks", "上注状态"),
+                             ("production", "异常生产任务"), ("returns", "回传超时")] {
+            let tile = app.buttons["today.monitor." + key]
+            XCTAssertTrue(tile.waitForExistence(timeout: 10))
+            if !tile.isHittable { scrollToDutyControl(tile, in: app) }
+            XCTAssertTrue(tile.label.contains("模拟") && tile.label.contains("未接入"))
+            if key == "telemetry" { capture("home") }
+            tile.tap()
+            XCTAssertTrue(app.staticTexts["today.monitor.demo"].waitForExistence(timeout: 10))
+            let title = app.staticTexts["today.monitor.detail.title"].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            XCTAssertEqual(title.label, label)
+            capture(key)
+            if key == "telemetry" {
+                let first = app.buttons["today.monitor.pass.SIM-01"].firstMatch
+                if !first.isHittable { app.buttons["today.monitor.passes"].tap() }
+                XCTAssertTrue(first.waitForExistence(timeout: 10))
+                first.tap()
+                let pass = app.staticTexts["today.monitor.detail.pass"].firstMatch
+                XCTAssertTrue(pass.waitForExistence(timeout: 10))
+                XCTAssertTrue(pass.label.contains("模拟星 A"))
+                capture("pass")
+            }
+            app.buttons["today.monitor.close"].tap()
+            XCTAssertTrue(status.waitForExistence(timeout: 10))
+        }
+        app.buttons["today.monitor.settings"].tap()
+        XCTAssertTrue(app.navigationBars["遥测异常提醒"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        XCTAssertFalse(app.buttons["duty.monitor.connect"].exists)
+    }
+
+    func testDutySkyWindowAndReturnToSelectedStation() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        app.buttons["today.mission.globe"].tap()
+        let open = app.buttons["duty.orbit.skyview"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        let home = XCTAttachment(screenshot: app.screenshot())
+        home.name = "orbit-overview"
+        home.lifetime = .keepAlways
+        add(home)
+        open.tap()
+        let next = app.buttons.matching(identifier: "duty.sky.window").firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 18))
+        next.tap()
+        let replay = app.buttons["duty.sky.replay"]
+        XCTAssertTrue(replay.waitForExistence(timeout: 10))
+        let sky = XCTAttachment(screenshot: app.screenshot())
+        sky.name = "orbit-sky-peak"
+        sky.lifetime = .keepAlways
+        add(sky)
+        replay.tap()
+        let target = app.buttons["duty.orbit.fromPin"]
+        XCTAssertTrue(target.waitForExistence(timeout: 10))
+        XCTAssertTrue(target.label.contains("模拟站 A"))
+    }
+
     func testMissionGlobeShowsSimulationWithoutImport() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
@@ -240,8 +311,14 @@ final class DutyPageReviewTests: XCTestCase {
         add(shot)
         peak.tap()
         XCTAssertTrue(app.buttons["duty.orbit.fromPin"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["duty.orbit.last"].exists)
+        let last = app.buttons["duty.orbit.last"]
+        XCTAssertTrue(last.exists)
         XCTAssertFalse(app.buttons["duty.orbit.cover"].exists)
+        last.tap()
+        let change = app.buttons["改条件"]
+        XCTAssertTrue(change.waitForExistence(timeout: 8))
+        change.tap()
+        XCTAssertTrue(multi.waitForExistence(timeout: 10))
     }
 
     func testGlobeFullScreenAndLocalPlace() {
@@ -283,6 +360,7 @@ final class DutyPageReviewTests: XCTestCase {
         app.buttons["today.mission.globe"].tap()
         let entry = app.buttons["duty.orbit.elements"]
         XCTAssertTrue(entry.waitForExistence(timeout: 15))
+        if !entry.isHittable { scrollToDutyControl(entry, in: app) }
         entry.tap()
         let a = app.textFields["duty.elements.a"]
         XCTAssertTrue(a.waitForExistence(timeout: 10))

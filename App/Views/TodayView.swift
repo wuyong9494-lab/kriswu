@@ -44,7 +44,6 @@ struct TodayView: View {
                                     editing = day
                                 }
                             }
-                            DutyOperationsCard()
                             NoticeChangeCard()
                             let hidden = Set(store.settings.hiddenTodayCards)
                             ForEach(store.settings.todayCards.filter { !hidden.contains($0.rawValue) }) { card in
@@ -229,12 +228,14 @@ private struct TodaySummary: View {
             layout {
                 TodayHero(day: day, now: now, activeDuty: active, focus: focus, onToday: { edit(day) },
                           onTomorrow: { edit(day.adding(days: 1)) })
+                if !wide { DutyOperationsCard() }
                 VStack(spacing: DS.Space.s) {
                     DutySourceStrip(now: now)
                     DutyWorkbenchCard(now: now, active: active,
                                       assignment: assignment, upcomingDuty: upcoming)
                 }
             }
+            if wide { DutyOperationsCard() }
         }
 
     }

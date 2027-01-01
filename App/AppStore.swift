@@ -44,6 +44,13 @@ final class AppStore: ObservableObject {
                 }
                 guard settings != oldValue else { return }
             }
+            if settings.aliases != oldValue.aliases || settings.sourceURL != oldValue.sourceURL ||
+                settings.sourceUsername != oldValue.sourceUsername || settings.syncViaWeb != oldValue.syncViaWeb ||
+                settings.desktopNotesURL != oldValue.desktopNotesURL {
+                desktopFetch?()
+                desktopPageText = nil
+                settings.lastDesktopNotesAttempt = nil
+            }
             if DutySite.origin(settings.sourceURL) != DutySite.origin(oldValue.sourceURL) {
                 if settings.sourceUsername == oldValue.sourceUsername { settings.sourceUsername = "" }
                 settings.apiSignature = nil
@@ -1079,44 +1086,42 @@ final class AppStore: ObservableObject {
         while let running = syncTask {
             let runningWasUser = syncTaskUserInitiated
             let runningWasFull = syncTaskFull
-            let runningInput = syncTaskInputIdentity
-            let ok = await running.value
+            let completed = await running.value
             // 调用方已离开或已关掉同步时，不再发起新请求；正在运行的独立任务照常自行收尾。
             guard canSync, !Task.isCancelled else { return false }
             // 换人、改来源、恢复备份、手动下拉，或前台 full=true 撞上后台 full=false：需要按最新条件重跑一次
             let needsFullUpgrade = full && !runningWasFull
-            guard needsFullUpgrade || syncInputIdentity.requiresNewRun(after: runningInput, previousCancelled: running.isCancelled,
-                                                                       userInitiated: userInitiated, previousUserInitiated: runningWasUser) else { return ok }
+            guard needsFullUpgrade || syncInputIdentity.requiresNewRun(after: completed.input, previousCancelled: running.isCancelled,
+                                                                       userInitiated: userInitiated, previousUserInitiated: runningWasUser) else { return completed.ok }
         }
-        let input = syncInputIdentity
+        let requested = syncInputIdentity
         // 放在独立的任务里跑：下拉刷新的界面消失、切换页面时 SwiftUI 会取消调用方，
         // 不能让读到一半的全员排班跟着作废（以前会显示「CancellationError」）
-        let task = Task { () -> Bool in
+        let task = Task { () -> SyncCompletion in
+            var input = requested
             // 所有等待者醒来前清掉 handle，取消或输入变化也走同一个清理出口。
             defer {
                 self.syncTask = nil
                 self.syncTaskFull = false
-                self.syncTaskInputIdentity = nil
             }
             let start = Date()
-            let ok = await self.performSync(full: full, userInitiated: userInitiated, input: input, review: review)
+            let ok = await self.performSync(full: full, userInitiated: userInitiated, input: &input, review: review)
             // 被系统中途收回或已换了输入的不记，不把旧任务的消息记到新的账号或恢复的数据里。
-            guard self.canContinueSync(input) else { return false }
+            guard self.canContinueSync(input) else { return (false, input) }
             if userInitiated && ok && full && input.syncViaWeb {
                 // 手动下拉刷新时顺带快刷一次电脑版当前页的各组工作内容（不翻历史周，约 2–4 秒），让前台卡片立刻同步网站最新改动
                 _ = await self.readDesktopNotes(mayLogin: true, weeksBack: 0)
-                guard self.canContinueSync(input) else { return false }
+                guard self.canContinueSync(input) else { return (false, input) }
             }
             let entry = SyncLogEntry(date: start, source: source, ok: ok,
                                      message: self.settings.lastSyncMessage ?? "", seconds: Int(Date().timeIntervalSince(start)))
             self.records.syncLog = Array(([entry] + self.records.syncLog).prefix(30))
-            return ok
+            return (ok, input)
         }
         syncTask = task
         syncTaskUserInitiated = userInitiated
         syncTaskFull = full
-        syncTaskInputIdentity = input
-        return await task.value
+        return await task.value.ok
     }
 
     /// 网站接口里的人员设置、公告、固定遥测日子：存下来给排班规律用
@@ -1236,24 +1241,36 @@ final class AppStore: ObservableObject {
         if s != settings { settings = s }
     }
 
-    /// 还没设「我是谁」时：拿网站上「我的分工」和全员排班比，对得上的那个人就是我
-    @discardableResult
-    func identifyMeIfNeeded() -> Bool {
-        guard settings.aliases.isEmpty, !Self.isDemo, role != .manager else { return false }
-        guard let name = RosterExtractor.identify(mine: schedule, roster: roster, matcher: matcher) else { return false }
-        setMe(name)
+    /// 原班表已属于本人。自动绑定只补身份，保留个人分工与覆盖日期；
+    /// mySchedule 会将新识别成员的已发布全员岗位合并到个人视图。
+    private func identifyMeIfNeeded(input: inout SyncInputIdentity, mine: [DayKey: String]) {
+        guard !Self.isDemo, role != .manager, canContinueSync(input),
+              let bound = input.identifyingFirstUser(mine: mine, roster: roster, matcher: matcher),
+              let name = bound.aliases.first else { return }
+        var updated = settings
+        updated.aliases = bound.aliases
+        updated.warnedRestKeys = []
+        updated.restAlertNotified = nil
+        settings = updated
+        // The sync that just succeeded provides the baseline. Unlike an
+        // explicit setMe, this does not change the person whose data we read.
+        settings.nextSyncIsBaseline = false
+        dutyTurnCache = nil
+        scheduleChanged()
+        input = bound
         ToastCenter.shared.show("认出你是「\(name)」，已设为使用者", style: .success)
-        return true
     }
 
     /// 上次同步看到的网站数据接口字段（只在内存里，「设置 › 接口字段查看」用）
     @Published private(set) var apiFields: [APIFieldTable] = []
     @Published private(set) var apiFieldsDate: Date?
 
-    private var syncTask: Task<Bool, Never>?
+    // Return the identity actually committed, including any first-time binding,
+    // so other callers waiting for this same sync can reuse its result.
+    private typealias SyncCompletion = (ok: Bool, input: SyncInputIdentity)
+    private var syncTask: Task<SyncCompletion, Never>?
     private var syncTaskUserInitiated = false
     private var syncTaskFull = false
-    private var syncTaskInputIdentity: SyncInputIdentity?
 
     private var syncInputIdentity: SyncInputIdentity {
         SyncInputIdentity(aliases: settings.aliases, sourceURL: settings.sourceURL,
@@ -1261,10 +1278,11 @@ final class AppStore: ObservableObject {
     }
 
     private func canContinueSync(_ input: SyncInputIdentity) -> Bool {
-        canSync && input.canCommit(current: syncInputIdentity, isCancelled: Task.isCancelled)
+        canSync && !AppAccountManager.shared.isExternalRestricted &&
+        input.canCommit(current: syncInputIdentity, isCancelled: Task.isCancelled)
     }
 
-    private func performSync(full: Bool, userInitiated: Bool, input: SyncInputIdentity, review: ScheduleReview?) async -> Bool {
+    private func performSync(full: Bool, userInitiated: Bool, input: inout SyncInputIdentity, review: ScheduleReview?) async -> Bool {
         guard canContinueSync(input), !isSyncing else { return false }
         isSyncing = true
         defer { isSyncing = false }
@@ -1461,7 +1479,7 @@ final class AppStore: ObservableObject {
                 }
             }
             // 状态已全部提交后再自动识别身份，避免改写 aliases 触发 canContinueSync == false 误报同步失败
-            _ = identifyMeIfNeeded()
+            if healthy { identifyMeIfNeeded(input: &input, mine: result.entries) }
             // 手机版没有各组工作内容：
             // 1) 手动下拉刷新时由 sync() 紧接着快刷一次当前页（weeksBack: 0，约 2–4 秒）；
             // 2) 自动打开 App 同步时：每 20 小时翻一次 9 周历史排班 + 各组工作内容，其余时间超过 15 分钟自动快刷各组工作内容。
@@ -1514,14 +1532,15 @@ final class AppStore: ObservableObject {
     /// 但等正在进行的同步结束后再开始，两个隐藏浏览器不会同时登录。
     /// weeksBack：电脑版页面往前翻几周（默认 9 周，约两个月）
     func readDesktopNotes(mayLogin: Bool = true, weeksBack: Int = 9) async -> Bool {
-        guard canSync, !Self.isDemo, !isReadingDesktop, !Task.isCancelled else { return false }
+        let input = syncInputIdentity, desktop = settings.desktopNotesURL
+        guard canContinueSync(input), !isReadingDesktop else { return false }
         isReadingDesktop = true
         defer { isReadingDesktop = false }
         while isSyncing && !Task.isCancelled && canSync {
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        guard !Task.isCancelled, canSync else { return false }
-        return await performDesktopNotesFetch(mayLogin: mayLogin, weeksBack: weeksBack)
+        guard canContinueSync(input), desktop == settings.desktopNotesURL else { return false }
+        return await performDesktopNotesFetch(mayLogin: mayLogin, weeksBack: weeksBack, input: input, desktop: desktop)
     }
 
     /// 快捷刷新最新电脑版「各组工作内容」（仅扫当前页，2–4 秒完成；受 isReadingDesktop/isSyncing 互斥保护）
@@ -1551,17 +1570,21 @@ final class AppStore: ObservableObject {
     private var desktopFetch: (() -> Void)?
 
     @discardableResult
-    private func performDesktopNotesFetch(mayLogin: Bool, weeksBack: Int = 9) async -> Bool {
-        guard canSync, !Self.isDemo else { return false }
+    private func performDesktopNotesFetch(mayLogin: Bool, weeksBack: Int, input: SyncInputIdentity,
+                                          desktop: String) async -> Bool {
         let readStarted = Date()
         settings.lastDesktopNotesAttempt = readStarted
-        let source = settings.sourceURL
-        let desktop = settings.desktopNotesURL
-        let fetch = Task {
-            await SyncService.fetchDesktopGroupNotes(urlString: settings.sourceURL,
-                                                     overrideURL: settings.desktopNotesURL,
-                                                     username: settings.sourceUsername,
-                                                     password: mayLogin ? (Keychain.dutyPassword(for: settings.sourceURL) ?? "") : "",
+        func current() -> Bool {
+            canSync && settings.lastDesktopNotesAttempt == readStarted &&
+            input.canCommitDesktop(current: syncInputIdentity, requestedPage: desktop, currentPage: settings.desktopNotesURL,
+                                   isCancelled: Task.isCancelled, restricted: AppAccountManager.shared.isExternalRestricted)
+        }
+        let fetch = Task { () -> SyncService.DesktopNotes? in
+            guard current() else { return nil }
+            return await SyncService.fetchDesktopGroupNotes(urlString: input.sourceURL,
+                                                     overrideURL: desktop,
+                                                     username: input.sourceUsername,
+                                                     password: mayLogin ? (Keychain.dutyPassword(for: input.sourceURL) ?? "") : "",
                                                      reference: .today,
                                                      matcher: matcher, weeksBack: weeksBack,
                                                      timeBudget: weeksBack == 0 ? 15 : nil)
@@ -1570,8 +1593,8 @@ final class AppStore: ObservableObject {
         let result = await fetch.value
         desktopFetch = nil
         // 同步要用网站，把这次读取让掉了：不合并读了一半的数据，过一会儿再读
-        if fetch.isCancelled || Task.isCancelled || !canSync || source != settings.sourceURL || desktop != settings.desktopNotesURL {
-            settings.lastDesktopNotesAttempt = nil
+        guard let result, !fetch.isCancelled, current() else {
+            if settings.lastDesktopNotesAttempt == readStarted { settings.lastDesktopNotesAttempt = nil }
             return false
         }
         desktopPageText = "网址：\(result.url)\n\n" + (result.pageText.isEmpty ? "（没有内容）" : result.pageText)
@@ -1579,18 +1602,20 @@ final class AppStore: ObservableObject {
         while isSyncing && !Task.isCancelled && canSync {
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        guard !Task.isCancelled, canSync else { return false }
+        guard current() else { return false }
         if !result.site.isEmpty {
             let freshNotices = applySiteInfo(result.site, applyRestBalance: false)
             await notifyNoticeChange(freshNotices)
+            guard current() else { return false }
         }
         if weeksBack > 0 {
-            var healthy = true
+            var healthy = false
             // 历史周数分桶归类（desktop-history / desktop-deep），避免不同 weeksBack 各自建桶导致误报
             let healthBucket = weeksBack <= 12 ? "desktop-history" : "desktop-deep"
             if !(result.roster.isEmpty && result.reason != nil) {
                 healthy = await checkSyncHealth(result.roster, source: healthBucket, title: "电脑版页面")
             }
+            guard current() else { return false }
             if healthy {
                 let rosterBefore = roster
                 let publishedBefore = publishedDays
@@ -1602,19 +1627,25 @@ final class AppStore: ObservableObject {
                 let edits = mergeRoster(result.roster, source: "desktop", authoritativeLeave: false)
                 if !baseline && !stale {
                     await notifyRosterEdits(edits, published: publishedBefore)
+                    guard current() else { return false }
                     let days = Set(result.roster.values.flatMap(\.keys))
                     await recordTeamChanges(before: rosterBefore, days: days.intersection(publishedBefore))
+                    guard current() else { return false }
                 }
             }
             mergeRestHistory(result.restByDay)
             await notifyRestWarnings()
+            guard current() else { return false }
             await notifyDutyHeadsUp()
+            guard current() else { return false }
             // 电脑版抓到的历史待休余额不标为 live: true，防止污染待休对账基线
             if !result.restBalance.isEmpty {
                 updateRestBalance(result.restBalance, live: false)
             }
             let days = Set(result.roster.values.flatMap(\.keys))
-            if let lo = days.min(), let hi = days.max() {
+            if !healthy && !days.isEmpty {
+                settings.desktopRosterMessage = "历史班表未通过完整性检查，已保留原班表"
+            } else if let lo = days.min(), let hi = days.max() {
                 settings.desktopRosterMessage = "读到 \(result.roster.count) 人、\(days.count) 天（\(lo.dateText) – \(hi.dateText)）"
                 settings.lastDesktopHistoryFetch = Date()
             } else {
@@ -1626,7 +1657,7 @@ final class AppStore: ObservableObject {
             return false
         }
         await applyDesktopNotes(result.notes)
-        return true
+        return current()
     }
 
     /// 把这个 App 设成某个人用：名字换成他，清掉和上一个人有关的提醒记录，马上按新名字同步

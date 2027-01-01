@@ -37,6 +37,14 @@ extension DutyGlobe {
             self.date = date
         }
 
+        mutating func preparePlayback(interval: ClosedRange<Date>?) {
+            if let interval, date < interval.lowerBound || date >= interval.upperBound {
+                restart(at: interval.lowerBound)
+            } else if date >= end {
+                restart(at: max(start, interval?.lowerBound ?? start))
+            }
+        }
+
         mutating func advance(seconds: Double, until limit: Date?) -> Bool {
             let stop = min(end, limit ?? end)
             guard date < stop else { return false }

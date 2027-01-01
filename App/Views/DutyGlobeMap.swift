@@ -39,7 +39,7 @@ struct DutyGlobeMap: View {
     }
 
     private struct Camera {
-        var layer = Layer.hybrid
+        var layer = Layer.satellite
         var zoom = 0
         var recenter = 0
         var detail = 0
@@ -66,10 +66,19 @@ struct DutyGlobeMap: View {
                             Label("混合", systemImage: "square.2.layers.3d").tag(Layer.hybrid)
                             Label("卫星影像", systemImage: "globe.asia.australia").tag(Layer.satellite)
                         }
+                        Divider()
+                        Button {
+                            camera.layer = .satellite
+                            camera.zoom -= 1
+                        } label: {
+                            Label("缺图时缩小一级看卫星影像", systemImage: "minus.magnifyingglass")
+                        }
+                        Text("各区域影像清晰度由 Apple 地图提供。")
                     } label: {
                         Image(systemName: "square.2.layers.3d").frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("地图类型")
+                    .accessibilityValue(camera.layer == .satellite ? "卫星影像" : camera.layer == .hybrid ? "混合" : "街道")
                     .accessibilityIdentifier("duty.globe.map.layer")
                     Divider()
                     Button {
@@ -294,7 +303,7 @@ struct DutyGlobeMap: View {
             var targetName = "选定位置"
             for contact in source.frame.contacts {
                 let point = contact.station.point
-                if let target = source.target, target.latitude == point.latitude, target.longitude == point.longitude {
+                if let target = source.target, target.latitude == point.latitude, target.longitude == point.longitude, target.altitude == point.altitude {
                     targetName = contact.station.name
                     continue
                 }

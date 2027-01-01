@@ -24,6 +24,73 @@ final class DutyPassCoverageTests: XCTestCase {
         XCTAssertEqual(updated.unexpected, 1)
     }
 
+    func testImminentReservationSurvivesRescheduleAndConsumesOneSlot() throws {
+        let passes = (1...9).map { pass($0, delta: Double($0) * 600) }
+        let slot = try XCTUnwrap(NotificationPlanner.upcomingSlots(passes: passes, leadMinutes: 5,
+                                                                   now: now, calendar: cal).first)
+        let kept = DutyPassCoverage.Request(id: "pass-upcoming-4", fire: slot.fire,
+                                            title: slot.notification.title, body: slot.notification.body)
+        let check = slot.fire.addingTimeInterval(-10)
+        let result = DutyPassCoverage(passes, lead: 5, enabled: true, authorized: true,
+                                      pending: [kept], now: check, calendar: cal)
+        XCTAssertTrue(result.removals.isEmpty)
+        XCTAssertEqual(result.additions.count, 7)
+        XCTAssertEqual(Set(result.additions.map(\.id) + [kept.id]).count, 8)
+        XCTAssertEqual(result.rows.first?.status, .registered)
+        XCTAssertEqual(result.rows.last?.status, .queued)
+        // With no matching request there must be no last-second registration.
+        let missing = DutyPassCoverage(passes, lead: 5, enabled: true, authorized: true,
+                                       pending: [], now: check, calendar: cal)
+        XCTAssertEqual(missing.rows.first?.status, .late)
+        XCTAssertEqual(missing.additions.count, 8)
+        XCTAssertFalse(missing.additions.contains { $0.body == kept.body })
+    }
+
+    func testImminentMatchRequiresFireAndPayloadAndEnabledActiveBatch() throws {
+        let passes = [pass(1, delta: 600)]
+        let slot = try XCTUnwrap(NotificationPlanner.upcomingSlots(passes: passes, leadMinutes: 5,
+                                                                   now: now, calendar: cal).first)
+        func request(_ id: Int, offset: Double = 0, title: String? = nil, body: String? = nil) -> DutyPassCoverage.Request {
+            .init(id: "pass-upcoming-\(id)", fire: slot.fire.addingTimeInterval(offset),
+                  title: title ?? slot.notification.title, body: body ?? slot.notification.body)
+        }
+        let good = request(1)
+        let stale = [request(2, offset: 60), request(3, title: "another satellite"), request(4, body: "obsolete")]
+        let unrelated = DutyPassCoverage.Request(id: "task-other", fire: slot.fire, title: good.title, body: good.body)
+        let check = slot.fire.addingTimeInterval(-1)
+        let result = DutyPassCoverage(passes, lead: 5, enabled: true, authorized: true,
+                                      pending: stale + [good, unrelated], now: check, calendar: cal)
+        XCTAssertEqual(result.removals, stale.map(\.id))
+        XCTAssertTrue(result.additions.isEmpty)
+        XCTAssertEqual(result.rows.first?.status, .registered)
+        for (batch, enabled, authorized) in [(passes, false, true), (passes, true, false), ([], true, true)] {
+            let clear = DutyPassCoverage(batch, lead: 5, enabled: enabled, authorized: authorized,
+                                         pending: [good, unrelated], now: check, calendar: cal)
+            XCTAssertEqual(clear.removals, [good.id])
+            XCTAssertTrue(clear.additions.isEmpty)
+        }
+    }
+
+    func testSameFutureRequestsNeedNoRewriteAndMayMoveBetweenSlots() {
+        let passes = (1...8).map { pass($0, delta: Double($0) * 600) }
+        let slots = NotificationPlanner.upcomingSlots(passes: passes, leadMinutes: 5, now: now, calendar: cal)
+        let pending = slots.enumerated().map { index, slot in
+            DutyPassCoverage.Request(id: "pass-upcoming-\(7 - index)", fire: slot.fire,
+                                     title: slot.notification.title, body: slot.notification.body)
+        }
+        let result = DutyPassCoverage(passes, lead: 5, enabled: true, authorized: true,
+                                      pending: pending, now: now, calendar: cal)
+        XCTAssertTrue(result.removals.isEmpty)
+        XCTAssertTrue(result.additions.isEmpty)
+        XCTAssertTrue(result.rows.allSatisfy { $0.status == .registered })
+        let changed = DutyPassCoverage(Array(passes.dropFirst()) + [pass(9, delta: 5400)],
+                                       lead: 5, enabled: true, authorized: true,
+                                       pending: pending, now: now, calendar: cal)
+        XCTAssertEqual(changed.removals, ["pass-upcoming-7"])
+        XCTAssertEqual(changed.additions.map(\.id), changed.removals)
+        XCTAssertNotEqual(changed.additions.first?.body, pending.first?.body)
+    }
+
     func testPermissionAndMinuteRoundingBoundaries() {
         let passes = [pass(0, delta: 345), pass(1, delta: 360), pass(2, delta: 86401)]
         func report(_ enabled: Bool, _ allowed: Bool) -> [DutyPassCoverage.Status] {

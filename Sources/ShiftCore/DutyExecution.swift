@@ -32,8 +32,8 @@ public enum DutyExecution {
         public let duplicate: Bool
 
         public var needsReview: Bool {
-            duplicate || pass.end == nil || pass.row.station.isEmpty ||
-            (pass.row.satellite.isEmpty && pass.row.satelliteID.isEmpty) ||
+            duplicate || pass.end == nil || DutyPlanner.resource(pass.row.station).isEmpty ||
+            (DutyPlanner.resource(pass.row.satellite).isEmpty && DutyPlanner.resource(pass.row.satelliteID).isEmpty) ||
             !(pass.row.recognitionIssues ?? []).isEmpty
         }
         public func canConfirm(at now: Date) -> Bool { !needsReview && now >= pass.start }
@@ -89,6 +89,7 @@ public enum DutyExecution {
             guard !item.needsReview, let end = event.end, end > now,
                   event.start < origin.addingTimeInterval(86_400) else { return nil }
             var row = event.row
+            row.satellite = event.satellite
             row.start = stamp.string(from: event.start)
             row.end = stamp.string(from: end)
             return row

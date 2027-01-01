@@ -19,6 +19,19 @@ public struct SyncInputIdentity: Equatable, Sendable {
         !isCancelled && self == current
     }
 
+    /// A verified personal response can complete the first binding without
+    /// replacing any dates with the (potentially shorter) team roster.
+    func identifyingFirstUser(mine: [DayKey: String], roster: Roster, matcher: ShiftMatcher) -> Self? {
+        guard aliases.isEmpty, let name = RosterExtractor.identify(mine: mine, roster: roster, matcher: matcher),
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return Self(aliases: [name], sourceURL: sourceURL, sourceUsername: sourceUsername, syncViaWeb: syncViaWeb)
+    }
+
+    func canCommitDesktop(current: Self, requestedPage: String, currentPage: String,
+                          isCancelled: Bool, restricted: Bool) -> Bool {
+        !restricted && requestedPage == currentPage && canCommit(current: current, isCancelled: isCancelled)
+    }
+
     /// 等待中的调用方是否还需要一次新同步。已取消的任务即使输入相同也不能吞掉新请求。
     public func requiresNewRun(after previous: Self?, previousCancelled: Bool,
                                userInitiated: Bool, previousUserInitiated: Bool) -> Bool {

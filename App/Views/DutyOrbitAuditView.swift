@@ -221,7 +221,7 @@ private struct DutyOrbitAuditDetail: View {
                 Text("轨道起止 · UTC").font(.subheadline)
                 Text(first.date.ISO8601Format() + " – " + last.date.ISO8601Format()).font(.footnote.monospacedDigit())
                 if let key = track.name.split(separator: " ").last, let epoch = epochs[String(key)] {
-                    Text("TLE 历元 " + epoch.ISO8601Format()).font(.footnote.monospacedDigit())
+                    Text("根数历元 " + epoch.ISO8601Format()).font(.footnote.monospacedDigit())
                     if abs(row.pass.start.timeIntervalSince(epoch)) > 172800 {
                         Text("计划距历元超过 48 小时，请核对更新的根数。").foregroundStyle(DS.Palette.warning)
                     }

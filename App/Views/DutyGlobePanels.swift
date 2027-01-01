@@ -54,13 +54,7 @@ struct DutyGlobeTransport: View {
                 HStack(spacing: DS.Space.xs) {
                     step(seconds: -60)
                     Button {
-                        if !playing {
-                            if let interval, clock.date < interval.lowerBound || clock.date >= interval.upperBound {
-                                clock.restart(at: interval.lowerBound)
-                            } else if clock.date >= clock.end {
-                                clock.restart(at: clock.start)
-                            }
-                        }
+                        if !playing { clock.preparePlayback(interval: interval) }
                         playing.toggle()
                     } label: {
                         Image(systemName: playing ? "pause.fill" : "play.fill")

@@ -257,7 +257,8 @@ public struct NotificationPlanner: Sendable {
     }
 
     static func upcomingSlots(passes: [UpcomingPass], leadMinutes: Int, now: Date,
-                              maxCount: Int = 8, calendar: Calendar) -> [PassSlot] {
+                              maxCount: Int = 8, calendar: Calendar,
+                              keepImminent: ((PassSlot) -> Bool)? = nil) -> [PassSlot] {
         guard (1...1440).contains(leadMinutes), maxCount > 0 else { return [] }
         var gregorian = Calendar(identifier: .gregorian)
         gregorian.timeZone = calendar.timeZone
@@ -275,19 +276,23 @@ public struct NotificationPlanner: Sendable {
             // The system trigger stores minutes. Never schedule a rounded time already in the past.
             let intended = pass.start.addingTimeInterval(-Double(leadMinutes * 60))
             let fire = Date(timeIntervalSince1970: floor(intended.timeIntervalSince1970 / 60) * 60)
-            guard fire >= minFire else { continue }
+            guard fire >= minFire || (keepImminent != nil && fire > now) else { continue }
             let comps = gregorian.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
             guard let y = comps.year, let m = comps.month, let d = comps.day,
                   let h = comps.hour, let min = comps.minute else { continue }
             let orbitSuffix = pass.orbit.isEmpty ? "" : "（圈 \(pass.orbit)）"
-            result.append(PassSlot(pass: pass, fire: fire, notification: PlannedNotification(
+            let slot = PassSlot(pass: pass, fire: fire, notification: PlannedNotification(
                 id: "pass-upcoming-\(result.count)",
                 day: DayKey(year: y, month: m, day: d),
                 time: ClockTime(hour: h, minute: min),
                 title: "🛰 \(leadMinutes) 分钟后过境：\(pass.satellite)",
                 body: "\(pass.station)\(orbitSuffix) · 预计 \(timeFmt.string(from: pass.start)) 开始\(pass.info.isEmpty ? "" : " · \(pass.info)")",
                 speech: "\(leadMinutes)分钟后\(pass.satellite)过境"
-            )))
+            ))
+            // Do not add a new alert inside the safety interval. A matching
+            // system request already in flight still occupies one of eight slots.
+            guard fire >= minFire || keepImminent?(slot) == true else { continue }
+            result.append(slot)
             if result.count >= maxCount { break }
         }
         return result

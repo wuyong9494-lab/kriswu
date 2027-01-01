@@ -2,6 +2,17 @@ import Foundation
 
 /// Read-only planning over locally loaded data. No inferred attendance or forecast rows.
 public enum DutyPlanner {
+    /// Unknown cells may contain export placeholders. Preserve their original
+    /// text on the row but never treat them as identifiers for an operation.
+    static func resource(_ raw: String) -> String {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !normalized.isEmpty,
+              !normalized.allSatisfy({ $0.isWhitespace || "-‐‑‒–—―−﹣－".contains($0) }),
+              !["未知", "未知卫星", "未标站", "卫星未标注", "站点未标注", "N/A", "NULL", "UNKNOWN"].contains(normalized)
+        else { return "" }
+        return normalized
+    }
+
     public struct Pass: Identifiable, Sendable {
         public let id: Int
         public let row: PassPlanRow
@@ -10,11 +21,11 @@ public enum DutyPlanner {
         public fileprivate(set) var overlaps = Set<String>()
 
         public var satellite: String {
-            let name = row.satellite.isEmpty ? row.satelliteID : row.satellite
-            return name.isEmpty ? "卫星未标注" : name
+            if !DutyPlanner.resource(row.satellite).isEmpty { return row.satellite }
+            return DutyPlanner.resource(row.satelliteID).isEmpty ? "卫星未标注" : row.satelliteID
         }
 
-        public var title: String { satellite + " · " + (row.station.isEmpty ? "站点未标注" : row.station) }
+        public var title: String { satellite + " · " + (DutyPlanner.resource(row.station).isEmpty ? "站点未标注" : row.station) }
 
         public func intersects(_ from: Date, _ until: Date) -> Bool {
             from < until && start < until && (end.map { $0 > from } ?? (start >= from))
@@ -83,10 +94,6 @@ public enum DutyPlanner {
 
         // An unnumbered row can be matched by name only if this batch maps the
         // name to one ID. Identical names with distinct IDs remain distinct.
-        func resource(_ raw: String) -> String {
-            let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            return ["-", "--", "—", "未知", "未知卫星", "未标站", "N/A", "NULL"].contains(normalized) ? "" : normalized
-        }
         var idsByName = [String: Set<String>]()
         for event in events {
             let name = resource(event.row.satellite), id = resource(event.row.satelliteID)

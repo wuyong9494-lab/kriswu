@@ -68,6 +68,30 @@ final class DutyExecutionTests: XCTestCase {
         XCTAssertTrue(DutyExecution.reminderRows(batch, now: now, calendar: cal).isEmpty)
     }
 
+    func testPlaceholderIdentifiersDoNotAuthorizeExecutionOrReminders() throws {
+        for placeholder in ["-", " —— ", "未知", " 未标站 ", "N/a", "null", "   "] {
+            var noStation = row, noSatellite = row
+            noStation.station = placeholder
+            noSatellite.satellite = "未知卫星"
+            noSatellite.satelliteID = placeholder
+            let passes = DutyPlanner.passes(rows: [noStation, noSatellite], batchDate: now, now: now)
+            let items = DutyExecution.items(passes, reports: [:], now: now)
+            XCTAssertEqual(items.count, 2)
+            XCTAssertTrue(items.allSatisfy { $0.phase(at: now) == .review && !$0.canConfirm(at: now) })
+            XCTAssertTrue(DutyExecution.reminderRows(passes, now: now, calendar: cal).isEmpty)
+        }
+
+        var idOnly = row
+        idOnly.satellite = "未知卫星"
+        idOnly.satelliteID = "S-01"
+        let passes = DutyPlanner.passes(rows: [idOnly], batchDate: now, now: now)
+        let item = try XCTUnwrap(DutyExecution.items(passes, reports: [:], now: now).first)
+        XCTAssertTrue(item.canConfirm(at: now))
+        XCTAssertEqual(item.pass.satellite, "S-01")
+        XCTAssertEqual(DutyExecution.reminderRows(passes, now: now, calendar: cal).first?.satellite, "S-01")
+        XCTAssertEqual(passes.events.first?.row.satellite, "未知卫星")
+    }
+
     func testCannotCompleteAnUpcomingPassOrReadFutureRecord() throws {
         let early = now.addingTimeInterval(-600)
         let passes = DutyPlanner.passes(rows: [row], batchDate: early, now: early)

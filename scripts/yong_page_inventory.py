@@ -555,9 +555,10 @@ CHANGES['DutyMonitorView'] = '预留部门前台只读监控，默认断开，�
 
 
 for name, title, change in [
+    ("DutySkyView", "天空视图", "真北方位、仰角、门限、24 小时过境与峰值回看"),
     ("DutyGlobePlaces", "查找地名", "离线地名查询，主动选择后使用 Apple 地图检索"),
     ("DutyCloudCoverPanel", "点位云量", "仅测试环境，经同意按近似点位获取模型云量"),
-    ("DutyOrbitCatalog", "吉林一号与两行根数", "按 NORAD 选星、目录缓存与 SGP4 预报"),
+    ("DutyOrbitCatalog", "吉林一号与两行根数", "主备公开目录、两行码和 OMM、本机缓存、SGP4 预报"),
     ("DutyOrbitElements", "手输六根数", "输入 UTC 历元及瞬时根数，二体推演一天"),
     ("DutyGlobeSearch", "双向过境查询", "卫星查点和点位查星，设置高度、时段与最低仰角"),
     ("DutyGlobeMap", "实景地图", "同意后加载 Apple 地图，长按选点、星下点跟随和一公里视图"),
@@ -569,13 +570,13 @@ for name, title, change in [
     LABELS[name] = title
     CHANGES[name] = change
 STATES["DutyGlobeView"] += ["双向查询", "地球选点", "地图授权", "卫星影像", "地固系 OEM", "结果回看", "全屏", "NOAA 红外观测", "地图分级地名", "吉林一号", "手输六根数"]
-CHANGES["DutyGlobeView"] = "球面选点、轨道与实景联动，WGS84 正反查与时间回看"
+CHANGES["DutyGlobeView"] = "按问题组织查站与查星，天空视图、实景、推演时间和轨道选择联动"
 CHANGES["DutyGlobeHelp"] = "补充地固系星历、过境约束和实景地图隐私说明"
 
 
 for name, path, detail in [
-    ("DutyOperationsCard", "今天 → 本班运行", "仅本次单位授权快照，四类状态按业务来源分开，实网未验收"),
-    ("OperationsSheet", "今天 → 本班运行 → 全部圈次", "按圈次、上注批次和事件查看，授权失效隐藏"),
+    ("DutyOperationsCard", "今天 → 运行监控", "未接入标明模拟，授权后仅显示本班真实快照，实网未验收"),
+    ("OperationsSheet", "今天 → 运行监控 → 全部圈次", "按圈次、上注批次和事件查看，授权失效隐藏"),
     ("DutyPassCoverageSection", "今天 → 数传执行 → 过境提醒", "核对本机待发通知，区分未确认、旧条目和候补"),
     ("DutyShiftReviewView", "统计 → 更多 → 整班复盘", "本人已发布遥测班回看，按账号隔离"),
     ("DutyReviewDashboard", "统计 → 整班复盘 → 时间轴", "切换时刻、版本、执行结果与交接稿"),
@@ -591,7 +592,7 @@ for name, path, detail in [
 STATES["DutyMonitorView"] += ["近期事件 v1", "本班快照 v2", "来源过期", "授权撤销"]
 STATES["DutyGlobeView"] += ["多星多站", "整班复盘时刻", "底图重试", "过境云量", "常用地点"]
 CHANGES["DutyCloudCoverPanel"] = "获准测试按同一点位比对多个未来窗口的整点云量，未覆盖显示未知"
-CHANGES["TodayView"] = "不读手动数传计划，值班首页仅在监控已授权时显示运行状态"
+CHANGES["TodayView"] = "不读手动数传计划，四项监控常驻，模拟和单位数据分离"
 
 def inventory():
     # project.yml excludes Duel*.swift from ShiftReminder (BladeRift target).

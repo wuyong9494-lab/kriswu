@@ -50,6 +50,43 @@ final class SyncInputIdentityTests: XCTestCase {
                                                userInitiated: false, previousUserInitiated: true))
     }
 
+    func testFirstBindingIsUniqueAndReusableWithoutAuthorizingAnAccountChange() throws {
+        let unbound = SyncInputIdentity(aliases: [], sourceURL: original.sourceURL,
+                                        sourceUsername: original.sourceUsername, syncViaWeb: true)
+        let matcher = ShiftMatcher(types: ShiftType.defaults)
+        func day(_ index: Int) -> DayKey { DayKey(year: 2027, month: 1, day: index) }
+        var mine: [DayKey: String] = [:]
+        for i in 1...6 { mine[day(i)] = i.isMultiple(of: 2) ? "遥测" : "组A" }
+        let matching = mine
+        mine[day(7)] = "出差" // Personal-only dates are not grounds to drop the binding.
+        let bound = try XCTUnwrap(unbound.identifyingFirstUser(mine: mine, roster: ["张三": matching], matcher: matcher))
+        XCTAssertEqual(bound, original)
+        XCTAssertTrue(bound.canCommit(current: original, isCancelled: false))
+        XCTAssertFalse(original.requiresNewRun(after: bound, previousCancelled: false,
+                                               userInitiated: false, previousUserInitiated: false))
+        XCTAssertFalse(unbound.canCommit(current: original, isCancelled: false))
+        XCTAssertNil(bound.identifyingFirstUser(mine: mine, roster: ["李四": matching], matcher: matcher))
+        XCTAssertNil(unbound.identifyingFirstUser(mine: mine, roster: ["张三": matching, "李四": matching], matcher: matcher))
+        XCTAssertNil(unbound.identifyingFirstUser(mine: [day(1): "组A"], roster: ["张三": matching], matcher: matcher))
+    }
+
+    func testDesktopReadCannotCommitIntoAnotherUserOnTheSameSite() {
+        let page = "https://example.invalid/roster"
+        func accepts(_ current: SyncInputIdentity, _ currentPage: String,
+                     cancelled: Bool = false, restricted: Bool = false) -> Bool {
+            original.canCommitDesktop(current: current, requestedPage: page, currentPage: currentPage,
+                                      isCancelled: cancelled, restricted: restricted)
+        }
+        XCTAssertTrue(accepts(original, page))
+        XCTAssertFalse(accepts(original, page + "/new"))
+        XCTAssertFalse(accepts(original, page, cancelled: true))
+        XCTAssertFalse(accepts(original, page, restricted: true))
+        XCTAssertFalse(accepts(.init(aliases: original.aliases, sourceURL: original.sourceURL,
+                                     sourceUsername: "account-b", syncViaWeb: true), page))
+        XCTAssertFalse(accepts(.init(aliases: ["李四"], sourceURL: original.sourceURL,
+                                     sourceUsername: original.sourceUsername, syncViaWeb: true), page))
+    }
+
     func testMissingPreviousIdentityCannotStandInForTheCurrentRequest() {
         XCTAssertTrue(original.requiresNewRun(after: nil, previousCancelled: false,
                                               userInitiated: false, previousUserInitiated: false))

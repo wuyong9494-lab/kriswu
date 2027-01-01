@@ -330,6 +330,7 @@ extension DutyOperations.Snapshot {
     /// Translate authorized, fresh changes into anonymous v1 alert categories.
     /// Operator annotations, satellite labels and server reasons are never spoken.
     func announcements(now: Date, ledger: inout DutyMonitor.Ledger) throws -> String? {
+        guard version == 2 else { return nil }
         var changes: [DutyMonitor.Event] = []
         for channel in channels where current(channel, now: now) {
             for item in rows(channel) {

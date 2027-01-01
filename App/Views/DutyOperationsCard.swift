@@ -1,7 +1,19 @@
 import SwiftUI
 
-/// Never starts a session. Every presentation reads the current, authorized
-/// in-memory snapshot, including an already presented detail sheet.
+private typealias MonitorSnapshot = DutyOperations.Snapshot
+private typealias MonitorChannel = DutyOperations.Channel
+private typealias MonitorBoard = DutyOperations.Dashboard
+
+@MainActor
+private extension DutyMonitorSession {
+    func board(_ store: AppStore, visible: Bool) -> MonitorBoard {
+        MonitorBoard(running: running, authorized: visible && active(for: store),
+                     failed: failed, received: lastUpdate != nil, packet: operations)
+    }
+}
+
+/// The four destinations are permanent. Only an active, authorized v2 session
+/// can replace the entire offline preview. Opening a preview never connects.
 struct DutyOperationsCard: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var account: SatOpsAccount
@@ -9,29 +21,33 @@ struct DutyOperationsCard: View {
     @ObservedObject private var link = DutyMonitorSession.shared
 
     var body: some View {
-        if phase == .active, account.approvedWorkspace != nil, link.active(for: store), let packet = link.operations {
-            TimelineView(.everyMinute) { _ in
-                OperationsHome(packet: packet, now: Date(), offline: link.failed)
-                    .id(packet.shiftID)
-            }
-            .privacySensitive()
-            .accessibilityIdentifier("today.monitor.snapshot")
+        let board = link.board(store, visible: phase == .active && account.approvedWorkspace != nil)
+        TimelineView(.everyMinute) { _ in
+            OperationsHome(board: board, now: Date())
         }
+        .privacySensitive()
     }
 }
-
-private typealias MonitorSnapshot = DutyOperations.Snapshot
-private typealias MonitorChannel = DutyOperations.Channel
 
 private extension DutyOperations.Channel {
     var icon: String {
         switch self {
         case .telemetry: return "waveform.path.ecg"
-        case .uplinks: return "arrow.up.circle"
-        case .production: return "gearshape.2"
-        case .returns: return "clock.badge.exclamationmark"
+        case .uplinks: return "arrow.up.to.line"
+        case .production: return "square.stack.3d.up"
+        case .returns: return "clock.arrow.circlepath"
         }
     }
+
+    var tint: Color {
+        switch self {
+        case .telemetry: return DS.Palette.info
+        case .uplinks: return Color(light: 0x285BBB, dark: 0x8CC4FF)
+        case .production: return Color(light: 0x6852B2, dark: 0xC7B4FF)
+        case .returns: return DS.Palette.warning
+        }
+    }
+
     var unit: String {
         switch self {
         case .telemetry: return "条未恢复"
@@ -44,108 +60,207 @@ private extension DutyOperations.Channel {
 
 private struct MonitorTarget: Identifiable {
     let id = UUID()
+    let shift: String
     var pass: String?
     var filter: MonitorChannel?
 }
 
 private struct OperationsHome: View {
-    let packet: MonitorSnapshot
+    let board: MonitorBoard
     let now: Date
-    let offline: Bool
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.horizontalSizeClass) private var horizontal
+    @State private var target: MonitorTarget?
+    @State private var setup = false
     @State private var channel: MonitorChannel?
     @State private var pending = true
-    @State private var target: MonitorTarget?
+
+    private var status: String {
+        switch board {
+        case .preview: return "未接入"
+        case .unavailable: return "连接中断"
+        case .eventsOnly: return "仅事件提醒"
+        case .connecting: return "连接中"
+        case let .active(packet, offline):
+            if offline || now >= packet.endsAt || now < packet.startsAt { return "等待更新" }
+            if packet.channels.contains(where: { !packet.current($0, now: now) }) { return "部分待核对" }
+            return packet.channels.count == MonitorChannel.allCases.count ? "已接入" : "部分接入"
+        }
+    }
 
     private var filter: MonitorChannel? {
-        guard let channel, packet.channels.contains(channel) else { return nil }
+        guard let channel, board.packet?.channels.contains(channel) == true else { return nil }
         return channel
     }
 
+    private var grid: [GridItem] {
+        let wide = horizontal == .regular && size <= .large
+        let columns = size >= .xxLarge ? 1 : wide ? 4 : 2
+        return Array(repeating: GridItem(.flexible(minimum: 0), spacing: DS.Space.xs), count: columns)
+    }
+
     var body: some View {
-        let visible = packet.orderedPasses(channel: filter, pending: pending)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(now >= packet.endsAt ? "上班次快照" : "本班运行", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.headline)
-                Spacer()
-                Text(packet.generatedAt, style: .time).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            header
+            LazyVGrid(columns: grid, spacing: DS.Space.xs) {
+                ForEach(MonitorChannel.allCases, id: \.self) { item in tile(item) }
             }
-            if offline || now >= packet.endsAt || now < packet.startsAt {
-                Label("等待更新 · 以下为上次记录", systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(DS.Palette.warning)
+            if case let .active(packet, offline) = board {
+                liveRows(packet, offline: offline)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: size.isAccessibilitySize ? 260 : 142), spacing: 8)], spacing: 8) {
-                ForEach(packet.channels, id: \.self) { item in tile(item) }
-            }
-            if let feed = packet.passes {
-                if offline || !feed.current(now) {
-                    Text("圈次清单待核对 · " + feed.asOf.monitorTime).font(.caption).foregroundStyle(DS.Palette.warning)
-                }
-                Picker("圈次范围", selection: $pending) {
-                    Text("待跟进").tag(true)
-                    Text(filter == nil ? "全部圈次" : "所有相关").tag(false)
-                }.pickerStyle(.segmented)
-                ForEach(visible.prefix(3)) { pass in
-                    Button {
-                        target = MonitorTarget(pass: pass.id)
-                    } label: {
-                        MonitorPassLine(packet: packet, pass: pass, channel: filter)
-                    }.buttonStyle(.plain)
-                    Divider()
-                }
-                if visible.isEmpty {
-                    Text(pending ? "本次记录中没有匹配的待跟进圈次" : "本次清单没有匹配的圈次")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-            } else {
-                Text("平台未提供圈次清单，可查看已授权记录。").font(.subheadline).foregroundStyle(.secondary)
-            }
-            Button {
-                target = MonitorTarget(filter: filter)
-            } label: {
-                HStack {
-                    Text(filter == nil ? "查看全部记录" : "查看该类记录")
-                    Spacer()
-                    if packet.channels.contains(where: { !packet.unlinked($0).isEmpty }) {
-                        Text("含未关联项").font(.footnote).foregroundStyle(DS.Palette.warning)
-                    }
-                    Image(systemName: "chevron.right").font(.caption.bold())
-                }.frame(minHeight: 44)
-            }.buttonStyle(.plain).foregroundStyle(DS.Palette.accent)
         }
-        .padding(15)
+        .padding(.horizontal, DS.Space.s)
+        .padding(.top, DS.Space.xxs)
+        .padding(.bottom, DS.Space.s)
         .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .sheet(item: $target) { destination in
-            OperationsSheet(shift: packet.shiftID, initial: destination)
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .strokeBorder(DS.Palette.rim, lineWidth: 0.5).allowsHitTesting(false))
+        .onChange(of: board.packet?.shiftID) { _ in
+            channel = nil
+            pending = true
+            target = nil
+        }
+        .sheet(item: $target) { OperationsSheet(initial: $0) }
+        .sheet(isPresented: $setup) {
+            NavigationStack {
+                DutyMonitorView(homeFeed: true)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { setup = false }
+                        }
+                    }
+            }
+        }
+    }
+
+    private var header: some View {
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xxs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+        return layout {
+            Text("运行监控").font(.headline).foregroundStyle(DS.Palette.textPrimary)
+            Text(status)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(board.offline ? DS.Palette.warning : DS.Palette.textSecondary)
+                .padding(.vertical, 4).padding(.horizontal, 8)
+                .background(DS.Palette.surfaceSunken, in: Capsule())
+                .accessibilityIdentifier("today.monitor.status")
+            if !size.isAccessibilitySize { Spacer(minLength: 0) }
+            Button {
+                setup = true
+            } label: {
+                HStack(spacing: DS.Space.xxs) {
+                    Text("接入设置").font(.subheadline.weight(.medium))
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(DS.Palette.accent)
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("today.monitor.settings")
+        }
+        .padding(.horizontal, DS.Space.xxs)
+    }
+
+    private func caption(_ item: MonitorChannel) -> String {
+        switch board {
+        case .connecting: return "等待平台响应"
+        case .unavailable: return "暂无可用数据"
+        case .eventsOnly: return "快照未接入"
+        case .preview, .active:
+            guard board.packet?.stamp(item) != nil else { return "未接入" }
+            guard let count = board.total(item, now: now) else { return "数据待核对" }
+            return (board.simulated ? "模拟 · " : "") + "\(count) " + item.unit
+        }
+    }
+
+    private func choose(_ item: MonitorChannel) {
+        guard let packet = board.packet else { setup = true; return }
+        if board.simulated || packet.passes == nil || packet.stamp(item) == nil || !packet.unlinked(item).isEmpty {
+            target = MonitorTarget(shift: packet.shiftID, filter: item)
+        } else {
+            channel = item == filter ? nil : item
+            pending = false
         }
     }
 
     private func tile(_ item: MonitorChannel) -> some View {
-        let count = offline ? nil : packet.total(item, now: now)
-        let selected = item == filter
-        return Button {
-            channel = selected ? nil : item
-            pending = false
-            if !selected && (packet.passes == nil || !packet.unlinked(item).isEmpty) {
-                target = MonitorTarget(filter: item)
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                Label(item.name, systemImage: selected ? "checkmark.circle.fill" : item.icon)
-                    .font(.subheadline.weight(.medium))
-                Text(count.map { "\($0) " + item.unit } ?? "数据待核对")
-                    .font(.subheadline.weight(.semibold)).monospacedDigit()
-                    .foregroundStyle(count == 0 ? Color.primary : DS.Palette.warning)
-                if let date = packet.stamp(item) {
-                    Text(date.monitorTime).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+        let selected = item == filter && !board.simulated
+        let detail = caption(item)
+        let warning = !board.simulated && (board.total(item, now: now) ?? 0) > 0
+        return Button { choose(item) } label: {
+            HStack(alignment: .center, spacing: DS.Space.xs) {
+                Image(systemName: selected ? "checkmark.circle.fill" : item.icon)
+                    .font(.title3.weight(.medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .frame(width: 23)
+                    .foregroundStyle(item.tint)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.name).font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.textPrimary)
+                    Text(detail).font(.caption.weight(.medium)).monospacedDigit()
+                        .foregroundStyle(warning ? DS.Palette.warning : DS.Palette.textSecondary)
+                    if !board.simulated, let date = board.packet?.stamp(item) {
+                        Text(date.monitorTime).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(DS.Palette.accent.opacity(selected ? 0.16 : 0.06), in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, DS.Space.xs)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+            .background(item.tint.opacity(selected ? 0.18 : 0.075), in: RoundedRectangle(cornerRadius: DS.Radius.m))
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel(item.name + "，" + status + "，" + detail)
+        .accessibilityHint(board.simulated ? "查看模拟数据" : (board.packet == nil ? "查看接入设置" : "核对这类记录"))
+        .accessibilityIdentifier("today.monitor." + item.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func liveRows(_ packet: MonitorSnapshot, offline: Bool) -> some View {
+        let visible = packet.orderedPasses(channel: filter, pending: pending)
+        let stale = offline || now >= packet.endsAt || now < packet.startsAt
+        Text((stale ? "上次记录 · 待更新  " : "本班快照  ") + packet.generatedAt.monitorTime)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(stale ? DS.Palette.warning : DS.Palette.textSecondary)
+            .accessibilityIdentifier("today.monitor.snapshot")
+        if let feed = packet.passes {
+            if stale || !feed.current(now) {
+                Text("圈次清单待核对 · " + feed.asOf.monitorTime).font(.caption).foregroundStyle(DS.Palette.warning)
+            }
+            Picker("圈次范围", selection: $pending) {
+                Text("待跟进").tag(true)
+                Text(filter == nil ? "全部圈次" : "所有相关").tag(false)
+            }.pickerStyle(.segmented)
+            ForEach(visible.prefix(3)) { pass in
+                Button {
+                    target = MonitorTarget(shift: packet.shiftID, pass: pass.id)
+                } label: {
+                    MonitorPassLine(packet: packet, pass: pass, channel: filter)
+                }.buttonStyle(.plain)
+                Divider()
+            }
+            if visible.isEmpty {
+                Text(pending ? "本次记录中没有匹配的待跟进圈次" : "本次清单没有匹配的圈次")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        } else {
+            Text("平台未提供圈次清单，可查看已授权记录。").font(.subheadline).foregroundStyle(.secondary)
+        }
+        Button {
+            target = MonitorTarget(shift: packet.shiftID, filter: filter)
+        } label: {
+            HStack {
+                Text(filter == nil ? "查看全部记录" : "查看该类记录")
+                Spacer()
+                if packet.channels.contains(where: { !packet.unlinked($0).isEmpty }) {
+                    Text("含未关联项").font(.footnote).foregroundStyle(DS.Palette.warning)
+                }
+                Image(systemName: "chevron.right").font(.caption.bold())
+            }.frame(minHeight: 44)
+        }.buttonStyle(.plain).foregroundStyle(DS.Palette.accent)
     }
 }
 
@@ -158,17 +273,31 @@ private struct MonitorPassLine: View {
     let pass: DutyOperations.Pass
     let channel: MonitorChannel?
 
-    var body: some View {
-        let items = (channel.map { [$0] } ?? packet.channels).compactMap { item -> String? in
-            let matches = packet.rows(item).filter { $0.links.contains(pass.id) }
-            guard !matches.isEmpty else { return nil }
-            let count = matches.filter(\.requiresAttention).count
-            if item == .uplinks {
-                let statuses = packet.uplinks?.rows.filter { $0.passID == pass.id }.map { $0.status.title } ?? []
-                return "上注 " + Set(statuses).sorted().joined(separator: "、")
-            }
-            return item.name + (count > 0 ? " \(count) 条待核对" : " · 有记录")
+    private func status(_ item: MonitorChannel) -> String? {
+        switch item {
+        case .telemetry:
+            let rows = packet.telemetry?.rows.filter { $0.passID == pass.id } ?? []
+            guard !rows.isEmpty else { return nil }
+            let open = rows.filter(\.requiresAttention)
+            if open.isEmpty { return "遥测异常已恢复" }
+            let urgent = open.contains { $0.level == .critical }
+            return "遥测 \(open.count) 条未恢复" + (urgent ? "（含紧急）" : "")
+        case .uplinks:
+            let states = packet.uplinks?.rows.filter { $0.passID == pass.id }.map { $0.status.title } ?? []
+            return states.isEmpty ? nil : "上注 " + Set(states).sorted().joined(separator: "、")
+        case .production:
+            let rows = packet.production?.rows.filter { $0.passIDs.contains(pass.id) } ?? []
+            guard !rows.isEmpty else { return nil }
+            let count = rows.filter(\.requiresAttention).count
+            return count > 0 ? "生产异常 \(count) 项" : "生产异常已恢复"
+        case .returns:
+            let states = packet.returns?.rows.filter { $0.passID == pass.id }.map { $0.status.title } ?? []
+            return states.isEmpty ? nil : "数传 " + Set(states).sorted().joined(separator: "、")
         }
+    }
+
+    var body: some View {
+        let items = (channel.map { [$0] } ?? packet.channels).compactMap { status($0) }
         HStack {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(pass.satellite) · \(pass.orbit) 圈").font(.headline)
@@ -184,7 +313,6 @@ private struct MonitorPassLine: View {
 
 private struct OperationsSheet: View {
     let shift: String
-    let initial: MonitorTarget
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var account: SatOpsAccount
     @Environment(\.scenePhase) private var phase
@@ -194,17 +322,36 @@ private struct OperationsSheet: View {
     @State private var selected: String?
     @State private var focused: MonitorChannel?
 
+    init(initial: MonitorTarget) {
+        shift = initial.shift
+        _focused = State(initialValue: initial.filter)
+        _selected = State(initialValue: initial.filter == nil ? initial.pass : "")
+    }
+
     var body: some View {
+        let board = link.board(store, visible: phase == .active && account.approvedWorkspace != nil)
         NavigationStack {
-            Group {
-                if phase == .active, account.approvedWorkspace != nil, link.active(for: store),
-                   let packet = link.operations, packet.shiftID == shift {
+            VStack(spacing: 0) {
+                if phase == .active, let packet = board.packet, packet.shiftID == shift {
+                    if board.simulated {
+                        HStack {
+                            Text("模拟数据")
+                                .font(.subheadline.weight(.semibold))
+                                .accessibilityIdentifier("today.monitor.demo")
+                            Spacer()
+                            Text("仅供预览 · 不会播报").font(.footnote)
+                        }
+                        .foregroundStyle(DS.Palette.textSecondary)
+                        .padding(.horizontal).padding(.vertical, 10)
+                        .background(DS.Palette.cardElevated)
+                    }
                     GeometryReader { geo in
                         let wide = geo.size.width >= 710 && !type.isAccessibilitySize
                         TimelineView(.everyMinute) { _ in
+                            let now = board.asOf(Date())
                             HStack(spacing: 0) {
                                 if wide || selected == nil {
-                                    index(packet)
+                                    index(packet, now: now, offline: board.offline)
                                         .frame(width: wide ? 285 : nil)
                                 }
                                 if wide { Divider() }
@@ -213,7 +360,8 @@ private struct OperationsSheet: View {
                                         Text("当前快照未包含该圈次，请返回清单。").padding()
                                     } else {
                                         ScrollView {
-                                            OperationsRecords(packet: packet, passID: selected, focused: focused, now: Date(), offline: link.failed)
+                                            OperationsRecords(packet: packet, passID: selected, focused: focused,
+                                                              now: now, offline: board.offline)
                                                 .padding()
                                         }.id(selected)
                                     }
@@ -229,21 +377,23 @@ private struct OperationsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if selected != nil { Button("圈次") { focused = nil; selected = nil } }
+                    if selected != nil {
+                        Button("圈次") { focused = nil; selected = nil }
+                            .accessibilityIdentifier("today.monitor.passes")
+                    }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { dismiss() }
+                        .accessibilityIdentifier("today.monitor.close")
+                }
             }
-        }
-        .onAppear {
-            focused = initial.filter
-            selected = initial.filter == nil ? initial.pass : ""
         }
         .privacySensitive()
     }
 
-    private func index(_ packet: MonitorSnapshot) -> some View {
+    private func index(_ packet: MonitorSnapshot, now: Date, offline: Bool) -> some View {
         List {
-            if link.failed || Date() >= packet.endsAt || packet.channels.contains(where: { !packet.current($0, now: Date()) }) {
+            if offline || packet.channels.contains(where: { !packet.current($0, now: now) }) {
                 Label("部分数据待核对", systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(DS.Palette.warning)
             }
@@ -253,10 +403,12 @@ private struct OperationsSheet: View {
                     ForEach(packet.orderedPasses(channel: nil, pending: false)) { pass in
                         Button { focused = nil; selected = pass.id } label: {
                             MonitorPassLine(packet: packet, pass: pass, channel: nil)
-                        }.buttonStyle(.plain)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(packet.version == 0 ? "today.monitor.pass." + pass.id : "today.monitor.pass")
                     }
                 } header: {
-                    Text("圈次清单 · " + feed.asOf.monitorTime)
+                    Text((feed.current(now) && !offline ? "圈次清单 · " : "清单待核对 · ") + feed.asOf.monitorTime)
                 }
             }
         }.listStyle(.plain)
@@ -331,9 +483,11 @@ private struct OperationsRecords: View {
                     Text("圈次清单待核对").font(.caption).foregroundStyle(DS.Palette.warning)
                 }
                 Text("\(pass.satellite) · \(pass.orbit) 圈 · \(pass.station)").font(.title3.bold())
+                    .accessibilityIdentifier("today.monitor.detail.pass")
                 Text("\(pass.start.monitorTime) — \(pass.end.monitorTime)").font(.subheadline.monospacedDigit())
             } else {
                 Text(focused?.name ?? "本班全部记录").font(.title3.bold())
+                    .accessibilityIdentifier("today.monitor.detail.title")
                 Text("\(packet.startsAt.monitorTime) — \(packet.endsAt.monitorTime)").font(.subheadline.monospacedDigit())
             }
             Picker("筛选记录", selection: $scope) {
@@ -341,7 +495,7 @@ private struct OperationsRecords: View {
                     if pass == nil || option != .unlinked { Text(option.rawValue).tag(option) }
                 }
             }.pickerStyle(.menu)
-            if channels.isEmpty { Text("本次未返回该类数据") }
+            if channels.isEmpty { Text("本次快照没有这一类数据。请核对平台授权范围和接口配置。").foregroundStyle(.secondary) }
             ForEach(channels, id: \.self) { item in
                 let records = self.records(item)
                 Divider()

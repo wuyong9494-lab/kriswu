@@ -349,13 +349,24 @@ enum NotificationService {
     }
 
     /// 登记过境前 N 分钟倒计时强提醒（最多 8 条，前缀 pass-upcoming-）。
-    static func scheduleUpcomingPassReminders(_ plan: [PlannedNotification], timeSensitive: Bool = true, calendar: Calendar = .app) async {
-        let existingIDs = await center.pendingNotificationRequests().map(\.identifier)
-            .filter { $0.hasPrefix("pass-upcoming-") }
-        if !existingIDs.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: existingIDs)
+    @MainActor
+    static func scheduleUpcomingPassReminders(_ passes: [UpcomingPass], leadMinutes: Int, timeSensitive: Bool = true,
+                                              calendar: Calendar = .app,
+                                              isCurrent: @MainActor () -> Bool = { true }) async {
+        let existing = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix("pass-upcoming-") }
+        guard isCurrent() else { return }
+        let pending = existing.map { request in
+            let matchingLevel = (request.content.interruptionLevel == .timeSensitive) == timeSensitive
+            let trigger = request.trigger as? UNCalendarNotificationTrigger
+            return DutyPassCoverage.Request(id: request.identifier, fire: matchingLevel ? trigger?.nextTriggerDate() : nil,
+                                            title: request.content.title, body: request.content.body)
         }
-        for n in plan {
+        let plan = DutyPassCoverage(passes, lead: leadMinutes, enabled: true, authorized: true,
+                                    pending: pending, now: Date(), calendar: calendar)
+        if !plan.removals.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: plan.removals)
+        }
+        for n in plan.additions {
             let content = UNMutableNotificationContent()
             content.title = n.title
             content.body = n.body
@@ -372,6 +383,13 @@ enum NotificationService {
                 content: content,
                 trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
             ))
+            if !isCurrent() {
+                // A batch edit or account change raced the await. The caller
+                // serializes the replacement, so these slots still belong to us.
+                let ids = existing.map(\.identifier) + plan.additions.map(\.id)
+                center.removePendingNotificationRequests(withIdentifiers: ids)
+                return
+            }
         }
     }
 

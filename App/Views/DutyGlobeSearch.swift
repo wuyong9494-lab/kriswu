@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DutyOrbitTool: String, Identifiable {
-    case forward, reverse, samples, paste, elements, jilin, tle, places, weather
+    case forward, reverse, samples, paste, elements, jilin, tle, places, weather, sky
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -11,7 +11,8 @@ enum DutyOrbitTool: String, Identifiable {
         case .paste: return "粘贴星历"
         case .elements: return "手输六根数"
         case .jilin: return "吉林一号"
-        case .tle: return "导入 TLE"
+        case .tle: return "导入轨道根数"
+        case .sky: return "天空视图"
         case .places: return "查地点"
         case .weather: return "点位云量"
         }
@@ -23,6 +24,15 @@ struct DutyOrbitResult {
     let query: String
     let minimum: Double
     let report: DutyGlobeAccess.Report
+    // Retain exactly what was calculated for “改条件”, never a later map selection.
+    struct Criteria {
+        let name, station, lat, lon, height: String
+        let subset: Set<String>
+        let batch: Bool
+        let start, end: Date
+        let target: DutyGlobe.Station?
+    }
+    let criteria: Criteria
 }
 
 extension DutyGlobe.Point {
@@ -67,19 +77,25 @@ struct DutyGlobeSearch: View {
         self.mode = mode
         self.data = data
         self.source = source
-        self.target = target
+        let previous = resume && last.wrappedValue?.mode == mode ? last.wrappedValue : nil
+        let saved = previous?.criteria
+        self.target = saved == nil ? target : saved?.target
         self.replay = replay
         _last = last
-        _subset = State(initialValue: Set(data.tracks.map(\.name)))
-        _showReport = State(initialValue: resume)
-        _name = State(initialValue: data.tracks.contains { $0.id == selected } ? selected : data.tracks.first?.id ?? "")
+        _subset = State(initialValue: saved?.subset ?? Set(data.tracks.map(\.name)))
+        _batch = State(initialValue: saved?.batch ?? false)
+        _stationName = State(initialValue: saved?.station ?? "")
+        _showReport = State(initialValue: previous != nil)
+        let active = data.tracks.contains { $0.id == selected } ? selected : data.tracks.first?.id ?? ""
+        _name = State(initialValue: saved?.name ?? active)
         let first = data.interval?.lowerBound ?? time
-        _start = State(initialValue: first)
-        _end = State(initialValue: min(first.addingTimeInterval(86400 * 7), data.interval?.upperBound ?? first.addingTimeInterval(86400)))
-        _threshold = State(initialValue: minimum)
-        _lat = State(initialValue: target.map { String($0.point.latitude) } ?? "")
-        _lon = State(initialValue: target.map { String($0.point.longitude) } ?? "")
-        _height = State(initialValue: target.map { String($0.point.altitude * 1000) } ?? "0")
+        let lastDate = min(first.addingTimeInterval(86400 * 7), data.interval?.upperBound ?? first.addingTimeInterval(86400))
+        _start = State(initialValue: saved?.start ?? first)
+        _end = State(initialValue: saved?.end ?? lastDate)
+        _threshold = State(initialValue: previous?.minimum ?? minimum)
+        _lat = State(initialValue: saved?.lat ?? target.map { String($0.point.latitude) } ?? "")
+        _lon = State(initialValue: saved?.lon ?? target.map { String($0.point.longitude) } ?? "")
+        _height = State(initialValue: saved?.height ?? target.map { String($0.point.altitude * 1000) } ?? "0")
     }
 
     private var stations: [DutyGlobe.Station] {
@@ -257,6 +273,8 @@ struct DutyGlobeSearch: View {
             return
         }
         let span = start...end
+        let criteria = DutyOrbitResult.Criteria(name: name, station: stationName, lat: lat, lon: lon, height: height,
+                                                subset: subset, batch: batch, start: start, end: end, target: target)
         let angle = threshold
         let worker = Task.detached(priority: .userInitiated) {
             try DutyGlobeAccess.solve(tracks: tracks, stations: sites, interval: span, minimum: angle)
@@ -267,7 +285,7 @@ struct DutyGlobeSearch: View {
             let name = tracks.count == 1 ? tracks[0].name : "\(tracks.count) 颗卫星"
             let scope = mode == .forward ? "\(name) · \(sites.count) 个点位" : "\(sites[0].point.orbitLabel) · \(tracks.count) 颗"
             let title = "\(source)　\(scope)\n\(orbitDate(start)) – \(orbitDate(end))"
-            last = .init(mode: mode, query: title, minimum: angle, report: report)
+            last = .init(mode: mode, query: title, minimum: angle, report: report, criteria: criteria)
             showReport = true
         } catch {
             if !Task.isCancelled, id == request { failure = error.localizedDescription }

@@ -34,7 +34,9 @@ final class DutyPlaceLayer: UIView {
         let cutoff = 1 / height + 0.008
         let maxRank = height < 1.22 ? 6 : height < 1.55 ? 5 : height < 2.4 ? 4 : height < 4 ? 3 : 1
         var occupied = [CGRect]()
-        let limit = min(40, max(8, Int(bounds.width * bounds.height / 7000)))
+        // Keep the overview legible; major cities reappear as the user zooms.
+        let areaPerLabel: CGFloat = height > 2.4 ? 15_000 : 8_500
+        let limit = min(36, max(5, Int(bounds.width * bounds.height / areaPerLabel)))
         for mark in Self.marks {
             guard mark.place.rank <= maxRank, occupied.count < limit else { break }
             guard normal.dot(mark.n) > cutoff else { continue }

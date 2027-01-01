@@ -87,7 +87,7 @@ extension AppStore {
     }
 
     // Serialize edits, clear, sign-out and full reschedules. The notification
-    // service replaces all pass IDs, so concurrent writes could revive old ones.
+    // service reuses pass IDs, so concurrent writes could revive old ones.
     private static var passScheduleTask: Task<Void, Never>?
     private static var passScheduleRequested = false
 
@@ -108,7 +108,7 @@ extension AppStore {
     private func schedulePassBatchOnce() async {
         guard settings.passUpcomingReminder, !Self.isDemo, role != .manager,
               !AppAccountManager.shared.isExternalRestricted else {
-            await NotificationService.scheduleUpcomingPassReminders([], calendar: .app)
+            await NotificationService.scheduleUpcomingPassReminders([], leadMinutes: 0, calendar: .app)
             return
         }
         let now = Date()
@@ -118,18 +118,16 @@ extension AppStore {
             referenceDate: now,
             calendar: .app
         )
-        let planned = NotificationPlanner.planUpcomingPassReminders(
-            passes: passes,
-            leadMinutes: settings.passUpcomingLeadMinutes,
-            now: Date(),
-            maxCount: 8,
-            calendar: .app
-        )
+        let lead = settings.passUpcomingLeadMinutes
+        let sensitive = settings.dutyTimeSensitive
         await NotificationService.scheduleUpcomingPassReminders(
-            planned,
-            timeSensitive: settings.dutyTimeSensitive,
-            calendar: .app
-        )
+            passes, leadMinutes: lead, timeSensitive: sensitive, calendar: .app
+        ) {
+            self.settings.passUpcomingReminder && self.settings.passUpcomingLeadMinutes == lead &&
+            self.settings.dutyTimeSensitive == sensitive && self.role != .manager &&
+            !AppAccountManager.shared.isExternalRestricted &&
+            source == DutyExecutionSource.active(self, now: Date())?.stamp
+        }
         if source != DutyExecutionSource.active(self, now: Date())?.stamp {
             Self.passScheduleRequested = true
         }

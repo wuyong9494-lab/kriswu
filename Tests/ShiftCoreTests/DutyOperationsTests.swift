@@ -131,4 +131,57 @@ final class DutyOperationsTests: XCTestCase {
         XCTAssertThrowsError(try packet(["returns":source([receipt("X","late")])]))
         XCTAssertThrowsError(try packet(["returns":source([receipt("X","complete")])]))
     }
+
+    func testDashboardShowsFourFrozenExamplesOnlyWhenDisconnected() throws {
+        let idle = Feed.Dashboard(running: false, authorized: false, failed: false, received: false, packet: nil)
+        XCTAssertTrue(idle.simulated)
+        let sample = try XCTUnwrap(idle.packet)
+        XCTAssertEqual(sample.channels, Feed.Channel.allCases)
+        XCTAssertEqual(Feed.Channel.allCases.map { idle.total($0, now: .distantFuture) }, [2, 1, 1, 1])
+        XCTAssertEqual(sample.orderedPasses(channel: nil, pending: false).map(\.id), ["SIM-01", "SIM-02", "SIM-03"])
+        XCTAssertEqual(sample.orderedPasses(channel: .production, pending: false).map(\.id), ["SIM-01", "SIM-02"])
+        XCTAssertTrue(sample.channels.allSatisfy { sample.unlinked($0).isEmpty })
+        XCTAssertTrue(sample.channels.allSatisfy { sample.rows($0).allSatisfy(\.valid) })
+        var ledger = DutyMonitor.Ledger()
+        XCTAssertNil(try sample.announcements(now: sample.generatedAt, ledger: &ledger))
+        XCTAssertEqual(ledger, DutyMonitor.Ledger())
+        XCTAssertThrowsError(try packet(["shiftID": sample.shiftID, "telemetry": source([])]))
+        XCTAssertThrowsError(try packet(["version": sample.version, "returns": source([])]))
+    }
+
+    func testDashboardCannotMixExamplesWithLivePartialOrStaleResponses() throws {
+        let data = try packet(["telemetry": source([alarm()]), "production": source([]),
+                               "returns": source([], -121)])
+        let board = Feed.Dashboard(running: true, authorized: true, failed: false, received: true, packet: data)
+        XCTAssertFalse(board.simulated)
+        XCTAssertEqual(board.packet, data)
+        XCTAssertEqual(board.total(.telemetry, now: now), 1)
+        XCTAssertNil(board.total(.uplinks, now: now))
+        XCTAssertEqual(board.total(.production, now: now), 0)
+        XCTAssertNil(board.total(.returns, now: now))
+        XCTAssertNil(board.total(.telemetry, now: now.addingTimeInterval(121)))
+        let failed = Feed.Dashboard(running: true, authorized: true, failed: true, received: true, packet: data)
+        XCTAssertEqual(failed.packet, data)
+        XCTAssertFalse(failed.simulated)
+        XCTAssertTrue(failed.offline)
+        XCTAssertTrue(Feed.Channel.allCases.allSatisfy { failed.total($0, now: now) == nil })
+    }
+
+    func testDashboardDoesNotExposePacketsDuringConnectionFailureOrAccountChanges() throws {
+        let data = try packet(["telemetry": source([alarm()])])
+        let connecting = Feed.Dashboard(running: true, authorized: true, failed: false, received: false, packet: nil)
+        let v1 = Feed.Dashboard(running: true, authorized: true, failed: false, received: true, packet: nil)
+        let revoked = Feed.Dashboard(running: true, authorized: false, failed: false, received: true, packet: data)
+        let failed = Feed.Dashboard(running: false, authorized: false, failed: true, received: false, packet: data)
+        let wrong = Feed.Dashboard(running: true, authorized: true, failed: false, received: true, packet: Feed.example)
+        XCTAssertEqual(connecting, .connecting)
+        XCTAssertEqual(v1, .eventsOnly)
+        for board in [connecting, v1, revoked, failed, wrong] {
+            XCTAssertFalse(board.simulated)
+            XCTAssertNil(board.packet)
+        }
+        let stopped = Feed.Dashboard(running: false, authorized: false, failed: false, received: false, packet: data)
+        XCTAssertEqual(stopped.packet, Feed.example)
+        XCTAssertNotEqual(stopped.packet?.shiftID, data.shiftID)
+    }
 }

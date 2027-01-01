@@ -15,6 +15,10 @@ struct DutyMonitorView: View {
     @FocusState private var editing: Field?
     private enum Field { case url, token }
 
+    init(homeFeed: Bool = false) {
+        _shiftFeed = State(initialValue: homeFeed)
+    }
+
     private var authorized: Bool { DutyMonitorSession.grant(store) != nil }
 
     var body: some View {
@@ -85,7 +89,7 @@ struct DutyMonitorView: View {
             Section {
                 DisclosureGroup("接口要求") {
                     Text("HTTPS GET，返回版本 1 的 JSON 事件窗口。需提供生成时间、事件编号、版本、级别、状态、发生时间及代号。")
-                    Text("首页需要单位批准的版本 2 本班快照，按权限显示遥测、上注、生产和回传。仅有版本 1 事件时无法查看全部圈次。")
+                    Text("首页未接入时仅展示本机模拟数据，不会触发播报。选择单位批准的版本 2 本班快照并连接后，四项切换为平台数据，未授权项仍显示未接入。仅有版本 1 事件时无法查看全部圈次。")
                     Text("只有平台明确返回恢复状态才播报恢复。重复、过期或无效的事件不播报，连续异常会合并提醒。")
                 }
             }

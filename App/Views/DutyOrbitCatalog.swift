@@ -1,82 +1,23 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private final class OrbitNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
-/// This cache contains only the response to a fixed public GET. Selections,
-/// local TLEs, station names, coordinates and time ranges never enter it.
-private actor DutyJilinSource {
-    static let shared = DutyJilinSource()
-    private var cached: DutySatelliteCatalog.Snapshot?
-    private var retryAfter = Date.distantPast
-    private var file: URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("DutyJilinPublic-v1.tle")
-    }
-
-    func stored() -> DutySatelliteCatalog.Snapshot? {
-        if let cached { return cached }
-        guard let file, let info = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-              let date = info.contentModificationDate, date <= Date(),
-              let count = info.fileSize, count <= DutySatelliteCatalog.maximumBytes,
-              let bytes = try? Data(contentsOf: file) else { return nil }
-        cached = try? DutySatelliteCatalog.parse(bytes, publicOnly: true, received: date)
-        return cached
-    }
-
-    func fetch() async throws -> DutySatelliteCatalog.Snapshot {
-        if let cache = stored(), cache.fresh(at: Date()) { return cache }
-        guard Date() >= retryAfter, let url = URL(string: DutySatelliteCatalog.publicURL) else {
-            throw DutySatelliteCatalog.Issue.limited
-        }
-        retryAfter = Date().addingTimeInterval(15)
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.urlCache = nil
-        config.urlCredentialStorage = nil
-        config.timeoutIntervalForResource = 20
-        config.timeoutIntervalForRequest = 12
-        config.waitsForConnectivity = false
-        let session = URLSession(configuration: config, delegate: OrbitNoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        var request = URLRequest(url: url)
-        request.setValue("text/plain", forHTTPHeaderField: "Accept")
-        request.setValue("DutyOrbitCatalog/1.0", forHTTPHeaderField: "User-Agent")
-        let (stream, raw) = try await session.bytes(for: request)
-        guard let http = raw as? HTTPURLResponse, http.url == url else { throw DutySatelliteCatalog.Issue.offline }
-        if http.statusCode == 429 {
-            retryAfter = Date().addingTimeInterval(DutySatelliteCatalog.refreshInterval)
-            throw DutySatelliteCatalog.Issue.limited
-        }
-        guard http.statusCode == 200 else { throw DutySatelliteCatalog.Issue.offline }
-        guard http.expectedContentLength <= DutySatelliteCatalog.maximumBytes else { throw DutySatelliteCatalog.Issue.oversize }
-        var bytes = Data()
-        for try await byte in stream {
-            guard bytes.count < DutySatelliteCatalog.maximumBytes else { throw DutySatelliteCatalog.Issue.oversize }
-            bytes.append(byte)
-        }
-        let snapshot = try DutySatelliteCatalog.parse(bytes, publicOnly: true, received: Date())
-        guard snapshot.items.contains(where: { !$0.provisional }) else { throw DutySatelliteCatalog.Issue.invalid }
-        try Task.checkCancellation()
-        cached = snapshot
-        if let file { try? bytes.write(to: file, options: .atomic) }
-        return snapshot
-    }
-}
-
 @MainActor
 struct DutyOrbitCatalog: View {
     typealias Entry = DutySatelliteCatalog.Entry
     typealias Snapshot = DutySatelliteCatalog.Snapshot
+    typealias Origin = DutySatelliteCatalog.Origin
     let online: Bool
-    let apply: (DutyGlobe.Dataset, [String: Date]) -> Void
+    let apply: (DutyGlobe.Dataset, [String: Date], Origin) -> Void
+    @State private var origin: Origin
+    @State private var cached = false
+    @State private var pausedUntil: Date?
+
+    init(online: Bool, apply: @escaping (DutyGlobe.Dataset, [String: Date], Origin) -> Void) {
+        self.online = online
+        self.apply = apply
+        _origin = State(initialValue: online ? .celesTrak : .local)
+    }
+
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var bookmarks: DutyOrbitBookmarks
     @State private var data: Snapshot?
@@ -96,34 +37,31 @@ struct DutyOrbitCatalog: View {
     private var entries: [Entry] { data?.items ?? [] }
     private var filtered: [Entry] { entries.filter { $0.matches(search) } }
     private var chosen: [Entry] { entries.filter { selected.contains($0.id) } }
+    private var invalidSelection: Bool { chosen.contains { !$0.eligible(start) } || selected.count > 256 }
+    private var isPublic: Bool { origin != .local }
 
     var body: some View {
         NavigationStack {
             List {
-                if !online {
-                    Section {
-                        Button { importing = true } label: { Label("从文件导入 TLE", systemImage: "doc.badge.plus") }
-                        PasteButton(payloadType: String.self) { values in paste = values.first }
-                    } footer: {
-                        Text("接受名称加两行根数，或直接粘贴 1、2 两行。多颗卫星可连续排列。仅在本机处理近地轨道。")
-                    }
-                }
-                if online { source }
+                if online { sourcePicker }
+                if isPublic { source }
+                if !isPublic || (failed != nil && data == nil) { localImport }
                 if let data {
                     controls(data)
                     let list = filtered
                     if list.isEmpty { Text("没有匹配的卫星，试试 NORAD 编号。") }
-                    if online && bookmarks.enabled {
+                    if isPublic && bookmarks.enabled {
                         group(list.filter { !$0.provisional && bookmarks.contains("norad." + $0.id) }, title: "常用卫星")
                     }
-                    group(list.filter { !$0.provisional && (!online || !bookmarks.contains("norad." + $0.id)) }, title: online ? "吉林一号" : "文件内卫星")
+                    group(list.filter { !$0.provisional && (!isPublic || !bookmarks.contains("norad." + $0.id)) }, title: isPublic ? "吉林一号" : "文件内卫星")
                     group(list.filter(\.provisional), title: "待核对 · 仅有临时名称")
                 }
+                if origin == .satNOGS { attribution }
             }
             .appList()
             .disabled(processing)
             .searchable(text: $search, prompt: "名称、中文或 NORAD 编号")
-            .navigationTitle(online ? "吉林一号卫星" : "导入两行根数")
+            .navigationTitle(isPublic ? "吉林一号卫星" : "导入轨道根数")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
             .safeAreaInset(edge: .bottom) {
@@ -136,12 +74,12 @@ struct DutyOrbitCatalog: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("duty.catalog.apply")
-                    .disabled(selected.isEmpty || loading)
+                    .disabled(!processing && (selected.isEmpty || loading || invalidSelection))
                     .padding(.horizontal).padding(.vertical, 8).background(.ultraThinMaterial)
                 }
             }
         }
-        .task(id: update) { if online { await refresh() } }
+        .task(id: update) { if isPublic { await refresh() } }
         .task(id: pending) { if let pending { await readFile(pending) } }
         .task(id: paste) { if let paste { await loadLocal(Data(paste.utf8.prefix(DutySatelliteCatalog.maximumBytes + 1))); self.paste = nil } }
         .task(id: processing) { if processing { await generate() } }
@@ -160,9 +98,18 @@ struct DutyOrbitCatalog: View {
                         LabeledContent("NORAD", value: item.id)
                         LabeledContent("历元 UTC", value: item.epoch.ISO8601Format())
                     }
-                    Section("TLE 原文") {
-                        Text(item.line1 + "\n" + item.line2).font(.footnote.monospaced()).textSelection(.enabled)
+                    if let converted = item.convertedTLE {
+                        Section("两行码 · 由 OMM 转换") {
+                            Text(converted).font(.footnote.monospaced()).textSelection(.enabled)
+                        }
+                    } else if item.format == "OMM CSV" {
+                        Text("此记录无法完整写入传统两行码，使用下方 OMM 原文。").font(.footnote)
                     }
+                    Section(item.format + " 原文") {
+                        Text(item.original).font(.footnote.monospaced()).textSelection(.enabled)
+                    }
+                    if origin == .satNOGS { attribution }
+
                 }.appList().navigationTitle("轨道根数").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { detail = nil } } }
             }
@@ -170,35 +117,103 @@ struct DutyOrbitCatalog: View {
         .privacySensitive()
     }
 
-    private var source: some View {
+    private var sourcePicker: some View {
+        Picker("根数来源", selection: Binding(get: { origin }, set: change)) {
+            Text("CelesTrak").tag(Origin.celesTrak)
+            Text("SatNOGS").tag(Origin.satNOGS)
+            Text("本机").tag(Origin.local)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("duty.catalog.source")
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+        .listRowBackground(Color.clear)
+    }
+
+    private func change(_ next: Origin) {
+        guard next != origin else { return }
+        data = nil
+        selected.removeAll()
+        failed = nil
+        loading = false
+        pausedUntil = nil
+        search = ""
+        origin = next
+        update += 1
+    }
+
+    private var localImport: some View {
         Section {
-            if loading {
-                ProgressView("查询 CelesTrak")
-            }
-            if let failed {
-                Text(failed).foregroundStyle(DS.Palette.warning)
-                Button("重新查询") { update += 1 }.disabled(loading)
-            }
-            if let data {
-                Label(data.fresh(at: Date()) ? "CelesTrak · 公开目录" : "上次成功的公开目录", systemImage: "globe")
-                    .font(.headline)
-                Text("获取于 " + data.received.formatted(date: .abbreviated, time: .standard))
-                    .font(.footnote).foregroundStyle(.secondary)
+            Button { importing = true } label: {
+                Label("导入 TLE 或 OMM CSV", systemImage: "doc.badge.plus")
+            }.accessibilityIdentifier("duty.catalog.import")
+            PasteButton(payloadType: String.self) { values in paste = values.first }
+                .accessibilityIdentifier("duty.catalog.paste")
+        } footer: {
+            Text("支持多组两行码，也可导入带表头的 GP CSV。文件和粘贴内容仅在本机处理。")
+        }
+    }
+
+    @ViewBuilder private var attribution: some View {
+        Section {
+            if let about = URL(string: "https://db.satnogs.org/about/"),
+               let terms = URL(string: "https://creativecommons.org/licenses/by-sa/4.0/") {
+                Link("SatNOGS DB · 来源与说明", destination: about)
+                Link("CC BY-SA 4.0 · 许可", destination: terms)
             }
         } footer: {
-            Text("按 JILIN 查询，每两小时内复用公开结果。目录可能缺少别名或未公布的卫星。仅下载公开根数，不发送工作台或站点资料。")
+            Text("仅筛选吉林一号并翻译名称，保留两行根数原文。目录覆盖部分卫星。")
+        }
+    }
+
+    @ViewBuilder private var source: some View {
+        Section {
+            if loading { ProgressView("查询 " + origin.rawValue) }
+            if let failed {
+                Label(failed, systemImage: "exclamationmark.triangle").font(.subheadline)
+                    .foregroundStyle(DS.Palette.warning)
+                Button(origin == .celesTrak ? "改用 SatNOGS · 部分卫星" : "返回 CelesTrak") {
+                    change(origin == .celesTrak ? .satNOGS : .celesTrak)
+                }.accessibilityIdentifier("duty.catalog.switch")
+            }
+            if let data {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(cached ? "上次成功的目录" : "已获取公开目录", systemImage: cached ? "clock" : "checkmark.circle")
+                        .font(.subheadline.weight(.semibold))
+                    Text(origin.rawValue + " · " + data.received.formatted(date: .abbreviated, time: .standard))
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                }.accessibilityIdentifier("duty.catalog.timestamp")
+            }
+            if !loading, failed != nil || cached {
+                TimelineView(.everyMinute) { context in
+                    let next = pausedUntil ?? data?.received.addingTimeInterval(DutySatelliteCatalog.refreshInterval)
+                    if let next, next > context.date {
+                        Text("可刷新时间 · " + next.formatted(date: .abbreviated, time: .shortened))
+                            .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    } else {
+                        Button("重新查询") { update += 1 }.accessibilityIdentifier("duty.catalog.retry")
+                    }
+                }
+            }
+        } footer: {
+            Text(origin == .celesTrak
+                ? "主源使用 OMM CSV，支持六位编号。两小时内复用缓存。若连接失败，可手动切换 SatNOGS 查看两行码。"
+                : "SatNOGS 提供部分卫星两行码，根数每两小时最多下载一次。搜索和筛选均在本机。")
         }
     }
 
     private func controls(_ snapshot: Snapshot) -> some View {
         Section {
             DatePicker("预报起点", selection: $start)
-            LabeledContent("有效根数", value: "\(snapshot.items.count) 颗")
+            LabeledContent("可算 24 小时", value: "\(snapshot.usable(at: start).count) / \(snapshot.items.filter { !$0.provisional }.count) 颗已命名")
+            if invalidSelection {
+                Text(selected.count > 256 ? "最多选择 256 颗卫星。" : "所选根数已超出范围，请调整起点或取消选择。")
+                    .foregroundStyle(DS.Palette.warning)
+            }
             if snapshot.rejected > 0 { Text("未识别或校验失败 \(snapshot.rejected) 项").foregroundStyle(DS.Palette.warning) }
             let available = filtered.filter { !$0.provisional && $0.eligible(start) }
             Button(search.isEmpty ? "选择全部已命名卫星（\(available.count)）" : "选择匹配的已命名卫星（\(available.count)）") {
                 selected = Set(available.map(\.id))
-            }.disabled(available.isEmpty)
+            }.disabled(available.isEmpty || available.count > 256)
             if !selected.isEmpty { Button("清空选择") { selected.removeAll() } }
         } footer: {
             Text("本机时间。使用 SGP4 预报近地轨道，距离根数历元越远误差越大。仅允许历元前后 7 天内的完整 24 小时时段。")
@@ -224,8 +239,11 @@ struct DutyOrbitCatalog: View {
                                 }
                                 Spacer(minLength: 0)
                             }.frame(minHeight: 48).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selected.contains(item.id) ? .isSelected : [])
-                        if online && !item.provisional {
+                        }.buttonStyle(.plain)
+                            .disabled(!item.eligible(start) && !selected.contains(item.id))
+                            .accessibilityAddTraits(selected.contains(item.id) ? .isSelected : [])
+                            .accessibilityIdentifier("duty.catalog.satellite." + item.id)
+                        if isPublic && !item.provisional {
                             DutyOrbitStar(id: "norad." + item.id, name: item.display)
                         }
                         Button { detail = item } label: { Image(systemName: "info.circle").frame(width: 44, height: 44) }
@@ -237,17 +255,28 @@ struct DutyOrbitCatalog: View {
     }
 
     private func refresh() async {
+        let revision = update, feed = origin
         loading = true
         failed = nil
-        defer { loading = false }
-        data = await DutyJilinSource.shared.stored()
+        pausedUntil = nil
+        defer { if revision == update { loading = false } }
+        let previous = await DutyJilinSource.shared.stored(feed)
+        guard !Task.isCancelled, revision == update else { return }
+        data = previous
+        cached = true
         do {
-            let result = try await DutyJilinSource.shared.fetch()
-            guard !Task.isCancelled else { return }
+            let result = try await DutyJilinSource.shared.fetch(feed)
+            guard !Task.isCancelled, revision == update else { return }
+            cached = result.received == previous?.received
             data = result
             selected.formIntersection(result.items.map(\.id))
+        } catch let pause as DutyJilinSource.Pause {
+            guard !Task.isCancelled, revision == update else { return }
+            failed = pause.localizedDescription
+            pausedUntil = pause.until
         } catch {
-            if !Task.isCancelled { failed = (error as? DutySatelliteCatalog.Issue ?? .offline).localizedDescription }
+            guard !Task.isCancelled, revision == update else { return }
+            failed = (error as? DutySatelliteCatalog.Issue ?? .offline).localizedDescription
         }
     }
 
@@ -265,7 +294,7 @@ struct DutyOrbitCatalog: View {
                 return try handle.read(upToCount: DutySatelliteCatalog.maximumBytes + 1) ?? Data()
             }.value
             await loadLocal(bytes)
-        } catch { if !Task.isCancelled { failure = "请检查所选 TLE 文件是否可读。" } }
+        } catch { if !Task.isCancelled { failure = "请检查所选根数文件是否可读。" } }
     }
 
     private func loadLocal(_ bytes: Data) async {
@@ -274,9 +303,11 @@ struct DutyOrbitCatalog: View {
                 try DutySatelliteCatalog.parse(bytes, publicOnly: false, received: Date())
             }.value
             guard !Task.isCancelled else { return }
+            change(.local)
+            search = ""
             data = result
             selected = result.items.count == 1 ? [result.items[0].id] : []
-            if let first = result.items.first, !first.eligible(start) { start = first.epoch }
+            if let first = result.items.first, result.items.count == 1, !first.eligible(start) { start = first.epoch }
         } catch {
             if !Task.isCancelled { failure = error.localizedDescription }
         }
@@ -289,7 +320,7 @@ struct DutyOrbitCatalog: View {
         do {
             let dataset = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
             guard !Task.isCancelled else { return }
-            apply(dataset, Dictionary(uniqueKeysWithValues: group.map { ($0.id, $0.epoch) }))
+            apply(dataset, Dictionary(uniqueKeysWithValues: group.map { ($0.id, $0.epoch) }), origin)
             dismiss()
         } catch { if !Task.isCancelled { failure = error.localizedDescription } }
     }

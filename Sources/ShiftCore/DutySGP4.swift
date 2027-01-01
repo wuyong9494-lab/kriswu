@@ -14,7 +14,7 @@ struct DutySGP4: Sendable {
         case epoch = "TLE 历元无效，请核对年份和年内日序。"
         case elements = "TLE 轨道根数超出有效范围。"
         case deepSpace = "轨道周期达到 225 分钟，当前仅支持近地 SGP4，暂不支持深空轨道。"
-        case propagation = "SGP4 推算失败，轨道可能已衰减，请更新 TLE 或缩短推算时间。"
+        case propagation = "SGP4 推算失败，轨道可能已衰减，请更新根数或缩短推算时间。"
         var errorDescription: String? { rawValue }
     }
 
@@ -36,7 +36,19 @@ struct DutySGP4: Sendable {
     }
 
     init(line1: String, line2: String) throws {
-        let elements = try Elements(line1, line2)
+        try self.init(Elements(line1, line2))
+    }
+
+    /// OMM carries full catalog numbers and UTC epochs. Keep the original precision
+    /// instead of packing the elements into a five-column, two-digit-year TLE.
+    init(ommID: String, epoch: Date, bstar: Double, inclination: Double, node: Double,
+         eccentricity: Double, perigee: Double, anomaly: Double, meanMotion: Double) throws {
+        try self.init(Elements(ommID: ommID, epoch: epoch, bstar: bstar, inclination: inclination,
+                               node: node, eccentricity: eccentricity, perigee: perigee,
+                               anomaly: anomaly, meanMotion: meanMotion))
+    }
+
+    private init(_ elements: Elements) throws {
         tle = elements
         epoch = elements.epoch
         catalogID = elements.id
@@ -189,6 +201,26 @@ private extension DutySGP4 {
         let id: String
         let epoch: Date
         let bstar, inclination, node, eccentricity, perigee, anomaly, motion: Double
+
+        init(ommID: String, epoch: Date, bstar: Double, inclination: Double, node: Double,
+             eccentricity: Double, perigee: Double, anomaly: Double, meanMotion: Double) throws {
+            guard (1...9).contains(ommID.utf8.count), ommID.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let number = Int(ommID), number > 0 else { throw Problem.identity }
+            guard epoch.timeIntervalSince1970.isFinite, abs(bstar) < 1e9, (0...180).contains(inclination),
+                  (0..<360).contains(node), (0..<1).contains(eccentricity), (0..<360).contains(perigee),
+                  (0..<360).contains(anomaly), meanMotion > 0, meanMotion <= 18 else { throw Problem.elements }
+            // Keep existing favorites and leading zeroes for legacy catalog numbers.
+            id = String(format: "%05d", number)
+            self.epoch = epoch
+            self.bstar = bstar
+            let radians = Double.pi / 180
+            self.inclination = inclination * radians
+            self.node = node * radians
+            self.eccentricity = eccentricity
+            self.perigee = perigee * radians
+            self.anomaly = anomaly * radians
+            motion = meanMotion * 2 * .pi / 1440
+        }
 
         init(_ line1: String, _ line2: String) throws {
             let a = try Self.checked(line1, number: "1")
