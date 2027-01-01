@@ -37,7 +37,7 @@ on:
         required: false
         default: ''
       suites:
-        description: JSON array of suites. Use release for focused checks, typecheck for unsigned compilation, selected-pair with just the iPhone family to reuse one build on iPad
+        description: JSON array of suites. Use release for focused checks, typecheck for unsigned compilation, device-link for an unsigned device archive, selected-pair with just the iPhone family to reuse one build on iPad
         required: false
         default: '["chat","navigation","tools","games","directory","appearance"]'
 
@@ -168,8 +168,11 @@ jobs:
       - name: Check app types with iOS SDK without signing
         if: matrix.suite == 'typecheck'
         run: python3 -I -B scripts/yong_check_ios.py
+      - name: Check the unsigned Testing archive for a physical device
+        if: matrix.suite == 'device-link'
+        run: python3 -I -B scripts/yong_link_ios.py
       - name: Run focused WuMind recovery, editing and chat checks
-        if: matrix.suite != 'typecheck'
+        if: matrix.suite != 'typecheck' && matrix.suite != 'device-link'
         run: |
           set -euo pipefail
           if [[ "$FLAGSHIP_PUSH" == true ]]; then
