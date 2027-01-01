@@ -38,6 +38,22 @@ final class DutySkyPlotTests: XCTestCase {
         XCTAssertEqual(DutySkyPlot(tracks: [track("far",0,178)], site: origin, date: date, minimum: 0).belowCount, 1)
     }
 
+    func testEmbeddedAndFullScreenRestartWithinLoadedSpan() {
+        var clock = DutyGlobe.Clock(at: date)
+        let span = date.addingTimeInterval(300)...date.addingTimeInterval(1200)
+        clock.preparePlayback(interval: span)
+        XCTAssertEqual(clock.date, span.lowerBound)
+        clock.seek(span.upperBound)
+        clock.preparePlayback(interval: span)
+        XCTAssertEqual(clock.date, span.lowerBound)
+        clock.seek(date.addingTimeInterval(600))
+        clock.preparePlayback(interval: span)
+        XCTAssertEqual(clock.date, date.addingTimeInterval(600))
+        clock.seek(clock.end)
+        clock.preparePlayback(interval: nil)
+        XCTAssertEqual(clock.date, clock.start)
+    }
+
     func testLocalNextPassReplaysHighestKnownElevation() throws {
         let demo = DutyGlobe.Dataset.demo(epoch: date)
         let station = demo.stations[0]
