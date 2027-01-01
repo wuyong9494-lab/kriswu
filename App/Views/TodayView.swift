@@ -47,9 +47,12 @@ struct TodayView: View {
                             }
                             NoticeChangeCard()
                             personalCards(today: today, width: width)
+                            // Keep the clearance in the stack's measured content. A trailing
+                            // outer padding can disappear when the tab bar returns after a push.
+                            Color.clear.frame(height: DS.Space.l)
+                                .allowsHitTesting(false).accessibilityHidden(true)
                         }
                         .padding(.horizontal, DS.Space.m)
-                        .padding(.bottom, DS.Space.l)
                         .frame(maxWidth: wide ? 1000 : DS.readableWidth)
                         .frame(maxWidth: .infinity)
                     }
@@ -169,6 +172,8 @@ struct TodayView: View {
         .buttonStyle(.plain)
         .font(.subheadline.weight(.medium))
         .foregroundStyle(DS.Palette.textSecondary)
+        .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.bottom, DS.Space.s)
         ForEach(style.remaining) { card in
             todayCard(card, style: style, today: today, width: width)
         }

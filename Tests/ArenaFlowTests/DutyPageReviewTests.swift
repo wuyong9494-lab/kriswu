@@ -810,6 +810,10 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 12))
         let more = app.buttons["today.cards.more"]
         scrollToDutyControl(more, in: app)
+        let today = app.buttons["app.tab.今天"].firstMatch
+        XCTAssertLessThan(more.frame.maxY + 8, today.frame.minY)
+        XCTAssertLessThan(app.buttons["today.cards.customize"].frame.maxY + 8, today.frame.minY)
+        recordOrbit("duty-today-bottom", app)
         for value in ["已展开", "已收起"] {
             more.tap()
             let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: more)

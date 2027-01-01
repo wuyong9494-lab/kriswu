@@ -190,10 +190,9 @@ final class DutyPushSession: ObservableObject {
         revocationPending = false
         expiry = nil
         updates.removeAll()
-        let center = UNUserNotificationCenter.current()
-        center.getDeliveredNotifications { delivered in
+        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
             let ids = delivered.filter { $0.request.content.userInfo["kind"] as? String == DutyPush.kind }.map { $0.request.identifier }
-            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+            if !ids.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids) }
         }
     }
 }

@@ -119,7 +119,7 @@ struct DutyOrbitCatalog: View {
     }
 
     private var sourcePicker: some View {
-        Picker("根数来源", selection: Binding(get: { origin }, set: change)) {
+        Picker("根数来源", selection: Binding(get: { origin }, set: { change($0) })) {
             Text("CelesTrak").tag(Origin.celesTrak)
             Text("SatNOGS").tag(Origin.satNOGS)
             Text("本机").tag(Origin.local)
