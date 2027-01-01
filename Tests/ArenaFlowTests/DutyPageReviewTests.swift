@@ -173,6 +173,11 @@ final class DutyPageReviewTests: XCTestCase {
         let status = app.staticTexts["today.monitor.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 12))
         XCTAssertEqual(status.label, "未接入")
+        XCTAssertFalse(app.buttons["today.mission.plan"].exists)
+        XCTAssertFalse(app.buttons["today.mission.handover"].exists)
+        XCTAssertFalse(app.staticTexts["值班推演"].exists)
+        XCTAssertFalse(app.staticTexts["交接稿"].exists)
+        XCTAssertTrue(app.buttons["today.mission.globe"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["today.monitor.snapshot"].exists)
         for (key, label) in [("telemetry", "遥测异常"), ("uplinks", "上注状态"),
                              ("production", "异常生产任务"), ("returns", "回传超时")] {
@@ -423,9 +428,7 @@ final class DutyPageReviewTests: XCTestCase {
     func testDutyMissionTimelineSwapAndLocalQuestion() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
-        let plan = app.buttons["today.mission.plan"]
-        XCTAssertTrue(plan.waitForExistence(timeout: 10) && plan.isHittable)
-        plan.tap()
+        openPlannerFromDirectory("值班推演", app)
         XCTAssertTrue(app.navigationBars["值班推演"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["时间线"].waitForExistence(timeout: 10) && app.buttons["时间线"].isSelected)
         app.buttons["换班推演"].tap()
@@ -442,12 +445,23 @@ final class DutyPageReviewTests: XCTestCase {
         add(shot)
     }
 
+    private func openPlannerFromDirectory(_ name: String, _ app: XCUIApplication) {
+        XCTAssertFalse(app.buttons["today.mission.plan"].exists)
+        XCTAssertFalse(app.buttons["today.mission.handover"].exists)
+        app.buttons["app.tab.设置"].tap()
+        let directory = app.buttons["settings.duty.directory"]
+        scrollToDutyControl(directory, in: app)
+        directory.tap()
+        XCTAssertTrue(app.navigationBars["全部功能"].waitForExistence(timeout: 10))
+        let row = app.buttons["duty.feature." + name]
+        scrollToDutyControl(row, in: app)
+        row.tap()
+    }
+
     func testDutyHandoverDirectEntry() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
-        let entry = app.buttons["today.mission.handover"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 10) && entry.isHittable)
-        entry.tap()
+        openPlannerFromDirectory("交接稿", app)
         XCTAssertTrue(app.navigationBars["值班推演"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["交接稿"].firstMatch.isSelected)
         XCTAssertFalse(app.webViews.firstMatch.exists)

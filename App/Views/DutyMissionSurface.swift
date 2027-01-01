@@ -83,14 +83,12 @@ struct DutyHorizon: View {
 }
 
 enum DutyMissionRoute: Hashable {
-    case globe, plan, questions, handover
+    case globe, questions
 
     @MainActor @ViewBuilder var destination: some View {
         switch self {
         case .globe: DutyGlobeView()
-        case .plan: DutyPlannerView()
         case .questions: DutyPlannerView(start: .questions)
-        case .handover: DutyPlannerView(start: .handover)
         }
     }
 }
@@ -105,17 +103,10 @@ struct DutyMissionLinks: View {
             NavigationLink(value: DutyMissionRoute.globe) {
                 entry("三维地球", "globe.asia.australia.fill")
             }.accessibilityIdentifier("today.mission.globe")
-            NavigationLink(value: DutyMissionRoute.plan) {
-                entry("值班推演", "calendar.badge.clock")
-            }.accessibilityIdentifier("today.mission.plan")
             if store.role == .manager {
                 NavigationLink(value: DutyMissionRoute.questions) {
                     entry("问班表", "magnifyingglass")
                 }.accessibilityIdentifier("today.mission.questions")
-            } else {
-                NavigationLink(value: DutyMissionRoute.handover) {
-                    entry("交接稿", "doc.text")
-                }.accessibilityIdentifier("today.mission.handover")
             }
         }
         .padding(4)
@@ -126,20 +117,21 @@ struct DutyMissionLinks: View {
     }
 
     private func entry(_ title: String, _ icon: String) -> some View {
-        let content = typeSize >= .xxLarge ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 5))
-        return content {
-            Image(systemName: icon).font(.title3.weight(.medium)).symbolRenderingMode(.hierarchical).foregroundStyle(Color(light: 0x2454A7, dark: 0x96C8FF))
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.title3.weight(.medium))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Color(light: 0x2454A7, dark: 0x96C8FF))
                 .accessibilityHidden(true)
             Text(title).font(.subheadline.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
-            if typeSize >= .xxLarge {
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary).accessibilityHidden(true)
         }
         .foregroundStyle(.primary)
-        .padding(.horizontal, typeSize >= .xxLarge ? 14 : 2)
-        .frame(maxWidth: .infinity, minHeight: typeSize >= .xxLarge ? 48 : 60)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 44)
         .contentShape(Rectangle())
     }
 }

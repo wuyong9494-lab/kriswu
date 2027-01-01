@@ -33,6 +33,8 @@ struct AllFeaturesView: View {
         return [
             FeatureGroup(title: "排班", features: [
                 feature("本周全员", "这一周每个人每天排的什么", "tablecells", keywords: "全员 一周 排班表") { WeekRosterView() },
+                feature("值班推演", "查看班次时间线，试算换班影响", "calendar.badge.clock", keywords: "时间线 换班推演 问班表") { DutyPlannerView() },
+                feature("交接稿", "查看本人交接内容与本机草稿", "doc.text", keywords: "交班 接班 交接班") { DutyPlannerView(start: .handover) },
                 feature("按日查看", "某一天全员分工、谁值遥测", "calendar", keywords: "全员 今天 明天 分工") { DayRosterView(day: today) },
                 feature("搜索成员", "看某个人的排班、和他都休息的日子", "magnifyingglass", keywords: "同事 找人 一起休") { MemberSearchView() },
                 feature("下次遥测", "按排班规律推算每个人下次值遥测", "antenna.radiowaves.left.and.right", keywords: "推算 预测 值班") { DutyForecastView() },
@@ -97,8 +99,9 @@ struct AllFeaturesView: View {
     }
 
     private func allowed(_ f: Feature) -> Bool {
-        if ["数传执行", "跨设备清单"].contains(f.title),
+        if ["数传执行", "跨设备清单", "交接稿"].contains(f.title),
            store.role == .manager || AppAccountManager.shared.isExternalRestricted { return false }
+        if f.title == "值班推演" && AppAccountManager.shared.isExternalRestricted { return false }
         switch f.access {
         case .everyone: return true
         case .manager: return store.role != .user
