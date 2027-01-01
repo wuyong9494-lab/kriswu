@@ -23,6 +23,15 @@ class ArchiveDiagnosticsTests(unittest.TestCase):
         line = "/private/Example/DutyHoursStyle.swift:45:7: error: synthetic sensitive input"
         self.assertEqual(categories([line]), ["DutyHoursStyle line 45 column 7"])
 
+    def test_private_linker_output_is_classified_without_symbols_or_paths(self):
+        generic = "clang: error: linker command failed with exit code 1"
+        self.assertEqual(categories(["Undefined symbols for architecture arm64:", "  private-name", generic]),
+                         ["link", "link unresolved symbol"])
+        self.assertEqual(categories(["ld: ARM64 branch out of range in /private/example", generic]),
+                         ["link", "link image size"])
+        self.assertEqual(categories(["ld: warning: cannot open /example", generic]), ["link"])
+        self.assertFalse(only_profile_mismatch([self.mismatch, "ld: duplicate symbol private-name"]))
+
     def test_distribution_diagnostics_only_emit_controlled_labels(self):
         line = "error: No signing certificate Apple Distribution for private-example-team"
         self.assertEqual(categories([line]), ["certificate", "distribution identity", "signer missing"])

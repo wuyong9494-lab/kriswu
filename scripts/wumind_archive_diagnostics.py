@@ -19,6 +19,12 @@ REASONS = {
     "missing inputs": "cannot be found|no such file|file not found",
     "asset catalog": "assetcatalog|actool|app icon",
     "link": "linker command|undefined symbols|duplicate symbol",
+    "link unresolved symbol": "undefined symbols?|symbol.s. not found",
+    "link duplicate symbol": "duplicate symbols?",
+    "link image size": "out of range|too far away|branch islands?|too large for|section too large|too many sections",
+    "link library": "framework .*not found|library .*not found|could not find or use auto-linked|cannot link directly",
+    "link assertion": "assertion failed|ld: internal error|linker failed with assertion",
+    "link file": "cannot open|could not open|file is not of required architecture|malformed object",
     "developer agreement": "agreement|license|contract",
     "developer portal": "developer portal|communication with apple|apple services|couldn.t communicate",
     "developer access": "not authorized|credentials|access forbidden|authentication failed|permission denied",
@@ -43,10 +49,16 @@ REASONS = {
 }
 
 
+def failure_line(line):
+    # ld can print a specific reason without an "error:" prefix immediately
+    # before clang emits only "linker command failed". Never log its contents.
+    return re.search(r"error:|failed with|fatal error|signal [0-9]+|stack dump|^\s*(?:ld: (?!warning:|note:)|undefined symbols?\b|duplicate symbols?\b)", line, re.I)
+
+
 def categories(lines):
     result = set()
     for line in lines:
-        if not re.search(r"error:|failed with|fatal error|signal [0-9]+|stack dump", line, re.I):
+        if not failure_line(line):
             continue
         for label, pattern in REASONS.items():
             if re.search(pattern, line, re.I):
@@ -62,7 +74,7 @@ def only_profile_mismatch(lines):
     # profile yet. Only this specific pre-export error is retryable.
     mismatch = False
     for line in lines:
-        if not re.search(r"error:|failed with|fatal error|signal [0-9]+|stack dump", line, re.I):
+        if not failure_line(line):
             continue
         if not re.search(REASONS["signer not in profile"], line, re.I):
             return False
