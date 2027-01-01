@@ -5,7 +5,11 @@ import UniformTypeIdentifiers
 @MainActor
 struct DutyGlobeView: View {
     let reviewDate: Date?
-    init(reviewDate: Date? = nil) { self.reviewDate = reviewDate }
+    let startImaging: Bool
+    init(reviewDate: Date? = nil, startImaging: Bool = false) {
+        self.reviewDate = reviewDate
+        self.startImaging = startImaging
+    }
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var account = AppAccountManager.shared
     @Environment(\.scenePhase) private var phase
@@ -15,7 +19,7 @@ struct DutyGlobeView: View {
             if account.isExternalRestricted {
                 Label("请使用值班账号查看", systemImage: "lock")
             } else {
-                DutyGlobeExplorer(reviewDate: reviewDate, owner: DutyPlannerDrafts.scope(store))
+                DutyGlobeExplorer(reviewDate: reviewDate, startImaging: startImaging, owner: DutyPlannerDrafts.scope(store))
                     .id("\(store.role.rawValue)-\(store.dutyAdminLoginID?.uuidString ?? "")-\(DutyPlannerDrafts.scope(store) ?? "")")
                     .privacySensitive()
                     .overlay { if phase == .background { DS.Palette.background.ignoresSafeArea() } }
@@ -52,6 +56,14 @@ private struct DutyGlobeExplorer: View {
     @State private var epochs: [String: Date] = [:]
     @StateObject private var sky = DutySatelliteWeather()
     @State private var expanded = false
+    @State private var openImaging = false
+    @State private var flat = false
+    @State private var fleet: DutyOrbitSelection?
+    @State private var trayOpen = false
+    @State private var mapHeight: CGFloat = 0.46
+    @State private var fineStep = false
+    @State private var showingTimeline = false
+    @State private var showingDetails = false
     @State private var showPlaces = true
     @State private var showSky = false
     @State private var confirmWeather = false
@@ -74,7 +86,8 @@ private struct DutyGlobeExplorer: View {
     let reviewDate: Date?
 
     @StateObject private var bookmarks: DutyOrbitBookmarks
-    init(reviewDate: Date?, owner: String?) {
+    init(reviewDate: Date?, startImaging: Bool, owner: String?) {
+        _openImaging = State(initialValue: startImaging)
         _bookmarks = StateObject(wrappedValue: DutyOrbitBookmarks(owner: owner))
         self.reviewDate = reviewDate
         if let date = reviewDate {
@@ -84,6 +97,13 @@ private struct DutyGlobeExplorer: View {
             _clock = State(initialValue: .init(at: date))
             _following = State(initialValue: false)
         }
+    }
+
+    private var orbitIDs: [String] { data.tracks.map(\.id) }
+    private var activeFleet: DutyOrbitSelection {
+        var next = fleet ?? DutyOrbitSelection(ids: orbitIDs, focus: selected)
+        if !selected.isEmpty { next.track(selected) }
+        return next
     }
 
     private var sampleFile: Bool {
@@ -112,11 +132,13 @@ private struct DutyGlobeExplorer: View {
     }
 
     var body: some View {
-        let frame = DutyGlobeFrame(data: sceneData, name: selected, date: clock.date, minimum: minimum)
+        let display = activeFleet
+        let frame = DutyGlobeFrame(data: sceneData, name: selected, date: clock.date, minimum: minimum,
+                                   displayed: display.display, labels: display.labels, trails: display.trails)
         ScrollViewReader { reader in
             Group {
                 if expanded { fullscreen(frame) }
-                else { GeometryReader { bounds in overview(frame, reader: reader, available: bounds.size.width) } }
+                else { GeometryReader { bounds in overview(frame, reader: reader, available: bounds.size.width, height: bounds.size.height) } }
             }
             .sheet(item: $tool) { active in
                 sheet(active, reader: reader).environmentObject(bookmarks)
@@ -126,18 +148,30 @@ private struct DutyGlobeExplorer: View {
         .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
         .statusBarHidden(expanded)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if !AppStore.isDemo {
+                    Button("吉林一号") { open(.jilin) }
+                        .accessibilityIdentifier("duty.orbit.jilin")
+                        .disabled(pending != nil)
+                }
                 Button { playing = false; showingHelp = true } label: {
                     Label("使用说明和示例", systemImage: "questionmark.circle")
                 }
             }
         }
+        .task {
+            if openImaging {
+                openImaging = false
+                await Task.yield()
+                if !Task.isCancelled { open(.imaging) }
+            }
+        }
         .sheet(isPresented: $showingHelp) { DutyGlobeHelp(source: source) }
         .alert("开启 Apple 地图？", isPresented: $askForTiles) {
             Button("继续使用离线地球", role: .cancel) {}
-            Button("开启实景地图") { allowTiles = true; mapVisible = true }
+            Button("开启实景地图") { allowTiles = true; flat = false; mapVisible = true }
         } message: {
-            Text("默认显示卫星影像，覆盖和清晰度因地区而异。Apple 地图会收到浏览区域的图块请求。星历文件不上传。仅查看允许联网的区域。")
+            Text("默认显示卫星影像与地名，覆盖和清晰度因地区而异。Apple 地图会收到浏览区域的图块请求。星历文件不上传。仅查看允许联网的区域。")
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
             switch result {
@@ -171,7 +205,7 @@ private struct DutyGlobeExplorer: View {
         .onDisappear { playing = false }
     }
 
-    private func overview(_ frame: DutyGlobeFrame, reader: ScrollViewProxy, available: CGFloat) -> some View {
+    private func overview(_ frame: DutyGlobeFrame, reader: ScrollViewProxy, available: CGFloat, height: CGFloat) -> some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.m) {
                     overviewHeader.id("start")
@@ -216,8 +250,8 @@ private struct DutyGlobeExplorer: View {
                             }
                         }
                     } else {
-                        globe(frame)
-                        transport
+                        globe(frame, height: max(284, min(height * mapHeight, 690)), compact: true)
+                        if showingTimeline || data.tracks.isEmpty { transport }
                     }
                     orbitSources
                     if useLocal || !frame.contacts.isEmpty {
@@ -279,37 +313,24 @@ private struct DutyGlobeExplorer: View {
         }
     }
 
-    private var overviewHeader: some View {
-        let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
-            modeBar
-            if !AppStore.isDemo {
-                Button { open(.jilin) } label: {
-                    Label("吉林一号", systemImage: "magnifyingglass")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 8).frame(minHeight: 44)
-                }.accessibilityIdentifier("duty.orbit.jilin")
-                    .accessibilityHint("选取公开轨道根数")
-                    .disabled(pending != nil)
-            }
-        }
-    }
+    private var overviewHeader: some View { modeBar }
 
     private var modeBar: some View {
         HStack(spacing: 4) {
             modeButton("三维", "globe.asia.australia.fill", map: false)
+            modeButton("平面", "map", map: false, planar: true)
             modeButton("实景", "map.fill", map: true)
         }
         .padding(4)
         .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 18))
     }
 
-    private func modeButton(_ title: String, _ icon: String, map: Bool) -> some View {
-        let active = mapVisible == map
+    private func modeButton(_ title: String, _ icon: String, map: Bool, planar: Bool = false) -> some View {
+        let active = mapVisible == map && (map || flat == planar)
         return Button {
             playing = false
             if map && !allowTiles { askForTiles = true }
-            else { mapVisible = map }
+            else { mapVisible = map; flat = planar }
         } label: {
             Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
                 .foregroundStyle(active ? Color.white : DS.Palette.textSecondary)
@@ -317,7 +338,7 @@ private struct DutyGlobeExplorer: View {
                 .background(active ? DS.Palette.accentFill : Color.clear, in: RoundedRectangle(cornerRadius: 14))
         }
         .accessibilityAddTraits(active ? .isSelected : [])
-        .accessibilityIdentifier(map ? "duty.globe.map" : "duty.globe.earth")
+        .accessibilityIdentifier(map ? "duty.globe.map" : planar ? "duty.globe.flat" : "duty.globe.earth")
     }
 
     private var queries: some View {
@@ -359,8 +380,17 @@ private struct DutyGlobeExplorer: View {
 
     private var orbitSources: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("轨道数据", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
+            HStack {
+                Label("轨道数据", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
+                Spacer()
+                Text(source).font(.caption).foregroundStyle(.secondary)
+            }
             sourceBar
+            if !demo && !epochs.isEmpty {
+                let expired = epochs.values.filter { abs(clock.date.timeIntervalSince($0)) > 172800 }.count
+                Text("已载入 \(epochs.count) 颗 · 距历元超过 48 小时 \(expired) 颗")
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(expired > 0 ? DS.Palette.warning : DS.Palette.textSecondary)
+            }
             Divider()
             let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
             layout {
@@ -392,7 +422,7 @@ private struct DutyGlobeExplorer: View {
     private func open(_ item: DutyOrbitTool, resumeResult: Bool = false) {
         playing = false
         resume = resumeResult
-        if (item == .forward || item == .reverse || item == .samples || item == .sky), data.tracks.isEmpty {
+        if (item == .forward || item == .reverse || item == .samples || item == .sky || item == .fleet || item == .imaging), data.tracks.isEmpty {
             failure = "请先选「吉林一号」或在「轨道数据」中载入卫星。"
             return
         }
@@ -432,13 +462,25 @@ private struct DutyGlobeExplorer: View {
     private func seek(_ time: Date) {
         playing = false
         clock.seek(time)
-        following = true
-        target = nil
-        center(data.tracks.first(where: { $0.id == selected })?.position(at: time))
+        following = target == nil
+        center(target?.point ?? data.tracks.first(where: { $0.id == selected })?.position(at: time))
     }
 
     @ViewBuilder private func sheet(_ active: DutyOrbitTool, reader: ScrollViewProxy) -> some View {
         switch active {
+        case .fleet:
+            DutyOrbitPicker(ids: orbitIDs, initial: activeFleet, publicCatalog: generatedBy == .jilin && !demo) { selection in
+                fleet = selection
+                if selected != selection.focus { select(selection.focus) }
+            }
+        case .imaging:
+            DutyImagingView(data: data, selected: activeFleet.analysis, target: target, time: clock.date, source: source) { id, site, time in
+                selected = id
+                clock.seek(time)
+                focusOn(site)
+                trayOpen = false
+                reader.scrollTo("start", anchor: .top)
+            }
         case .sky:
             DutySkyView(data: data, source: source, date: clock.date, target: target, selected: selected, minimum: minimum) { name, site, date in
                 selected = name
@@ -457,7 +499,7 @@ private struct DutyGlobeExplorer: View {
             }
         case .forward, .reverse:
             DutyGlobeSearch(mode: active, data: data, source: source, selected: selected,
-                            time: clock.date, target: target, minimum: minimum, last: $lastResult, resume: resume) { window, date, angle in
+                            time: clock.date, target: target, minimum: minimum, analysis: activeFleet.analysis, last: $lastResult, resume: resume) { window, date, angle in
                 selected = window.track
                 minimum = angle
                 clock.seek(date)
@@ -531,10 +573,10 @@ private struct DutyGlobeExplorer: View {
     private func viewport(_ frame: DutyGlobeFrame) -> some View {
             Group {
                 if mapVisible, allowTiles {
-                    DutyGlobeMap(frame: frame, target: target?.point, revision: cameraRevision, pick: choose, seek: seek, clouds: showSky ? sky.image : nil, select: select, offline: { mapVisible = false })
+                    DutyGlobeMap(frame: frame, target: target?.point, revision: cameraRevision, pick: choose, seek: seek, clouds: showSky ? sky.image : nil, select: select, offline: { mapVisible = false; flat = true })
                 } else {
                     DutyGlobeCanvas(frame: frame, following: $following, center: cameraTarget,
-                                    centerRevision: cameraRevision, select: select, pickGround: choose, showPlaces: showPlaces, clouds: showSky ? sky.image : nil)
+                                    centerRevision: cameraRevision, select: select, pickGround: choose, showPlaces: showPlaces, clouds: showSky ? sky.image : nil, flat: flat)
                 }
             }
                 .id(sceneRevision)
@@ -542,9 +584,13 @@ private struct DutyGlobeExplorer: View {
                 .frame(maxHeight: .infinity)
                 .clipped()
                 .overlay(alignment: .topLeading) {
-                    Text(source).font(.caption.weight(.semibold)).foregroundStyle(.white).allowsHitTesting(false)
+                    HStack(spacing: 6) {
+                        Text(source)
+                        if let point = frame.focus { Text("\(Int(point.altitude.rounded())) km").monospacedDigit() }
+                    }.font(.caption.weight(.semibold)).foregroundStyle(.white).allowsHitTesting(false)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.black.opacity(0.5), in: Capsule()).padding(12)
+                        .accessibilityElement(children: .combine)
                         .accessibilityIdentifier(demo ? "duty.globe.demo" : "duty.globe.local")
                 }
                 .overlay(alignment: .bottomLeading) {
@@ -562,9 +608,8 @@ private struct DutyGlobeExplorer: View {
                 .overlay(alignment: .bottomTrailing) {
                     if !mapVisible {
                         Button {
-                        target = nil
                         following = !following && frame.focus != nil
-                        center(frame.focus ?? frame.contacts.first?.station.point)
+                        center(following ? frame.focus : target?.point ?? frame.contacts.first?.station.point)
                     } label: {
                         Image(systemName: following && frame.focus != nil ? "location.fill" : "scope")
                             .foregroundStyle(.white).frame(width: 44, height: 44)
@@ -634,80 +679,79 @@ private struct DutyGlobeExplorer: View {
                     HStack {
                         modeBar.frame(maxWidth: 300)
                         layerTools(frame)
-                        fullMenu(frame)
+                        fullMenu(frame, compact: true)
                     }.padding(.horizontal, 6)
                 } else {
-                    layerTools(frame)
-                    HStack(spacing: 10) {
-                        Button { togglePlayback() } label: {
-                            Image(systemName: playing ? "pause.fill" : "play.fill")
-                                .frame(width: 44, height: 44)
-                        }.accessibilityLabel(playing ? "暂停" : "播放")
-                        VStack(alignment: .leading) {
-                            Text(frame.track?.name ?? source).font(.headline).lineLimit(1)
-                            Text(clock.date, format: .dateTime.month().day().hour().minute().second()).font(.caption.monospacedDigit())
+                    VStack(spacing: 2) {
+                        Capsule().fill(Color.secondary.opacity(0.38)).frame(width: 40, height: 5)
+                            .frame(maxWidth: .infinity).frame(height: 20).contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 8).onEnded { value in
+                                trayOpen = value.translation.height < 0
+                            })
+                            .accessibilityHidden(true)
+                        HStack {
+                            if !data.tracks.isEmpty { satellitePicker(frame) }
+                            fullMenu(frame)
                         }
-                        Spacer()
-                        if target != nil { Button("查星") { open(.reverse) }.frame(minHeight: 44) }
-                        fullMenu(frame)
-                    }.padding(.horizontal, 8)
-                    Slider(value: Binding(get: { clock.offset }, set: { playing = false; clock.scrub(to: $0) }), in: 0...clock.horizon.duration)
-                        .accessibilityLabel("全屏时间轴").padding(.horizontal, 16)
+                        if trayOpen { queries }
+                        timeline(frame, full: true)
+                        layerTools(frame)
+                    }
+                    .padding(.horizontal, 12)
+                    .background(.regularMaterial)
                 }
             }.background(DS.Palette.cardSurface)
         }
     }
 
-    private func fullMenu(_ frame: DutyGlobeFrame) -> some View {
+    private func fullMenu(_ frame: DutyGlobeFrame, compact: Bool = false) -> some View {
         Menu {
             if !mapVisible { Button(showPlaces ? "隐藏地名" : "显示地名") { showPlaces.toggle() } }
             if let site = target {
                 Button("取消选点 · " + site.point.orbitLabel) { target = nil; following = true; center(nil) }
             }
+            if !compact { Button(trayOpen ? "收起查询" : "展开查询") { trayOpen.toggle() } }
+            Button("卫星与轨道") { open(.fleet) }
+            Button("成像分析") { open(.imaging) }
             Button("卫星查点") { open(.forward) }
             Button("点位查星") { open(.reverse) }
             Button("星下点轨迹") { open(.samples) }
             Button("天空视图") { open(.sky) }
             Button(playing ? "暂停" : "播放") { togglePlayback() }
-            if !data.tracks.isEmpty {
-                Menu("选卫星") {
-                    ForEach(data.tracks) { track in
-                        Button(track.name) { select(track.name) }
-                    }
-                }
-            }
             Button("退出全屏") { expanded = false }
         } label: {
             Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
         }.accessibilityLabel("全屏操作菜单").accessibilityIdentifier("duty.globe.menu")
     }
 
-    private func globe(_ frame: DutyGlobeFrame) -> some View {
+    private func globe(_ frame: DutyGlobeFrame, height: CGFloat = 420, compact: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            viewport(frame).frame(height: wide ? 420 : (mapVisible ? 370 : 310))
+            viewport(frame).frame(height: height)
+            if compact {
+                Capsule().fill(Color.secondary.opacity(0.38)).frame(width: 40, height: 5)
+                    .frame(maxWidth: .infinity).frame(height: 20).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 6).onEnded { value in
+                        mapHeight = min(0.83, max(0.34, mapHeight + value.translation.height / 820))
+                    })
+                    .accessibilityLabel("调整地图高度")
+                    .accessibilityAdjustableAction { change in
+                        mapHeight = min(0.83, max(0.34, mapHeight + (change == .increment ? 0.1 : -0.1)))
+                    }
+            }
             VStack(alignment: .leading, spacing: 6) {
                 if !data.tracks.isEmpty {
                     satellitePicker(frame)
+                    if compact { timeline(frame, full: false) }
                     queries
                 }
                 layerTools(frame)
-                Divider()
-                if mapVisible {
-                    Label("长按选点 · 右上角可切换卫星影像", systemImage: "hand.tap")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    HStack {
-                        Label("长按选点，轻点卫星跟随", systemImage: "hand.tap")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Spacer()
-                        Button(showPlaces ? "隐藏地名" : "显示地名") { showPlaces.toggle() }.font(.footnote).frame(minHeight: 44)
-                    }
-                }
                 if data.tracks.isEmpty {
                     Text("尚未载入卫星轨迹").font(.headline)
                     Button("查看格式并下载示例") { playing = false; showingHelp = true }
                         .frame(minHeight: 44)
                 } else {
+                    DisclosureGroup("轨道详情与星下点轨迹", isExpanded: $showingDetails) {
+                        VStack(alignment: .leading, spacing: 8) {
                     if !demo, let name = frame.track?.name, let key = name.split(separator: " ").last,
                        let epoch = epochs[String(key)] {
                         Text("根数历元 " + epoch.ISO8601Format()).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -745,6 +789,15 @@ private struct DutyGlobeExplorer: View {
                     } else {
                         Text("计划与星历未精确匹配，请手动选星。").font(.subheadline).foregroundStyle(.secondary)
                     }
+                    if !mapVisible {
+                        Toggle("显示地名", isOn: $showPlaces)
+                    }
+                        }
+                    }.font(.subheadline).frame(minHeight: 44)
+                    if frame.focus == nil {
+                        Label("当前卫星在此时刻无星历，请展开详情核对。", systemImage: "clock.badge.exclamationmark")
+                            .font(.footnote).foregroundStyle(DS.Palette.warning)
+                    }
                 }
             }
             .padding(DS.Space.m)
@@ -754,27 +807,48 @@ private struct DutyGlobeExplorer: View {
     }
 
     private func satellitePicker(_ frame: DutyGlobeFrame) -> some View {
-        HStack(spacing: DS.Space.xs) {
-            Menu {
-                ForEach(data.tracks) { track in
-                    Button { select(track.name) } label: {
-                        if track.name == selected { Label(track.name, systemImage: "checkmark") }
-                        else { Text(track.name) }
+        let layout = textSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            Button { open(.fleet) } label: {
+                HStack(spacing: 8) {
+                    Text("🛰️").font(.title2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(frame.track?.name ?? "选择卫星").font(.subheadline.weight(.semibold))
+                            .lineLimit(2).foregroundStyle(DS.Palette.textPrimary)
+                        Text("地图 \(activeFleet.display.count) 颗 · 计算 \(activeFleet.analysis.count) 颗")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
-                }
-            } label: {
-                HStack(spacing: DS.Space.xs) {
-                    Image(systemName: "circle.fill").foregroundStyle(DS.Palette.warning).font(.caption)
-                    Text(frame.track?.name ?? "选择卫星").font(.headline).lineLimit(2)
                     Image(systemName: "chevron.up.chevron.down").font(.caption)
-                }
-                .frame(minHeight: 44)
+                }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
-            if let point = frame.focus {
-                Text("\(Int(point.altitude.rounded())) km").monospacedDigit().foregroundStyle(.secondary)
-            }
+            .accessibilityLabel("\(frame.track?.name ?? "选择卫星")，地图 \(activeFleet.display.count) 颗，计算 \(activeFleet.analysis.count) 颗")
+            .accessibilityIdentifier("duty.fleet.open")
+            Button { open(.imaging) } label: {
+                Label("成像分析", systemImage: "viewfinder").font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: true, vertical: false).padding(.horizontal, 11).frame(minHeight: 44)
+                    .background(DS.Palette.accentFill, in: Capsule()).foregroundStyle(.white)
+            }.accessibilityIdentifier("duty.imaging.open")
         }
+    }
+
+    private var visiblePeaks: [Date] {
+        guard let lastResult else { return [] }
+        return lastResult.report.windows.compactMap { window in
+            guard window.track == selected else { return nil }
+            if let target {
+                let point = window.station.point
+                guard target.point.latitude == point.latitude, target.point.longitude == point.longitude,
+                      target.point.altitude == point.altitude else { return nil }
+            }
+            return window.peak
+        }
+    }
+
+    private func timeline(_ frame: DutyGlobeFrame, full: Bool) -> some View {
+        DutyOrbitTimeline(clock: $clock, playing: $playing, speed: $speed, fineStep: $fineStep,
+                          details: $showingTimeline, fullscreen: full,
+                          peaks: visiblePeaks,
+                          toggle: togglePlayback)
     }
 
     private var transport: some View {
@@ -792,15 +866,15 @@ private struct DutyGlobeExplorer: View {
     }
 
     private func select(_ name: String) {
-        target = nil
         selected = name
-        following = true
-        center(nil)
+        following = target == nil
+        center(target?.point)
     }
 
     private func switchSource(demo next: Bool) {
         playing = false
         demo = next
+        fleet = nil
         target = nil
         lastResult = nil
         mapVisible = false
@@ -822,11 +896,13 @@ private struct DutyGlobeExplorer: View {
     private func install(_ next: DutyGlobe.Dataset, generated: DutyOrbitTool? = nil, epochs: [String: Date] = [:]) {
         guard !AppAccountManager.shared.isExternalRestricted, !AppStore.isDemo || generated == .elements else { return }
         // Reuse only real, session-local CSV stations, never the three demo pins.
+        let retainedPoint = !demo && !sampleFile ? target : nil
         let previous = !sampleFile ? imported?.stations ?? [] : []
         imported = generated == nil ? next : next.addingStations(previous)
         generatedBy = generated
         self.epochs = epochs
         switchSource(demo: false)
+        defer { if let retainedPoint, !sampleFile { focusOn(retainedPoint) } }
         if let reviewDate {
             clock.restart(at: reviewDate)
             let match = data.tracks.first { $0.position(at: reviewDate) != nil }

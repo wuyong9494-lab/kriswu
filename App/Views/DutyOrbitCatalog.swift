@@ -21,6 +21,7 @@ struct DutyOrbitCatalog: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var bookmarks: DutyOrbitBookmarks
     @State private var data: Snapshot?
+    @State private var comparison: String?
     @State private var selected = Set<String>()
     @State private var search = ""
     @State private var start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970 / 60) * 60)
@@ -132,6 +133,7 @@ struct DutyOrbitCatalog: View {
     private func change(_ next: Origin) {
         guard next != origin else { return }
         data = nil
+        comparison = nil
         selected.removeAll()
         failed = nil
         loading = false
@@ -204,6 +206,10 @@ struct DutyOrbitCatalog: View {
     private func controls(_ snapshot: Snapshot) -> some View {
         Section {
             DatePicker("预报起点", selection: $start)
+            if isPublic, let comparison {
+                Label(comparison, systemImage: "arrow.triangle.2.circlepath")
+                    .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            }
             LabeledContent("可算 24 小时", value: "\(snapshot.usable(at: start).count) / \(snapshot.items.filter { !$0.provisional }.count) 颗已命名")
             if invalidSelection {
                 Text(selected.count > 256 ? "最多选择 256 颗卫星。" : "所选根数已超出范围，请调整起点或取消选择。")
@@ -268,6 +274,13 @@ struct DutyOrbitCatalog: View {
             let result = try await DutyJilinSource.shared.fetch(feed)
             guard !Task.isCancelled, revision == update else { return }
             cached = result.received == previous?.received
+            if !cached, let previous {
+                let old = Dictionary(previous.items.map { ($0.id, $0.epoch) }, uniquingKeysWith: max)
+                let newer = result.items.filter { entry in old[entry.id].map { $0 < entry.epoch } ?? false }.count
+                let added = result.items.filter { old[$0.id] == nil }.count
+                let absent = Set(old.keys).subtracting(result.items.map(\.id)).count
+                comparison = "历元更新 \(newer) 颗 · 新增 \(added) 颗 · 本次缺少 \(absent) 颗"
+            }
             data = result
             selected.formIntersection(result.items.map(\.id))
         } catch let pause as DutyJilinSource.Pause {

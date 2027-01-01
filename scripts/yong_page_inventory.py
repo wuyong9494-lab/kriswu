@@ -171,7 +171,7 @@ CHANGES = {
     'IncidentEditorSheet':'键盘保存、复用相似条目结果，图片存储失败保留表单',
     'WeeklyPlannerHomeCard':'直接进入原生部门工作台，停用旧记录和推送入口',
     'DepartmentPlannerView':'独立部门服务会话，按角色显示工时填报和现有工作模块',
-    'DutyMissionLinks':'今天页直达三维地球，管理者保留问班表。推演与交接稿移至全部功能',
+    'DutyMissionLinks':'首页并列三维地球和成像分析，管理者保留问班表',
     'DutyGlobeView':'模拟与本机数据区分，查看星轨、日照和站点可见性',
     'DutyGlobeHelp':'查看输入字段与下载模拟数据',
     'DutyPlannerView':'推演未来一至七天的排班、过境及换班影响，支持本机查询和交接',
@@ -240,7 +240,7 @@ CHANGES = {
     'AIProviderListView':'共用工作台十项及统一路由',
     'WuMindVirtualStudioSheet':'适配浅深色',
     'SettingsView':'入口文案与状态换行',
-    'AllFeaturesView':'简化 WuMind 切换操作',
+    'AllFeaturesView':'按年统计、交接班与数传分组，搜索直接展示子项',
     'ShiftTypesView':'关键词换行',
     'GamesHomeView':'精简装饰标签，放大字体时改为纵向',
 }
@@ -257,7 +257,7 @@ CHANGES.update({
     'WuMindProfileTabView':'账户分区标题和大字余额排版',
     'WhatsNewView':'2.0 功能速览',
     'WorkspaceLauncherHomeView':'双入口适配横屏，静态轨道与减少透明度',
-    'TodayView':'排班差异核对、登记故障、当前班次与下一项',
+    'TodayView':'保留异常与班次，按个人偏好收起更多卡片，去除重复周工作台',
     'WeeklyBriefView':'仅选授权事项，本机汇总、可编辑、脱敏确认、PPT 和 PDF',
     'CalendarShareRange':'所选月份默认范围、逐日预览、独立日历文件',
     'ScheduleReviewView':'逐日核对并重新验证变更',
@@ -555,6 +555,13 @@ CHANGES['DutyMonitorView'] = '预留部门前台只读监控，默认断开，�
 
 
 for name, title, change in [
+    ("DutyOrbitPicker", "卫星与轨道", "地图与计算独立选星，按系列、收藏、分组选择"),
+    ("DutyOrbitTimeline", "轨道时间轴", "分步前后调整时刻与当前过境回放"),
+    ("DutyImagingView", "成像分析", "选星和设置几何条件，今天也可直达"),
+    ("DutyImagingFleet", "成像分析 → 选星", "设置参与计算的卫星"),
+    ("DutyImagingTargets", "成像分析 → 目标", "多点和区域、GeoJSON 与手动录入"),
+    ("DutyImagingResults", "成像分析 → 结果", "排序、筛选和覆盖估计"),
+    ("DutyImagingDetail", "成像分析 → 成像几何", "左右侧摆、离轴、太阳角、斜距、云量和时间回放"),
     ("DutySkyView", "天空视图", "真北方位、仰角、门限、24 小时过境与峰值回看"),
     ("DutyGlobePlaces", "查找地名", "离线地名查询，主动选择后使用 Apple 地图检索"),
     ("DutyCloudCoverPanel", "点位云量", "仅测试环境，经同意按近似点位获取模型云量"),
@@ -570,12 +577,15 @@ for name, title, change in [
     LABELS[name] = title
     CHANGES[name] = change
 STATES["DutyGlobeView"] += ["双向查询", "地球选点", "地图授权", "卫星影像", "地固系 OEM", "结果回看", "全屏", "NOAA 红外观测", "地图分级地名", "吉林一号", "手输六根数"]
-CHANGES["DutyGlobeView"] = "按问题组织查站与查星，天空视图、实景、推演时间和轨道选择联动"
+CHANGES["DutyGlobeView"] = "三维、二维与实景，单星多星和成像分析联动"
+ROUTES["DutyPushView"] = "值班 → 设置 → 提醒与日历 → 后台异常推送"
+CHANGES["DutyPushView"] = "仅测试包，独立短期授权，默认未接入"
+STATES["DutyPushView"] = ["无权限", "登记与撤销", "过期", "未接入"]
 CHANGES["DutyGlobeHelp"] = "补充地固系星历、过境约束和实景地图隐私说明"
 
 
 for name, path, detail in [
-    ("DutyOperationsCard", "今天 → 运行监控", "五类异常常驻，未接入标明模拟，授权后仅显示本班真实快照，实网未验收"),
+    ("DutyOperationsCard", "今天 → 运行监控", "五类异常，未接入时折叠模拟内容，授权后仅显示本班真实快照，实网未验收"),
     ("OperationsSheet", "今天 → 运行监控 → 全部圈次", "按圈次、上注批次和设备查看，授权失效隐藏"),
     ("OperationsRecords", "今天 → 运行监控 → 五类异常 → 详情", "支持查站、查星、查设备和独立告警，点关联圈次查看本圈记录"),
     ("DutyPassCoverageSection", "今天 → 数传执行 → 过境提醒", "核对本机待发通知，区分未确认、旧条目和候补"),
@@ -654,6 +664,8 @@ def inventory():
                 title = (clean_text(label[1]) if label else None) or view or (binding[1] if binding else KINDS[kind])
             # Value-based navigation links keep their destination outside the card.
             if kind == 'NavigationLink' and re.match(r'\(value: (?:DutyMission|TodayMetric)Route\.', expr):
+                if expr.startswith(('(value: DutyMissionRoute.imaging)', '(value: DutyMissionRoute.globe)')):
+                    view = 'DutyGlobeView'
                 caption = re.search(r'(?:entry\(|label: )"([^"]+)"', expr)
                 if caption:
                     title = caption[1]

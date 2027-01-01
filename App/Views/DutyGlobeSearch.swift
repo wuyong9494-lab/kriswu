@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DutyOrbitTool: String, Identifiable {
-    case forward, reverse, samples, paste, elements, jilin, tle, places, weather, sky
+    case forward, reverse, samples, paste, elements, jilin, tle, places, weather, sky, fleet, imaging
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -12,6 +12,8 @@ enum DutyOrbitTool: String, Identifiable {
         case .elements: return "手输六根数"
         case .jilin: return "吉林一号"
         case .tle: return "导入轨道根数"
+        case .fleet: return "卫星与轨道"
+        case .imaging: return "成像分析"
         case .sky: return "天空视图"
         case .places: return "查地点"
         case .weather: return "点位云量"
@@ -72,7 +74,7 @@ struct DutyGlobeSearch: View {
     @FocusState private var editing: Bool
 
     init(mode: DutyOrbitTool, data: DutyGlobe.Dataset, source: String, selected: String, time: Date,
-         target: DutyGlobe.Station?, minimum: Double, last: Binding<DutyOrbitResult?>, resume: Bool,
+         target: DutyGlobe.Station?, minimum: Double, analysis: Set<String>? = nil, last: Binding<DutyOrbitResult?>, resume: Bool,
          replay: @escaping (DutyGlobeAccess.Window, Date, Double) -> Void) {
         self.mode = mode
         self.data = data
@@ -82,7 +84,7 @@ struct DutyGlobeSearch: View {
         self.target = saved == nil ? target : saved?.target
         self.replay = replay
         _last = last
-        _subset = State(initialValue: saved?.subset ?? Set(data.tracks.map(\.name)))
+        _subset = State(initialValue: saved?.subset ?? analysis ?? Set(data.tracks.map(\.name)))
         _batch = State(initialValue: saved?.batch ?? false)
         _stationName = State(initialValue: saved?.station ?? "")
         _showReport = State(initialValue: previous != nil)

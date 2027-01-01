@@ -1218,11 +1218,9 @@ final class DeepSeekChatNavigationTests: XCTestCase {
             .matching(identifier: "today.dutyWorkbench").firstMatch
         XCTAssertTrue(workbench.waitForExistence(timeout: 15), "精简值班操作栏未显示")
 
-        let planButton = app.buttons["today.workbench.plan"]
-        let handoffButton = app.buttons["today.workbench.handoff"]
-        XCTAssertTrue(planButton.waitForExistence(timeout: 8) || handoffButton.exists, "值班操作栏缺少计划或交班入口")
-        let planEntry = planButton.isHittable ? planButton : app.buttons["today.toolbar.plan"]
-        XCTAssertTrue(planEntry.isHittable)
+        let planEntry = app.buttons["today.toolbar.plan"]
+        XCTAssertTrue(planEntry.waitForExistence(timeout: 8) && planEntry.isHittable, "工具栏缺少数传计划入口")
+        XCTAssertFalse(app.buttons["today.workbench.plan"].exists, "数传计划不应重复显示")
         planEntry.tap()
         XCTAssertTrue(app.buttons["passplan.capture.camera"].waitForExistence(timeout: 10), "值班计划缺少原相机拍照入口")
         XCTAssertFalse(app.staticTexts["目标微信群"].exists, "值班计划不应要求填写目标群信息")

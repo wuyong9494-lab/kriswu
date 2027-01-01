@@ -17,6 +17,7 @@ struct TodayView: View {
     @State private var loggingIn = false
 
     @State private var currentDay: DayKey = .today
+    @State private var showAllCards = false
 
     var body: some View {
         if store.role == .manager {
@@ -45,21 +46,7 @@ struct TodayView: View {
                                 }
                             }
                             NoticeChangeCard()
-                            let hidden = Set(store.settings.hiddenTodayCards)
-                            ForEach(store.settings.todayCards.filter { !hidden.contains($0.rawValue) }) { card in
-                                todayCard(card, today: today, width: width)
-                            }
-                            if store.settings.todayCards.allSatisfy({ hidden.contains($0.rawValue) }) {
-                                AppEmptyStateCard(icon: "rectangle.stack", title: "已隐藏全部可选卡片",
-                                                  message: "在下方调整卡片，可重新显示任务、工作台或后续排班。")
-                            }
-                            NavigationLink { TodayLayoutView() } label: {
-                                Label("调整今天页的卡片", systemImage: "slider.horizontal.3")
-                                    .frame(minHeight: 44)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
+                            personalCards(today: today, width: width)
                         }
                         .padding(.horizontal, DS.Space.m)
                         .padding(.bottom, DS.Space.l)
@@ -148,18 +135,58 @@ struct TodayView: View {
     }
 
     @ViewBuilder
-    private func todayCard(_ card: TodayCard, today: DayKey, width: CGFloat) -> some View {
+    private func personalCards(today: DayKey, width: CGFloat) -> some View {
+        let style = DutyTodayLayout(stored: store.settings.todayCardOrder,
+                                    hidden: store.settings.hiddenTodayCards, expanded: showAllCards,
+                                    restWarning: !store.myRestWarnings().isEmpty,
+                                    hasTurn: store.myDutyTurn(computeIfNeeded: false) != nil)
+        if style.leading.isEmpty {
+            AppEmptyStateCard(icon: "rectangle.stack", title: "已隐藏全部可选卡片",
+                              message: "点「调整卡片」重新选择首页内容。")
+        }
+        ForEach(style.leading) { card in
+            todayCard(card, style: style, today: today, width: width)
+        }
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: DS.Space.xs))
+                                         : AnyLayout(HStackLayout(spacing: DS.Space.s))
+        layout {
+            if style.canExpand {
+                Button { showAllCards.toggle() } label: {
+                    Label(showAllCards ? "收起卡片" : "更多卡片", systemImage: showAllCards ? "chevron.up" : "chevron.down")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("today.cards.more")
+                .accessibilityValue(showAllCards ? "已展开" : "已收起")
+                .accessibilityHint("查看工作留痕、近期排班及其他已开启的卡片")
+            }
+            NavigationLink { TodayLayoutView() } label: {
+                Label("调整卡片", systemImage: "slider.horizontal.3")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }.accessibilityIdentifier("today.cards.customize")
+        }
+        .buttonStyle(.plain)
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(DS.Palette.textSecondary)
+        ForEach(style.remaining) { card in
+            todayCard(card, style: style, today: today, width: width)
+        }
+    }
+
+    @ViewBuilder
+    private func todayCard(_ card: TodayCard, style: DutyTodayLayout, today: DayKey, width: CGFloat) -> some View {
         switch card {
         case .week: WeekStrip(from: today, width: width) { Haptics.tap(); editing = $0 }
         case .workLog: WorkLogCard(day: today)
-        case .dutyInsight: DutyInsightCard(today: today)
+        case .dutyInsight: DutyInsightCard(today: today, warningsOnly: style.warningsOnly)
         case .tasks: TaskChecklistCard(day: today)
         case .changes: RecentChanges()
         case .meeting: WeeklyPlannerHomeCard()
         case .stats:
             VStack(spacing: DS.Space.s) {
-                MonthKPIStrip(today: today, width: width)
-                QuickActionDock(today: today, width: width)
+                MonthKPIStrip(today: today, width: width, includeNext: style.showNextMetric)
+                QuickActionDock(today: today, width: width, includeDepartment: style.showDepartmentShortcut)
             }
         case .favorites: FavoritesCard(today: today)
         case .upcoming: UpcomingList(from: today.adding(days: 8), count: 14) { editing = $0 }
@@ -176,9 +203,9 @@ private struct TodaySections<Content: View>: View {
 
     var body: some View {
         if typeSize.isAccessibilitySize {
-            VStack(spacing: DS.Space.m, content: content)
+            VStack(spacing: DS.Space.s, content: content)
         } else {
-            LazyVStack(spacing: DS.Space.m, content: content)
+            LazyVStack(spacing: DS.Space.s, content: content)
         }
     }
 }
@@ -222,23 +249,66 @@ private struct TodaySummary: View {
                                      work: assignment, stale: stale)
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.m))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
-        VStack(spacing: DS.Space.m) {
-            // A tall shift summary can leave the equipment row behind the tab bar.
-            // Keep the complete monitoring group together ahead of variable-height cards.
-            DutyOperationsCard()
+        VStack(spacing: DS.Space.s) {
+            TodayMonitorPreview()
             ScheduleReviewLink()
             TodayAlerts(stale: store.syncLooksBroken || (store.canSync && store.settings.syncState?.isFailure == true), onLogin: onLogin)
             layout {
                 TodayHero(day: day, now: now, activeDuty: active, focus: focus, onToday: { edit(day) },
                           onTomorrow: { edit(day.adding(days: 1)) })
-                VStack(spacing: DS.Space.s) {
-                    DutySourceStrip(now: now)
-                    DutyWorkbenchCard(now: now, active: active,
-                                      assignment: assignment, upcomingDuty: upcoming)
-                }
+                DutyWorkbenchCard(now: now, active: active,
+                                  assignment: assignment, upcomingDuty: upcoming, focus: focus)
             }
         }
 
+    }
+}
+
+/// Only the disconnected, synthetic preview is collapsible. An active session and
+/// failures always show the original monitor without changing its access policy.
+@MainActor
+private struct TodayMonitorPreview: View {
+    @ObservedObject private var session = DutyMonitorSession.shared
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var expanded = false
+
+    var body: some View {
+        if session.running || session.failed {
+            DutyOperationsCard()
+        } else if expanded {
+            VStack(spacing: 0) {
+                DutyOperationsCard()
+                Button { expanded = false } label: {
+                    Label("收起模拟监控", systemImage: "chevron.up").font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(DS.Palette.textSecondary)
+                .accessibilityIdentifier("today.monitor.collapse")
+            }
+        } else {
+            Button { expanded = true } label: {
+                let layout = size >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                              : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Label("运行监控", systemImage: "waveform.path.ecg")
+                        .font(.subheadline.weight(.semibold))
+                    if size < .xxLarge { Spacer(minLength: 0) }
+                    HStack(spacing: 8) {
+                        Text("未接入").foregroundStyle(DS.Palette.textSecondary)
+                        Text("查看模拟").foregroundStyle(DS.Palette.accent)
+                        Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
+                    }.font(.subheadline)
+                }
+                .padding(.horizontal, DS.Space.m).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityIdentifier("today.monitor.preview")
+            .accessibilityHint("查看五类离线示例和接入设置")
+        }
     }
 }
 
@@ -422,7 +492,12 @@ private struct TodayPriority: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("today.priority")
+        .accessibilityIdentifier(priorityID)
+    }
+
+    private var priorityID: String {
+        if case .handover = focus { return "today.workbench.handoff" }
+        return "today.priority"
     }
 
     private func clock(_ date: Date) -> String {
@@ -549,7 +624,7 @@ private struct TodayHero: View {
         let notes = store.notes(for: noteRaw)
         let tomorrowNotes = store.notes(for: tomorrowRaw)
 
-        VStack(alignment: .leading, spacing: DS.Space.m) {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
             Button(action: onToday) {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
                     let head = typeSize >= .xxLarge
@@ -600,11 +675,6 @@ private struct TodayHero: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("today.shift.current")
 
-            if !typeSize.isAccessibilitySize {
-                YongOrbit(tint: Color(light: 0xFFD795, dark: 0xFFD795), phase: progress?.fraction ?? 0.28)
-                    .frame(height: 22)
-                    .padding(.vertical, -7)
-            }
             TodayPriority(focus: focus, now: now, day: day)
 
             if !notes.isEmpty {
@@ -790,6 +860,7 @@ private struct MonthKPIStrip: View {
     @ScaledMetric(relativeTo: .caption) private var itemWidth: CGFloat = 74
     let today: DayKey
     let width: CGFloat
+    let includeNext: Bool
     @State private var report: AppStore.Workload?
 
     var body: some View {
@@ -806,7 +877,7 @@ private struct MonthKPIStrip: View {
         }()
 
         let available = width - 2 * DS.Space.xs
-        let count = available >= 4 * itemWidth ? 4 : (available >= 2 * itemWidth ? 2 : 1)
+        let count = available >= (includeNext ? 4 : 3) * itemWidth ? 4 : (available >= 2 * itemWidth ? 2 : 1)
         // Four fixed cells. Keep navigation sources mounted even if the bottom
         // row is close to the tab bar when the transition starts.
         let layout = count == 1 ? AnyLayout(VStackLayout(spacing: DS.Space.m))
@@ -830,15 +901,16 @@ private struct MonthKPIStrip: View {
                             color: (rest ?? 0) < 0 ? DS.Palette.danger : DS.Palette.textPrimary)
                 }
                 .accessibilityIdentifier("today.metrics.rest")
-                NavigationLink(value: TodayMetricRoute.radar) {
-                    kpiCell(value: nextDutyShort, unit: "", label: "下次遥测",
-                            color: DS.Palette.accent.blended(with: DS.Palette.textPrimary, 0.25))
+                if includeNext {
+                    NavigationLink(value: TodayMetricRoute.radar) {
+                        kpiCell(value: nextDutyShort, unit: "", label: "下次遥测",
+                                color: DS.Palette.accent.blended(with: DS.Palette.textPrimary, 0.25))
+                    }
+                    .accessibilityIdentifier("today.metrics.next")
                 }
-                .accessibilityIdentifier("today.metrics.next")
             }
         }
         .buttonStyle(PressableStyle())
-        .padding(.vertical, DS.Space.xs)
         .card(padding: DS.Space.xs)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("today.kpiStrip")
@@ -875,16 +947,18 @@ private struct MonthKPIStrip: View {
 private struct QuickActionDock: View {
     let today: DayKey
     let width: CGFloat
+    let includeDepartment: Bool
     @AppStorage("duty.quick.order.v1") private var order = ""
     @ScaledMetric(relativeTo: .caption) private var itemWidth: CGFloat = 56
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let available = width - 2 * DS.Space.s
-        let count = typeSize.isAccessibilitySize ? 1 : (available >= 5 * itemWidth ? 5 : 3)
+        let actions = DutyShortcut.read(order).filter { includeDepartment || $0 != .department }
+        let count = typeSize.isAccessibilitySize ? 1 : (available >= CGFloat(actions.count) * itemWidth ? actions.count : 2)
         let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: count)
         LazyVGrid(columns: columns, spacing: DS.Space.m) {
-            ForEach(DutyShortcut.read(order)) { item in
+            ForEach(actions) { item in
                 NavigationLink { destination(item) } label: {
                     dockLabel(item.label, item.symbol, tint(item))
                 }
@@ -1230,9 +1304,10 @@ struct NextWorkSwapView: View {
 private struct DutyInsightCard: View {
     @EnvironmentObject private var store: AppStore
     let today: DayKey
+    let warningsOnly: Bool
 
     var body: some View {
-        let turn = store.myDutyTurn(computeIfNeeded: false)
+        let turn = warningsOnly ? nil : store.myDutyTurn(computeIfNeeded: false)
         let warnings = store.myRestWarnings()
         if turn != nil || !warnings.isEmpty {
             NavigationLink { DutyForecastView() } label: {
@@ -1351,7 +1426,7 @@ struct ManagerHomeView: View {
                         DateHeader(date: context.date)
                     }
                     DutyMissionLinks()
-                    DutyOperationsCard()
+                    TodayMonitorPreview()
                     ScheduleReviewLink()
                     TimelineView(.everyMinute) { DutySourceStrip(now: max($0.date, Date())) }
                     Label("管理者 · 只读", systemImage: "eye")
@@ -1438,7 +1513,7 @@ struct ManagerHomeView: View {
                 if list.isEmpty {
                     Text("网站上还没有这天的全员排班").font(DS.Font.caption).foregroundStyle(.secondary)
                 }
-                ForEach(list, id: \.post) { item in
+                ForEach(Array(list.prefix(2)), id: \.post) { item in
                     let row = typeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xxs))
                         : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: DS.Space.s))
@@ -1453,6 +1528,10 @@ struct ManagerHomeView: View {
                             .multilineTextAlignment(.leading)
                         if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                     }
+                }
+                if list.count > 2 {
+                    Text("查看全部 \(list.count) 个岗位").font(.subheadline.weight(.medium))
+                        .foregroundStyle(DS.Palette.accent)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

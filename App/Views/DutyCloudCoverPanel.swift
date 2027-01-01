@@ -5,6 +5,7 @@ struct DutyCloudCoverPanel: View {
     let point: DutyGlobe.Point
     var selection: Date? = nil
     var windows: [DutyGlobeAccess.Window] = []
+    var imaging = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var account = AppAccountManager.shared
@@ -17,7 +18,7 @@ struct DutyCloudCoverPanel: View {
                     Label("当前账号无法联网查询云量", systemImage: "lock")
                 } else if let query = DutyCloudCover.Query(point) {
                     // A different rounded location requires its own consent.
-                    CloudPointContent(query: query, selection: selection, windows: windows).id(query)
+                    CloudPointContent(query: query, selection: selection, windows: windows, imaging: imaging).id(query)
                 } else {
                     Label("请先选择有效的地面坐标", systemImage: "mappin.slash")
                 }
@@ -44,6 +45,7 @@ private struct CloudPointContent: View {
     let query: DutyCloudCover.Query
     let selection: Date?
     let windows: [DutyGlobeAccess.Window]
+    let imaging: Bool
     @State private var order = 0
     @Environment(\.scenePhase) private var phase
     @State private var consent = false
@@ -147,13 +149,13 @@ private struct CloudPointContent: View {
                 ForEach(ordered(value)) { w in
                     VStack(alignment: .leading, spacing: 5) {
                         Text(w.track).font(.headline)
-                        Text("最高点 " + w.peak.formatted(date: .abbreviated, time: .standard))
+                        Text((imaging ? "成像候选 " : "最高点 ") + w.peak.formatted(date: .abbreviated, time: .standard))
                         Text(String(format: "仰角 %.1f° · 可见 %.0f 秒", w.elevation, w.end.timeIntervalSince(w.start)))
                             .font(.footnote).foregroundStyle(.secondary)
                         forecastLine(w.peak, value)
                     }.padding(.vertical, 4)
                 }
-            } header: { Text("同点过境 · 按最高点时刻匹配") }
+            } header: { Text(imaging ? "同点成像 · 按候选时刻匹配" : "同点过境 · 按最高点时刻匹配") }
               footer: { Text("仅比较几何窗口。云量未知的窗口排在已知云量之后。") }
         }
         Section("预报来源") {

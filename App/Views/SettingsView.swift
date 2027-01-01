@@ -102,6 +102,11 @@ struct SettingsView: View {
                                     Label("遥测异常提醒", systemImage: "waveform.path.ecg")
                                 }
                                 .accessibilityIdentifier("settings.monitor")
+                                #if DEBUG || DUTY_CLOUD_TESTING
+                                NavigationLink { DutyPushView() } label: {
+                                    Label("后台异常推送", systemImage: "bell.badge")
+                                }.accessibilityIdentifier("settings.duty.push")
+                                #endif
                             }
                             reminderSection
                             changesSection

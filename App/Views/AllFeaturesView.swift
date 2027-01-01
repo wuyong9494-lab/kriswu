@@ -4,6 +4,41 @@ import SwiftUI
 struct AllFeaturesView: View {
     @EnvironmentObject private var store: AppStore
     @State private var query = ""
+    @State private var opened: Set<Folder> = []
+
+    private enum Folder: String {
+        case annual, transfer, handover
+        var label: String {
+            switch self {
+            case .annual: return "年度分析"
+            case .transfer: return "数传工作区"
+            case .handover: return "交接班"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .annual: return "calendar.badge.clock"
+            case .transfer: return "antenna.radiowaves.left.and.right"
+            case .handover: return "list.clipboard"
+            }
+        }
+
+        static func containing(_ title: String) -> Self? {
+            switch title {
+            case "全年统计", "年度总结", "历年统计": return .annual
+            case "发数传计划", "数传执行", "数传历史与词库": return .transfer
+            case "交接班报告", "交接稿": return .handover
+            default: return nil
+            }
+        }
+    }
+
+    private struct DirectoryRow: Identifiable {
+        let folder: Folder?
+        var features: [Feature]
+        let id: String
+    }
 
     /// 一个功能：名字、一句话说明、搜索用的别的说法、图标、谁能用、打开哪一页
     struct Feature: Identifiable {
@@ -34,7 +69,6 @@ struct AllFeaturesView: View {
             FeatureGroup(title: "排班", features: [
                 feature("本周全员", "这一周每个人每天排的什么", "tablecells", keywords: "全员 一周 排班表") { WeekRosterView() },
                 feature("值班推演", "查看班次时间线，试算换班影响", "calendar.badge.clock", keywords: "时间线 换班推演 问班表") { DutyPlannerView() },
-                feature("交接稿", "查看本人交接内容与本机草稿", "doc.text", keywords: "交班 接班 交接班") { DutyPlannerView(start: .handover) },
                 feature("按日查看", "某一天全员分工、谁值遥测", "calendar", keywords: "全员 今天 明天 分工") { DayRosterView(day: today) },
                 feature("搜索成员", "看某个人的排班、和他都休息的日子", "magnifyingglass", keywords: "同事 找人 一起休") { MemberSearchView() },
                 feature("下次遥测", "按排班规律推算每个人下次值遥测", "antenna.radiowaves.left.and.right", keywords: "推算 预测 值班") { DutyForecastView() },
@@ -60,12 +94,13 @@ struct AllFeaturesView: View {
                 feature("排班规律", "网站怎么排遥测、推算准不准", "wand.and.stars", keywords: "规律 推法", access: .manager) { SchedulePatternsView() },
             ]),
             FeatureGroup(title: "工作", features: [
+                feature("发数传计划", "原相机拍计划，支持手动改错与按顺序依次发送", "paperplane", keywords: "数传 计划 运营商 微信 拍照 原相机 顺序 地面站") { PassPlanView() },
                 feature("数传执行", "核对导入批次、逐条登记结果与交接", "antenna.radiowaves.left.and.right", keywords: "计划 轨道 手动 过站") { DutyExecutionView() },
+                feature("数传历史与词库", "历次批次对比、增量重发变更与自动纠偏词库", "clock.arrow.2.circlepath", keywords: "数传 历史 变更 对比 增量 词库 纠偏 批次") { PassPlanHistoryDiffView() },
                 feature("跨设备清单", "加密传送自建事项，核对勾选变化", "ipad.and.iphone", keywords: "同步 设备 本班自建") { DutyDeviceView() },
                 feature("部门周工作台", "我的工作、部门看板与周例会", "rectangle.3.group.bubble", keywords: "周会 周报 周工作台 计划 看板 例会 部门 satops") { DepartmentPlannerView() },
-                feature("发数传计划", "原相机拍计划，支持手动改错与按顺序依次发送", "paperplane", keywords: "数传 计划 运营商 微信 拍照 原相机 顺序 地面站") { PassPlanView() },
-                feature("数传历史与词库", "历次批次对比、增量重发变更与自动纠偏词库", "clock.arrow.2.circlepath", keywords: "数传 历史 变更 对比 增量 词库 纠偏 批次") { PassPlanHistoryDiffView() },
                 feature("工作留痕", "拍照、录音、记一笔，按天存", "camera", keywords: "照片 录音 笔记 记录") { WorkLogView() },
+                feature("交接稿", "查看本人交接内容与本机草稿", "doc.text", keywords: "交班 接班 交接班") { DutyPlannerView(start: .handover) },
                 feature("交接班报告", "汇总清单、留痕、数传计划与未完顺延", "list.clipboard", keywords: "交班 接班 交接 报告 顺延") {
                     let now = Date()
                     let window = DutyWorkbench.current(now: now, schedule: store.mySchedule, matcher: store.matcher,
@@ -109,12 +144,77 @@ struct AllFeaturesView: View {
         }
     }
 
+    // Group after role filtering. Searches intentionally return individual destinations.
+    private func rows(_ features: [Feature], searching: Bool) -> [DirectoryRow] {
+        var rows: [DirectoryRow] = []
+        for item in features {
+            let folder = searching ? nil : Folder.containing(item.title)
+            if let folder, let index = rows.firstIndex(where: { $0.folder == folder }) {
+                rows[index].features.append(item)
+            } else {
+                rows.append(DirectoryRow(folder: folder, features: [item], id: folder?.rawValue ?? item.id))
+            }
+        }
+        return rows
+    }
+
+    @ViewBuilder private func directoryRow(_ row: DirectoryRow) -> some View {
+        if let folder = row.folder, row.features.count > 1 {
+            let expanded = opened.contains(folder)
+            Button {
+                if expanded { opened.remove(folder) } else { opened.insert(folder) }
+            } label: {
+                HStack(spacing: DS.Space.s) {
+                    IconBadge(icon: folder.icon, size: 34)
+                    Text(folder.label).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    Spacer(minLength: 6)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.bold()).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("duty.group." + folder.rawValue)
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            .accessibilityHint(row.features.map(\.title).joined(separator: "、"))
+            if expanded {
+                ForEach(row.features) { item in featureLink(item, nested: true) }
+            }
+        } else if let first = row.features.first {
+            featureLink(first, nested: false)
+        }
+    }
+
+    private func featureLink(_ feature: Feature, nested: Bool) -> some View {
+        NavigationLink {
+            feature.open()
+        } label: {
+            HStack(spacing: DS.Space.s) {
+                if nested {
+                    Image(systemName: feature.icon).font(.subheadline)
+                        .foregroundStyle(DS.Palette.accent)
+                        .frame(width: 28)
+                        .accessibilityHidden(true)
+                } else {
+                    IconBadge(icon: feature.icon, size: 34)
+                }
+                Text(feature.title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, nested ? DS.Space.m : 0)
+            .frame(minHeight: 44)
+        }
+        .accessibilityHint(feature.note)
+        .accessibilityIdentifier("duty.feature.\(feature.id)")
+    }
+
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let showWuMind = q.isEmpty || "打开 WuMind".localizedCaseInsensitiveContains(q)
         let visible = groups.map { g in
             FeatureGroup(title: g.title, features: g.features.filter { f in
-                allowed(f) && (q.isEmpty || [g.title, f.title, f.note, f.keywords].contains { $0.localizedCaseInsensitiveContains(q) }
+                allowed(f) && (q.isEmpty || [g.title, f.title, f.note, f.keywords, Folder.containing(f.title)?.label ?? ""].contains { $0.localizedCaseInsensitiveContains(q) }
                     || PinyinMatcher.matches(name: f.title, query: q))
             })
         }.filter { !$0.features.isEmpty }
@@ -156,25 +256,8 @@ struct AllFeaturesView: View {
             }
             ForEach(visible) { group in
                 Section(group.title) {
-                    ForEach(group.features) { f in
-                        NavigationLink {
-                            f.open()
-                        } label: {
-                            HStack(spacing: DS.Space.s) {
-                                IconBadge(icon: f.icon, size: 34)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(f.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    Text(f.note)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            .padding(.vertical, DS.Space.xxs)
-                        }
-                        .accessibilityIdentifier("duty.feature.\(f.id)")
+                    ForEach(rows(group.features, searching: !q.isEmpty)) { row in
+                        directoryRow(row)
                     }
                 }
             }

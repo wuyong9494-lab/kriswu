@@ -127,6 +127,17 @@ struct ShiftApp: App {
 
 // 通知的回调系统在主线程调（@preconcurrency：按主线程的代码对待）
 final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate {
+    #if DEBUG || DUTY_CLOUD_TESTING
+    @MainActor
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        DutyPushSession.shared.registered(deviceToken)
+    }
+
+    @MainActor
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        DutyPushSession.shared.registered(nil)
+    }
+    #endif
     @MainActor
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
         guard !AppStore.isDemo else { return }
@@ -205,6 +216,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         // 点了「全部已完成」：在后台勾掉并撤销二次提醒/延后提醒，不打开 App
         let req = response.notification.request
+        #if DEBUG || DUTY_CLOUD_TESTING
+        if req.trigger is UNPushNotificationTrigger, req.content.userInfo["kind"] as? String == DutyPush.kind {
+            Task { @MainActor in
+                guard DutyMonitorSession.grant(AppStore.shared) != nil else { return }
+                AppDelegate.pendingRoute = "today"
+                NotificationCenter.default.post(name: .openRoute, object: nil)
+            }
+            completionHandler()
+            return
+        }
+        #endif
         if NotificationService.isLegacyMeetingReminder(req) {
             completionHandler()
             return
@@ -541,6 +563,9 @@ struct RootView: View {
                 showWhatsNewIfNeeded()
             },
             onScenePhaseChanged: { phase in
+                #if DEBUG || DUTY_CLOUD_TESTING
+                if phase == .active { DutyPushSession.shared.verify(store) }
+                #endif
                 if phase == .active, !account.isExternalRestricted, let action = PendingCapture.take() { startCapture(action) }
             },
             onStandaloneModeChanged: { enabled in

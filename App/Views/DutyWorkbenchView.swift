@@ -3,13 +3,14 @@ import UIKit
 import CryptoKit
 import UserNotifications
 
-/// Compact operational workbench strip paired below TodayHero — avoids duplicating today's shift
-/// while keeping 1-tap access to PassPlan review, Duty Handoff, checklist, and telemetry status.
+/// Keep one-tap shift actions visible. The expanded schedule is secondary to the
+/// current/next shift in the hero. Pending items and warnings always take precedence.
 struct DutyWorkbenchCard: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var notificationStatus: UNAuthorizationStatus?
+    @State private var expanded = false
     let now: Date
     let active: DutyWorkbench.Window?
 
@@ -22,6 +23,16 @@ struct DutyWorkbenchCard: View {
 
     let assignment: DayKey?
     let upcomingDuty: DutyWorkbench.Window?
+    let focus: DutyAgenda.Focus
+
+    private var heroShowsTasks: Bool {
+        if case .schedule = focus { return true }
+        return false
+    }
+    private var heroShowsHandoff: Bool {
+        if case .handover = focus { return true }
+        return false
+    }
 
     var body: some View {
         let today = DayKey(date: now, calendar: .app)
@@ -33,10 +44,10 @@ struct DutyWorkbenchCard: View {
         let tasks = store.liveTaskRecord(on: taskDay)
         let tomorrow = today.adding(days: 1)
         let dutyEnding = active.map { $0.end.timeIntervalSince(now) <= 3600 } == true
-        let handoffFirst = dutyEnding
+        let stale = store.syncLooksBroken || store.settings.syncState?.isFailure == true || store.pendingScheduleReview != nil
 
         VStack(alignment: .leading, spacing: 0) {
-            if let first = tasks?.todo.first {
+            if let first = tasks?.todo.first, !heroShowsTasks || taskDay != today {
                 NavigationLink {
                     DutyChecklistView(day: taskDay)
                 } label: {
@@ -46,39 +57,18 @@ struct DutyWorkbenchCard: View {
                 .accessibilityIdentifier("today.workbench.tasks")
             }
 
-            if let assignment {
-                NavigationLink { DayRosterView(day: assignment) } label: {
-                    DutyAgendaRow(time: "\(assignment.month)/\(assignment.day)",
-                                  title: "下次上班 · \(store.matcher.displayName(store.mySchedule[assignment] ?? ""))",
-                                  detail: "\(assignment.weekdayText) · 查看排班")
-                }
-                .accessibilityIdentifier("today.workbench.nextWork")
-            }
-            if let active {
-                NavigationLink { DayRosterView(day: DayKey(date: active.end, calendar: .app)) } label: {
-                    DutyAgendaRow(time: timeLabel(active.end, today: today), title: "交接班",
-                                  detail: "本班从 \(dutyStamp(active.start)) 开始",
-                                  color: dutyEnding ? DS.Palette.warning : DS.Palette.accent)
-                }
-                .accessibilityIdentifier("today.workbench.shiftEnd")
-            } else if let next = upcomingDuty, next.day != assignment {
-                NavigationLink { DayRosterView(day: next.day) } label: {
-                    DutyAgendaRow(time: timeLabel(next.start, today: today), title: "下次接班",
-                                  detail: next.label)
-                }
-            }
-
-            telemetry(today: today, tomorrow: tomorrow)
-
             if notificationStatus == .denied {
                 workLink("系统通知已关闭 · 查看诊断", "bell.slash") { DiagnosticsView() }
             }
-            actionRow(handoff: handoff, handoffFirst: handoffFirst, today: today)
-                .padding(.top, DS.Space.xs)
+            actionRow(handoff: handoff, ending: dutyEnding, stale: stale)
+            if expanded {
+                Divider().padding(.vertical, DS.Space.xs)
+                details(today: today, tomorrow: tomorrow, dutyEnding: dutyEnding)
+            }
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        .card(padding: DS.Space.xs)
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             let status = await NotificationService.authorizationStatus()
@@ -87,6 +77,35 @@ struct DutyWorkbenchCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("today.dutyWorkbench")
+    }
+
+    @ViewBuilder private func details(today: DayKey, tomorrow: DayKey, dutyEnding: Bool) -> some View {
+        if let assignment {
+            NavigationLink { DayRosterView(day: assignment) } label: {
+                DutyAgendaRow(time: "\(assignment.month)/\(assignment.day)",
+                              title: "下次上班 · \(store.matcher.displayName(store.mySchedule[assignment] ?? ""))",
+                              detail: "\(assignment.weekdayText) · 查看排班")
+            }
+            .accessibilityIdentifier("today.workbench.nextWork")
+        }
+        if let active {
+            NavigationLink { DayRosterView(day: DayKey(date: active.end, calendar: .app)) } label: {
+                DutyAgendaRow(time: timeLabel(active.end, today: today), title: "交接班",
+                              detail: "本班从 \(dutyStamp(active.start)) 开始",
+                              color: dutyEnding ? DS.Palette.warning : DS.Palette.accent)
+            }
+            .accessibilityIdentifier("today.workbench.shiftEnd")
+        } else if let next = upcomingDuty, next.day != assignment {
+            NavigationLink { DayRosterView(day: next.day) } label: {
+                DutyAgendaRow(time: timeLabel(next.start, today: today), title: "下次接班", detail: next.label)
+            }
+        }
+        telemetry(today: today, tomorrow: tomorrow)
+        if DutyPlannerDrafts.scope(store) != nil {
+            workLink("整班复盘", "clock.arrow.circlepath") { DutyShiftReviewView() }
+                .accessibilityIdentifier("today.workbench.review")
+        }
+        workLink("值班表", "tablecells") { DayRosterView(day: today) }
     }
 
     private func timeLabel(_ date: Date, today: DayKey) -> String {
@@ -109,33 +128,24 @@ struct DutyWorkbenchCard: View {
         }
     }
 
-    private func actionRow(handoff: DutyWorkbench.Window?, handoffFirst: Bool, today: DayKey) -> some View {
+    private func actionRow(handoff: DutyWorkbench.Window?, ending: Bool, stale: Bool) -> some View {
         let layout = typeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(spacing: DS.Space.xs))
-            : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+            ? AnyLayout(VStackLayout(spacing: DS.Space.xxs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.xxs))
         return layout {
-            if let handoff, handoffFirst {
-                handoffLink(handoff, primary: handoffFirst)
+            NavigationLink { DataCheckView() } label: {
+                actionLabel(stale ? "排班待核" : "排班核对", icon: stale ? "exclamationmark.triangle" : "calendar",
+                            primary: false, warning: stale)
+            }.accessibilityIdentifier("today.sources.roster")
+            NavigationLink { DutyExecutionView() } label: {
+                actionLabel("数传执行", icon: "antenna.radiowaves.left.and.right", primary: false)
+            }.accessibilityIdentifier("today.sources.execution")
+            if let handoff, !heroShowsHandoff { handoffLink(handoff, primary: ending) }
+            Button { expanded.toggle() } label: {
+                actionLabel(expanded ? "收起" : "班次详情", icon: expanded ? "chevron.up" : "chevron.down", primary: false)
             }
-            if DutyPlannerDrafts.scope(store) != nil {
-                NavigationLink { DutyShiftReviewView() } label: {
-                    actionLabel("整班复盘", icon: "clock.arrow.circlepath", primary: false)
-                }
-                .accessibilityIdentifier("today.workbench.review")
-            }
-            NavigationLink {
-                PassPlanView()
-            } label: {
-                actionLabel("数传工具", icon: "paperplane", primary: false)
-            }
-            .accessibilityIdentifier("today.workbench.plan")
-            if let handoff, !handoffFirst {
-                handoffLink(handoff, primary: handoffFirst)
-            } else if handoff == nil {
-                NavigationLink { DayRosterView(day: today) } label: {
-                    actionLabel("值班表", icon: "tablecells", primary: false)
-                }
-            }
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            .accessibilityIdentifier("today.workbench.more")
         }
     }
 
@@ -143,21 +153,30 @@ struct DutyWorkbenchCard: View {
         NavigationLink {
             DutyHandoffView(window: handoff, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
         } label: {
-            actionLabel(active == nil ? "上一班交班卡" : "准备交班", icon: "list.clipboard", primary: primary)
+            actionLabel(active == nil ? "上次交班" : "准备交班", icon: "list.clipboard", primary: primary)
         }
         .accessibilityIdentifier("today.workbench.handoff")
     }
 
-    private func actionLabel(_ text: String, icon: String, primary: Bool) -> some View {
-        Label(text, systemImage: icon)
-            .font(.subheadline.weight(.semibold))
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, DS.Space.xs)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .background(primary ? DS.Palette.accentFill : DS.Palette.cardElevated,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .foregroundStyle(primary ? Color.white : DS.Palette.textPrimary)
+    private func actionLabel(_ text: String, icon: String, primary: Bool, warning: Bool = false) -> some View {
+        let large = typeSize >= .xxLarge
+        let layout = large ? AnyLayout(HStackLayout(spacing: DS.Space.s))
+                           : AnyLayout(VStackLayout(spacing: DS.Space.xxs))
+        return layout {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(primary ? Color.white : (warning ? DS.Palette.warning : DS.Palette.accent))
+                .accessibilityHidden(true)
+            Text(text)
+                .font(large ? .body : .caption.weight(.medium))
+                .foregroundStyle(primary ? Color.white : DS.Palette.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: large ? .leading : .center)
+        .background(primary ? DS.Palette.accentFill : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder

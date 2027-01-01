@@ -18,6 +18,9 @@ struct DutyGlobeMap: View {
     private enum Load: Equatable { case waiting, ready, failed }
     @State private var load = Load.waiting
     @State private var attempt = 0
+    @State private var viewport = Viewport()
+    // Keep local only. A retry must not lose the region after a user pans.
+    private final class Viewport { var last: MKCoordinateRegion? }
 
     private enum Layer {
         case street, hybrid, satellite
@@ -26,11 +29,11 @@ struct DutyGlobeMap: View {
             switch self {
             case .street:
                 let config = MKStandardMapConfiguration(elevationStyle: .flat)
-                config.pointOfInterestFilter = .excludingAll
+                config.pointOfInterestFilter = .includingAll
                 return config
             case .hybrid:
                 let config = MKHybridMapConfiguration(elevationStyle: .flat)
-                config.pointOfInterestFilter = .excludingAll
+                config.pointOfInterestFilter = .includingAll
                 return config
             case .satellite:
                 return MKImageryMapConfiguration(elevationStyle: .flat)
@@ -39,7 +42,8 @@ struct DutyGlobeMap: View {
     }
 
     private struct Camera {
-        var layer = Layer.satellite
+        var layer = Layer.hybrid
+        var supplementalNames = false
         var zoom = 0
         var recenter = 0
         var detail = 0
@@ -50,7 +54,7 @@ struct DutyGlobeMap: View {
         let canFollow = target == nil && frame.focus != nil
         let following = canFollow && camera.pausedRevision != revision
         Surface(frame: frame, target: target, revision: revision, camera: camera, following: following,
-                pick: pick, seek: seek, clouds: clouds, pause: { camera.pausedRevision = revision }, load: $load, select: select)
+                pick: pick, seek: seek, clouds: clouds, pause: { camera.pausedRevision = revision }, load: $load, select: select, viewport: viewport)
             .id(attempt)
             .task(id: load) {
                 guard load == .waiting else { return }
@@ -63,13 +67,14 @@ struct DutyGlobeMap: View {
                     Menu {
                         Picker("地图类型", selection: $camera.layer) {
                             Label("街道", systemImage: "map").tag(Layer.street)
-                            Label("混合", systemImage: "square.2.layers.3d").tag(Layer.hybrid)
-                            Label("卫星影像", systemImage: "globe.asia.australia").tag(Layer.satellite)
+                            Label("卫星影像与地名", systemImage: "square.2.layers.3d").tag(Layer.hybrid)
+                            Label("纯卫星影像", systemImage: "globe.asia.australia").tag(Layer.satellite)
                         }
                         Divider()
+                        Toggle("补充离线地名", isOn: $camera.supplementalNames)
+                            .accessibilityIdentifier("duty.globe.map.placeNames")
                         Button {
-                            camera.layer = .satellite
-                            camera.zoom -= 1
+                            zoomForImagery()
                         } label: {
                             Label("缺图时缩小一级看卫星影像", systemImage: "minus.magnifyingglass")
                         }
@@ -120,13 +125,17 @@ struct DutyGlobeMap: View {
             .overlay(alignment: .bottom) {
                 if load == .failed {
                     VStack(spacing: 0) {
-                        Text("底图未就绪").font(.caption.weight(.medium))
+                        Text("地图加载未完成").font(.caption.weight(.medium))
+                        Button("缩小一级看影像", action: zoomForImagery)
+                            .font(.callout.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("duty.globe.map.imageryRetry")
                         HStack(spacing: 14) {
                             Button("重试") {
                                 load = .waiting
                                 attempt &+= 1
                             }.frame(minHeight: 44).accessibilityIdentifier("duty.globe.map.retry")
-                            Button("离线地球", action: offline).frame(minHeight: 44)
+                            Button("离线地图", action: offline).frame(minHeight: 44)
                         }.font(.subheadline.weight(.semibold))
                     }
                     .padding(.horizontal, 10).padding(.top, 6)
@@ -141,6 +150,14 @@ struct DutyGlobeMap: View {
             }
     }
 
+    private func zoomForImagery() {
+        camera.pausedRevision = revision
+        camera.layer = .satellite
+        camera.supplementalNames = true
+        camera.zoom -= 1
+        load = .waiting
+    }
+
     private struct Surface: UIViewRepresentable {
         let frame: DutyGlobeFrame
         let target: DutyGlobe.Point?
@@ -153,18 +170,22 @@ struct DutyGlobeMap: View {
         let pause: () -> Void
         @Binding var load: Load
         let select: (String) -> Void
+        let viewport: Viewport
 
         func makeCoordinator() -> Coordinator { Coordinator(self) }
 
         func makeUIView(context: Context) -> MKMapView {
             let map = MKMapView()
             map.showsUserLocation = false
+            map.showsScale = true
+            map.showsCompass = false
             map.isPitchEnabled = false
             map.isRotateEnabled = false
             map.accessibilityIdentifier = "duty.globe.map.canvas"
             map.accessibilityHint = "长按选点，轻点轨迹跳到相应时刻，拖动停止跟随"
             map.delegate = context.coordinator
             context.coordinator.installGestures(on: map)
+            context.coordinator.addPlaces(to: map)
             return map
         }
 
@@ -183,6 +204,8 @@ struct DutyGlobeMap: View {
         }
         let kind: Kind
         var visible = false
+        var heading: CGFloat?
+        var palette = 0
 
         init(_ kind: Kind) {
             self.kind = kind
@@ -194,9 +217,10 @@ struct DutyGlobeMap: View {
     private final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         private var source: Surface
         private var pins: [Pin.Kind: Pin] = [:]
-        private var route: [MKPolyline] = []
-        private var routeDate: Date?
-        private var paths: [[DutyGlobe.Sample]] = []
+        private var route: [MKMultiPolyline] = []
+        private var styles: [ObjectIdentifier: Int] = [:]
+        private var paths = DutyOrbitStrokes()
+        private let names = DutyOrbitMapPlaces()
         private var initial = true
         private var mosaic: DutyWeatherOverlay?
 
@@ -204,11 +228,23 @@ struct DutyGlobeMap: View {
             self.source = source
         }
 
+        func addPlaces(to map: MKMapView) {
+            names.backgroundColor = .clear
+            names.isUserInteractionEnabled = false
+            names.isOpaque = false
+            names.frame = map.bounds
+            names.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            names.isHidden = true
+            map.addSubview(names)
+        }
+
         func update(_ next: Surface, on map: MKMapView) {
             let previous = source
             source = next
             let layerChanged = initial || previous.camera.layer != next.camera.layer
             if layerChanged { map.preferredConfiguration = next.camera.layer.configuration }
+            names.isHidden = !next.camera.supplementalNames
+            if next.camera.supplementalNames != previous.camera.supplementalNames { names.setNeedsDisplay() }
 
             if initial || previous.clouds !== next.clouds {
                 if let mosaic { map.removeOverlay(mosaic) }
@@ -216,10 +252,7 @@ struct DutyGlobeMap: View {
                 if let mosaic { map.addOverlay(mosaic, level: .aboveRoads) }
             }
             let frame = next.frame
-            if layerChanged || previous.frame.track?.id != frame.track?.id ||
-                abs(frame.date.timeIntervalSince(routeDate ?? .distantPast)) >= 90 {
-                refreshRoute(on: map)
-            }
+            if paths.update(frame) || layerChanged { refreshRoute(on: map) }
             updatePins(on: map)
 
             let center = next.target ?? frame.focus ?? frame.contacts.first?.station.point
@@ -227,12 +260,18 @@ struct DutyGlobeMap: View {
             let animated = !UIAccessibility.isReduceMotionEnabled
             if initial {
                 let width = next.target == nil ? 600_000.0 : 20_000.0
-                map.setRegion(.init(center: center.mapCoordinate, latitudinalMeters: width, longitudinalMeters: width), animated: false)
+                let region = next.viewport.last ?? MKCoordinateRegion(center: center.mapCoordinate,
+                                                                       latitudinalMeters: width, longitudinalMeters: width)
+                map.setRegion(region, animated: false)
                 initial = false
             } else if previous.revision != next.revision || previous.camera.recenter != next.camera.recenter {
                 map.setCenter(center.mapCoordinate, animated: animated && !next.following)
             } else if next.following && frame.date != previous.frame.date {
-                map.setCenter(center.mapCoordinate, animated: false)
+                // Keep tile work bounded when following a satellite at high playback rates.
+                let location = map.convert(center.mapCoordinate, toPointTo: map)
+                if hypot(location.x - map.bounds.midX, location.y - map.bounds.midY) > 3 {
+                    map.setCenter(center.mapCoordinate, animated: false)
+                }
             }
             if previous.camera.detail != next.camera.detail {
                 map.setRegion(.init(center: center.mapCoordinate, latitudinalMeters: 1000, longitudinalMeters: 1000), animated: animated)
@@ -247,36 +286,56 @@ struct DutyGlobeMap: View {
         private func refreshRoute(on map: MKMapView) {
             map.removeOverlays(route)
             route.removeAll(keepingCapacity: true)
-            let frame = source.frame
-            routeDate = frame.date
-            paths = frame.track?.sampledPath(around: frame.date) ?? []
+            styles.removeAll(keepingCapacity: true)
+            var segments: [Int: [MKPolyline]] = [:]
             let world = MKMapRect.world.size.width
-            for run in paths {
+            for run in paths.strokes {
+                let key = run.palette * 2 + (run.past ? 1 : 0)
                 var points: [MKMapPoint] = []
-                for sample in run {
+                func finish() {
+                    if points.count > 1 { segments[key, default: []].append(MKPolyline(points: points, count: points.count)) }
+                    points.removeAll(keepingCapacity: true)
+                }
+                for sample in run.points {
                     let point = MKMapPoint(sample.point.mapCoordinate)
+                    guard point.x.isFinite, point.y.isFinite else { finish(); continue }
                     if let last = points.last, abs(last.x - point.x) > world / 2 {
                         // Split at the two edges in the same projection used for hit testing.
                         let edge = last.x < world / 2 ? 0.0 : world
                         let dx = abs(last.x - edge), span = dx + abs(point.x - (world - edge))
                         let y = span > 0 ? last.y + (point.y - last.y) * dx / span : last.y
                         points.append(.init(x: edge, y: y))
-                        route.append(MKPolyline(points: points, count: points.count))
-                        points = [.init(x: world - edge, y: y)]
+                        finish()
+                        points.append(.init(x: world - edge, y: y))
                     }
                     points.append(point)
                 }
-                if points.count > 1 { route.append(MKPolyline(points: points, count: points.count)) }
+                finish()
+            }
+            // At most two overlays per palette, regardless of pass count.
+            for key in segments.keys.sorted(by: >) {
+                guard let group = segments[key], !group.isEmpty else { continue }
+                let overlay = MKMultiPolyline(group)
+                styles[ObjectIdentifier(overlay)] = key
+                route.append(overlay)
             }
             map.addOverlays(route, level: .aboveRoads)
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let mosaic = overlay as? DutyWeatherOverlay { return DutyWeatherRenderer(overlay: mosaic) }
-            guard let path = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
-            let renderer = MKPolylineRenderer(polyline: path)
-            renderer.strokeColor = source.camera.layer == .street ? .systemBlue : .cyan
-            renderer.lineWidth = 3.5
+            guard let path = overlay as? MKMultiPolyline, let key = styles[ObjectIdentifier(path)] else {
+                return MKOverlayRenderer(overlay: overlay)
+            }
+            let renderer = MKMultiPolylineRenderer(multiPolyline: path)
+            let past = !key.isMultiple(of: 2)
+            let primary = key / 2 == 0
+            let tint = DutyOrbitGlyph.color(key / 2)
+            renderer.strokeColor = source.camera.layer == .street
+                ? tint.blendedForRoads : tint
+            renderer.alpha = past ? 0.62 : primary ? 1 : 0.87
+            if past { renderer.lineDashPattern = [6, 5] }
+            renderer.lineWidth = primary ? 3.4 : 2.2
             renderer.lineJoin = .round
             renderer.lineCap = .round
             return renderer
@@ -284,11 +343,22 @@ struct DutyGlobeMap: View {
 
         private func updatePins(on map: MKMapView) {
             var active = Set<Pin.Kind>()
-            func show(_ kind: Pin.Kind, _ point: DutyGlobe.Point, _ title: String, visible: Bool = false) {
+            func show(_ kind: Pin.Kind, _ point: DutyGlobe.Point, _ title: String, visible: Bool = false,
+                      vehicle: DutyGlobeFrame.Vehicle? = nil) {
                 active.insert(kind)
                 let pin = pins[kind] ?? Pin(kind)
                 if pin.coordinate.latitude != point.latitude || pin.coordinate.longitude != point.longitude {
                     pin.coordinate = point.mapCoordinate
+                }
+                if let vehicle {
+                    pin.palette = vehicle.palette
+                    pin.heading = nil
+                    if let next = vehicle.forward {
+                        let origin = MKMapPoint(point.mapCoordinate), end = MKMapPoint(next.mapCoordinate)
+                        let dx = (end.x - origin.x).remainder(dividingBy: MKMapRect.world.size.width)
+                        let dy = end.y - origin.y
+                        if hypot(dx, dy) > 0.001, dx.isFinite, dy.isFinite { pin.heading = CGFloat(atan2(dy, dx)) }
+                    }
                 }
                 let changed = pin.visible != visible || pin.title != title
                 pin.visible = visible
@@ -298,6 +368,8 @@ struct DutyGlobeMap: View {
                     map.addAnnotation(pin)
                 } else if changed, let view = map.view(for: pin) as? MKMarkerAnnotationView {
                     configure(view, for: pin)
+                } else if vehicle != nil, let view = map.view(for: pin) as? DutyOrbitMapAnnotation {
+                    configureSatellite(view, for: pin)
                 }
             }
             var targetName = "选定位置"
@@ -311,18 +383,72 @@ struct DutyGlobeMap: View {
             }
             if let target = source.target { show(.target, target, targetName) }
             for vehicle in source.frame.vehicles where vehicle.id != source.frame.track?.id {
-                show(.neighbour(vehicle.id), vehicle.point, vehicle.id)
+                show(.neighbour(vehicle.id), vehicle.point, vehicle.id, vehicle: vehicle)
             }
-            if let position = source.frame.focus, let track = source.frame.track {
-                show(.vehicle, position, track.name + " · 星下点")
+            if let selected = source.frame.vehicles.first(where: { $0.palette == 0 }) {
+                show(.vehicle, selected.point, selected.id, vehicle: selected)
             }
             for key in pins.keys.filter({ !active.contains($0) }) {
                 if let pin = pins.removeValue(forKey: key) { map.removeAnnotation(pin) }
             }
+            positionLabels(on: map)
+        }
+
+        private func configureSatellite(_ view: DutyOrbitMapAnnotation, for pin: Pin) {
+            let active = pin.palette == 0
+            view.update(name: pin.title ?? "", palette: pin.palette, heading: pin.heading)
+            view.accessibilityIdentifier = active ? "duty.globe.map.subpoint" : "duty.globe.map.vehicle"
+        }
+
+        private func positionLabels(on map: MKMapView) {
+            var occupied = [CGRect]()
+            var items = [(DutyOrbitMapAnnotation, CGPoint)]()
+            for pin in pins.values {
+                guard let view = map.view(for: pin) else { continue }
+                let point = map.convert(pin.coordinate, toPointTo: map)
+                if let orbital = view as? DutyOrbitMapAnnotation {
+                    orbital.caption.isHidden = true
+                    if case .vehicle = pin.kind { items.insert((orbital, point), at: 0) }
+                    else { items.append((orbital, point)) }
+                }
+                occupied.append(CGRect(x: point.x - 21, y: point.y - 21, width: 42, height: 42))
+            }
+            guard source.frame.labels else { return }
+            for (view, point) in items {
+                let size = view.caption.bounds.size
+                let rect = CGRect(x: point.x - size.width / 2, y: point.y + 24, width: size.width, height: size.height)
+                guard map.bounds.insetBy(dx: 4, dy: 18).contains(rect),
+                      !occupied.contains(where: { $0.intersects(rect) }) else { continue }
+                view.caption.isHidden = false
+                occupied.append(rect.insetBy(dx: -4, dy: -2))
+            }
+        }
+
+        func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
+            positionLabels(on: mapView)
+        }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            source.viewport.last = mapView.region
+            positionLabels(on: mapView)
+        }
+
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            if !names.isHidden { names.setNeedsDisplay() }
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             guard let pin = annotation as? Pin else { return nil }
+            switch pin.kind {
+            case .vehicle, .neighbour:
+                let id = "DutyOrbitSatellite"
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: id) as? DutyOrbitMapAnnotation
+                    ?? DutyOrbitMapAnnotation(annotation: pin, reuseIdentifier: id)
+                view.annotation = pin
+                configureSatellite(view, for: pin)
+                return view
+            default: break
+            }
             let id = "OrbitPin"
             let marker = mapView.dequeueReusableAnnotationView(withIdentifier: id) as? MKMarkerAnnotationView
                 ?? MKMarkerAnnotationView(annotation: pin, reuseIdentifier: id)
@@ -346,15 +472,7 @@ struct DutyGlobeMap: View {
                 marker.markerTintColor = .systemRed
                 marker.glyphImage = UIImage(systemName: "scope")
                 marker.accessibilityIdentifier = "duty.globe.map.target"
-            case .neighbour:
-                marker.displayPriority = .defaultLow
-                marker.markerTintColor = .systemTeal
-                marker.glyphImage = UIImage(systemName: "location.north.fill")
-                marker.accessibilityIdentifier = "duty.globe.map.vehicle"
-            case .vehicle:
-                marker.markerTintColor = .systemOrange
-                marker.glyphImage = UIImage(systemName: "satellite.fill") ?? UIImage(systemName: "location.north.fill")
-                marker.accessibilityIdentifier = "duty.globe.map.subpoint"
+            case .neighbour, .vehicle: break  // Dedicated satellite annotation above.
             }
         }
 
@@ -415,11 +533,11 @@ struct DutyGlobeMap: View {
             let tap = MKMapPoint(coordinate)
             let world = MKMapRect.world.size.width
             var radius = 22 * map.visibleMapRect.size.width / Double(map.bounds.width)
-            var closest: Date?
+            var closest: (id: String, date: Date)?
             // Hit-test each drawn segment even when zoomed in between samples. Wrap X relative to
             // the tap, and reject the opposite seam so a date-line pass cannot be picked in Greenwich.
-            for run in paths {
-                for (a, b) in zip(run, run.dropFirst()) {
+            for run in paths.strokes {
+                for (a, b) in zip(run.points, run.points.dropFirst()) {
                     let start = MKMapPoint(a.point.mapCoordinate), end = MKMapPoint(b.point.mapCoordinate)
                     let x = (start.x - tap.x).remainder(dividingBy: world), y = start.y - tap.y
                     let dx = (end.x - tap.x).remainder(dividingBy: world) - x, dy = end.y - start.y
@@ -428,12 +546,15 @@ struct DutyGlobeMap: View {
                     let t = lengthSquared == 0 ? 0 : min(1, max(0, -(x * dx + y * dy) / lengthSquared))
                     let distance = hypot(x + t * dx, y + t * dy)
                     if distance < radius {
-                        closest = a.date.addingTimeInterval(t * b.date.timeIntervalSince(a.date))
+                        closest = (run.id, a.date.addingTimeInterval(t * b.date.timeIntervalSince(a.date)))
                         radius = distance
                     }
                 }
             }
-            if let closest { source.seek(closest) }
+            if let closest {
+                if closest.id != source.frame.track?.id { source.select(closest.id) }
+                source.seek(closest.date)
+            }
         }
 
         private func publish(_ state: Load, map: MKMapView) {
@@ -459,4 +580,117 @@ struct DutyGlobeMap: View {
 
 private extension DutyGlobe.Point {
     var mapCoordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
+}
+
+private extension UIColor {
+    var blendedForRoads: UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return self }
+        return UIColor(red: r * 0.59, green: g * 0.59, blue: b * 0.59, alpha: a)
+    }
+}
+
+/// A custom annotation preserves the native emoji, including on versions
+/// where an SF Symbol fallback would otherwise show a navigation pointer.
+@MainActor
+private final class DutyOrbitMapAnnotation: MKAnnotationView {
+    let caption = UILabel()
+    private let marker = UIImageView()
+    private let headingLayer = CAShapeLayer()
+    private var palette: Int?
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
+        collisionMode = .circle
+        clipsToBounds = false
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addSubview(marker)
+        marker.isUserInteractionEnabled = false
+        marker.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        headingLayer.position = marker.center
+        headingLayer.strokeColor = UIColor.black.withAlphaComponent(0.7).cgColor
+        headingLayer.lineWidth = 1
+        layer.addSublayer(headingLayer)
+        caption.font = .systemFont(ofSize: 11, weight: .semibold)
+        caption.isUserInteractionEnabled = false
+        caption.backgroundColor = UIColor(red: 0.025, green: 0.07, blue: 0.16, alpha: 0.84)
+        caption.textAlignment = .center
+        caption.layer.cornerRadius = 5
+        caption.clipsToBounds = true
+        caption.isHidden = true
+        addSubview(caption)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func update(name: String, palette: Int, heading: CGFloat?) {
+        let primary = palette == 0
+        if self.palette != palette || accessibilityLabel != name {
+            self.palette = palette
+            accessibilityLabel = name
+            displayPriority = primary ? .required : .defaultHigh
+            zPriority = primary ? .max : .defaultUnselected
+            let icon = DutyOrbitGlyph.icon(palette)
+            marker.image = icon
+            marker.bounds.size = icon.size
+            caption.text = DutyOrbitGlyph.title(name)
+            caption.textColor = primary ? DutyOrbitGlyph.color(0) : .white
+            let width = min(158, ceil(caption.intrinsicContentSize.width) + 10)
+            caption.frame = CGRect(x: bounds.midX - width / 2, y: bounds.midY + 24, width: width, height: 18)
+            let r = icon.size.width / 2
+            let triangle = UIBezierPath()
+            triangle.move(to: CGPoint(x: r + 6, y: 0))
+            triangle.addLine(to: CGPoint(x: r, y: -4))
+            triangle.addLine(to: CGPoint(x: r, y: 4))
+            triangle.close()
+            headingLayer.path = triangle.cgPath
+            headingLayer.fillColor = DutyOrbitGlyph.color(palette).cgColor
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        headingLayer.isHidden = heading == nil
+        headingLayer.setAffineTransform(CGAffineTransform(rotationAngle: heading ?? 0))
+        CATransaction.commit()
+    }
+}
+
+/// Optional local labels for regions where the provider has coarse or missing
+/// place names. Never geocodes user coordinates and leaves attribution clear.
+@MainActor
+private final class DutyOrbitMapPlaces: UIView {
+    override func draw(_ rect: CGRect) {
+        guard let map = superview as? MKMapView else { return }
+        let safe = bounds.inset(by: UIEdgeInsets(top: 36, left: 12, bottom: 64, right: 60))
+        let region = map.region
+        let span = region.span.longitudeDelta
+        let maxRank = span < 4 ? 6 : span < 28 ? 5 : span < 80 ? 4 : 3
+        let limit = min(27, max(4, Int(bounds.width * bounds.height / 17_000)))
+        var taken: [CGRect] = []
+        let shadow = NSShadow()
+        shadow.shadowColor = UIColor.black
+        shadow.shadowBlurRadius = 3
+        shadow.shadowOffset = .init(width: 0, height: 1)
+        for place in DutyWorldPlace.catalog {
+            guard place.rank <= maxRank, taken.count < limit else { break }
+            guard abs(place.point.latitude - region.center.latitude) < region.span.latitudeDelta,
+                  abs((place.point.longitude - region.center.longitude).remainder(dividingBy: 360)) < span else { continue }
+            let p = map.convert(place.point.mapCoordinate, toPointTo: self)
+            guard safe.contains(p) else { continue }
+            let text = place.name as NSString
+            let style: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: place.isCountry ? 13 : 11, weight: .semibold),
+                .foregroundColor: UIColor.white, .shadow: shadow
+            ]
+            let size = text.size(withAttributes: style)
+            let box = CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2,
+                             width: size.width, height: size.height).integral
+            guard safe.contains(box), !taken.contains(where: { $0.intersects(box) }) else { continue }
+            UIColor.black.withAlphaComponent(0.42).setFill()
+            UIBezierPath(roundedRect: box.insetBy(dx: -4, dy: -2), cornerRadius: 4).fill()
+            text.draw(in: box, withAttributes: style)
+            taken.append(box.insetBy(dx: -14, dy: -10))
+        }
+    }
 }

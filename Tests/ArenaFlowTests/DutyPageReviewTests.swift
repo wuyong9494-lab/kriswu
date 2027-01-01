@@ -85,7 +85,7 @@ final class DutyPageReviewTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["today.toolbar.plan"].waitForExistence(timeout: 15))
-        for id in ["today.games", "today.monitor.telemetry", "today.monitor.devices",
+        for id in ["today.games", "today.mission.imaging", "today.monitor.preview",
                    "today.shift.current", "today.shift.tomorrow", "weekly.report.home",
                    "today.metrics.work", "today.metrics.duty", "today.metrics.rest", "today.metrics.next"] {
             let button = app.buttons[id]
@@ -171,6 +171,12 @@ final class DutyPageReviewTests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
         }
+        let preview = app.buttons["today.monitor.preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 12) && preview.isHittable)
+        XCTAssertFalse(app.buttons["today.monitor.telemetry"].exists)
+        XCTAssertTrue(app.buttons["today.mission.imaging"].isHittable)
+        capture("overview")
+        preview.tap()
         let status = app.staticTexts["today.monitor.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 12))
         XCTAssertEqual(status.label, "未接入")
@@ -247,6 +253,67 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["遥测异常提醒"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         XCTAssertFalse(app.buttons["duty.monitor.connect"].exists)
+    }
+
+    private func recordOrbit(_ name: String, _ app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testDutyOrbitSelectionAndFlat() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        app.buttons["today.mission.globe"].tap()
+        let fleet = app.buttons["duty.fleet.open"].firstMatch
+        XCTAssertTrue(fleet.waitForExistence(timeout: 15))
+        let initial = fleet.label
+        XCTAssertTrue(initial.contains("地图 3 颗"))
+        for action in ["only", "all"] {
+            fleet.tap()
+            let button = app.buttons["duty.fleet." + action]
+            XCTAssertTrue(button.waitForExistence(timeout: 10))
+            button.tap()
+            if action == "only" { recordOrbit("orbit-fleet", app) }
+            app.buttons["duty.fleet.done"].tap()
+            let expected = action == "only" ? "地图 1 颗，计算 3 颗" : "地图 3 颗，计算 3 颗"
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", expected), object: fleet)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed)
+        }
+        app.buttons["duty.globe.flat"].tap()
+        let canvas = app.descendants(matching: .any).matching(identifier: "duty.globe.flat.canvas").firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        XCTAssertTrue((canvas.value as? String)?.contains("3 颗") == true)
+        recordOrbit("orbit-flat", app)
+        app.buttons["duty.globe.earth"].tap()
+        XCTAssertEqual(fleet.label, initial)
+    }
+
+    func testDutyImagingOpportunity() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        app.buttons["today.mission.imaging"].tap()
+        XCTAssertTrue(app.buttons["duty.imaging.target"].waitForExistence(timeout: 15))
+        let solve = app.buttons["duty.imaging.solve"]
+        XCTAssertTrue(solve.isEnabled && solve.isHittable)
+        recordOrbit("imaging-start", app)
+        solve.tap()
+        let result = app.buttons.matching(identifier: "duty.imaging.result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 18))
+        recordOrbit("imaging-results", app)
+        result.tap()
+        let angle = app.staticTexts["duty.imaging.roll"]
+        XCTAssertTrue(angle.waitForExistence(timeout: 10))
+        XCTAssertTrue(angle.label.contains("°") && (angle.label.contains("左摆") || angle.label.contains("右摆")), angle.label)
+        let replay = app.buttons["duty.imaging.replay"]
+        XCTAssertTrue(replay.isEnabled && replay.isHittable)
+        recordOrbit("imaging-angles", app)
+        replay.tap()
+        let target = app.buttons["duty.orbit.fromPin"]
+        XCTAssertTrue(target.waitForExistence(timeout: 12))
+        XCTAssertTrue(target.label.contains("模拟站 A"))
+        recordOrbit("imaging-replay", app)
     }
 
     func testDutySkyWindowAndReturnToSelectedStation() {
@@ -483,6 +550,19 @@ final class DutyPageReviewTests: XCTestCase {
         add(shot)
     }
 
+    private func expandFolder(for name: String, in app: XCUIApplication) {
+        let group: String
+        switch name {
+        case "交接稿", "交接班报告": group = "handover"
+        case "数传执行", "发数传计划", "数传历史与词库": group = "transfer"
+        case "全年统计", "年度总结", "历年统计": group = "annual"
+        default: return
+        }
+        let toggle = app.buttons["duty.group." + group]
+        scrollToDutyControl(toggle, in: app)
+        if toggle.value as? String != "已展开" { toggle.tap() }
+    }
+
     private func openPlannerFromDirectory(_ name: String, _ app: XCUIApplication) {
         XCTAssertFalse(app.buttons["today.mission.plan"].exists)
         XCTAssertFalse(app.buttons["today.mission.handover"].exists)
@@ -491,6 +571,7 @@ final class DutyPageReviewTests: XCTestCase {
         scrollToDutyControl(directory, in: app)
         directory.tap()
         XCTAssertTrue(app.navigationBars["全部功能"].waitForExistence(timeout: 10))
+        expandFolder(for: name, in: app)
         let row = app.buttons["duty.feature." + name]
         scrollToDutyControl(row, in: app)
         row.tap()
@@ -574,6 +655,14 @@ final class DutyPageReviewTests: XCTestCase {
         let reminders = app.buttons["settings.reminders"]
         scrollToDutyControl(reminders, in: app)
         reminders.tap()
+        let push = app.buttons["settings.duty.push"]
+        scrollToDutyControl(push, in: app)
+        push.tap()
+        let locked = app.descendants(matching: .any).matching(identifier: "duty.push.locked").firstMatch
+        XCTAssertTrue(locked.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        XCTAssertFalse(app.buttons["duty.push.enroll"].exists)
+        app.navigationBars["后台异常推送"].buttons.firstMatch.tap()
         let monitor = app.buttons["settings.monitor"]
         scrollToDutyControl(monitor, in: app)
         monitor.tap()
@@ -668,13 +757,12 @@ final class DutyPageReviewTests: XCTestCase {
     func testDepartmentReportFromTodayWithoutLegacyPlanner() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
-        for id in ["weekly.report.home", "weekly.report.shortcut"] {
-            let entry = app.buttons[id]
-            scrollToDutyControl(entry, in: app)
-            assertNoLegacyPlanner(app)
-            entry.tap()
-            checkReportDestinationAndClose(app)
-        }
+        let entry = app.buttons["weekly.report.home"]
+        scrollToDutyControl(entry, in: app)
+        XCTAssertFalse(app.buttons["weekly.report.shortcut"].exists)
+        assertNoLegacyPlanner(app)
+        entry.tap()
+        checkReportDestinationAndClose(app)
     }
 
     private func assertNoLegacyPlanner(_ app: XCUIApplication) {
@@ -796,6 +884,7 @@ final class DutyPageReviewTests: XCTestCase {
 
         for (feature, destination) in routes {
             XCTContext.runActivity(named: "全部功能 › " + feature) { activity in
+                expandFolder(for: feature, in: app)
                 let row = app.buttons["duty.feature." + feature]
                 scrollToDutyControl(row, in: app)
                 row.tap()

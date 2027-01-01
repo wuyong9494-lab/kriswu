@@ -12,8 +12,11 @@ final class DutyRecordNavigationTests: XCTestCase {
         XCTAssertTrue(duty.waitForExistence(timeout: 15))
         duty.tap()
 
+        let more = app.buttons["today.cards.more"]
+        scrollToDutyControl(more, in: app)
+        more.tap()
         let openLog = app.buttons["today.workLog.open"]
-        for _ in 0..<12 where !openLog.isHittable { app.swipeUp() }
+        scrollToDutyControl(openLog, in: app)
         XCTAssertTrue(openLog.isHittable)
         openLog.tap()
 

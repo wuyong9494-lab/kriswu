@@ -22,8 +22,6 @@ struct WorkloadView: View {
 
     private var tools: [ToolGrid.Item] {
         [
-            .init(title: "均衡分析", icon: "scalemass.fill", color: .indigo, destination: AnyView(FairnessView())),
-            .init(title: "全年统计", icon: "calendar", color: .blue, destination: AnyView(YearStatsView())),
             .init(title: "人员档案", icon: "person.text.rectangle", color: .blue, destination: AnyView(PeopleProfilesView())),
             .init(title: "变动历史", icon: "clock.arrow.circlepath", color: .orange, destination: AnyView(RosterLogView())),
             .init(title: "排班规律", icon: "wand.and.stars", color: .pink, destination: AnyView(SchedulePatternsView())),

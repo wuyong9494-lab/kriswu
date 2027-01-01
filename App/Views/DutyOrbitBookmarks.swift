@@ -74,3 +74,44 @@ struct DutyOrbitStar: View {
         }
     }
 }
+
+extension DutyOrbitBookmarks {
+    func orbitKey(_ name: String, publicCatalog: Bool) -> String {
+        if publicCatalog, let tail = name.split(separator: " ").last, tail.allSatisfy(\.isNumber) {
+            return "norad." + tail
+        }
+        return "orbit." + stationID(name).dropFirst(5)
+    }
+
+    private var groupFile: URL? {
+        url?.deletingPathExtension().appendingPathExtension("groups.json")
+    }
+
+    func groups(_ store: AppStore) -> [String: Set<String>] {
+        guard let file = groupFile, owner == DutyPlannerDrafts.scope(store),
+              UIApplication.shared.isProtectedDataAvailable, let data = try? Data(contentsOf: file),
+              data.count <= 512_000 else { return [:] }
+        return (try? JSONDecoder().decode([String: Set<String>].self, from: data)) ?? [:]
+    }
+
+    func writeGroup(slot: String, keys: Set<String>?, store: AppStore) -> Bool {
+        guard var file = groupFile, owner == DutyPlannerDrafts.scope(store),
+              UIApplication.shared.isProtectedDataAvailable else { return false }
+        var next = groups(store)
+        if next.isEmpty && FileManager.default.fileExists(atPath: file.path) {
+            guard let data = try? Data(contentsOf: file), data.count <= 512_000,
+                  (try? JSONDecoder().decode([String: Set<String>].self, from: data)) != nil else { return false }
+        }
+        next[slot] = keys
+        do {
+            let encoded = try JSONEncoder().encode(next)
+            guard encoded.count <= 512_000 else { return false }
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try encoded.write(to: file, options: [.atomic, .completeFileProtection])
+            var options = URLResourceValues()
+            options.isExcludedFromBackup = true
+            try file.setResourceValues(options)
+            return true
+        } catch { return false }
+    }
+}

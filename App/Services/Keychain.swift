@@ -14,6 +14,7 @@ enum Keychain {
         case githubPAT
         case wumindGatewayUserToken, wumindExternalSession
         case dutyHoursDeviceOwner
+        case dutyTestPushLease
         case wumindGatewayAdminSecret
         case externalAuthToken
         case volcengineArkAPIKey
@@ -298,7 +299,7 @@ enum Keychain {
              .githubPAT, .wumindGatewayUserToken, .wumindExternalSession, .wumindGatewayAdminSecret, .externalAuthToken,
              .volcengineArkAPIKey, .klingAPIKey, .klingAccessKey, .klingSecretKey,
              .douyinOpenID, .douyinAccessToken, .tripoAPIKey, .wumindPendingIAPQueue, .aihubmixAPIKey,
-             .workBuddyPlannerSession, .dutyHoursDeviceOwner:
+             .workBuddyPlannerSession, .dutyHoursDeviceOwner, .dutyTestPushLease:
             return true
         default: return false
         }

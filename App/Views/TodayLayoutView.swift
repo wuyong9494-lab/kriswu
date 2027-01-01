@@ -1,15 +1,6 @@
 import SwiftUI
 
-/// 今天页日期、今天的班、提醒横幅下面那些卡片
-enum TodayCard: String, CaseIterable, Identifiable {
-    case week, workLog, dutyInsight, tasks, changes, meeting, stats, favorites, upcoming, syncStatus
-
-    // Older layouts stored "games" in both card order and hidden cards.
-    // Retain its visibility preference now that the shortcut sits by the date.
-    static let gamesShortcutKey = "games"
-
-    var id: String { rawValue }
-
+extension TodayCard {
     var title: String {
         switch self {
         case .week: return "接下来 7 天"
@@ -44,7 +35,7 @@ enum TodayCard: String, CaseIterable, Identifiable {
 extension AppSettings {
     /// 今天页卡片按自己排的顺序（新加的卡片按默认位置插进去）
     var todayCards: [TodayCard] {
-        CardOrder.resolve(stored: todayCardOrder, defaults: TodayCard.allCases.map(\.rawValue)).compactMap(TodayCard.init)
+        DutyTodayLayout.order(stored: todayCardOrder)
     }
 }
 
@@ -119,7 +110,7 @@ struct TodayLayoutView: View {
             } header: {
                 Text("显示的卡片 \(cards.filter { !store.settings.hiddenTodayCards.contains($0.rawValue) }.count)/\(cards.count)")
             } footer: {
-                Text("点上下箭头可微调顺序，或点右上角「拖拽排序」快速重排。")
+                Text("前两张已开启的卡片优先显示，其他卡片点首页「更多卡片」展开。已开启的排班预警在收起时也会显示。")
             }
 
             Section {
@@ -134,7 +125,7 @@ struct TodayLayoutView: View {
             } header: {
                 Text("常用功能顺序")
             } footer: {
-                Text("轻点右上角「拖拽排序」，或在首页长按快捷入口置顶。")
+                Text("可拖拽排序，也可在首页长按置顶。已显示部门周工作台时，不再重复显示同名快捷入口。")
             }
 
             if !shortcuts.isEmpty || !store.settings.todayCardOrder.isEmpty || !store.settings.hiddenTodayCards.isEmpty {
