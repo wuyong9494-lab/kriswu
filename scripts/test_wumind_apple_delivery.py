@@ -157,6 +157,29 @@ class DeliveryTests(unittest.TestCase):
                     delivery.main("distribute", dict(self.env, RUNNER_TEMP=dest, **change), server)
             server.assert_not_called()
 
+    def test_metadata_recovery_still_requires_identical_app_and_receipt(self):
+        env = dict(self.env, GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch",
+                   GITHUB_REPOSITORY="wuyong9494-lab/kriswu",
+                   GITHUB_REF="refs/heads/codex/yong-reliability-review", GITHUB_SHA="a" * 40)
+        with tempfile.TemporaryDirectory() as dest, patch.object(delivery.subprocess, "run") as call:
+            proof = Path(dest, "testing-receipt.json")
+            proof.write_text(json.dumps(delivery.receipt(self.env)))
+            for change in ({"TARGET_BUILD": "811"}, {"GITHUB_REF": "refs/heads/main"},
+                           {"WUMIND_TEST_GATEWAY_URL": "https://separate.fixture.edu"},
+                           {"TF_UPLOAD_RESULT": "distribute"}):
+                with self.assertRaises(FlightError):
+                    delivery.verify_receipt(dict(env, **change), proof)
+            call.assert_not_called()
+            delta = b"scripts/wumind_testing_notes.txt\0scripts/wumind_apple_delivery.py\0"
+            for other in (b"App/ShiftApp.swift", b"project.yml", b"scripts/wumind_distribution.py",
+                          b".github/workflows/unity-uaal-ios.yml", b"Services/DutyTestPush/server.mjs"):
+                call.side_effect = [Mock(stdout=b"a"*40), Mock(stdout=b""), Mock(stdout=delta+other+b"\0")]
+                with self.assertRaises(FlightError):
+                    delivery.verify_receipt(env, proof)
+            call.side_effect = [Mock(stdout=b"a"*40), Mock(stdout=b""), Mock(stdout=delta)]
+            delivery.verify_receipt(env, proof)
+            self.assertIn(self.env["GITHUB_SHA"], call.call_args.args[0])
+
     def test_malformed_or_wrong_build_before_mutation(self):
         for state in ("BETA_REJECTED", "EXPIRED", "PROCESSING_EXCEPTION", "NOT_APPLICABLE", "PROCESSING"):
             self.server.state = state

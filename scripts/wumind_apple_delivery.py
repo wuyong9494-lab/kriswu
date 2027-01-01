@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -23,9 +24,24 @@ def request_apple(method, path, body=None):
     req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, method=method,
                                  data=None if body is None else json.dumps(body).encode(),
                                  headers={"Authorization": f"Bearer {signed}", "Content-Type": "application/json"})
-    with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
-        data = response.read()
-        return json.loads(data) if data else {}
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
+            data = response.read()
+            return json.loads(data) if data else {}
+    except urllib.error.HTTPError as error:
+        if error.code == 409:
+            # Log only the operation and machine error code, never ASC payloads or identifiers.
+            resource = path.split("/")[2].split("?")[0]
+            operation = {"betaBuildLocalizations": "beta notes", "buildBetaDetails": "notifications",
+                         "betaGroups": "group link", "betaAppReviewSubmissions": "beta review"}.get(resource, "build")
+            try:
+                code = json.loads(error.read(16384))["errors"][0]["code"]
+                if not re.fullmatch(r"[A-Z][A-Z0-9_.-]{0,80}", code):
+                    code = "UNKNOWN"
+            except (ValueError, KeyError, IndexError, TypeError, OSError):
+                code = "UNKNOWN"
+            print(f"Apple conflict during {operation} ({code}).", file=sys.stderr)
+        raise
 
 
 def get_app(asc):
@@ -56,8 +72,34 @@ def receipt(env):
 
 
 def verify_receipt(env, path):
-    if json.loads(Path(path).read_text()) != receipt(env):
-        raise FlightError("Select the original Testing archive run, source revision and gateway.")
+    """Recover an existing upload after a metadata-only edit on the testing branch.
+
+    The downloaded receipt remains authoritative. Compare complete Git trees, including
+    files outside the checkout's working set, before allowing a different notes revision.
+    """
+    original = json.loads(Path(path).read_text())
+    expected = receipt(env)
+    if original == expected:
+        return
+    sha = original.get("commit") if isinstance(original, dict) else None
+    if (env.get("GITHUB_ACTIONS") != "true" or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or env.get("GITHUB_REF") != "refs/heads/codex/yong-reliability-review"
+            or env.get("GITHUB_REPOSITORY") != "wuyong9494-lab/kriswu"
+            or env.get("TF_UPLOAD_RESULT") or not isinstance(sha, str)
+            or not re.fullmatch("[a-f0-9]{40}", sha) or original != dict(expected, commit=sha)):
+        raise FlightError("The uploaded Testing receipt does not match this delivery.")
+    def git(*args):
+        return subprocess.run(["git", *args], capture_output=True, check=True, timeout=90).stdout
+    if git("rev-parse", "HEAD").decode().strip() != env["GITHUB_SHA"]:
+        raise FlightError("Unexpected TestFlight delivery revision.")
+    git("fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", "origin", sha)
+    delta = git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", sha, "HEAD", "--")
+    changes = set(delta.rstrip(b"\0").split(b"\0"))
+    allowed = {b"scripts/wumind_testing_notes.txt", b"scripts/wumind_apple_delivery.py",
+               b"scripts/test_wumind_apple_delivery.py"}
+    if not changes <= allowed or b"scripts/wumind_testing_notes.txt" not in changes:
+        raise FlightError("The current revision is not a TestFlight notes-only correction.")
+    print("Verified original Testing source, archive receipt and metadata-only changes.", file=sys.stderr)
 
 
 def details(asc, build_id):
@@ -277,7 +319,8 @@ def main(action, env, asc=request_apple):
         raise FlightError("Upload unconfirmed. Check the original build before any new upload.")
     if action != "distribute":
         raise FlightError("Unknown operation.")
-    verify_receipt(env, Path(env["RUNNER_TEMP"]) / "testing-receipt" / "testing-receipt.json")
+    proof = Path(env["RUNNER_TEMP"]) / "testing-receipt" / "testing-receipt.json"
+    verify_receipt(env, proof)
     notes = Path("scripts/wumind_testing_notes.txt").read_text().strip()
     if not notes or len(notes) > 4000:
         raise FlightError("Check beta release notes.")
