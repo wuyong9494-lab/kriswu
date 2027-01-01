@@ -859,17 +859,17 @@ ERFA,页面,值班 → 今天 → 三维地球 → DutyGlobeExplorer → ERFA,�
 ScrollView,导航,值班 → 今天 → 三维地球 → DutyGlobeExplorer → ERFA → ScrollView,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:90
 exporting,导出,值班 → 今天 → 三维地球 → DutyGlobeExplorer → ERFA → exporting,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:117
 保存失败，请检查文件位置和剩余空间。,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → ERFA → 保存失败，请检查文件位置和剩余空间。,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:121
-picking,导入,值班 → 今天 → 三维地球 → DutyGlobeExplorer → picking,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:198
-showPrecision,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → showPrecision,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:157
-showingHelp,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → showingHelp,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:191
+picking,导入,值班 → 今天 → 三维地球 → DutyGlobeExplorer → picking,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:200
+showPrecision,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → showPrecision,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:158
+showingHelp,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → showingHelp,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:193
 tool,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → tool,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:154
-加载全球红外云图？,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 加载全球红外云图？,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:207
-取消选点 ·,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 取消选点 ·,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:884
-开启 Apple 地图？,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 开启 Apple 地图？,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:192
-数传执行,导航,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 数传执行,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:438
-星历,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 星历,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:204
-视角与图层,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 视角与图层,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:161
-轨道详情与星下点轨迹,展开面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 轨道详情与星下点轨迹,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:908
+加载全球红外云图？,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 加载全球红外云图？,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:209
+取消选点 ·,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 取消选点 ·,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:886
+开启 Apple 地图？,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 开启 Apple 地图？,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:194
+数传执行,导航,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 数传执行,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:440
+星历,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 星历,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:206
+视角与图层,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 视角与图层,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:163
+轨道详情与星下点轨迹,展开面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 轨道详情与星下点轨迹,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:910
 NOAA 红外观测,页内状态,值班 → 今天 → 三维地球 → NOAA 红外观测,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 iPad 横屏,页面,值班 → 今天 → 三维地球 → iPad 横屏,继承入口条件,宽屏切换卫星和上次查询的过境窗口,静态登记，未上机验收,DutyOrbitRail,DutyOrbitRail.swift:4
 选点,页面,值班 → 今天 → 三维地球 → iPad 横屏 → 选点,继承入口条件,联动仰角和斜距,静态登记，未上机验收,DutyPointInspector,DutyOrbitRail.swift:62

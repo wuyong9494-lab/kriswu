@@ -153,10 +153,12 @@ private struct DutyGlobeExplorer: View {
         }
         .sheet(item: $tool) { active in
             sheet(active).environmentObject(bookmarks)
+                .orbitPageSize(width == .regular && (active == .elements || active == .imaging))
         }
         .sheet(isPresented: $showPrecision) {
             DutyPrecisionCenter(data: data, selected: selected, source: source, date: clock.date, target: target,
                                 orientation: orientation)
+                .orbitPageSize(width == .regular)
         }
         .sheet(isPresented: $showLayers) {
             DutyOrbitLayerSheet(layers: $layers, names: $showPlaces, labels: fleetBinding(\.labels),
@@ -1183,6 +1185,16 @@ private struct DutyGlobeExplorer: View {
                 playing = false
             }
             last = now
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder func orbitPageSize(_ roomy: Bool) -> some View {
+        if #available(iOS 18.0, *), roomy {
+            presentationSizing(.page)
+        } else {
+            self
         }
     }
 }

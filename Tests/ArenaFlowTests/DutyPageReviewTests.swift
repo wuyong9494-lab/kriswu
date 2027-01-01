@@ -527,8 +527,18 @@ final class DutyPageReviewTests: XCTestCase {
         add(shot)
         for (id, value) in [("a","7000"),("e","0"),("i","52"),("raan","35"),("argument","40"),("anomaly","90")] {
             let field = app.textFields["duty.elements." + id]
-            if !field.exists || !field.isHittable { app.swipeUp() }
-            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            // The iPad form can be shorter than the distance of a full-screen fling.
+            // Move a few rows at a time within the sheet, clear of its pinned footer.
+            let submit = app.buttons["duty.elements.submit"]
+            for _ in 0..<5 {
+                if field.exists, field.isHittable, field.frame.midY < submit.frame.minY { break }
+                let rect = submit.frame
+                let start = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: rect.minX + 32, dy: rect.minY - 68))
+                let end = start.withOffset(CGVector(dx: 0, dy: -154))
+                start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            guard field.exists, field.isHittable else { return XCTFail("无法定位六根数输入框 " + id) }
             field.tap()
             field.typeText(value)
             if app.buttons["收起"].firstMatch.isHittable { app.buttons["收起"].firstMatch.tap() }
