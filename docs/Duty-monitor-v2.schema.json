@@ -1,0 +1,522 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "值班 · 本班只读运行快照 v2",
+  "description": "结构约束。响应不超过 65536 字节，时效、字段长度、事件关联和更新版本另按接口说明验证。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "shiftID",
+    "generatedAt",
+    "startsAt",
+    "endsAt"
+  ],
+  "properties": {
+    "version": {
+      "const": 2
+    },
+    "shiftID": {
+      "$ref": "#/$defs/id"
+    },
+    "generatedAt": {
+      "$ref": "#/$defs/timestamp"
+    },
+    "startsAt": {
+      "$ref": "#/$defs/timestamp"
+    },
+    "endsAt": {
+      "$ref": "#/$defs/timestamp"
+    },
+    "passes": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/passes"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "telemetry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/telemetry"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "uplinks": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/uplinks"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "production": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/production"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "returns": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/returns"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "telemetry"
+      ],
+      "properties": {
+        "telemetry": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "required": [
+        "uplinks"
+      ],
+      "properties": {
+        "uplinks": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "required": [
+        "production"
+      ],
+      "properties": {
+        "production": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "required": [
+        "returns"
+      ],
+      "properties": {
+        "returns": {
+          "type": "object"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,47}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d{1,9})?(Z|[+-]\\d\\d:\\d\\d)$"
+    },
+    "label": {
+      "type": "string",
+      "description": "脱敏短标签，UTF-8 最多 48 字节，另做字节校验。",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "^[一-鿿A-Za-z0-9 ._()-]+$",
+      "not": {
+        "pattern": "^ +$"
+      }
+    },
+    "passes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asOf",
+        "complete",
+        "rows"
+      ],
+      "properties": {
+        "asOf": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "revision",
+              "changedAt",
+              "satellite",
+              "orbit",
+              "station",
+              "start",
+              "end"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "changedAt": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "satellite": {
+                "$ref": "#/$defs/label"
+              },
+              "orbit": {
+                "$ref": "#/$defs/label"
+              },
+              "station": {
+                "$ref": "#/$defs/label"
+              },
+              "start": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "end": {
+                "$ref": "#/$defs/timestamp"
+              }
+            }
+          },
+          "maxItems": 512
+        }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asOf",
+        "complete",
+        "rows"
+      ],
+      "properties": {
+        "asOf": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "revision",
+              "changedAt",
+              "passID",
+              "code",
+              "level",
+              "state",
+              "firstAt"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "changedAt": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "passID": {
+                "$ref": "#/$defs/id"
+              },
+              "code": {
+                "$ref": "#/$defs/label"
+              },
+              "level": {
+                "enum": [
+                  "warning",
+                  "critical"
+                ]
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "recovered"
+                ]
+              },
+              "firstAt": {
+                "$ref": "#/$defs/timestamp"
+              }
+            }
+          },
+          "maxItems": 512
+        }
+      }
+    },
+    "uplinks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asOf",
+        "complete",
+        "rows"
+      ],
+      "properties": {
+        "asOf": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "revision",
+              "changedAt",
+              "passID",
+              "batch",
+              "attempt",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "changedAt": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "passID": {
+                "$ref": "#/$defs/id"
+              },
+              "batch": {
+                "$ref": "#/$defs/label"
+              },
+              "attempt": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9999
+              },
+              "status": {
+                "enum": [
+                  "notRequired",
+                  "pending",
+                  "running",
+                  "sent",
+                  "confirmed",
+                  "failed",
+                  "unknown"
+                ]
+              }
+            }
+          },
+          "maxItems": 512
+        }
+      }
+    },
+    "production": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asOf",
+        "complete",
+        "rows"
+      ],
+      "properties": {
+        "asOf": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "revision",
+              "changedAt",
+              "passIDs",
+              "stage",
+              "reason",
+              "state",
+              "firstAt"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "changedAt": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "passIDs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/id"
+                },
+                "maxItems": 128,
+                "uniqueItems": true
+              },
+              "stage": {
+                "$ref": "#/$defs/label"
+              },
+              "reason": {
+                "$ref": "#/$defs/label"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "recovered"
+                ]
+              },
+              "firstAt": {
+                "$ref": "#/$defs/timestamp"
+              }
+            }
+          },
+          "maxItems": 512
+        }
+      }
+    },
+    "returns": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asOf",
+        "complete",
+        "rows"
+      ],
+      "properties": {
+        "asOf": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "revision",
+              "changedAt",
+              "passID",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "changedAt": {
+                "$ref": "#/$defs/timestamp"
+              },
+              "passID": {
+                "$ref": "#/$defs/id"
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "partial",
+                  "overdue",
+                  "overduePartial",
+                  "complete",
+                  "late",
+                  "unknown"
+                ]
+              },
+              "dueAt": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "completeAt": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "complete",
+                    "late"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "completeAt"
+              ],
+              "properties": {
+                "completeAt": {
+                  "$ref": "#/$defs/timestamp"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "completeAt": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "maxItems": 512
+        }
+      }
+    }
+  }
+}
