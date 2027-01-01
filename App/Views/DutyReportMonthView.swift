@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DutyReportMonthView: View {
+    @EnvironmentObject private var store: AppStore
     let month: DutyReport.Month
     let member: DutyReport.Member
     let days: [DayKey]
@@ -140,6 +141,12 @@ struct DutyReportMonthView: View {
             if let item = member.calendar[day] {
                 Text("班表原值  " + (item.raw ?? "岗位空白")).font(.footnote)
                 Text(item.reason).font(.footnote).foregroundStyle(.secondary)
+                if store.myRosterName == member.summary.name, DutyShiftReviewView.available(day, store: store) {
+                    NavigationLink { DutyShiftReviewView(day: day) } label: {
+                        Label("复盘这一天的班次", systemImage: "clock.arrow.2.circlepath")
+                            .font(.subheadline.bold()).frame(minHeight: 44)
+                    }.accessibilityIdentifier("duty.report.review")
+                }
             } else if published.contains(day) {
                 Text("请核对在岗范围、当天角色与手动排除记录。").font(.footnote).foregroundStyle(.secondary)
             }

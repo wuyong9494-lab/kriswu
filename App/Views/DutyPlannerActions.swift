@@ -168,6 +168,11 @@ struct DutyPlannerHandover: View {
                     Label("查看过往班次。请核对当时的任务记录与计划。", systemImage: "clock.arrow.circlepath")
                         .font(.subheadline).foregroundStyle(DS.Palette.warning)
                 }
+                if DutyShiftReviewView.available(day, store: store) {
+                    NavigationLink { DutyShiftReviewView(day: day) } label: {
+                        Label("复盘本班记录", systemImage: "clock.arrow.2.circlepath").frame(minHeight: 44)
+                    }
+                }
                 DutyDraftEditor(day: day, scope: DutyPlannerDrafts.scope(store), generated: generated)
                     .id(day)
                     .task(id: day.description + stamp + String(Int(now.timeIntervalSince1970 / 60))) {

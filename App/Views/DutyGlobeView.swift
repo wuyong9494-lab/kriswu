@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 /// Duty-only entry point. Removing the view or changing identity discards imported data.
 @MainActor
 struct DutyGlobeView: View {
+    let reviewDate: Date?
+    init(reviewDate: Date? = nil) { self.reviewDate = reviewDate }
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var account = AppAccountManager.shared
     @Environment(\.scenePhase) private var phase
@@ -13,7 +15,7 @@ struct DutyGlobeView: View {
             if account.isExternalRestricted {
                 Label("请使用值班账号查看", systemImage: "lock")
             } else {
-                DutyGlobeExplorer()
+                DutyGlobeExplorer(reviewDate: reviewDate, owner: DutyPlannerDrafts.scope(store))
                     .id("\(store.role.rawValue)-\(store.dutyAdminLoginID?.uuidString ?? "")-\(DutyPlannerDrafts.scope(store) ?? "")")
                     .privacySensitive()
                     .overlay { if phase == .background { DS.Palette.background.ignoresSafeArea() } }
@@ -68,6 +70,21 @@ private struct DutyGlobeExplorer: View {
     @State private var history = false
     @State private var loadedStamp: String?
 
+    let reviewDate: Date?
+
+    @StateObject private var bookmarks: DutyOrbitBookmarks
+    init(reviewDate: Date?, owner: String?) {
+        _bookmarks = StateObject(wrappedValue: DutyOrbitBookmarks(owner: owner))
+        self.reviewDate = reviewDate
+        if let date = reviewDate {
+            _demo = State(initialValue: false)
+            _data = State(initialValue: .init(tracks: [], stations: []))
+            _selected = State(initialValue: "")
+            _clock = State(initialValue: .init(at: date))
+            _following = State(initialValue: false)
+        }
+    }
+
     private var sampleFile: Bool {
         guard let imported else { return false }
         return imported.tracks.contains { $0.name.hasPrefix("模拟星") || $0.name.hasPrefix("SIM-") }
@@ -75,7 +92,7 @@ private struct DutyGlobeExplorer: View {
     private var useLocal: Bool { !demo && !sampleFile && !AppStore.isDemo }
     private var wide: Bool { width == .regular && !textSize.isAccessibilitySize }
     private var planStamp: String {
-        guard useLocal else { return "" }
+        guard useLocal, reviewDate == nil else { return "" }
         return DutyExecutionSource.active(store, now: Date())?.stamp ?? "none"
     }
     private var source: String {
@@ -98,12 +115,13 @@ private struct DutyGlobeExplorer: View {
         ScrollViewReader { reader in
             Group {
                 if expanded { fullscreen(frame) }
-                else { overview(frame, reader: reader) }
+                else { GeometryReader { bounds in overview(frame, reader: reader, available: bounds.size.width) } }
             }
             .sheet(item: $tool) { active in
-                sheet(active, reader: reader)
+                sheet(active, reader: reader).environmentObject(bookmarks)
             }
         }
+        .environmentObject(bookmarks)
         .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
         .statusBarHidden(expanded)
         .toolbar {
@@ -152,27 +170,63 @@ private struct DutyGlobeExplorer: View {
         .onDisappear { playing = false }
     }
 
-    private func overview(_ frame: DutyGlobeFrame, reader: ScrollViewProxy) -> some View {
+    private func overview(_ frame: DutyGlobeFrame, reader: ScrollViewProxy, available: CGFloat) -> some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.m) {
                     modeBar.id("start")
                     actions
+                    if let reviewDate {
+                        Button {
+                            playing = false
+                            clock.seek(reviewDate)
+                            let track = data.tracks.first(where: { $0.name == selected && $0.position(at: reviewDate) != nil })
+                                ?? data.tracks.first(where: { $0.position(at: reviewDate) != nil })
+                            if let track { select(track.name) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label("回到复盘时刻 · " + reviewDate.formatted(date: .abbreviated, time: .standard),
+                                      systemImage: "clock.arrow.circlepath").font(.headline)
+                                Text(data.tracks.contains(where: { $0.position(at: reviewDate) != nil })
+                                    ? "按本次载入的星历重算。未使用当前数传计划。"
+                                    : "复盘时刻没有可用轨迹，请导入覆盖该时刻的获准星历。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                                .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 16))
+                        }.buttonStyle(.plain)
+                    }
                     if pending != nil { ProgressView("读取星历中") }
                     if let target { selection(target) }
-                    let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.m)) :
-                        AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.m))
-                    layout {
+                    if wide && available >= 765 && textSize < .xxLarge {
+                        if available >= 1040 {
+                            HStack(alignment: .top, spacing: 12) {
+                                DutyOrbitRail(data: data, selected: selected, report: lastResult, choose: select, jump: jump)
+                                    .frame(width: 224)
+                                globe(frame).frame(minWidth: 425, maxWidth: .infinity)
+                                VStack(spacing: 12) {
+                                    transport
+                                    if let site = target {
+                                        DutyPointInspector(frame: frame, site: site)
+                                    }
+                                }.frame(width: 306)
+                            }
+                        } else {
+                            HStack(alignment: .top, spacing: DS.Space.s) {
+                                globe(frame)
+                                transport.frame(maxWidth: 320)
+                            }
+                        }
+                    } else {
                         globe(frame)
                         transport
                     }
                     sourceBar
                     if useLocal || !frame.contacts.isEmpty {
-                        DutyGlobeStations(frame: frame, minimum: $minimum, local: useLocal) { point in
+                        DutyGlobeStations(frame: frame, minimum: $minimum, local: useLocal, pins: pins) { point in
                             choose(point)
                             reader.scrollTo("start", anchor: .top)
                         }
                     }
-                    if useLocal {
+                    if useLocal && reviewDate == nil {
                         localPlans(reader)
                     }
                     Text("可见性按 WGS84 估算，未计地形和折射。三维轨道高度已缩放。")
@@ -184,23 +238,35 @@ private struct DutyGlobeExplorer: View {
             }
     }
 
+    private func jump(_ window: DutyGlobeAccess.Window) {
+        selected = window.track
+        if let lastResult { minimum = lastResult.minimum }
+        clock.seek(window.peak)
+        choose(window.station.point)
+    }
+
     private func localPlans(_ reader: ScrollViewProxy) -> some View {
         TimelineView(.everyMinute) { context in
             let now = max(context.date, Date())
             if let batch = DutyExecutionSource.active(store, now: now) {
                 if loadedStamp == batch.stamp, let passes,
                    DutyExecution.eligible(importedAt: passes.batchDate, now: now) {
-                    DutyGlobePlans(passes: passes, history: history, now: now, tracks: data.tracks) { pass, track in
+                    DutyGlobePlans(passes: passes, history: history, now: now, data: data, pins: pins, source: source, epochs: epochs,
+                                   minimum: minimum, pause: { playing = false }) { time, track, station in
                         guard DutyExecutionSource.active(store, now: Date())?.stamp == batch.stamp else { return }
                         playing = false
-                        target = nil
+                        mapVisible = false
+                        allowTiles = false
+                        target = station
                         selected = track?.id ?? ""
-                        following = true
-                        clock.seek(pass.start)
-                        center(track?.position(at: pass.start))
+                        following = station == nil
+                        clock.seek(time)
+                        if let station {
+                            center(station.point)
+                        } else { center(track?.position(at: time)) }
                         reader.scrollTo("start", anchor: .top)
                     }
-                    .id(batch.stamp)
+                    .id(batch.stamp + "-" + String(sceneRevision))
                 } else {
                     ProgressView("读取本机数传计划")
                 }
@@ -348,7 +414,7 @@ private struct DutyGlobeExplorer: View {
             }
         case .weather:
             if let point = target?.point ?? data.tracks.first(where: { $0.id == selected })?.position(at: clock.date) {
-                DutyCloudCoverPanel(point: .init(latitude: point.latitude, longitude: point.longitude))
+                DutyCloudCoverPanel(point: .init(latitude: point.latitude, longitude: point.longitude), selection: clock.date)
             }
         case .forward, .reverse:
             DutyGlobeSearch(mode: active, data: data, source: source, selected: selected,
@@ -394,13 +460,15 @@ private struct DutyGlobeExplorer: View {
         let stack = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
         return stack {
             if !AppStore.isDemo {
-                Picker("数据源", selection: Binding(get: { demo }, set: { switchSource(demo: $0) })) {
+                if reviewDate == nil {
+                    Picker("数据源", selection: Binding(get: { demo }, set: { switchSource(demo: $0) })) {
                     Text("模拟").tag(true)
                     Text("本机").tag(false)
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 280)
-                .disabled(pending != nil)
+                    .frame(maxWidth: 280)
+                    .disabled(pending != nil)
+                }
                 Spacer(minLength: 0)
                 if pending != nil {
                     ProgressView("读取中")
@@ -423,7 +491,7 @@ private struct DutyGlobeExplorer: View {
     private func viewport(_ frame: DutyGlobeFrame) -> some View {
             Group {
                 if mapVisible, allowTiles {
-                    DutyGlobeMap(frame: frame, target: target?.point, revision: cameraRevision, pick: choose, seek: seek, clouds: showSky ? sky.image : nil)
+                    DutyGlobeMap(frame: frame, target: target?.point, revision: cameraRevision, pick: choose, seek: seek, clouds: showSky ? sky.image : nil, select: select, offline: { mapVisible = false })
                 } else {
                     DutyGlobeCanvas(frame: frame, following: $following, center: cameraTarget,
                                     centerRevision: cameraRevision, select: select, pickGround: choose, showPlaces: showPlaces, clouds: showSky ? sky.image : nil)
@@ -682,7 +750,7 @@ private struct DutyGlobeExplorer: View {
             data = (imported ?? .init(tracks: [], stations: [])).addingStations(useLocal ? pins : [])
         }
         let interval = data.interval
-        clock.restart(at: interval?.contains(now) == false ? interval?.lowerBound ?? now : now)
+        clock.restart(at: reviewDate ?? (interval?.contains(now) == false ? interval?.lowerBound ?? now : now))
         selected = data.tracks.first(where: { $0.position(at: clock.date) != nil })?.name ?? data.tracks.first?.name ?? ""
         following = !data.tracks.isEmpty
         sceneRevision &+= 1
@@ -697,7 +765,12 @@ private struct DutyGlobeExplorer: View {
         generatedBy = generated
         self.epochs = epochs
         switchSource(demo: false)
-        if generated != nil, let first = next.interval?.lowerBound {
+        if let reviewDate {
+            clock.restart(at: reviewDate)
+            let match = data.tracks.first { $0.position(at: reviewDate) != nil }
+            selected = match?.id ?? data.tracks.first?.id ?? ""
+            center(match?.position(at: reviewDate))
+        } else if generated != nil, let first = next.interval?.lowerBound {
             clock.restart(at: first)
             center(next.tracks.first?.position(at: first))
         }
@@ -730,6 +803,7 @@ private struct DutyGlobeExplorer: View {
             return
         }
         refreshPins()
+        guard reviewDate == nil else { return }
         let now = Date(), calendar = Calendar.app
         guard let batch = DutyExecutionSource.active(store, now: now) else {
             passes = nil

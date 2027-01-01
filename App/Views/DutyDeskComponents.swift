@@ -7,7 +7,6 @@ struct DutySourceStrip: View {
     @Environment(\.dynamicTypeSize) private var type
     let now: Date
     var body: some View {
-        let current = DutyExecutionSource.active(store, now: now)
         let stale = store.syncLooksBroken || store.settings.syncState?.isFailure == true || store.pendingScheduleReview != nil
         let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
@@ -22,7 +21,7 @@ struct DutySourceStrip: View {
                 }.accessibilityIdentifier("today.sources.reports")
             } else {
                 NavigationLink { DutyExecutionView() } label: {
-                    source("数传执行", current.map { "导入 \($0.rows.count) 行" } ?? "无有效导入", "antenna.radiowaves.left.and.right", DS.Palette.accent)
+                    source("数传执行", "本机工具", "antenna.radiowaves.left.and.right", DS.Palette.accent)
                 }.accessibilityIdentifier("today.sources.execution")
             }
         }

@@ -11,6 +11,7 @@ struct DutyMonitorView: View {
     @State private var credential = ""
     @State private var confirmed = false
     @State private var voice = false
+    @State private var shiftFeed = false
     @FocusState private var editing: Field?
     private enum Field { case url, token }
 
@@ -53,6 +54,11 @@ struct DutyMonitorView: View {
                 }
             } else {
                 Section {
+                    Picker("接口类型", selection: $shiftFeed) {
+                        Text("遥测事件 · v1").tag(false)
+                        Text("首页本班快照 · v2").tag(true)
+                    }
+                    .onChange(of: shiftFeed) { _ in clear() }
                     TextField("单位批准的 HTTPS 只读地址", text: $endpoint, axis: .vertical)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .lineLimit(1...4).focused($editing, equals: .url)
@@ -67,7 +73,7 @@ struct DutyMonitorView: View {
                 Section {
                     Button("连接监控平台") {
                         editing = nil
-                        link.connect(store: store, endpoint: endpoint, bearer: credential, confirmed: confirmed, voice: voice)
+                        link.connect(store: store, endpoint: endpoint, bearer: credential, confirmed: confirmed, voice: voice, shiftFeed: shiftFeed)
                         credential = ""
                         confirmed = false
                     }
@@ -79,6 +85,7 @@ struct DutyMonitorView: View {
             Section {
                 DisclosureGroup("接口要求") {
                     Text("HTTPS GET，返回版本 1 的 JSON 事件窗口。需提供生成时间、事件编号、版本、级别、状态、发生时间及代号。")
+                    Text("首页需要单位批准的版本 2 本班快照，按权限显示遥测、上注、生产和回传。仅有版本 1 事件时无法查看全部圈次。")
                     Text("只有平台明确返回恢复状态才播报恢复。重复、过期或无效的事件不播报，连续异常会合并提醒。")
                 }
             }
@@ -118,11 +125,11 @@ struct DutyMonitorStatus: View {
 
     var body: some View {
         Group {
-            if visible && link.running {
+            if visible && phase == .active && link.active(for: store) {
                 Button { open = true } label: {
                     HStack {
                         Image(systemName: link.failed ? "exclamationmark.triangle" : "waveform.path.ecg")
-                        Text(link.failed ? "监控读取失败" : (link.lastUpdate == nil ? "正在连接监控" : "遥测提醒已连接"))
+                        Text(link.failed ? "监控读取失败" : (link.lastUpdate == nil ? "正在连接监控" : (link.operations == nil ? "遥测提醒已连接" : "本班监控已连接")))
                         Spacer()
                         Text("查看").font(.caption.bold())
                     }

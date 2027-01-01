@@ -168,7 +168,7 @@ public enum DutyMonitor {
         return newest
     }
 
-    private static func validToken(_ value: String, maxLength: Int) -> Bool {
+    static func validToken(_ value: String, maxLength: Int) -> Bool {
         let bytes = value.utf8
         guard (1...maxLength).contains(bytes.count) else { return false }
         for (index, byte) in bytes.enumerated() {
@@ -183,7 +183,7 @@ public enum DutyMonitor {
 
     /// YYYY-MM-DDTHH:mm:ss[.1–9 digits](Z|±HH:mm). Check the calendar fields
     /// explicitly so invalid days such as February 30 cannot roll into March.
-    private static func timestamp(_ text: String) -> Date? {
+    static func timestamp(_ text: String) -> Date? {
         guard (20...35).contains(text.utf8.count) else { return nil }
         let bytes = Array(text.utf8)
         func number(_ start: Int, _ count: Int) -> Int? {

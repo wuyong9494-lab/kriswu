@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Combine
 import SwiftUI
 import UIKit
 
@@ -14,7 +15,7 @@ private final class MonitorNoRedirect: NSObject, URLSessionTaskDelegate, @unchec
 }
 
 private enum MonitorTransport {
-    static func fetch(_ request: URLRequest) async throws -> DutyMonitor.Packet {
+    static func fetch(_ request: URLRequest) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.urlCredentialStorage = nil
@@ -33,7 +34,7 @@ private enum MonitorTransport {
             data.append(byte)
         }
         try Task.checkCancellation()
-        return try DutyMonitor.parse(data, now: Date())
+        return data
     }
 }
 
@@ -46,6 +47,9 @@ final class DutyMonitorSession: ObservableObject {
     @Published private(set) var recent: [DutyMonitor.Event] = []
     @Published private(set) var spoken = false
     @Published private(set) var failed = false
+    @Published private(set) var operations: DutyOperations.Snapshot?
+    private weak var workspace: WeeklyPlannerWorkspace?
+    private var identityObservers: Set<AnyCancellable> = []
     private var job: Task<Void, Never>?
     private var owner: DutyMonitorAccess.Grant?
     private var generation = UUID()
@@ -66,6 +70,9 @@ final class DutyMonitorSession: ObservableObject {
         job?.cancel()
         job = nil
         owner = nil
+        identityObservers.removeAll()
+        workspace = nil
+        operations = nil
         running = false
         failed = error
         message = reason
@@ -76,8 +83,14 @@ final class DutyMonitorSession: ObservableObject {
         if error { ToastCenter.shared.show("监控连接已停止，请回到提醒设置核对。", style: .warning) }
     }
 
+    func active(for store: AppStore) -> Bool {
+        guard running, let owner, let workspace, store.department.approvedWorkspace === workspace,
+              UIApplication.shared.applicationState == .active else { return false }
+        return owner == Self.grant(store)
+    }
+
     func checkIdentity(_ store: AppStore) {
-        if running && owner != Self.grant(store) { stop("账号或授权已变更，已断开") }
+        if running && !active(for: store) { stop("账号或授权已变更，已断开") }
     }
 
     func setSpeech(_ value: Bool) {
@@ -88,8 +101,8 @@ final class DutyMonitorSession: ObservableObject {
         spoken = running && value
     }
 
-    func connect(store: AppStore, endpoint: String, bearer: String, confirmed: Bool, voice: Bool) {
-        guard !running, confirmed, let grant = Self.grant(store),
+    func connect(store: AppStore, endpoint: String, bearer: String, confirmed: Bool, voice: Bool, shiftFeed: Bool = false) {
+        guard !running, confirmed, let grant = Self.grant(store), let dept = store.department.approvedWorkspace,
               UIApplication.shared.applicationState == .active else { return }
         let request: URLRequest
         do {
@@ -102,6 +115,14 @@ final class DutyMonitorSession: ObservableObject {
             return
         }
         owner = grant
+        workspace = dept
+        for publisher in [dept.objectWillChange, store.department.objectWillChange, AppAccountManager.shared.objectWillChange] {
+            publisher.sink { [weak self, weak store] _ in
+                Task { @MainActor in
+                    if let store { self?.checkIdentity(store) }
+                }
+            }.store(in: &identityObservers)
+        }
         message = "正在验证监控接口"
         running = true
         failed = false
@@ -110,20 +131,20 @@ final class DutyMonitorSession: ObservableObject {
         generation = id
         job = Task { [weak self, weak store] in
             guard let self, let store else { return }
-            await self.receive(request, store: store, grant: grant, id: id)
+            await self.receive(request, store: store, grant: grant, id: id, shiftFeed: shiftFeed)
         }
     }
 
     private func valid(_ id: UUID, grant: DutyMonitorAccess.Grant, store: AppStore) -> Bool {
         guard generation == id, !Task.isCancelled, running else { return false }
-        guard UIApplication.shared.applicationState == .active, Self.grant(store) == grant else {
+        guard active(for: store), owner == grant else {
             stop("当前授权或前台状态已变化，已停止接收")
             return false
         }
         return true
     }
 
-    private func receive(_ request: URLRequest, store: AppStore, grant: DutyMonitorAccess.Grant, id: UUID) async {
+    private func receive(_ request: URLRequest, store: AppStore, grant: DutyMonitorAccess.Grant, id: UUID, shiftFeed: Bool) async {
         let start = ProcessInfo.processInfo.systemUptime
         var retries = 0
         while valid(id, grant: grant, store: store) {
@@ -132,19 +153,31 @@ final class DutyMonitorSession: ObservableObject {
                 return
             }
             do {
-                let packet = try await MonitorTransport.fetch(request)
+                let bytes = try await MonitorTransport.fetch(request)
                 guard valid(id, grant: grant, store: store) else { return }
                 guard ProcessInfo.processInfo.systemUptime - start < 3600 else {
                     stop("本次连接已满一小时，请重新授权", error: true)
                     return
                 }
-                let alerts = try DutyMonitor.consume(packet, ledger: &ledger, now: Date())
-                lastUpdate = packet.generatedAt
+                let summary: String?
+                let now = Date()
+                if shiftFeed {
+                    let packet = try DutyOperations.parse(bytes, now: now, previous: operations)
+                    if packet.shiftID != operations?.shiftID { ledger = DutyMonitor.Ledger() }
+                    summary = try packet.announcements(now: now, ledger: &ledger)
+                    operations = packet
+                    lastUpdate = packet.generatedAt
+                } else {
+                    let packet = try DutyMonitor.parse(bytes, now: now)
+                    let alerts = try DutyMonitor.consume(packet, ledger: &ledger, now: now)
+                    lastUpdate = packet.generatedAt
+                    summary = DutyMonitorAccess.announcement(alerts)
+                    if summary != nil { recent = Array((alerts + recent).prefix(32)) }
+                }
                 failed = false
                 retries = 0
-                message = "正在接收 · 前台每分钟读取"
-                if let summary = DutyMonitorAccess.announcement(alerts) {
-                    recent = Array((alerts + recent).prefix(32))
+                message = shiftFeed ? "本班快照已连接 · 请返回今天查看" : "正在接收 · 前台每分钟读取"
+                if let summary {
                     ToastCenter.shared.show(summary, style: .warning, seconds: 6)
                     if spoken {
                         let output = speaker ?? AVSpeechSynthesizer()
@@ -165,6 +198,13 @@ final class DutyMonitorSession: ObservableObject {
                 case DutyMonitorAccess.Failure.limited:
                     stop("平台限制访问频率，请稍后重新连接。", error: true)
                     return
+                case DutyMonitor.Failure.replay, DutyMonitor.Failure.stale:
+                    guard shiftFeed else {
+                        stop("监控事件已过期，请核对设备时间后重连。", error: true)
+                        return
+                    }
+                    failed = true
+                    message = "本班快照过期或顺序异常，暂时仅显示上次记录。"
                 case is URLError, DutyMonitorAccess.Failure.unavailable:
                     retries += 1
                     guard retries <= 2 else {

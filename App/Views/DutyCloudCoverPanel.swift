@@ -3,6 +3,8 @@ import SwiftUI
 @MainActor
 struct DutyCloudCoverPanel: View {
     let point: DutyGlobe.Point
+    var selection: Date? = nil
+    var windows: [DutyGlobeAccess.Window] = []
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var account = AppAccountManager.shared
@@ -15,7 +17,7 @@ struct DutyCloudCoverPanel: View {
                     Label("当前账号无法联网查询云量", systemImage: "lock")
                 } else if let query = DutyCloudCover.Query(point) {
                     // A different rounded location requires its own consent.
-                    CloudPointContent(query: query).id(query)
+                    CloudPointContent(query: query, selection: selection, windows: windows).id(query)
                 } else {
                     Label("请先选择有效的地面坐标", systemImage: "mappin.slash")
                 }
@@ -40,6 +42,9 @@ struct DutyCloudCoverPanel: View {
 @MainActor
 private struct CloudPointContent: View {
     let query: DutyCloudCover.Query
+    let selection: Date?
+    let windows: [DutyGlobeAccess.Window]
+    @State private var order = 0
     @Environment(\.scenePhase) private var phase
     @State private var consent = false
     @State private var revision = 0
@@ -56,11 +61,14 @@ private struct CloudPointContent: View {
             Section {
                 LabeledContent("查询纬度", value: query.latitude + "°")
                 LabeledContent("查询经度", value: query.longitude + "°")
-                Text("显示当前时刻附近的天气模型估算，与轨道推演时间无关。全球网格分辨率随区域变化，无法代表现场实测或实时卫星观测。")
+                Text("当前与未来云量来自天气模型。未来按最接近的整点匹配，最多相差 30 分钟。分辨率随地区变化，云量不参与可见性判定。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if consent {
-                if let snapshot { readings(snapshot) }
+                if let snapshot {
+                    forecasts(snapshot)
+                    readings(snapshot)
+                }
                 Section {
                     if let issue {
                         Label(issue.localizedDescription, systemImage: "exclamationmark.triangle")
@@ -89,7 +97,7 @@ private struct CloudPointContent: View {
             } else {
                 Section("本次联网授权") {
                     Text("仅向 Open-Meteo 发送上方四舍五入至 0.1° 的经纬度，纬度每格约 11 千米。服务方可见网络 IP。不会申请定位或发送站名、账号、星历与计划。请勿查询敏感坐标。")
-                    Text("同意后仅在本页前台显示时每 15 分钟查询一次。关闭页面即停止，再次打开需重新同意。")
+                    Text("一次请求包含当前和 8 个自然日的逐小时预报，所有过境时刻只在本机匹配。仅本页在前台时每 15 分钟刷新。关闭页面即停止，再次打开需重新同意。")
                     Text("免费接口仅限符合条款的非商业测试。商用或业务部署须另行取得服务许可。")
                     Button("确认非商业测试并同意查询") { consent = true }
                         .accessibilityIdentifier("duty.cloud.consent")
@@ -106,8 +114,70 @@ private struct CloudPointContent: View {
         .onDisappear { stop() }
     }
 
+    private func forecastLine(_ instant: Date, _ value: DutyCloudCover.Snapshot) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let data = value.forecast(at: instant, now: now) {
+                LabeledContent("预报整点 " + data.time.formatted(date: .abbreviated, time: .shortened),
+                               value: data.total.map { "\($0)%" } ?? "未知")
+                Text("低 \(pct(data.low))　中 \(pct(data.mid))　高 \(pct(data.high))")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            } else {
+                Text(instant < now ? "已过时刻，不用当前值回填" : "该时刻没有有效预报")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func pct(_ n: Int?) -> String { n.map { "\($0)%" } ?? "未知" }
+
+    @ViewBuilder private func forecasts(_ value: DutyCloudCover.Snapshot) -> some View {
+        if let selection {
+            Section("轨道所选时刻") {
+                Text(selection, format: .dateTime.year().month().day().hour().minute().second())
+                forecastLine(selection, value)
+            }
+        }
+        if !windows.isEmpty {
+            Section {
+                Picker("排序", selection: $order) {
+                    Text("时间").tag(0)
+                    Text("仰角高").tag(1)
+                    Text("云量低").tag(2)
+                }.pickerStyle(.segmented)
+                ForEach(ordered(value)) { w in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(w.track).font(.headline)
+                        Text("最高点 " + w.peak.formatted(date: .abbreviated, time: .standard))
+                        Text(String(format: "仰角 %.1f° · 可见 %.0f 秒", w.elevation, w.end.timeIntervalSince(w.start)))
+                            .font(.footnote).foregroundStyle(.secondary)
+                        forecastLine(w.peak, value)
+                    }.padding(.vertical, 4)
+                }
+            } header: { Text("同点过境 · 按最高点时刻匹配") }
+              footer: { Text("仅比较几何窗口。云量未知的窗口排在已知云量之后。") }
+        }
+        Section("预报来源") {
+            LabeledContent("获取于", value: value.received.formatted(date: .abbreviated, time: .shortened))
+            LabeledContent("模型网格中心", value: value.grid.orbitLabel)
+            Text(value.forecasts.isEmpty ? "未取得有效逐时预报。" : "服务未提供本次模式起报时刻及确切网格分辨率。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func ordered(_ value: DutyCloudCover.Snapshot) -> [DutyGlobeAccess.Window] {
+        windows.sorted {
+            if order == 1, $0.elevation != $1.elevation { return $0.elevation > $1.elevation }
+            if order == 2 {
+                let a = value.forecast(at: $0.peak, now: now)?.total ?? 101
+                let b = value.forecast(at: $1.peak, now: now)?.total ?? 101
+                if a != b { return a < b }
+            }
+            return $0.peak < $1.peak
+        }
+    }
+
     @ViewBuilder private func readings(_ value: DutyCloudCover.Snapshot) -> some View {
-        Section("模型云量") {
+        Section("当前模型云量") {
             if value.age(at: now) == .expired {
                 Text("数据已失效，请重新查询。")
             } else {

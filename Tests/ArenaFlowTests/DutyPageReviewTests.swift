@@ -214,6 +214,36 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertTrue(app.buttons["duty.orbit.last"].waitForExistence(timeout: 10))
     }
 
+    func testDutyBatchAccessAndReviewSelection() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let globe = app.buttons["today.mission.globe"]
+        XCTAssertTrue(globe.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["today.monitor.snapshot"].exists)
+        XCTAssertFalse(app.buttons["today.workbench.pass"].exists)
+        XCTAssertFalse(app.staticTexts["无有效导入"].exists)
+        globe.tap()
+        let search = app.buttons["duty.orbit.forward"]
+        XCTAssertTrue(search.waitForExistence(timeout: 12))
+        search.tap()
+        let toggle = app.descendants(matching: .any).matching(identifier: "duty.orbit.batch").firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let multi = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "全部卫星")).firstMatch
+        XCTAssertTrue(multi.waitForExistence(timeout: 6))
+        app.buttons["duty.orbit.calculate"].tap()
+        let peak = app.buttons.matching(identifier: "duty.orbit.peak").firstMatch
+        XCTAssertTrue(peak.waitForExistence(timeout: 15))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "orbit-batch"
+        shot.lifetime = .keepAlways
+        add(shot)
+        peak.tap()
+        XCTAssertTrue(app.buttons["duty.orbit.fromPin"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["duty.orbit.last"].exists)
+        XCTAssertFalse(app.buttons["duty.orbit.cover"].exists)
+    }
+
     func testGlobeFullScreenAndLocalPlace() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
@@ -297,6 +327,12 @@ final class DutyPageReviewTests: XCTestCase {
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.45)).press(forDuration: 1)
         XCTAssertTrue(app.buttons["duty.orbit.fromPin"].waitForExistence(timeout: 10))
         detail.tap()
+        // Give MapKit time to draw over the placeholder. Tile quality is also reviewed from the attachment.
+        let pending = app.descendants(matching: .any).matching(identifier: "duty.globe.map.loading").firstMatch
+        if pending.waitForExistence(timeout: 2) {
+            let stopped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: pending)
+            _ = XCTWaiter.wait(for: [stopped], timeout: 15)
+        }
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "orbit-local-map"
         shot.lifetime = .keepAlways

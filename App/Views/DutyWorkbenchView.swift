@@ -20,7 +20,6 @@ struct DutyWorkbenchCard: View {
         return names.isEmpty ? nil : names.joined(separator: "、")
     }
 
-    let knownPasses: [UpcomingPass]
     let assignment: DayKey?
     let upcomingDuty: DutyWorkbench.Window?
 
@@ -34,7 +33,7 @@ struct DutyWorkbenchCard: View {
         let tasks = store.liveTaskRecord(on: taskDay)
         let tomorrow = today.adding(days: 1)
         let dutyEnding = active.map { $0.end.timeIntervalSince(now) <= 3600 } == true
-        let handoffFirst = dutyEnding || (active != nil && knownPasses.isEmpty && active.map(allPlanRecipientsConfirmed) == true)
+        let handoffFirst = dutyEnding
 
         VStack(alignment: .leading, spacing: 0) {
             if let first = tasks?.todo.first {
@@ -55,17 +54,6 @@ struct DutyWorkbenchCard: View {
                 }
                 .accessibilityIdentifier("today.workbench.nextWork")
             }
-            if !knownPasses.isEmpty {
-                ForEach(knownPasses) { pass in
-                    NavigationLink { DutyExecutionView() } label: {
-                        DutyAgendaRow(time: timeLabel(pass.start, today: today),
-                                      title: pass.start <= now ? "计划时段内" : "过境计划",
-                                      detail: pass.satellite + " · " + pass.station)
-                    }
-                    .accessibilityIdentifier("today.workbench.pass")
-                }
-            }
-
             if let active {
                 NavigationLink { DayRosterView(day: DayKey(date: active.end, calendar: .app)) } label: {
                     DutyAgendaRow(time: timeLabel(active.end, today: today), title: "交接班",
@@ -127,17 +115,22 @@ struct DutyWorkbenchCard: View {
             : AnyLayout(HStackLayout(spacing: DS.Space.xs))
         return layout {
             if let handoff, handoffFirst {
-                handoffLink(handoff, primary: false)
+                handoffLink(handoff, primary: handoffFirst)
+            }
+            if DutyPlannerDrafts.scope(store) != nil {
+                NavigationLink { DutyShiftReviewView() } label: {
+                    actionLabel("整班复盘", icon: "clock.arrow.circlepath", primary: false)
+                }
+                .accessibilityIdentifier("today.workbench.review")
             }
             NavigationLink {
                 PassPlanView()
             } label: {
-                actionLabel(DutyExecutionSource.active(store, now: now) == nil ? "导入数传计划" : "复核数传计划",
-                            icon: "paperplane", primary: false)
+                actionLabel("数传工具", icon: "paperplane", primary: false)
             }
             .accessibilityIdentifier("today.workbench.plan")
             if let handoff, !handoffFirst {
-                handoffLink(handoff, primary: false)
+                handoffLink(handoff, primary: handoffFirst)
             } else if handoff == nil {
                 NavigationLink { DayRosterView(day: today) } label: {
                     actionLabel("值班表", icon: "tablecells", primary: false)
@@ -165,17 +158,6 @@ struct DutyWorkbenchCard: View {
             .background(primary ? DS.Palette.accentFill : DS.Palette.cardElevated,
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .foregroundStyle(primary ? Color.white : DS.Palette.textPrimary)
-    }
-
-    private func allPlanRecipientsConfirmed(in window: DutyWorkbench.Window) -> Bool {
-        guard DutyExecutionSource.active(store, now: now)?.id == store.passPlan.sourceID else { return false }
-        let rules = store.settings.passPlanOperators.filter { !$0.name.isEmpty }
-        let skipped = Set(store.settings.passPlanSkipped)
-        let groups = PassPlan.grouped(store.passPlan.rows, rules: rules, batchRoutes: store.passPlan.batchRoutes)
-        guard !groups.contains(where: { $0.name == PassPlan.unassigned }) else { return false }
-        let recipients = Set(groups.map(\.name)).subtracting(skipped)
-        let verified = Set(DutyWorkbench.confirmed(store.passPlan.confirmedReceipts, in: window, now: Date()))
-        return !recipients.isEmpty && recipients.isSubset(of: verified)
     }
 
     @ViewBuilder
@@ -351,6 +333,11 @@ struct DutyHandoffView: View {
                 Text("时间来自本机排班和接班设置，实际签到请以值班记录为准。")
             }
             overview
+            if DutyShiftReviewView.available(window.day, store: store) {
+                NavigationLink { DutyShiftReviewView(day: window.day) } label: {
+                    Label("复盘本班记录", systemImage: "clock.arrow.2.circlepath")
+                }
+            }
             outstanding
             nextSection
             planSection

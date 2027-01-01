@@ -26,9 +26,10 @@ final class DutyCloudCoverTests: XCTestCase {
         XCTAssertEqual(url.scheme, "https")
         XCTAssertEqual(url.host, "api.open-meteo.com")
         XCTAssertEqual(url.path, "/v1/forecast")
-        XCTAssertEqual(url.queryItems?.map(\.name), ["latitude", "longitude", "current", "timeformat", "cell_selection"])
+        XCTAssertEqual(url.queryItems?.map(\.name), ["latitude", "longitude", "current", "timeformat", "cell_selection", "hourly", "forecast_days"])
         XCTAssertEqual(url.queryItems?.compactMap(\.value), ["-23.9", "127.8",
-            "cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high", "unixtime", "nearest"])
+            "cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high", "unixtime", "nearest",
+            "cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high", "8"])
         XCTAssertEqual(DutyCloudCover.Query(.init(latitude: -0.04, longitude: 0))?.latitude, "0.0")
         XCTAssertNil(DutyCloudCover.Query(.init(latitude: .nan, longitude: 0)))
         XCTAssertNil(DutyCloudCover.Query(.init(latitude: 91, longitude: 0)))
@@ -88,5 +89,32 @@ final class DutyCloudCoverTests: XCTestCase {
         quota.throttle(at: epoch.addingTimeInterval(61))
         XCTAssertFalse(quota.reserve(at: epoch.addingTimeInterval(960)))
         XCTAssertTrue(quota.reserve(at: epoch.addingTimeInterval(961)))
+    }
+
+    func testHourlyAtPeakDoesNotSubstituteCurrentOrStaleValues() throws {
+        let hour = Int(epoch.timeIntervalSince1970 / 3600) * 3600 + 3600
+        let first = Date(timeIntervalSince1970: Double(hour))
+        let text = String(response.trimmingCharacters(in: .whitespacesAndNewlines).dropLast()) + """
+        ,"hourly_units":{"time":"unixtime","cloud_cover":"%","cloud_cover_low":"%","cloud_cover_mid":"%","cloud_cover_high":"%"},
+        "hourly":{"time":[\(hour),\(hour+3600),\(hour+10800)],"cloud_cover":[9,null,0],"cloud_cover_low":[12,13,null],
+        "cloud_cover_mid":[null,10,0],"cloud_cover_high":[50,79,109]}}
+        """
+        let value = try read(text)
+        XCTAssertEqual(value.forecasts.count, 3)
+        XCTAssertEqual(value.forecast(at: first.addingTimeInterval(1799), now: epoch)?.total, 9)
+        XCTAssertEqual(value.forecast(at: first.addingTimeInterval(1800), now: epoch)?.low, 13)
+        XCTAssertNil(value.forecast(at: first.addingTimeInterval(1800), now: epoch)?.total)
+        XCTAssertNil(value.forecast(at: first.addingTimeInterval(7200), now: epoch))
+        XCTAssertEqual(value.forecast(at: first.addingTimeInterval(10800), now: epoch)?.total, 0)
+        XCTAssertNil(value.forecast(at: first.addingTimeInterval(10800), now: epoch)?.high)
+        XCTAssertNil(value.forecast(at: first.addingTimeInterval(10800), now: epoch.addingTimeInterval(1800)))
+        XCTAssertNil(value.forecast(at: epoch.addingTimeInterval(-1200), now: epoch))
+        for broken in [text.replacingOccurrences(of: "9,null,0", with: "9,0"),
+                       text.replacingOccurrences(of: "\(hour+3600)", with: "\(hour)"),
+                       text.replacingOccurrences(of: "\(hour+3600)", with: "\(hour+3601)")] {
+            let result = try read(broken)
+            XCTAssertTrue(result.forecasts.isEmpty)
+            XCTAssertEqual(result.total, 74)
+        }
     }
 }

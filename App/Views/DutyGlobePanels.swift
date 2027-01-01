@@ -112,6 +112,8 @@ struct DutyGlobeStations: View {
     let frame: DutyGlobeFrame
     @Binding var minimum: Double
     let local: Bool
+    let pins: [DutyGlobe.Station]
+    @EnvironmentObject private var bookmarks: DutyOrbitBookmarks
     let center: (DutyGlobe.Point) -> Void
     @State private var expanded = false
     @Environment(\.dynamicTypeSize) private var textSize
@@ -140,8 +142,10 @@ struct DutyGlobeStations: View {
                 Text("本机暂无站点坐标。可在站点总览标记，或与星历一同导入。")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            ForEach(frame.contacts.prefix(expanded ? frame.contacts.count : 5)) { item in
+            let ordered = bookmarks.sorted(frame.contacts)
+            ForEach(ordered.prefix(expanded ? ordered.count : 5)) { item in
                 Divider()
+                HStack(spacing: 0) {
                 Button { center(item.station.point) } label: {
                     layout {
                         Label(item.station.name, systemImage: item.visible ? "dot.radiowaves.left.and.right" : "mappin")
@@ -158,6 +162,10 @@ struct DutyGlobeStations: View {
                     .frame(minHeight: 44)
                 }
                 .accessibilityHint("在地球上居中显示此站点")
+                if local && pins.contains(where: { $0.id == item.id && $0.point.latitude == item.station.point.latitude && $0.point.longitude == item.station.point.longitude }) {
+                    DutyOrbitStar(id: bookmarks.stationID(item.id), name: item.station.name)
+                }
+                }
             }
             if frame.contacts.count > 5 {
                 Button(expanded ? "收起" : "查看全部 \(frame.contacts.count) 站") { expanded.toggle() }
@@ -174,13 +182,22 @@ struct DutyGlobeStations: View {
     }
 }
 
+@MainActor
 struct DutyGlobePlans: View {
     let passes: DutyPlanner.Passes?
     let history: Bool
     let now: Date
-    let tracks: [DutyGlobe.Track]
-    let select: (DutyPlanner.Pass, DutyGlobe.Track?) -> Void
+    let data: DutyGlobe.Dataset
+    let pins: [DutyGlobe.Station]
+    let source: String
+    let epochs: [String: Date]
+    let minimum: Double
+    let pause: () -> Void
+    let select: (Date, DutyGlobe.Track?, DutyGlobe.Station?) -> Void
     @State private var page = 0
+    @State private var auditing = false
+    @State private var settings = DutyOrbitAudit.Settings()
+    @State private var resolver: DutyOrbitAudit.Resolver?
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -194,16 +211,29 @@ struct DutyGlobePlans: View {
                 if passes.events.isEmpty {
                     Text("暂无可定位到时间的圈次").foregroundStyle(.secondary)
                 } else {
-                    Text("点圈次定位到计划开始时刻。卫星名称或编号需与星历一致。")
+                    if data.tracks.isEmpty || data.stations.isEmpty {
+                        Text("载入星历并添加地面站坐标后，可整批核对过境窗口。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Button {
+                            pause()
+                            auditing = true
+                        } label: {
+                            Label("整批核对过境窗口", systemImage: "rectangle.split.2x1")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("duty.orbit.audit")
+                    }
+                    Text("点圈次定位到计划开始时刻。别名可在整批核对中指定。")
                         .font(.footnote).foregroundStyle(.secondary)
                     let pageSize = 5
                     let last = (passes.events.count - 1) / pageSize
                     let current = min(page, last)
                     ForEach(passes.events.dropFirst(current * pageSize).prefix(pageSize)) { pass in
                         Divider()
-                        let match = tracks.first(where: { $0.name == pass.row.satellite })
-                            ?? tracks.first(where: { $0.name == pass.row.satelliteID })
-                        Button { select(pass, match) } label: {
+                        let match = resolver?.track(pass.row, settings: settings)
+                        Button { select(pass.start, match, nil) } label: {
                             VStack(alignment: .leading, spacing: DS.Space.xxs) {
                                 Text(pass.title).font(.callout.weight(.medium))
                                 Text(pass.start.formatted(date: .abbreviated, time: .standard))
@@ -242,5 +272,21 @@ struct DutyGlobePlans: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+        // The parent keys this panel by plan stamp and data revision. Avoid rebuilding
+        // satellite identities with every animation tick.
+        .onAppear {
+            if resolver == nil, let passes { resolver = .init(passes: passes, data: data) }
+        }
+        .sheet(isPresented: $auditing) {
+            if let passes {
+                DutyOrbitAuditView(passes: passes, data: DutyOrbitAudit.disambiguate(data, pins: pins),
+                                   source: source, epochs: epochs,
+                                   minimum: minimum, settings: $settings) { date, track, station in
+                    auditing = false
+                    select(date, track, station)
+                }
+                .privacySensitive()
+            }
+        }
     }
 }

@@ -48,6 +48,7 @@ struct DutyGlobeSearch: View {
     @Environment(\.dynamicTypeSize) private var size
     @State private var name: String
     @State private var stationName = ""
+    @State private var batch = false
     @State private var lat: String
     @State private var lon: String
     @State private var height: String
@@ -121,8 +122,13 @@ struct DutyGlobeSearch: View {
                 Label(source + " · " + String(data.tracks.count) + " 颗卫星", systemImage: "globe.asia.australia.fill")
                     .font(.subheadline.weight(.medium))
                 if mode == .forward {
-                    Picker("卫星", selection: $name) {
-                        ForEach(data.tracks) { Text($0.name).tag($0.id) }
+                    if data.tracks.count > 1 {
+                        Toggle("多星联合查询", isOn: $batch).accessibilityIdentifier("duty.orbit.batch")
+                    }
+                    if !batch {
+                        Picker("卫星", selection: $name) {
+                            ForEach(data.tracks) { Text($0.name).tag($0.id) }
+                        }
                     }
                     if !stations.isEmpty {
                         Picker("过境点位", selection: $stationName) {
@@ -130,7 +136,8 @@ struct DutyGlobeSearch: View {
                             ForEach(stations) { Text($0.name).tag($0.name) }
                         }
                     }
-                } else {
+                }
+                if mode == .reverse || batch {
                     DisclosureGroup(subset.count == data.tracks.count ? "全部卫星" : "已选 \(subset.count) 颗") {
                         Button("全选") { subset = Set(data.tracks.map(\.name)) }
                         Button("只选当前卫星") { subset = [name] }
@@ -243,8 +250,12 @@ struct DutyGlobeSearch: View {
         } else {
             sites = stations.filter { stationName.isEmpty || $0.name == stationName }
         }
-        let tracks = data.tracks.filter { mode == .forward ? $0.name == name : subset.contains($0.name) }
+        let tracks = data.tracks.filter { mode == .forward && !batch ? $0.name == name : subset.contains($0.name) }
         guard !tracks.isEmpty else { failure = "请至少选择一颗卫星。"; return }
+        guard tracks.count * sites.count <= 2048 else {
+            failure = "查询组合超过 2048 组，请减少卫星或点位数量后分批查询。"
+            return
+        }
         let span = start...end
         let angle = threshold
         let worker = Task.detached(priority: .userInitiated) {
@@ -253,6 +264,7 @@ struct DutyGlobeSearch: View {
         do {
             let report = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
             guard !Task.isCancelled, id == request else { return }
+            let name = tracks.count == 1 ? tracks[0].name : "\(tracks.count) 颗卫星"
             let scope = mode == .forward ? "\(name) · \(sites.count) 个点位" : "\(sites[0].point.orbitLabel) · \(tracks.count) 颗"
             let title = "\(source)　\(scope)\n\(orbitDate(start)) – \(orbitDate(end))"
             last = .init(mode: mode, query: title, minimum: angle, report: report)
@@ -267,6 +279,7 @@ private struct DutyOrbitResults: View {
     let result: DutyOrbitResult
     let replay: (DutyGlobeAccess.Window, Date) -> Void
     @State private var sort = 0
+    @State private var forecast: DutyGlobe.Station?
     @Environment(\.dynamicTypeSize) private var size
     private var sorted: [DutyGlobeAccess.Window] {
         result.report.windows.sorted {
@@ -300,7 +313,13 @@ private struct DutyOrbitResults: View {
             } footer: { Text("本机时间。点时刻回看；星历或查询边界截断的窗口只计已知部分。") }
             ForEach(sorted) { w in
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(result.mode == .forward ? w.station.name : w.track).font(.headline)
+                    Text(result.mode == .forward ? w.track + " · " + w.station.name : w.track).font(.headline)
+                    if !AppStore.isDemo {
+                        Button { forecast = w.station } label: {
+                            Label("比较此点各圈云量", systemImage: "cloud.sun")
+                                .font(.subheadline).frame(minHeight: 44)
+                        }.buttonStyle(.borderless)
+                    }
                     Text(String(format: "最高 %.2f°　斜距 %.1f km　%.1f 秒", w.elevation, w.rangeKM, w.end.timeIntervalSince(w.start)))
                         .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
@@ -312,6 +331,12 @@ private struct DutyOrbitResults: View {
                 }.padding(.vertical, 4)
             }
         }.appList()
+        .sheet(item: $forecast) { site in
+            DutyCloudCoverPanel(point: site.point, windows: result.report.windows.filter {
+                $0.station.point.latitude == site.point.latitude && $0.station.point.longitude == site.point.longitude
+                && $0.station.point.altitude == site.point.altitude
+            })
+        }
     }
 
     private func instant(_ title: String, _ date: Date, _ window: DutyGlobeAccess.Window) -> some View {

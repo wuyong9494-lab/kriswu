@@ -77,6 +77,7 @@ struct DutyGlobePlaces: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var typing: Bool
     @State private var query = ""
+    @EnvironmentObject private var bookmarks: DutyOrbitBookmarks
     @State private var matches: [DutyWorldPlace] = []
     @State private var loading = true
     @State private var active: MKLocalSearch?
@@ -112,6 +113,13 @@ struct DutyGlobePlaces: View {
                 .padding(.horizontal).padding(.vertical, 6)
                 List {
                     onlineSection
+                    if term.isEmpty, bookmarks.hasPlaces {
+                        Section("已收藏的地名") {
+                            ForEach(DutyWorldPlace.catalog.filter { bookmarks.contains("place." + String($0.id)) }) { place in
+                                placeRow(place)
+                            }
+                        }
+                    }
                     Section {
                         if loading {
                             ProgressView("查询离线地名")
@@ -119,10 +127,7 @@ struct DutyGlobePlaces: View {
                             Text("本机地名库中没有匹配项。试试其他名称或英文拼写。").foregroundStyle(.secondary)
                         } else {
                             ForEach(matches) { place in
-                                let region = place.isCountry ? "国家或地区" : place.region
-                                row(place.name, detail: place.english + " · " + region, point: place.point,
-                                    icon: place.isCountry ? "globe.asia.australia" : "building.2",
-                                    id: "local.\(place.id)")
+                                if !term.isEmpty || !bookmarks.contains("place." + String(place.id)) { placeRow(place) }
                             }
                         }
                     } header: {
@@ -144,6 +149,16 @@ struct DutyGlobePlaces: View {
             .onDisappear { resetOnline() }
         }
         .privacySensitive()
+    }
+
+    private func placeRow(_ place: DutyWorldPlace) -> some View {
+        let region = place.isCountry ? "国家或地区" : place.region
+        return HStack(spacing: 0) {
+            row(place.name, detail: place.english + " · " + region, point: place.point,
+                icon: place.isCountry ? "globe.asia.australia" : "building.2",
+                id: "local.\(place.id)").buttonStyle(.borderless)
+            DutyOrbitStar(id: "place." + String(place.id), name: place.name)
+        }
     }
 
     private var onlineSection: some View {

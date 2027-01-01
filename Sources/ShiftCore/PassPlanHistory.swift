@@ -100,7 +100,7 @@ public struct PassPlanBatchDiff: Equatable, Sendable {
         var parts: [String] = []
         if !added.isEmpty { parts.append("新增 \(added.count)") }
         if !modified.isEmpty { parts.append("变更 \(modified.count)") }
-        if !removed.isEmpty { parts.append("取消 \(removed.count)") }
+        if !removed.isEmpty { parts.append("本版未匹配 \(removed.count)") }
         return parts.joined(separator: " · ")
     }
 
@@ -166,41 +166,31 @@ public struct PassPlanBatchDiff: Equatable, Sendable {
             recordMatch(prevIdx: i, currIdx: j)
         }
 
-        // Priority 1: explicit plan code
-        var prevByCode: [String: [Int]] = [:]
-        for (i, row) in prevRows.enumerated() where !matchedPrev.contains(i) {
-            let k = planCode(of: row)
-            if !k.isEmpty { prevByCode[k, default: []].append(i) }
+        // A missing or reordered row cannot prove cancellation. Never pair ambiguous repeats by array index.
+        func uniqueMatches(_ key: (PassPlanRow) -> String, requireCompatibleCodes: Bool) {
+            var prev: [String: [Int]] = [:], next: [String: [Int]] = [:]
+            for (i, row) in prevRows.enumerated() where !matchedPrev.contains(i) {
+                let k = key(row)
+                if !k.isEmpty { prev[k, default: []].append(i) }
+            }
+            for (j, row) in currRows.enumerated() where !matchedCurr.contains(j) {
+                let k = key(row)
+                if !k.isEmpty { next[k, default: []].append(j) }
+            }
+            for (j, row) in currRows.enumerated() where !matchedCurr.contains(j) {
+                let k = key(row)
+                guard !k.isEmpty, next[k]?.count == 1, let indexes = prev[k], indexes.count == 1 else { continue }
+                let i = indexes[0]
+                if requireCompatibleCodes {
+                    let old = planCode(of: prevRows[i]), new = planCode(of: row)
+                    if !old.isEmpty && !new.isEmpty && old != new { continue }
+                }
+                recordMatch(prevIdx: i, currIdx: j)
+            }
         }
-        for (j, row) in currRows.enumerated() where !matchedCurr.contains(j) {
-            let k = planCode(of: row)
-            guard !k.isEmpty, let list = prevByCode[k], let i = list.first(where: { !matchedPrev.contains($0) }) else { continue }
-            recordMatch(prevIdx: i, currIdx: j)
-        }
-
-        // Priority 2: (satellite, station, orbit)
-        var prevByPrimary: [String: [Int]] = [:]
-        for (i, row) in prevRows.enumerated() where !matchedPrev.contains(i) {
-            let k = primaryKey(row)
-            if !k.isEmpty { prevByPrimary[k, default: []].append(i) }
-        }
-        for (j, row) in currRows.enumerated() where !matchedCurr.contains(j) {
-            let k = primaryKey(row)
-            guard !k.isEmpty, let list = prevByPrimary[k], let i = list.first(where: { !matchedPrev.contains($0) }) else { continue }
-            recordMatch(prevIdx: i, currIdx: j)
-        }
-
-        // Priority 3: (satellite, start)
-        var prevBySecondary: [String: [Int]] = [:]
-        for (i, row) in prevRows.enumerated() where !matchedPrev.contains(i) {
-            let k = secondaryKey(row)
-            if !k.isEmpty { prevBySecondary[k, default: []].append(i) }
-        }
-        for (j, row) in currRows.enumerated() where !matchedCurr.contains(j) {
-            let k = secondaryKey(row)
-            guard !k.isEmpty, let list = prevBySecondary[k], let i = list.first(where: { !matchedPrev.contains($0) }) else { continue }
-            recordMatch(prevIdx: i, currIdx: j)
-        }
+        uniqueMatches(planCode, requireCompatibleCodes: false)
+        uniqueMatches(primaryKey, requireCompatibleCodes: true)
+        uniqueMatches(secondaryKey, requireCompatibleCodes: true)
 
         let added = currRows.enumerated().compactMap { matchedCurr.contains($0.offset) ? nil : $0.element }
         let removed = prevRows.enumerated().compactMap { matchedPrev.contains($0.offset) ? nil : $0.element }
@@ -271,8 +261,9 @@ public struct PassPlanBatchDiff: Equatable, Sendable {
             }
         }
         if !opRemoved.isEmpty {
-            lines.append("取消 \(opRemoved.count) 圈：")
-            for row in opRemoved { lines.append("- \(format(row))") }
+            lines.append("本版未匹配 \(opRemoved.count) 圈：")
+            lines.append("请核实原计划，未匹配项不代表已取消。")
+            for row in opRemoved { lines.append("? \(format(row))") }
         }
         lines.append("请以最新计划为准，收到请回复确认。")
         return lines.joined(separator: "\n")

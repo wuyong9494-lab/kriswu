@@ -51,6 +51,9 @@ struct DutyExecutionView: View {
                 }.padding(.vertical, 8)
             }
             Button { history = true } label: { Label("查看历史批次", systemImage: "clock.arrow.circlepath") }
+            NavigationLink { DutyShiftReviewView() } label: {
+                Label("整班复盘", systemImage: "clock.arrow.2.circlepath")
+            }.accessibilityIdentifier("duty.execution.review")
         }
         .appList()
         .sheet(isPresented: $history) { PassPlanHistoryDiffView(onlyOwned: true) }
@@ -187,6 +190,9 @@ private struct DutyExecutionQueue: View {
                 Label(store.settings.passUpcomingReminder ? "提前 \(store.settings.passUpcomingLeadMinutes) 分钟提醒" : "设置过境提醒",
                       systemImage: "bell")
             }
+            NavigationLink { DutyShiftReviewView() } label: {
+                Label("整班复盘", systemImage: "clock.arrow.2.circlepath")
+            }.accessibilityIdentifier("duty.execution.review")
             if value.passes.missingStart > 0 {
                 NavigationLink { PassPlanView() } label: {
                     Label("\(value.passes.missingStart) 条起始时间不明，返回原表核对", systemImage: "exclamationmark.triangle")
@@ -420,6 +426,7 @@ private struct DutyExecutionNotifications: View {
             status = await NotificationService.authorizationStatus()
             if previous == .denied && status != .denied { store.scheduleUpcomingPassRemindersNow() }
         }
+        DutyPassCoverageSection()
     }
 }
 

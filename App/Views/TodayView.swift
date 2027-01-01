@@ -44,6 +44,7 @@ struct TodayView: View {
                                     editing = day
                                 }
                             }
+                            DutyOperationsCard()
                             NoticeChangeCard()
                             let hidden = Set(store.settings.hiddenTodayCards)
                             ForEach(store.settings.todayCards.filter { !hidden.contains($0.rawValue) }) { card in
@@ -119,7 +120,7 @@ struct TodayView: View {
                     NavigationLink {
                         PassPlanView()
                     } label: {
-                        Label("发计划", systemImage: "paperplane")
+                        Label("数传工具", systemImage: "paperplane")
                     }
                     .accessibilityIdentifier("today.toolbar.plan")
                     if let onOpenSite {
@@ -200,14 +201,6 @@ private struct TodaySummary: View {
                                   handover: store.settings.dutyStart, calendar: .app)
     }
 
-    @State private var passStamp: String?
-    @State private var passes: [UpcomingPass] = []
-
-    private func sourceStamp(_ active: DutyWorkbench.Window?) -> String {
-        let batch = DutyExecutionSource.active(store, now: now)
-        return "\(batch?.stamp ?? "none")/\(Int(now.timeIntervalSince1970 / 60))/\(active?.end.timeIntervalSince1970 ?? 0)"
-    }
-
     private func nextAssignment(after today: DayKey, active: DutyWorkbench.Window?) -> DayKey? {
         guard active == nil,
               DayRules.isOffDay(store.shift(on: today), matcher: store.matcher)
@@ -222,13 +215,11 @@ private struct TodaySummary: View {
         let day = DayKey(date: now, calendar: .app)
         let active = DutyWorkbench.current(now: now, schedule: store.mySchedule, matcher: store.matcher,
                                            handover: store.settings.dutyStart, calendar: .app)
-        let stamp = sourceStamp(active)
-        let knownPasses: [UpcomingPass] = stamp == passStamp ? passes : []
         let assignment = nextAssignment(after: day, active: active)
         let upcoming = active == nil ? nextWindow(today: day) : nil
         let stale = store.syncLooksBroken || store.pendingScheduleReview != nil
             || (store.canSync && store.settings.syncState?.isFailure == true)
-        let focus = DutyAgenda.focus(now: now, active: active, passes: knownPasses, next: upcoming,
+        let focus = DutyAgenda.focus(now: now, active: active, passes: [], next: upcoming,
                                      work: assignment, stale: stale)
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.m))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
@@ -240,25 +231,12 @@ private struct TodaySummary: View {
                           onTomorrow: { edit(day.adding(days: 1)) })
                 VStack(spacing: DS.Space.s) {
                     DutySourceStrip(now: now)
-                    DutyWorkbenchCard(now: now, active: active, knownPasses: knownPasses,
+                    DutyWorkbenchCard(now: now, active: active,
                                       assignment: assignment, upcomingDuty: upcoming)
                 }
             }
         }
-        .task(id: stamp) {
-            guard let batch = DutyExecutionSource.active(store, now: now) else { passes = []; passStamp = stamp; return }
-            let batchDate = batch.importedAt
-            let end = active?.end ?? day.adding(days: 1).date(calendar: .app)
-            let reference = now
-            let calendar = Calendar.app
-            let parsed = await Task.detached(priority: .utility) {
-                let rows = DutyExecution.reminderRows(batch.parsed(at: reference, calendar: calendar), now: reference, calendar: calendar)
-                return DutyAgenda.nextPasses(rows, batchDate: batchDate, now: reference, until: end, calendar: calendar)
-            }.value
-            guard !Task.isCancelled, sourceStamp(active) == stamp else { return }
-            passes = parsed
-            passStamp = stamp
-        }
+
     }
 }
 
@@ -363,14 +341,14 @@ private struct DateHeader: View {
 
     @ViewBuilder private var syncLine: some View {
         if store.isSyncing {
-            Label("正在同步", systemImage: "arrow.triangle.2.circlepath")
+            Label("正在同步排班", systemImage: "arrow.triangle.2.circlepath")
         } else if store.syncLooksBroken || store.settings.syncState?.isFailure == true || store.pendingScheduleReview != nil {
             Label(store.pendingScheduleReview == nil ? "同步待检查" : "新班表待确认", systemImage: "exclamationmark.circle")
                 .foregroundStyle(DS.Palette.warning)
         } else if let sync = store.settings.lastSync {
             HStack(spacing: 3) {
                 Image(systemName: "checkmark.circle")
-                Text("已同步")
+                Text("排班已同步")
                 Text(sync.formatted(date: Calendar.app.isDate(sync, inSameDayAs: date) ? .omitted : .abbreviated, time: .shortened))
             }
         }
@@ -396,8 +374,7 @@ private struct DateHeader: View {
     }
 }
 
-/// Keep exact pass times and the one-tap action together. A navigation link
-/// stays outside the separate today/tomorrow edit buttons.
+/// Home actions come from the roster and personal checklist only.
 private struct TodayPriority: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -408,13 +385,9 @@ private struct TodayPriority: View {
     var body: some View {
         Group {
             switch focus {
-            case .pass(let pass):
-                NavigationLink { DutyExecutionView() } label: {
-                    let started = pass.start <= now
-                    let time = started ? "计划时段内" : clock(pass.start) + " 计划过境"
-                    let detail = started ? pass.station : "还有 " + DutyAgenda.countdown(to: pass.start, now: now)
-                    tile(time + " · " + pass.satellite, detail, "查看执行")
-                }
+            case .pass:
+                // Imported pass plans never supply home status.
+                EmptyView()
             case .handover(let window):
                 NavigationLink {
                     DutyHandoffView(window: window, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
@@ -1376,6 +1349,7 @@ struct ManagerHomeView: View {
                         DateHeader(date: context.date)
                     }
                     DutyMissionLinks()
+                    DutyOperationsCard()
                     ScheduleReviewLink()
                     TimelineView(.everyMinute) { DutySourceStrip(now: max($0.date, Date())) }
                     Label("管理者 · 只读", systemImage: "eye")

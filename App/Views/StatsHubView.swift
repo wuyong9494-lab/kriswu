@@ -25,7 +25,7 @@ struct StatsHubView: View {
     }
 
     enum MoreTool: String, Identifiable {
-        case reports, yearStats, multiYear, burden, holidayDuty, patterns, preview, leave, check, teamChanges, profiles
+        case reports, shiftReview, yearStats, multiYear, burden, holidayDuty, patterns, preview, leave, check, teamChanges, profiles
         var id: String { rawValue }
     }
 
@@ -106,6 +106,11 @@ struct StatsHubView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Section("统计报告") {
+                            if DutyPlannerDrafts.scope(store) != nil {
+                                Button { activeTool = .shiftReview } label: {
+                                    Label("整班复盘", systemImage: "clock.arrow.2.circlepath")
+                                }.accessibilityIdentifier("stats.shiftReview")
+                            }
                             Button { activeTool = .yearStats } label: { Label("全年统计", systemImage: "calendar") }
                             Button { activeTool = .multiYear } label: { Label("历年对比", systemImage: "calendar.badge.clock") }
                             Button { activeTool = .burden } label: { Label("近 30 天值班负担", systemImage: "waveform.path.ecg") }
@@ -140,6 +145,7 @@ struct StatsHubView: View {
     private func toolView(_ tool: MoreTool) -> some View {
         switch tool {
         case .reports: DutyReportCenterView()
+        case .shiftReview: DutyShiftReviewView()
         case .yearStats: YearStatsView()
         case .multiYear: MultiYearStatsView()
         case .burden: DutyBurdenView()

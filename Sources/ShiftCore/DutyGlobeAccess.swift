@@ -44,13 +44,39 @@ enum DutyGlobeAccess {
         var errorDescription: String? { rawValue }
     }
 
+    /// Clockwise from geographic north. Lower boundary included, upper excluded.
+    struct Horizon: Sendable, Equatable {
+        let sectors: [Int]
+
+        init?(_ sectors: [Int]) {
+            guard sectors.count == 8, sectors.allSatisfy({ (0...89).contains($0) }) else { return nil }
+            self.sectors = sectors
+        }
+
+        func sector(at azimuth: Double) -> Int {
+            let value = azimuth.truncatingRemainder(dividingBy: 360)
+            return Int((value < 0 ? value + 360 : value) / 45) % 8
+        }
+    }
+
     struct Observer {
-        let origin, up: SIMD3<Double>
+        let origin, up, east, north: SIMD3<Double>
 
         init(_ station: DutyGlobe.Point) {
             origin = station.ecef
             let n = station.normal
             up = SIMD3(n.z, n.x, n.y)
+            let longitude = station.longitude * DutyGlobe.radians
+            east = SIMD3(-sin(longitude), cos(longitude), 0)
+            north = SIMD3(-sin(station.latitude * DutyGlobe.radians) * cos(longitude),
+                          -sin(station.latitude * DutyGlobe.radians) * sin(longitude),
+                          cos(station.latitude * DutyGlobe.radians))
+        }
+
+        func azimuth(_ position: SIMD3<Double>) -> Double {
+            let ray = position - origin
+            let angle = atan2((ray * east).sum(), (ray * north).sum()) / DutyGlobe.radians
+            return angle < 0 ? angle + 360 : angle
         }
 
         func look(at position: SIMD3<Double>) -> (elevation: Double, rangeKM: Double) {
@@ -76,9 +102,18 @@ enum DutyGlobeAccess {
         let date: Date
         let elevation, rangeKM: Double
 
-        init(_ date: Date, _ position: SIMD3<Double>, _ observer: Observer) {
+        let sector: Int
+        let visible: Bool
+        init(_ date: Date, _ position: SIMD3<Double>, _ observer: Observer, _ minimum: Double, _ mask: Horizon?) {
             self.date = date
             (elevation, rangeKM) = observer.look(at: position)
+            if let mask {
+                sector = mask.sector(at: observer.azimuth(position))
+                visible = elevation >= max(minimum, Double(mask.sectors[sector]))
+            } else {
+                sector = 0
+                visible = elevation >= minimum
+            }
         }
     }
 
@@ -89,7 +124,7 @@ enum DutyGlobeAccess {
     }
 
     static func solve(tracks: [DutyGlobe.Track], stations: [DutyGlobe.Station],
-                      interval: ClosedRange<Date>, minimum: Double) throws -> Report {
+                      interval: ClosedRange<Date>, minimum: Double, horizons: [String: Horizon] = [:]) throws -> Report {
         try Task.checkCancellation()
         guard !tracks.isEmpty, !stations.isEmpty else { throw Problem.selection }
         let duration = interval.upperBound.timeIntervalSince(interval.lowerBound)
@@ -102,6 +137,8 @@ enum DutyGlobeAccess {
             return Observer(p)
         }
 
+        let masks = stations.map { horizons[$0.name] }
+        let maxStep = masks.contains(where: { $0 != nil }) ? 1.0 : 30.0
         var windows: [Window] = [], unavailable: [String] = [], partial: [String] = []
         for track in tracks {
             try Task.checkCancellation()
@@ -137,7 +174,7 @@ enum DutyGlobeAccess {
                 // one-sided motion estimates across all stations, including near data edges.
                 let span = end.timeIntervalSince(start)
                 // A cubic Hermite segment may turn twice even with identical endpoints.
-                let steps = max(track.isOEM ? 4 : 1, Int(ceil(span / 30)), Int(ceil(arc / 5)))
+                let steps = max(track.isOEM ? 4 : 1, Int(ceil(span / maxStep)), Int(ceil(arc / 5)))
                 var a = start, x = try position(a)
                 for step in 1...steps {
                     try Task.checkCancellation()
@@ -150,20 +187,33 @@ enum DutyGlobeAccess {
                     let dy = try y - position(max(a, b.addingTimeInterval(-epsilon)))
                     for (i, observer) in observers.enumerated() {
                         func sample(_ date: Date) throws -> Observation {
-                            try Observation(date, position(date), observer)
+                            try Observation(date, position(date), observer, minimum, masks[i])
                         }
-                        var left = Observation(a, x, observer)
-                        let right = Observation(b, y, observer)
-                        if a != previousEnd, left.elevation >= minimum {
+                        var left = Observation(a, x, observer, minimum, masks[i])
+                        let right = Observation(b, y, observer, minimum, masks[i])
+                        if a != previousEnd, left.visible {
                             passes[i] = Pass(start: a, clipped: true, peak: left)
                         }
 
-                        func advance(to next: Observation) throws {
-                            if left.elevation < minimum, next.elevation >= minimum {
-                                let start = try crossing(inside: next.date, outside: left.date, minimum: minimum, sample: sample)
-                                passes[i] = Pass(start: start, clipped: false, peak: next)
-                            } else if left.elevation >= minimum, next.elevation < minimum {
-                                let end = try crossing(inside: left.date, outside: next.date, minimum: minimum, sample: sample)
+                        func advance(to next: Observation, depth: Int = 0) throws {
+                            // A sector change may open or close a window even on a rising arc.
+                            // Subdivide across the discontinuity before refining either edge.
+                            if left.sector != next.sector, depth < 18 {
+                                let date = left.date.addingTimeInterval(next.date.timeIntervalSince(left.date) / 2)
+                                if date > left.date, date < next.date {
+                                    try advance(to: sample(date), depth: depth + 1)
+                                    try advance(to: next, depth: depth + 1)
+                                    return
+                                }
+                            }
+                            if !left.visible, next.visible {
+                                let start = try crossing(inside: next.date, outside: left.date, sample: sample)
+                                let edge = try sample(start)
+                                passes[i] = Pass(start: start, clipped: false, peak: edge.elevation > next.elevation ? edge : next)
+                            } else if left.visible, !next.visible {
+                                let end = try crossing(inside: left.date, outside: next.date, sample: sample)
+                                let edge = try sample(end)
+                                if let pass = passes[i], edge.elevation > pass.peak.elevation { passes[i]?.peak = edge }
                                 try close(i, at: end, clipped: false)
                             } else if let pass = passes[i], next.elevation > pass.peak.elevation {
                                 passes[i]?.peak = next
@@ -174,7 +224,7 @@ enum DutyGlobeAccess {
                         // A narrow pass (or dip) can have both endpoints on the same side
                         // of the mask. Split at the local extremum before solving crossings.
                         let p = observer.slope(x, dx), q = observer.slope(y, dy)
-                        let possibleDip = p < 0 && q > 0 && left.elevation >= minimum && right.elevation >= minimum
+                        let possibleDip = p < 0 && q > 0 && left.visible && right.visible
                         if (p > 0 && q < 0) || possibleDip {
                             let extreme = try extremum(from: a, to: b, maximum: p > 0, sample: sample)
                             try advance(to: extreme)
@@ -218,13 +268,13 @@ enum DutyGlobeAccess {
     }
 
     /// Return the visible side of each bracket, even for very short passes.
-    private static func crossing(inside: Date, outside: Date, minimum: Double,
+    private static func crossing(inside: Date, outside: Date,
                                  sample: (Date) throws -> Observation) throws -> Date {
         var visible = inside, hidden = outside
         for _ in 0..<40 {
             let mid = visible.addingTimeInterval(hidden.timeIntervalSince(visible) / 2)
             if mid == visible || mid == hidden { break }
-            if try sample(mid).elevation >= minimum { visible = mid } else { hidden = mid }
+            if try sample(mid).visible { visible = mid } else { hidden = mid }
         }
         return visible
     }

@@ -246,7 +246,19 @@ public struct NotificationPlanner: Sendable {
         maxCount: Int = 8,
         calendar: Calendar = .current
     ) -> [PlannedNotification] {
-        guard leadMinutes > 0, maxCount > 0 else { return [] }
+        upcomingSlots(passes: passes, leadMinutes: leadMinutes, now: now, maxCount: maxCount, calendar: calendar)
+            .map(\.notification)
+    }
+
+    struct PassSlot: Sendable {
+        let pass: UpcomingPass
+        let fire: Date
+        let notification: PlannedNotification
+    }
+
+    static func upcomingSlots(passes: [UpcomingPass], leadMinutes: Int, now: Date,
+                              maxCount: Int = 8, calendar: Calendar) -> [PassSlot] {
+        guard (1...1440).contains(leadMinutes), maxCount > 0 else { return [] }
         var gregorian = Calendar(identifier: .gregorian)
         gregorian.timeZone = calendar.timeZone
         let cutoff = now.addingTimeInterval(24 * 3600)
@@ -257,23 +269,25 @@ public struct NotificationPlanner: Sendable {
         timeFmt.locale = Locale(identifier: "en_US_POSIX")
         timeFmt.dateFormat = "HH:mm"
 
-        var result: [PlannedNotification] = []
+        var result: [PassSlot] = []
         for pass in passes.sorted(by: { $0.start < $1.start }) {
             guard pass.start <= cutoff else { break }
-            let fire = pass.start.addingTimeInterval(-Double(leadMinutes * 60))
+            // The system trigger stores minutes. Never schedule a rounded time already in the past.
+            let intended = pass.start.addingTimeInterval(-Double(leadMinutes * 60))
+            let fire = Date(timeIntervalSince1970: floor(intended.timeIntervalSince1970 / 60) * 60)
             guard fire >= minFire else { continue }
             let comps = gregorian.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
             guard let y = comps.year, let m = comps.month, let d = comps.day,
                   let h = comps.hour, let min = comps.minute else { continue }
             let orbitSuffix = pass.orbit.isEmpty ? "" : "（圈 \(pass.orbit)）"
-            result.append(PlannedNotification(
+            result.append(PassSlot(pass: pass, fire: fire, notification: PlannedNotification(
                 id: "pass-upcoming-\(result.count)",
                 day: DayKey(year: y, month: m, day: d),
                 time: ClockTime(hour: h, minute: min),
                 title: "🛰 \(leadMinutes) 分钟后过境：\(pass.satellite)",
                 body: "\(pass.station)\(orbitSuffix) · 预计 \(timeFmt.string(from: pass.start)) 开始\(pass.info.isEmpty ? "" : " · \(pass.info)")",
                 speech: "\(leadMinutes)分钟后\(pass.satellite)过境"
-            ))
+            )))
             if result.count >= maxCount { break }
         }
         return result

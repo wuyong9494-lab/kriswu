@@ -119,7 +119,7 @@ struct PassPlanHistoryDiffView: View {
                     LazyVGrid(columns: columns, spacing: 10) {
                         summaryPill("新增", diff.added.count, DS.Palette.success)
                         summaryPill("调整", diff.modified.count, DS.Palette.warning)
-                        summaryPill("取消", diff.removed.count, DS.Palette.danger)
+                        summaryPill("未匹配", diff.removed.count, DS.Palette.danger)
                         summaryPill("未变", diff.unchangedCount, DS.Palette.textSecondary)
                     }
                     .padding(.vertical, 4)
@@ -184,15 +184,15 @@ struct PassPlanHistoryDiffView: View {
                 }
 
                 if !diff.removed.isEmpty {
-                    Section("取消圈次（\(diff.removed.count)）") {
+                    Section("本版未匹配 · 请核实是否取消（\(diff.removed.count)）") {
                         ForEach(Array(diff.removed.enumerated()), id: \.offset) { _, row in
-                            diffRowView(badge: "-", color: DS.Palette.danger, row: row, detail: nil)
+                            diffRowView(badge: "?", color: DS.Palette.danger, row: row, detail: nil)
                         }
                     }
                 }
             } else {
                 Section {
-                    Text("暂无可对比的历史批次。导入新的数传计划后会自动存档，下次收到调整计划时就能一键看出新增/取消/改时间圈次。")
+                    Text("暂无可对比的历史批次。导入新的数传计划后会自动存档，下次收到调整计划时就能一键看出新增、未匹配或改时的圈次。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

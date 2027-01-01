@@ -78,6 +78,7 @@ struct DutyOrbitCatalog: View {
     let online: Bool
     let apply: (DutyGlobe.Dataset, [String: Date]) -> Void
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var bookmarks: DutyOrbitBookmarks
     @State private var data: Snapshot?
     @State private var selected = Set<String>()
     @State private var search = ""
@@ -112,7 +113,10 @@ struct DutyOrbitCatalog: View {
                     controls(data)
                     let list = filtered
                     if list.isEmpty { Text("没有匹配的卫星，试试 NORAD 编号。") }
-                    group(list.filter { !$0.provisional }, title: online ? "吉林一号" : "文件内卫星")
+                    if online && bookmarks.enabled {
+                        group(list.filter { !$0.provisional && bookmarks.contains("norad." + $0.id) }, title: "常用卫星")
+                    }
+                    group(list.filter { !$0.provisional && (!online || !bookmarks.contains("norad." + $0.id)) }, title: online ? "吉林一号" : "文件内卫星")
                     group(list.filter(\.provisional), title: "待核对 · 仅有临时名称")
                 }
             }
@@ -221,6 +225,9 @@ struct DutyOrbitCatalog: View {
                                 Spacer(minLength: 0)
                             }.frame(minHeight: 48).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(selected.contains(item.id) ? .isSelected : [])
+                        if online && !item.provisional {
+                            DutyOrbitStar(id: "norad." + item.id, name: item.display)
+                        }
                         Button { detail = item } label: { Image(systemName: "info.circle").frame(width: 44, height: 44) }
                             .buttonStyle(.borderless).accessibilityLabel("查看 " + item.id + " 根数")
                     }

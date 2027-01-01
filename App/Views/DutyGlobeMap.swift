@@ -11,8 +11,12 @@ struct DutyGlobeMap: View {
     let seek: (Date) -> Void
     let clouds: UIImage?
 
+    let select: (String) -> Void
+    let offline: () -> Void
+
     @State private var camera = Camera()
-    @State private var failed = false
+    private enum Load: Equatable { case waiting, ready, failed }
+    @State private var load = Load.waiting
     @State private var attempt = 0
 
     private enum Layer {
@@ -46,8 +50,14 @@ struct DutyGlobeMap: View {
         let canFollow = target == nil && frame.focus != nil
         let following = canFollow && camera.pausedRevision != revision
         Surface(frame: frame, target: target, revision: revision, camera: camera, following: following,
-                pick: pick, seek: seek, clouds: clouds, pause: { camera.pausedRevision = revision }, failed: $failed)
+                pick: pick, seek: seek, clouds: clouds, pause: { camera.pausedRevision = revision }, load: $load, select: select)
             .id(attempt)
+            .task(id: load) {
+                guard load == .waiting else { return }
+                do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+                if load == .waiting { load = .failed }
+            }
+            .onChange(of: camera.layer) { _ in load = .waiting }
             .overlay(alignment: .topTrailing) {
                 VStack(spacing: 0) {
                     Menu {
@@ -99,17 +109,25 @@ struct DutyGlobeMap: View {
                 .padding(10)
             }
             .overlay(alignment: .bottom) {
-                if failed {
-                    Button {
-                        failed = false
-                        attempt &+= 1
-                    } label: {
-                        Label("底图载入失败，重试", systemImage: "arrow.clockwise")
-                            .font(.footnote.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
-                            .background(.regularMaterial, in: Capsule())
+                if load == .failed {
+                    VStack(spacing: 0) {
+                        Text("底图未就绪").font(.caption.weight(.medium))
+                        HStack(spacing: 14) {
+                            Button("重试") {
+                                load = .waiting
+                                attempt &+= 1
+                            }.frame(minHeight: 44).accessibilityIdentifier("duty.globe.map.retry")
+                            Button("离线地球", action: offline).frame(minHeight: 44)
+                        }.font(.subheadline.weight(.semibold))
                     }
-                    .accessibilityIdentifier("duty.globe.map.retry")
-                    .padding(.bottom, 44)
+                    .padding(.horizontal, 10).padding(.top, 6)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.horizontal, 52).padding(.bottom, 40)
+                } else if load == .waiting {
+                    Label("加载底图", systemImage: "clock")
+                        .font(.caption).padding(7).background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 40).allowsHitTesting(false)
+                        .accessibilityIdentifier("duty.globe.map.loading")
                 }
             }
     }
@@ -124,7 +142,8 @@ struct DutyGlobeMap: View {
         let seek: (Date) -> Void
         let clouds: UIImage?
         let pause: () -> Void
-        @Binding var failed: Bool
+        @Binding var load: Load
+        let select: (String) -> Void
 
         func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -151,7 +170,7 @@ struct DutyGlobeMap: View {
 
     private final class Pin: MKPointAnnotation {
         enum Kind: Hashable {
-            case station(String), vehicle, target
+            case station(String), vehicle, neighbour(String), target
         }
         let kind: Kind
         var visible = false
@@ -282,6 +301,9 @@ struct DutyGlobeMap: View {
                 show(.station(contact.id), point, contact.station.name, visible: contact.visible)
             }
             if let target = source.target { show(.target, target, targetName) }
+            for vehicle in source.frame.vehicles where vehicle.id != source.frame.track?.id {
+                show(.neighbour(vehicle.id), vehicle.point, vehicle.id)
+            }
             if let position = source.frame.focus, let track = source.frame.track {
                 show(.vehicle, position, track.name + " · 星下点")
             }
@@ -315,6 +337,11 @@ struct DutyGlobeMap: View {
                 marker.markerTintColor = .systemRed
                 marker.glyphImage = UIImage(systemName: "scope")
                 marker.accessibilityIdentifier = "duty.globe.map.target"
+            case .neighbour:
+                marker.displayPriority = .defaultLow
+                marker.markerTintColor = .systemTeal
+                marker.glyphImage = UIImage(systemName: "location.north.fill")
+                marker.accessibilityIdentifier = "duty.globe.map.vehicle"
             case .vehicle:
                 marker.markerTintColor = .systemOrange
                 marker.glyphImage = UIImage(systemName: "satellite.fill") ?? UIImage(systemName: "location.north.fill")
@@ -327,6 +354,8 @@ struct DutyGlobeMap: View {
             mapView.deselectAnnotation(pin, animated: false)
             if case let .station(id) = pin.kind, let contact = source.frame.contacts.first(where: { $0.id == id }) {
                 source.pick(contact.station.point)
+            } else if case let .neighbour(name) = pin.kind {
+                source.select(name)
             }
         }
 
@@ -398,12 +427,23 @@ struct DutyGlobeMap: View {
             if let closest { source.seek(closest) }
         }
 
+        private func publish(_ state: Load, map: MKMapView) {
+            // MapKit can synchronously notify from updateUIView. Ignore detached maps after retry.
+            DispatchQueue.main.async { [weak self, weak map] in
+                guard let self, let map, map.delegate === self else { return }
+                if state == .waiting && self.source.load == .failed { return }
+                if self.source.load != state { self.source.load = state }
+            }
+        }
+
+        func mapViewWillStartLoadingMap(_ mapView: MKMapView) { publish(.waiting, map: mapView) }
+
         func mapViewDidFailLoadingMap(_ mapView: MKMapView, withError error: Error) {
-            if (error as? URLError)?.code != .cancelled { source.failed = true }
+            if (error as? URLError)?.code != .cancelled { publish(.failed, map: mapView) }
         }
 
         func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {
-            if fullyRendered && source.failed { source.failed = false }
+            if fullyRendered { publish(.ready, map: mapView) }
         }
     }
 }
