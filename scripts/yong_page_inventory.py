@@ -557,16 +557,33 @@ CHANGES['DutyMonitorView'] = '预留部门前台只读监控，默认断开，�
 for name, title, change in [
     ("DutyOrbitPicker", "卫星与轨道", "地图与计算独立选星，按系列、收藏、分组选择"),
     ("DutyOrbitTimeline", "轨道时间轴", "分步前后调整时刻与当前过境回放"),
+    ("DutyOrbitLayerSheet", "视角与图层", "相机、经纬网、晨昏线、站点和成像区域"),
+    ("DutyOrbitSurveyTools", "地图测量", "量距、方位、闭合面积和区域成像入口"),
+    ("DutyOrbitReplayControls", "成像分析 → 时刻回放", "联动播放、逐时刻角度与投影"),
+    ("DutyPrecisionCenter", "精度中心", "检查数据质量、缺口、坐标与传播方法，模拟轨道禁用对账"),
+    ("DutyPrecisionButton", "轨道数据与站点 → 地球定向", "按需载入本地 IERS 数据，核对覆盖时间"),
+    ("DutyPrecisionGravityButton", "六根数或状态向量 → 重力模型", "导入本地静态重力场系数"),
+    ("DutyPrecisionDetails", "轨道质量 → 计算依据", "核对模型和未使用的外力"),
+    ("DutyTrackHealth", "精度中心 → 轨道质量", "采样间隔与状态分量"),
+    ("DutyAuditDesk", "精度中心 → STK 对账或轨道对比", "本机读取单对象报告和参照星历，核对方向与时段"),
+    ("DutyAuditSummary", "精度中心 → 对账结果", "漏报、多报、超差、逐行残差、分项统计与报告"),
+    ("DutyOrbitExport", "精度中心 → 导出星历", "按本机采样导出地固系 CSV 或 OEM"),
+    ("DutyImagingSensorEditor", "成像分析 → 载荷与指向", "共用与分星参数、推扫与采样估算"),
+    ("InstrumentValues", "成像分析 → 载荷与指向 → 传感器", "填写可用参数，未填写的保持未知"),
+    ("ImagingRegionSummary", "成像分析 → 结果 → 区域覆盖", "联合覆盖、重复区域及各窗口贡献"),
+    ("DutyReportExport", "成像分析 → 导出全部", "报告、明细和地图图层，仅用户主动保存"),
+    ("DutyImagingAuditButton", "成像分析 → 成像窗口对账", "按卫星与目标比对窗口、时刻和角度"),
+    ("DutyWeatherGridView", "成像分析 → 云量 → 区域与条带气象", "按边界筛选本地格点，独立标明时次和来源"),
     ("DutyImagingView", "成像分析", "选星和设置几何条件，今天也可直达"),
     ("DutyImagingFleet", "成像分析 → 选星", "设置参与计算的卫星"),
-    ("DutyImagingTargets", "成像分析 → 目标", "多点和区域、GeoJSON 与手动录入"),
-    ("DutyImagingResults", "成像分析 → 结果", "排序、筛选和覆盖估计"),
+    ("DutyImagingTargets", "成像分析 → 目标", "多点和区域、CSV、GeoJSON、KML、KMZ 与手动录入"),
+    ("DutyImagingResults", "成像分析 → 结果", "连续窗口、筛选、重访和联合覆盖估计"),
     ("DutyImagingDetail", "成像分析 → 成像几何", "左右侧摆、离轴、太阳角、斜距、云量和时间回放"),
     ("DutySkyView", "天空视图", "真北方位、仰角、门限、24 小时过境与峰值回看"),
     ("DutyGlobePlaces", "查找地名", "离线地名查询，主动选择后使用 Apple 地图检索"),
     ("DutyCloudCoverPanel", "点位云量", "仅测试环境，经同意按近似点位获取模型云量"),
     ("DutyOrbitCatalog", "吉林一号与两行根数", "主备公开目录、两行码和 OMM、本机缓存、SGP4 预报"),
-    ("DutyOrbitElements", "手输六根数", "输入 UTC 历元及瞬时根数，二体推演一天"),
+    ("DutyOrbitElements", "手输六根数", "六根数或惯性系位置速度、UTC 历元、参考系及传播方式"),
     ("DutyGlobeSearch", "双向过境查询", "卫星查点和点位查星，设置高度、时段与最低仰角"),
     ("DutyGlobeMap", "实景地图", "同意后加载 Apple 地图，长按选点、星下点跟随和一公里视图"),
     ("DutyOrbitSamples", "星下点轨迹", "采样经纬度、星高和跳转"),
@@ -577,7 +594,7 @@ for name, title, change in [
     LABELS[name] = title
     CHANGES[name] = change
 STATES["DutyGlobeView"] += ["双向查询", "地球选点", "地图授权", "卫星影像", "地固系 OEM", "结果回看", "全屏", "NOAA 红外观测", "地图分级地名", "吉林一号", "手输六根数"]
-CHANGES["DutyGlobeView"] = "三维、二维与实景，单星多星和成像分析联动"
+CHANGES["DutyGlobeView"] = "三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心"
 ROUTES["DutyPushView"] = "值班 → 设置 → 提醒与日历 → 后台异常推送"
 CHANGES["DutyPushView"] = "仅测试包，独立短期授权，默认未接入"
 STATES["DutyPushView"] = ["无权限", "登记与撤销", "过期", "未接入"]

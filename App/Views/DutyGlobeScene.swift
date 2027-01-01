@@ -10,10 +10,12 @@ struct DutyGlobeCanvas: View {
     let centerRevision: Int
     let select: (String) -> Void
     let pickGround: (DutyGlobe.Point) -> Void
+    let seek: (Date) -> Void
+    let releaseCamera: () -> Void
     let showPlaces: Bool
     let clouds: UIImage?
     var flat: Bool = false
-    private static let hasGPU = MTLCreateSystemDefaultDevice() != nil
+    static let hasGPU = MTLCreateSystemDefaultDevice() != nil
 
     var body: some View {
         ZStack {
@@ -30,10 +32,11 @@ struct DutyGlobeCanvas: View {
             }
             if Self.hasGPU && !flat {
                 DutyGlobeRenderer(frame: frame, following: $following, center: center,
-                                  centerRevision: centerRevision, select: select, pickGround: pickGround, showPlaces: showPlaces, clouds: clouds)
+                                  centerRevision: centerRevision, select: select, pickGround: pickGround,
+                                  seek: seek, releaseCamera: releaseCamera, showPlaces: showPlaces, clouds: clouds)
             } else {
                 DutyOrbitRendererFlat(snapshot: frame, following: $following, center: center,
-                                      revision: centerRevision, select: select, pick: pickGround,
+                                      revision: centerRevision, select: select, pick: pickGround, seek: seek,
                                       places: showPlaces, clouds: clouds)
             }
         }
@@ -54,7 +57,7 @@ private extension DutyGlobe.Point {
     // Keep low orbits legible and high orbits within the initial camera's field of view.
     var vehicleRadius: Double { 1 + min(0.32, max(0.06, altitude / DutyGlobe.radius)) }
     var vehicle: SCNVector3 { (normal * vehicleRadius).scene }
-    var surface: SCNVector3 { (normal * 1.006).scene }
+    var surface: SCNVector3 { (normal * 1.0005).scene }
 }
 
 /// Use screen-space markers rather than textured spheres, so satellites
@@ -120,6 +123,8 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
     let centerRevision: Int
     let select: (String) -> Void
     let pickGround: (DutyGlobe.Point) -> Void
+    let seek: (Date) -> Void
+    let releaseCamera: () -> Void
     let showPlaces: Bool
     let clouds: UIImage?
 
@@ -138,7 +143,11 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
 
     func updateUIView(_ view: SCNView, context: Context) {
         let coordinator = context.coordinator
-        coordinator.stopFollowing = { if following { following = false } }
+        coordinator.stopFollowing = {
+            if following { following = false }
+            releaseCamera()
+        }
+        coordinator.seek = seek
         coordinator.select = select
         coordinator.pickGround = pickGround
         coordinator.update(self)
@@ -165,6 +174,14 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         private let orbit = SCNNode(), trace = SCNNode(), beams = SCNNode(), rings = SCNNode()
         private var paths = DutyOrbitStrokes()
         private var bands: [Int: SCNNode] = [:]
+        private var overlayKey: DutyGlobeFrame.OverlayKey?
+        private var overlays: [DutyOrbitLine: SCNNode] = [:]
+        private let surveyNodes = SCNNode()
+        private let imagingRay = SCNNode()
+        private var perspective = DutyOrbitLayers.Camera.free
+        private var focus: DutyGlobeFrame.Vehicle?
+        private var measuring = false
+        var seek: ((Date) -> Void)?
         private var footprint: Double?
         private var lastSites: [String] = []
         private var lastMask: Double?
@@ -222,10 +239,10 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             fill.light?.color = UIColor(red: 0.41, green: 0.55, blue: 0.89, alpha: 1)
             fill.light?.intensity = 295
             root.addChildNode(fill)
-            for node in [orbit, trace, beams, rings] { root.addChildNode(node) }
+            for node in [orbit, trace, beams, rings, surveyNodes, imagingRay] { root.addChildNode(node) }
             camera.camera = SCNCamera()
             camera.camera?.fieldOfView = 44
-            camera.camera?.zNear = 0.02
+            camera.camera?.zNear = 0.001
             camera.camera?.zFar = 16
             root.addChildNode(camera)
             view.scene = scene
@@ -248,6 +265,14 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 view?.setNeedsDisplay()
             }
             placeNames = renderer.showPlaces
+            perspective = frame.layers.camera
+            measuring = frame.survey.active
+            focus = frame.vehicles.first { $0.palette == 0 }
+            weather.geometry?.firstMaterial?.transparency = CGFloat(frame.layers.opacity)
+            trace.isHidden = !frame.layers.ground
+            beams.isHidden = !frame.layers.links
+            rings.isHidden = !frame.layers.links
+            updateOverlays(frame)
             if renderer.clouds !== lastImage {
                 lastImage = renderer.clouds
                 weather.geometry?.firstMaterial?.diffuse.contents = lastImage
@@ -257,7 +282,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             sun.look(at: SCNVector3Zero)
             if renderer.centerRevision != centerRevision {
                 centerRevision = renderer.centerRevision
-                distance = 3.5
+                distance = perspective == .site ? 1.36 : 3.5
                 latitude = renderer.center?.latitude ?? 32
                 longitude = renderer.center?.longitude ?? 111
             }
@@ -268,9 +293,9 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 latitude = point.latitude
                 longitude = point.longitude
             }
-            tags.vehicles = frame.vehicles
+            tags.vehicles = perspective == .nadir ? frame.vehicles.filter { $0.palette != 0 } : frame.vehicles
             tags.showNames = frame.labels
-            if let vehicle = frame.vehicles.first(where: { $0.palette == 0 }) {
+            if let vehicle = focus {
                 model.position = vehicle.point.vehicle
                 if let future = vehicle.forward {
                     let next = future.vehicle
@@ -280,9 +305,9 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                     }
                 }
             }
-            moveCamera()
             var connections: [[SCNVector3]] = []
-            let names = frame.contacts.map(\.id)
+            let contacts = frame.contacts.filter { frame.shows($0) }
+            let names = contacts.map(\.id)
             if lastSites != names || lastMask != frame.minimum {
                 lastSites = names
                 lastMask = frame.minimum
@@ -290,12 +315,14 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             }
             let active = Set(names)
             for id in sites.keys.filter({ !active.contains($0) }) { sites.removeValue(forKey: id)?.removeFromParentNode() }
-            for site in frame.contacts {
+            for site in contacts {
                 let node = sites[site.id] ?? sphere(0.019, color: .white)
                 if node.parent == nil { scene.rootNode.addChildNode(node) }
                 sites[site.id] = node
                 node.position = site.station.point.surface
-                node.geometry?.firstMaterial?.diffuse.contents = site.visible ? contact : UIColor.white
+                let p = site.station.point
+                let selected = frame.targetPoint?.latitude == p.latitude && frame.targetPoint?.longitude == p.longitude
+                node.geometry?.firstMaterial?.diffuse.contents = selected ? UIColor.systemOrange : site.visible ? contact : UIColor.white
                 if site.visible, let focus = frame.focus { connections.append([node.position, focus.vehicle]) }
             }
             if let focus = frame.focus {
@@ -303,7 +330,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 let angle = focus.footprintAngle(minimumElevation: frame.minimum)
                 if abs((footprint ?? -1) - angle) > 0.0003 {
                     footprint = angle
-                    let circles = frame.contacts.map { item in
+                    let circles = contacts.map { item in
                         item.station.point.circle(angle: angle).map { ($0 * 1.005).scene }
                     }
                     rings.geometry = lines(circles, color: contact.withAlphaComponent(0.8))
@@ -314,6 +341,30 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             }
             beams.geometry = lines(connections, color: contact)
             if paths.update(frame) { refreshPaths() }
+            moveCamera()
+        }
+
+        private func updateOverlays(_ frame: DutyGlobeFrame) {
+            if let replay = frame.replay, frame.layers.showImaging, let focus = frame.focus {
+                imagingRay.geometry = lines([[focus.vehicle, replay.candidate.target.point.surface]], color: .cyan)
+            } else {
+                imagingRay.geometry = nil
+            }
+            guard overlayKey != frame.overlayKey else { return }
+            overlayKey = frame.overlayKey
+            let ground = frame.groundLines
+            for (kind, node) in overlays where ground[kind] == nil { node.geometry = nil }
+            for (kind, paths) in ground {
+                let node = overlays[kind] ?? SCNNode()
+                if node.parent == nil { scene.rootNode.addChildNode(node); overlays[kind] = node }
+                node.geometry = lines(paths.map { $0.map(\.surface) }, color: kind.color)
+            }
+            for node in surveyNodes.childNodes { node.removeFromParentNode() }
+            for point in frame.survey.points {
+                let pin = sphere(0.012, color: DutyOrbitLine.measure.color)
+                pin.position = point.surface
+                surveyNodes.addChildNode(pin)
+            }
         }
 
         private func refreshPaths() {
@@ -365,21 +416,58 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             model.isHidden = true
         }
 
+        /// Orient a chase camera using the local tangent of the actual
+        /// ground track. A missing sample must not fabricate a heading.
+        private func placeChaseCamera() -> DutyGlobe.Point? {
+            guard perspective == .chase, let focus, let next = focus.forward else { return nil }
+            let radial = focus.point.normal
+            let tangent = next.normal + radial * (-next.normal.dot(radial))
+            let speed = sqrt(tangent.dot(tangent))
+            guard speed > 1e-9 else { return nil }
+            let eye = radial * (focus.point.vehicleRadius + 0.19) + tangent * (-0.38/speed)
+            camera.position = eye.scene
+            camera.look(at: focus.point.vehicle, up: radial.scene, localFront: SCNVector3(0, 0, -1))
+            distance = sqrt(eye.dot(eye))
+            return eye.coordinate()
+        }
+
         private func moveCamera() {
             latitude = min(89.9, max(-89.9, latitude))
-            let point = DutyGlobe.Point(latitude: latitude, longitude: longitude)
-            camera.position = (point.normal * distance).scene
-            camera.look(at: SCNVector3Zero)
+            var point = DutyGlobe.Point(latitude: latitude, longitude: longitude)
+            if let eye = placeChaseCamera() {
+                point = eye
+            } else {
+                if perspective == .nadir, let focus {
+                    point = focus.point
+                    distance = point.vehicleRadius
+                }
+                camera.position = (point.normal * distance).scene
+                let north = DutyGlobe.Vector(x: 0, y: 1, z: 0)
+                let up = abs(point.latitude) > 89.99 ? DutyGlobe.Vector(x: 0, y: 0, z: 1) : north
+                camera.look(at: SCNVector3Zero, up: up.scene, localFront: SCNVector3(0, 0, -1))
+            }
             tags.toward = point.normal
             tags.distance = distance
             tags.setNeedsDisplay()
-            model.isHidden = distance > 1.80 || !tags.vehicles.contains(where: { $0.palette == 0 })
+            let factor = Float(min(1.6, max(0.02, (distance - 1) / 2.5)))
+            let scale = SCNVector3(factor, factor, factor)
+            for site in sites.values { site.scale = scale }
+            for pin in surveyNodes.childNodes { pin.scale = scale }
+            model.isHidden = distance > 1.80 || perspective == .nadir || focus == nil
             labels.display(toward: point.normal, distance: distance, enabled: placeNames)
             view?.setNeedsDisplay()
         }
 
+        private func detachCamera() {
+            if perspective != .free {
+                perspective = .free
+                distance = max(distance, 1.36)
+            }
+            stopFollowing?()
+        }
+
         @objc private func rotate(_ pan: UIPanGestureRecognizer) {
-            if pan.state == .began { stopFollowing?() }
+            if pan.state == .began { detachCamera() }
             let delta = pan.translation(in: view)
             pan.setTranslation(.zero, in: view)
             longitude -= Double(delta.x) * 0.16 * (distance - 1)
@@ -388,6 +476,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         }
 
         @objc private func zoom(_ pinch: UIPinchGestureRecognizer) {
+            if pinch.state == .began && perspective != .free { detachCamera() }
             distance = min(6, max(followFloor, 1 + (distance - 1) / max(0.1, Double(pinch.scale))))
             pinch.scale = 1
             moveCamera()
@@ -395,18 +484,36 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
 
         @objc private func pin(_ press: UILongPressGestureRecognizer) {
             guard press.state == .began, let view else { return }
-            let hits = view.hitTest(press.location(in: view), options: [
-                .searchMode: SCNHitTestSearchMode.all.rawValue, .backFaceCulling: true
-            ])
-            guard let hit = hits.first(where: { $0.node.name == "surface" }) else { return }
-            let p = hit.worldCoordinates
-            pickGround?(DutyGlobe.Vector(x: Double(p.x), y: Double(p.y), z: Double(p.z)).coordinate())
+            // Intersect the mathematical display sphere rather than a triangle
+            // of the lower-resolution texture mesh, even under the cloud shell.
+            let tap = press.location(in: view)
+            let far = view.unprojectPoint(SCNVector3(Float(tap.x), Float(tap.y), 1))
+            let eye = camera.position
+            let origin = DutyGlobe.Vector(x: Double(eye.x), y: Double(eye.y), z: Double(eye.z))
+            let ray = DutyGlobe.Vector(x: Double(far.x), y: Double(far.y), z: Double(far.z)) + origin * -1
+            let a = ray.dot(ray), b = ray.dot(origin)
+            let discriminant = b*b - a * (origin.dot(origin) - 1)
+            guard a.isFinite, a > 0, b < 0, discriminant >= 0 else { return }
+            let point = origin + ray * ((-b - sqrt(discriminant)) / a)
+            pickGround?(point.coordinate())
         }
 
         @objc private func pick(_ tap: UITapGestureRecognizer) {
             guard let view else { return }
             let point = tap.location(in: view)
-            if let id = tags.pick(at: point) { select?(id) }
+            guard !measuring else { return }
+            if let id = tags.pick(at: point) { select?(id); return }
+            let hit = paths.hit(point) { [self] sample in
+                let horizon = acos(1 / distance) + acos(1 / sample.vehicleRadius)
+                guard tags.toward.dot(sample.normal) > cos(horizon) else { return nil }
+                let projected = view.projectPoint(sample.vehicle)
+                guard (0...1).contains(projected.z), projected.x.isFinite, projected.y.isFinite else { return nil }
+                return CGPoint(x: CGFloat(projected.x), y: CGFloat(projected.y))
+            }
+            if let hit {
+                if hit.id != focus?.id { select?(hit.id) }
+                seek?(hit.date)
+            }
         }
 
         private func sphere(_ radius: Double, color: UIColor) -> SCNNode {

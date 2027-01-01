@@ -111,6 +111,8 @@ enum DutyGlobe {
         let name: String
         let samples: [Sample]
         var simulation: Circular?
+        var precision: DutyPrecision.Info?
+        var directState: (@Sendable (Date) -> DutyGlobeOEM.State?)?
         var isOEM: Bool { samples.first?.state != nil }
 
         /// Lower bound for irregular or sparse observations.
@@ -125,6 +127,9 @@ enum DutyGlobe {
 
         func position(at date: Date) -> Point? {
             if let simulation { return simulation.point(at: date) }
+            if directState != nil {
+                return state(at: date).map { DutyGlobeOEM.State.geodetic($0.position) }
+            }
             let i = index(at: date)
             guard i < samples.count else { return nil }
             let right = samples[i]
@@ -158,22 +163,26 @@ enum DutyGlobe {
                     run = []
                     continue
                 }
+                func draw(_ date: Date) -> Point? {
+                    if directState != nil { return position(at: date) }
+                    return a.interpolated(to: b, at: date)
+                }
                 if run.isEmpty {
                     if from == a.date { run.append(a) }
-                    else if let point = a.interpolated(to: b, at: from) { run.append(.init(date: from, point: point)) }
+                    else if let point = draw(from) { run.append(.init(date: from, point: point)) }
                 }
                 // A curved Hermite arc can deviate substantially from a chord between sparse OEM epochs.
                 if a.state != nil {
                     var time = from.addingTimeInterval(20)
                     while time < to {
-                        if let point = a.interpolated(to: b, at: time) { run.append(.init(date: time, point: point)) }
+                        if let point = draw(time) { run.append(.init(date: time, point: point)) }
                         time = time.addingTimeInterval(20)
                     }
                 }
                 if let drawn = run.last, to.timeIntervalSince(drawn.date) < 10, to < end,
                    i + 1 < last, b.canInterpolate(to: samples[i + 1]) { continue }
                 if to == b.date { run.append(b) }
-                else if let point = a.interpolated(to: b, at: to) { run.append(.init(date: to, point: point)) }
+                else if let point = draw(to) { run.append(.init(date: to, point: point)) }
             }
             if run.count > 1 { result.append(run) }
             return result

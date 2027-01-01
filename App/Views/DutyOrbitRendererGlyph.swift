@@ -81,15 +81,37 @@ enum DutyOrbitGlyph {
     static func draw(_ marks: [Mark], in bounds: CGRect, labels: Bool, excluding reserved: [CGRect] = []) -> [Mark] {
         var display = [Mark]()
         var occupied = [CGRect]()
+        var clusters = [Int: Int]()
         for mark in marks.sorted(by: { $0.vehicle.palette == 0 && $1.vehicle.palette != 0 }) {
             let p = mark.point
-            guard bounds.contains(p), !display.contains(where: { hypot($0.point.x - p.x, $0.point.y - p.y) < 23 }) else { continue }
+            guard bounds.contains(p) else { continue }
+            if let other = display.firstIndex(where: { hypot($0.point.x - p.x, $0.point.y - p.y) < 26 }) {
+                clusters[other, default: 0] += 1
+                continue
+            }
             let image = icon(mark.vehicle.palette)
             let origin = CGPoint(x: p.x - image.size.width / 2, y: p.y - image.size.height / 2)
             image.draw(at: origin)
             drawHeading(from: p, toward: mark.next, palette: mark.vehicle.palette)
             occupied.append(CGRect(origin: origin, size: image.size).insetBy(dx: -4, dy: -4))
             display.append(mark)
+        }
+        // Keep the primary satellite selectable while making it clear when
+        // several vehicles project onto the same few screen pixels.
+        for (index, count) in clusters {
+            let mark = display[index]
+            let text = "+\(count)" as NSString
+            let style: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold),
+                .foregroundColor: ink
+            ]
+            let size = text.size(withAttributes: style)
+            let badge = CGRect(x: mark.point.x + 6, y: mark.point.y - 24, width: size.width + 7, height: 15)
+            guard bounds.contains(badge) else { continue }
+            color(mark.vehicle.palette).setFill()
+            UIBezierPath(roundedRect: badge, cornerRadius: 7.5).fill()
+            text.draw(at: CGPoint(x: badge.midX - size.width/2, y: badge.midY - size.height/2), withAttributes: style)
+            occupied.append(badge)
         }
         guard labels else { return display }
         occupied += reserved

@@ -165,18 +165,23 @@ enum DutySatelliteCatalog {
         return Snapshot(items: items, rejected: rejected, received: received)
     }
 
-    static func forecast(_ entries: [Entry], from start: Date) throws -> DutyGlobe.Dataset {
+    static func forecast(_ entries: [Entry], from start: Date, orientation: DutyPrecision.Table? = nil) throws -> DutyGlobe.Dataset {
         guard (1...256).contains(entries.count), Set(entries.map(\.id)).count == entries.count else { throw Issue.selection }
         guard entries.allSatisfy({ $0.eligible(start) }) else { throw Issue.stale }
+        try orientation?.verify(from: start, to: start.addingTimeInterval(day))
         var tracks = [DutyGlobe.Track]()
         for entry in entries {
+            let state: @Sendable (Date) -> DutyGlobeOEM.State? = { date in
+                guard let v = try? entry.model.position(at: date) else { return nil }
+                let teme = DutyGlobeOEM.State(segment: 0, position: v.position, velocity: v.velocity)
+                return DutyPrecision.Frame.teme.fixed(teme, at: date, table: orientation)
+            }
             var samples = [DutyGlobe.Sample]()
             samples.reserveCapacity(1441)
             for index in 0...1440 {
                 if index % 32 == 0 { try Task.checkCancellation() }
                 let date = start.addingTimeInterval(Double(index * 60))
-                let vector = try entry.model.position(at: date)
-                let earth = DutyClassicalOrbit.earthFixed(position: vector.position, velocity: vector.velocity, at: date)
+                guard let earth = state(date) else { throw Issue.unavailable }
                 let point = DutyGlobeOEM.State.geodetic(earth.position)
                 guard (80...50_000).contains(point.altitude), point.latitude.isFinite, point.longitude.isFinite else {
                     throw Issue.unavailable
@@ -184,7 +189,12 @@ enum DutySatelliteCatalog {
                 samples.append(.init(date: date, point: point, state: earth))
             }
             let name = entry.name == "NORAD " + entry.id ? entry.name : entry.name + " · " + entry.id
-            tracks.append(.init(name: name, samples: samples))
+            let correction = orientation == nil ? "UT1≈UTC" : "EOP"
+            let info = DutyPrecision.Info(label: "\(entry.format) · SGP4 · \(correction)", epoch: entry.epoch,
+                                         frame: "TEME", earthOrientation: DutyPrecision.Frame.teme.description(orientation),
+                                         method: "近地 SGP4 · WGS72 · 按查询时刻直接传播",
+                                         notes: ["根数距历元越远误差通常越大。7 天是计算限制，不是精度保证。"])
+            tracks.append(.init(name: name, samples: samples, precision: info, directState: state))
         }
         return .init(tracks: tracks, stations: [])
     }

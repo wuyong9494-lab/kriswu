@@ -6,6 +6,7 @@ struct DutyOrbitPicker: View {
     @EnvironmentObject private var bookmarks: DutyOrbitBookmarks
     @Environment(\.dismiss) private var dismiss
     let ids: [String]
+    private let labels: [String: String]
     let publicCatalog: Bool
     let apply: (DutyOrbitSelection) -> Void
     @State private var draft: DutyOrbitSelection
@@ -16,8 +17,9 @@ struct DutyOrbitPicker: View {
     @State private var message: String?
     @State private var replace: String?
 
-    init(ids: [String], initial: DutyOrbitSelection, publicCatalog: Bool, apply: @escaping (DutyOrbitSelection) -> Void) {
-        self.ids = ids
+    init(tracks: [DutyGlobe.Track], initial: DutyOrbitSelection, publicCatalog: Bool, apply: @escaping (DutyOrbitSelection) -> Void) {
+        ids = tracks.map(\.id)
+        labels = Dictionary(tracks.map { ($0.id, $0.precisionLabel) }, uniquingKeysWith: { first, _ in first })
         self.publicCatalog = publicCatalog
         self.apply = apply
         _draft = State(initialValue: initial)
@@ -117,7 +119,10 @@ struct DutyOrbitPicker: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: chosen ? "checkmark.circle.fill" : "circle").font(.title3)
-                    Text("🛰️ " + name).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("🛰️ " + name).foregroundStyle(.primary)
+                        if let label = labels[name] { Text(label).font(.caption).foregroundStyle(.secondary) }
+                    }.multilineTextAlignment(.leading)
                 }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
             }
             .accessibilityValue(chosen ? "已选" : "未选").accessibilityIdentifier("duty.fleet.item")

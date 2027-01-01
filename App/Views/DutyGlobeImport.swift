@@ -14,7 +14,7 @@ struct DutyGlobeCSVExample: FileDocument {
 }
 
 extension DutyGlobeCSV {
-    static func read(_ url: URL) throws -> DutyGlobe.Dataset {
+    static func read(_ url: URL, orientation: DutyPrecision.Table? = nil) throws -> DutyGlobe.Dataset {
         let opened = url.startAccessingSecurityScopedResource()
         defer { if opened { url.stopAccessingSecurityScopedResource() } }
         guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
@@ -24,7 +24,7 @@ extension DutyGlobeCSV {
         defer { try? input.close() }
         let data = try input.read(upToCount: limit + 1) ?? Data()
         try Task.checkCancellation()
-        return try parse(data)
+        return try parse(data, orientation: orientation)
     }
 }
 
@@ -44,18 +44,23 @@ struct DutyGlobeHelp: View {
                     Text("本机模式只读取本人导入后 24 小时内的有效批次。打开历史批次不会重新启用提醒。已过的圈次可回看，实际执行情况请在数传执行中确认。")
                 }
                 Section("操作") {
-                    Text("拖动地球旋转，双指缩放。点卫星或从列表选择后跟随，拖动时间轴查看昼夜与轨迹。")
+                    Text("点「轨道数据与站点」载入星历或手输根数。没有可用星历时只显示底图与本机站点。模拟轨迹仅供演示。")
+                    Text("拖动地球旋转，双指缩放。点卫星切换跟踪对象。点实线或虚线跳到对应的推演时刻，拖动时间轴查看昼夜与轨迹。")
+                    Text("时间轴下方的青线为当前卫星的星历覆盖，橙点为上次查询的过境最高点。点倍速菜单可切换独立星历段。")
+                    Text("右上角「视角与图层」可开关经纬网、晨昏线和站点。三维模式可切换后方跟飞、星下俯视，或聚焦已有选点。拖动或缩放即可退出锁定。")
+                    Text("点尺子后长按地图逐点测距，三个点起可闭合估算局部面积。结果不含地形起伏。已有轨迹时可直接分析该区域的成像机会。点「完成」结束并清除测量。")
                     Text("三维和二维可离线使用。点 🛰️ 打开选择器，选「仅当前」只看一颗，或勾选多颗。地图显示和参与计算的卫星可分别设置。切换跟踪对象会保留选点。")
                     Text("轨道颜色区分卫星。白点为地面站，绿圈按当前星高与最低仰角计算。进入可见范围时站点变绿并连线。")
                     Text("可见窗口使用 WGS84 椭球，绿圈为球面近似，忽略地形、折射与设备限制。图中极高或极低的轨道做了缩放。仅用于推演，不能取代调度或测控依据。")
                 }
                 Section("成像分析") {
                     Text("长按选点后进入成像分析，或手输多点、绘制区域、导入 GeoJSON。选择时段和最大侧摆角，点候选时刻查看角度曲线并回看。")
-                    Text("沿卫星飞行方向区分左摆和右摆。侧摆角与离轴角分别显示。覆盖按输入的假设视场估算，未计入真实载荷和姿态机动，不能据此判断任务可执行。")
+                    Text("沿卫星飞行方向区分左摆和右摆。回放显示对应时刻所需的指向角。橙线标识目标区域，青色轮廓仅在有载荷参数与有效几何解时显示。几何覆盖不代表真实成像结果。")
                 }
                 Section("查询与选点") {
-                    Text("点「卫星查点」查看该星经过的站点。点「星下点轨迹」按采样时间查看经纬度。长按球面或地图选点，点「点位查星」反查当前星历内的卫星。")
-                    Text("点结果的进入、最高点或离开时刻回看。起止截断表示超出查询或星历边界，峰值只覆盖已知范围。计算结果没有经过 STK 对照验证。")
+                    Text("点「卫星查站点」查看该星经过的站点。点「星下点轨迹」按采样时间查看经纬度。长按球面或地图选点，点「地点查卫星」反查当前星历内的卫星。")
+                    Text("点结果的进入、最高点或离开时刻回看。起止截断表示超出查询或星历边界，峰值只覆盖已知范围。")
+                    Text("在「精度中心」查看轨道质量，或使用获准的 STK 参考文件进行对账。仅能据相同时刻、对象、坐标系和约束下的对账结果评估偏差。")
                     Text("仅在允许查看的区域开启实景地图。Apple 地图会联网请求当前区域图块，标记和轨迹在本机叠加。不同地区图层覆盖和坐标对齐可能有差异。")
                 }
                 Section("地名和全屏") {
@@ -69,14 +74,24 @@ struct DutyGlobeHelp: View {
                 Section("吉林一号与公开根数") {
                     Text("点「吉林一号」查询 CelesTrak。按中文名或 NORAD 编号选星，点信息按钮查看原文。主源使用 GP 的 OMM CSV 格式，支持六位编号。可手动切到 SatNOGS，查看部分卫星的两行码。")
                     Text("公开目录分别缓存两小时。请核对根数历元，获取时间不代表观测时间。仅下载固定的公开目录，不发送选星、坐标或本机资料。")
-                    Text("离线时在「轨道数据 → 两行码 / OMM」导入或粘贴 TLE、带表头的 GP CSV。使用 WGS72 近地 SGP4 预报 24 小时，周期须小于 225 分钟。TEME 转地固系以 UTC 近似 UT1，忽略极移。轨道衰减和机动会降低精度。")
+                    Text("离线时在「轨道数据 → 两行码 / OMM」导入或粘贴 TLE、带表头的 GP CSV。使用 WGS72 近地 SGP4 预报 24 小时，周期须小于 225 分钟。导入 EOP 后，按 UT1 和极移校正地固系。轨道衰减和机动会降低精度。")
                 }
-                Section("手动输入六根数") {
-                    Text("请使用同一 UTC 历元下的近似 TEME 瞬时根数，可选真近点角或平近点角。二体模型推演 24 小时，未计摄动。不要把 TLE 平根数直接填入。")
+                Section("六根数与状态向量") {
+                    Text("请使用同一 UTC 历元下的瞬时根数或惯性系位置和速度。真近点角和平近点角可切换。TLE 使用平根数，请通过目录导入。")
+                    Text("可选二体、J2、J2–J4 或本机静态重力场。数值积分按局部误差调整步长，输出每 30 秒一个节点。未计日月、光压、阻力、潮汐或机动。")
                 }
-                Section("地固系 OEM") {
-                    Text("支持 CCSDS OEM 的 KVN 文本。地球中心、UTC、ITRF 或 WGS84，按时刻提供 X Y Z（km）和 VX VY VZ（km/s）。固定使用三次 Hermite 插值，不采用文件中的其他插值建议。惯性系、TLE 和其他时间基准需先在授权工具中转换。")
-                    Text("每段至少两个点，按时间递增，起止时间与首末行一致。分段之间和超过 5 分钟的缺口不插值。")
+                Section("星历 OEM") {
+                    Text("CCSDS OEM 键值文本需使用地心和 UTC。位置单位 km，速度单位 km/s。ITRF 与 WGS84 可直接导入，GCRF、EME2000、TEME 需先载入地球定向表。")
+                    Text("按原坐标系作 Hermite 插值，可指定 3、5、7 或 9 次。缺省、其他方法或邻点不足时用三次。每段至少两个点，首末时刻与元数据一致，超过 5 分钟或跨分段不插值。")
+                }
+                Section("地球定向与精度") {
+                    Text("地球定向表只用于此后导入或推演的轨道。TEME 用 GMST82，无表时用 UTC 近似 UT1，忽略极移。GCRF 和 EME2000 使用 IAU 2006 与截断的 2000B 章动模型，仅用于 1995–2050 年。")
+                    Text("模型精度受轨道源、参考框架与环境参数限制。打开星下点轨迹查看本次模型、坐标系和地固系速度。导入同条件的参考结果后再判断误差。")
+                    NavigationLink("ERFA 系数与许可") {
+                        ScrollView {
+                            Text(DutyPrecision.erfaLicense).font(.footnote).textSelection(.enabled).padding()
+                        }.navigationTitle("ERFA")
+                    }
                 }
                 Section("CSV 导入模板") {
                     Button {
@@ -110,7 +125,14 @@ struct DutyGlobeHelp: View {
 
 struct DutyOrbitPaste: View {
     @Environment(\.dismiss) private var dismiss
+    @Binding var orientation: DutyPrecision.Table?
     let apply: (DutyGlobe.Dataset) -> Void
+
+    init(orientation: Binding<DutyPrecision.Table?> = .constant(nil), apply: @escaping (DutyGlobe.Dataset) -> Void) {
+        _orientation = orientation
+        self.apply = apply
+    }
+
     @State private var text = ""
     @State private var issue: String?
     @State private var reading = false
@@ -118,9 +140,10 @@ struct DutyOrbitPaste: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text("粘贴带表头的 CSV 或地固系 OEM 文本。数据仅在本机本次浏览中使用。")
+                Text("粘贴带表头的 CSV 或 OEM，数据仅在本机使用。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Text(DutyGlobeCSV.header).font(.caption.monospaced()).textSelection(.enabled)
+                DutyPrecisionButton(table: $orientation).disabled(reading)
                 TextEditor(text: $text).font(.callout.monospaced())
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityLabel("星历文本")
@@ -138,10 +161,10 @@ struct DutyOrbitPaste: View {
             }
             .task(id: reading) {
                 guard reading else { return }
-                let source = text
+                let source = text, eop = orientation
                 defer { reading = false }
                 let worker = Task.detached(priority: .userInitiated) {
-                    try DutyGlobeCSV.parse(Data(source.utf8.prefix(DutyGlobeCSV.limit + 1)))
+                    try DutyGlobeCSV.parse(Data(source.utf8.prefix(DutyGlobeCSV.limit + 1)), orientation: eop)
                 }
                 do {
                     let parsed = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
@@ -172,6 +195,7 @@ struct DutyOrbitSamples: View {
     var body: some View {
         NavigationStack {
             List {
+                DutyPrecisionDetails(track: track, date: date)
                 Section {
                     ForEach(rows, id: \.date) { row in
                         Button {
@@ -191,7 +215,7 @@ struct DutyOrbitSamples: View {
                 } header: {
                     Text(source + " · " + track.name + " · 本机时间")
                 } footer: {
-                    Text(track.simulation == nil ? "仅列出文件中的采样时刻。" : "未来两小时模拟轨迹，每分钟一个点。")
+                    Text(track.simulation == nil ? "点采样时刻回到地球查看。" : "未来两小时模拟轨迹，每分钟一个点。")
                 }
             }.appList()
             .navigationTitle("星下点轨迹").navigationBarTitleDisplayMode(.inline)

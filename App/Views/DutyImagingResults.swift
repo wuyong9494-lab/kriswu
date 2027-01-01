@@ -6,7 +6,7 @@ struct DutyImagingResults: View {
     let report: DutyImaging.Report
     let tracks: [DutyGlobe.Track]
     let source: String
-    let replay: (String, DutyGlobe.Station, Date) -> Void
+    let replay: (String, DutyGlobe.Station, Date, DutyOrbitReplay) -> Void
     @State private var order = DutyImaging.Order.time
     @State private var detail: Candidate?
     @State private var keyword = ""
@@ -25,6 +25,11 @@ struct DutyImagingResults: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 header
+                HStack(spacing: 12) {
+                    DutyReportExport(report: report, source: source)
+                    Spacer(minLength: 4)
+                    DutyImagingAuditButton(report: report, source: source)
+                }.font(.callout.weight(.medium)).frame(minHeight: 44)
                 if let region = report.region {
                     ImagingRegionSummary(region: region, report: report)
                 }
@@ -36,7 +41,7 @@ struct DutyImagingResults: View {
                         Spacer()
                         Picker("排序", selection: $order) {
                             ForEach(DutyImaging.Order.allCases, id: \.self) { item in
-                                if item != .area || report.cone != nil { Text(item.rawValue).tag(item) }
+                                if item != .area || report.combined != nil { Text(item.rawValue).tag(item) }
                             }
                         }.pickerStyle(.menu).accessibilityIdentifier("duty.imaging.sort")
                     }
@@ -53,7 +58,7 @@ struct DutyImagingResults: View {
                         issue("仅部分覆盖", report.partial)
                     }.font(.footnote).card()
                 }
-                Text("本机时间 · \(TimeZone.current.identifier) · 每次过境仅列最小离轴时刻。星历边界截断的机会可能不完整。")
+                Text("本机时间 · \(TimeZone.current.identifier) · 窗口依据所选几何条件。候选时刻取可行范围内最小离轴点，未校验实际任务冲突。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .frame(maxWidth: DS.readableWidth)
@@ -64,7 +69,7 @@ struct DutyImagingResults: View {
         .background(AppBackground())
         .navigationDestination(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
             if let item = detail, let track = tracks.first(where: { $0.id == item.track }) {
-                DutyImagingDetail(row: item, track: track, source: source, candidates: report.candidates, replay: replay)
+                DutyImagingDetail(row: item, track: track, source: source, report: report, replay: replay)
             }
         }
     }
@@ -78,9 +83,33 @@ struct DutyImagingResults: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(source + " · 几何估算", systemImage: "scope").font(.headline).foregroundStyle(DS.Palette.info)
-            Text("可见过境 \(report.passes) 次 · 侧摆超限 \(report.rejectedByRoll) · 光照不足 \(report.rejectedBySun)")
-                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            HStack {
+                Label(source, systemImage: "scope").font(.subheadline.weight(.medium))
+                Spacer()
+                Text("\(report.passes) 次可见过境").font(.subheadline)
+            }.foregroundStyle(DS.Palette.textSecondary)
+            if !report.candidates.isEmpty {
+                ImagingIntervalChart(report: report)
+                DisclosureGroup("联合重访") {
+                    ForEach(report.revisits) { item in
+                        revisit(item)
+                    }
+                    Text("同点重叠窗口合并。最长空档含查询起止两端，缺失星历也计作空档。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.font(.subheadline.weight(.medium)).padding(.vertical, 5)
+            }
+            DisclosureGroup("过境筛选明细") {
+                VStack(spacing: 6) {
+                    LabeledContent("侧摆超限", value: String(report.rejectedByRoll))
+                    LabeledContent("俯仰超限", value: String(report.rejectedByPitch))
+                    LabeledContent("光照不足", value: String(report.rejectedBySun))
+                    LabeledContent("跟踪速率或 GSD 不满足", value: String(report.rejectedBySensor))
+                    LabeledContent("扣除稳定时间后过短", value: String(report.rejectedByTime))
+                    Text("按以上顺序统计排除原因，同一过境可产生多个独立窗口。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.monospacedDigit().padding(.vertical, 6)
+            }.font(.subheadline.weight(.medium)).padding(.vertical, 4)
             if report.indeterminate > 0 {
                 Text("\(report.indeterminate) 次过境缺少有效运动方向，无法判定侧摆。")
                     .font(.footnote).foregroundStyle(DS.Palette.warning)
@@ -102,6 +131,16 @@ struct DutyImagingResults: View {
                 }.frame(minHeight: 44)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).card()
+    }
+
+    private func revisit(_ item: DutyImaging.Revisit) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Divider()
+            Text(item.target.name).font(.headline)
+            Text("\(item.trackCount) 颗卫星 · \(item.windows) 段 · 累计 \(imagingDuration(item.available))")
+            LabeledContent("平均重访间隔", value: item.meanSpacing.map(imagingDuration) ?? (item.windows == 0 ? "无窗口" : "仅一个窗口"))
+            LabeledContent("最长空档", value: imagingDuration(item.longestOutage))
+        }.monospacedDigit().padding(.vertical, 6)
     }
 
     private var empty: some View {
@@ -127,14 +166,19 @@ struct DutyImagingResults: View {
                     if type < .xLarge { Spacer(minLength: 2) }
                     Text(row.best.rollText).font(.headline.bold()).foregroundStyle(DS.Palette.info)
                 }.monospacedDigit()
-                Text(row.target.name).font(.callout).foregroundStyle(.secondary)
+                Text(row.target.name + "  ·  " + row.best.direction + "  ·  " + imagingDuration(row.duration))
+                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Divider()
+                Text(imagingDate(row.window.start) + " – " + imagingDate(row.window.end))
+                    .font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(DS.Palette.textPrimary)
                 Text(String(format: "太阳 %.1f°   ·   离轴 %.1f°   ·   斜距 %.1f km",
                             row.best.sunElevation, row.best.offNadir, row.best.range))
                     .font(.footnote.monospacedDigit()).foregroundStyle(DS.Palette.textSecondary)
-                if let mask = row.footprint, let region = report.region {
-                    Text("单帧范围内 \(mask.nonzeroBitCount) / \(region.samples.count) 个采样点")
-                        .font(.footnote).foregroundStyle(DS.Palette.info)
+                if let proportion = row.swath?.coveragePercent {
+                    Text(String(format: "本景估算覆盖约 %.2f%%", proportion)).font(.footnote).foregroundStyle(DS.Palette.info)
+                }
+                if let gsd = row.groundSampleM {
+                    Text(String(format: "最差方向 GSD 约 %.3f m", gsd)).font(.footnote).foregroundStyle(.secondary)
                 }
                 if row.window.clippedStart || row.window.clippedEnd {
                     Text("起止受星历或查询时段限制").font(.caption).foregroundStyle(DS.Palette.warning)
@@ -147,49 +191,49 @@ struct DutyImagingResults: View {
     }
 }
 
-private struct ImagingRegionSummary: View {
-    let region: DutyImagingRegion
+func imagingDuration(_ seconds: Double) -> String {
+    if seconds < 60 { return String(format: "%.3f 秒", seconds) }
+    let total = Int(seconds.rounded())
+    if total < 3600 { return "\(total / 60) 分 \(total % 60) 秒" }
+    return "\(total / 3600) 小时 \(total / 60 % 60) 分"
+}
+
+private struct ImagingIntervalChart: View {
     let report: DutyImaging.Report
+
     var body: some View {
-        let coverage = report.coverage
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(String(format: "区域约 %.3f km²", region.area)).font(.headline)
-            Canvas { ctx, size in
-                let ratio = min(Double(size.width-16)/region.extent.x, Double(size.height-16)/region.extent.y)
-                func project(_ p: DutyImagingRegion.XY) -> CGPoint {
-                    let offset = (p-region.extent*0.5) * ratio
-                    return CGPoint(x: size.width/2 + CGFloat(offset.x), y: size.height/2 - CGFloat(offset.y))
+        let start = report.interval.lowerBound, end = report.interval.upperBound
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("成像窗口").font(.headline)
+                Spacer()
+                Text("左摆").foregroundStyle(DS.Palette.info)
+                Text("右摆").foregroundStyle(.orange)
+            }.font(.caption.weight(.medium))
+            Canvas { context, size in
+                let half = size.height / 2
+                let scale = size.width / CGFloat(end.timeIntervalSince(start))
+                for i in 0...8 {
+                    let x = CGFloat(i) * size.width / 8
+                    let line = CGRect(x: x, y: 0, width: 1, height: size.height)
+                    context.fill(Path(line), with: .color(.secondary.opacity(0.15)))
                 }
-                var shape = Path()
-                shape.addLines(region.outline.map(project))
-                shape.closeSubpath()
-                ctx.fill(shape, with: .color(.cyan.opacity(0.10)))
-                ctx.stroke(shape, with: .color(.cyan), lineWidth: 1.6)
-                for (i, cell) in region.cells.enumerated() {
-                    let bit: UInt64 = 1 << i
-                    let color: Color = coverage.overlap & bit != 0 ? .orange : (coverage.union & bit != 0 ? .cyan : .gray)
-                    let xy = project(cell)
-                    let dot = CGRect(x: xy.x-3, y: xy.y-3, width: 6, height: 6)
-                    ctx.fill(Path(ellipseIn: dot), with: .color(color))
+                for row in report.candidates {
+                    let x = CGFloat(row.window.start.timeIntervalSince(start)) * scale
+                    let width = max(2, CGFloat(row.duration) * scale)
+                    let left = row.best.roll < -0.0005
+                    let neutral = abs(row.best.roll) < 0.0005
+                    let y = neutral ? half/2 : (left ? CGFloat(0) : half)
+                    let rect = CGRect(x: min(x, size.width-width), y: y+1, width: width, height: half-2)
+                    let color: Color = neutral ? .secondary : (left ? DS.Palette.info : .orange)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(color))
                 }
-                let point = project(region.anchor)
-                let aim = CGRect(x: point.x-6, y: point.y-6, width: 12, height: 12)
-                ctx.stroke(Path(ellipseIn: aim), with: .color(.white), lineWidth: 2)
-            }
-            .frame(height: 170).background(Color(red: 0.05, green: 0.12, blue: 0.22), in: RoundedRectangle(cornerRadius: 12))
-            .accessibilityHidden(true)
-            if let cone = report.cone {
-                let total = region.samples.count
-                let count = coverage.union.nonzeroBitCount, repeated = coverage.overlap.nonzeroBitCount
-                Text(String(format: "累计约 %.0f%% · 重复约 %.0f%%", Double(count)*100/Double(total), Double(repeated)*100/Double(total)))
-                    .font(.headline.monospacedDigit())
-                Text("单次 \(count-repeated) · 多次 \(repeated) · 未覆盖 \(total-count)")
-                    .font(.subheadline.monospacedDigit())
-                Text(String(format: "全部候选时刻，圆形半视场 %.2f°。青色单次、橙色重复、灰色未覆盖，白圈为参考点。按网格采样估算，未模拟实际幅宽。", cone))
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text("按白圈参考点计算。未提供视场半角，不估算覆盖率。").font(.footnote).foregroundStyle(.secondary)
-            }
-        }.card()
+            }.frame(height: 38).accessibilityHidden(true)
+            HStack {
+                Text(imagingDate(start))
+                Spacer()
+                Text(imagingDate(end))
+            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }.padding(.vertical, 5)
     }
 }

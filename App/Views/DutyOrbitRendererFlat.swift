@@ -11,6 +11,7 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
     let revision: Int
     let select: (String) -> Void
     let pick: (DutyGlobe.Point) -> Void
+    let seek: (Date) -> Void
     let places: Bool
     let clouds: UIImage?
 
@@ -23,6 +24,7 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
         private var longitude = 0.0
         private var scale: CGFloat = 1
         private var paths = DutyOrbitStrokes()
+        private var groundLines = [DutyOrbitLine: [[DutyGlobe.Point]]]()
         private let earth = UIImage(named: "DutyGlobe-earth")
         private var displayed: [DutyOrbitGlyph.Mark] = []
 
@@ -54,6 +56,9 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
             if next.following, let focus = next.snapshot.focus {
                 longitude = focus.longitude
                 latitude = focus.latitude
+            }
+            if next.snapshot.overlayKey != source?.snapshot.overlayKey {
+                groundLines = next.snapshot.groundLines
             }
             source = next
             paths.update(next.snapshot)
@@ -93,12 +98,40 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
                 let box = CGRect(x: x + offset, y: y, width: worldWidth, height: worldWidth / 2)
                 if rect.intersects(box) {
                     earth?.draw(in: box)
-                    source.clouds?.draw(in: box, blendMode: .normal, alpha: 0.45)
+                    source.clouds?.draw(in: box, blendMode: .normal, alpha: CGFloat(source.snapshot.layers.opacity))
                 }
+            }
+            for kind in DutyOrbitLine.allCases {
+                guard let runs = groundLines[kind] else { continue }
+                for run in runs {
+                    let line = UIBezierPath()
+                    line.lineWidth = kind.width
+                    append(run, to: line)
+                    kind.color.setStroke()
+                    line.stroke()
+                }
+            }
+            if let replay = source.snapshot.replay, source.snapshot.layers.showImaging,
+               let focus = source.snapshot.focus {
+                let beam = UIBezierPath()
+                beam.lineWidth = 2
+                append(DutySurfaceSurvey.arc(focus, replay.candidate.target.point), to: beam)
+                UIColor.cyan.setStroke()
+                beam.stroke()
             }
             for path in paths.strokes { drawPath(path) }
             var reserved: [CGRect] = []
-            for contact in source.snapshot.contacts {
+            for point in source.snapshot.survey.points {
+                let p = project(point)
+                let box = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
+                let dot = UIBezierPath(ovalIn: box)
+                DutyOrbitLine.measure.color.setFill()
+                dot.fill()
+                UIColor.black.setStroke()
+                dot.stroke()
+                reserved.append(box)
+            }
+            for contact in source.snapshot.contacts where source.snapshot.shows(contact) {
                 let p = project(contact.station.point)
                 guard bounds.contains(p) else { continue }
                 let box = CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)
@@ -128,9 +161,15 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
             line.lineWidth = path.palette == 0 ? 2.4 : 1.45
             line.lineJoinStyle = .round
             if path.past { line.setLineDash([5, 4], count: 2, phase: 0) }
+            append(path.points.lazy.map(\.point), to: line)
+            DutyOrbitGlyph.color(path.palette).withAlphaComponent(path.past ? 0.58 : 0.95).setStroke()
+            line.stroke()
+        }
+
+        private func append(_ points: some Sequence<DutyGlobe.Point>, to line: UIBezierPath) {
             var previous: CGPoint?
-            for sample in path.points {
-                let p = project(sample.point)
+            for pt in points {
+                let p = project(pt)
                 if let last = previous {
                     let delta = p.x - last.x
                     if abs(delta) > worldWidth / 2 {
@@ -142,8 +181,6 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
                 } else { line.move(to: p) }
                 previous = p
             }
-            DutyOrbitGlyph.color(path.palette).withAlphaComponent(path.past ? 0.58 : 0.95).setStroke()
-            line.stroke()
         }
 
         private func drawPlaceNames(_ reserved: [CGRect]) {
@@ -174,8 +211,13 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
         @objc private func tapWorld(_ tap: UITapGestureRecognizer) {
             let point = tap.location(in: self)
             func d(_ mark: DutyOrbitGlyph.Mark) -> CGFloat { hypot(mark.point.x - point.x, mark.point.y - point.y) }
-            guard let mark = displayed.min(by: { d($0) < d($1) }), d(mark) < 24 else { return }
-            source?.select(mark.vehicle.id)
+            guard let source, !source.snapshot.survey.active else { return }
+            if let mark = displayed.min(by: { d($0) < d($1) }), d(mark) < 24 {
+                source.select(mark.vehicle.id)
+            } else if let hit = paths.hit(point, wrap: worldWidth, project: { self.project($0) }) {
+                if hit.id != source.snapshot.track?.id { source.select(hit.id) }
+                source.seek(hit.date)
+            }
         }
 
         @objc private func holdWorld(_ press: UILongPressGestureRecognizer) {

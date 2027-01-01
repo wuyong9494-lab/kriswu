@@ -7,19 +7,35 @@ struct DutyImagingDetail: View {
     let row: Candidate
     let track: DutyGlobe.Track
     let source: String
-    let candidates: [Candidate]
-    let replay: (String, DutyGlobe.Station, Date) -> Void
+    let report: DutyImaging.Report
+    let replay: (String, DutyGlobe.Station, Date, DutyOrbitReplay) -> Void
     @State private var offset: Double?
     @State private var weather = false
-    @State private var curve: [Double?] = []
+    @State private var curve: [Geometry?] = []
+    @State private var metric = Curve.roll
+    @State private var wholePass = false
+    @State private var playing = false
 
-    private var span: Double { row.window.end.timeIntervalSince(row.window.start) }
-    private var bestOffset: Double { row.instant.timeIntervalSince(row.window.start) }
+    private enum Curve: String, CaseIterable {
+        case roll = "侧摆", pitch = "俯仰", offNadir = "离轴", sun = "太阳"
+        func value(_ frame: Geometry) -> Double {
+            switch self {
+            case .roll: return frame.roll
+            case .pitch: return frame.pitch
+            case .offNadir: return frame.offNadir
+            case .sun: return frame.sunElevation
+            }
+        }
+    }
+
+    private var range: DutyGlobeAccess.Window { wholePass ? row.pass : row.window }
+    private var span: Double { range.end.timeIntervalSince(range.start) }
+    private var bestOffset: Double { row.instant.timeIntervalSince(range.start) }
     private var position: Double { min(span, max(0, offset ?? bestOffset)) }
     private var instant: Date {
         guard offset != nil else { return row.instant }
-        if position >= span { return row.window.end }
-        return row.window.start.addingTimeInterval(position)
+        if position >= span { return range.end }
+        return range.start.addingTimeInterval(position)
     }
 
     private var geometry: Geometry? {
@@ -29,7 +45,7 @@ struct DutyImagingDetail: View {
 
     private var comparable: [DutyGlobeAccess.Window] {
         let p = row.target.point
-        return candidates.compactMap { item -> DutyGlobeAccess.Window? in
+        return report.candidates.compactMap { item -> DutyGlobeAccess.Window? in
             let site = item.target.point
             guard site.latitude == p.latitude, site.longitude == p.longitude, site.altitude == p.altitude else { return nil }
             return DutyGlobeAccess.Window(track: item.track, station: item.target, start: item.window.start,
@@ -44,6 +60,7 @@ struct DutyImagingDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 heading(frame)
+                opportunity
                 timeControls
                 if let frame {
                     metrics(frame)
@@ -55,7 +72,7 @@ struct DutyImagingDetail: View {
         .background(AppBackground())
         .navigationTitle("成像几何").navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            Button { replay(row.track, row.target, instant) } label: {
+            Button { replay(row.track, row.target, instant, DutyOrbitReplay(candidate: row, region: report.region, wholePass: wholePass)) } label: {
                 Label("在地球回看此刻", systemImage: "globe.asia.australia.fill")
             }
             .buttonStyle(.primaryWide).disabled(frame == nil)
@@ -64,14 +81,47 @@ struct DutyImagingDetail: View {
             .frame(maxWidth: .infinity).background(.regularMaterial)
         }
         .sheet(isPresented: $weather) {
-            DutyCloudCoverPanel(point: row.target.point, selection: instant, windows: comparable, imaging: true)
+            DutyCloudCoverPanel(point: row.target.point, selection: instant, windows: comparable, imaging: true,
+                                region: report.region, swath: row.swath)
         }
-        .task {
+        .task(id: wholePass) {
             curve = (0...96).map { i in
-                let date = row.window.start.addingTimeInterval(span * Double(i) / 96)
-                return DutyImaging.geometry(track: track, target: row.target.point, at: date)?.roll
+                let date = range.start.addingTimeInterval(span * Double(i) / 96)
+                return DutyImaging.geometry(track: track, target: row.target.point, at: date)
             }
         }
+        .task(id: playing) {
+            while playing && !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
+                offset = min(span, position + span / 240)
+                if position >= span { playing = false }
+            }
+        }
+        .onDisappear { playing = false }
+    }
+
+    private func local(_ time: Date) -> String {
+        time.formatted(.dateTime.month().day().hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(3)))
+    }
+
+    private var opportunity: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label(row.best.direction, systemImage: "scope").font(.headline)
+                Spacer()
+                Text(imagingDuration(row.duration)).font(.headline).foregroundStyle(DS.Palette.info)
+            }
+            LabeledContent("窗口开启", value: local(row.window.start))
+            LabeledContent("最小离轴", value: local(row.instant)).foregroundStyle(DS.Palette.info)
+            LabeledContent("窗口结束", value: local(row.window.end))
+            if row.window.clippedStart || row.window.clippedEnd {
+                Text("星历或查询边界截断，窗口可能更长。").foregroundStyle(DS.Palette.warning)
+            }
+            Divider()
+            Text("候选时刻 · UTC").font(.caption).foregroundStyle(.secondary)
+            Text(DutySTK.stamp(row.instant))
+                .textSelection(.enabled)
+        }.font(.subheadline.monospacedDigit()).card()
     }
 
     private func heading(_ frame: Geometry?) -> some View {
@@ -88,7 +138,8 @@ struct DutyImagingDetail: View {
             } else {
                 Text("此刻没有有效星历方向，或目标已在地平线下。")
             }
-            Text("几何估算 · 视线示意图，可横向拖动旋转")
+            Text(local(instant)).font(.callout.monospacedDigit())
+            Text("本机时间 · 横拖旋转视线示意图")
                 .font(.caption).foregroundStyle(.white.opacity(0.78))
         }
         .foregroundStyle(.white)
@@ -101,38 +152,66 @@ struct DutyImagingDetail: View {
 
     private var timeControls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(imagingDate(instant)).font(.headline.monospacedDigit())
-            Text(offset == nil ? "候选时刻 · 离轴角最小" : "查看过境过程 · 未套用角度和光照筛选")
-                .font(.footnote).foregroundStyle(.secondary)
-            ImagingRollCurve(samples: curve, fraction: position/span)
-                .frame(height: 78).padding(.top, 8)
-            Slider(value: Binding(get: { position }, set: { offset = $0 }), in: 0...span)
+            Picker("观察区间", selection: $wholePass) {
+                Text("本次成像窗口").tag(false)
+                Text("完整可见过境").tag(true)
+            }.pickerStyle(.segmented).onChange(of: wholePass) { _ in playing = false; offset = nil }
+            Text(local(instant)).font(.headline.monospacedDigit()).padding(.top, 8)
+            if instant < row.window.start || instant > row.window.end {
+                Text("当前时刻在所选成像窗口外").font(.footnote).foregroundStyle(DS.Palette.warning)
+            } else {
+                Text(offset == nil ? "候选时刻 · 离轴角最小" : "成像窗口内 · 查看几何变化")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Picker("查看曲线", selection: $metric) {
+                ForEach(Curve.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).padding(.top, 5)
+            if let frame = geometry {
+                Text(metric.rawValue + " " + angle(metric.value(frame)))
+                    .font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(DS.Palette.info)
+            }
+            ImagingRollCurve(samples: curve.map { $0.map(metric.value) }, fraction: position/span,
+                             first: row.window.start.timeIntervalSince(range.start)/span,
+                             last: row.window.end.timeIntervalSince(range.start)/span)
+                .frame(height: 80).padding(.top, 6)
+            Slider(value: Binding(get: { position }, set: { playing = false; offset = $0 }), in: 0...span)
                 .accessibilityLabel("查看过境时刻")
-                .accessibilityValue(imagingDate(instant))
+                .accessibilityValue(local(instant))
                 .accessibilityIdentifier("duty.imaging.scrub")
             HStack {
-                Text(row.window.start, style: .time)
+                Text(imagingDate(range.start))
                 Spacer()
-                Text("左负 · 右正")
-                Spacer()
-                Text(row.window.end, style: .time)
+                Text(imagingDate(range.end))
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             HStack {
-                Button("−1 秒") { offset = max(0, position - 1) }.frame(minWidth: 52, minHeight: 44)
+                Button("−1 秒") { playing = false; offset = max(0, position - 1) }.frame(minWidth: 44, minHeight: 44)
                 Spacer()
-                Button("返回候选时刻") { offset = nil }.frame(minHeight: 44)
+                Button {
+                    if position >= span { offset = 0 }
+                    playing.toggle()
+                } label: {
+                    Image(systemName: playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
+                }.accessibilityLabel(playing ? "暂停" : "压缩至 12 秒回放")
                 Spacer()
-                Button("+1 秒") { offset = min(span, position + 1) }.frame(minWidth: 52, minHeight: 44)
+                Button("回到最佳点") { playing = false; offset = nil }.frame(minHeight: 44)
+                Spacer()
+                Button("+1 秒") { playing = false; offset = min(span, position + 1) }.frame(minWidth: 44, minHeight: 44)
             }.font(.callout.weight(.medium))
         }.card()
     }
 
-    private func angle(_ value: Double) -> String { String(format: "%.1f°", value) }
+    private func angle(_ value: Double) -> String { String(format: "%.3f°", value) }
 
     private func metrics(_ frame: Geometry) -> some View {
         VStack(spacing: 12) {
+            if let sensor = row.sensor { payload(frame, sensor) }
             LabeledContent("斜距", value: String(format: "%.2f km", frame.range))
             LabeledContent("轨道高度", value: String(format: "%.2f km", frame.satellite.altitude))
+            LabeledContent("目标椭球高", value: String(format: "%.3f m", row.target.point.altitude * 1000))
+            if report.usedElevationGrid {
+                Text("本地 EPSG:4979 网格双线性插值。未计算地形遮挡。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             LabeledContent("目标入射角", value: angle(frame.incidence))
             LabeledContent("离轴角", value: angle(frame.offNadir))
             LabeledContent("俯仰需求", value: frame.pitchText)
@@ -140,9 +219,10 @@ struct DutyImagingDetail: View {
             LabeledContent("太阳高度角", value: angle(frame.sunElevation))
             LabeledContent("太阳方位角", value: frame.sunAzimuth.map(angle) ?? "无定义")
             LabeledContent("地面光照", value: frame.sunElevation > 0 ? "太阳在地平线上方" : "太阳未升起或已落下")
-            Button { weather = true } label: {
+            Text("太阳角为低阶几何近似，未计入大气折射。").font(.caption).foregroundStyle(.secondary)
+            Button { playing = false; weather = true } label: {
                 HStack {
-                    Label("对比同点云量", systemImage: "cloud.sun")
+                    Label(report.region == nil ? "对比同点云量" : "查看区域云量", systemImage: "cloud.sun")
                     Spacer()
                     Image(systemName: "chevron.right").font(.footnote)
                 }.frame(minHeight: 44)
@@ -151,11 +231,40 @@ struct DutyImagingDetail: View {
         }.monospacedDigit().card()
     }
 
+    @ViewBuilder private func payload(_ frame: Geometry, _ sensor: DutyImaging.Sensor) -> some View {
+        if sensor.rollBias != nil || sensor.pitchBias != nil {
+            LabeledContent("扣偏后侧摆", value: angle(frame.roll - (sensor.rollBias ?? 0)))
+            LabeledContent("扣偏后俯仰", value: angle(frame.pitch - (sensor.pitchBias ?? 0)))
+        }
+        if let gsd = sensor.groundSample(at: frame) {
+            LabeledContent("此刻 GSD 估计", value: String(format: "%.4f m", gsd))
+        }
+        if let angle = sensor.halfAngle {
+            LabeledContent("半视场", value: self.angle(angle))
+            if let swath = row.swath {
+                if let duration = sensor.scanSeconds {
+                    LabeledContent("候选推扫时长", value: imagingDuration(duration))
+                }
+                if let value = swath.coveragePercent {
+                    LabeledContent("候选景区域占比", value: String(format: "%.2f%%", value))
+                }
+                Text("覆盖按最小离轴候选时刻计算，不随滑动改变。").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("视场未完整落在参考曲面，无法给出完整足迹。")
+                    .font(.caption).foregroundStyle(DS.Palette.warning)
+            }
+        }
+        Divider()
+    }
+
     private var explanation: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("计算口径").font(.subheadline.weight(.semibold))
             Text("沿地固轨迹向前看，右摆为正、左摆为负。以 WGS84 星下法线为基准，先取横向侧摆，再取沿轨俯仰。离轴角同时包含两者。")
-            Text("结果是对地几何需求，未使用实际姿态、载荷安装角、地形或任务指令。时刻显示到秒，精度受轨道数据和插值影响。")
+            if track.simulation == nil && !track.isOEM {
+                Text("轨道只有位置，沿轨方向根据相邻位置估算，受采样间隔影响。")
+            }
+            Text("仅计算视线几何。安装偏置若提供则按角度差近似处理，未使用实测姿态、地形遮挡或任务指令。时刻的小数位用于核对，实际精度受轨道和模型限制。")
         }.font(.footnote).foregroundStyle(.secondary)
     }
 }
@@ -233,9 +342,12 @@ private struct ImagingProjection: View {
 
 private struct ImagingRollCurve: View {
     let samples: [Double?]
-    let fraction: Double
+    let fraction, first, last: Double
     var body: some View {
         Canvas { context, size in
+            let highlight = CGRect(x: size.width * CGFloat(first), y: 0,
+                                   width: size.width * CGFloat(last-first), height: size.height)
+            context.fill(Path(highlight), with: .color(DS.Palette.info.opacity(0.12)))
             let peak = max(1, samples.compactMap { $0.map(abs) }.max() ?? 1)
             let mid = size.height/2
             var center = Path()

@@ -1,7 +1,7 @@
 import Foundation
 
-/// A small WGS84 region in a local cylindrical equal-area projection on an
-/// authalic sphere. The grid is a coverage estimate, never a delivered swath.
+/// WGS84 local region. The old sphere-based area and grid are preserved only for
+/// compatibility. Point selection and the new union analysis use the WGS84 ellipsoid.
 struct DutyImagingRegion: Sendable {
     typealias Point = DutyGlobe.Point
     typealias Station = DutyGlobe.Station
@@ -11,6 +11,7 @@ struct DutyImagingRegion: Sendable {
     let vertices: [Point]
     let samples: [Point]
     let area: Double
+    let ellipsoidAreaKM2: Double
     let outline, cells: [XY]
     let anchor: XY
     let extent: XY
@@ -38,15 +39,12 @@ struct DutyImagingRegion: Sendable {
         func wrap(_ lon: Double) -> Double {
             (lon + 540).truncatingRemainder(dividingBy: 360) - 180
         }
-        let plane = vertices.map { p in
+        let sphere = vertices.map { p in
             XY(wrap(p.longitude-ref.longitude) * rad * radius * cosLat,
                (sin(p.latitude * rad) - sinLat) * radius / cosLat)
         }
-        func geo(_ xy: XY) -> Point {
-            Point(latitude: asin(sinLat + xy.y * cosLat / radius) / rad,
-                  longitude: wrap(ref.longitude + xy.x / (rad * radius * cosLat)),
-                  altitude: ref.altitude)
-        }
+        let projection = DutyImagingCoverage.Projection(reference: ref)
+        let plane = vertices.map(projection.project)
         let lo = XY(plane.map(\.x).min() ?? 0, plane.map(\.y).min() ?? 0)
         let hi = XY(plane.map(\.x).max() ?? 0, plane.map(\.y).max() ?? 0)
         let span = hi - lo
@@ -91,15 +89,35 @@ struct DutyImagingRegion: Sendable {
                 if contains(position) { grid.append(position) }
             }
         }
-        guard !grid.isEmpty else { throw Issue("区域过窄，无法生成内部采样点，请分区。") }
+        // Narrow diagonal regions may contain no 8×8 cell center. Select the
+        // midpoint of the widest interior interval between vertex-latitude events.
+        if grid.isEmpty {
+            let ys = Set(plane.map(\.y)).sorted()
+            var widest = 0.0
+            for (a,b) in zip(ys,ys.dropFirst()) {
+                let y = (a+b)/2
+                var hits = [Double]()
+                for i in plane.indices {
+                    let p = plane[i], q = plane[(i+1)%count]
+                    if (p.y > y) != (q.y > y) { hits.append(p.x + (q.x-p.x) * (y-p.y)/(q.y-p.y)) }
+                }
+                hits.sort()
+                for j in stride(from: 1, to: hits.count, by: 2) where hits[j]-hits[j-1] > widest {
+                    widest = hits[j]-hits[j-1]
+                    grid = [XY((hits[j]+hits[j-1])/2,y)]
+                }
+            }
+        }
+        guard !grid.isEmpty else { throw Issue("请检查区域边界。") }
         let centroid = weighted / (3 * twiceArea)
         func distance(_ p: XY) -> Double { hypot((p-centroid).x, (p-centroid).y) }
         // A concave polygon's actual centroid may lie outside the polygon.
         let aim = contains(centroid) ? centroid : (grid.min { distance($0) < distance($1) } ?? grid[0])
-        self.center = Station(name: "区域参考点", point: geo(aim))
-        self.area = abs(twiceArea)/2
+        self.center = Station(name: "区域参考点", point: projection.coordinate(aim))
+        self.area = abs(sphere.indices.reduce(0) { $0 + cross(sphere[$1],sphere[($1+1)%count]) }) / 2
+        self.ellipsoidAreaKM2 = abs(twiceArea)/2
         self.vertices = vertices
-        self.samples = grid.map(geo)
+        self.samples = grid.map(projection.coordinate)
         self.outline = plane.map { $0 - lo }
         self.cells = grid.map { $0 - lo }
         self.anchor = aim - lo

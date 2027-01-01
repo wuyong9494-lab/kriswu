@@ -123,7 +123,12 @@ struct DutyGlobeMap: View {
                 .padding(10)
             }
             .overlay(alignment: .bottom) {
-                if load == .failed {
+                if let center = target ?? frame.focus, !center.visibleOnMercator {
+                    Button("极区超出实景范围，切换离线平面", action: offline)
+                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                        .padding(.horizontal, 10).background(.regularMaterial, in: Capsule())
+                        .padding(.horizontal, 55).padding(.bottom, 40)
+                } else if load == .failed {
                     VStack(spacing: 0) {
                         Text("地图加载未完成").font(.caption.weight(.medium))
                         Button("缩小一级看影像", action: zoomForImagery)
@@ -200,7 +205,7 @@ struct DutyGlobeMap: View {
 
     private final class Pin: MKPointAnnotation {
         enum Kind: Hashable {
-            case station(String), vehicle, neighbour(String), target
+            case station(String), vehicle, neighbour(String), target, survey(Int)
         }
         let kind: Kind
         var visible = false
@@ -220,6 +225,7 @@ struct DutyGlobeMap: View {
         private var route: [MKMultiPolyline] = []
         private var styles: [ObjectIdentifier: Int] = [:]
         private var paths = DutyOrbitStrokes()
+        private var ray: MKGeodesicPolyline?
         private let names = DutyOrbitMapPlaces()
         private var initial = true
         private var mosaic: DutyWeatherOverlay?
@@ -252,11 +258,22 @@ struct DutyGlobeMap: View {
                 if let mosaic { map.addOverlay(mosaic, level: .aboveRoads) }
             }
             let frame = next.frame
-            if paths.update(frame) || layerChanged { refreshRoute(on: map) }
+            if paths.update(frame) || layerChanged || previous.frame.overlayKey != frame.overlayKey {
+                refreshRoute(on: map)
+            }
+            if initial || previous.frame.replay?.id != frame.replay?.id
+                || previous.frame.layers.showImaging != frame.layers.showImaging
+                || (frame.replay != nil && previous.frame.date != frame.date) {
+                updateRay(on: map)
+            }
+            if let mosaic, previous.frame.layers.opacity != frame.layers.opacity {
+                map.renderer(for: mosaic)?.alpha = CGFloat(frame.layers.opacity)
+            }
             updatePins(on: map)
 
-            let center = next.target ?? frame.focus ?? frame.contacts.first?.station.point
+            let point = next.target ?? frame.focus ?? frame.contacts.first?.station.point
                 ?? DutyGlobe.Point(latitude: 32, longitude: 111)
+            let center = DutyGlobe.Point(latitude: min(85, max(-85, point.latitude)), longitude: point.longitude)
             let animated = !UIAccessibility.isReduceMotionEnabled
             if initial {
                 let width = next.target == nil ? 600_000.0 : 20_000.0
@@ -283,21 +300,35 @@ struct DutyGlobeMap: View {
             }
         }
 
+        /// The map shows the changing ground projection. The fixed
+        /// candidate footprint remains independent of the replay cursor.
+        private func updateRay(on map: MKMapView) {
+            if let ray { map.removeOverlay(ray); self.ray = nil }
+            let frame = source.frame
+            guard frame.layers.showImaging, let replay = frame.replay, let focus = frame.focus,
+                  focus.visibleOnMercator, replay.candidate.target.point.visibleOnMercator,
+                  focus.normal.dot(replay.candidate.target.point.normal) < 1 - 1e-14 else { return }
+            let points = [focus.mapCoordinate, replay.candidate.target.point.mapCoordinate]
+            let overlay = MKGeodesicPolyline(coordinates: points, count: points.count)
+            ray = overlay
+            map.addOverlay(overlay, level: .aboveRoads)
+        }
+
         private func refreshRoute(on map: MKMapView) {
             map.removeOverlays(route)
             route.removeAll(keepingCapacity: true)
             styles.removeAll(keepingCapacity: true)
             var segments: [Int: [MKPolyline]] = [:]
             let world = MKMapRect.world.size.width
-            for run in paths.strokes {
-                let key = run.palette * 2 + (run.past ? 1 : 0)
+            func append(_ path: [DutyGlobe.Point], key: Int) {
                 var points: [MKMapPoint] = []
                 func finish() {
                     if points.count > 1 { segments[key, default: []].append(MKPolyline(points: points, count: points.count)) }
                     points.removeAll(keepingCapacity: true)
                 }
-                for sample in run.points {
-                    let point = MKMapPoint(sample.point.mapCoordinate)
+                for sample in path {
+                    guard sample.visibleOnMercator else { finish(); continue }
+                    let point = MKMapPoint(sample.mapCoordinate)
                     guard point.x.isFinite, point.y.isFinite else { finish(); continue }
                     if let last = points.last, abs(last.x - point.x) > world / 2 {
                         // Split at the two edges in the same projection used for hit testing.
@@ -312,6 +343,12 @@ struct DutyGlobeMap: View {
                 }
                 finish()
             }
+            for run in paths.strokes {
+                append(run.points.map(\.point), key: run.palette * 2 + (run.past ? 1 : 0))
+            }
+            for (style, strokes) in source.frame.groundLines {
+                for stroke in strokes { append(stroke, key: style.rawValue) }
+            }
             // At most two overlays per palette, regardless of pass count.
             for key in segments.keys.sorted(by: >) {
                 guard let group = segments[key], !group.isEmpty else { continue }
@@ -323,11 +360,27 @@ struct DutyGlobeMap: View {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            if let mosaic = overlay as? DutyWeatherOverlay { return DutyWeatherRenderer(overlay: mosaic) }
+            if let beam = overlay as? MKGeodesicPolyline {
+                let renderer = MKPolylineRenderer(polyline: beam)
+                renderer.strokeColor = .cyan
+                renderer.lineDashPattern = [5, 4]
+                renderer.lineWidth = 2
+                return renderer
+            }
+            if let mosaic = overlay as? DutyWeatherOverlay {
+                let renderer = DutyWeatherRenderer(overlay: mosaic)
+                renderer.alpha = CGFloat(source.frame.layers.opacity)
+                return renderer
+            }
             guard let path = overlay as? MKMultiPolyline, let key = styles[ObjectIdentifier(path)] else {
                 return MKOverlayRenderer(overlay: overlay)
             }
             let renderer = MKMultiPolylineRenderer(multiPolyline: path)
+            if let style = DutyOrbitLine(rawValue: key) {
+                renderer.strokeColor = source.camera.layer == .street ? style.color.blendedForRoads : style.color
+                renderer.lineWidth = style.width
+                return renderer
+            }
             let past = !key.isMultiple(of: 2)
             let primary = key / 2 == 0
             let tint = DutyOrbitGlyph.color(key / 2)
@@ -345,6 +398,7 @@ struct DutyGlobeMap: View {
             var active = Set<Pin.Kind>()
             func show(_ kind: Pin.Kind, _ point: DutyGlobe.Point, _ title: String, visible: Bool = false,
                       vehicle: DutyGlobeFrame.Vehicle? = nil) {
+                guard point.visibleOnMercator else { return }
                 active.insert(kind)
                 let pin = pins[kind] ?? Pin(kind)
                 if pin.coordinate.latitude != point.latitude || pin.coordinate.longitude != point.longitude {
@@ -373,7 +427,10 @@ struct DutyGlobeMap: View {
                 }
             }
             var targetName = "选定位置"
-            for contact in source.frame.contacts {
+            for (index, point) in source.frame.survey.points.enumerated() {
+                show(.survey(index), point, "测量点 \(index + 1)")
+            }
+            for contact in source.frame.contacts where source.frame.shows(contact) {
                 let point = contact.station.point
                 if let target = source.target, target.latitude == point.latitude, target.longitude == point.longitude, target.altitude == point.altitude {
                     targetName = contact.station.name
@@ -461,7 +518,14 @@ struct DutyGlobeMap: View {
             marker.displayPriority = .required
             marker.titleVisibility = .adaptive
             marker.accessibilityLabel = pin.title
+            marker.glyphText = nil
             switch pin.kind {
+            case .survey(let index):
+                marker.markerTintColor = .systemTeal
+                marker.glyphImage = nil
+                marker.glyphText = String(index + 1)
+                marker.titleVisibility = .hidden
+                marker.accessibilityIdentifier = "duty.globe.map.survey"
             case .station:
                 marker.markerTintColor = pin.visible ? .systemGreen : .systemIndigo
                 marker.glyphImage = UIImage(systemName: pin.visible ? "dot.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right")
@@ -527,7 +591,7 @@ struct DutyGlobeMap: View {
 
         @objc private func seek(_ gesture: UITapGestureRecognizer) {
             guard let map = gesture.view as? MKMapView else { return }
-            guard map.bounds.width > 0 else { return }
+            guard !source.frame.survey.active, map.bounds.width > 0 else { return }
             let coordinate = map.convert(gesture.location(in: map), toCoordinateFrom: map)
             guard CLLocationCoordinate2DIsValid(coordinate) else { return }
             let tap = MKMapPoint(coordinate)
@@ -538,6 +602,7 @@ struct DutyGlobeMap: View {
             // the tap, and reject the opposite seam so a date-line pass cannot be picked in Greenwich.
             for run in paths.strokes {
                 for (a, b) in zip(run.points, run.points.dropFirst()) {
+                    guard a.point.visibleOnMercator && b.point.visibleOnMercator else { continue }
                     let start = MKMapPoint(a.point.mapCoordinate), end = MKMapPoint(b.point.mapCoordinate)
                     let x = (start.x - tap.x).remainder(dividingBy: world), y = start.y - tap.y
                     let dx = (end.x - tap.x).remainder(dividingBy: world) - x, dy = end.y - start.y
@@ -579,6 +644,7 @@ struct DutyGlobeMap: View {
 }
 
 private extension DutyGlobe.Point {
+    var visibleOnMercator: Bool { abs(latitude) <= 85.0511287 }
     var mapCoordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
 }
 

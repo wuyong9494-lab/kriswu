@@ -107,7 +107,6 @@ final class DutyWeatherRenderer: MKOverlayRenderer {
         let world = rect(for: weather.boundingMapRect)
         context.saveGState()
         context.clip(to: rect(for: mapRect))
-        context.setAlpha(0.46)
         context.translateBy(x: world.minX, y: world.maxY)
         context.scaleBy(x: 1, y: -1)
         context.draw(weather.image, in: .init(origin: .zero, size: world.size))

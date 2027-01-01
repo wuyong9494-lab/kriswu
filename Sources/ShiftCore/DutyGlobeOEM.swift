@@ -1,11 +1,13 @@
 import Foundation
 
 /// Offline subset of the CCSDS Orbit Ephemeris Message key-value notation.
-/// Only Earth-fixed Cartesian states are accepted. An inertial state requires Earth orientation data.
+/// Convert inertial states only with an explicit Earth orientation table. Interpolate in the input frame.
 enum DutyGlobeOEM {
     private typealias Problem = DutyGlobeCSV.Problem
     private typealias Point = DutyGlobe.Point
 
+    /// Input segment coordinates during parsing and integration. A public Track always
+    /// returns ECEF states, +X Greenwich and +Y east, with rotating-frame velocity.
     struct State: Sendable {
         let segment: Int
         let position: SIMD3<Double>   // ECEF km, +X Greenwich, +Y east, +Z north
@@ -59,14 +61,18 @@ enum DutyGlobeOEM {
         }
     }
 
-    private struct Segment {
+    private struct Segment: Sendable {
         let number: Int
         let name: String
         let id: String
         let start: Date
         let stop: Date
+        let frameName: String
+        let inertial: DutyPrecision.Frame?
+        let degree: Int
+        let ignoresMethod: Bool
 
-        init(fields: [String: String], number: Int, utc: inout DutyGlobeCSV.UTCParser) throws {
+        init(fields: [String: String], number: Int, utc: inout DutyGlobeCSV.UTCParser, orientation: DutyPrecision.Table?) throws {
             guard let name = fields["OBJECT_NAME"], let id = fields["OBJECT_ID"],
                   [name, id].allSatisfy({ $0.count <= 64 && $0.rangeOfCharacter(from: .controlCharacters) == nil }) else {
                 throw Problem("OEM 需要 OBJECT_NAME 与 OBJECT_ID，各为 1 至 64 个可见字符。", line: number)
@@ -76,8 +82,19 @@ enum DutyGlobeOEM {
             }
             let frames = ["ITRF", "ITRF93", "ITRF97", "ITRF2000", "ITRF2005", "ITRF2008", "ITRF2014",
                           "ITRF2020", "WGS84", "WGS-84"]
-            guard let frame = fields["REF_FRAME"], frames.contains(frame) else {
-                throw Problem("请先将 OEM 转换为 ITRF 或 WGS84 地固坐标系。", line: number)
+            guard let frame = fields["REF_FRAME"], frames.contains(frame) || DutyPrecision.Frame(rawValue: frame) != nil else {
+                throw Problem("OEM 支持 ITRF、WGS84 或带地球定向表的 GCRF、EME2000、TEME。", line: number)
+            }
+            frameName = frame
+            inertial = DutyPrecision.Frame(rawValue: frame)
+            let requested = Int(fields["INTERPOLATION_DEGREE"] ?? "3")
+            let useHermite = (fields["INTERPOLATION"] ?? "HERMITE").uppercased() == "HERMITE"
+            if useHermite, let requested, [3,5,7,9].contains(requested) {
+                degree = requested
+                ignoresMethod = false
+            } else {
+                degree = 3
+                ignoresMethod = true
             }
             guard let start = fields["START_TIME"].flatMap({ utc.oemDate($0) }),
                   let stop = fields["STOP_TIME"].flatMap({ utc.oemDate($0) }), start < stop else {
@@ -88,6 +105,10 @@ enum DutyGlobeOEM {
             }
             if let to = fields["USEABLE_STOP_TIME"], utc.oemDate(to) != stop {
                 throw Problem("请先将 OEM 裁剪到可用时间范围。", line: number)
+            }
+            if let inertial {
+                guard let orientation else { throw Problem("请先导入同一时段的地球定向表，或改用 ITRF 地固系 OEM。", line: number) }
+                try inertial.check(orientation, from: start, to: stop)
             }
             self.number = number
             self.name = name
@@ -117,7 +138,7 @@ enum DutyGlobeOEM {
         }
     }
 
-    static func parse(_ lines: [Substring]) throws -> DutyGlobe.Dataset {
+    static func parse(_ lines: [Substring], orientation: DutyPrecision.Table? = nil) throws -> DutyGlobe.Dataset {
         let limit = DutyGlobeCSV.maxRows
         guard lines.count <= limit || (lines.count == limit + 1 && lines.last?.isEmpty == true) else {
             throw Problem("OEM 文件最多 60,000 行。")
@@ -128,6 +149,7 @@ enum DutyGlobeOEM {
                                      "INTERPOLATION", "INTERPOLATION_DEGREE"]
         var utc = DutyGlobeCSV.UTCParser()
         var samples: [String: [DutyGlobe.Sample]] = [:]
+        var segments: [String: [Int: Segment]] = [:]
         var ids: [String: String] = [:]
         var fields: [String: String] = [:]
         var inHeader = true
@@ -162,7 +184,8 @@ enum DutyGlobeOEM {
                 fields.removeAll(keepingCapacity: true)
             } else if row == "META_STOP" {
                 guard !inHeader, segment == nil else { throw Problem("OEM 缺少 META_START。", line: line) }
-                let s = try Segment(fields: fields, number: line, utc: &utc)
+                let s = try Segment(fields: fields, number: line, utc: &utc, orientation: orientation)
+                segments[s.name, default: [:]][line] = s
                 guard ids[s.name] == s.id || (ids[s.name] == nil && !ids.values.contains(s.id)) else {
                     throw Problem("OEM 的卫星名称与编号须一一对应。", line: line)
                 }
@@ -205,8 +228,52 @@ enum DutyGlobeOEM {
         }
         guard let segment else { throw Problem("OEM 缺少完整的元数据与状态向量。") }
         try finish(segment)
-        let tracks = samples.map { DutyGlobe.Track(name: $0.key, samples: $0.value) }.sorted { $0.name < $1.name }
+        let tracks = try samples.map { name, input in
+            try makeTrack(name: name, input: input, segments: segments[name] ?? [:], orientation: orientation)
+        }.sorted { $0.name < $1.name }
         return .init(tracks: tracks, stations: [])
+    }
+
+    private static func makeTrack(name: String, input: [DutyGlobe.Sample], segments: [Int: Segment],
+                                  orientation: DutyPrecision.Table?) throws -> DutyGlobe.Track {
+        let raw = DutyGlobe.Track(name: name, samples: input)
+        let fixed: @Sendable (State, Date) -> State? = { state, date in
+            guard let segment = segments[state.segment] else { return nil }
+            guard let frame = segment.inertial else { return state }
+            return frame.fixed(state, at: date, table: orientation)
+        }
+        let frameNames = Set(segments.values.map(\.frameName)).sorted().joined(separator: "/")
+        let degrees = Set(segments.values.map(\.degree)).sorted().map(String.init).joined(separator: "/")
+        let frames = Set(segments.values.compactMap(\.inertial)).sorted { $0.rawValue < $1.rawValue }
+        let highOrder = segments.values.contains { $0.degree > 3 }
+        var notes = [String]()
+        if highOrder { notes.append("同段节点不足或间隔不均时回退三次 Hermite。") }
+        if segments.values.contains(where: \.ignoresMethod) {
+            notes.append("源文件含暂不支持的插值设置，对应分段采用三次 Hermite。")
+        }
+        let info = DutyPrecision.Info(label: "OEM · \(frameNames)", epoch: input.first?.date, frame: frameNames,
+                                      earthOrientation: frames.isEmpty ? "原始地固系，未转换参考框架版本" :
+                                          frames.map { $0.description(orientation) }.joined(separator: "\n"),
+                                      method: "原坐标系 \(degrees) 次 Hermite · 位置与速度", notes: notes)
+        if frames.isEmpty && !highOrder { return .init(name: name, samples: input, precision: info) }
+        var converted = [DutyGlobe.Sample]()
+        converted.reserveCapacity(input.count)
+        for sample in input {
+            if converted.count % 128 == 0 { try Task.checkCancellation() }
+            guard let original = sample.state, let state = fixed(original, sample.date) else {
+                throw Problem("地球定向参数未覆盖 OEM 时刻。")
+            }
+            let point = State.geodetic(state.position)
+            guard (80...50_000).contains(point.altitude) else { throw Problem("转换后高度超出 OEM 范围。") }
+            converted.append(.init(date: sample.date, point: point, state: state))
+        }
+        return .init(name: name, samples: converted, precision: info, directState: { date in
+            guard let cubic = raw.state(at: date), let section = segments[cubic.segment] else { return nil }
+            if section.degree > 3, let higher = raw.hermite(at: date, upper: raw.index(at: date), degree: section.degree) {
+                return fixed(higher, date)
+            }
+            return fixed(cubic, date)
+        })
     }
 }
 

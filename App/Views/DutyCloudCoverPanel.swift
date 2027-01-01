@@ -6,6 +6,8 @@ struct DutyCloudCoverPanel: View {
     var selection: Date? = nil
     var windows: [DutyGlobeAccess.Window] = []
     var imaging = false
+    var region: DutyImagingRegion? = nil
+    var swath: DutyImagingSwath? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var account = AppAccountManager.shared
@@ -18,7 +20,8 @@ struct DutyCloudCoverPanel: View {
                     Label("当前账号无法联网查询云量", systemImage: "lock")
                 } else if let query = DutyCloudCover.Query(point) {
                     // A different rounded location requires its own consent.
-                    CloudPointContent(query: query, selection: selection, windows: windows, imaging: imaging).id(query)
+                    CloudPointContent(query: query, selection: selection, windows: windows, imaging: imaging,
+                                      region: region, swath: swath).id(query)
                 } else {
                     Label("请先选择有效的地面坐标", systemImage: "mappin.slash")
                 }
@@ -46,6 +49,8 @@ private struct CloudPointContent: View {
     let selection: Date?
     let windows: [DutyGlobeAccess.Window]
     let imaging: Bool
+    let region: DutyImagingRegion?
+    let swath: DutyImagingSwath?
     @State private var order = 0
     @Environment(\.scenePhase) private var phase
     @State private var consent = false
@@ -60,6 +65,13 @@ private struct CloudPointContent: View {
 
     var body: some View {
         List {
+            if region != nil || swath != nil {
+                Section {
+                    NavigationLink {
+                        DutyWeatherGridView(region: region, swath: swath, date: selection ?? now)
+                    } label: { Label("区域与条带气象", systemImage: "cloud.sun") }
+                }
+            }
             Section {
                 LabeledContent("查询纬度", value: query.latitude + "°")
                 LabeledContent("查询经度", value: query.longitude + "°")

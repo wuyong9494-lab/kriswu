@@ -1,5 +1,24 @@
 import Foundation
 
+extension DutyGlobe.Track {
+    /// The time ruler uses the exact same discontinuities as propagation.
+    /// Isolated samples are retained for jumping, never stretched over a gap.
+    var orbitIntervals: [ClosedRange<Date>] {
+        guard let first = samples.first else { return [] }
+        var start = first.date, previous = first
+        var result = [ClosedRange<Date>]()
+        for next in samples.dropFirst() {
+            if !previous.canInterpolate(to: next) {
+                result.append(start...previous.date)
+                start = next.date
+            }
+            previous = next
+        }
+        result.append(start...previous.date)
+        return result
+    }
+}
+
 /// A frame is shared by all projections. Visibility is independent of the
 /// set of satellites participating in an access or imaging calculation.
 struct DutyGlobeFrame {
@@ -27,9 +46,19 @@ struct DutyGlobeFrame {
     let sunlight: DutyGlobe.Point
     let labels: Bool
     let trails: Bool
+    let layers: DutyOrbitLayers
+    let survey: DutyOrbitSurvey
+    let replay: DutyOrbitReplay?
+    let targetPoint: DutyGlobe.Point?
 
     init(data: DutyGlobe.Dataset, name: String, date: Date, minimum: Double,
-         displayed: Set<String>? = nil, labels: Bool = true, trails: Bool = true) {
+         displayed: Set<String>? = nil, labels: Bool = true, trails: Bool = true,
+         layers: DutyOrbitLayers, survey: DutyOrbitSurvey,
+         replay: DutyOrbitReplay?, target: DutyGlobe.Point?) {
+        self.layers = layers
+        self.survey = survey
+        self.replay = replay
+        self.targetPoint = target
         self.minimum = minimum
         self.date = date
         self.labels = labels
@@ -113,5 +142,31 @@ struct DutyOrbitStrokes {
             }
         }
         return true
+    }
+}
+
+extension DutyOrbitStrokes {
+    /// Hit-test the drawn segments, never bridging an ephemeris gap or horizon.
+    /// Interpolation here chooses the time only. Position is then evaluated by
+    /// the same track's own propagator, independently of the drawing.
+    func hit(_ point: CGPoint, wrap: CGFloat? = nil,
+             project: (DutyGlobe.Point) -> CGPoint?) -> (id: String, date: Date)? {
+        var nearest: (String, Date)?
+        var radius: CGFloat = 15
+        for stroke in strokes.reversed() {
+            var prior: (point: CGPoint, date: Date)?
+            for sample in stroke.points {
+                guard let p = project(sample.point) else { prior = nil; continue }
+                if let start = prior,
+                   let hit = DutySurfaceSurvey.hit(point, from: start.point, to: p, wrap: wrap),
+                   hit.distance < radius {
+                    let duration = sample.date.timeIntervalSince(start.date)
+                    radius = hit.distance
+                    nearest = (stroke.id, start.date.addingTimeInterval(hit.fraction * duration))
+                }
+                prior = (p, sample.date)
+            }
+        }
+        return nearest
     }
 }

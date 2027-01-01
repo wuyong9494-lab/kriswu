@@ -3,9 +3,14 @@ import SwiftUI
 struct DutyImagingScope {
     var points: [DutyGlobe.Station]
     var region: DutyImagingRegion?
-    var reference: DutyGlobe.Station? { region?.center ?? points.first }
+    var elevation: DutyImagingElevation?
+    var reference: DutyGlobe.Station? {
+        if let region { return region.center }
+        guard let site = points.first, let elevation else { return points.first }
+        return try? elevation.applying(to: [site]).first
+    }
     var title: String {
-        if let region { return String(format: "区域 · %.3f km²", region.area) }
+        if let region { return String(format: "区域 · %.3f km²", region.ellipsoidAreaKM2) }
         return points.count > 1 ? "\(points.count) 个目标点" : reference?.name ?? "选择成像点"
     }
 }
@@ -14,7 +19,7 @@ struct DutyImagingScope {
 struct DutyImagingView: View {
     let data: DutyGlobe.Dataset
     let source: String
-    let replay: (String, DutyGlobe.Station, Date) -> Void
+    let replay: (String, DutyGlobe.Station, Date, DutyOrbitReplay) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var scope: DutyImagingScope
@@ -22,10 +27,21 @@ struct DutyImagingView: View {
     @State private var start: Date
     @State private var end: Date
     @State private var days = 1
+    @State private var useUTC = false
+    @State private var utcStart = ""
+    @State private var utcEnd = ""
     @State private var roll = 35.0
     @State private var sun = 0.0
     @State private var testSun = false
-    @State private var cone: String = ""
+    @State private var right = 35.0
+    @State private var linked = true
+    @State private var pitch = 90.0
+    @State private var duration = ""
+    @State private var settle = ""
+    @State private var ceiling = ""
+    @State private var shared: DutyImaging.Sensor?
+    @State private var sensors: [String: DutyImaging.Sensor] = [:]
+    @State private var configuring = false
     @State private var editor = false
     @State private var choosing = false
     @State private var report: DutyImaging.Report?
@@ -34,7 +50,8 @@ struct DutyImagingView: View {
     @FocusState private var editing: Bool
 
     init(data: DutyGlobe.Dataset, selected: Set<String>, target: DutyGlobe.Station?, time: Date,
-         source: String, replay: @escaping (String, DutyGlobe.Station, Date) -> Void) {
+         source: String, initialRegion: DutyImagingRegion? = nil,
+         replay: @escaping (String, DutyGlobe.Station, Date, DutyOrbitReplay) -> Void) {
         self.data = data
         self.source = source
         self.replay = replay
@@ -52,10 +69,18 @@ struct DutyImagingView: View {
                                   point: .init(latitude: position.latitude, longitude: position.longitude))
             }
         }.first
-        _scope = State(initialValue: DutyImagingScope(points: initial.map { [$0] } ?? []))
+        _scope = State(initialValue: DutyImagingScope(points: initialRegion == nil ? initial.map { [$0] } ?? [] : [],
+                                                       region: initialRegion))
     }
 
     private var span: ClosedRange<Date>? {
+        if days == 0 && useUTC {
+            var parser = DutySTK.Time()
+            guard let a = parser.parse(utcStart.trimmingCharacters(in: .whitespaces)),
+                  let b = parser.parse(utcEnd.trimmingCharacters(in: .whitespaces)), b > a,
+                  b.timeIntervalSince(a) <= 604_800 else { return nil }
+            return a...b
+        }
         let last = days == 0 ? end : start.addingTimeInterval(Double(days) * 86_400)
         guard last > start, last.timeIntervalSince(start) <= 604_800 else { return nil }
         return start...last
@@ -65,8 +90,8 @@ struct DutyImagingView: View {
         NavigationStack {
             Group {
                 if let report {
-                    DutyImagingResults(report: report, tracks: data.tracks, source: source) { id, site, instant in
-                        replay(id, site, instant)
+                    DutyImagingResults(report: report, tracks: data.tracks, source: source) { id, site, instant, passage in
+                        replay(id, site, instant, passage)
                         dismiss()
                     }
                 } else {
@@ -95,10 +120,13 @@ struct DutyImagingView: View {
         .sheet(isPresented: $editor) {
             DutyImagingTargets(initial: scope, stations: data.stations) { updated in
                 scope = updated
-                cone = ""
             }
         }
         .sheet(isPresented: $choosing) { DutyImagingFleet(tracks: data.tracks, selection: $fleet) }
+        .sheet(isPresented: $configuring) {
+            DutyImagingSensorEditor(tracks: data.tracks.filter { fleet.contains($0.id) },
+                                    shared: $shared, sensors: $sensors)
+        }
         .task(id: request) { if let id = request { await calculate(id) } }
     }
 
@@ -117,28 +145,11 @@ struct DutyImagingView: View {
                     }
                     .accessibilityIdentifier("duty.imaging.satellites")
                     Divider()
-                    Picker("分析时段", selection: $days) {
-                        Text("24 小时").tag(1)
-                        Text("3 天").tag(3)
-                        Text("7 天").tag(7)
-                        Text("自定义").tag(0)
-                    }.pickerStyle(.segmented)
-                    DatePicker("开始", selection: $start)
-                    if days == 0 { DatePicker("结束", selection: $end) }
-                    Text("本机时间 · " + TimeZone.current.identifier)
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let available = data.interval {
-                        Text("星历范围  \(imagingDate(available.lowerBound)) – \(imagingDate(available.upperBound))")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        Button("使用星历时段") {
-                            days = 0
-                            start = available.lowerBound
-                            end = min(start.addingTimeInterval(604_800), available.upperBound)
-                        }.font(.callout.weight(.medium)).frame(minHeight: 44)
-                    }
+                    timeSettings
                 }.card()
                 limits
-                Text("仅作本机几何估算。每次可见过境取离轴角最小的时刻，再检查侧摆和光照。未计入姿态机动、载荷、地形和实际任务约束。")
+                sensorCard
+                Text("按所选条件计算连续窗口。筛选值不代表卫星能力。未计入实测姿态、地形遮挡和任务计划。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .frame(maxWidth: DS.readableWidth)
@@ -172,6 +183,63 @@ struct DutyImagingView: View {
         }
     }
 
+    @ViewBuilder private var timeSettings: some View {
+        Picker("分析时段", selection: $days) {
+            Text("24 小时").tag(1)
+            Text("3 天").tag(3)
+            Text("7 天").tag(7)
+            Text("自定义").tag(0)
+        }.pickerStyle(.segmented)
+        if days == 0 {
+            Toggle("精确输入 UTC", isOn: $useUTC).font(.subheadline)
+                .onChange(of: useUTC) { enabled in
+                    if enabled {
+                        utcStart = DutySTK.stamp(start)
+                        utcEnd = DutySTK.stamp(end)
+                    } else {
+                        var parser = DutySTK.Time()
+                        if let a = parser.parse(utcStart), let b = parser.parse(utcEnd), a < b {
+                            start = a
+                            end = b
+                        }
+                    }
+                }
+        }
+        if days == 0 && useUTC {
+            utcField("开始 UTC", $utcStart)
+            utcField("结束 UTC", $utcEnd)
+            Text("ISO 8601 或 STK UTCG，支持小数秒。")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            DatePicker("开始", selection: $start)
+            if days == 0 { DatePicker("结束", selection: $end) }
+            Text("本机时间 · " + TimeZone.current.identifier)
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if let available = data.interval {
+            let bounds = days == 0 && useUTC
+                ? DutySTK.stamp(available.lowerBound) + " – " + DutySTK.stamp(available.upperBound)
+                : imagingDate(available.lowerBound) + " – " + imagingDate(available.upperBound)
+            Text("星历范围  " + bounds).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Button("使用星历时段") {
+                days = 0
+                start = available.lowerBound
+                end = min(start.addingTimeInterval(604_800), available.upperBound)
+                utcStart = DutySTK.stamp(start)
+                utcEnd = DutySTK.stamp(end)
+            }.font(.callout.weight(.medium)).frame(minHeight: 44)
+        }
+    }
+
+    private func utcField(_ title: String, _ field: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            TextField(title, text: field).font(.callout.monospacedDigit())
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .textFieldStyle(.roundedBorder).focused($editing)
+        }
+    }
+
     private var location: some View {
         Button { editor = true } label: {
             VStack(alignment: .leading, spacing: 12) {
@@ -182,8 +250,15 @@ struct DutyImagingView: View {
                 }.font(.callout.weight(.medium))
                 Text(scope.title).font(.title2.bold()).multilineTextAlignment(.leading)
                 if let site = scope.reference {
-                    Text(site.point.orbitLabel + String(format: " · %.0f m", site.point.altitude * 1000))
+                    Text(site.point.orbitLabel + String(format: " · %.2f m", site.point.altitude * 1000))
                         .font(.subheadline.monospacedDigit())
+                }
+                if scope.elevation != nil {
+                    Label("本地高程网格 · 双线性插值", systemImage: "mountain.2")
+                        .font(.caption.weight(.medium))
+                }
+                if let region = scope.region {
+                    ImagingTargetPlot(region: region)
                 }
                 HStack {
                     Text("选点、绘制区域或导入").font(.subheadline.weight(.medium))
@@ -201,40 +276,82 @@ struct DutyImagingView: View {
     }
 
     private var limits: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LabeledContent("最大侧摆角", value: String(format: "±%.0f°", roll)).font(.headline)
-            Slider(value: $roll, in: 0...90, step: 1).accessibilityLabel("最大侧摆角")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("窗口条件", systemImage: "slider.horizontal.3").font(.headline)
+                Spacer()
+                Button(linked ? "分别设定左右" : "恢复对称") {
+                    if linked { right = roll }
+                    linked.toggle()
+                }.font(.subheadline).frame(minHeight: 44)
+            }
+            ImagingAngleInput(title: linked ? "左右侧摆上限" : "左摆上限", value: $roll)
+            if !linked { ImagingAngleInput(title: "右摆上限", value: $right) }
+            ImagingAngleInput(title: "前后俯仰上限", value: $pitch)
             Toggle("筛选太阳高度", isOn: $testSun)
-            if testSun {
-                LabeledContent("太阳高度至少", value: String(format: "%.0f°", sun))
-                Slider(value: $sun, in: -18...90, step: 1).accessibilityLabel("最低太阳高度角")
-            }
-            if scope.region != nil {
-                Divider()
-                Text("假设圆形视场半角（度）").font(.callout.weight(.medium))
-                TextField("可选 · 0.01 至 30", text: $cone)
-                    .keyboardType(.decimalPad).textFieldStyle(.roundedBorder).focused($editing)
-                Text("留空仅计算区域参考点。给出半角后估算指向该点时的单帧覆盖，不能代替推扫幅宽。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+            if testSun { ImagingAngleInput(title: "最低太阳高度角", value: $sun, lower: -18) }
+            Divider()
+            DisclosureGroup("时长与地面采样距离") {
+                VStack(alignment: .leading, spacing: 9) {
+                    limitField("最短窗口（秒）", $duration)
+                    limitField("稳定时间（秒）", $settle)
+                    limitField("最大 GSD（米）", $ceiling)
+                    Text("稳定时间从窗口起点扣除。限制 GSD 时缺少焦距或探元尺寸的卫星不会入选。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }.padding(.top, 8)
+            }.font(.subheadline.weight(.medium))
         }.card()
+    }
+
+    private func limitField(_ name: String, _ value: Binding<String>) -> some View {
+        HStack {
+            Text(name)
+            Spacer()
+            TextField("不限", text: value).keyboardType(.decimalPad).focused($editing)
+                .multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 110).accessibilityLabel(name)
+        }
+    }
+
+    private var sensorCard: some View {
+        let count = fleet.filter { sensors[$0] != nil }.count
+        return Button { editing = false; configuring = true } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("载荷与指向", systemImage: "camera.aperture").font(.headline)
+                        .foregroundStyle(DS.Palette.textPrimary)
+                    Spacer()
+                    Text(shared == nil && count == 0 ? "未配置" : "编辑")
+                    Image(systemName: "chevron.right").font(.footnote)
+                }
+                if count == 0 && shared == nil {
+                    Text(scope.region == nil ? "可选填视场、推扫时间、焦距、安装偏角等。" : "暂按区域参考点计算。填写视场半角后可估算面覆盖。")
+                } else {
+                    Text("通用参数\(shared == nil ? "未设置" : "已设置") · \(count) 颗单独设置")
+                }
+            }.font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading).card()
+        }.buttonStyle(.plain).accessibilityIdentifier("duty.imaging.sensors")
     }
 
     private func calculate(_ id: UUID) async {
         defer { if id == request { request = nil } }
-        guard let span else { error = "结束时间须晚于开始时间，最长 7 天。"; return }
+        guard let span else { error = "请检查时间格式，结束须晚于开始，最长 7 天。"; return }
         guard !fleet.isEmpty else { error = "请选择卫星。"; return }
         guard scope.reference != nil else { error = "请先选择一个地面目标。"; return }
-        let aperture = cone.trimmingCharacters(in: .whitespacesAndNewlines)
-        let angle = Double(aperture.replacingOccurrences(of: ",", with: "."))
-        guard aperture.isEmpty || (angle.map { (0.01...30).contains($0) } == true) else {
-            error = "视场半角应在 0.01° 至 30° 之间。"; return
-        }
+        var criteria = DutyImaging.Limits(left: roll, right: linked ? roll : right, pitch: pitch,
+                                          sun: testSun ? sun : -90)
+        do {
+            criteria.duration = try imagingNumber(duration) ?? 0
+            criteria.settle = try imagingNumber(settle) ?? 0
+            criteria.maxGSD = try imagingNumber(ceiling)
+            try criteria.validate()
+        } catch { self.error = error.localizedDescription; return }
         let tracks = data.tracks.filter { fleet.contains($0.id) }
-        let targets = scope.points, region = scope.region, limit = roll, elevation = testSun ? sun : -90
+        let targets = scope.points, region = scope.region, limits = criteria, grid = scope.elevation
+        let sharedSensor = shared, profiles = sensors
         let task = Task.detached(priority: .userInitiated) {
-            try DutyImaging.solve(tracks: tracks, targets: targets, interval: span, maxRoll: limit,
-                                  minSun: elevation, region: region, cone: angle)
+            try DutyImaging.solve(tracks: tracks, targets: targets, interval: span, limits: limits,
+                                  region: region, sharedSensor: sharedSensor, sensors: profiles, elevation: grid)
         }
         do {
             let value = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })

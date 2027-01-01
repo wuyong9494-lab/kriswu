@@ -21,12 +21,16 @@ struct DutyImagingTargets: View {
     @State private var mapPrompt = false
     @State private var openPlaces = false
     @State private var importing = false
+    @State private var importingGrid = false
+    @State private var loadingGrid = false
+    @State private var elevation: DutyImagingElevation?
     @State private var message: String?
     @FocusState private var typing: Bool
 
     init(initial: DutyImagingScope, stations: [Site], done: @escaping (DutyImagingScope) -> Void) {
         self.stations = stations
         self.done = done
+        _elevation = State(initialValue: initial.elevation)
         if let area = initial.region {
             _mode = State(initialValue: .polygon)
             _sites = State(initialValue: Self.label(area.vertices))
@@ -54,61 +58,9 @@ struct DutyImagingTargets: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Picker("目标类型", selection: $mode) {
-                        ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
-                    if openMap {
-                        ImagingDrawingMap(sites: sites, outline: outline) { point in
-                            accept(point)
-                        }.frame(height: 280).listRowInsets(EdgeInsets())
-                    }
-                    shortcuts
-                } footer: {
-                    Text((openMap ? "轻点地图加点。 " : "") + helper)
-                }
-                Section {
-                    coordinate("纬度", value: $lat)
-                    coordinate("经度", value: $lon)
-                    coordinate("椭球高（米）", value: $height)
-                    Button(mode == .single ? "使用输入坐标" : "添加输入坐标") { entered() }
-                        .accessibilityIdentifier("duty.imaging.manual")
-                } header: { Text("WGS84 · 十进制度，南纬西经为负") }
-                Section {
-                    if !stations.isEmpty {
-                        Menu {
-                            ForEach(stations) { site in
-                                Button(site.name) { accept(site.point, name: site.name) }
-                            }
-                        } label: { Label("从地面站选择", systemImage: "antenna.radiowaves.left.and.right") }
-                    }
-                    Button { importing = true } label: { Label("从 GeoJSON 替换选点", systemImage: "doc.badge.plus") }
-                } footer: {
-                    Text("本机读取 WGS84 单点、点集或一个无孔多边形。文件上限 256 KB。")
-                }
-                Section {
-                    ForEach(Array(sites.enumerated()), id: \.offset) { i, site in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(site.name).font(.headline)
-                                Text(site.point.orbitLabel + String(format: " · %.0f m",site.point.altitude*1000))
-                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button {
-                                if sites.indices.contains(i) { sites.remove(at: i) }
-                            } label: {
-                                Image(systemName: "minus.circle").frame(width: 44, height: 44)
-                            }.buttonStyle(.borderless).accessibilityLabel("删除第 \(i+1) 个点")
-                        }
-                    }
-                } header: {
-                    HStack {
-                        Text("已选 \(sites.count) 个点")
-                        Spacer()
-                        if !sites.isEmpty { Button("清空本次选择") { sites = [] } }
-                    }
-                }
+                inputSections
+                elevationControls
+                selectedSites
             }
             .appList()
             .scrollDismissesKeyboard(.interactively)
@@ -135,13 +87,134 @@ struct DutyImagingTargets: View {
             .sheet(isPresented: $openPlaces) {
                 DutyGlobePlaces { site in accept(site.point, name: site.name) }.environmentObject(bookmarks)
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { result in
+            .disabled(loadingGrid)
+            .overlay { if loadingGrid { ProgressView("读取高程网格").padding().background(.regularMaterial) } }
+            .fileImporter(isPresented: $importing, allowedContentTypes: importingGrid ? [.json] : [.json, .data]) { result in
                 switch result {
+                case .success(let url) where importingGrid: readGrid(url)
                 case .success(let url): read(url)
                 case .failure: message = "文件无法打开。"
                 }
             }
         }.privacySensitive()
+    }
+
+    @ViewBuilder private var inputSections: some View {
+        Section {
+            Picker("目标类型", selection: $mode) {
+                ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented)
+            if openMap {
+                ImagingDrawingMap(sites: sites, outline: outline) { point in
+                    accept(point)
+                }.frame(height: 280).listRowInsets(EdgeInsets())
+            }
+            shortcuts
+        } footer: {
+            Text((openMap ? "轻点地图加点。 " : "") + helper)
+        }
+        Section {
+            coordinate("纬度", value: $lat)
+            coordinate("经度", value: $lon)
+            coordinate("椭球高（米）", value: $height)
+            Button(mode == .single ? "使用输入坐标" : "添加输入坐标") { entered() }
+                .accessibilityIdentifier("duty.imaging.manual")
+        } header: { Text("WGS84 · 十进制度，南纬西经为负") }
+        Section {
+            if !stations.isEmpty {
+                Menu {
+                    ForEach(stations) { site in
+                        Button(site.name) { accept(site.point, name: site.name) }
+                    }
+                } label: { Label("从地面站选择", systemImage: "antenna.radiowaves.left.and.right") }
+            }
+            Button { importingGrid = false; importing = true } label: {
+                Label("导入目标文件并替换选点", systemImage: "doc.badge.plus")
+            }.accessibilityIdentifier("duty.imaging.importTargets")
+        } footer: {
+            Text("WGS84 · GeoJSON、二维 KML 或 KMZ 支持点集或单个无孔区域。CSV 点集表头 latitude,longitude，可选 height_m。文件上限 256 KB。")
+        }
+    }
+
+    private var selectedSites: some View {
+        Section {
+            ForEach(Array(sites.enumerated()), id: \.offset) { i, site in
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(site.name).font(.headline)
+                        Text(site.point.orbitLabel + String(format: " · %.0f m",site.point.altitude*1000))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        if isPointMode, let elevation {
+                            if let value = elevation.heightMetres(at: site.point) {
+                                Text(String(format: "网格椭球高 %.3f m", value))
+                                    .font(.caption.monospacedDigit()).foregroundStyle(DS.Palette.info)
+                            } else {
+                                Text("网格范围外").font(.footnote).foregroundStyle(DS.Palette.warning)
+                            }
+                        }
+                    }
+                    Spacer()
+                    Button {
+                        if sites.indices.contains(i) { sites.remove(at: i) }
+                    } label: {
+                        Image(systemName: "minus.circle").frame(width: 44, height: 44)
+                    }.buttonStyle(.borderless).accessibilityLabel("删除第 \(i+1) 个点")
+                }
+            }
+        } header: {
+            HStack {
+                Text("已选 \(sites.count) 个点")
+                Spacer()
+                if !sites.isEmpty { Button("清空本次选择") { sites = [] } }
+            }
+        }
+    }
+
+    private var isPointMode: Bool { mode == .single || mode == .multiple }
+
+    private var elevationControls: some View {
+        Section {
+            if isPointMode {
+                Button { importingGrid = true; importing = true } label: {
+                    Label(elevation == nil ? "导入本地高程网格" : "替换本次高程网格", systemImage: "mountain.2")
+                }.accessibilityIdentifier("duty.imaging.importElevation")
+                if let elevation {
+                    LabeledContent("已选网格", value: "\(elevation.rows) 行 × \(elevation.columns) 列")
+                    Button("改用原始椭球高") { self.elevation = nil }
+                }
+                DisclosureGroup("网格文件格式") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("JSON，最多 4 MB。WGS84 三维坐标，每行经度变化，每列纬度变化。")
+                        Text("crs = EPSG:4979\nrow0_lat_deg、column0_lon_deg 为首节点坐标\ndelta_lat_deg、delta_lon_deg 为行列步长（度）\nellipsoid_height_m 为二维米值数组\nno_data_value 为可选缺测标记")
+                            .textSelection(.enabled)
+                        Text("每维 2 至 512 个节点。缺测、范围外和大地水准面高程均不使用。")
+                    }.font(.footnote).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("区域使用统一参考椭球高。网格仅用于单点或多点。").font(.footnote)
+            }
+        } header: { Text("高程 · 可选") } footer: {
+            Text(isPointMode ? "仅在本次按节点双线性插值，不覆盖原始坐标，不估算地形遮挡。" : "不计算起伏地形或遮挡。")
+        }
+    }
+
+    private func readGrid(_ url: URL) {
+        loadingGrid = true
+        Task {
+            defer { loadingGrid = false }
+            do {
+                let grid = try await Task.detached(priority: .userInitiated) {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let stream = try FileHandle(forReadingFrom: url)
+                    defer { try? stream.close() }
+                    let bytes = try stream.read(upToCount: DutyImagingElevation.maxBytes+1) ?? Data()
+                    return try DutyImagingElevation(data: bytes)
+                }.value
+                elevation = grid
+            } catch let issue as DutyImaging.Issue { message = issue.localizedDescription }
+            catch { message = "无法读取高程文件，请检查本机文件权限。" }
+        }
     }
 
     private var shortcuts: some View {
@@ -203,7 +276,9 @@ struct DutyImagingTargets: View {
                 message = "请核对点数，单点模式只能选择一个点。"; return
             }
             let valid = Set(sites.map(\.name)).count == sites.count ? sites : Self.label(sites.map(\.point))
-            done(.init(points: valid))
+            do { _ = try elevation?.applying(to: valid) }
+            catch { message = error.localizedDescription; return }
+            done(.init(points: valid, elevation: elevation))
         case .rectangle, .polygon:
             if mode == .rectangle && sites.count != 2 { message = "矩形需两个对角点。"; return }
             do {
@@ -221,7 +296,7 @@ struct DutyImagingTargets: View {
             guard let stream = try? FileHandle(forReadingFrom: url) else { throw DutyImaging.Issue("无法读取文件。") }
             defer { try? stream.close() }
             let bytes = try stream.read(upToCount: DutyImagingImport.maxBytes+1) ?? Data()
-            switch try DutyImagingImport.parse(bytes) {
+            switch try DutyImagingImport.read(bytes, extension: url.pathExtension) {
             case .points(let points):
                 sites = Self.label(points)
                 mode = sites.count == 1 ? .single : .multiple

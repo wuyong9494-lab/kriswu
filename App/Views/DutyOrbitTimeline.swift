@@ -8,8 +8,10 @@ struct DutyOrbitTimeline: View {
     @Binding var fineStep: Bool
     @Binding var details: Bool
     let fullscreen: Bool
+    let track: DutyGlobe.Track?
     let peaks: [Date]
     let toggle: () -> Void
+    @State private var intervals: [ClosedRange<Date>] = []
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -44,6 +46,16 @@ struct DutyOrbitTimeline: View {
                             Text("1 分钟").tag(false)
                         }
                         Button("回到现在") { playing = false; clock.restart(at: Date()) }
+                        if let start = intervals.first?.lowerBound {
+                            Button("回到当前卫星首个样本") { playing = false; clock.restart(at: start) }
+                        }
+                        if intervals.count > 1 {
+                            Button("上一段星历") { jumpSegment(-1) }
+                                .disabled((intervals.first?.upperBound ?? clock.date) >= clock.date)
+                            Button("下一段星历") { jumpSegment(1) }
+                                .disabled((intervals.last?.lowerBound ?? clock.date) <= clock.date)
+                            Text("已载入 \(intervals.count) 段独立星历")
+                        }
                         if !peaks.isEmpty {
                             Button("上一个过境最高点") { jump(-1) }
                             Button("下一个过境最高点") { jump(1) }
@@ -54,24 +66,25 @@ struct DutyOrbitTimeline: View {
                     }.accessibilityLabel("时间控制，播放速度 \(speed) 倍")
                 }
             }
-            ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
                 Slider(value: Binding(get: { clock.offset }, set: { playing = false; clock.scrub(to: $0) }),
                        in: 0...clock.horizon.duration)
                     .accessibilityLabel(fullscreen ? "全屏时间轴" : "时间轴")
                     .accessibilityValue(clock.date.formatted(date: .abbreviated, time: .standard))
-                if !peaks.isEmpty {
-                    Canvas { context, bounds in
-                        for instant in peaks where instant >= clock.start && instant <= clock.end {
-                            let x = bounds.width * instant.timeIntervalSince(clock.start) / clock.horizon.duration
-                            context.fill(Path(ellipseIn: CGRect(x: x - 2, y: 0, width: 4, height: 4)), with: .color(DS.Palette.warning))
-                        }
-                    }.frame(height: 4).padding(.horizontal, 14).allowsHitTesting(false)
-                }
+                DutyOrbitTimeRuler(start: clock.start, end: clock.end, intervals: intervals,
+                                   peaks: peaks).equatable()
             }
             if details && fullscreen {
                 DatePicker("时间", selection: Binding(get: { clock.date }, set: { playing = false; clock.seek($0) })).labelsHidden()
             }
-        }
+        }.onAppear { intervals = track?.orbitIntervals ?? [] }
+            .onChange(of: track?.id) { _ in intervals = track?.orbitIntervals ?? [] }
+    }
+
+    private func jumpSegment(_ direction: Int) {
+        let date = clock.date
+        let next = direction > 0 ? intervals.first(where: { $0.lowerBound > date }) : intervals.last(where: { $0.upperBound < date })
+        if let next { playing = false; clock.seek(next.lowerBound) }
     }
 
     private func step(_ direction: Int) -> some View {
@@ -90,5 +103,40 @@ struct DutyOrbitTimeline: View {
     private func jump(_ direction: Int) {
         let next = direction > 0 ? peaks.filter { $0 > clock.date }.min() : peaks.filter { $0 < clock.date }.max()
         if let next { playing = false; clock.seek(next) }
+    }
+}
+
+/// Redraw only when the time extent or its event set changes. The moving
+/// slider need not rerasterize every interval on every playback tick.
+private struct DutyOrbitTimeRuler: View, Equatable {
+    let start: Date
+    let end: Date
+    let intervals: [ClosedRange<Date>]
+    let peaks: [Date]
+
+    var body: some View {
+        let duration = end.timeIntervalSince(start)
+        return Canvas { context, size in
+            func x(_ date: Date) -> CGFloat {
+                size.width * CGFloat(date.timeIntervalSince(start) / duration)
+            }
+            for tick in 0...24 {
+                let height: CGFloat = tick.isMultiple(of: 6) ? 8 : 4
+                let rect = CGRect(x: size.width * CGFloat(tick)/24, y: 0, width: 1, height: height)
+                context.fill(Path(rect), with: .color(Color.secondary.opacity(0.55)))
+            }
+            for segment in intervals where segment.upperBound >= start && segment.lowerBound <= end {
+                let left = x(max(start, segment.lowerBound))
+                let width = x(min(end, segment.upperBound)) - left
+                let rect = CGRect(x: left, y: 5, width: max(1, width), height: 3)
+                context.fill(Path(rect), with: .color(.teal))
+            }
+            for instant in peaks where instant >= start && instant <= end {
+                let marker = CGRect(x: x(instant) - 3, y: 1, width: 6, height: 6)
+                context.fill(Path(ellipseIn: marker), with: .color(DS.Palette.warning))
+            }
+        }
+        .frame(height: 8).padding(.horizontal, 14).allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

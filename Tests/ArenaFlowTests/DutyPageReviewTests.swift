@@ -512,6 +512,9 @@ final class DutyPageReviewTests: XCTestCase {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
         app.buttons["today.mission.globe"].tap()
+        let details = app.buttons["duty.globe.details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 12))
+        if (details.value as? String) != "已展开" { details.tap() }
         let entry = app.buttons["duty.orbit.elements"]
         XCTAssertTrue(entry.waitForExistence(timeout: 15))
         if !entry.isHittable { scrollToDutyControl(entry, in: app) }
@@ -534,6 +537,51 @@ final class DutyPageReviewTests: XCTestCase {
         let source = app.descendants(matching: .any).matching(identifier: "duty.globe.local").firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 12))
         XCTAssertTrue(source.label.contains("六根数"))
+        let precision = app.buttons["duty.precision.open"]
+        if !precision.waitForExistence(timeout: 3), details.isHittable { details.tap() }
+        XCTAssertTrue(precision.waitForExistence(timeout: 10))
+        precision.tap()
+        XCTAssertTrue(app.navigationBars["精度中心"].waitForExistence(timeout: 10))
+        recordOrbit("orbit-initial-state", app)
+        app.buttons["STK 对账"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["duty.precision.import"].waitForExistence(timeout: 8))
+        recordOrbit("orbit-stk-import", app)
+    }
+
+    func testDutyPrecisionAndLayers() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        app.buttons["today.mission.globe"].tap()
+        let precision = app.buttons["duty.precision.open"]
+        XCTAssertTrue(precision.waitForExistence(timeout: 14))
+        recordOrbit("orbit-overview", app)
+        precision.tap()
+        let all = app.descendants(matching: .any)
+        XCTAssertTrue(all.matching(identifier: "duty.precision.quality").firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["duty.precision.audit"].exists)
+        recordOrbit("orbit-precision", app)
+        app.buttons["duty.precision.close"].tap()
+        app.buttons["duty.globe.layers"].tap()
+        let grid = app.switches["duty.globe.grid"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 10))
+        grid.tap()
+        recordOrbit("orbit-layers", app)
+        app.buttons["duty.globe.layers.done"].tap()
+        app.buttons["duty.globe.flat"].tap()
+        let canvas = all.matching(identifier: "duty.globe.flat.canvas").firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        app.buttons["duty.globe.measure"].tap()
+        let finish = app.buttons["duty.globe.measure.done"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 10))
+        let summary = all.matching(identifier: "duty.globe.measure.summary").firstMatch
+        for (x, y, word) in [(0.42, 0.48, "起点"), (0.59, 0.50, "距离")] {
+            canvas.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(forDuration: 1.2)
+            let displayed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", word), object: summary)
+            XCTAssertEqual(XCTWaiter.wait(for: [displayed], timeout: 8), .completed)
+        }
+        recordOrbit("orbit-measure", app)
+        finish.tap()
+        XCTAssertTrue(precision.waitForExistence(timeout: 8))
     }
 
     func testGlobeMapConsentAndPointSelection() {

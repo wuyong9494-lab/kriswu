@@ -1,10 +1,7 @@
 import Foundation
 
-/// Osculating two-body elements in a TEME-like frame (equator of date, mean equinox).
-/// The orbital basis is held fixed over a single day. No drag, J2 or other perturbations.
+/// Osculating Keplerian elements or a Cartesian initial state. GP mean elements always use SGP4.
 enum DutyClassicalOrbit {
-    private static let mu = 398_600.4418 // WGS84 gravitational parameter, km³/s²
-
     private enum Problem: String, LocalizedError {
         case name = "卫星名称须为 1 至 64 个可见字符。"
         case epoch = "请使用有效的 UTC 历元，24 小时推演须在 1583 至 9999 年内。"
@@ -17,7 +14,7 @@ enum DutyClassicalOrbit {
 
     static func track(name: String, epoch: Date, semiMajorKM a: Double, eccentricity e: Double,
                       inclination: Double, raan: Double, argument: Double, anomaly: Double,
-                      meanAnomaly: Bool) throws -> DutyGlobe.Track {
+                      meanAnomaly: Bool, plan: DutyPrecision.Plan = .init()) throws -> DutyGlobe.Track {
         try Task.checkCancellation()
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...64).contains(label.count), label.rangeOfCharacter(from: .controlCharacters) == nil else {
@@ -45,25 +42,62 @@ enum DutyClassicalOrbit {
         let angle = anomaly * rad
         let initialE = atan2(beta * sin(angle), e + cos(angle))
         let initialM = meanAnomaly ? angle : initialE - e * sin(initialE)
-        let motion = sqrt(mu / (a * a * a))
+        let motion = sqrt(plan.mu / (a * a * a))
 
-        var samples: [DutyGlobe.Sample] = []
-        samples.reserveCapacity(2_881)
-        for seconds in stride(from: 0, through: 86_400, by: 30) {
-            if seconds % 900 == 0 { try Task.checkCancellation() }
-            let date = epoch.addingTimeInterval(Double(seconds))
-            let eccentric = try eccentricAnomaly(mean: initialM + motion * Double(seconds), e: e)
+        try plan.validate(at: epoch)
+        let native: @Sendable (Date) throws -> DutyGlobeOEM.State = { date in
+            let eccentric = try eccentricAnomaly(mean: initialM + motion * date.timeIntervalSince(epoch), e: e)
             let c = cos(eccentric), s = sin(eccentric)
             let position = (p * (c - e) + q * (beta * s)) * a
             let velocity = (q * (beta * c) - p * s) * (a * motion / (1 - e * c))
-            let state = earthFixed(position: position, velocity: velocity, at: date)
+            return .init(segment: 0, position: position, velocity: velocity)
+        }
+        if plan.model != .kepler {
+            return try DutyPrecision.integrate(name: label, epoch: epoch, initial: native(epoch),
+                                               plan: plan, input: "六根数")
+        }
+        let at: @Sendable (Date) -> DutyGlobeOEM.State? = { date in
+            guard let state = try? native(date) else { return nil }
+            return plan.frame.fixed(state, at: date, table: plan.orientation)
+        }
+        var samples: [DutyGlobe.Sample] = []
+        samples.reserveCapacity(120 * plan.hours + 1)
+        for seconds in stride(from: 0, through: plan.hours * 3600, by: 30) {
+            if seconds % 900 == 0 { try Task.checkCancellation() }
+            let date = epoch.addingTimeInterval(Double(seconds))
+            guard let state = at(date) else { throw Problem.convergence }
             let point = DutyGlobeOEM.State.geodetic(state.position)
-            // Geodetic height can exceed the equatorial-radius estimate at high latitudes.
             guard point.altitude <= 50_000 + 1e-8 else { throw Problem.height }
             samples.append(.init(date: date, point: point, state: state))
         }
         try Task.checkCancellation()
-        return .init(name: label, samples: samples)
+        return .init(name: label, samples: samples,
+                     precision: plan.info(epoch: epoch, input: "六根数", analytic: true), directState: at)
+    }
+
+    static func track(name: String, epoch: Date, positionKM p: SIMD3<Double>,
+                      velocityKMPS v: SIMD3<Double>, plan: DutyPrecision.Plan) throws -> DutyGlobe.Track {
+        try Task.checkCancellation()
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...64).contains(label.count), label.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw Problem.name
+        }
+        guard (-12_212_553_600.0..<253_402_214_400.0).contains(epoch.timeIntervalSince1970) else {
+            throw Problem.epoch
+        }
+        try plan.validate(at: epoch)
+        let r = sqrt((p*p).sum()), v2 = (v*v).sum()
+        guard (6_430...56_400).contains(r), v2 > 0, v2 < 2 * plan.mu/r else {
+            throw DutyGlobeCSV.Problem("请核对地心惯性系状态，位置用 km，速度用 km/s，仅支持地球椭圆轨道。")
+        }
+        let a = 1 / (2/r - v2/plan.mu)
+        let eccentricity = (p * (v2 - plan.mu/r) - v * (p*v).sum()) / plan.mu
+        let e = sqrt((eccentricity*eccentricity).sum())
+        guard a * (1-e) >= DutyGlobe.Point.wgs84A + 80, a * (1+e) <= DutyGlobe.Point.wgs84A + 50_000 else {
+            throw Problem.height
+        }
+        let initial = DutyGlobeOEM.State(segment: 0, position: p, velocity: v)
+        return try DutyPrecision.integrate(name: label, epoch: epoch, initial: initial, plan: plan, input: "状态向量")
     }
 
     private static func eccentricAnomaly(mean: Double, e: Double) throws -> Double {

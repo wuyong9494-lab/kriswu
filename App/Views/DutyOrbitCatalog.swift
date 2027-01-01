@@ -6,13 +6,15 @@ struct DutyOrbitCatalog: View {
     typealias Entry = DutySatelliteCatalog.Entry
     typealias Snapshot = DutySatelliteCatalog.Snapshot
     typealias Origin = DutySatelliteCatalog.Origin
+    @Binding var orientation: DutyPrecision.Table?
     let online: Bool
     let apply: (DutyGlobe.Dataset, [String: Date], Origin) -> Void
     @State private var origin: Origin
     @State private var cached = false
     @State private var pausedUntil: Date?
 
-    init(online: Bool, apply: @escaping (DutyGlobe.Dataset, [String: Date], Origin) -> Void) {
+    init(online: Bool, orientation: Binding<DutyPrecision.Table?> = .constant(nil), apply: @escaping (DutyGlobe.Dataset, [String: Date], Origin) -> Void) {
+        _orientation = orientation
         self.online = online
         self.apply = apply
         _origin = State(initialValue: online ? .celesTrak : .local)
@@ -206,6 +208,7 @@ struct DutyOrbitCatalog: View {
     private func controls(_ snapshot: Snapshot) -> some View {
         Section {
             DatePicker("预报起点", selection: $start)
+            DutyPrecisionButton(table: $orientation)
             if isPublic, let comparison {
                 Label(comparison, systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
@@ -328,8 +331,8 @@ struct DutyOrbitCatalog: View {
 
     private func generate() async {
         defer { processing = false }
-        let group = chosen, date = start
-        let task = Task.detached(priority: .userInitiated) { try DutySatelliteCatalog.forecast(group, from: date) }
+        let group = chosen, date = start, eop = orientation
+        let task = Task.detached(priority: .userInitiated) { try DutySatelliteCatalog.forecast(group, from: date, orientation: eop) }
         do {
             let dataset = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
             guard !Task.isCancelled else { return }
