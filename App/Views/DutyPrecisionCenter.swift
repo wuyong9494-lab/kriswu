@@ -185,8 +185,12 @@ private struct DutyAuditDesk: View {
     @State private var approved = false
     @State private var flip = false
     @State private var choice = -1
-    @State private var latitude = "", longitude = "", altitude = ""
-    @State private var start = "", end = "", limit = "0"
+    @State private var latitude = ""
+    @State private var longitude = ""
+    @State private var altitude = ""
+    @State private var start = ""
+    @State private var end = ""
+    @State private var limit = "0"
     @State private var selectedTrack = 0
     @State private var selectedTarget = 0
     @State private var output: DutySTK.Result?

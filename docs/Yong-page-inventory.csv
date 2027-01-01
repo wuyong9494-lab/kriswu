@@ -976,8 +976,8 @@ CloudPointContent,子视图或组件,值班 → 今天 → 三维地球 → 点�
 DutyAuditGuide,子视图或组件,值班 → 今天 → 三维地球 → 精度中心 → DutyAuditGuide,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyAuditGuide,DutyPrecisionCenter.swift:133
 如何从 STK 导出,展开面板,值班 → 今天 → 三维地球 → 精度中心 → DutyAuditGuide → 如何从 STK 导出,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditGuide,DutyPrecisionCenter.swift:135
 精度中心 → STK 对账或轨道对比,页面,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比,继承入口条件,本机读取单对象报告和参照星历，核对方向与时段,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:171
-0,面板,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比 → 0,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:243
-picking,导入,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比 → picking,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:239
+0,面板,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比 → 0,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:247
+picking,导入,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比 → picking,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:243
 精度中心 → 对账结果,页面,值班 → 今天 → 三维地球 → 精度中心 → 对账结果,继承入口条件,漏报、多报、超差、逐行残差、分项统计与报告,静态登记，未上机验收,DutyAuditSummary,DutyOrbitExport.swift:182
 OrbitSave,子视图或组件,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → OrbitSave,内外部角色分支,仅盘点,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:13
 writing,导出,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → OrbitSave → writing,内外部角色分支,入口登记,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:41
