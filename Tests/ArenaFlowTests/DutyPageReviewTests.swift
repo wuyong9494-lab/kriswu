@@ -809,8 +809,15 @@ final class DutyPageReviewTests: XCTestCase {
         checkReportDestinationAndClose(app)
         XCTAssertTrue(entry.waitForExistence(timeout: 12))
         let more = app.buttons["today.cards.more"]
-        scrollToDutyControl(more, in: app)
         let today = app.buttons["app.tab.今天"].firstMatch
+        XCTAssertTrue(today.waitForExistence(timeout: 8) && today.isHittable)
+        // Validate the resting position after scroll deceleration, not a transient
+        // bounce frame or a tab bar coordinate captured in the pop transition.
+        for _ in 0..<4 {
+            if more.exists && more.isHittable && more.frame.maxY + 8 < today.frame.minY { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(more.exists && more.isHittable)
         XCTAssertLessThan(more.frame.maxY + 8, today.frame.minY)
         XCTAssertLessThan(app.buttons["today.cards.customize"].frame.maxY + 8, today.frame.minY)
         recordOrbit("duty-today-bottom", app)

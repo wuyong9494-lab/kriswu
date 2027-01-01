@@ -11,6 +11,7 @@ struct TodayView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.floatingTabBarTop) private var tabBarTop
     @State private var editing: DayKey?
     @State private var searching = false
     /// 登录页独立于同步提示，避免同步成功时提示消失导致登录中断。
@@ -33,6 +34,9 @@ struct TodayView: View {
                 let wide = geometry.size.width >= 900 && !typeSize.isAccessibilitySize
                 let width = min(geometry.size.width, wide ? 1000 : DS.readableWidth) - 2 * DS.Space.m
                 let today = currentDay
+                // NavigationStack can restore the viewport before the root tab inset.
+                // Measure only the overlap with the fixed viewport, never the scroll content.
+                let overlap = tabBarTop.isFinite ? max(0, geometry.frame(in: .global).maxY - tabBarTop) : 0
                 ScrollViewReader { proxy in
                     ScrollView {
                         TodaySections {
@@ -47,9 +51,8 @@ struct TodayView: View {
                             }
                             NoticeChangeCard()
                             personalCards(today: today, width: width)
-                            // Keep the clearance in the stack's measured content. A trailing
-                            // outer padding can disappear when the tab bar returns after a push.
-                            Color.clear.frame(height: DS.Space.l)
+                            // Leave a minimum touch margin while the returning bar animates.
+                            Color.clear.frame(height: DS.Space.l + max(DS.Space.l, overlap))
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                         .padding(.horizontal, DS.Space.m)
@@ -69,8 +72,6 @@ struct TodayView: View {
                         let nowDay = DayKey.today
                         if currentDay != nowDay { currentDay = nowDay }
                     }
-                    // RootDutyWorkspaceView already reserves the bottom bar with safeAreaInset.
-                    // Measuring it a second time during a push can repeatedly resize the grid.
                     .background(AppBackground())
                 }
             }
