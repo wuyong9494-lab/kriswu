@@ -85,7 +85,8 @@ final class DutyPageReviewTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["today.toolbar.plan"].waitForExistence(timeout: 15))
-        for id in ["today.games", "today.shift.current", "today.shift.tomorrow", "weekly.report.home",
+        for id in ["today.games", "today.monitor.telemetry", "today.monitor.devices",
+                   "today.shift.current", "today.shift.tomorrow", "weekly.report.home",
                    "today.metrics.work", "today.metrics.duty", "today.metrics.rest", "today.metrics.next"] {
             let button = app.buttons[id]
             scrollToDutyControl(button, in: app)
@@ -179,11 +180,20 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["交接稿"].exists)
         XCTAssertTrue(app.buttons["today.mission.globe"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["today.monitor.snapshot"].exists)
+        let tabs = app.buttons["app.tab.今天"].firstMatch
+        let lastTile = app.buttons["today.monitor.devices"].firstMatch
+        XCTAssertTrue(lastTile.waitForExistence(timeout: 8))
+        if app.frame.height >= 844 && tabs.exists && tabs.isHittable {
+            XCTAssertLessThan(lastTile.frame.maxY, tabs.frame.minY, "设备异常不能落在底栏背后")
+        }
         for (key, label) in [("telemetry", "遥测异常"), ("production", "生产异常"),
                              ("uplinks", "上注异常"), ("returns", "回传异常"), ("devices", "设备异常")] {
             let tile = app.buttons["today.monitor." + key]
             XCTAssertTrue(tile.waitForExistence(timeout: 10))
-            if !tile.isHittable { scrollToDutyControl(tile, in: app) }
+            scrollToDutyControl(tile, in: app)
+            if tabs.exists && tabs.isHittable {
+                XCTAssertLessThan(tile.frame.maxY, tabs.frame.minY)
+            }
             XCTAssertTrue(tile.label.contains("模拟") && tile.label.contains("未接入"))
             XCTAssertTrue(tile.label.contains(label))
             if key == "uplinks" {

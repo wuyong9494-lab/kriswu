@@ -223,19 +223,20 @@ private struct TodaySummary: View {
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.m))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
         VStack(spacing: DS.Space.m) {
+            // A tall shift summary can leave the equipment row behind the tab bar.
+            // Keep the complete monitoring group together ahead of variable-height cards.
+            DutyOperationsCard()
             ScheduleReviewLink()
             TodayAlerts(stale: store.syncLooksBroken || (store.canSync && store.settings.syncState?.isFailure == true), onLogin: onLogin)
             layout {
                 TodayHero(day: day, now: now, activeDuty: active, focus: focus, onToday: { edit(day) },
                           onTomorrow: { edit(day.adding(days: 1)) })
-                if !wide { DutyOperationsCard() }
                 VStack(spacing: DS.Space.s) {
                     DutySourceStrip(now: now)
                     DutyWorkbenchCard(now: now, active: active,
                                       assignment: assignment, upcomingDuty: upcoming)
                 }
             }
-            if wide { DutyOperationsCard() }
         }
 
     }
