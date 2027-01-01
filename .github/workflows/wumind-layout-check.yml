@@ -37,7 +37,7 @@ on:
         required: false
         default: ''
       suites:
-        description: JSON array of suites. Use release for focused checks, typecheck for unsigned compilation, device-link for an unsigned device archive, selected-pair with just the iPhone family to reuse one build on iPad
+        description: JSON array of suites. Use release for focused checks, typecheck for unsigned compilation, device-link for an unsigned device archive, map-probe for public MapKit coverage, selected-pair with just the iPhone family to reuse one build on iPad
         required: false
         default: '["chat","navigation","tools","games","directory","appearance"]'
 
@@ -171,8 +171,11 @@ jobs:
       - name: Check the unsigned Testing archive for a physical device
         if: matrix.suite == 'device-link'
         run: python3 -I -B scripts/yong_link_ios.py
+      - name: Compare hybrid and satellite maps at two public landmarks
+        if: matrix.suite == 'map-probe'
+        run: bash scripts/duty_map_probe.sh
       - name: Run focused WuMind recovery, editing and chat checks
-        if: matrix.suite != 'typecheck' && matrix.suite != 'device-link'
+        if: matrix.suite != 'typecheck' && matrix.suite != 'device-link' && matrix.suite != 'map-probe'
         run: |
           set -euo pipefail
           if [[ "$FLAGSHIP_PUSH" == true ]]; then
