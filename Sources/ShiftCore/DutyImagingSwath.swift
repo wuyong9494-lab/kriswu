@@ -257,8 +257,14 @@ struct DutyImagingCoverage: Sendable {
         }
         func percent(_ area: Double) -> Double { min(100, max(0, 100 * area / shapeArea)) }
         for (i,row) in indices.enumerated() { rows[row].swath?.coveragePercent = percent(areaByIndex[i]) }
-        let plan = byTrack.map { Contribution(id: $0.key, percent: percent($0.value)) }
-            .sorted { $0.percent == $1.percent ? $0.id < $1.id : $0.percent > $1.percent }
+        var plan: [Contribution] = []
+        for (name, area) in byTrack {
+            plan.append(Contribution(id: name, percent: percent(area)))
+        }
+        plan.sort { a, b in
+            if a.percent == b.percent { return a.id < b.id }
+            return a.percent > b.percent
+        }
         let completed = last >= 0 && !highDensity && percent(union) >= 99.999999 ? rows[indices[last]].swath?.end : nil
         return Self(coveragePercent: percent(union), overlapPercent: percent(repeated), areaKM2: shapeArea,
                     outline: target, footprints: polygons, trackNames: owners, highDensity: highDensity,

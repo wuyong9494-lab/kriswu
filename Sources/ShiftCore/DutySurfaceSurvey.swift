@@ -70,8 +70,14 @@ enum DutySurfaceSurvey {
         if let wrap, abs(dx) > wrap/2 { return nil }
         let length2 = dx * dx + dy * dy
         guard length2.isFinite, length2 > 1e-10 else { return nil }
-        let t = min(1, max(0, ((point.x-a.x)*dx + (point.y-a.y)*dy)/length2))
-        return (Double(t), hypot(point.x-a.x-t*dx, point.y-a.y-t*dy))
+        let offsetX: CGFloat = point.x - a.x
+        let offsetY: CGFloat = point.y - a.y
+        let dotProduct: CGFloat = offsetX * dx + offsetY * dy
+        let t: CGFloat = min(1, max(0, dotProduct / length2))
+        let residualX: Double = Double(offsetX - t * dx)
+        let residualY: Double = Double(offsetY - t * dy)
+        let distance = hypot(residualX, residualY)
+        return (Double(t), CGFloat(distance))
     }
 }
 
