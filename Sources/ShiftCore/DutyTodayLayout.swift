@@ -19,6 +19,11 @@ struct DutyTodayLayout {
     let showNextMetric: Bool
     let warningsOnly: Bool
 
+    /// Only fresh profiles opt in implicitly. Empty legacy orders still mean
+    /// department first, including backups that predate configurable home cards.
+    static let recommendedOrder = ([TodayCard.week, .meeting, .stats] +
+        TodayCard.allCases.filter { ![.week, .meeting, .stats].contains($0) }).map(\.rawValue)
+
     static func order(stored: [String]) -> [TodayCard] {
         let defaults = TodayCard.allCases
         if stored.isEmpty {

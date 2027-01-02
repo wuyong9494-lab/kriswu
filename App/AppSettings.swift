@@ -123,7 +123,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     /// 今日未完成任务截止提醒：若 5 分钟内未点完成，再推送一次二次提醒（仅最近 2 天）
     var taskDeadlineFollowUp = true
     /// 今天页卡片的顺序、藏起来的卡片（TodayCard 的名字；空 = 默认顺序）
-    var todayCardOrder: [String] = []
+    var todayCardOrder: [String] = DutyTodayLayout.recommendedOrder
     var hiddenTodayCards: [String] = []
     var accentTheme: AccentTheme = .system
     /// 历史兼容字段（已切换为固定 WUMIND 品牌图标，不再按日自动切换）
@@ -348,6 +348,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     static func load(from stored: Any?, encoder: JSONEncoder = JSONEncoder(), decoder: JSONDecoder = JSONDecoder()) -> AppSettings {
         var s = TolerantCoding.decode(AppSettings.self, from: stored, defaults: AppSettings(), encoder: encoder, decoder: decoder)
         let keys = (stored as? [String: Any]).map { Set($0.keys) } ?? []
+        if !keys.contains("todayCardOrder") { s.todayCardOrder = [] }
         // 老用户（已经填过网址）不再弹向导
         if !keys.contains("onboardingDone") { s.onboardingDone = !s.sourceURL.isEmpty }
         let migrated = DutySite.effectiveAddress(s.sourceURL)

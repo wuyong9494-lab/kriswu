@@ -817,6 +817,8 @@ private struct RootWorkspaceLayersView: View {
 
 /// 内部 On Duty 值班工作区（5 大旗舰底部标签持久化：今天 · 日历 · 值班表 · 统计 · 设置，左上角返回工作区首页，右上角一键进原网站）
 private struct RootDutyWorkspaceView: View {
+    @State private var selectedDutyDay: DayKey = .today
+    @State private var scopeID = UUID()
     let visible: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: AppStore
@@ -841,11 +843,14 @@ private struct RootDutyWorkspaceView: View {
 
     var body: some View {
         ZStack {
-            page(.today) { TodayView(onReturnHome: onReturnHome, onOpenSite: onOpenSite) }
-            page(.calendar) { CalendarView(onReturnHome: onReturnHome) }
+            page(.today) {
+                TodayView(onReturnHome: onReturnHome, onOpenSite: onOpenSite)
+                    .environment(\.dutyDateSelection, $selectedDutyDay)
+            }
+            page(.calendar) { CalendarView(onReturnHome: onReturnHome, selectedDutyDay: $selectedDutyDay) }
             page(.roster) {
                 NavigationStack {
-                    DayRosterView(onReturnHome: onReturnHome, onOpenSite: onOpenSite)
+                    DayRosterView(onReturnHome: onReturnHome, onOpenSite: onOpenSite, selectedDutyDay: $selectedDutyDay)
                         .observeTabRootNavigationDepth(tabID: "roster")
                 }
             }
@@ -875,9 +880,17 @@ private struct RootDutyWorkspaceView: View {
         }
         .environment(\.floatingTabBarTop, tabBarVisibility.shouldHideTabBar(for: tab.rawValue) ? .infinity : tabBarTop)
         .fontDesign(.default)
+        .onChange(of: store.role) { _ in resetDutySelection() }
+        .onChange(of: store.settings.sourceUsername) { _ in resetDutySelection() }
+        .onChange(of: store.settings.sourceURL) { _ in resetDutySelection() }
         .onAppear {
             ScreenCatalog.scrollIfAsked()
         }
+    }
+
+    private func resetDutySelection() {
+        selectedDutyDay = .today
+        scopeID = UUID()
     }
 
     @ViewBuilder
@@ -885,6 +898,8 @@ private struct RootDutyWorkspaceView: View {
         let selected = tab == t
         if selected || visited.contains(t) {
             content()
+                // Discard old staff detail stacks when changing an access boundary.
+                .id(t == .settings ? nil : scopeID)
                 .opacity(selected ? 1 : 0)
                 .zIndex(selected ? 1 : 0)
                 .allowsHitTesting(selected)

@@ -87,8 +87,8 @@ final class DutyPageReviewTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["today.toolbar.plan"].waitForExistence(timeout: 15))
-        for id in ["today.games", "today.mission.imaging", "today.monitor.preview",
-                   "today.shift.current", "today.shift.tomorrow", "weekly.report.home",
+        for id in ["today.games", "today.shift.current", "today.shift.tomorrow",
+                   "today.mission.imaging", "today.monitor.preview", "weekly.report.home",
                    "today.metrics.work", "today.metrics.duty", "today.metrics.rest", "today.metrics.next"] {
             let button = app.buttons[id]
             scrollToDutyControl(button, in: app)
@@ -787,10 +787,59 @@ final class DutyPageReviewTests: XCTestCase {
         let consent = app.buttons["开启实景地图"]
         XCTAssertTrue(consent.waitForExistence(timeout:10))
         consent.tap()
-        XCTAssertTrue(app.staticTexts["duty.globe.transitions"].waitForExistence(timeout:160))
+        let finished = app.staticTexts["duty.globe.transitions"]
+        XCTAssertTrue(finished.waitForExistence(timeout: 340))
+        XCTAssertTrue(finished.label.contains("50 轮"))
+        let memory = XCTAttachment(string: finished.label)
+        memory.name = "map-transition-memory"
+        memory.lifetime = .keepAlways
+        add(memory)
+        print("Map stress", finished.label)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["duty.globe.earth"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["duty.globe.earth"].isSelected)
         XCTAssertEqual(app.state,.runningForeground)
         recordOrbit("orbit-stress",app)
+        app.buttons["duty.globe.close"].tap()
+        XCTAssertTrue(globe.waitForExistence(timeout: 12))
+    }
+
+    func testRecommendedHomeAndAccountChecks() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-screen", "today", "-recommendedDutyHome",
+                               "-rails.testDomain", UUID().uuidString]
+        app.launch()
+        defer { app.terminate() }
+        let tomorrow = weekDay(1, in: app)
+        XCTAssertTrue(tomorrow.waitForExistence(timeout: 20))
+        let third = weekDay(3, in: app)
+        scrollToDutyControl(tomorrow, in: app)
+        XCTAssertTrue(third.isHittable)
+        XCTAssertLessThanOrEqual(third.frame.maxX, app.frame.maxX)
+        XCTAssertEqual(tomorrow.frame.width, third.frame.width, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(third.frame.width, 88)
+        recordOrbit("home-recommended", app)
+        tomorrow.tap()
+        let bar = app.navigationBars["值班表"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 12))
+        bar.buttons.firstMatch.tap()
+        let settings = app.buttons["app.tab.设置"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let status = app.buttons["settings.duty.status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        recordOrbit("permissions-and-sync", app)
+        status.tap()
+        let header = app.navigationBars["权限与数据状态"]
+        XCTAssertTrue(header.waitForExistence(timeout: 12))
+        recordOrbit("permissions-detail", app)
+        header.buttons.firstMatch.tap()
+        let audit = app.buttons["settings.duty.audit"]
+        scrollToDutyControl(audit, in: app)
+        audit.tap()
+        XCTAssertTrue(app.navigationBars["七天提醒核对"].waitForExistence(timeout: 12))
+        recordOrbit("audit-week", app)
     }
 
     private func weekDay(_ offset: Int, in app: XCUIApplication) -> XCUIElement {
@@ -1061,6 +1110,14 @@ final class DutyPageReviewTests: XCTestCase {
         second.name = "duty-roster-week"
         second.lifetime = .keepAlways
         add(second)
+        let selected = String(friday.label.prefix(10))
+        XCTAssertEqual(selected.count, 10)
+        calendar.tap()
+        let header = app.descendants(matching: .any)["calendar.selected." + selected].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(friday.waitForExistence(timeout: 12))
+        XCTAssertTrue(friday.isSelected)
     }
 
     func testMonitorStartsDisconnectedWithoutApprovedAccess() {

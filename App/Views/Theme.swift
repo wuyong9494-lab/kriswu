@@ -240,8 +240,8 @@ private struct DutyListRhythm: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if duty {
             if #available(iOS 17.0, *) {
-                content.listSectionSpacing(.custom(size.isAccessibilitySize ? 24 : 16))
-                    .contentMargins(.horizontal, size.isAccessibilitySize ? 12 : 18, for: .scrollContent)
+                content.listSectionSpacing(.custom(size.isAccessibilitySize ? 24 : 20))
+                    .contentMargins(.horizontal, size.isAccessibilitySize ? 14 : 20, for: .scrollContent)
                     .environment(\.defaultMinListRowHeight, 54)
             } else {
                 content.environment(\.defaultMinListRowHeight, 54)
@@ -256,12 +256,12 @@ struct CardModifier: ViewModifier {
     var padding: CGFloat = DS.Space.m
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: duty ? 20 : DS.Radius.l, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: duty ? 18 : DS.Radius.l, style: .continuous)
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(duty ? Color(light: 0xFFFFFF, dark: 0x151F32) : DS.Palette.cardSurface, in: shape)
-            .overlay(shape.strokeBorder(duty ? Color(light: 0xCFDAEA, dark: 0x34415B) : DS.Palette.hairline, lineWidth: 0.5))
+            .background(duty ? DutyInk.panel : DS.Palette.cardSurface, in: shape)
+            .overlay(shape.strokeBorder(duty ? DutyInk.outline : DS.Palette.hairline, lineWidth: 0.5))
             .overlay(alignment: .leading) {
                 if let tint {
                     Capsule().fill(tint).frame(width: 3, height: 23)
@@ -1111,15 +1111,18 @@ struct FloatingTabBar<Tab: Hashable>: View {
                     .lineLimit(accessibilitySized ? 2 : 1)
                     .multilineTextAlignment(.center)
             }
-            .foregroundStyle(selected ? DS.Palette.accent : DS.Palette.iconSecondary)
+            .foregroundStyle(selected ? (duty && AccentTheme.current == .system ? DutyInk.link : DS.Palette.accent)
+                                      : DS.Palette.iconSecondary)
             .padding(.vertical, accessibilitySized ? DS.Space.xxs : 0)
             .frame(maxWidth: .infinity)
             .frame(minHeight: duty ? 49 : 46)
             .background {
                 if selected && duty {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(DS.Palette.accentSoft)
-                        .padding(.horizontal, 2)
+                    Capsule()
+                        .fill(AccentTheme.current == .system ? DutyInk.link : DS.Palette.accent)
+                        .frame(width: 28, height: 3)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .offset(y: -4)
                         .matchedGeometryEffect(id: "pill", in: pill)
                 } else if selected {
                     Capsule()

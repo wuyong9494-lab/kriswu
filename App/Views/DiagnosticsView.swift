@@ -352,12 +352,11 @@ struct DiagnosticsView: View {
             Row(label: "账号 / 密码", value: "\(s.sourceUsername.isEmpty ? "无账号" : "有账号") / \(hasPassword ? "有密码" : "无密码")",
                 ok: !s.sourceUsername.isEmpty && hasPassword),
             Row(label: "上次成功同步", value: s.lastSync.map(fmt) ?? "从未", ok: s.lastSync.map { Date().timeIntervalSince($0) < 86_400 }),
-            Row(label: "最近结果", value: s.lastSyncMessage ?? "—", ok: s.syncState.map { $0 == .ok }),
+            Row(label: "最近结果", value: store.rosterHealth.title, ok: s.syncState.map { $0 == .ok }),
             Row(label: "已有排班", value: "\(store.schedule.count) 天，今天：\(today)", ok: !store.schedule.isEmpty),
-            Row(label: "数据接口", value: s.apiSignature.map { "已识别：\($0.split(separator: "/").last.map(String.init) ?? $0)" }
-                ?? "未识别（读网页内容，只有本周）", ok: s.apiSignature != nil),
+            Row(label: "数据接口", value: s.apiSignature == nil ? "未识别（读网页内容，只有本周）" : "已识别", ok: s.apiSignature != nil),
             Row(label: "排班最远到", value: store.schedule.keys.max()?.dateText ?? "—", ok: nil),
-            Row(label: "上次成功结果", value: s.lastSuccessMessage ?? "—", ok: nil),
+            Row(label: "上次成功结果", value: s.lastSync == nil ? "未确认" : "有同步记录", ok: nil),
             Row(label: "全员排班", value: rosterSummary, ok: !store.roster.isEmpty),
             Row(label: "节假日安排", value: ChinaHolidays.knownYears.contains(DayKey.today.year)
                 ? "已有 \(DayKey.today.year) 年" : "缺 \(DayKey.today.year) 年的法定节假日，工作量统计会把假期算成工作日，请更新 App",
@@ -441,7 +440,7 @@ struct DiagnosticsView: View {
         ]
         logRows += store.records.syncLog.prefix(15).map { e in
             Row(label: "\(e.date.formatted(date: .numeric, time: .shortened)) \(e.source)",
-                value: "\(e.message.isEmpty ? (e.ok ? "成功" : "失败") : e.message)（\(e.seconds) 秒）", ok: e.ok)
+                value: "\(e.ok ? "成功" : "未成功")（\(e.seconds) 秒）", ok: e.ok)
         }
 
         sections = [

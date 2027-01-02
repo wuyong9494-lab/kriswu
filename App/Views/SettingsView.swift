@@ -42,7 +42,19 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 // 1. 排班身份与同步（核心高频入口直达一层）
-                Section("值班身份与同步") {
+                Section {
+                    NavigationLink { DutyAccessSummary() } label: {
+                        DutySettingsStatus()
+                    }
+                    .accessibilityIdentifier("settings.duty.status")
+                }
+                Section("账号与权限") {
+                    NavigationLink { RoleView() } label: {
+                        row("身份", icon: store.role.symbol, detail: store.role.title)
+                    }
+                    .accessibilityIdentifier("settings.role")
+                }
+                Section("数据与同步") {
                     NavigationLink {
                         Form {
                             Section {
@@ -65,11 +77,6 @@ struct SettingsView: View {
                     }
                     .accessibilityIdentifier("settings.rosterAccount")
 
-                    NavigationLink { RoleView() } label: {
-                        row("身份", icon: store.role.symbol, detail: store.role.title)
-                    }
-                    .accessibilityIdentifier("settings.role")
-
                     NavigationLink {
                         AutomationGuideView()
                     } label: {
@@ -87,7 +94,7 @@ struct SettingsView: View {
                 }
 
                 // 2. 提醒、推送与外观
-                Section("提醒与外观") {
+                Section("通知与提醒") {
                     NavigationLink {
                         Form {
                             Section {
@@ -120,6 +127,12 @@ struct SettingsView: View {
                         row("提醒与日历", icon: "bell", detail: reminderSummary)
                     }
                     .accessibilityIdentifier("settings.reminders")
+                    if store.role != .manager {
+                        NavigationLink { DutyReminderAuditView() } label: {
+                            row("未来七天提醒核对", icon: "bell.badge", detail: "查漏项、重复和过期提醒")
+                        }
+                        .accessibilityIdentifier("settings.duty.audit")
+                    }
 
                     NavigationLink {
                         Form {
@@ -139,6 +152,11 @@ struct SettingsView: View {
                         row("微信推送", icon: "message", detail: store.settings.weChatEnabled ? "已开启" : "未开启")
                     }
 
+                }
+                Section("外观与布局") {
+                    NavigationLink { TodayLayoutView() } label: {
+                        row("首页卡片", icon: "square.grid.2x2", detail: "七天优先、工作台优先或自定义")
+                    }.accessibilityIdentifier("settings.duty.layout")
                     NavigationLink {
                         Form {
                             Section {
@@ -162,7 +180,14 @@ struct SettingsView: View {
                 }
 
                 // 3. 值班数据与工具
-                Section("值班数据与工具") {
+                Section("诊断与恢复") {
+                    NavigationLink {
+                        DiagnosticsView()
+                    } label: {
+                        row("自检与诊断", icon: "stethoscope", detail: store.settings.syncState?.isFailure == true ? "同步异常" : "连接排查")
+                    }
+                    .accessibilityIdentifier("settings.diagnostics")
+
                     NavigationLink {
                         GroupNotesView()
                     } label: {
@@ -240,7 +265,7 @@ struct SettingsView: View {
                 }
 
                 // 5. 帮助与诊断
-                Section("帮助与诊断") {
+                Section("帮助与工具") {
                     Button { showWhatsNew = true } label: {
                         row("这次更新了什么", icon: "sparkles", detail: WhatsNew.id)
                     }
@@ -258,12 +283,7 @@ struct SettingsView: View {
                     } label: {
                         row("规则说明", icon: "text.book.closed", detail: "工作量与换班")
                     }
-                    NavigationLink {
-                        DiagnosticsView()
-                    } label: {
-                        row("自检与诊断", icon: "stethoscope", detail: store.settings.syncState?.isFailure == true ? "同步异常" : "连接排查")
-                    }
-                    .accessibilityIdentifier("settings.diagnostics")
+
                 }
             }
             .appList()
@@ -395,7 +415,11 @@ struct SettingsView: View {
     /// 统一的单色玻璃图标 + 标题 + 右边的状态
     private func row(_ title: String, icon: String, detail: String) -> some View {
         HStack(spacing: DS.Space.s) {
-            IconBadge(icon: icon, size: 32)
+            Image(systemName: icon)
+                .font(.body.weight(.medium)).foregroundStyle(DutyInk.link)
+                .frame(width: 36, height: 36)
+                .background(DutyInk.link.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(DS.Font.body)
                 if !detail.isEmpty {

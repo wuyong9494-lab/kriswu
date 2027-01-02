@@ -8,6 +8,8 @@ struct DutyRosterHorizon: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .footnote) private var minimumWidth: CGFloat = 88
     @ScaledMetric(relativeTo: .body) private var symbolHeight: CGFloat = 22
+    @Environment(\.dutyDateSelection) private var selection
+    @State private var choosingDay = false
     let start: DayKey
     var availableWidth: CGFloat = 0
     var manager = false
@@ -56,6 +58,14 @@ struct DutyRosterHorizon: View {
         let conflicts = entries.filter { $0.conflicts > 0 }
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             header
+                .confirmationDialog("选择要编辑的日期", isPresented: $choosingDay, titleVisibility: .visible) {
+                    if !manager, store.role != .manager, let edit {
+                        ForEach(entries) { item in
+                            Button("\(item.day.dateText) · \(item.name)") { edit(item.day) }
+                        }
+                    }
+                    Button("取消", role: .cancel) {}
+                }
             if stale {
                 Label(store.pendingScheduleReview != nil ? "有变更待核" : "上次排班待核",
                       systemImage: "exclamationmark.triangle")
@@ -92,7 +102,7 @@ struct DutyRosterHorizon: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
             if !manager {
-                NavigationLink { DayRosterView(day: start) } label: {
+                NavigationLink { DayRosterView(day: start).onAppear { selection?.wrappedValue = start } } label: {
                     HStack(spacing: DS.Space.xxs) {
                         Text("今日值班表")
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold))
@@ -104,8 +114,8 @@ struct DutyRosterHorizon: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(DS.Palette.accent)
                 .accessibilityIdentifier("today.week.0")
-                if let edit, !store.settings.todayCardOrder.isEmpty {
-                    Button { edit(start) } label: {
+                if edit != nil {
+                    Button { choosingDay = true } label: {
                         Image(systemName: "square.and.pencil")
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
@@ -124,17 +134,18 @@ struct DutyRosterHorizon: View {
         let featured = item.offset == (manager ? 0 : 1)
         let holiday = ChinaHolidays.isHoliday(item.day)
         let shape = RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
-        let slot = ((availableWidth - 6 * DS.Space.s) / 7).rounded(.down)
+        let columns: CGFloat = availableWidth >= 690 ? 7 : (typeSize >= .xxLarge ? 2 : 3)
+        let slot = ((availableWidth - (columns - 1) * DS.Space.s) / columns).rounded(.down)
         let width = max(slot, minimumWidth)
-        let symbol = item.color.blended(with: DS.Palette.textPrimary, 0.26)
+        let symbol = item.color.blended(with: DS.Palette.textPrimary, 0.30)
         let date = item.day.day == 1 ? "\(item.day.month)/1" : "\(item.day.day)"
-        return NavigationLink { DayRosterView(day: item.day) } label: {
+        return NavigationLink { DayRosterView(day: item.day).onAppear { selection?.wrappedValue = item.day } } label: {
             VStack(spacing: DS.Space.xxs) {
                 Text(item.weekday)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(holiday ? DS.Palette.danger : DS.Palette.textSecondary)
                 Text(date)
-                    .font(.system(.title2, design: .rounded).weight(.semibold).monospacedDigit())
+                    .font(.system(.title, design: .rounded).weight(.semibold).monospacedDigit())
                 Image(systemName: item.symbol)
                     .font(.body.weight(.medium))
                     .foregroundStyle(symbol)
@@ -149,9 +160,9 @@ struct DutyRosterHorizon: View {
             .foregroundStyle(DS.Palette.textPrimary)
             .padding(.horizontal, DS.Space.xs)
             .padding(.vertical, DS.Space.m)
-            .frame(minWidth: width, maxWidth: max(width, availableWidth * 0.75))
-            .fixedSize(horizontal: true, vertical: false)
-            .background(featured ? DS.Palette.accentSoft : DS.Palette.cardSurface, in: shape)
+            .frame(width: width)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(featured ? Color(light: 0xE1EDFF, dark: 0x203456) : DutyInk.panel, in: shape)
             .overlay(shape.strokeBorder(featured ? DS.Palette.accent.opacity(0.28) : DS.Palette.hairline, lineWidth: 0.75))
             .contentShape(shape)
         }

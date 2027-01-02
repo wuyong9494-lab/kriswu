@@ -55,6 +55,28 @@ struct TodayLayoutView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
             : AnyLayout(HStackLayout(spacing: DS.Space.s))
         List {
+            Section {
+                Button {
+                    store.settings.todayCardOrder = DutyTodayLayout.recommendedOrder
+                } label: {
+                    Label("七天优先", systemImage: "calendar.day.timeline.left")
+                        .frame(minHeight: 44)
+                }
+                .disabled(cards.map(\.rawValue) == DutyTodayLayout.recommendedOrder)
+                .accessibilityIdentifier("today.layout.recommended")
+                Button {
+                    store.settings.todayCardOrder = []
+                } label: {
+                    Label("工作台优先", systemImage: "rectangle.3.group")
+                        .frame(minHeight: 44)
+                }
+                .disabled(store.settings.todayCardOrder.isEmpty)
+                .accessibilityIdentifier("today.layout.classic")
+            } header: {
+                Text("首页顺序")
+            } footer: {
+                Text("只调整顺序，保留隐藏的卡片。也可以在下方逐张排序。")
+            }
             Section("日期旁的快捷入口") {
                 Toggle(isOn: binding(TodayCard.gamesShortcutKey)) {
                     Label("游戏", systemImage: "gamecontroller")

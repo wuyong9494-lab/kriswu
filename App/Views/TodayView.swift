@@ -32,8 +32,11 @@ struct TodayView: View {
         NavigationStack {
             GeometryReader { geometry in
                 let wide = geometry.size.width >= 900 && !typeSize.isAccessibilitySize
-                let width = min(geometry.size.width, wide ? 1000 : DS.readableWidth) - 2 * DS.Space.m
+                let width = min(geometry.size.width, wide ? 1000 : DS.readableWidth) - 2 * DS.Space.page
                 let today = currentDay
+                let pinWeek = !wide && store.settings.todayCards.first(where: {
+                    !store.settings.hiddenTodayCards.contains($0.rawValue)
+                }) == .week
                 // NavigationStack can restore the viewport before the root tab inset.
                 // Measure only the overlap with the fixed viewport, never the scroll content.
                 let overlap = tabBarTop.isFinite ? max(0, geometry.frame(in: .global).maxY - tabBarTop) : 0
@@ -41,23 +44,21 @@ struct TodayView: View {
                     ScrollView {
                         // This is a bounded set of home sections. Measure it once instead
                         // of estimating variable heights as cards cross the tab-bar inset.
-                        VStack(spacing: DS.Space.s) {
+                        VStack(spacing: 18) {
                             TimelineView(.everyMinute) { DateHeader(date: $0.date) }
                                 .id("today.top")
-                            DutyMissionLinks()
                             TimelineView(.everyMinute) { context in
-                                TodaySummary(now: max(context.date, Date()), wide: wide, onLogin: { loggingIn = true }) { day in
+                                TodaySummary(now: max(context.date, Date()), wide: wide, pinnedWidth: pinWeek ? width : nil, onLogin: { loggingIn = true }) { day in
                                     Haptics.tap()
                                     editing = day
                                 }
                             }
-                            NoticeChangeCard()
-                            personalCards(today: today, width: width)
+                            personalCards(today: today, width: width, pinned: pinWeek)
                             // Leave a minimum touch margin while the returning bar animates.
                             Color.clear.frame(height: DS.Space.l + max(DS.Space.l, overlap))
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
-                        .padding(.horizontal, DS.Space.m)
+                        .padding(.horizontal, DS.Space.page)
                         .frame(maxWidth: wide ? 1000 : DS.readableWidth)
                         .frame(maxWidth: .infinity)
                     }
@@ -141,16 +142,24 @@ struct TodayView: View {
     }
 
     @ViewBuilder
-    private func personalCards(today: DayKey, width: CGFloat) -> some View {
+    private func personalCards(today: DayKey, width: CGFloat, pinned: Bool) -> some View {
         let style = DutyTodayLayout(stored: store.settings.todayCardOrder,
                                     hidden: store.settings.hiddenTodayCards, expanded: showAllCards,
                                     restWarning: !store.myRestWarnings().isEmpty,
                                     hasTurn: store.myDutyTurn(computeIfNeeded: false) != nil)
+        // Keep the first day strip with the shift it describes. Never create
+        // two instances when the user expands or customizes their home.
+        let weekFirst = style.leading.first == .week
+        if weekFirst && !pinned {
+            todayCard(.week, style: style, today: today, width: width)
+        }
+        DutyMissionLinks()
+        TodayMonitorPreview()
         if style.leading.isEmpty {
             AppEmptyStateCard(icon: "rectangle.stack", title: "已隐藏全部可选卡片",
                               message: "点「调整卡片」重新选择首页内容。")
         }
-        ForEach(style.leading) { card in
+        ForEach(style.leading.dropFirst(weekFirst ? 1 : 0)) { card in
             todayCard(card, style: style, today: today, width: width)
         }
         let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: DS.Space.xs))
@@ -208,6 +217,7 @@ private struct TodaySummary: View {
     @EnvironmentObject private var store: AppStore
     let now: Date
     let wide: Bool
+    let pinnedWidth: CGFloat?
     let onLogin: () -> Void
     let edit: (DayKey) -> Void
 
@@ -243,12 +253,13 @@ private struct TodaySummary: View {
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: DS.Space.m))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
         VStack(spacing: DS.Space.s) {
-            TodayMonitorPreview()
-            ScheduleReviewLink()
-            TodayAlerts(stale: store.syncLooksBroken || (store.canSync && store.settings.syncState?.isFailure == true), onLogin: onLogin)
+            TodayAttention(now: now, active: active, onLogin: onLogin)
             layout {
                 TodayHero(day: day, now: now, activeDuty: active, focus: focus, onToday: { edit(day) },
                           onTomorrow: { edit(day.adding(days: 1)) })
+                if let pinnedWidth {
+                    DutyRosterHorizon(start: day, availableWidth: pinnedWidth, edit: edit)
+                }
                 DutyWorkbenchCard(now: now, active: active,
                                   assignment: assignment, upcomingDuty: upcoming, focus: focus)
             }
@@ -305,23 +316,90 @@ private struct TodayMonitorPreview: View {
     }
 }
 
+private struct TodayAttention: View {
+    @EnvironmentObject private var store: AppStore
+    @State private var expanded = false
+    let now: Date
+    let active: DutyWorkbench.Window?
+    let onLogin: () -> Void
+
+    private var conflictDay: DayKey? {
+        guard let active, active.contains(now), active.end.timeIntervalSince(now) <= 3600 else { return nil }
+        let next = DayKey(date: active.end, calendar: .app)
+        guard store.publishedDays.contains(next) else { return nil }
+        let evidence = DutyRosterStrip.evidence(rows: store.dayRoster(next), matcher: store.matcher,
+                                                published: true, stale: false)
+        return evidence.conflicts.isDisjoint(with: evidence.telemetry) ? nil : next
+    }
+
+    private func issues(handoff: Bool, stale: Bool) -> Set<DutyAttention> {
+        var result: Set<DutyAttention> = []
+        if handoff { result.insert(.handoff) }
+        if store.pendingScheduleReview != nil { result.insert(.review) }
+        if stale { result.insert(.sync) }
+        if store.dutyNotificationIssue != nil || store.taskDeadlineLastError != nil { result.insert(.reminders) }
+        if !SigningInfo.isTestFlight, let days = SigningInfo.daysLeft, days <= 2 { result.insert(.signature) }
+        if store.settings.syncHealthWarning != nil { result.insert(.source) }
+        if store.settings.aliases.isEmpty && !store.roster.isEmpty { result.insert(.identify) }
+        if store.mySchedule.isEmpty && store.schedule.isEmpty { result.insert(.empty) }
+        if !store.unreadNewNotices.isEmpty { result.insert(.notice) }
+        return result
+    }
+
+    var body: some View {
+        let day = conflictDay
+        let stale = store.syncLooksBroken || store.settings.syncState?.isFailure == true
+        let all = issues(handoff: day != nil, stale: stale)
+        let shown = Set(DutyAttention.visible(all, expanded: expanded))
+        if shown.contains(.handoff), let day {
+            NavigationLink { DayRosterView(day: day) } label: {
+                Label("临近交班 · 接班岗位冲突，点此核对", systemImage: "exclamationmark.triangle.fill")
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .foregroundStyle(DutyInk.critical).card(tint: DutyInk.critical)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("today.handoff.conflict")
+        }
+        if shown.contains(.review) { ScheduleReviewLink() }
+        TodayAlerts(visible: shown, stale: stale, onLogin: onLogin)
+        if shown.contains(.notice) { NoticeChangeCard() }
+        if all.count > 1 {
+            Button { expanded.toggle() } label: {
+                HStack {
+                    Text(expanded ? "收起提醒" : "查看全部 \(all.count) 项提醒")
+                    Spacer()
+                    if !expanded && all.contains(.reminders) { Image(systemName: "bell.badge") }
+                    if !expanded && all.contains(.sync) { Image(systemName: "icloud.slash") }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DutyInk.link)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("today.alerts.disclosure")
+        }
+    }
+}
+
 /// 只在存在异常或尚未设置时占用首页空间。
 private struct TodayAlerts: View {
+    let visible: Set<DutyAttention>
     let stale: Bool
     @EnvironmentObject private var store: AppStore
     let onLogin: () -> Void
 
     var body: some View {
-        if !SigningInfo.isTestFlight, let days = SigningInfo.daysLeft, days <= 2 {
+        if visible.contains(.signature), !SigningInfo.isTestFlight, let days = SigningInfo.daysLeft, days <= 2 {
             Label("签名还有 \(days) 天到期：打开 LocalDevVPN，再到 SideStore 点「Refresh All」续签",
                   systemImage: "exclamationmark.triangle.fill")
                 .font(DS.Font.body)
                 .card(tint: DS.Palette.warning)
         }
-        if stale {
+        if visible.contains(.sync), stale {
             StaleSyncBanner(onLogin: onLogin)
         }
-        if let issue = store.dutyNotificationIssue ?? store.taskDeadlineLastError {
+        if visible.contains(.reminders), let issue = store.dutyNotificationIssue ?? store.taskDeadlineLastError {
             NavigationLink { DiagnosticsView() } label: {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
                     Label("提醒需要检查", systemImage: "bell.badge")
@@ -337,7 +415,7 @@ private struct TodayAlerts: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("today.notificationIssue")
         }
-        if let warning = store.settings.syncHealthWarning {
+        if visible.contains(.source), let warning = store.settings.syncHealthWarning {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
                 Label("网站可能改版了", systemImage: "exclamationmark.triangle.fill")
                     .font(DS.Font.headline)
@@ -352,7 +430,7 @@ private struct TodayAlerts: View {
             }
             .card(tint: DS.Palette.warning)
         }
-        if store.settings.aliases.isEmpty && !store.roster.isEmpty {
+        if visible.contains(.identify), store.settings.aliases.isEmpty && !store.roster.isEmpty {
             NavigationLink { WhoAmIView() } label: {
                 Label("从全员名单选择自己", systemImage: "person.crop.circle.badge.questionmark")
                     .font(DS.Font.body)
@@ -361,7 +439,7 @@ private struct TodayAlerts: View {
             }
             .buttonStyle(PressableStyle())
         }
-        if store.mySchedule.isEmpty && store.schedule.isEmpty {
+        if visible.contains(.empty), store.mySchedule.isEmpty && store.schedule.isEmpty {
             EmptyScheduleHint()
         }
     }
@@ -407,12 +485,12 @@ private struct DateHeader: View {
     @ViewBuilder private var syncLine: some View {
         if store.isSyncing {
             Label("正在同步排班", systemImage: "arrow.triangle.2.circlepath")
-        } else if store.syncLooksBroken || store.settings.syncState?.isFailure == true || store.pendingScheduleReview != nil {
-            Label(store.pendingScheduleReview == nil ? "同步待检查" : "新班表待确认", systemImage: "exclamationmark.circle")
-                .foregroundStyle(DS.Palette.warning)
+        } else if store.rosterHealth != .current {
+            Label(store.rosterHealth.title, systemImage: "calendar.badge.clock")
+                .foregroundStyle(DutyInk.review)
         } else if let sync = store.settings.lastSync {
             HStack(spacing: 3) {
-                Image(systemName: "checkmark.circle")
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(DutyInk.verified)
                 Text("排班已同步")
                 Text(sync.formatted(date: Calendar.app.isDate(sync, inSameDayAs: date) ? .omitted : .abbreviated, time: .shortened))
             }
@@ -458,7 +536,7 @@ private struct TodayPriority: View {
                     DutyHandoffView(window: window, personScope: store.myRosterName ?? store.settings.aliases.first ?? "")
                 } label: {
                     let count = store.liveTaskRecord(on: window.day)?.todo.count ?? 0
-                    tile(clock(window.end) + " 交班", count > 0 ? "仍有 \(count) 项待办" : "核对本班情况", "准备交班")
+                    tile("临近交班", count > 0 ? "仍有 \(count) 项待办" : "核对本班情况", "准备交班")
                 }
             case .upcoming(let window):
                 NavigationLink { DayRosterView(day: window.day) } label: {
@@ -479,7 +557,8 @@ private struct TodayPriority: View {
                     }
                 } else {
                     NavigationLink { DayRosterView(day: day) } label: {
-                        tile("今日岗位", "查看已发布的人员安排", "值班表")
+                        Label("今日值班表", systemImage: "list.bullet.rectangle")
+                            .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
                     }
                 }
             }
@@ -599,7 +678,8 @@ private struct TodayHero: View {
     var body: some View {
         let isOvernightCarry = activeDuty.map { $0.day != day } ?? false
         let raw = store.shift(on: day)
-        let uncertain = raw == nil && store.canSync && store.settings.syncState?.isFailure == true
+        let pending = store.pendingScheduleReview != nil || store.syncLooksBroken || store.settings.syncState?.isFailure == true
+        let uncertain = raw == nil && pending
         let display = ShiftDisplay.resolved(raw: raw, covered: !uncertain && store.isCovered(day), matcher: store.matcher)
         let overnightDisplay = isOvernightCarry
             ? ShiftDisplay.resolved(raw: activeDuty.flatMap { store.shift(on: $0.day) }, covered: true, matcher: store.matcher)
@@ -609,7 +689,7 @@ private struct TodayHero: View {
         let tomorrow = day.adding(days: 1)
         let tomorrowRaw = store.shift(on: tomorrow)
         let nextDisplay = ShiftDisplay.resolved(raw: tomorrowRaw,
-            covered: store.isCovered(tomorrow) && (tomorrowRaw != nil || store.settings.syncState?.isFailure != true),
+            covered: store.isCovered(tomorrow) && (tomorrowRaw != nil || !pending),
             matcher: store.matcher)
         let isDutyToday = raw.map { DutyWorkbench.isStandardTelemetryPost($0, matcher: store.matcher) } ?? false
         let progress = shiftProgress(raw: raw)
@@ -625,10 +705,17 @@ private struct TodayHero: View {
                         : AnyLayout(HStackLayout(spacing: DS.Space.s))
                     head {
                         VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                            Text(isOvernightCarry ? "跨日值班中" : (activeDuty == nil ? "今天" : "正在值班"))
-                                .font(DS.Font.callout)
-                                .foregroundStyle(.white.opacity(0.82))
-                            Text(heroDisplay?.name ?? (uncertain ? "排班待核实" : "待同步"))
+                            HStack(spacing: 8) {
+                                if activeDuty != nil {
+                                    Circle().fill(Color(red: 0.48, green: 0.94, blue: 0.83))
+                                        .frame(width: 7, height: 7)
+                                        .background(Circle().fill(.white.opacity(0.12)).padding(-4))
+                                }
+                                Text(isOvernightCarry ? "跨日值班中" : (activeDuty == nil ? "今天" : "正在值班"))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.9))
+                            }
+                            Text(heroDisplay?.name ?? (uncertain ? "排班待核实" : (store.settings.lastSync == nil ? "待同步" : "未发布")))
                                 .font(DS.Font.display)
                                 .foregroundStyle(.white)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -638,18 +725,19 @@ private struct TodayHero: View {
                                     .font(DS.Font.callout)
                             } else if isDutyToday {
                                 Text("今天 \(store.settings.dutyStart.text) 至明天 \(store.settings.dutyStart.text)")
-                                    .font(DS.Font.callout)
+                                    .font(DS.Font.callout.monospacedDigit())
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if typeSize < .xxLarge {
                             ShiftOrbit(symbol: heroDisplay?.symbol ?? "calendar", tint: color,
                                        fraction: progress?.fraction)
+                                .scaleEffect(0.84)
                         }
                     }
                     if let progress {
                         Text(progress.label)
-                            .font(DS.Font.headline.monospacedDigit())
+                            .font(.body.weight(.medium).monospacedDigit())
                             .foregroundStyle(.white)
                         if typeSize >= .xxLarge {
                             ProgressView(value: progress.fraction).tint(.white)
@@ -668,7 +756,13 @@ private struct TodayHero: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("today.shift.current")
 
-            TodayPriority(focus: focus, now: now, day: day)
+            // The upcoming week already has a direct shortcut to today's roster.
+            if case .schedule = focus, store.liveTaskRecord(on: day)?.todo.first == nil,
+               store.settings.todayCards.first(where: { !store.settings.hiddenTodayCards.contains($0.rawValue) }) == .week {
+                EmptyView()
+            } else {
+                TodayPriority(focus: focus, now: now, day: day)
+            }
 
             if !notes.isEmpty {
                 VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -731,7 +825,7 @@ private struct TodayHero: View {
                             Label("明天", systemImage: nextDisplay?.symbol ?? "calendar")
                                 .font(DS.Font.caption)
                                 .foregroundStyle(.white.opacity(0.8))
-                            Text(nextDisplay?.name ?? "—")
+                            Text(nextDisplay?.name ?? (pending ? "待核实" : "未发布"))
                                 .font(DS.Font.headline)
                                 .foregroundStyle(.white)
                         }
@@ -770,11 +864,11 @@ private struct TodayHero: View {
             .accessibilityIdentifier("today.shift.tomorrow")
         }
         .foregroundStyle(Color(red: 0.93, green: 0.95, blue: 0.98))
-        .padding(DS.Space.m)
+        .padding(.horizontal, DS.Space.page).padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             let shape = RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-            let dusk = Color(light: 0x243E7C, dark: 0x192C59)
+            let dusk = Color(light: 0x214581, dark: 0x1E3C6C)
             let midnight = Color(light: 0x101F40, dark: 0x0D152B)
             shape.fill(LinearGradient(colors: [dusk, midnight],
                                       startPoint: .topTrailing, endPoint: .bottomLeading))
@@ -783,8 +877,8 @@ private struct TodayHero: View {
                                               center: .topTrailing, startRadius: 4, endRadius: 250))
                 }
                 .overlay(alignment: .topTrailing) {
-                    DutyHorizon().frame(height: 124).opacity(0.29)
-                        .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
+                    DutyLimb().opacity(typeSize.isAccessibilitySize ? 0.25 : 0.88)
+                        .allowsHitTesting(false)
                 }
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(.white.opacity(0.15), lineWidth: 0.75))
@@ -1082,7 +1176,7 @@ private struct NoticeChangeCard: View {
                 }
                 .font(.caption2.weight(.bold))
                 .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .frame(minWidth: 44, minHeight: 44)
                 .tint(.orange)
                 .accessibilityLabel("将新公告标为已读")
             }
@@ -1537,6 +1631,7 @@ private struct ScheduleReviewView: View {
     var body: some View {
         List {
             if store.pendingScheduleReview?.id == review.id {
+                ScheduleImpactSection(review: review)
                 Section("当前班表 → 网站最新排班") {
                     ForEach(review.changes, id: \.day) { change in
                         VStack(alignment: .leading, spacing: 5) {
