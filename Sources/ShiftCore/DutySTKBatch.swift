@@ -67,10 +67,21 @@ enum DutySTKBatch {
            key.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) { return key }
         return nil
     }
+    /// TLE Alpha-5 encodes the first two decimal digits, omitting I and O.
+    /// Keep source IDs unchanged for display and only normalize comparison keys.
+    static func decimalID(_ raw: String) -> String {
+        let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ")
+        if raw.count == 5, let first = raw.first, let code = alphabet.firstIndex(of:first),
+           raw.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) {
+            return String(code + 10) + raw.dropFirst()
+        }
+        return raw
+    }
+
     static func equivalent(_ a: String,_ b: String) -> Bool {
         if a.caseInsensitiveCompare(b) == .orderedSame { return true }
         let left = catalogID(a), right = catalogID(b)
-        if let left, let right { return left == right }
+        if let left, let right { return decimalID(left) == decimalID(right) }
         if let base = b.range(of:" · ",options:.backwards), right != nil {
             return String(b[..<base.lowerBound]).caseInsensitiveCompare(a) == .orderedSame
         }

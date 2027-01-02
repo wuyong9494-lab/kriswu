@@ -68,7 +68,9 @@ struct DutyAuditArchiveView: View {
                                         .font(.footnote.monospacedDigit())
                                 }
                             }
-                            Button("删除此批次摘要",role:.destructive) { removal = log.id }
+                            if catalogID == nil {
+                                Button("删除此批次摘要",role:.destructive) { removal = log.id }
+                            }
                         } label: {
                             VStack(alignment:.leading,spacing:5) {
                                 Text(log.created.formatted(date:.abbreviated,time:.standard)).font(.headline)
@@ -79,7 +81,7 @@ struct DutyAuditArchiveView: View {
                     }
                 } footer: {
                     Text(catalogID == nil ? "只保存版本、批次指标与已核对的目录编号。无原文件、站点或坐标。" :
-                         "这里显示包含该编号的批次。统计值汇总整批，不代表单星精度。")
+                         "仅统计本星已计算的组。各批次使用的轨道、参考系与约束可能不同。")
                 }
             }.appList().navigationTitle("对账历史").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("完成") { dismiss() } } }
@@ -99,7 +101,7 @@ struct DutyAuditArchiveView: View {
     private func reload() {
         do {
             let all = try DutyAuditArchive.read(store)
-            if let catalogID { list = all.filter { $0.catalogIDs.contains(catalogID) } } else { list = all }
+            if let catalogID { list = all.compactMap { $0.forObject(catalogID) } } else { list = all }
             message = nil
         } catch { message = error.localizedDescription }
     }

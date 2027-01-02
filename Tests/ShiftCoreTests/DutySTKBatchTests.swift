@@ -58,6 +58,11 @@ final class DutySTKBatchTests: XCTestCase {
     func testOnlyUniqueIdentitiesResolveAndManualMismatchStaysFlagged() throws {
         XCTAssertEqual(B.catalogID(" NORAD 42 "), "00042")
         XCTAssertEqual(B.catalogID("Flight B · a1234"), "A1234")
+        XCTAssertTrue(B.equivalent("101234",b))
+        XCTAssertTrue(B.equivalent("J0000","180000"))
+        XCTAssertTrue(B.equivalent("P0000","230000"))
+        XCTAssertTrue(B.equivalent("Z9999","339999"))
+        XCTAssertFalse(B.equivalent("O1234","231234"))
         for label in ["0","I1234","O1234","42A","-22","0000000001","x · 123-extra"] {
             XCTAssertNil(B.catalogID(label))
         }
@@ -281,6 +286,15 @@ final class DutySTKBatchTests: XCTestCase {
         XCTAssertEqual(saved.passed,1)
         XCTAssertEqual(saved.skipped,1)
         XCTAssertEqual(saved.catalogIDs,["00042","A1234"])
+        let one = try XCTUnwrap(saved.forObject("42"))
+        XCTAssertEqual(one.total,2)
+        XCTAssertEqual(one.passed,0)
+        XCTAssertEqual(one.metrics.first { $0.name == S.Metric.x.rawValue }?.rms ?? -1,3,accuracy:1e-10)
+        let two = try XCTUnwrap(saved.forObject("101234"))
+        XCTAssertEqual(two.total,1)
+        XCTAssertEqual(two.passed,1)
+        XCTAssertEqual(two.metrics.first { $0.name == S.Metric.x.rawValue }?.rms,0)
+        XCTAssertNil(saved.forObject("99999"))
         let x = try XCTUnwrap(saved.metrics.first { $0.name == S.Metric.x.rawValue })
         XCTAssertEqual(x.count,3)
         XCTAssertEqual(x.failed,1)

@@ -95,7 +95,11 @@ extension DutySTKBatch {
         let total, passed, skipped, missing, extra: Int
         let catalogIDs: [String]
         let metrics: [Statistic]
-        init(_ output: Output, version: String, date: Date = Date()) {
+        private let objects: [History]?
+        func forObject(_ key: String) -> History? {
+            objects?.first { row in row.catalogIDs.contains { equivalent($0,key) } }
+        }
+        init(_ output: Output, version: String, date: Date = Date(), includeObjects: Bool = true) {
             id = output.id
             created = date
             self.version = version
@@ -106,6 +110,13 @@ extension DutySTKBatch {
             extra = output.entries.reduce(0) { $0+($1.result?.extra ?? 0) }
             let matches = output.entries.compactMap { e in e.result != nil ? catalogID(e.name) : nil }
             catalogIDs = Array(Set(matches)).sorted()
+            if includeObjects {
+                let resolved = output.entries.filter { $0.result != nil && catalogID($0.name) != nil }
+                let groups = Dictionary(grouping:resolved) { decimalID(catalogID($0.name) ?? "") }
+                objects = groups.keys.sorted().map { key in
+                    History(Output(entries:groups[key] ?? []),version:version,date:date,includeObjects:false)
+                }
+            } else { objects = nil }
             let grouped = Dictionary(grouping:output.entries.flatMap { $0.result?.summary ?? [] },by:\.metric)
             metrics = S.Metric.allCases.compactMap { metric in
                 guard let records = grouped[metric] else { return nil }
