@@ -147,17 +147,19 @@ def crash_summary(asc, app, number):
     if not build or not re.fullmatch(r"[A-Za-z0-9-]+", build["id"]):
         raise FlightError("No unique iOS testing build for crash summaries.")
     page = asc("GET", f"/v1/apps/{app}/betaFeedbackCrashSubmissions?filter[build]={build['id']}"
-               "&fields[betaFeedbackCrashSubmissions]=build&sort=-createdDate&limit=5")
+               "&fields[betaFeedbackCrashSubmissions]=build&include=build&fields[builds]=version&sort=-createdDate&limit=5")
     entries = page["data"]
     print(f"TestFlight crash feedback for {VERSION} ({number}): {len(entries)} in newest five.")
     for item in entries[:5]:
-        if item["relationships"]["build"]["data"]["id"] != build["id"]:
+        if ((item.get("relationships",{}).get("build",{}).get("data") or {}).get("id")
+                != build["id"]):
             raise FlightError("Unexpected crash build association.")
         if not re.fullmatch(r"[A-Za-z0-9-]+", item["id"]):
             raise FlightError("Invalid crash submission.")
         path = f"/v1/betaFeedbackCrashSubmissions/{item['id']}/crashLog?fields[betaCrashLogs]=logText"
         try:
-            log = asc("GET", path)["data"]["attributes"]["logText"]
+            data = asc("GET", path).get("data") or {}
+            log = data.get("attributes",{}).get("logText")
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
