@@ -20,7 +20,9 @@ struct DutyOrbitLayerSheet: View {
         case .free: return true
         case .chase: return frame.vehicles.first(where: { $0.palette == 0 })?.forward != nil
         case .nadir: return frame.focus != nil
-        case .sensor, .observer: return frame.visibleFromTarget
+        case .observer: return frame.visibleFromTarget
+        case .sensor: return frame.payloadAim != nil
+        case .payload: return frame.projection?.center != nil && layers.showImaging
         case .constellation: return frame.tracks.count > 1
         case .site: return frame.targetPoint != nil
         }
@@ -30,7 +32,7 @@ struct DutyOrbitLayerSheet: View {
         Section {
             LazyVGrid(columns:[GridItem(.adaptive(minimum:90),spacing:8)], spacing:8) {
                 ForEach(DutyOrbitLayers.Camera.allCases, id: \.rawValue) { camera in
-                    button(camera)
+                    if camera != .payload || frame.replay != nil { button(camera) }
                 }
             }.listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0))
                 .listRowBackground(Color.clear)
@@ -185,12 +187,15 @@ struct DutyOrbitReplayControls: View {
     @Binding var playing: Bool
     @Binding var speed: Int
     @Binding var reverse: Bool
+    @Binding var layers: DutyOrbitLayers
+    let scene: Bool
+    let aim: (DutyOrbitLayers.Camera) -> Void
     let toggle: () -> Void
     let close: () -> Void
 
     private var row: DutyImaging.Candidate { replay.candidate }
-    private var start: Date { replay.window.start }
-    private var duration: Double { max(0, replay.window.end.timeIntervalSince(start)) }
+    private var start: Date { replay.interval.lowerBound }
+    private var duration: Double { max(0, replay.interval.upperBound.timeIntervalSince(start)) }
     private var offset: Double { max(0, min(duration, clock.date.timeIntervalSince(start))) }
 
     private func position(_ value: Double) {
@@ -200,16 +205,15 @@ struct DutyOrbitReplayControls: View {
 
     private var angles: some View {
         Group {
-            if let track = frame.track, track.id == row.track,
-               let sample = DutyImaging.geometry(track: track, target: row.target.point, at: clock.date) {
+            if let sample = frame.projection?.requirement {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
-                        Text(sample.rollText).foregroundStyle(DS.Palette.accent)
+                        Text("需求 " + sample.rollText).foregroundStyle(DS.Palette.accent)
                         Text(sample.pitchText)
                         Text(String(format: "%.1f km", sample.range))
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(sample.rollText).foregroundStyle(DS.Palette.accent)
+                        Text("需求 " + sample.rollText).foregroundStyle(DS.Palette.accent)
                         Text(sample.pitchText)
                         Text(String(format: "斜距 %.1f km", sample.range))
                     }
@@ -217,6 +221,123 @@ struct DutyOrbitReplayControls: View {
             } else {
                 Text("该时刻无有效指向解").font(.subheadline).foregroundStyle(DS.Palette.warning)
             }
+        }
+    }
+
+    private var payloadMenu: some View {
+        Menu {
+            if scene {
+                Section("视角") {
+                    camera(.payload, available:frame.projection?.center != nil)
+                    camera(.sensor, available:frame.payloadAim != nil)
+                    camera(.site, available:frame.targetPoint != nil)
+                    camera(.nadir, available:frame.focus != nil)
+                }
+            }
+            if replay.attitude != nil {
+                Picker("光轴来源",selection:$layers.useAttitude) {
+                    Text("导入姿态 / 光轴").tag(true)
+                    Text("几何指向估算").tag(false)
+                }.pickerStyle(.inline)
+                if let sample = nearestRecord {
+                    Button("定位最近姿态记录") { playing = false; clock.seek(sample) }
+                }
+            }
+            if let strip = row.swath, strip.start < strip.end {
+                Section("推扫时段") {
+                    Button("定位起扫") { playing = false; clock.seek(strip.start) }
+                    Button("定位终扫") { playing = false; clock.seek(strip.end) }
+                }
+            }
+            Button {
+                layers.showImaging.toggle()
+                if !layers.showImaging && layers.camera == .payload { aim(.site) }
+            } label: {
+                Label(layers.showImaging ? "隐藏成像投影" : "显示成像投影",
+                      systemImage:layers.showImaging ? "eye.slash" : "eye")
+            }.accessibilityIdentifier("duty.world.payload.visibility")
+        } label: {
+            HStack(spacing:4) {
+                Image(systemName:"viewfinder")
+                Text("载荷")
+            }
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal,9).frame(minHeight:44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("载荷视角与投影")
+        .accessibilityIdentifier("duty.world.payload")
+    }
+
+    private var nearestRecord: Date? {
+        guard let samples = replay.attitude?.records[row.track] else { return nil }
+        var lo = 0, hi = samples.count
+        while lo < hi {
+            let mid = (lo+hi)/2
+            if samples[mid].time < clock.date { lo = mid+1 } else { hi = mid }
+        }
+        let dates = [lo-1,lo].compactMap { i -> Date? in
+            guard samples.indices.contains(i), replay.interval.contains(samples[i].time) else { return nil }
+            return samples[i].time
+        }
+        return dates.min { abs($0.timeIntervalSince(clock.date)) < abs($1.timeIntervalSince(clock.date)) }
+    }
+
+    private func camera(_ option: DutyOrbitLayers.Camera, available: Bool) -> some View {
+        Button {
+            if option == .payload || option == .sensor { layers.showImaging = true }
+            aim(option)
+        } label: {
+            Label(option.rawValue,systemImage:option == layers.camera ? "checkmark" : option.symbol)
+        }
+        .disabled(!available)
+        .accessibilityIdentifier("duty.world.payload." + option.code)
+    }
+
+    private var status: String {
+        if !frame.layers.showImaging { return "成像投影已隐藏" }
+        if let view = frame.projection {
+            let source = view.limit == .gap ? "导入文件" : view.source.rawValue
+            return source + " · " + frame.payloadStatus
+        }
+        return frame.payloadStatus
+    }
+
+    @ViewBuilder private var details: some View {
+        if let view = frame.projection {
+            DisclosureGroup("指向与地面投影") {
+                VStack(alignment:.leading,spacing:6) {
+                    if view.imported, let gap = view.interval {
+                        Text(gap == 0 ? "姿态原始采样" : String(format:"姿态球面插值 · 样本间隔 %.3f 秒",gap))
+                    }
+                    if view.source != .tracking, let label = frame.angleLabel {
+                        Text(view.source.rawValue + " · " + label)
+                    }
+                    if let center = view.center {
+                        Text("光轴落点 " + center.orbitLabel)
+                        let delta = DutySurfaceSurvey.leg(row.target.point,center)
+                        Text(String(format:"距目标 %@%.3f km",delta.approximate ? "约 " : "",delta.distance))
+                    }
+                    if let strip = row.swath, strip.start < strip.end {
+                        let seconds = strip.end.timeIntervalSince(strip.start)
+                        let progress = max(0,min(seconds,clock.date.timeIntervalSince(strip.start)))
+                        ProgressView(value:progress,total:seconds)
+                            .accessibilityLabel("候选推扫时段进度")
+                        Text(String(format:"候选推扫 %.2f / %.2f 秒",progress,seconds))
+                    }
+                    Text(String(format:"WGS84 参考面 · 目标椭球高 %.1f m · 未计入地形遮挡",row.target.point.altitude*1000))
+                    if view.imported {
+                        Text(view.line ? "黄色为当前导入指向。推扫线按传感器 +X 投影，未推断实际开机时段。" :
+                                         "黄色为导入光轴的几何投影，视场判定仅针对目标中心。")
+                    } else if row.swath != nil {
+                        Text("青色为候选范围，绿色为当前投影。推扫按固定侧摆与俯仰估算。")
+                    }
+                }
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .accessibilityIdentifier("duty.world.payload.details")
         }
     }
 
@@ -265,11 +386,15 @@ struct DutyOrbitReplayControls: View {
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer()
+                payloadMenu
                 Button(action: close) {
                     Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
                 }.accessibilityLabel("退出回放").accessibilityIdentifier("duty.globe.replay.close")
             }
             angles
+            Text(status).font(.caption.monospacedDigit())
+                .foregroundStyle(frame.projection?.limit != nil ? DS.Palette.warning : DS.Palette.accent)
+                .accessibilityIdentifier("duty.world.payload.status")
             if replay.wholePass {
                 let active = clock.date >= row.window.start && clock.date <= row.window.end
                 Text(active ? "处于成像候选窗口" : "可见，当前在成像候选窗口外")
@@ -284,14 +409,13 @@ struct DutyOrbitReplayControls: View {
                 Spacer()
                 Text(String(format: "%.1f / %.1f 秒", offset, duration))
                 Spacer()
-                Text(replay.window.end, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
+                Text(replay.interval.upperBound, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             ViewThatFits(in: .horizontal) {
                 HStack { transport }
                 VStack(alignment: .leading) { transport }
             }.font(.subheadline.weight(.medium))
-            Text(row.swath == nil ? "几何指向需求 · 无有效载荷条带" : frame.layers.showImaging ? "青色为候选时刻对应的单景或推扫估算范围，角度为当前时刻所需指向" : "成像范围已隐藏，角度为当前时刻所需指向")
-                .font(.caption).foregroundStyle(.secondary)
+            details
         }
     }
 }

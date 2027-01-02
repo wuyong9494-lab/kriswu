@@ -111,13 +111,19 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
                     line.stroke()
                 }
             }
-            if let replay = source.snapshot.replay, source.snapshot.layers.showImaging,
-               let focus = source.snapshot.focus {
+            if source.snapshot.layers.showImaging, let frame = source.snapshot.projection,
+               let center = frame.center, let focus = source.snapshot.focus {
                 let beam = UIBezierPath()
                 beam.lineWidth = 2
-                append(DutySurfaceSurvey.arc(focus, replay.candidate.target.point), to: beam)
-                UIColor.cyan.setStroke()
+                append(DutySurfaceSurvey.arc(focus, center), to: beam)
+                source.snapshot.payloadTint.setStroke()
                 beam.stroke()
+                if frame.hasFrame {
+                    let path = UIBezierPath()
+                    path.lineWidth = 3
+                    append(frame.path,to:path)
+                    path.stroke()
+                }
             }
             for path in paths.strokes { drawPath(path) }
             var reserved: [CGRect] = []

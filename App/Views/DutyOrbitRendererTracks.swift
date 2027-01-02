@@ -49,6 +49,7 @@ struct DutyGlobeFrame {
     let layers: DutyOrbitLayers
     let survey: DutyOrbitSurvey
     let replay: DutyOrbitReplay?
+    let projection: DutyWorldFootprint?
     let targetPoint: DutyGlobe.Point?
 
     init(data: DutyGlobe.Dataset, name: String, date: Date, minimum: Double,
@@ -74,6 +75,12 @@ struct DutyGlobeFrame {
         }
         let position = vehicles.first { $0.id == name }?.point
         focus = position
+        if let track, let replay, position != nil {
+            projection = DutyWorldFootprint.project(replay.candidate,track:track,at:date,
+                                                     attitude:layers.useAttitude ? replay.attitude : nil)
+        } else {
+            projection = nil
+        }
         contacts = data.stations.map { station in
             let elevation = position?.elevation(at: station.point)
             return Contact(station: station, elevation: elevation, visible: elevation.map { $0 >= minimum } ?? false)

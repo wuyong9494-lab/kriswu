@@ -230,7 +230,7 @@ private struct ImagingAttitudeImport: View {
                 Text(DutyImagingAttitude.vectorHeader).monospaced().textSelection(.enabled)
                 Text("地固系光轴单位向量，指向地面。")
                 Text(DutyImagingAttitude.rotationHeader).monospaced().textSelection(.enabled)
-                Text("单位四元数按 xyzw 排列。由传感器系主动旋转至地固系，光轴沿 +Z。相邻记录间隔不超过 10 秒才对光轴作球面插值。")
+                Text("单位四元数按 xyzw 排列，由传感器系主动旋转至地固系。光轴沿 +Z，探测器横轴沿 +X。相邻记录间隔不超过 10 秒才作球面插值。")
             }.font(.footnote)
         } header: { Text("独立指向核验") }
         .fileImporter(isPresented:$importing,allowedContentTypes:[.commaSeparatedText,.data]) { result in

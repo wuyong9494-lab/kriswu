@@ -8,6 +8,7 @@ struct DutyCloudCoverPanel: View {
     var imaging = false
     var region: DutyImagingRegion? = nil
     var swath: DutyImagingSwath? = nil
+    var connectTimeline: ((DutyCloudCover.Snapshot?) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var account = AppAccountManager.shared
@@ -21,7 +22,7 @@ struct DutyCloudCoverPanel: View {
                 } else if let query = DutyCloudCover.Query(point) {
                     // A different rounded location requires its own consent.
                     CloudPointContent(query: query, selection: selection, windows: windows, imaging: imaging,
-                                      region: region, swath: swath).id(query)
+                                      region: region, swath: swath,connectTimeline:connectTimeline).id(query)
                 } else {
                     Label("请先选择有效的地面坐标", systemImage: "mappin.slash")
                 }
@@ -51,6 +52,7 @@ private struct CloudPointContent: View {
     let imaging: Bool
     let region: DutyImagingRegion?
     let swath: DutyImagingSwath?
+    let connectTimeline: ((DutyCloudCover.Snapshot?) -> Void)?
     @State private var order = 0
     @Environment(\.scenePhase) private var phase
     @State private var consent = false
@@ -82,6 +84,11 @@ private struct CloudPointContent: View {
                 if let snapshot {
                     forecasts(snapshot)
                     readings(snapshot)
+                    if let connectTimeline {
+                        Button("用于本次窗口时间轴") { connectTimeline(snapshot) }
+                            .disabled(snapshot.age(at:now) != .fresh || AppAccountManager.shared.isExternalRestricted)
+                            .accessibilityIdentifier("duty.cloud.linkTimeline")
+                    }
                 }
                 Section {
                     if let issue {
@@ -104,7 +111,7 @@ private struct CloudPointContent: View {
                         }
                         .accessibilityIdentifier("duty.cloud.refresh")
                     }
-                    Button("停止查询并清除结果", role: .destructive) { stop() }
+                    Button("停止查询并清除结果", role: .destructive) { connectTimeline?(nil); stop() }
                 } footer: {
                     Text("前台显示本页时每 15 分钟刷新一次，两次请求至少间隔 1 分钟。关闭后停止查询。")
                 }

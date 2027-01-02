@@ -11,6 +11,7 @@ struct DutyImagingDetail: View {
     let replay: (String, DutyGlobe.Station, Date, DutyOrbitReplay) -> Void
     @State private var offset: Double?
     @State private var weather = false
+    @State private var linkedWeather: DutyCloudCover.Snapshot?
     @State private var curve: [Geometry?] = []
     @State private var metric = Curve.roll
     @State private var wholePass = false
@@ -62,6 +63,12 @@ struct DutyImagingDetail: View {
                 heading(frame)
                 opportunity
                 timeControls
+                DutyExposureTimeline(row:row,track:track,report:report,wholePass:wholePass,
+                                     instant:instant,weather:$linkedWeather,
+                                     canExport:!source.contains("模拟") && !source.contains("示例")) { time in
+                    playing = false
+                    offset = min(span,max(0,time.timeIntervalSince(range.start)))
+                }
                 if let frame {
                     metrics(frame)
                 }
@@ -73,7 +80,7 @@ struct DutyImagingDetail: View {
         .background(AppBackground())
         .navigationTitle("成像几何").navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            Button { replay(row.track, row.target, instant, DutyOrbitReplay(candidate: row, region: report.region, wholePass: wholePass)) } label: {
+            Button { replay(row.track, row.target, instant, DutyOrbitReplay(candidate: row, region: report.region, wholePass: wholePass, attitude: report.attitude)) } label: {
                 Label("在地球回看此刻", systemImage: "globe.asia.australia.fill")
             }
             .buttonStyle(.primaryWide).disabled(frame == nil)
@@ -83,7 +90,8 @@ struct DutyImagingDetail: View {
         }
         .sheet(isPresented: $weather) {
             DutyCloudCoverPanel(point: row.target.point, selection: instant, windows: comparable, imaging: true,
-                                region: report.region, swath: row.swath)
+                                region: report.region, swath: row.swath,
+                                connectTimeline:{ linkedWeather = $0 })
         }
         .task(id: wholePass) {
             curve = (0...96).map { i in
@@ -171,9 +179,9 @@ struct DutyImagingDetail: View {
                 Text(metric.rawValue + " " + angle(metric.value(frame)))
                     .font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(DS.Palette.info)
             }
-            ImagingRollCurve(samples: curve.map { $0.map(metric.value) }, fraction: position/span,
-                             first: row.window.start.timeIntervalSince(range.start)/span,
-                             last: row.window.end.timeIntervalSince(range.start)/span)
+            ImagingRollCurve(samples: curve.map { $0.map(metric.value) }, fraction: position/max(span,1e-9),
+                             first: row.window.start.timeIntervalSince(range.start)/max(span,1e-9),
+                             last: row.window.end.timeIntervalSince(range.start)/max(span,1e-9))
                 .frame(height: 80).padding(.top, 6)
             Slider(value: Binding(get: { position }, set: { playing = false; offset = $0 }), in: 0...span)
                 .accessibilityLabel("查看过境时刻")
@@ -210,7 +218,7 @@ struct DutyImagingDetail: View {
             LabeledContent("轨道高度", value: String(format: "%.2f km", frame.satellite.altitude))
             LabeledContent("目标椭球高", value: String(format: "%.3f m", row.target.point.altitude * 1000))
             if report.usedElevationGrid {
-                Text("本地 EPSG:4979 网格双线性插值。未计算地形遮挡。")
+                Text("本地 EPSG:4979 网格双线性插值。遮挡采样见约束时间轴。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             LabeledContent("目标入射角", value: angle(frame.incidence))
@@ -265,7 +273,7 @@ struct DutyImagingDetail: View {
             if track.simulation == nil && !track.isOEM {
                 Text("轨道只有位置，沿轨方向根据相邻位置估算，受采样间隔影响。")
             }
-            Text("机会窗口按理论几何筛选，安装偏置按角度差近似。指向与地形仅在提供数据时独立核验候选时刻，不改变窗口。未接入任务指令。时刻的小数位用于核对，实际精度受轨道和模型限制。")
+            Text("几何窗口按已设条件求解，安装偏置按角度差近似。光轴和地形独立采样，不改变窗口边界。时间小数位用于核对，实际精度取决于轨道和模型。")
         }.font(.footnote).foregroundStyle(.secondary)
     }
 }

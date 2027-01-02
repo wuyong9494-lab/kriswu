@@ -24,6 +24,10 @@ struct DutyImagingView: View {
     let replay: (String, DutyGlobe.Station, Date, DutyOrbitReplay) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: AppStore
+    @ObservedObject private var account = AppAccountManager.shared
+    @State private var studies = false
+    @State private var restoredSpan: ClosedRange<Date>?
     @State private var scope: DutyImagingScope
     @State private var fleet: Set<String>
     @State private var start: Date
@@ -80,6 +84,8 @@ struct DutyImagingView: View {
 
     private var span: ClosedRange<Date>? {
         if days == 0 && useUTC {
+            if let stored = restoredSpan, DutySTK.stamp(stored.lowerBound) == utcStart,
+               DutySTK.stamp(stored.upperBound) == utcEnd { return stored }
             var parser = DutySTK.Time()
             guard let a = parser.parse(utcStart.trimmingCharacters(in: .whitespaces)),
                   let b = parser.parse(utcEnd.trimmingCharacters(in: .whitespaces)), b > a,
@@ -89,6 +95,12 @@ struct DutyImagingView: View {
         let last = days == 0 ? end : start.addingTimeInterval(Double(days) * 86_400)
         guard last > start, last.timeIntervalSince(start) <= 604_800 else { return nil }
         return start...last
+    }
+
+    private var libraryOwner: String? {
+        guard !account.isExternalRestricted, !source.contains("模拟"), !source.contains("示例"),
+              !source.contains("演示"), !data.tracks.contains(where:{ $0.simulation != nil }) else { return nil }
+        return DutyPlannerDrafts.scope(store)
     }
 
     var body: some View {
@@ -110,7 +122,12 @@ struct DutyImagingView: View {
                     Button("关闭") { request = nil; dismiss() }
                         .accessibilityIdentifier("duty.imaging.close")
                 }
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    if libraryOwner != nil {
+                        Button { editing = false; studies = true } label: {
+                            Label("分析记录",systemImage:"clock.arrow.circlepath")
+                        }.disabled(request != nil).accessibilityIdentifier("duty.study.open")
+                    }
                     if report != nil {
                         Button("改条件") { report = nil }
                             .accessibilityIdentifier("duty.imaging.edit")
@@ -122,6 +139,13 @@ struct DutyImagingView: View {
             }
         }
         .privacySensitive()
+        .sheet(isPresented:$studies) {
+            if let owner = libraryOwner {
+                DutyStudyView(owner:owner,tracks:data.tracks,scope:scope,attitude:attitude,shared:shared,
+                              sensors:sensors,report:report,restore:restore)
+                    .id(owner)
+            } else { Text("当前身份无法查看记录。").onAppear { studies = false } }
+        }
         .sheet(isPresented: $editor) {
             DutyImagingTargets(initial: scope, stations: data.stations) { updated in
                 scope = updated
@@ -150,7 +174,7 @@ struct DutyImagingView: View {
                     VStack(alignment:.leading,spacing:14) {
                         limits
                         sensorCard
-                        Text("按所选条件估算几何窗口。实际光轴和地形仅核对候选时刻，不改变窗口边界。")
+                        Text("按所选条件估算几何窗口。可在详情中按时间核验光轴与地形。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }.frame(maxWidth:.infinity)
                 }
@@ -360,6 +384,35 @@ struct DutyImagingView: View {
                 }
             }.font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading).card()
         }.buttonStyle(.plain).accessibilityIdentifier("duty.imaging.sensors")
+    }
+
+    private func restore(_ study:DutyStudy,_ recipe:DutyStudy.Recipe) {
+        guard libraryOwner != nil, request == nil else { return }
+        let l = study.limits
+        scope = .init(points:recipe.points,region:recipe.region,
+                      elevation:study.terrain == nil ? nil : scope.elevation,route:recipe.route)
+        if study.attitude == nil { attitude = nil }
+        fleet = recipe.names
+        sensors = recipe.profiles
+        shared = study.shared
+        start = study.start
+        end = study.end
+        restoredSpan = start...end
+        days = 0
+        useUTC = true
+        utcStart = DutySTK.stamp(start)
+        utcEnd = DutySTK.stamp(end)
+        roll = l.left
+        right = l.right
+        linked = l.right == l.left
+        pitch = l.pitch
+        testSun = l.sun > -90
+        sun = testSun ? l.sun : 0
+        duration = l.duration > 0 ? String(l.duration) : ""
+        settle = l.settle > 0 ? String(l.settle) : ""
+        ceiling = l.maxGSD.map { String($0) } ?? ""
+        error = nil
+        report = nil
     }
 
     private func calculate(_ id: UUID) async {

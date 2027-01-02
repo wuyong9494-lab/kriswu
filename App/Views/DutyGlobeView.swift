@@ -260,7 +260,7 @@ private struct DutyGlobeExplorer: View {
         let leastMap = min(height * 0.52, mapVisible ? 302 : 260)
         let maximum = max(140, height - leastMap)
         if survey.active { return min(maximum, textSize >= .xxLarge ? 290 : 211) }
-        if replay != nil { return min(maximum, textSize >= .xxLarge ? 390 : 310) }
+        if replay != nil { return min(maximum, textSize >= .xxLarge ? 400 : 330) }
         if expanded { return min(maximum, showingTimeline ? 150 : 98) }
         if trayOpen { return min(maximum, height * 0.6) }
         if showingTimeline { return maximum }
@@ -281,7 +281,9 @@ private struct DutyGlobeExplorer: View {
                     } else if let replay {
                         if let target { selection(target) }
                         DutyOrbitReplayControls(frame: frame, replay: replay, clock: $clock, playing: $playing,
-                                                speed: $replaySpeed, reverse: $reverse, toggle: togglePlayback, close: closeReplay)
+                                                speed: $replaySpeed, reverse: $reverse, layers: $layers,
+                                                scene: !mapVisible && !flat && DutyGlobeCanvas.hasGPU,
+                                                aim: aim, toggle: togglePlayback, close: closeReplay)
                     } else if expanded {
                         if !data.tracks.isEmpty {
                             timeline(frame, full: true)
@@ -673,10 +675,14 @@ private struct DutyGlobeExplorer: View {
                 replaySpeed = 1
                 reverse = false
                 replay = result
+                layers.useAttitude = result.attitude != nil
                 if time < result.candidate.window.start || time > result.candidate.window.end {
                     replay?.wholePass = true
                 }
-                if !flat && !mapVisible { layers.camera = .site }
+                if !flat && !mapVisible && DutyGlobeCanvas.hasGPU {
+                    let valid = !layers.useAttitude || result.attitude?.axis(id,at:time) != nil
+                    aim(valid && result.candidate.swath != nil ? .payload : .site)
+                }
             }
         case .sky:
             DutySkyView(data: data, source: source, date: clock.date, target: target, selected: selected, minimum: minimum) { name, site, date in
@@ -798,8 +804,8 @@ private struct DutyGlobeExplorer: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .overlay {
-            if !mapVisible, !flat, layers.camera == .sensor, frame.visibleFromTarget {
-                DutyWorldFinder(frame:frame)
+            if !mapVisible, !flat, layers.camera == .sensor, frame.payloadAim != nil, DutyGlobeCanvas.hasGPU {
+                DutyWorldFinder()
             }
         }
         .overlay(alignment: .topLeading) { provenance(frame) }
@@ -1068,6 +1074,10 @@ private struct DutyGlobeExplorer: View {
 
     private func closeReplay() {
         playing = false
+        if replay != nil && (layers.camera == .payload || layers.camera == .sensor) {
+            aim(.site)
+        }
+        layers.useAttitude = false
         replay = nil
     }
 
@@ -1214,7 +1224,7 @@ private struct DutyGlobeExplorer: View {
         if playing { playing = false; return }
         let bounds: ClosedRange<Date>
         if let replay {
-            bounds = replay.window.start...replay.window.end
+            bounds = replay.interval
         } else if let track = data.tracks.first(where: { $0.id == selected }), track.simulation == nil {
             let segments = track.orbitIntervals.filter { $0.upperBound > $0.lowerBound }
             guard let first = segments.first, let last = segments.last else {

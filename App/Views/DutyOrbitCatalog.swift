@@ -136,6 +136,7 @@ struct DutyOrbitCatalog: View {
         .sheet(item: $detail) { item in
             NavigationStack {
                 List {
+                    if let data { comparisonLink(data, only:item) }
                     DutyJilinProfile(item:item,profile:profiles[item.id],entries:entries,view:view,
                                      versions:versions,time:start,table:orientation,
                                      stations:target.map { [$0]+stations } ?? stations,isPublic:isPublic)
@@ -283,6 +284,14 @@ struct DutyOrbitCatalog: View {
         }
     }
 
+    private func comparisonLink(_ snapshot: Snapshot, only entry: Entry? = nil) -> some View {
+        DutyEphemerisChangeLink(current:snapshot,versions:versions,origin:origin,
+                                selection:entry.map { Set([$0.id]) } ?? selected,
+                                initialStart:start,stations:target.map { [$0]+stations } ?? stations,
+                                table:orientation,single:entry != nil)
+            .disabled(loading)
+    }
+
     private func controls(_ snapshot: Snapshot) -> some View {
         Section {
             DatePicker("预报起点", selection: $start)
@@ -291,6 +300,7 @@ struct DutyOrbitCatalog: View {
                 Label(comparison, systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             }
+            comparisonLink(snapshot)
             Button { showingCoverage = true } label: {
                 Label("全球覆盖与重访 · \(selected.count) 颗",systemImage:"globe.asia.australia.fill")
             }.disabled(loading || selected.isEmpty || invalidSelection).accessibilityIdentifier("duty.catalog.coverage")
@@ -382,18 +392,22 @@ struct DutyOrbitCatalog: View {
         versions = snapshots
     }
 
+    nonisolated static func readBytes(_ url: URL) throws -> Data {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard url.isFileURL, try url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true else {
+            throw DutySatelliteCatalog.Issue.invalid
+        }
+        let handle = try FileHandle(forReadingFrom:url)
+        defer { try? handle.close() }
+        return try handle.read(upToCount:DutySatelliteCatalog.maximumBytes + 1) ?? Data()
+    }
+
     private func readFile(_ url: URL) async {
         defer { pending = nil }
         do {
             let bytes = try await Task.detached(priority: .userInitiated) {
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                    throw DutySatelliteCatalog.Issue.invalid
-                }
-                let handle = try FileHandle(forReadingFrom: url)
-                defer { try? handle.close() }
-                return try handle.read(upToCount: DutySatelliteCatalog.maximumBytes + 1) ?? Data()
+                try Self.readBytes(url)
             }.value
             guard !Task.isCancelled else { return }
             if fileIsMetadata {

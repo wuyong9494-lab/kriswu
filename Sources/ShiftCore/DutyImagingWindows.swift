@@ -2,7 +2,7 @@ import Foundation
 
 extension DutyImaging {
     /// Geometric limits configured by the analyst. They do not assert a capability of the spacecraft.
-    struct Limits: Sendable {
+    struct Limits: Sendable, Codable, Equatable {
         let left, right, pitch, sun: Double
         var duration = 0.0
         var settle = 0.0
@@ -72,7 +72,7 @@ extension DutyImaging {
         }
 
         /// Rate of the target's unit line of sight in the local orbital frame.
-        private func rate(at date: Date) -> Double? {
+        func rate(at date: Date) -> Double? {
             let before = max(pass.start, date.addingTimeInterval(-0.05))
             let after = min(pass.end, date.addingTimeInterval(0.05))
             guard before < after, let a = frame(before), let b = frame(after) else { return nil }

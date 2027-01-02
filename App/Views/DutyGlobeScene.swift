@@ -182,6 +182,9 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         private var overlays: [DutyOrbitLine: SCNNode] = [:]
         private let surveyNodes = SCNNode()
         private let imagingRay = SCNNode()
+        private let payloadShell = SCNNode(), payloadOutline = SCNNode()
+        private var sensorRight: SIMD3<Float>?
+        private var flight: SIMD3<Float>?
         private var perspective = DutyOrbitLayers.Camera.free
         private var focus: DutyGlobeFrame.Vehicle?
         private var measuring = false
@@ -255,7 +258,9 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             fill.light?.color = UIColor(red: 0.41, green: 0.55, blue: 0.89, alpha: 1)
             fill.light?.intensity = 295
             root.addChildNode(fill)
-            for node in [orbit, trace, beams, rings, surveyNodes, imagingRay] { root.addChildNode(node) }
+            for node in [orbit, trace, beams, rings, surveyNodes, imagingRay, payloadOutline, payloadShell] {
+                root.addChildNode(node)
+            }
             camera.camera = SCNCamera()
             camera.camera?.fieldOfView = 44
             camera.camera?.zNear = 0.001
@@ -285,18 +290,21 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             enhanced = frame.layers.enhanced
             tags.enhanced = enhanced
             perspective = frame.layers.camera
-            observer = frame.targetPoint
-            lineOfSight = frame.visibleFromTarget
+            let followsAxis = perspective == .sensor || perspective == .payload
+            observer = followsAxis ? frame.payloadAim : frame.targetPoint
+            lineOfSight = followsAxis ? frame.payloadAim != nil : frame.visibleFromTarget
             eyeRange = max(3.5, (frame.vehicles.map { $0.point.radius(enhanced) }.max() ?? 1) * 3.1)
             camera.camera?.zFar = max(16,eyeRange * 2, (frame.focus?.radius(false) ?? 1) * 2)
             camera.camera?.projectionDirection = .vertical
-            camera.camera?.fieldOfView = CGFloat(frame.verticalAngle)
+            let bounds = view?.bounds.size ?? .zero
+            let aspect = bounds.height > 0 ? Double(bounds.width/bounds.height) : 1
+            camera.camera?.fieldOfView = CGFloat(frame.verticalAngle(aspect:aspect))
             cityLights(frame)
             measuring = frame.survey.active
             focus = frame.vehicles.first { $0.palette == 0 }
             weather.geometry?.firstMaterial?.transparency = CGFloat(frame.layers.opacity)
             trace.isHidden = !frame.layers.ground
-            beams.isHidden = !frame.layers.links || perspective == .sensor || perspective == .nadir
+            beams.isHidden = !frame.layers.links || followsAxis || perspective == .nadir
             rings.isHidden = !frame.layers.links
             updateOverlays(frame)
             if renderer.clouds !== lastImage {
@@ -376,12 +384,53 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             moveCamera()
         }
 
-        private func updateOverlays(_ frame: DutyGlobeFrame) {
-            if let replay = frame.replay, frame.layers.showImaging, let focus = frame.focus {
-                imagingRay.geometry = lines([[focus.vehicle(enhanced), replay.candidate.target.point.surface]], color: .cyan)
-            } else {
-                imagingRay.geometry = nil
+        private func updatePayload(_ frame: DutyGlobeFrame) {
+            sensorRight = nil
+            flight = nil
+            imagingRay.geometry = nil
+            payloadShell.geometry = nil
+            payloadOutline.geometry = nil
+            guard let view = frame.projection, let center = view.center, let focus = frame.focus else { return }
+            let forward = view.requirement.basis.forward
+            flight = SIMD3(Float(forward.y),Float(forward.z),Float(forward.x))
+            let rim = view.path.map(\.surface)
+            if view.hasFrame, view.source != .vector {
+                let left = view.line ? rim[0] : rim[(rim.count-1)/2]
+                let right = view.line ? rim[rim.count-1] : rim[0]
+                sensorRight = SIMD3(right.x-left.x,right.y-left.y,right.z-left.z)
             }
+            guard frame.layers.showImaging else { return }
+            let color = frame.payloadTint
+            payloadOutline.geometry = lines([rim],color:color)
+            guard perspective != .sensor, perspective != .observer, perspective != .nadir else { return }
+            let apex = focus.vehicle(enhanced)
+            var rays = [[apex,center.surface]]
+            if rim.count >= 2 {
+                // Only consecutive samples form faces. The line detector
+                // remains an open fan, never a synthetic rectangular cone.
+                var triangles = [Int32]()
+                for i in 1..<rim.count {
+                    triangles.append(contentsOf:[0,Int32(i),Int32(i+1)])
+                }
+                let mesh = SCNGeometry(sources:[SCNGeometrySource(vertices:[apex]+rim)],
+                                       elements:[SCNGeometryElement(indices:triangles,primitiveType:.triangles)])
+                let tint = SCNMaterial()
+                tint.lightingModel = .constant
+                tint.diffuse.contents = color.withAlphaComponent(view.line ? 0.26 : 0.13)
+                tint.isDoubleSided = true
+                tint.writesToDepthBuffer = false
+                mesh.materials = [tint]
+                payloadShell.geometry = mesh
+                let count = view.line ? 1 : 4
+                for i in 0..<(view.line ? 2 : 4) {
+                    rays.append([apex,rim[i*(rim.count-1)/count]])
+                }
+            }
+            imagingRay.geometry = lines(rays,color:color.withAlphaComponent(0.8))
+        }
+
+        private func updateOverlays(_ frame: DutyGlobeFrame) {
+            updatePayload(frame)
             guard overlayKey != frame.overlayKey else { return }
             overlayKey = frame.overlayKey
             let ground = frame.groundLines
@@ -478,6 +527,10 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             camera.position = (eye.normal * distance).scene
             let gaze = simd_float3(target.x,target.y,target.z) - camera.simdPosition
             var up = viewFromSpace ? SIMD3<Float>(0,1,0) : camera.simdPosition
+            if viewFromSpace, let sensorRight {
+                let top = simd_cross(sensorRight,gaze)
+                if simd_length_squared(top) > 1e-20 { up = simd_normalize(top) }
+            }
             if simd_length_squared(simd_cross(gaze,up)) < 1e-11 {
                 up = abs(gaze.y) > 0.85 * simd_length(gaze) ? [0,0,1] : [0,1,0]
             }
@@ -485,14 +538,31 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             return eye
         }
 
+        /// Frame the satellite and the aim point together, from behind the
+        /// orbital tangent. Looking along-track exposes left/right slews.
+        private func placePayloadCamera() -> DutyGlobe.Point? {
+            guard perspective == .payload, let focus, let observer, let flight, lineOfSight else { return nil }
+            let p = focus.point.vehicle(enhanced), q = observer.surface
+            let satellite = SIMD3(p.x,p.y,p.z), strike = SIMD3(q.x,q.y,q.z)
+            let middle = (satellite+strike)/2
+            let normal = simd_normalize(middle)
+            let scale = max(0.08,simd_distance(satellite,strike))
+            let eye = middle + scale*(normal*0.68 - flight*2.1)
+            camera.simdPosition = eye
+            camera.look(at: SCNVector3(middle.x,middle.y,middle.z),
+                        up:SCNVector3(normal.x,normal.y,normal.z),localFront:SCNVector3(0,0,-1))
+            distance = Double(simd_length(eye))
+            return DutyGlobe.Vector(x:Double(eye.x),y:Double(eye.y),z:Double(eye.z)).coordinate()
+        }
+
         private func moveCamera() {
             latitude = min(89.9, max(-89.9, latitude))
             var point = DutyGlobe.Point(latitude: latitude, longitude: longitude)
             let telescope = perspective == .sensor || perspective == .observer
-            if let eye = placeTargetCamera() ?? placeChaseCamera() {
+            if let eye = placeTargetCamera() ?? placePayloadCamera() ?? placeChaseCamera() {
                 point = eye
             } else {
-                if telescope || (perspective == .chase && focus?.forward == nil) {
+                if telescope || perspective == .payload || (perspective == .chase && focus?.forward == nil) {
                     distance = 3.5
                 }
                 if perspective == .nadir, let focus {

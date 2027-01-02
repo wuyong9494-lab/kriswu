@@ -162,6 +162,8 @@ enum DutyImaging {
         let usedElevationGrid: Bool
         var route: DutyImagingRoute?
         var hasPointing = false
+        var attitude: DutyImagingAttitude?
+        var elevation: DutyImagingElevation?
 
         var coverage: (union: UInt64, overlap: UInt64) {
             var union: UInt64 = 0, repeatHits: UInt64 = 0
@@ -289,6 +291,6 @@ enum DutyImaging {
                       rejectedByRoll: failures[.roll, default: 0], rejectedBySun: failures[.sun, default: 0],
                       indeterminate: failures[.unknown, default: 0], missing: passes.unavailable, partial: passes.partial,
                       region: region, cone: sharedSensor?.halfAngle, usedElevationGrid: elevation != nil,
-                      route:route,hasPointing:attitude != nil)
+                      route:route,hasPointing:attitude != nil,attitude:attitude,elevation:elevation)
     }
 }

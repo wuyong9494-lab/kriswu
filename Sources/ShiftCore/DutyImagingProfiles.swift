@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 /// User-selected polyline. Distances are WGS84 inverse geodesic kilometres.
 /// Sampling is bounded and explicitly distinguished from continuous line coverage.
@@ -62,6 +65,7 @@ struct DutyImagingAttitude: Sendable {
     struct Sample: Sendable {
         let time: Date
         let axis: V
+        var rotation: SIMD4<Double>?
     }
     struct Check: Sendable {
         let offset: Double
@@ -76,7 +80,13 @@ struct DutyImagingAttitude: Sendable {
     static let vectorHeader = "satellite,utc,ecef_x,ecef_y,ecef_z"
     static let rotationHeader = "satellite,utc,sensor_to_ecef_qx,qy,qz,qw"
 
+    let fileDigest: String?
     init(_ data: Data) throws {
+#if canImport(CryptoKit)
+        fileDigest = data.count <= Self.maxBytes ? SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined() : nil
+#else
+        fileDigest = nil
+#endif
         guard data.count <= Self.maxBytes, let text = String(data:data,encoding:.utf8) else {
             throw Issue("光轴文件需为 UTF-8 CSV，最多 4 MB。")
         }
@@ -98,17 +108,20 @@ struct DutyImagingAttitude: Sendable {
                   let date = parser.parse(cells[1]), let x = Double(cells[2]),
                   let y = Double(cells[3]), let z = Double(cells[4]) else { throw issue }
             let axis: V
+            var quaternion: SIMD4<Double>?
             if rotation {
                 guard let w = Double(cells[5]) else { throw issue }
                 let n2 = x*x+y*y+z*z+w*w
                 guard abs(n2-1) < 0.001 else { throw issue }
-                axis = V(2*(x*z+w*y),2*(y*z-w*x),n2-2*(x*x+y*y))/n2
+                let q = SIMD4(x,y,z,w)/sqrt(n2)
+                axis = Self.axes(q).value
+                quaternion = q
             } else {
                 let n = sqrt(x*x+y*y+z*z)
                 guard abs(n-1) < 0.001 else { throw issue }
                 axis = V(x,y,z)/n
             }
-            result[cells[0],default:[]].append(Sample(time:date,axis:axis))
+            result[cells[0],default:[]].append(Sample(time:date,axis:axis,rotation:quaternion))
         }
         for key in Array(result.keys) {
             let sorted = result[key]!.sorted { $0.time < $1.time }
@@ -121,9 +134,21 @@ struct DutyImagingAttitude: Sendable {
         count = lines.count-1
     }
 
-    /// Exact record or spherical interpolation of the two boresights. Do not
-    /// bridge a >10 s gap or an indeterminate antipodal arc.
+    // Active sensor-to-ECEF rotation, scalar last. +Z is the optical axis.
+    // The sensor's +X direction is preserved separately for line projection.
+    private static func axes(_ q: SIMD4<Double>) -> (value: V, across: V) {
+        let x = q.x, y = q.y, z = q.z, w = q.w
+        return (V(2*(x*z+w*y),2*(y*z-w*x),1-2*(x*x+y*y)),
+                V(1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y)))
+    }
+
     func axis(_ name: String, at date: Date) -> (value: V, gap: Double)? {
+        orientation(name,at:date).map { ($0.value,$0.gap) }
+    }
+
+    /// SLERP on the original rotation, or on the unit sphere for axis-only
+    /// records. No extrapolation, ambiguous half-turn or gap over 10 s.
+    func orientation(_ name: String, at date: Date) -> (value: V, across: V?, gap: Double)? {
         guard let list = records[name], !list.isEmpty else { return nil }
         var low = 0, high = list.count
         while low < high {
@@ -132,17 +157,28 @@ struct DutyImagingAttitude: Sendable {
         }
         guard low < list.count else { return nil }
         let b = list[low]
-        if b.time == date { return (b.axis,0) }
+        if b.time == date { return (b.axis,b.rotation.map { Self.axes($0).across },0) }
         guard low > 0 else { return nil }
         let a = list[low-1], dt = b.time.timeIntervalSince(a.time)
         guard dt > 0, dt <= 10 else { return nil }
+        let u = date.timeIntervalSince(a.time)/dt
+        if let q = a.rotation, let r = b.rotation {
+            let dot = (q*r).sum()
+            guard abs(dot) > 1e-8 else { return nil }
+            let theta = acos(min(1,abs(dot)))
+            let end = dot < 0 ? -r : r
+            let mixed: SIMD4<Double>
+            if theta < 1e-8 { mixed = (1-u)*q + u*end }
+            else { mixed = sin((1-u)*theta)*q + sin(u*theta)*end }
+            let frame = Self.axes(mixed/sqrt((mixed*mixed).sum()))
+            return (frame.value,frame.across,dt)
+        }
         let angle = acos(min(1,max(-1,(a.axis*b.axis).sum())))
         guard angle < Double.pi - 1e-7 else { return nil }
-        let u = date.timeIntervalSince(a.time)/dt
         let axis: V
         if angle < 1e-8 { axis = (1-u)*a.axis + u*b.axis }
         else { axis = sin((1-u)*angle)*a.axis + sin(u*angle)*b.axis }
-        return (axis/sqrt((axis*axis).sum()),dt)
+        return (axis/sqrt((axis*axis).sum()),nil,dt)
     }
 
     func check(_ row: DutyImaging.Candidate) -> Check? {

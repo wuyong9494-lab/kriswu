@@ -307,7 +307,13 @@ final class DutyPageReviewTests: XCTestCase {
         comparison.tap()
         let comparisonDone = app.buttons["duty.imaging.compare.done"]
         XCTAssertTrue(comparisonDone.waitForExistence(timeout: 10))
+        let focus = app.segmentedControls["duty.imaging.compare.focus"]
+        XCTAssertTrue(focus.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching:.any)["duty.imaging.compare.summary"].firstMatch.waitForExistence(timeout: 6))
+        if focus.isHittable { focus.buttons.element(boundBy:0).tap() }
         recordOrbit("imaging-comparison", app)
+        app.swipeUp()
+        recordOrbit("imaging-tradeoffs", app)
         comparisonDone.tap()
         XCTAssertTrue(result.waitForExistence(timeout: 10))
         result.tap()
@@ -317,11 +323,36 @@ final class DutyPageReviewTests: XCTestCase {
         let replay = app.buttons["duty.imaging.replay"]
         XCTAssertTrue(replay.isEnabled && replay.isHittable)
         recordOrbit("imaging-angles", app)
+        let exposure = app.buttons["duty.exposure.expand"]
+        XCTAssertTrue(exposure.waitForExistence(timeout:8))
+        if !exposure.isHittable { app.swipeUp() }
+        exposure.tap()
+        XCTAssertTrue(exposure.label.contains("收起"))
+        if exposure.frame.midY > app.frame.midY { app.swipeUp() }
+        recordOrbit("imaging-timeline", app)
         replay.tap()
         let target = app.buttons["duty.orbit.fromPin"]
         XCTAssertTrue(target.waitForExistence(timeout: 12))
         XCTAssertTrue(target.label.contains("模拟站 A"))
         recordOrbit("imaging-replay", app)
+        let payload = app.buttons["duty.world.payload"].firstMatch
+        XCTAssertTrue(payload.waitForExistence(timeout: 10))
+        if !payload.isHittable { scrollToDutyControl(payload, in: app) }
+        let status = app.staticTexts["duty.world.payload.status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        let original = status.label
+        XCTAssertFalse(original.isEmpty)
+        for action in ["隐藏成像投影", "显示成像投影"] {
+            payload.tap()
+            let item = app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@",
+                                                        action, "duty.world.payload.visibility")).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 8))
+            if action == "隐藏成像投影" { recordOrbit("imaging-payload", app) }
+            item.tap()
+            let expected = action == "隐藏成像投影" ? "成像投影已隐藏" : original
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: status)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed)
+        }
     }
 
     func testDutySkyWindowAndReturnToSelectedStation() {

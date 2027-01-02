@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 /// A small local EPSG:4979 grid of sampling *nodes*. Elevations are WGS84
 /// ellipsoidal metres. No datum conversion or extrapolation.
@@ -17,7 +20,13 @@ struct DutyImagingElevation: Sendable {
         let no_data_value: Double?
     }
 
+    let fileDigest: String?
     init(data: Data) throws {
+#if canImport(CryptoKit)
+        fileDigest = data.count <= Self.maxBytes ? SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined() : nil
+#else
+        fileDigest = nil
+#endif
         guard data.count <= Self.maxBytes else { throw Issue("高程网格文件上限 4 MB。") }
         guard let grid = try? JSONDecoder().decode(Grid.self, from: data),
               grid.crs == "EPSG:4979" else {

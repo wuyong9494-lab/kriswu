@@ -10,8 +10,10 @@ struct DutyImagingResults: View {
     @State private var order = DutyImaging.Order.time
     @State private var detail: Candidate?
     @State private var comparing = false
+    @State private var comparePick: Candidate?
     @State private var keyword = ""
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.horizontalSizeClass) private var width
 
     private var filtered: [Candidate] {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,12 +42,17 @@ struct DutyImagingResults: View {
                 if report.candidates.isEmpty {
                     empty
                 } else {
-                    HStack {
-                        Text("\(rows.count) 次机会").font(.headline)
-                        Spacer()
+                    let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment:.leading))
+                                                  : AnyLayout(HStackLayout())
+                    layout {
+                        Text("\(rows.count) 次机会").font(.headline).frame(maxWidth:.infinity,alignment:.leading)
                         if rows.count > 1 {
                             Button { comparing = true } label: {
-                                Label("对比",systemImage:"rectangle.split.2x1").frame(minHeight:44)
+                                Label("对比 A/B",systemImage:"rectangle.split.2x1")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal,10).padding(.vertical,7)
+                                    .background(Color.accentColor.opacity(0.12),in:Capsule())
+                                    .frame(minHeight:44).contentShape(Rectangle())
                             }.accessibilityIdentifier("duty.imaging.compare")
                         }
                         Picker("排序", selection: $order) {
@@ -76,8 +83,16 @@ struct DutyImagingResults: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(AppBackground())
-        .sheet(isPresented:$comparing) {
-            if rows.count > 1 { ImagingComparison(rows:rows) }
+        .sheet(isPresented:$comparing,onDismiss:{
+            if let selected = comparePick {
+                comparePick = nil
+                detail = selected
+            }
+        }) {
+            if rows.count > 1 {
+                ImagingComparison(rows:rows,tracks:tracks,report:report,source:source) { comparePick = $0 }
+                    .orbitPageSize(width == .regular)
+            }
         }
         .navigationDestination(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
             if let item = detail, let track = tracks.first(where: { $0.id == item.track }) {

@@ -5,7 +5,13 @@ struct DutyOrbitReplay {
     let candidate: DutyImaging.Candidate
     let region: DutyImagingRegion?
     var wholePass = false
+    var attitude: DutyImagingAttitude?
     var window: DutyGlobeAccess.Window { wholePass ? candidate.pass : candidate.window }
+    var interval: ClosedRange<Date> {
+        let first = window.start, last = window.end
+        guard let strip = candidate.swath else { return first...last }
+        return min(first,strip.start)...max(last,strip.end)
+    }
 }
 
 struct DutyOrbitLayers {
@@ -14,6 +20,7 @@ struct DutyOrbitLayers {
         case chase = "后方跟飞"
         case nadir = "星下俯视"
         case sensor = "成像相机"
+        case payload = "载荷侧视"
         case observer = "地面仰观"
         case constellation = "星座全景"
         case site = "聚焦选点"
@@ -24,6 +31,7 @@ struct DutyOrbitLayers {
             case .chase: return "chase"
             case .nadir: return "nadir"
             case .sensor: return "sensor"
+            case .payload: return "payload"
             case .observer: return "observer"
             case .constellation: return "constellation"
             case .site: return "site"
@@ -36,6 +44,7 @@ struct DutyOrbitLayers {
             case .chase: return "airplane.departure"
             case .nadir: return "arrow.down.to.line"
             case .sensor: return "viewfinder"
+            case .payload: return "cone"
             case .observer: return "binoculars"
             case .constellation: return "circle.hexagongrid"
             case .site: return "mappin.and.ellipse"
@@ -49,6 +58,7 @@ struct DutyOrbitLayers {
     var links = true
     var ground = true
     var showImaging = true
+    var useAttitude = false
     var opacity: Double = 0.45
     var lights = true
     var enhanced = true
@@ -115,6 +125,7 @@ extension DutyGlobeFrame {
         let terminatorMinute: Int?
         let survey: UUID
         let replay: UUID?
+        let recorded: Bool
         let progress: Int?
         let relief: UUID?
     }
@@ -123,11 +134,12 @@ extension DutyGlobeFrame {
         OverlayKey(grid: layers.grid,
                    terminatorMinute: layers.terminator ? Int(date.timeIntervalSince1970/60) : nil,
                    survey: survey.revision, replay: layers.showImaging ? replay?.id : nil,
-                   progress: sweepStep, relief: layers.showTerrain ? layers.terrain?.id : nil)
+                   recorded: layers.useAttitude, progress: sweepStep,
+                   relief: layers.showTerrain ? layers.terrain?.id : nil)
     }
 
     private var sweepStep: Int? {
-        guard layers.showImaging, let swath = replay?.candidate.swath else { return nil }
+        guard layers.showImaging, !layers.useAttitude, let swath = replay?.candidate.swath else { return nil }
         if date < swath.start { return -1 }
         if date >= swath.end { return Int.max }
         return Int(date.timeIntervalSince(swath.start) * 8)
@@ -154,13 +166,22 @@ extension DutyGlobeFrame {
                 return [ring]
             }
             if let shape = replay.region?.vertices { result[.area] = boundary(shape) }
-            if let strip = replay.candidate.swath {
+            if !layers.useAttitude, let strip = replay.candidate.swath {
                 result[.swath] = boundary(strip.boundary)
                 let progress = strip.boundary(until: date)
                 if progress.count > 2 { result[.swept] = boundary(progress) }
             }
         }
         return result
+    }
+
+    // Instantaneous paths update independently so that playing the camera
+    // does not regenerate every static grid and satellite overlay.
+    var payloadTint: UIColor { layers.useAttitude ? .systemYellow : .systemMint }
+    var payloadPath: [DutyGlobe.Point] { layers.showImaging ? projection?.path ?? [] : [] }
+    var payloadAim: DutyGlobe.Point? {
+        if replay != nil { return projection?.center }
+        return visibleFromTarget ? targetPoint : nil
     }
 
     func shows(_ contact: Contact) -> Bool {

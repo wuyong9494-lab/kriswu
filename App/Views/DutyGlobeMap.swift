@@ -229,6 +229,7 @@ struct DutyGlobeMap: View {
         private var styles: [ObjectIdentifier: Int] = [:]
         private var paths = DutyOrbitStrokes()
         private var ray: MKGeodesicPolyline?
+        private var payload: MKMultiPolyline?
         private let names = DutyOrbitMapPlaces()
         private var initial = true
         private var mosaic: DutyWeatherOverlay?
@@ -270,6 +271,7 @@ struct DutyGlobeMap: View {
             }
             if initial || previous.frame.replay?.id != frame.replay?.id
                 || previous.frame.layers.showImaging != frame.layers.showImaging
+                || previous.frame.layers.useAttitude != frame.layers.useAttitude
                 || (frame.replay != nil && previous.frame.date != frame.date) {
                 updateRay(on: map)
             }
@@ -315,14 +317,48 @@ struct DutyGlobeMap: View {
         /// candidate footprint remains independent of the replay cursor.
         private func updateRay(on map: MKMapView) {
             if let ray { map.removeOverlay(ray); self.ray = nil }
+            if let payload { map.removeOverlay(payload); self.payload = nil }
             let frame = source.frame
-            guard frame.layers.showImaging, let replay = frame.replay, let focus = frame.focus,
-                  focus.visibleOnMercator, replay.candidate.target.point.visibleOnMercator,
-                  focus.normal.dot(replay.candidate.target.point.normal) < 1 - 1e-14 else { return }
-            let points = [focus.mapCoordinate, replay.candidate.target.point.mapCoordinate]
+            guard frame.layers.showImaging, let center = frame.projection?.center, let focus = frame.focus else { return }
+            let pieces = split(frame.payloadPath)
+            if !pieces.isEmpty {
+                let boundary = MKMultiPolyline(pieces)
+                payload = boundary
+                map.addOverlay(boundary, level:.aboveRoads)
+            }
+            guard focus.visibleOnMercator, center.visibleOnMercator,
+                  focus.normal.dot(center.normal) < 1 - 1e-14 else { return }
+            let points = [focus.mapCoordinate, center.mapCoordinate]
             let overlay = MKGeodesicPolyline(coordinates: points, count: points.count)
             ray = overlay
             map.addOverlay(overlay, level: .aboveRoads)
+        }
+
+        private func split(_ path: [DutyGlobe.Point]) -> [MKPolyline] {
+            var result: [MKPolyline] = []
+            let world = MKMapRect.world.size.width
+            var points: [MKMapPoint] = []
+            func finish() {
+                if points.count > 1 { result.append(MKPolyline(points: points, count: points.count)) }
+                points.removeAll(keepingCapacity: true)
+            }
+            for sample in path {
+                guard sample.visibleOnMercator else { finish(); continue }
+                let point = MKMapPoint(sample.mapCoordinate)
+                guard point.x.isFinite, point.y.isFinite else { finish(); continue }
+                if let last = points.last, abs(last.x - point.x) > world / 2 {
+                    // Split at the two edges in the same projection used for hit testing.
+                    let edge = last.x < world / 2 ? 0.0 : world
+                    let dx = abs(last.x - edge), span = dx + abs(point.x - (world - edge))
+                    let y = span > 0 ? last.y + (point.y - last.y) * dx / span : last.y
+                    points.append(.init(x: edge, y: y))
+                    finish()
+                    points.append(.init(x: world - edge, y: y))
+                }
+                points.append(point)
+            }
+            finish()
+            return result
         }
 
         private func refreshRoute(on map: MKMapView) {
@@ -330,29 +366,8 @@ struct DutyGlobeMap: View {
             route.removeAll(keepingCapacity: true)
             styles.removeAll(keepingCapacity: true)
             var segments: [Int: [MKPolyline]] = [:]
-            let world = MKMapRect.world.size.width
             func append(_ path: [DutyGlobe.Point], key: Int) {
-                var points: [MKMapPoint] = []
-                func finish() {
-                    if points.count > 1 { segments[key, default: []].append(MKPolyline(points: points, count: points.count)) }
-                    points.removeAll(keepingCapacity: true)
-                }
-                for sample in path {
-                    guard sample.visibleOnMercator else { finish(); continue }
-                    let point = MKMapPoint(sample.mapCoordinate)
-                    guard point.x.isFinite, point.y.isFinite else { finish(); continue }
-                    if let last = points.last, abs(last.x - point.x) > world / 2 {
-                        // Split at the two edges in the same projection used for hit testing.
-                        let edge = last.x < world / 2 ? 0.0 : world
-                        let dx = abs(last.x - edge), span = dx + abs(point.x - (world - edge))
-                        let y = span > 0 ? last.y + (point.y - last.y) * dx / span : last.y
-                        points.append(.init(x: edge, y: y))
-                        finish()
-                        points.append(.init(x: world - edge, y: y))
-                    }
-                    points.append(point)
-                }
-                finish()
+                segments[key,default:[]].append(contentsOf:split(path))
             }
             for run in paths.strokes {
                 append(run.points.map(\.point), key: run.palette * 2 + (run.past ? 1 : 0))
@@ -371,9 +386,15 @@ struct DutyGlobeMap: View {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let frame = overlay as? MKMultiPolyline, frame === payload {
+                let renderer = MKMultiPolylineRenderer(multiPolyline:frame)
+                renderer.strokeColor = source.frame.payloadTint
+                renderer.lineWidth = 3
+                return renderer
+            }
             if let beam = overlay as? MKGeodesicPolyline {
                 let renderer = MKPolylineRenderer(polyline: beam)
-                renderer.strokeColor = .cyan
+                renderer.strokeColor = source.frame.payloadTint
                 renderer.lineDashPattern = [5, 4]
                 renderer.lineWidth = 2
                 return renderer
