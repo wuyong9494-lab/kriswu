@@ -147,7 +147,8 @@ jobs:
         WuMindStudioNavigationTests/testShareLocalPDFToTenderInboxFromWorkbench
       DEVICE_FAMILY: ${{ matrix.device }}
     # The Intel fallback can take most of an hour to build the app alone.
-    timeout-minutes: ${{ inputs.intel_runner && 100 || 60 }}
+    # Reuse the phone build for the tablet and allow both stress runs to finish.
+    timeout-minutes: ${{ inputs.intel_runner && matrix.suite == 'selected-pair' && 155 || inputs.intel_runner && 100 || 60 }}
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode and generate project
