@@ -52,6 +52,9 @@ struct DutyOrbitLayers {
         }
     }
     var camera = Camera.free
+    var arc = DutyArcFilter.Span.both
+    var leg = DutyArcFilter.Leg.both
+    var primaryOnly = false
     var grid = false
     var terminator = false
     var stations = true

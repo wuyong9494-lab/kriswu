@@ -9,6 +9,9 @@ struct DutyImagingDetail: View {
     let source: String
     let report: DutyImaging.Report
     let replay: (String, DutyGlobe.Station, Date, DutyOrbitReplay) -> Void
+    let ranking: DutyImagingRank
+    @Binding var rankedForecast: DutyCloudCover.Snapshot?
+    @Environment(\.scenePhase) private var phase
     @State private var offset: Double?
     @State private var weather = false
     @State private var linkedWeather: DutyCloudCover.Snapshot?
@@ -62,6 +65,7 @@ struct DutyImagingDetail: View {
             VStack(alignment: .leading, spacing: 16) {
                 heading(frame)
                 opportunity
+                if ranking.order == .weighted { breakdown }
                 timeControls
                 DutyExposureTimeline(row:row,track:track,report:report,wholePass:wholePass,
                                      instant:instant,weather:$linkedWeather,
@@ -94,6 +98,7 @@ struct DutyImagingDetail: View {
                                 connectTimeline:{ value in
                                     linkedWeather = value
                                     if value != nil { weather = false }
+                                    else { rankedForecast = nil }
                                 })
         }
         .task(id: wholePass) {
@@ -109,7 +114,37 @@ struct DutyImagingDetail: View {
                 if position >= span { playing = false }
             }
         }
+        .onChange(of:phase) {
+            if $0 != .active { playing = false }
+            if $0 == .background { linkedWeather = nil }
+        }
         .onDisappear { playing = false }
+    }
+
+    private var breakdown: some View {
+        TimelineView(.periodic(from:.now,by:15)) { context in
+            let total = rankedForecast?.forecast(at:row.instant,now:context.date)?.total
+            let contributions = ranking.contributions(for:row,interval:report.interval,cloud:total)
+            VStack(alignment:.leading,spacing:8) {
+                if let contributions {
+                    let score = DutyImagingRank.Criterion.allCases.reduce(0.0) { $0 + (contributions[$1] ?? 0) }
+                    DisclosureGroup(String(format:"候选评分   %.1f / 100",score)) {
+                        ForEach(DutyImagingRank.Criterion.allCases,id:\.self) { item in
+                            if let value = contributions[item] {
+                                LabeledContent(item.rawValue,value:String(format:"+%.2f 分",value))
+                            }
+                        }
+                        Text("按窗口开启时间和候选时刻的参数评分，不随拖动改变。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }.font(.subheadline.weight(.medium))
+                } else {
+                    Text("候选时刻未评分").font(.headline)
+                    if DutyOpportunity.conflicted(row) { Text("请先核验光轴或地形冲突。") }
+                    if (ranking.weights[.cloud] ?? 0) > 0 && total == nil { Text("缺少有效的点位预报。") }
+                    if (ranking.weights[.resolution] ?? 0) > 0 && row.groundSampleM == nil { Text("无有效 GSD，请核对焦距与探元尺寸。") }
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading).monospacedDigit().card()
+        }
     }
 
     private func local(_ time: Date) -> String {
@@ -179,7 +214,7 @@ struct DutyImagingDetail: View {
                 ForEach(Curve.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).padding(.top, 5)
             if let frame = geometry {
-                Text(metric.rawValue + " " + angle(metric.value(frame)))
+                Text(metric.rawValue + " " + (metric == .roll ? frame.rollText : angle(metric.value(frame))))
                     .font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(DS.Palette.info)
             }
             ImagingRollCurve(samples: curve.map { $0.map(metric.value) }, fraction: position/max(span,1e-9),
@@ -240,6 +275,14 @@ struct DutyImagingDetail: View {
                 }.frame(minHeight: 44)
             }
             .accessibilityIdentifier("duty.imaging.weather")
+            if let value = linkedWeather, rankedForecast?.received != value.received {
+                Button("用于机会排序") { rankedForecast = value }
+                    .frame(minHeight:44).accessibilityIdentifier("duty.imaging.rank.link")
+                Text("仅在本次列表中匹配同点有效预报，不会额外联网。").font(.caption).foregroundStyle(.secondary)
+            }
+            if rankedForecast != nil {
+                Button("从机会排序中移除此点预报") { rankedForecast = nil }.frame(minHeight:44)
+            }
         }.monospacedDigit().card()
     }
 

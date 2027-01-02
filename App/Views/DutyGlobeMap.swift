@@ -529,7 +529,7 @@ struct DutyGlobeMap: View {
             let tint = DutyOrbitGlyph.color(key / 2)
             renderer.strokeColor = source.camera.layer == .street
                 ? tint.blendedForRoads : tint
-            renderer.alpha = past ? 0.62 : primary ? 1 : 0.87
+            renderer.alpha = primary ? (past ? 0.65 : 1) : (past ? 0.27 : 0.55)
             if past { renderer.lineDashPattern = [6, 5] }
             renderer.lineWidth = primary ? 3.4 : 2.2
             renderer.lineJoin = .round
@@ -632,11 +632,15 @@ struct DutyGlobeMap: View {
                 occupied.append(CGRect(x: point.x - 21, y: point.y - 21, width: 42, height: 42))
             }
             guard source.frame.labels else { return }
+            let limit = max(1, Int(map.bounds.width * map.bounds.height / (items.count > 10 ? 64_000 : 26_000)))
+            var used = 0
             for (view, point) in items {
+                guard used < limit else { break }
                 let size = view.caption.bounds.size
                 let rect = CGRect(x: point.x - size.width / 2, y: point.y + 24, width: size.width, height: size.height)
                 guard map.bounds.insetBy(dx: 4, dy: 18).contains(rect),
                       !occupied.contains(where: { $0.intersects(rect) }) else { continue }
+                used += 1
                 view.caption.isHidden = false
                 occupied.append(rect.insetBy(dx: -4, dy: -2))
             }

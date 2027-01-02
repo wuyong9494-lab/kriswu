@@ -319,6 +319,19 @@ final class DutyPageReviewTests: XCTestCase {
         let result = app.buttons.matching(identifier: "duty.imaging.result").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 18))
         recordOrbit("imaging-results", app)
+        let revisit = app.buttons["duty.revisit.open"]
+        XCTAssertTrue(revisit.waitForExistence(timeout:10))
+        revisit.tap()
+        XCTAssertTrue(app.descendants(matching:.any)["duty.revisit.mean"].firstMatch.waitForExistence(timeout:18))
+        recordOrbit("imaging-revisit",app)
+        app.buttons["duty.revisit.close"].tap()
+        let rank = app.buttons["duty.imaging.rank"]
+        XCTAssertTrue(rank.waitForExistence(timeout:10))
+        rank.tap()
+        let apply = app.buttons["duty.imaging.rank.apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout:10))
+        recordOrbit("imaging-rank",app)
+        apply.tap()
         let comparison = app.buttons["duty.imaging.compare"]
         XCTAssertTrue(comparison.waitForExistence(timeout: 8))
         comparison.tap()
@@ -407,6 +420,9 @@ final class DutyPageReviewTests: XCTestCase {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
         app.buttons["today.mission.globe"].tap()
+        let drawer = app.buttons["duty.globe.details"]
+        XCTAssertTrue(drawer.waitForExistence(timeout:15))
+        drawer.tap()
         let open = app.buttons["duty.orbit.skyview"]
         XCTAssertTrue(open.waitForExistence(timeout: 15))
         let home = XCTAttachment(screenshot: app.screenshot())
@@ -454,11 +470,23 @@ final class DutyPageReviewTests: XCTestCase {
         let next = app.buttons["duty.orbit.forward"]
         XCTAssertTrue(next.waitForExistence(timeout: 15))
         next.tap()
+        XCTAssertTrue(app.navigationBars["过境分析"].waitForExistence(timeout:12))
+        recordOrbit("orbit-pass",app)
         let run = app.buttons["duty.orbit.calculate"]
         XCTAssertTrue(run.waitForExistence(timeout: 12))
         run.tap()
         let peak = app.buttons.matching(identifier: "duty.orbit.peak").firstMatch
         XCTAssertTrue(peak.waitForExistence(timeout: 15))
+        let layout = app.segmentedControls["duty.pass.layout"].firstMatch
+        XCTAssertTrue(layout.waitForExistence(timeout:10))
+        for title in ["卫星","站点","甘特","时间"] {
+            layout.buttons[title].tap()
+            if title == "甘特" {
+                XCTAssertTrue(app.descendants(matching:.any)["duty.pass.bar"].firstMatch.waitForExistence(timeout:10))
+                recordOrbit("orbit-gantt",app)
+            }
+        }
+        XCTAssertTrue(peak.waitForExistence(timeout:10))
         let forward = XCTAttachment(screenshot: app.screenshot())
         forward.name = "orbit-forward"
         forward.lifetime = .keepAlways
@@ -467,7 +495,7 @@ final class DutyPageReviewTests: XCTestCase {
         let target = app.buttons["duty.orbit.fromPin"]
         XCTAssertTrue(target.waitForExistence(timeout: 12))
         XCTAssertTrue(app.buttons["duty.orbit.last"].exists)
-        let back = app.buttons["duty.orbit.reverse"]
+        let back = target
         XCTAssertTrue(back.waitForExistence(timeout: 12))
         back.tap()
         XCTAssertTrue(run.waitForExistence(timeout: 12))
@@ -544,6 +572,7 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertTrue(expand.waitForExistence(timeout: 12))
         expand.tap()
         XCTAssertTrue(app.buttons["duty.orbit.fromPin"].waitForExistence(timeout: 12))
+        app.buttons["duty.globe.details"].tap()
         let sky = app.buttons["duty.orbit.sky"]
         XCTAssertTrue(sky.waitForExistence(timeout: 8))
         if !sky.isHittable { app.swipeUp() }
@@ -657,11 +686,18 @@ final class DutyPageReviewTests: XCTestCase {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
         app.buttons["today.mission.globe"].tap()
+        let details = app.buttons["duty.globe.details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 14))
+        recordOrbit("orbit-overview",app)
+        XCTAssertTrue(app.buttons["duty.orbit.forward"].isHittable)
+        XCTAssertTrue(app.buttons["duty.imaging.open"].isHittable)
+        XCTAssertFalse(app.buttons["duty.orbit.reverse"].exists)
+        details.tap()
         let precision = app.buttons["duty.precision.open"]
         XCTAssertTrue(precision.waitForExistence(timeout: 14))
         let visible = XCTNSPredicateExpectation(predicate:NSPredicate(format:"isHittable == true"),object:precision)
         XCTAssertEqual(XCTWaiter.wait(for:[visible],timeout:10),.completed)
-        recordOrbit("orbit-overview", app)
+        recordOrbit("orbit-tools", app)
         precision.tap()
         XCTAssertTrue(app.navigationBars["精度中心"].waitForExistence(timeout:12))
         let all = app.descendants(matching: .any)
@@ -669,6 +705,7 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertFalse(app.buttons["duty.precision.audit"].exists)
         recordOrbit("orbit-precision", app)
         app.buttons["duty.precision.close"].tap()
+        details.tap()
         let time = app.buttons["duty.orbit.time"].firstMatch
         XCTAssertTrue(time.waitForExistence(timeout: 10))
         if !time.isHittable { scrollToDutyControl(time, in: app) }
@@ -707,6 +744,39 @@ final class DutyPageReviewTests: XCTestCase {
         recordOrbit("orbit-measure", app)
         finish.tap()
         XCTAssertTrue(precision.waitForExistence(timeout: 8))
+    }
+
+    func testMapHundredMountedTransitions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo","-screen","today","-rails.testDomain",UUID().uuidString,"-orbitTransitionStress"]
+        app.launch()
+        defer { app.terminate() }
+        let globe = app.buttons["today.mission.globe"]
+        XCTAssertTrue(globe.waitForExistence(timeout:15))
+        globe.tap()
+        let map = app.buttons["duty.globe.map"]
+        XCTAssertTrue(map.waitForExistence(timeout:15))
+        map.tap()
+        let consent = app.buttons["开启实景地图"]
+        XCTAssertTrue(consent.waitForExistence(timeout:10))
+        consent.tap()
+        XCTAssertTrue(app.staticTexts["duty.globe.transitions"].waitForExistence(timeout:160))
+        XCTAssertTrue(app.buttons["duty.globe.earth"].isSelected)
+        XCTAssertEqual(app.state,.runningForeground)
+        recordOrbit("orbit-stress",app)
+    }
+
+    func testDutyRosterHorizon() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let today = app.descendants(matching:.any)["today.week.0"].firstMatch
+        XCTAssertTrue(today.waitForExistence(timeout:15))
+        if !today.isHittable { scrollToDutyControl(today,in:app) }
+        recordOrbit("orbit-roster",app)
+        today.tap()
+        XCTAssertTrue(app.navigationBars["值班表"].waitForExistence(timeout:12))
+        XCTAssertFalse(app.buttons["today.mission.globe"].isHittable)
+        recordOrbit("orbit-roster-detail",app)
     }
 
     func testGlobeMapConsentAndPointSelection() {

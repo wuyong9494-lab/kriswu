@@ -47,6 +47,16 @@ struct DutyWorkbenchCard: View {
         let stale = store.syncLooksBroken || store.settings.syncState?.isFailure == true || store.pendingScheduleReview != nil
 
         VStack(alignment: .leading, spacing: 0) {
+            if let active {
+                let day = DayKey(date:active.end,calendar:.app)
+                let next = DutyRosterStrip.evidence(rows:store.dayRoster(day),matcher:store.matcher,
+                    published:store.publishedDays.contains(day),stale:stale)
+                NavigationLink { DayRosterView(day:day) } label: {
+                    DutyAgendaRow(time:timeLabel(active.end,today:today),title:"接班 · " + next.relay,
+                                  detail:"距交班 " + DutyAgenda.countdown(to:active.end,now:now),
+                                  color:dutyEnding || stale ? DS.Palette.warning : DS.Palette.accent)
+                }.accessibilityIdentifier("today.workbench.relay")
+            }
             if let first = tasks?.todo.first, !heroShowsTasks || taskDay != today {
                 NavigationLink {
                     DutyChecklistView(day: taskDay)
@@ -63,6 +73,13 @@ struct DutyWorkbenchCard: View {
             actionRow(handoff: handoff, ending: dutyEnding, stale: stale)
             if expanded {
                 Divider().padding(.vertical, DS.Space.xs)
+                let conflicts = DutyAgenda.conflicts(rows:store.dayRoster(today),matcher:store.matcher)
+                NavigationLink { DayRosterView(day:today) } label: {
+                    DutyAgendaRow(time:"核对",title:conflicts.isEmpty ? (stale ? "数据待核对" : "查看今日排班") : "同日岗位冲突 · \(conflicts.count) 人",
+                        detail:store.settings.lastSync.map { "上次同步 " + $0.formatted(date:.abbreviated,time:.shortened) } ?? "没有同步记录",
+                        color:conflicts.isEmpty && !stale ? DS.Palette.accent : DS.Palette.warning)
+                }.accessibilityIdentifier("today.workbench.check")
+                workLink("个人待办", "checklist") { DutyChecklistView(day:taskDay) }
                 details(today: today, tomorrow: tomorrow, dutyEnding: dutyEnding)
             }
         }

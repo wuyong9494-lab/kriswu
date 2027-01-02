@@ -37,6 +37,7 @@ final class DutyGlobeFrame {
         let visible: Bool
     }
 
+    var cluster: (([String]) -> Void)?
     let date: Date
     let track: DutyGlobe.Track?
     let tracks: [DutyGlobe.Track]
@@ -107,6 +108,8 @@ struct DutyOrbitStrokes {
     private var tracks: [DutyGlobe.Track] = []
     private var focus: String?
     private var stamp: Date?
+    private var span = DutyArcFilter.Span.both
+    private var leg = DutyArcFilter.Leg.both
     private(set) var strokes: [DutyOrbitStroke] = []
 
     private func unchanged(_ old: DutyGlobe.Track, _ next: DutyGlobe.Track) -> Bool {
@@ -125,17 +128,20 @@ struct DutyOrbitStrokes {
 
     @discardableResult
     mutating func update(_ frame: DutyGlobeFrame) -> Bool {
-        let next = frame.trails ? frame.tracks : []
+        let next = frame.trails ? (frame.layers.primaryOnly ? [frame.track].compactMap { $0 } : frame.tracks) : []
         if let stamp, abs(frame.date.timeIntervalSince(stamp)) < (next.count > 12 ? 30 : 10),
+           span == frame.layers.arc, leg == frame.layers.leg,
            focus == frame.track?.id, tracks.count == next.count,
            zip(tracks, next).allSatisfy({ unchanged($0.0, $0.1) }) { return false }
+        span = frame.layers.arc
+        leg = frame.layers.leg
         stamp = frame.date
         tracks = next
         focus = frame.track?.id
         strokes.removeAll(keepingCapacity: true)
         for item in next.sorted(by: { $0.id != focus && $1.id == focus }) {
             let palette = item.id == focus ? 0 : DutyGlobeFrame.tint(for: item.id)
-            for run in item.sampledPath(around: frame.date) {
+            for run in DutyArcFilter.path(item,at:frame.date,span:span,leg:leg) {
                 guard let first = run.first, let last = run.last, run.count > 1 else { continue }
                 if first.date < frame.date, frame.date < last.date,
                    let position = item.position(at: frame.date) {
@@ -149,6 +155,8 @@ struct DutyOrbitStrokes {
                 }
             }
         }
+        if span == .past { strokes.removeAll { !$0.past } }
+        if span == .future { strokes.removeAll { $0.past } }
         return true
     }
 }

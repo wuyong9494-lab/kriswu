@@ -5,7 +5,7 @@ import UIKit
 @MainActor
 enum DutyOrbitGlyph {
     private static let palette: [UIColor] = [
-        UIColor(red: 1, green: 0.77, blue: 0.24, alpha: 1),
+        UIColor(red: 0.22, green: 0.85, blue: 1, alpha: 1),
         .init(red: 0.26, green: 0.94, blue: 1, alpha: 1),
         .init(red: 0.95, green: 0.62, blue: 1, alpha: 1),
         .init(red: 0.41, green: 1, blue: 0.70, alpha: 1),
@@ -75,6 +75,7 @@ enum DutyOrbitGlyph {
         let vehicle: DutyGlobeFrame.Vehicle
         let point: CGPoint
         let next: CGPoint?
+        var neighbours = [String]()
     }
 
     /// Returns the hit targets actually drawn. Drop colliding names before icons.
@@ -86,6 +87,7 @@ enum DutyOrbitGlyph {
             let p = mark.point
             guard bounds.contains(p) else { continue }
             if let other = display.firstIndex(where: { hypot($0.point.x - p.x, $0.point.y - p.y) < 26 }) {
+                display[other].neighbours.append(mark.vehicle.id)
                 clusters[other, default: 0] += 1
                 continue
             }
@@ -115,7 +117,11 @@ enum DutyOrbitGlyph {
         }
         guard labels else { return display }
         occupied += reserved
+        let area = max(1,bounds.width * bounds.height)
+        let limit = max(1, Int(area / (display.count > 10 ? 64_000 : 26_000)))
+        var used = 0
         for mark in display {
+            guard used < limit else { break }
             let name = title(mark.vehicle.id) as NSString
             let primary = mark.vehicle.palette == 0
             let style: [NSAttributedString.Key: Any] = [
@@ -131,6 +137,7 @@ enum DutyOrbitGlyph {
                 ink.withAlphaComponent(0.87).setFill()
                 UIBezierPath(roundedRect: box, cornerRadius: 5).fill()
                 name.draw(at: CGPoint(x: x, y: y), withAttributes: style)
+                used += 1
                 occupied.append(box.insetBy(dx: -3, dy: -2))
                 break
             }

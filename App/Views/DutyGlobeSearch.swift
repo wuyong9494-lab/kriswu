@@ -5,8 +5,7 @@ enum DutyOrbitTool: String, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .forward: return "卫星查点"
-        case .reverse: return "点位查星"
+        case .forward, .reverse: return "过境分析"
         case .samples: return "星下点轨迹"
         case .paste: return "粘贴星历"
         case .elements: return "手输六根数"
@@ -26,10 +25,17 @@ struct DutyOrbitResult {
     let mode: DutyOrbitTool
     let query: String
     let minimum: Double
-    let report: DutyGlobeAccess.Report
+    let output: DutyPassAnalysis.Output
+    var report: DutyGlobeAccess.Report { output.report }
+    struct Replay {
+        let track: String
+        let station: DutyGlobe.Station
+    }
     // Retain exactly what was calculated for “改条件”, never a later map selection.
     struct Criteria {
-        let name, station, lat, lon, height: String
+        let name, lat, lon, height: String
+        let usePoint: Bool
+        let sites: Set<String>
         let subset: Set<String>
         let batch: Bool
         let start, end: Date
@@ -45,7 +51,7 @@ extension DutyGlobe.Point {
     }
 }
 
-private func orbitDate(_ value: Date) -> String {
+func dutyPassDate(_ value: Date) -> String {
     value.formatted(.dateTime.month().day().hour(.twoDigits(amPM: .omitted)).minute().second())
 }
 
@@ -55,12 +61,15 @@ struct DutyGlobeSearch: View {
     let data: DutyGlobe.Dataset
     let source: String
     let target: DutyGlobe.Station?
-    let replay: (DutyGlobeAccess.Window, Date, Double) -> Void
+    let replay: (DutyOrbitResult.Replay, Date, Double) -> Void
     @Binding var last: DutyOrbitResult?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var size
     @State private var name: String
-    @State private var stationName = ""
+    @State private var siteNames: Set<String>
+    @State private var usePoint: Bool
+    @State private var pickTracks = false
+    @State private var pickSites = false
     @State private var batch = false
     @State private var lat: String
     @State private var lon: String
@@ -76,18 +85,22 @@ struct DutyGlobeSearch: View {
 
     init(mode: DutyOrbitTool, data: DutyGlobe.Dataset, source: String, selected: String, time: Date,
          target: DutyGlobe.Station?, minimum: Double, analysis: Set<String>? = nil, last: Binding<DutyOrbitResult?>, resume: Bool,
-         replay: @escaping (DutyGlobeAccess.Window, Date, Double) -> Void) {
+         replay: @escaping (DutyOrbitResult.Replay, Date, Double) -> Void) {
         self.mode = mode
         self.data = data
         self.source = source
         let previous = resume && last.wrappedValue?.mode == mode ? last.wrappedValue : nil
         let saved = previous?.criteria
-        self.target = saved == nil ? target : saved?.target
+        let currentTarget = saved == nil ? target : saved?.target
+        self.target = currentTarget
         self.replay = replay
         _last = last
-        _subset = State(initialValue: saved?.subset ?? analysis ?? Set(data.tracks.map(\.name)))
-        _batch = State(initialValue: saved?.batch ?? false)
-        _stationName = State(initialValue: saved?.station ?? "")
+        let trackNames = Set(data.tracks.map(\.name))
+        let siteNames = Set(data.stations.map(\.name) + (currentTarget.map { [$0.name] } ?? []))
+        _subset = State(initialValue: (saved?.subset ?? analysis ?? trackNames).intersection(trackNames))
+        _batch = State(initialValue: saved?.batch ?? (mode == .reverse && data.tracks.count > 1))
+        _siteNames = State(initialValue: saved?.sites ?? siteNames)
+        _usePoint = State(initialValue: saved?.usePoint ?? (mode == .reverse || siteNames.isEmpty))
         _showReport = State(initialValue: previous != nil)
         let active = data.tracks.contains { $0.id == selected } ? selected : data.tracks.first?.id ?? ""
         _name = State(initialValue: saved?.name ?? active)
@@ -138,40 +151,34 @@ struct DutyGlobeSearch: View {
     private var form: some View {
         Form {
             Section {
-                Label(source + " · " + String(data.tracks.count) + " 颗卫星", systemImage: "globe.asia.australia.fill")
-                    .font(.subheadline.weight(.medium))
-                if mode == .forward {
-                    if data.tracks.count > 1 {
-                        Toggle("多星联合查询", isOn: $batch).accessibilityIdentifier("duty.orbit.batch")
-                    }
-                    if !batch {
-                        Picker("卫星", selection: $name) {
-                            ForEach(data.tracks) { Text($0.name).tag($0.id) }
-                        }
-                    }
-                    if !stations.isEmpty {
-                        Picker("过境点位", selection: $stationName) {
-                            Text("全部（\(stations.count)）").tag("")
-                            ForEach(stations) { Text($0.name).tag($0.name) }
-                        }
+                if data.tracks.count > 1 {
+                    Toggle("多星联合查询", isOn: $batch).accessibilityIdentifier("duty.orbit.batch")
+                }
+                if batch {
+                    selection("卫星", selected: subset, all: data.tracks.count) { pickTracks = true }
+                        .accessibilityIdentifier("duty.pass.satellites")
+                } else {
+                    Picker("卫星", selection: $name) {
+                        ForEach(data.tracks) { Text($0.name).tag($0.id) }
                     }
                 }
-                if mode == .reverse || batch {
-                    DisclosureGroup(subset.count == data.tracks.count ? "全部卫星" : "已选 \(subset.count) 颗") {
-                        Button("全选") { subset = Set(data.tracks.map(\.name)) }
-                        Button("只选当前卫星") { subset = [name] }
-                        ForEach(data.tracks) { track in
-                            Button {
-                                if !subset.insert(track.name).inserted { subset.remove(track.name) }
-                            } label: {
-                                Label(track.name, systemImage: subset.contains(track.name) ? "checkmark.circle.fill" : "circle")
-                                    .frame(minHeight: 40)
-                            }
-                        }
-                    }
-                }
+            } header: {
+                Label(source + " · \(data.tracks.count) 颗", systemImage: "globe.asia.australia.fill")
             }
-            if mode == .reverse || stations.isEmpty { pointFields }
+            Section {
+                if !stations.isEmpty {
+                    Picker("地面位置", selection: $usePoint) {
+                        Text("地面站").tag(false)
+                        Text("经纬度").tag(true)
+                    }.pickerStyle(.segmented).accessibilityIdentifier("duty.pass.point")
+                }
+                if usePoint {
+                    pointFields
+                } else {
+                    selection("站点", selected: siteNames, all: stations.count) { pickSites = true }
+                        .accessibilityIdentifier("duty.pass.stations")
+                }
+            } header: { Text(usePoint ? "地面位置 · WGS84" : "地面位置") }
             Section {
                 DatePicker("开始", selection: $start)
                 DatePicker("结束", selection: $end)
@@ -182,15 +189,34 @@ struct DutyGlobeSearch: View {
                     }
                 }
                 Stepper("最低仰角  \(Int(threshold))°", value: $threshold, in: 0...89, step: 1)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 54))], spacing: 6) {
+                    ForEach([0, 5, 10, 15, 30], id: \.self) { angle in
+                        Button { threshold = Double(angle) } label: {
+                            Text("\(angle)°").font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(DS.Palette.accent.opacity(threshold == Double(angle) ? 0.2 : 0.05),
+                                            in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("最低仰角 \(angle) 度")
+                        .accessibilityAddTraits(threshold == Double(angle) ? .isSelected : [])
+                    }
+                }
             } header: {
                 Text("本机时间 · " + TimeZone.current.identifier)
             } footer: {
-                Text("按 WGS84 计算几何可见时段。只使用当前星历，不外推。可见性不代表可成像或已安排任务。")
+                Text("仅在星历有效时段计算几何可见性。未计地形、折射及设备限制，不能据此判定可成像或已安排任务。")
             }
         }
         .appList()
         .scrollDismissesKeyboard(.interactively)
         .disabled(request != nil)
+        .sheet(isPresented: $pickTracks) {
+            DutyPassChooser(title: "选择卫星", names: data.tracks.map(\.name), active: name, picked: $subset)
+        }
+        .sheet(isPresented: $pickSites) {
+            DutyPassChooser(title: "选择站点", names: stations.map(\.name), active: nil, picked: $siteNames)
+        }
         .safeAreaInset(edge: .bottom) {
             Button {
                 editing = false
@@ -199,6 +225,10 @@ struct DutyGlobeSearch: View {
                 HStack {
                     if request != nil { ProgressView().tint(.white) }
                     Text(request != nil ? "计算中 · 点此取消" : "计算过境")
+                    if request == nil && !size.isAccessibilitySize {
+                        let count = (batch ? subset.count : 1) * (usePoint ? 1 : siteNames.count)
+                        Text("· \(count) 组").monospacedDigit()
+                    }
                 }.font(.headline).frame(maxWidth: .infinity, minHeight: 42)
             }
             .buttonStyle(.borderedProminent)
@@ -207,8 +237,20 @@ struct DutyGlobeSearch: View {
         }
     }
 
-    private var pointFields: some View {
-        Section {
+    private func selection(_ title: String, selected: Set<String>, all: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                if selected.count == all { Text("全部\(title) · \(all)") }
+                else if selected.count == 1 { Text(selected.first ?? "") }
+                else { Text("已选 \(selected.count)") }
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }
+    }
+
+    @ViewBuilder private var pointFields: some View {
             if !stations.isEmpty {
                 Menu {
                     ForEach(stations) { site in
@@ -223,7 +265,6 @@ struct DutyGlobeSearch: View {
             field("纬度", "南纬为负", $lat, "latitude")
             field("经度", "西经为负", $lon, "longitude")
             field("椭球高（米）", "−500 至 10000", $height, "height")
-        } header: { Text("地面点 · WGS84") }
     }
 
     private func field(_ label: String, _ hint: String, _ value: Binding<String>, _ id: String) -> some View {
@@ -256,7 +297,7 @@ struct DutyGlobeSearch: View {
             return
         }
         let sites: [DutyGlobe.Station]
-        if mode == .reverse || stations.isEmpty {
+        if usePoint {
             guard let latitude = number(lat), (-90...90).contains(latitude),
                   let longitude = number(lon), (-180...180).contains(longitude),
                   let meters = number(height), (-500...10000).contains(meters) else {
@@ -267,28 +308,31 @@ struct DutyGlobeSearch: View {
             sites = [stations.first(where: { $0.point.latitude == latitude && $0.point.longitude == longitude &&
                 abs($0.point.altitude - point.altitude) < 1e-9 }) ?? .init(name: "选定点 · " + point.orbitLabel, point: point)]
         } else {
-            sites = stations.filter { stationName.isEmpty || $0.name == stationName }
+            sites = stations.filter { siteNames.contains($0.name) }
         }
-        let tracks = data.tracks.filter { mode == .forward && !batch ? $0.name == name : subset.contains($0.name) }
+        let tracks = data.tracks.filter { !batch ? $0.name == name : subset.contains($0.name) }
         guard !tracks.isEmpty else { failure = "请至少选择一颗卫星。"; return }
+        guard !sites.isEmpty else { failure = "请至少选择一个地面站，或输入经纬度。"; return }
         guard tracks.count * sites.count <= 2048 else {
             failure = "查询组合超过 2048 组，请减少卫星或点位数量后分批查询。"
             return
         }
         let span = start...end
-        let criteria = DutyOrbitResult.Criteria(name: name, station: stationName, lat: lat, lon: lon, height: height,
+        let criteria = DutyOrbitResult.Criteria(name: name, lat: lat, lon: lon, height: height,
+                                                usePoint: usePoint, sites: siteNames,
                                                 subset: subset, batch: batch, start: start, end: end, target: target)
-        let angle = threshold
+        let angle = threshold, origin = source
         let worker = Task.detached(priority: .userInitiated) {
-            try DutyGlobeAccess.solve(tracks: tracks, stations: sites, interval: span, minimum: angle)
+            try DutyPassAnalysis.solve(tracks: tracks, sites: sites, interval: span, minimum: angle, source: origin)
         }
         do {
             let report = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
             guard !Task.isCancelled, id == request else { return }
             let name = tracks.count == 1 ? tracks[0].name : "\(tracks.count) 颗卫星"
-            let scope = mode == .forward ? "\(name) · \(sites.count) 个点位" : "\(sites[0].point.orbitLabel) · \(tracks.count) 颗"
-            let title = "\(source)　\(scope)\n\(orbitDate(start)) – \(orbitDate(end))"
-            last = .init(mode: mode, query: title, minimum: angle, report: report, criteria: criteria)
+            let siteLabel = sites.count == 1 ? sites[0].name : "\(sites.count) 个点位"
+            let scope = "\(name) · \(siteLabel)"
+            let title = "\(source)　\(scope)\n\(dutyPassDate(start)) – \(dutyPassDate(end))"
+            last = .init(mode: mode, query: title, minimum: angle, output: report, criteria: criteria)
             showReport = true
         } catch {
             if !Task.isCancelled, id == request { failure = error.localizedDescription }
@@ -296,81 +340,43 @@ struct DutyGlobeSearch: View {
     }
 }
 
-private struct DutyOrbitResults: View {
-    let result: DutyOrbitResult
-    let replay: (DutyGlobeAccess.Window, Date) -> Void
-    @State private var sort = 0
-    @State private var forecast: DutyGlobe.Station?
-    @Environment(\.dynamicTypeSize) private var size
-    private var sorted: [DutyGlobeAccess.Window] {
-        result.report.windows.sorted {
-            if sort == 1, $0.elevation != $1.elevation { return $0.elevation > $1.elevation }
-            if sort == 2, $0.rangeKM != $1.rangeKM { return $0.rangeKM < $1.rangeKM }
-            return $0.start < $1.start
-        }
-    }
+private struct DutyPassChooser: View {
+    let title: String
+    let names: [String]
+    let active: String?
+    @Binding var picked: Set<String>
+    @Environment(\.dismiss) private var dismiss
+    @State private var filter = ""
 
     var body: some View {
-        List {
-            Section {
-                Text(result.query).font(.subheadline.monospacedDigit())
-                Label("\(result.report.windows.count) 个窗口 · 仰角 ≥ \(Int(result.minimum))°", systemImage: "clock")
-                    .font(.headline).accessibilityIdentifier("duty.orbit.count")
-                if !result.report.unavailable.isEmpty {
-                    Text("未计算（无连续星历）：" + result.report.unavailable.joined(separator: "、")).foregroundStyle(DS.Palette.warning)
+        let term = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = names.filter { term.isEmpty || $0.localizedCaseInsensitiveContains(term) }
+        NavigationStack {
+            List {
+                Section {
+                    Button(term.isEmpty ? "全选" : "选中搜索结果") { picked.formUnion(filtered) }
+                    if let active { Button("只选当前卫星") { picked = [active] } }
+                    Button(term.isEmpty ? "清空选择" : "取消选择搜索结果") { picked.subtract(filtered) }
                 }
-                if !result.report.partial.isEmpty {
-                    Text("仅部分时段有星历：" + result.report.partial.joined(separator: "、")).foregroundStyle(DS.Palette.warning)
-                }
-                if result.report.windows.isEmpty {
-                    Text("在可计算的时段内没有符合条件的窗口。可调整起止时间或降低最低仰角。")
-                } else {
-                    Picker("排序", selection: $sort) {
-                        Text("最早进入").tag(0)
-                        Text("最高仰角").tag(1)
-                        Text("峰值斜距").tag(2)
-                    }.pickerStyle(.segmented)
-                }
-            } footer: { Text("本机时间。点时刻回看；星历或查询边界截断的窗口只计已知部分。") }
-            ForEach(sorted) { w in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(result.mode == .forward ? w.track + " · " + w.station.name : w.track).font(.headline)
-                    if !AppStore.isDemo {
-                        Button { forecast = w.station } label: {
-                            Label("比较此点各圈云量", systemImage: "cloud.sun")
-                                .font(.subheadline).frame(minHeight: 44)
-                        }.buttonStyle(.borderless)
+                Section("已选 \(picked.count) / \(names.count)") {
+                    if filtered.isEmpty { Text("没有匹配项").foregroundStyle(.secondary) }
+                    ForEach(filtered, id: \.self) { item in
+                        Button {
+                            if !picked.insert(item).inserted { picked.remove(item) }
+                        } label: {
+                            Label(item, systemImage: picked.contains(item) ? "checkmark.circle.fill" : "circle")
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }.accessibilityAddTraits(picked.contains(item) ? .isSelected : [])
                     }
-                    Text(String(format: "最高 %.2f°　斜距 %.1f km　%.1f 秒", w.elevation, w.rangeKM, w.end.timeIntervalSince(w.start)))
-                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                    let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-                    layout {
-                        instant(w.clippedStart ? "起点截断" : "进入", w.start, w)
-                        instant("最高点", w.peak, w)
-                        instant(w.clippedEnd ? "终点截断" : "离开", w.end, w)
-                    }
-                }.padding(.vertical, 4)
+                }
             }
-        }.appList()
-        .sheet(item: $forecast) { site in
-            DutyCloudCoverPanel(point: site.point, windows: result.report.windows.filter {
-                $0.station.point.latitude == site.point.latitude && $0.station.point.longitude == site.point.longitude
-                && $0.station.point.altitude == site.point.altitude
-            })
-        }
-    }
-
-    private func instant(_ title: String, _ date: Date, _ window: DutyGlobeAccess.Window) -> some View {
-        Button { replay(window, date) } label: {
-            VStack(spacing: 3) {
-                Text(title).font(.caption)
-                Text(date, format: .dateTime.month().day()).font(.caption2)
-                Text(date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
-                    .font(.subheadline.monospacedDigit().weight(.semibold))
+            .appList().searchable(text: $filter, prompt: "搜索名称或编号")
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }.accessibilityIdentifier("duty.pass.done")
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .padding(.vertical, 4).background(DS.Palette.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-        }.buttonStyle(.borderless)
-        .accessibilityIdentifier(title == "最高点" ? "duty.orbit.peak" : "duty.orbit.edge")
+        }.privacySensitive()
     }
 }

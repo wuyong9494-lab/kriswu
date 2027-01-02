@@ -6,7 +6,7 @@ import MapKit
 struct DutyImagingTargets: View {
     typealias Site = DutyGlobe.Station
     private enum Kind: String, CaseIterable {
-        case single = "单点", multiple = "多点", line = "线路", rectangle = "矩形", polygon = "多边形"
+        case single = "单点", multiple = "多点", line = "线路", circle = "圆形", rectangle = "矩形", polygon = "多边形"
     }
     let stations: [Site]
     let done: (DutyImagingScope) -> Void
@@ -18,6 +18,7 @@ struct DutyImagingTargets: View {
     @State private var lon = ""
     @State private var height = ""
     @State private var spacing = "5"
+    @State private var radius = ""
     @State private var openMap = false
     @State private var mapPrompt = false
     @State private var openPlaces = false
@@ -36,6 +37,10 @@ struct DutyImagingTargets: View {
             _mode = State(initialValue:.line)
             _sites = State(initialValue:route.vertices)
             _spacing = State(initialValue:String(route.step))
+        } else if let region = initial.region, let km = region.circleRadiusKM {
+            _mode = State(initialValue:.circle)
+            _sites = State(initialValue:[region.center])
+            _radius = State(initialValue:String((km * 1_000_000_000).rounded() / 1_000_000_000))
         } else if let area = initial.region {
             _mode = State(initialValue: .polygon)
             _sites = State(initialValue: Self.label(area.vertices))
@@ -47,13 +52,22 @@ struct DutyImagingTargets: View {
 
     private var outline: [DutyGlobe.Point] {
         let list = sites.map(\.point)
+        if mode == .circle, let area = try? circle() { return area.vertices }
         if mode == .rectangle, list.count == 2 { return DutyImagingRegion.rectangle(list[0], list[1]) }
         return mode == .polygon || mode == .line ? list : []
+    }
+
+    private func circle() throws -> DutyImagingRegion {
+        guard sites.count == 1, let point = sites.first?.point, let km = try imagingNumber(radius) else {
+            throw DutyImaging.Issue("请选择一个圆心并输入半径。")
+        }
+        return try DutyRevisit.circle(center:point, radiusKM:km)
     }
 
     private var helper: String {
         switch mode {
         case .single: return "新点会替换当前坐标。"
+        case .circle: return "选一个圆心，输入半径 0.1 至 240 km。边界会以多边形近似，须在南北纬 85° 以内。"
         case .multiple: return "按顺序添加，最多 64 个点。"
         case .line: return "按顺序添加线路节点，保留折点并分段采样，最多 64 个采样点。"
         case .rectangle: return "依次选择两个对角点。先删除不需要的原点。"
@@ -109,10 +123,17 @@ struct DutyImagingTargets: View {
         Section {
             Picker("目标类型", selection: $mode) {
                 ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).accessibilityIdentifier("duty.imaging.shape")
+            }.pickerStyle(.menu).accessibilityIdentifier("duty.imaging.shape")
+            if mode == .circle {
+                coordinate("圆形半径（km）",value:$radius)
+                if let area = try? circle() {
+                    Text(String(format:"估算面积 %.3f km²",area.ellipsoidAreaKM2))
+                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
             if mode == .line {
                 coordinate("采样间距（km）",value:$spacing)
-                if let step = Double(spacing), let route = try? DutyImagingRoute(sites,step:step) {
+                if let step = try? imagingNumber(spacing), let route = try? DutyImagingRoute(sites,step:step) {
                     Text(String(format:"全长 %.2f km · %d 个采样点", route.kilometres,route.targets.count))
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }
@@ -125,12 +146,15 @@ struct DutyImagingTargets: View {
             shortcuts
         } footer: {
             Text((openMap ? "轻点地图加点。 " : "") + helper)
+            if openMap && sites.contains(where:{ abs($0.point.latitude) > 85 }) {
+                Text("地图不绘制纬度超过 85° 的点位，输入坐标仍保留。")
+            }
         }
         Section {
             coordinate("纬度", value: $lat)
             coordinate("经度", value: $lon)
             coordinate("椭球高（米）", value: $height)
-            Button(mode == .single ? "使用输入坐标" : "添加输入坐标") { entered() }
+            Button(mode == .circle ? "设为圆心" : mode == .single ? "使用输入坐标" : "添加输入坐标") { entered() }
                 .accessibilityIdentifier("duty.imaging.manual")
         } header: { Text("WGS84 · 十进制度，南纬西经为负") }
         Section {
@@ -257,7 +281,7 @@ struct DutyImagingTargets: View {
     }
     private func entered() {
         func number(_ text: String) -> Double? {
-            Double(text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "−", with: "-"))
+            try? imagingNumber(text)
         }
         guard let a = number(lat), let b = number(lon), let c = number(height.isEmpty ? "0" : height) else {
             message = "请输入完整的经纬度，高度可留空。"; return
@@ -266,8 +290,8 @@ struct DutyImagingTargets: View {
     }
     private func accept(_ point: DutyGlobe.Point, name: String? = nil) {
         guard DutyImagingRegion.valid(point) else { message = "请核对纬度、经度和椭球高（−500 至 10000 米）。"; return }
-        let item = Site(name: name ?? (mode == .single ? "成像点" : "目标 \(sites.count + 1)"), point: point)
-        if mode == .single { sites = [item] }
+        let item = Site(name: name ?? (mode == .circle ? "圆心" : mode == .single ? "成像点" : "目标 \(sites.count + 1)"), point: point)
+        if mode == .single || mode == .circle { sites = [item] }
         else if sites.count < (mode == .rectangle ? 2 : 64) { sites.append(item) }
         else { message = "点数已达上限，请撤销一个点再添加。"; return }
         typing = false
@@ -299,6 +323,11 @@ struct DutyImagingTargets: View {
             do { _ = try elevation?.applying(to: valid) }
             catch { message = error.localizedDescription; return }
             done(.init(points: valid, elevation: elevation))
+        case .circle:
+            do {
+                let region = try circle()
+                done(.init(points:[],region:region))
+            } catch { message = error.localizedDescription; return }
         case .rectangle, .polygon:
             if mode == .rectangle && sites.count != 2 { message = "矩形需两个对角点。"; return }
             do {
@@ -319,7 +348,7 @@ struct DutyImagingTargets: View {
             switch try DutyImagingImport.read(bytes, extension: url.pathExtension) {
             case .points(let points):
                 sites = Self.label(points)
-                mode = sites.count == 1 ? .single : mode == .line ? .line : .multiple
+                mode = sites.count == 1 ? (mode == .circle ? .circle : .single) : mode == .line ? .line : .multiple
             case .line(let points):
                 sites = Self.label(points)
                 mode = .line
@@ -341,33 +370,107 @@ private struct ImagingDrawingMap: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(add: add) }
 
-    func makeUIView(context: Context) -> MKMapView {
-        let map = MKMapView(frame: .zero)
-        map.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .flat)
-        map.isPitchEnabled = false
-        map.isRotateEnabled = false
-        map.delegate = context.coordinator
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
-        map.addGestureRecognizer(tap)
-        if let point = sites.first?.point {
-            map.setRegion(.init(center: .init(latitude: point.latitude, longitude: point.longitude),
-                                latitudinalMeters: 50_000, longitudinalMeters: 50_000), animated: false)
+    /// SwiftUI can reconfigure the list cell before it has a valid map size.
+    /// Keep the last edits only and release the renderer on dismissal.
+    @MainActor final class Host: UIView {
+        weak var owner: Coordinator?
+        var pending: ImagingDrawingMap?
+        private var map: MKMapView?
+        private var scheduled = false
+
+        private var usable: Bool {
+            window != nil && bounds.width.isFinite && bounds.height.isFinite &&
+                bounds.width > 1 && bounds.height > 1
         }
-        return map
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            schedule()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if usable, let map, map.frame != bounds { map.frame = bounds }
+            schedule()
+        }
+
+        func schedule() {
+            guard usable, owner != nil, pending != nil, !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in self?.render() }
+        }
+
+        private func render() {
+            scheduled = false
+            guard usable, let latest = pending, let owner else { return }
+            pending = nil
+            if let map {
+                latest.draw(on:map)
+                return
+            }
+            let next = MKMapView(frame:bounds)
+            map = next
+            next.preferredConfiguration = MKHybridMapConfiguration(elevationStyle:.flat)
+            next.showsUserLocation = false
+            next.isPitchEnabled = false
+            next.isRotateEnabled = false
+            next.delegate = owner
+            let tap = UITapGestureRecognizer(target:owner,action:#selector(Coordinator.tapped(_:)))
+            next.addGestureRecognizer(tap)
+            addSubview(next)
+            next.layoutIfNeeded()
+            if let point = latest.sites.first?.point, abs(point.latitude) <= 85 {
+                next.setRegion(.init(center:.init(latitude:point.latitude,longitude:point.longitude),
+                                     latitudinalMeters:50_000,longitudinalMeters:50_000),animated:false)
+            }
+            latest.draw(on:next)
+        }
+
+        func releaseMap() {
+            pending = nil
+            owner = nil
+            map?.delegate = nil
+            map?.removeFromSuperview()
+            map = nil
+        }
     }
 
-    func updateUIView(_ map: MKMapView, context: Context) {
-        context.coordinator.add = add
+    func makeUIView(context: Context) -> Host {
+        let host = Host()
+        host.owner = context.coordinator
+        return host
+    }
+
+    func updateUIView(_ host: Host, context: Context) {
+        let owner = context.coordinator
+        owner.add = add
+        let markers = sites.map { DutyImagingRank.Location($0.point) }
+        let boundary = outline.map(DutyImagingRank.Location.init)
+        guard markers != owner.markers || boundary != owner.boundary || line != owner.line else { return }
+        owner.markers = markers
+        owner.boundary = boundary
+        owner.line = line
+        host.pending = self
+        host.schedule()
+    }
+
+    static func dismantleUIView(_ host: Host, coordinator: Coordinator) {
+        coordinator.add = { _ in }
+        host.releaseMap()
+    }
+
+    private func draw(on map: MKMapView) {
         map.removeAnnotations(map.annotations)
         map.removeOverlays(map.overlays)
-        let annotations = sites.enumerated().map { i, site in
+        let annotations = sites.enumerated().compactMap { i, site -> MKPointAnnotation? in
+            guard abs(site.point.latitude) <= 85 else { return nil }
             let pin = MKPointAnnotation()
             pin.coordinate = .init(latitude: site.point.latitude, longitude: site.point.longitude)
             pin.title = "\(i+1)"
             return pin
         }
         map.addAnnotations(annotations)
-        guard outline.count > (line ? 1 : 2) else { return }
+        guard outline.count > (line ? 1 : 2), outline.allSatisfy({ abs($0.latitude) <= 85 }) else { return }
         // Unwrap near ±180° in the map projection instead of drawing through Greenwich.
         var points: [MKMapPoint] = []
         for point in outline {
@@ -384,12 +487,16 @@ private struct ImagingDrawingMap: UIViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, MKMapViewDelegate {
+        var markers: [DutyImagingRank.Location]?
+        var boundary: [DutyImagingRank.Location]?
+        var line = false
         var add: (DutyGlobe.Point) -> Void
         init(add: @escaping (DutyGlobe.Point) -> Void) { self.add = add }
 
         @objc func tapped(_ recognizer: UITapGestureRecognizer) {
-            guard let map = recognizer.view as? MKMapView else { return }
+            guard let map = recognizer.view as? MKMapView, map.window != nil, map.delegate === self else { return }
             let coordinate = map.convert(recognizer.location(in: map), toCoordinateFrom: map)
+            guard CLLocationCoordinate2DIsValid(coordinate) else { return }
             add(.init(latitude: coordinate.latitude, longitude: coordinate.longitude))
         }
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {

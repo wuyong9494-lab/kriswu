@@ -184,7 +184,7 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
             line.lineJoinStyle = .round
             if path.past { line.setLineDash([5, 4], count: 2, phase: 0) }
             append(path.points.lazy.map(\.point), to: line)
-            DutyOrbitGlyph.color(path.palette).withAlphaComponent(path.past ? 0.58 : 0.95).setStroke()
+            DutyOrbitGlyph.color(path.palette).withAlphaComponent(path.palette == 0 ? (path.past ? 0.65 : 1) : (path.past ? 0.22 : 0.47)).setStroke()
             line.stroke()
         }
 
@@ -235,7 +235,8 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
             func d(_ mark: DutyOrbitGlyph.Mark) -> CGFloat { hypot(mark.point.x - point.x, mark.point.y - point.y) }
             guard let source, !source.snapshot.survey.active else { return }
             if let mark = displayed.min(by: { d($0) < d($1) }), d(mark) < 24 {
-                source.select(mark.vehicle.id)
+                if !mark.neighbours.isEmpty, let cluster = source.snapshot.cluster { cluster([mark.vehicle.id] + mark.neighbours) }
+                else { source.select(mark.vehicle.id) }
             } else if let hit = paths.hit(point, wrap: worldWidth, project: { self.project($0) }) {
                 if hit.id != source.snapshot.track?.id { source.select(hit.id) }
                 source.seek(hit.date)

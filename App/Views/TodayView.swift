@@ -144,6 +144,10 @@ struct TodayView: View {
                                     hidden: store.settings.hiddenTodayCards, expanded: showAllCards,
                                     restWarning: !store.myRestWarnings().isEmpty,
                                     hasTurn: store.myDutyTurn(computeIfNeeded: false) != nil)
+        let defaultWeek = store.settings.todayCardOrder.isEmpty && !store.settings.hiddenTodayCards.contains(TodayCard.week.rawValue)
+        if defaultWeek {
+            DutyRosterHorizon(start:today) { day in Haptics.tap(); editing = day }
+        }
         if style.leading.isEmpty {
             AppEmptyStateCard(icon: "rectangle.stack", title: "已隐藏全部可选卡片",
                               message: "点「调整卡片」重新选择首页内容。")
@@ -175,7 +179,7 @@ struct TodayView: View {
         .foregroundStyle(DS.Palette.textSecondary)
         .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.bottom, DS.Space.s)
-        ForEach(style.remaining) { card in
+        ForEach(style.remaining.filter { !defaultWeek || $0 != .week }) { card in
             todayCard(card, style: style, today: today, width: width)
         }
     }
@@ -183,7 +187,7 @@ struct TodayView: View {
     @ViewBuilder
     private func todayCard(_ card: TodayCard, style: DutyTodayLayout, today: DayKey, width: CGFloat) -> some View {
         switch card {
-        case .week: WeekStrip(from: today, width: width) { Haptics.tap(); editing = $0 }
+        case .week: DutyRosterHorizon(start: today) { day in Haptics.tap(); editing = day }
         case .workLog: WorkLogCard(day: today)
         case .dutyInsight: DutyInsightCard(today: today, warningsOnly: style.warningsOnly)
         case .tasks: TaskChecklistCard(day: today)
@@ -807,59 +811,6 @@ private struct TodayHero: View {
 }
 
 /// 接下来 7 天，一格一天，横着滑。
-private struct WeekStrip: View {
-    @EnvironmentObject private var store: AppStore
-    @ScaledMetric(relativeTo: .caption) private var minimumWidth: CGFloat = 44
-    let from: DayKey
-    let width: CGFloat
-    let onTap: (DayKey) -> Void
-
-    var body: some View {
-        let slot = (width - 6 * DS.Space.xxs) / 7
-        let dayWidth = max(slot.rounded(.down), minimumWidth)
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: DS.Space.xxs) {
-                ForEach(1...7, id: \.self) { i in
-                    let day = from.adding(days: i)
-                    let display = ShiftDisplay.resolved(raw: store.shift(on: day), covered: store.isCovered(day), matcher: store.matcher)
-                    let name = display?.name ?? "—"
-                    let holiday = ChinaHolidays.isHoliday(day)
-                    let tint = display?.color ?? DS.Palette.iconSecondary
-                    Button { onTap(day) } label: {
-                        VStack(spacing: DS.Space.xxs) {
-                            Text(i == 1 ? "明天" : day.weekdayText)
-                                .font(DS.Font.caption)
-                                .foregroundStyle(holiday ? DS.Palette.danger : DS.Palette.textSecondary)
-                            Text(day.day == 1 ? "\(day.month)/1" : "\(day.day)")
-                                .font(.system(.headline, design: .rounded).monospacedDigit())
-                                .foregroundStyle(DS.Palette.textPrimary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            Image(systemName: display?.symbol ?? "minus")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(tint.blended(with: DS.Palette.textPrimary, 0.26))
-                                .padding(.top, DS.Space.xxs)
-                            Text(name)
-                                .font(DS.Font.caption)
-                                .foregroundStyle(DS.Palette.textPrimary)
-                                .padding(.horizontal, DS.Space.xxs)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .frame(minWidth: dayWidth)
-                        .padding(.vertical, DS.Space.s)
-                        .background(i == 1 ? DS.Palette.accentSoft : DS.Palette.cardSurface,
-                                    in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityLabel("\(day.dateText)，\(name)")
-                    .accessibilityIdentifier("today.week.\(i)")
-                }
-            }
-        }
-    }
-}
-
 /// 通栏概览按可用宽度从四列切换到两列或单列。
 private struct MonthKPIStrip: View {
     @EnvironmentObject private var store: AppStore
@@ -1439,6 +1390,7 @@ struct ManagerHomeView: View {
                         .font(DS.Font.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    DutyRosterHorizon(start:today,manager:true)
                     rosterCard(title: "今天全员分工", day: today)
                     rosterCard(title: "明天", day: today.adding(days: 1))
                     VStack(alignment: .leading, spacing: DS.Space.s) {

@@ -25,7 +25,13 @@ struct DutyImagingRegion: Sendable {
         (-90...90).contains(p.latitude) && (-180...180).contains(p.longitude) && (-0.5...10).contains(p.altitude)
     }
 
-    init(_ vertices: [Point]) throws {
+    static let circleName = "圆形参考点"
+    var circleRadiusKM: Double? {
+        guard center.name == Self.circleName, let north = vertices.first else { return nil }
+        return min(240, max(0.1, DutySurfaceSurvey.leg(center.point, north).distance))
+    }
+
+    init(_ vertices: [Point], circleCenter: Point? = nil) throws {
         guard (3...64).contains(vertices.count), vertices.allSatisfy(Self.valid),
               vertices.allSatisfy({ abs($0.latitude) < 85 }) else {
             throw Issue("区域需 3 至 64 个有效顶点，纬度在南北纬 85° 以内。")
@@ -112,8 +118,23 @@ struct DutyImagingRegion: Sendable {
         let centroid = weighted / (3 * twiceArea)
         func distance(_ p: XY) -> Double { hypot((p-centroid).x, (p-centroid).y) }
         // A concave polygon's actual centroid may lie outside the polygon.
-        let aim = contains(centroid) ? centroid : (grid.min { distance($0) < distance($1) } ?? grid[0])
-        self.center = Station(name: "区域参考点", point: projection.coordinate(aim))
+        let aim: XY
+        if let circleCenter {
+            // A projected polygon centroid drifts away from the geodesic centre,
+            // particularly near the poles. Never infer a circle from a polygon.
+            guard vertices.count == 64, Self.valid(circleCenter), circleCenter.altitude == ref.altitude,
+                  contains(projection.project(circleCenter)) else { throw Issue("请检查圆形区域的参考点。") }
+            let distanceKM = DutySurfaceSurvey.leg(circleCenter, ref).distance
+            guard (0.099999...240.000001).contains(distanceKM),
+                  vertices.allSatisfy({ abs(DutySurfaceSurvey.leg(circleCenter, $0).distance - distanceKM) < 1e-6 }) else {
+                throw Issue("圆心与边界不一致，请重新圈定区域。")
+            }
+            aim = projection.project(circleCenter)
+            self.center = Station(name: Self.circleName, point: circleCenter)
+        } else {
+            aim = contains(centroid) ? centroid : (grid.min { distance($0) < distance($1) } ?? grid[0])
+            self.center = Station(name: "区域参考点", point: projection.coordinate(aim))
+        }
         self.area = abs(sphere.indices.reduce(0) { $0 + cross(sphere[$1],sphere[($1+1)%count]) }) / 2
         self.ellipsoidAreaKM2 = abs(twiceArea)/2
         self.vertices = vertices

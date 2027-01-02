@@ -135,7 +135,8 @@ struct DutyStudy: Identifiable, Codable, Sendable {
         if let terrain, terrain != grid?.fileDigest { throw Issue("请先在目标设置中重新导入原高程网格。") }
         if let attitude, attitude != axis?.fileDigest { throw Issue("请先在载荷设置中重新导入原光轴或四元数文件。") }
         let sites = vertices.map(\.station)
-        let region = area ? try DutyImagingRegion(sites.map(\.point)) : nil
+        let circle = targets.first.flatMap { $0.name == DutyImagingRegion.circleName ? $0.station.point : nil }
+        let region = area ? try DutyImagingRegion(sites.map(\.point),circleCenter:circle) : nil
         let route = try routeStep.map { try DutyImagingRoute(sites,step:$0) }
         let requested = region.map { [$0.center] } ?? route?.targets ?? sites
         let resolved: [DutyGlobe.Station]

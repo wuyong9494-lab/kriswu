@@ -93,7 +93,10 @@ private struct DutyGlobeExplorer: View {
     @State private var fleet: DutyOrbitSelection?
     @State private var trayOpen = false
     @State private var orientation: DutyPrecision.Table?
+    @State private var nearby = [String]()
     @State private var showLayers = false
+    @State private var layerAction: DutyOrbitTool?
+    @State private var layerCloud = false
     @State private var layers = DutyOrbitLayers()
     @State private var survey = DutyOrbitSurvey()
     @State private var replay: DutyOrbitReplay?
@@ -104,6 +107,9 @@ private struct DutyGlobeExplorer: View {
     @State private var showPlaces = true
     @State private var showSky = false
     @State private var confirmWeather = false
+    #if targetEnvironment(simulator)
+    @State private var stressModeCount = 0
+    #endif
     @State private var mapVisible = false
     @State private var allowTiles = false
     @State private var askForTiles = false
@@ -181,18 +187,34 @@ private struct DutyGlobeExplorer: View {
         let frame = DutyGlobeFrame(data: sceneData, name: selected, date: clock.date, minimum: minimum,
                                    displayed: display.display, labels: display.labels, trails: display.trails,
                                    layers: layers, survey: survey, replay: replay, target: target?.point)
+        let _ = frame.cluster = { [playing = $playing, nearby = $nearby, tool, pending] ids in
+            guard tool == nil, pending == nil else { return }
+            playing.wrappedValue = false
+            nearby.wrappedValue = ids
+        }
         GeometryReader { bounds in
             overview(frame, available: bounds.size.width, height: bounds.size.height)
+        }
+        .confirmationDialog("选择重叠区域的卫星",isPresented:Binding(get:{ !nearby.isEmpty },set:{ if !$0 { nearby = [] } }),titleVisibility:.visible) {
+            ForEach(nearby,id:\.self) { id in
+                Button("🛰️ " + id) { if activeFleet.display.contains(id) { select(id) } }
+            }
+            Button("取消",role:.cancel) { nearby = [] }
         }
         .sheet(item: $tool) { active in
             sheet(active).environmentObject(bookmarks)
                 .orbitPageSize(width == .regular && (active == .elements || active == .imaging || active == .precision))
         }
-        .sheet(isPresented: $showLayers) {
+        .sheet(isPresented: $showLayers, onDismiss: {
+            if let item = layerAction { layerAction = nil; open(item) }
+            if layerCloud { layerCloud = false; if showSky { showSky = false } else { confirmWeather = true } }
+        }) {
             DutyOrbitLayerSheet(layers: $layers, names: $showPlaces, labels: fleetBinding(\.labels),
                                 trails: fleetBinding(\.trails), frame: frame, map: mapVisible,
                                 scene: !mapVisible && !flat && DutyGlobeCanvas.hasGPU, clouds: showSky,
                                 allowFiles: useLocal && !AppAccountManager.shared.isExternalRestricted,
+                                toggleCloud: { layerCloud = true },
+                                cloudPoint: !AppStore.isDemo && (target != nil || frame.focus != nil) ? { layerAction = .weather } : nil,
                                 locate: { position in
                                     focusOn(.init(name:"网格中心 · " + position.orbitLabel,point:position))
                                     if !mapVisible && !flat { aim(.site) }
@@ -315,7 +337,7 @@ private struct DutyGlobeExplorer: View {
         if showingTimeline { return maximum }
         let extra: CGFloat = (target == nil ? 0 : 53) + (lastResult == nil ? 0 : 49)
         let dynamic: CGFloat = textSize >= .xxLarge ? 130 : 0
-        return min(maximum, 308 + extra + dynamic + (showSky ? 35 : 0))
+        return min(maximum, 248 + extra + dynamic + (showSky ? 35 : 0))
     }
 
     private func deck(_ frame: DutyGlobeFrame, split: Bool) -> some View {
@@ -351,7 +373,7 @@ private struct DutyGlobeExplorer: View {
             }
             .id(survey.active ? "survey" : replay != nil ? "replay" : trayOpen ? "library" : "track")
         }
-        .background(.regularMaterial)
+        .background(Color(light: 0xF3F6FA, dark: 0x0C1628))
         .overlay(alignment: split ? .leading : .top) {
             if split { Rectangle().fill(Color.secondary.opacity(0.2)).frame(width: 1) }
             else { Divider() }
@@ -362,7 +384,7 @@ private struct DutyGlobeExplorer: View {
         Button { changeTray(!trayOpen) } label: {
             HStack(spacing: 8) {
                 Image(systemName: trayOpen ? "globe.asia.australia" : "square.stack.3d.up")
-                Text(trayOpen ? "返回地图工具" : "轨道数据与站点")
+                Text(trayOpen ? "返回分析" : "轨道与工具")
                 Spacer()
                 if !split {
                     Capsule().fill(.secondary.opacity(0.45)).frame(width: 34, height: 4)
@@ -404,7 +426,7 @@ private struct DutyGlobeExplorer: View {
         if !data.tracks.isEmpty {
             queries
         }
-        layerTools(frame)
+        if showSky { cloudStatus }
         if !data.tracks.isEmpty {
             Divider()
             timeline(frame, full: false)
@@ -440,9 +462,9 @@ private struct DutyGlobeExplorer: View {
         if openImaging {
             Label("载入轨道后将进入成像分析", systemImage: "viewfinder").font(.subheadline)
         }
+        layerTools(frame)
         orbitSources
-        if data.tracks.isEmpty { layerTools(frame) }
-        else {
+        if !data.tracks.isEmpty {
             trackDetails(frame)
         }
         if let site = target { DutyPointInspector(frame: frame, site: site) }
@@ -520,20 +542,23 @@ private struct DutyGlobeExplorer: View {
         .padding(.horizontal, 10).padding(.vertical, 4)
     }
 
+    private func changeMode(map:Bool,planar:Bool) {
+        playing = false
+        layers.camera = .free
+        if map && !allowTiles { askForTiles = true; return }
+        guard mapVisible != map || (!map && flat != planar) else { return }
+        var update = Transaction(animation:nil)
+        update.disablesAnimations = true
+        withTransaction(update) {
+            mapVisible = map
+            flat = planar
+        }
+    }
+
     private func modeButton(_ title: String, _ icon: String, map: Bool, planar: Bool = false) -> some View {
         let active = mapVisible == map && (map || flat == planar)
         return Button {
-            playing = false
-            layers.camera = .free
-            if map && !allowTiles { askForTiles = true }
-            else if !active {
-                var update = Transaction(animation:nil)
-                update.disablesAnimations = true
-                withTransaction(update) {
-                    mapVisible = map
-                    flat = planar
-                }
-            }
+            changeMode(map:map,planar:planar)
         } label: {
             ViewThatFits(in: .horizontal) {
                 Label(title, systemImage: icon).fixedSize()
@@ -554,10 +579,9 @@ private struct DutyGlobeExplorer: View {
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return VStack(spacing: 6) {
             layout {
-                queryButton(.forward, icon: "antenna.radiowaves.left.and.right", title: "卫星查站点",
-                            hint: "会经过哪些站？", tint: DS.Palette.accent)
-                queryButton(.reverse, icon: "scope", title: "地点查卫星",
-                            hint: "何时经过这里？", tint: .teal)
+                queryButton(target == nil ? .forward : .reverse, icon: "antenna.radiowaves.left.and.right",
+                            title: "过境分析", hint: "选择卫星、站点或经纬度，计算可见时段")
+                queryButton(.imaging, icon: "viewfinder", title: "成像分析", hint: "比较成像方向、侧摆角和覆盖")
             }
             if let lastResult {
                 Button { open(lastResult.mode, resumeResult: true) } label: {
@@ -571,17 +595,19 @@ private struct DutyGlobeExplorer: View {
         }.disabled(pending != nil)
     }
 
-    private func queryButton(_ item: DutyOrbitTool, icon: String, title: String, hint: String, tint: Color) -> some View {
-        Button { open(item) } label: {
-            HStack(spacing: 5) {
-                Image(systemName: icon).foregroundStyle(tint)
-                Text(title).font(.subheadline.weight(.semibold))
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 44)
-            .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityHint(hint).accessibilityIdentifier("duty.orbit." + item.id)
+    private func queryButton(_ item: DutyOrbitTool, icon: String, title: String, hint: String) -> some View {
+        let imaging = item == .imaging
+        let tint = imaging ? Color(light:0x006953, dark:0x63EBC3) : Color(light:0x124DB5, dark:0x96C4FF)
+        let surface = imaging ? Color(light:0xD9F3EC, dark:0x103133) : Color(light:0xDBE9FF, dark:0x152F54)
+        return Button { open(item) } label: {
+            Label(title, systemImage:icon)
+                .font(.body.weight(.semibold)).foregroundStyle(tint)
+                .fixedSize(horizontal:false, vertical:true)
+                .padding(.horizontal,6).frame(maxWidth:.infinity,minHeight:50)
+                .background(surface, in:RoundedRectangle(cornerRadius:16,style:.continuous))
+                .contentShape(Rectangle())
+        }.buttonStyle(PressableStyle()).accessibilityHint(hint)
+            .accessibilityIdentifier(imaging ? "duty.imaging.open" : "duty.orbit.forward")
     }
 
     private var orbitSources: some View {
@@ -864,6 +890,24 @@ private struct DutyGlobeExplorer: View {
                 DutyWorldFinder()
             }
         }
+        #if targetEnvironment(simulator)
+        // No stress code is compiled into a device archive. Advance only after
+        // the new viewport has mounted. MapKit still requires explicit consent.
+        .task(id:mapVisible ? 2 : flat ? 1 : 0) {
+            guard AppStore.isDemo, ProcessInfo.processInfo.arguments.contains("-orbitTransitionStress"),
+                  allowTiles, stressModeCount < 100 else { return }
+            do { try await Task.sleep(nanoseconds:350_000_000) } catch { return }
+            guard !Task.isCancelled, phase == .active else { return }
+            let step = stressModeCount % 3
+            stressModeCount += 1
+            changeMode(map:step == 2,planar:step == 1)
+        }
+        .overlay {
+            if stressModeCount == 100 {
+                Text("已切换 100 次").accessibilityIdentifier("duty.globe.transitions")
+            }
+        }
+        #endif
         .overlay(alignment: .topLeading) { provenance(frame) }
         .overlay(alignment: .topTrailing) {
             if expanded && !mapVisible {
@@ -892,7 +936,7 @@ private struct DutyGlobeExplorer: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(source).lineLimit(2)
-                if let point = frame.focus { Text("\(Int(point.altitude.rounded())) km").monospacedDigit() }
+                if expanded, let point = frame.focus { Text("\(Int(point.altitude.rounded())) km").monospacedDigit() }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(.black.opacity(0.58), in: Capsule())
@@ -980,16 +1024,17 @@ private struct DutyGlobeExplorer: View {
                     .disabled(target == nil && frame.focus == nil)
                 }
             }.font(.footnote.weight(.semibold))
-            if showSky {
-                Group {
-                    if let error = sky.error {
-                        Text(error).foregroundStyle(DS.Palette.warning)
-                    } else if let date = sky.observed, sky.image != nil {
-                        Text("NOAA · 红外观测 " + date.formatted(date: .abbreviated, time: .shortened) + "（独立于推演时刻）")
-                    } else { ProgressView("正在获取 NOAA 红外观测") }
-                }.font(.caption).padding(.horizontal, 12).padding(.bottom, 6)
-            }
+            if showSky { cloudStatus }
         }
+    }
+
+    @ViewBuilder private var cloudStatus: some View {
+        Group {
+            if let error = sky.error { Text(error).foregroundStyle(DS.Palette.warning) }
+            else if let date = sky.observed, sky.image != nil {
+                Text("NOAA · 红外观测 " + date.formatted(date:.abbreviated,time:.shortened) + " · 独立于推演时刻")
+            } else { ProgressView("正在获取 NOAA 红外观测") }
+        }.font(.caption).padding(.horizontal,6).padding(.bottom,4)
     }
 
     private func fullMenu(_ frame: DutyGlobeFrame) -> some View {
@@ -1006,8 +1051,7 @@ private struct DutyGlobeExplorer: View {
             if !AppStore.isDemo { Button("云量") { open(.weather) }.disabled(target == nil && frame.focus == nil) }
             Button("卫星与轨道") { open(.fleet) }
             Button("成像分析") { open(.imaging) }
-            Button("卫星查站点") { open(.forward) }
-            Button("地点查卫星") { open(.reverse) }
+            Button("过境分析") { open(target == nil ? .forward : .reverse) }
             Button("星下点轨迹") { open(.samples) }
             Button("天空视图") { open(.sky) }
             Button(playing ? "暂停" : "播放") { togglePlayback() }.disabled(data.tracks.isEmpty || survey.active)
@@ -1082,11 +1126,14 @@ private struct DutyGlobeExplorer: View {
             }
             .accessibilityLabel("\(frame.track?.name ?? "选择卫星")，地图 \(activeFleet.display.count) 颗，计算 \(activeFleet.analysis.count) 颗")
             .accessibilityIdentifier("duty.fleet.open")
-            Button { open(.imaging) } label: {
-                Label("成像分析", systemImage: "viewfinder").font(.subheadline.weight(.semibold))
-                    .fixedSize(horizontal: true, vertical: false).padding(.horizontal, 11).frame(minHeight: 44)
-                    .background(DS.Palette.accentFill, in: Capsule()).foregroundStyle(.white)
-            }.accessibilityIdentifier("duty.imaging.open")
+            if let point = frame.focus {
+                VStack(alignment: .trailing,spacing: 3) {
+                    Text(String(format:"%.1f km",point.altitude)).font(.subheadline.weight(.semibold))
+                    if let track = frame.track, let speed = DutyWorldNavigation.groundSpeed(track:track,at:frame.date) {
+                        Text(String(format:"地速 %.2f km/s",speed)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.monospacedDigit().fixedSize(horizontal:true,vertical:false)
+            }
         }
     }
 

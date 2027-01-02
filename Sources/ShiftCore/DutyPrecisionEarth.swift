@@ -59,6 +59,25 @@ extension DutyPrecision {
             50083, 50630, 51179, 53736, 54832, 56109, 57204, 57754
         ]
 
+        /// Resolve GPS-UTC against the UTC date, including the few seconds
+        /// after nominal GPS midnight that still belong to the prior UTC day.
+        static func sp3Offset(at date:Date, gps:Bool, orientation:Self?) throws -> Int {
+            let mjd = Int(floor(date.timeIntervalSince1970 / 86400)) + 40587
+            func leap(_ day:Int) -> Int? {
+                if let t = orientation, let start = t.rows.first?.utcDay, t.rows.indices.contains(day-start) {
+                    return t.rows[day-start].leap
+                }
+                return day < 61406 ? 9 + jumps.prefix(while:{ $0 <= day }).count : nil
+            }
+            if !gps { return leap(mjd) ?? -1 }
+            for day in [mjd-1,mjd] {
+                guard let offset = leap(day) else { continue }
+                let utc = date.addingTimeInterval(-Double(offset - 19))
+                if utc >= instant(day), utc < instant(day+1) { return offset }
+            }
+            throw Problem("GPS 时刻超出已知闰秒或落在闰秒中，请提供带 TAI−UTC 的地球定向表或改用 UTC。")
+        }
+
         private static func instant(_ mjd: Int) -> Date {
             Date(timeIntervalSince1970: Double(mjd - 40587) * 86400)
         }

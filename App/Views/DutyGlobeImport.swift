@@ -18,7 +18,7 @@ extension DutyGlobeCSV {
         let opened = url.startAccessingSecurityScopedResource()
         defer { if opened { url.stopAccessingSecurityScopedResource() } }
         guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-            throw Problem("请选择 CSV、OEM 或文本星历文件。")
+            throw Problem("请选择 CSV、OEM、SP3 或文本星历文件。")
         }
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
@@ -58,7 +58,7 @@ struct DutyGlobeHelp: View {
                     Text("沿卫星飞行方向区分左摆和右摆。回放显示对应时刻所需的指向角。橙线标识目标区域，青色轮廓仅在有载荷参数与有效几何解时显示。几何覆盖不代表真实成像结果。")
                 }
                 Section("查询与选点") {
-                    Text("点「卫星查站点」查看该星经过的站点。点「星下点轨迹」按采样时间查看经纬度。长按球面或地图选点，点「地点查卫星」反查当前星历内的卫星。")
+                    Text("「过境分析」可选一颗或多颗卫星与多个站点。长按球面或地图选点后进入同一页面，便能按位置查星。上拉「轨道与工具」可查星下点轨迹和精度。")
                     Text("点结果的进入、最高点或离开时刻回看。起止截断表示超出查询或星历边界，峰值只覆盖已知范围。")
                     Text("在「精度中心」查看轨道质量，或使用获准的 STK 参考文件进行对账。仅能据相同时刻、对象、坐标系和约束下的对账结果评估偏差。")
                     Text("仅在允许查看的区域开启实景地图。Apple 地图会联网请求当前区域图块，标记和轨迹在本机叠加。不同地区图层覆盖和坐标对齐可能有差异。")
@@ -79,6 +79,9 @@ struct DutyGlobeHelp: View {
                 Section("六根数与状态向量") {
                     Text("请使用同一 UTC 历元下的瞬时根数或惯性系位置和速度。真近点角和平近点角可切换。TLE 使用平根数，请通过目录导入。")
                     Text("可选二体、J2、J2–J4 或本机静态重力场。数值积分按局部误差调整步长，输出每 30 秒一个节点。未计日月、光压、阻力、潮汐或机动。")
+                }
+                Section("精密星历 SP3") {
+                    Text("支持 SP3-c/d 地固位置或位置与速度，UTC 或 GPS，采样间隔不超过 300 秒。仅位置文件每段至少三个历元。GPS 超出已知闰秒时需带 TAI−UTC 的地球定向表。")
                 }
                 Section("星历 OEM") {
                     Text("CCSDS OEM 键值文本需使用地心和 UTC。位置单位 km，速度单位 km/s。ITRF 与 WGS84 可直接导入，GCRF、EME2000、TEME 需先载入地球定向表。")
@@ -140,7 +143,7 @@ struct DutyOrbitPaste: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text("粘贴带表头的 CSV 或 OEM，数据仅在本机使用。")
+                Text("粘贴带表头的 CSV、OEM 或 SP3，数据仅在本机使用。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Text(DutyGlobeCSV.header).font(.caption.monospaced()).textSelection(.enabled)
                 DutyPrecisionButton(table: $orientation).disabled(reading)

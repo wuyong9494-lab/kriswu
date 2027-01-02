@@ -129,7 +129,7 @@ struct DutyReportExport: View {
     }
 }
 
-private enum OrbitPDF {
+enum OrbitPDF {
     static func render(_ sheets: [DutyOrbitExchange.Sheet], title: String) throws -> Data {
         guard sheets.reduce(0,{ $0+$1.rows.count }) <= 1200 else {
             throw DutySTK.Issue("PDF 明细超出 1200 行，请缩短时段或导出 Excel。")

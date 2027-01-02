@@ -79,15 +79,18 @@ enum DutyGlobeCSV {
 
     static func parse(_ data: Data, orientation: DutyPrecision.Table? = nil) throws -> DutyGlobe.Dataset {
         guard data.count <= limit else { throw Problem("文件超过 8 MB，请按日期分成较小的文件。") }
-        guard let text = String(data: data, encoding: .utf8) else { throw Problem("请使用 UTF-8 编码的 CSV 或 OEM。") }
+        guard let text = String(data: data, encoding: .utf8) else { throw Problem("请使用 UTF-8 编码的 CSV、OEM 或 SP3。") }
         let lines = text.drop(while: { $0 == "\u{feff}" })
             .split(maxSplits: maxRows + 2, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        if let first = lines.first, first.hasPrefix("#c") || first.hasPrefix("#d") {
+            return try DutyGlobeSP3.parse(lines,orientation:orientation)
+        }
         if let first = lines.first(where: { !$0.allSatisfy(\.isWhitespace) }),
            first.drop(while: \.isWhitespace).hasPrefix("CCSDS_OEM_VERS") {
             return try DutyGlobeOEM.parse(lines, orientation: orientation)
         }
         guard lines.first?.trimmingCharacters(in: .whitespaces).lowercased() == header else {
-            throw Problem("文件头无法识别，请核对 CSV 模板或使用 CCSDS OEM 键值文本。")
+            throw Problem("文件头无法识别，请核对 CSV 模板或使用 CCSDS OEM、SP3-c/d。")
         }
         guard lines.count <= maxRows + 2 else { throw Problem("一次最多导入 60,000 行。") }
         var utcParser = UTCParser()

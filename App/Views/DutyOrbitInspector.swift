@@ -12,6 +12,8 @@ struct DutyOrbitLayerSheet: View {
     let scene: Bool
     let clouds: Bool
     let allowFiles: Bool
+    let toggleCloud: () -> Void
+    let cloudPoint: (() -> Void)?
     let locate: (DutyGlobe.Point) -> Void
     let aim: (DutyOrbitLayers.Camera) -> Void
 
@@ -87,11 +89,27 @@ struct DutyOrbitLayerSheet: View {
                         }
                         Toggle("卫星名称", isOn: $labels)
                         Toggle("卫星轨迹", isOn: $trails)
+                        if trails {
+                            Picker("轨迹时段",selection:$layers.arc) {
+                                ForEach(DutyArcFilter.Span.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                            Picker("轨道方向",selection:$layers.leg) {
+                                ForEach(DutyArcFilter.Leg.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                            Toggle("仅绘制主星轨迹",isOn:$layers.primaryOnly)
+                            if layers.arc == .revolution {
+                                Text("按相邻两次升交点截取。缺少边界或有断段的轨道不绘制，不外推。").font(.footnote)
+                            }
+                        }
                         if scene { Toggle("主星地面投影", isOn: $layers.ground).disabled(!trails) }
                         if frame.replay != nil { Toggle("成像区域与条带", isOn: $layers.showImaging) }
                     } header: { Text("在轨") } footer: {
                         Text("实线为未来，虚线为过去，点按轨迹定位。关闭增强后，高度按球形地球等比例显示。模型朝向为沿轨示意。")
                     }
+                }
+                Section("气象") {
+                    Button(clouds ? "关闭红外云图" : "加载红外云图") { toggleCloud(); dismiss() }
+                    if let cloudPoint { Button("点位云量") { cloudPoint(); dismiss() } }
                 }
                 if allowFiles {
                     DutyWorldTerrainControls(layers:$layers) { point in

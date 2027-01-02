@@ -110,6 +110,7 @@ private extension DutyGlobe.Point {
 @MainActor
 private final class DutyOrbitTagLayer: UIView {
     var vehicles: [DutyGlobeFrame.Vehicle] = []
+    var cluster: (([String]) -> Void)?
     var showNames = true
     var enhanced = true
     var toward = DutyGlobe.Vector(x: 0, y: 0, z: 1)
@@ -151,6 +152,12 @@ private final class DutyOrbitTagLayer: UIView {
         let reserved: [CGRect] = places?.isHidden == false
             ? places?.subviews.filter { !$0.isHidden }.map { $0.frame } ?? [] : []
         targets = DutyOrbitGlyph.draw(marks, in: bounds, labels: showNames, excluding: reserved)
+    }
+
+    func openCluster(_ id: String) -> Bool {
+        guard let cluster, let mark = targets.first(where:{ $0.vehicle.id == id }), !mark.neighbours.isEmpty else { return false }
+        cluster([id] + mark.neighbours)
+        return true
     }
 
     func pick(at point: CGPoint) -> String? {
@@ -339,6 +346,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         func detach(from view: SCNView) {
             guard self.view === view else { return }
             stopFollowing = nil
+            tags.cluster = nil
             select = nil
             seek = nil
             pickGround = nil
@@ -413,6 +421,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 longitude = point.longitude
             }
             tags.vehicles = perspective == .nadir || (perspective == .sensor && lineOfSight) ? frame.vehicles.filter { $0.palette != 0 } : frame.vehicles
+            tags.cluster = frame.cluster
             tags.showNames = frame.labels
             if let vehicle = focus {
                 model.position = vehicle.point.vehicle(enhanced)
@@ -553,7 +562,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 let color = DutyOrbitGlyph.color(key / 2)
                 let node = bands[key] ?? SCNNode()
                 if node.parent == nil { orbit.addChildNode(node); bands[key] = node }
-                node.geometry = lines(segments, color: color.withAlphaComponent(past ? 0.58 : 1), dashed: past)
+                node.geometry = lines(segments, color: color.withAlphaComponent(key < 2 ? (past ? 0.63 : 1) : (past ? 0.24 : 0.46)), dashed: past)
             }
         }
 
@@ -729,7 +738,10 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             guard let view else { return }
             let point = tap.location(in: view)
             guard !measuring else { return }
-            if let id = tags.pick(at: point) { select?(id); return }
+            if let id = tags.pick(at: point) {
+                if !tags.openCluster(id) { select?(id) }
+                return
+            }
             let hit = paths.hit(point) { [self] sample in
                 let horizon = acos(1 / distance) + acos(1 / sample.radius(enhanced))
                 guard tags.toward.dot(sample.normal) > cos(horizon) else { return nil }
