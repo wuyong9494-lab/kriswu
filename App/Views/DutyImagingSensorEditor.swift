@@ -223,7 +223,7 @@ private struct ImagingAttitudeImport: View {
             if let attitude {
                 let count = names.intersection(attitude.records.keys).count
                 LabeledContent("名称已匹配",value:"\(count) / \(tracks.count) 颗 · 共 \(attitude.count) 条")
-                Button("移除指向文件",role:.destructive) { attitude = nil; error = nil }.disabled(reading)
+                Button("移除指向文件",role:.destructive) { self.attitude = nil; error = nil }.disabled(reading)
             }
             DisclosureGroup("文件规范") {
                 Text("仅本地核验最佳时刻。UTF-8 CSV，使用下列一种表头。星名须与列表一致，时间为 UTC。")
