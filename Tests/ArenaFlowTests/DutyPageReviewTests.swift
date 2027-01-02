@@ -743,7 +743,12 @@ final class DutyPageReviewTests: XCTestCase {
         }
         recordOrbit("orbit-measure", app)
         finish.tap()
+        XCTAssertTrue(details.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["duty.orbit.forward"].isHittable)
+        XCTAssertTrue(app.buttons["duty.imaging.open"].isHittable)
+        details.tap()
         XCTAssertTrue(precision.waitForExistence(timeout: 8))
+        XCTAssertTrue(precision.isHittable)
     }
 
     func testMapHundredMountedTransitions() {
