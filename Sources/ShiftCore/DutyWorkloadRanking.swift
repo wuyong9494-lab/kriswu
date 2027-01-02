@@ -67,3 +67,33 @@ public enum DutyWorkloadMetric: String, CaseIterable, Identifiable, Sendable {
         }
     }
 }
+
+extension DutyWorkloadMetric {
+    /// Keep the complete period when deciding which dates contributed to a
+    /// count. Filtering before classification changes the dispatch heuristic,
+    /// holidays and the rest day following an overnight duty.
+    func includes(_ kind: WorkloadCounter.Kind?, holiday: Bool, raw: String?,
+                  matcher: ShiftMatcher, post: String? = nil) -> Bool {
+        guard let kind else { return false }
+        if let post {
+            return WorkloadCounter.effective(raw, matcher: matcher)?.split(separator: "+")
+                .contains { matcher.displayName(String($0)) == post } == true
+        }
+        switch self {
+        case .work: return kind.isWorkload
+        case .present: return kind.isWorkload || kind == .attendance
+        case .duty: return kind == .duty
+        case .holidayDuty: return kind == .duty && holiday
+        case .holidayWork: return holiday && [.duty, .regular, .attendance].contains(kind)
+        case .regular: return kind == .regular
+        case .blank: return kind == .regular && WorkloadCounter.effective(raw, matcher: matcher) == nil
+        case .dutyRest: return kind == .dutyRest
+        case .trip: return kind == .trip
+        case .off: return kind == .off
+        case .holiday: return kind == .holiday
+        case .attendance: return kind == .attendance
+        case .unassigned: return kind == .unassigned
+        case .rest, .name: return true
+        }
+    }
+}

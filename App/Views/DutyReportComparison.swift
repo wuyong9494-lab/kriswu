@@ -93,6 +93,12 @@ struct DutyReportGrid: View {
     @State private var order = DutyWorkloadOrder()
     @State private var groupOnly = false
     @State private var selected = ""
+    @State private var drill: Drill?
+    private struct Drill {
+        let name: String
+        let metric: DutyWorkloadMetric
+        var post: String?
+    }
 
     private var visible: [PersonWorkload] {
         let scope = groupOnly ? report.people.filter(\.isGroupMember) : report.people
@@ -118,12 +124,18 @@ struct DutyReportGrid: View {
                     Divider()
                 }
             } else {
-                Text("点表头排序，横滑查看更多。点姓名核对在岗范围和每日明细。")
+                Text("点表头排序，点数字核对日期，点姓名看工作档案。")
                     .font(.footnote).foregroundStyle(.secondary)
                 table(rows)
             }
         }
         .card()
+        .navigationDestination(isPresented: Binding(get: { drill != nil }, set: { if !$0 { drill = nil } })) {
+            if let drill, report.members[drill.name] != nil {
+                WorkloadDetailView(name: drill.name, days: report.days, metric: drill.metric, post: drill.post)
+                    .hidesFloatingTabBar()
+            }
+        }
         .navigationDestination(isPresented: Binding(get: { !selected.isEmpty }, set: { if !$0 { selected = "" } })) {
             if let member = report.members[selected] {
                 ScrollView {
@@ -208,7 +220,7 @@ struct DutyReportGrid: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     if let post = order.post {
-                        column(order.title, rows: rows, width: 142, active: true, header: {
+                        column(order.title, rows: rows, width: 142, active: true, metric: .work, post: post, header: {
                             Button { order.ascending.toggle() } label: {
                                 Text(post).font(.subheadline.bold()).lineLimit(2).frame(width: 142, height: 48)
                             }
@@ -217,7 +229,7 @@ struct DutyReportGrid: View {
                     ForEach(report.sortableMetrics) { metric in
                         let width = max(82, CGFloat(metric.rawValue.count) * 18 + 32)
                         column(metric.rawValue, rows: rows, width: width,
-                               active: order.metric == metric && order.post == nil,
+                               active: order.metric == metric && order.post == nil, metric: metric,
                                header: { header(metric, width: width) },
                                value: { metric.value($0, rest: [:]) })
                     }
@@ -228,31 +240,54 @@ struct DutyReportGrid: View {
     }
 
     private func column<Heading: View>(_ label: String, rows: [PersonWorkload], width: CGFloat, active: Bool,
+                                       metric: DutyWorkloadMetric, post: String? = nil,
                                        header: () -> Heading, value: (PersonWorkload) -> Int?) -> some View {
         let values = rows.map { ($0.name, value($0).map { String($0) } ?? "—") }
         return VStack(spacing: 0) {
             header()
             ForEach(values, id: \.0) { item in
-                Text(item.1).monospacedDigit().font(.subheadline)
-                    .frame(width: width, height: 48)
-                    .overlay(alignment: .top) { Divider() }
-                    .accessibilityLabel(item.0 + " " + label + " " + item.1)
+                Button {
+                    drill = Drill(name: item.0, metric: metric, post: post)
+                } label: {
+                    Text(item.1).monospacedDigit().font(.subheadline)
+                        .frame(width: width, height: 48).contentShape(Rectangle())
+                }
+                .overlay(alignment: .top) { Divider() }
+                .accessibilityLabel(item.0 + " " + label + " " + item.1)
+                .accessibilityHint("查看计入的日期")
             }
         }
         .background(active ? DS.Palette.accentSoft : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.s))
     }
 
     private func stacked(_ p: PersonWorkload) -> some View {
-        Button { selected = p.name } label: {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text(p.name).font(.headline)
-                if let post = order.post { Text("\(post) \(p.posts[post, default: 0])") }
-                else if let n = order.metric.value(p, rest: [:]) { Text("\(order.title) \(n)") }
-                Text("工作量 \(p.workDays) 天 · 上班 \(p.presentDays) 天")
-                Text(report.unknownHolidays ? "遥测 \(p.dutyDays) 次" : "遥测 \(p.dutyDays) 次，其中节假日 \(p.holidayDutyDays) 次")
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Button { selected = p.name } label: {
+                HStack {
+                    Text(p.name).font(.headline).foregroundStyle(Color.primary)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityHint("打开工作档案")
+            if let post = order.post {
+                Button { drill = Drill(name: p.name, metric: .work, post: post) } label: {
+                    Text(post + "  " + String(p.posts[post, default: 0])).frame(minHeight: 44)
+                }
             }
-            .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+            let main: [DutyWorkloadMetric] = report.unknownHolidays ? [.work, .present, .duty] :
+                [.work, .present, .duty, .holidayDuty]
+            let metrics = order.post == nil && report.sortableMetrics.contains(order.metric) &&
+                !main.contains(order.metric) ? [order.metric] + main : main
+            ForEach(metrics) { metric in
+                Button { drill = Drill(name: p.name, metric: metric) } label: {
+                    HStack {
+                        Text(metric.rawValue).foregroundStyle(Color.primary)
+                        Spacer()
+                        Text(String(metric.value(p, rest: [:]) ?? 0)).monospacedDigit()
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.accessibilityHint("查看计入的日期")
+            }
+        }
+        .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -9,7 +9,7 @@ struct StatsHubExport: Equatable {
 /// 统计中心（Tab 4 根页面）：四段式顶部导航（工作量 · 均衡负担 · 遥测雷达 · 待休账本）
 /// + 右上角直达全年统计、历年对比、节假日值班、排班规律、排班预演、请假拼假、数据核对等全套深度分析工具。
 struct StatsHubView: View {
-    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var onReturnHome: (() -> Void)? = nil
     @EnvironmentObject private var store: AppStore
     @State private var segment: Segment = .workload
@@ -29,26 +29,34 @@ struct StatsHubView: View {
         var id: String { rawValue }
     }
 
+    private var segmentBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                ForEach(Segment.allCases) { value in
+                    Button { segment = value } label: {
+                        DutySectionLabel(title: value.rawValue, selected: segment == value)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("stats.section." + value.id)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            Picker("统计视图", selection: $segment) {
+                ForEach(Segment.allCases) { value in Text(value.rawValue).tag(value) }
+            }
+            .pickerStyle(.menu).font(.body.weight(.semibold))
+            .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 14)
+        .background(DS.Palette.cardSurface)
+        .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                let selector = Picker("统计视图", selection: $segment) {
-                    ForEach(Segment.allCases) { seg in
-                        Text(seg.rawValue).tag(seg)
-                    }
-                }
-                Group {
-                    if textSize.isAccessibilitySize || textSize >= .xxLarge {
-                        selector.pickerStyle(.menu)
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    } else {
-                        selector.pickerStyle(.segmented)
-                    }
-                }
-                .padding(.horizontal, DS.Space.m)
-                .padding(.vertical, DS.Space.xs)
-                .background(.bar)
+                segmentBar
 
                 Group {
                     switch segment {
@@ -134,7 +142,7 @@ struct StatsHubView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .dutyTabReselected)) { note in
                 if (note.object as? String) == "stats" {
-                    withAnimation(DS.Motion.snappy) { segment = .workload }
+                    withAnimation(reduceMotion ? nil : DS.Motion.snappy) { segment = .workload }
                 }
             }
         }

@@ -87,7 +87,8 @@ public struct DutyHoursWorkbook: Sendable {
     private let styles: [Int: [Int: Int]]
     private let departments: [Int: String]
     private let hiddenRows: Set<Int>
-    private let lastRow: Int
+    let lastRow: Int
+    private let originalHeaders: [[Int: String]]
 
     public init(data: Data) throws {
         let archive = try AttendanceArchive(data)
@@ -156,6 +157,7 @@ public struct DutyHoursWorkbook: Sendable {
         self.styles = xml.styles
         self.hiddenRows = xml.hiddenRows
         self.lastRow = xml.row
+        originalHeaders = (1...3).map { rows[$0] ?? [:] }
         self.departments = rows.compactMapValues { $0[0] }
         var duplicates = Set<String>()
         let catalog = try Self.readCatalog(archive, shared: xml.strings, duplicates: &duplicates)
@@ -288,6 +290,8 @@ public struct DutyHoursWorkbook: Sendable {
             try xml.read(main)
             guard xml.row == lastRow + plan.additions.count else { throw Failure.delivery }
 
+            guard (1...3).map({ xml.rows[$0] ?? [:] }) == originalHeaders else { throw Failure.delivery }
+            var observed = Array(repeating: 0, count: months.count)
             func checkDays(_ days: [Double]?, at row: Int) throws {
                 for month in months.indices {
                     let col = month + 9
@@ -297,6 +301,7 @@ public struct DutyHoursWorkbook: Sendable {
                         guard days.indices.contains(month), let cell, let value = Double(cell),
                               value == (days[month] * 100).rounded() / 100,
                               !xml.nonNumeric.contains(address) else { throw Failure.deliveryCell(address) }
+                        observed[month] += Int((value * 100).rounded())
                     } else if cell != nil {
                         throw Failure.deliveryCell(address)
                     }
@@ -311,6 +316,10 @@ public struct DutyHoursWorkbook: Sendable {
             }
 
             for line in lines {
+                let fields = [line.name, line.employeeID, line.projectID, line.projectName]
+                for (offset, value) in fields.enumerated() where xml.rows[line.row]?[offset + 1] != value {
+                    throw Failure.deliveryCell("\(Self.letters[offset + 1])\(line.row)")
+                }
                 try checkDays(plan.values[line.row], at: line.row)
                 try checkDate(plan.departures[line.employeeID] ?? line.departure, at: line.row, column: 8)
             }
@@ -335,6 +344,12 @@ public struct DutyHoursWorkbook: Sendable {
                 try checkDate(plan.departures[line.employeeID] ?? line.departure, at: row, column: 8)
                 try checkDays(extra.values, at: row)
             }
+            var expected = Array(repeating: 0, count: months.count)
+            for fields in Array(plan.values.values) + plan.additions.map(\.values) {
+                guard fields.count == months.count else { throw Failure.delivery }
+                for i in months.indices { expected[i] += Int((fields[i] * 100).rounded()) }
+            }
+            guard observed == expected else { throw Failure.delivery }
             // Includes original formulae, frozen panes, filter criteria and
             // style attributes. No reserialization of unedited fragments.
             if let planned = plan.parts[AttendanceArchive.worksheet],

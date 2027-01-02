@@ -128,6 +128,7 @@ struct DutyReport: Sendable {
     let members: [String: Member]
     let people: [PersonWorkload]
     let unknownHolidays: Bool
+    let monthly: DutyMonthVersion?
     var coverage: String { "已发布 \(days.count) / \(expected.count) 天" }
     var dateSpan: String {
         guard let first = expected.first, let last = expected.last else { return "未到统计日期" }
@@ -179,7 +180,10 @@ struct DutyReport: Sendable {
         let prior = WorkloadCounter.count(roster: roster, days: comparisonDays.filter(published.contains),
                                           matcher: matcher, members: forced, calendar: calendar)
         let previous = Previous(expected: comparisonDays, people: Dictionary(uniqueKeysWithValues: prior.map { ($0.name, $0) }))
-        return DutyReport(previous: previous, period: period, expected: expected, days: days, members: members, people: people, unknownHolidays: unknownHolidays)
+        let monthly = period == .month ? DutyMonthVersion(expected: expected, days: days, members: members,
+            roster: roster, forced: forced, knownHolidays: !unknownHolidays) : nil
+        return DutyReport(previous: previous, period: period, expected: expected, days: days, members: members,
+                          people: people, unknownHolidays: unknownHolidays, monthly: monthly)
     }
 
     func months(for member: Member) -> [Month] {

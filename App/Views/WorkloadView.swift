@@ -111,10 +111,27 @@ struct WorkloadView: View {
                 PeriodPager(caption: "\(year)年", title: "\(month)月", canGoForward: canGoForward,
                             back: { move(-1) }, forward: { move(1) })
                 if let first = report.days.first, let last = report.days.last {
-                    HStack(spacing: DS.Space.xs) {
-                        Chip(text: "\(report.days.count) 天", color: .secondary, icon: "calendar")
-                        Chip(text: "\(first.month)/\(first.day) – \(last.month)/\(last.day)", color: .secondary)
-                        Chip(text: "\(report.people.count) 人", color: .secondary, icon: "person.2")
+                    let anchor = DayKey(year: year, month: month, day: 1)
+                    let elapsed = DutyReportPeriod.month.days(anchor, through: .today)
+                    VStack(alignment: .leading, spacing: 9) {
+                        FlowLayout(spacing: 10, rowSpacing: 6) {
+                            Label("已发布 \(report.days.count) / \(elapsed.count) 天", systemImage: "calendar")
+                            Text("\(first.month)/\(first.day) – \(last.month)/\(last.day)")
+                            Text("\(report.people.count) 人")
+                        }
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        ProgressView(value: Double(report.days.count), total: Double(max(elapsed.count, 1)))
+                            .tint(DS.Palette.info).accessibilityHidden(true)
+                        if elapsed.count != report.days.count {
+                            Text("尚有 \(elapsed.count - report.days.count) 天未发布，未计入工作量。")
+                                .font(.footnote).foregroundStyle(DS.Palette.warning)
+                        }
+                    }.padding(.vertical, 4)
+                    if !AppStore.isDemo, store.canEdit, store.dutyAdminLoginID != nil {
+                        NavigationLink { DutyReportCenterView(anchor: anchor) } label: {
+                            Label("月结版本与逐日核对", systemImage: "doc.on.doc")
+                                .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                        }.accessibilityIdentifier("workload.month.review")
                     }
                 }
                 if !report.people.isEmpty {
@@ -330,11 +347,25 @@ struct WorkloadDetailView: View {
     @EnvironmentObject private var store: AppStore
     let name: String
     let days: [DayKey]
+    var metric: DutyWorkloadMetric? = nil
+    var post: String? = nil
+    @State private var allDays = false
     @State private var holidayOnly = false
 
-    private func detailHeader(_ count: Int) -> some View {
+    private func detailHeader(_ count: Int, matches: Int) -> some View {
         VStack(spacing: 0) {
-            if count > 0 {
+            if let metric {
+                Button {
+                    allDays.toggle()
+                    holidayOnly = false
+                } label: {
+                    let title = post ?? metric.rawValue
+                    Label(allDays ? "只看" + title : title + " · " + String(matches) + " 天，查看全部日期",
+                          systemImage: "line.3.horizontal.decrease.circle")
+                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                }.accessibilityIdentifier("workload.detail.metric")
+            }
+            if count > 0 && (metric == nil || allDays) {
                 Button { holidayOnly.toggle() } label: {
                     Label(holidayOnly ? "显示全部日期" : "只看节假日遥测（\(count) 次）",
                           systemImage: holidayOnly ? "xmark.circle.fill" : "line.3.horizontal.decrease.circle")
@@ -369,7 +400,11 @@ struct WorkloadDetailView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 6))
         let holidayDates = days.filter { explained[$0]?.kind == .duty && ChinaHolidays.isHoliday($0) }
-        let visibleDays = holidayOnly && !holidayDates.isEmpty ? holidayDates : days
+        let matchingDays = days.filter { day in
+            metric?.includes(explained[day]?.kind, holiday: ChinaHolidays.isHoliday(day),
+                             raw: store.roster[name]?[day], matcher: store.matcher, post: post) ?? true
+        }
+        let visibleDays = holidayOnly && !holidayDates.isEmpty ? holidayDates : (allDays ? days : matchingDays)
         List(visibleDays.reversed()) { day in
             let raw = store.roster[name]?[day]
             let holiday = ChinaHolidays.isHoliday(day)
@@ -380,6 +415,11 @@ struct WorkloadDetailView: View {
                     Text(raw.map(store.matcher.displayName) ?? (holiday ? "网站上没排（法定假日）" : "网站上没排"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if let raw, raw.contains("+"), kind != nil {
+                        DisclosureGroup("同日多岗位，合计只算一天") {
+                            Text(store.matcher.displayName(raw) + " · 按当天最终分类计一次，岗位次数分开统计。")
+                        }.font(.footnote).foregroundStyle(.secondary)
+                    }
                     // 为什么这样算、这条是从哪读来的
                     if let reason = explained[day]?.reason {
                         Text(reason).font(.caption2).foregroundStyle(DS.Palette.accent.opacity(0.9))
@@ -414,7 +454,12 @@ struct WorkloadDetailView: View {
                 }
             }
         }
-        .safeAreaInset(edge: .top) { detailHeader(holidayDates.count) }
+        .safeAreaInset(edge: .top) { detailHeader(holidayDates.count, matches: matchingDays.count) }
+        .overlay {
+            if visibleDays.isEmpty {
+                Text("该范围内没有匹配的日期").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
         .appList()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)

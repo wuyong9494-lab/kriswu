@@ -21,6 +21,44 @@ private final class HoursDesk: ObservableObject {
     @Published var loaded = false
     @Published var legacy = false
     @Published var table: Report?
+    struct DeliveryReview: Identifiable {
+        let id = UUID()
+        let changes: [Item.CellChange]
+        let generatedAt: Date
+        let syncedAt: Date?
+    }
+    @Published var deliveryReview: DeliveryReview?
+
+    func compareDelivery() async {
+        guard loaded, !busy, let item = active, let baseline = item.lastDelivery,
+              let client = connection else { return }
+        guard baseline.contents != nil else {
+            problem = "旧版导出只记录了人员变动。下次成功导出后可逐格核对。"
+            return
+        }
+        let token = session
+        let screen = presentation
+        busy = true
+        defer { if session == token { busy = false } }
+        do {
+            try client.validate()
+            let cells = try await Task.detached(priority: .userInitiated) {
+                let source = try DutyHoursFiles.readOriginal(item, scope: client.scope)
+                return try item.cellChanges(in: source)
+            }.value
+            guard session == token, screen == presentation, !Task.isCancelled,
+                  active?.id == item.id, active?.matchesForExport(item) == true,
+                  let cells else { return }
+            try client.validate()
+            deliveryReview = DeliveryReview(changes: cells, generatedAt: baseline.generatedAt,
+                                            syncedAt: item.lastSync)
+        } catch {
+            guard token == session, screen == presentation else { return }
+            if let reason = error as? Item.Failure, reason.requiresReauthorization { handle(reason) }
+            else { problem = "本机原表缺失或无法与当前任务核对，无法逐格对照。已保留上次导出记录。" }
+        }
+    }
+
     @Published var archive: ArchiveRequest?
     struct ArchiveRequest: Identifiable {
         let id = UUID()
@@ -81,6 +119,7 @@ private final class HoursDesk: ObservableObject {
         intake = nil
         activeID = nil
         table = nil
+        deliveryReview = nil
         archive = nil
         preview = nil
         changes = nil
@@ -341,6 +380,7 @@ private final class HoursDesk: ObservableObject {
     }
 
     func leaveDetail() {
+        deliveryReview = nil
         presentation = UUID()
         if share == nil && table == nil { cleanup() }
     }
@@ -1748,6 +1788,12 @@ private struct HoursDetail: View {
                 checkRow(.overLimit, task.overLimitPeople.count)
                 if task.lastDelivery != nil {
                     checkRow(.updated, changes)
+                    Button { Task { await desk.compareDelivery() } } label: {
+                        Label("逐格对照上次导出", systemImage: "rectangle.split.2x1")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .accessibilityIdentifier("hours.delivery.review")
                 }
                 if !task.departedPeople.isEmpty { checkRow(.departed, task.departedPeople.count) }
                 if !task.peopleWithNewProjects.isEmpty { checkRow(.added, task.peopleWithNewProjects.count) }
@@ -1901,6 +1947,9 @@ private struct HoursDetail: View {
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { dock.disabled(desk.busy) }
+        .sheet(item: $desk.deliveryReview) { summary in
+            HoursDeliveryReview(desk: desk, summary: summary)
+        }
         .sheet(item: $reminderPreview, onDismiss: sendReminder) { snapshot in
             HoursReminderSheet(task: snapshot) {
                 confirmedReminder = snapshot
@@ -1932,7 +1981,7 @@ private struct HoursDetail: View {
             while !Task.isCancelled {
                 if let item = desk.active, item.id == task.id, item.status?.closed != true,
                    Date().timeIntervalSince(item.lastSync ?? .distantPast) >= (item.useWeChat == true ? 12 : 25),
-                   desk.share == nil, desk.problem == nil, desk.table == nil, desk.archive == nil, reminderPreview == nil, decision == nil, !extending, profile == nil, !showingInfo {
+                   desk.share == nil, desk.problem == nil, desk.deliveryReview == nil, desk.table == nil, desk.archive == nil, reminderPreview == nil, decision == nil, !extending, profile == nil, !showingInfo {
                     if await desk.perform("status"), let fresh = desk.active {
                         quietChecks = fresh.matchesForExport(item) ? min(quietChecks + 1, 8) : 0
                     }
@@ -2077,7 +2126,7 @@ private struct HoursDetail: View {
         if !task.updatedAfterDelivery.isEmpty { message += "上次导出后 \(task.updatedAfterDelivery.count) 人有变化。" }
         if task.additionCount > 0 { message += "表尾追加 \(task.additionCount) 行新项目。" }
         if !task.exceptions.isEmpty { message += "\(task.exceptions.count) 人需核对。" }
-        message += "导出后会回读原表格式与数值。原筛选将保留，查看全员请清除筛选。"
+        message += "导出后回读表头、工号、公式、合并区域和月合计，核对通过后才能分享。原筛选将保留，查看全员请清除筛选。"
         if task.status?.closed != true && !task.expired { message += "导出不结束收集。" }
         return message
     }
@@ -3023,5 +3072,69 @@ private struct HoursReminderMenu: View {
         .task { pending = await DutyHoursReminder.pending(task.id) }
         .disabled(changing || (pending == nil && DutyHoursBrief.reminderDate(deadline: task.deadline, hours: 1) == nil))
         .accessibilityIdentifier("hours.remind.organizer")
+    }
+}
+
+private struct HoursDeliveryReview: View {
+    @ObservedObject var desk: HoursDesk
+    let summary: HoursDesk.DeliveryReview
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    var body: some View {
+        NavigationStack {
+            if desk.deliveryReview?.id == summary.id, desk.loaded {
+                results
+                    .navigationTitle("上次导出与当前汇总")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { dismiss() }.accessibilityIdentifier("hours.delivery.close")
+                        }
+                    }
+                    .searchable(text: $query, prompt: "姓名、工号、项目、月份或单元格")
+            }
+        }
+        .privacySensitive()
+        .overlay { if phase != .active { HoursInk.paper.ignoresSafeArea() } }
+    }
+
+    private var results: some View {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = summary.changes.indices.filter { i in
+            let entry = summary.changes[i]
+            return term.isEmpty || [entry.member, entry.project, entry.field, entry.address].contains {
+                $0.localizedStandardContains(term)
+            }
+        }
+        return List {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(rows.isEmpty ? "没有匹配的单元格变化" : "共 \(rows.count) 项单元格变化",
+                          systemImage: rows.isEmpty ? "equal.circle" : "arrow.left.arrow.right.circle")
+                        .font(.headline).foregroundStyle(HoursInk.accent)
+                    Text("上次导出 " + summary.generatedAt.formatted(date: .abbreviated, time: .shortened))
+                    if let synced = summary.syncedAt {
+                        Text("本机汇总 " + synced.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    Text("空白表示未写值，0 天为明确填零。人员状态与审核标记变化不一定改变单元格。")
+                        .foregroundStyle(HoursInk.muted)
+                }.font(.footnote).padding(.vertical, 6)
+            }
+            Section {
+                ForEach(rows, id: \.self) { i in
+                    let entry = summary.changes[i]
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(entry.member).font(.headline)
+                        Text(entry.project).font(.subheadline).foregroundStyle(HoursInk.muted)
+                        Text(entry.field + "  ·  " + entry.address).font(.footnote.monospacedDigit())
+                        Text(entry.previous + "  →  " + entry.current)
+                            .font(.body.weight(.medium).monospacedDigit()).foregroundStyle(HoursInk.accent)
+                    }
+                    .padding(.vertical, 5).textSelection(.enabled)
+                }
+            }
+        }.listStyle(.insetGrouped)
     }
 }

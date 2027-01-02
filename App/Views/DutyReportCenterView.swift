@@ -7,7 +7,8 @@ struct DutyReportCenterView: View {
     @ObservedObject private var account = AppAccountManager.shared
     @Environment(\.dynamicTypeSize) private var type
     @State private var period: DutyReportPeriod = .month
-    @State private var anchor = DayKey.today
+    @State private var anchor: DayKey
+    init(anchor: DayKey = .today) { _anchor = State(initialValue: anchor) }
     @State private var showTeam = false
     @State private var loaded = ""
     @State private var report: DutyReport?
@@ -117,8 +118,13 @@ struct DutyReportCenterView: View {
     }
 
     private func source(_ report: DutyReport) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
-            Text(report.dateSpan).font(.headline.monospacedDigit())
+        let revision = store.dataRevision
+        return VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Label(report.dateSpan, systemImage: "calendar")
+                .font(.headline.monospacedDigit()).padding(.bottom, 6)
+            ProgressView(value: Double(report.days.count), total: Double(max(1, report.expected.count)))
+                .tint(report.days.count == report.expected.count ? DS.Palette.success : DS.Palette.info)
+                .accessibilityHidden(true)
             DisclosureGroup(report.coverage) {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
                     if let date = store.settings.lastSync {
@@ -135,6 +141,22 @@ struct DutyReportCenterView: View {
             if store.pendingScheduleReview != nil || store.syncLooksBroken || store.settings.syncState?.isFailure == true {
                 Label("当前使用上次保留的班表，请先核对「今天」的同步状态。", systemImage: "clock.badge.exclamationmark")
                     .foregroundStyle(DS.Palette.warning).font(.footnote)
+            }
+            if store.canEdit, let month = report.monthly {
+                if let login = store.dutyAdminLoginID {
+                    NavigationLink {
+                        DutyMonthAudit(current: month, revision: revision, login: login).id(month.id)
+                    } label: {
+                        HStack {
+                            Label("保存与对比同月版本", systemImage: "doc.on.doc")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote)
+                        }.font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                    }.accessibilityIdentifier("duty.month.open")
+                } else {
+                    Label("重新以管理员身份登录后可保存和对比月结版本。", systemImage: "lock")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if report.unknownHolidays {
                 Text("部分年份暂缺节假日日历。工作日按现有规则估算，假期指标暂不显示。")

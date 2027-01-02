@@ -118,8 +118,17 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
             let approved: Bool
             let review: Bool
         }
+        // Never put a proof, claim token or encrypted form in the comparison.
+        // Absent on legacy exports. Missing participant in a present map means
+        // the entire participant's cells were blank, not explicit zeroes.
+        struct Content: Codable, Sendable {
+            let values: [[Double]]
+            let departure: String
+            let additions: [Project]
+        }
         let generatedAt: Date
         let rows: [String: Mark]
+        var contents: [String: Content]?
     }
     private(set) var lastDelivery: Delivery?
 
@@ -134,7 +143,7 @@ struct DutyHoursCollection: Codable, Identifiable, Sendable {
         guard status != nil else { return }
         var rows = [String: Delivery.Mark]()
         for person in participants { rows[person.id] = deliveryMark(person) }
-        lastDelivery = Delivery(generatedAt: date, rows: rows)
+        lastDelivery = Delivery(generatedAt: date, rows: rows, contents: deliveryContents)
     }
 
     var updatedAfterDelivery: [Participant] {

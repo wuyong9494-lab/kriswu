@@ -151,17 +151,23 @@ struct DutyWorkloadMemberRow: View {
     let scope: String
     let index: Int
     var includeBalance = false
+    @State private var drill: Drill?
+    private struct Drill: Identifiable {
+        let id = UUID()
+        let metric: DutyWorkloadMetric
+        var post: String?
+    }
 
     private var metrics: [DutyWorkloadMetric] {
-        var items: [DutyWorkloadMetric] = [.duty, .holidayWork, .regular, .blank, .dutyRest, .trip, .off, .holiday, .attendance, .unassigned]
+        var items: [DutyWorkloadMetric] = [.duty, .holidayDuty, .holidayWork, .regular, .blank, .dutyRest, .trip, .off, .holiday, .attendance, .unassigned]
         if includeBalance || order.metric == .rest { items.append(.rest) }
-        if order.post == nil && items.contains(order.metric) {
+        if order.post == nil && items.contains(order.metric) && order.metric != .holidayDuty {
             items.removeAll { $0 == order.metric }
             items.insert(order.metric, at: 0)
         }
         return items.filter { key in
             if order.post == nil && order.metric == key { return true }
-            if [DutyWorkloadMetric.duty, .holidayWork, .regular, .blank, .off, .holiday].contains(key) { return true }
+            if [DutyWorkloadMetric.duty, .holidayDuty, .holidayWork, .regular, .blank, .off, .holiday].contains(key) { return true }
             if key == .rest { return store.settings.restBalance[person.name] != nil }
             return key.value(person, rest: store.settings.restBalance) != 0
         }
@@ -172,74 +178,111 @@ struct DutyWorkloadMemberRow: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) :
             AnyLayout(HStackLayout(spacing: 8))
         return layout {
-            HStack(spacing: 7) {
-                Avatar(name: person.name, size: 30).accessibilityHidden(true)
-                Text(person.name).font(.headline)
-                    .foregroundStyle(store.isMe(person.name) ? DS.Palette.accent : Color.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+            NavigationLink {
+                WorkloadDetailView(name: person.name, days: days)
+            } label: {
+                HStack(spacing: 8) {
+                    Avatar(name: person.name, size: 32).accessibilityHidden(true)
+                    Text(person.name).font(.headline)
+                        .foregroundStyle(store.isMe(person.name) ? DS.Palette.accent : Color.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .accessibilityLabel(person.name + "，" + metrics.map(text).joined(separator: "，"))
+            .accessibilityHint("查看该成员全部日期")
+            .accessibilityIdentifier(scope + ".row." + String(index))
             if !stacked { Spacer(minLength: 0) }
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("工作量 \(person.workDays) 天")
-                    Text("上班 \(person.presentDays) 天")
-                }.font(.body.monospacedDigit()).fixedSize(horizontal: false, vertical: true)
-            } else {
-                WorkPresentPair(work: person.workDays, present: person.presentDays)
+            let pair = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 14))
+            pair {
+                total(.work, "工作量", person.workDays)
+                total(.present, "上班", person.presentDays)
             }
         }
     }
 
+    private func total(_ metric: DutyWorkloadMetric, _ title: String, _ count: Int) -> some View {
+        Button { drill = Drill(metric: metric) } label: {
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(String(count) + " 天").font(.headline.monospacedDigit()).foregroundStyle(Color.primary)
+                Text(title).font(.footnote).foregroundStyle(.secondary)
+            }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(person.name + " " + title + " " + String(count) + " 天")
+        .accessibilityHint("查看计入的日期")
+    }
+
     private func text(_ key: DutyWorkloadMetric) -> String {
         if key == .duty {
-            return "遥测 \(person.dutyDays) 次 · 其中节假日 \(person.holidayDutyDays) 次"
+            return "遥测 \(person.dutyDays) 次"
         }
+        if key == .holidayDuty { return "其中节假日 \(person.holidayDutyDays) 次" }
         let label = key == .blank ? "其中没排岗位" : key.rawValue
         let value = key.value(person, rest: store.settings.restBalance)
         return label + " " + (value.map { String($0) } ?? "—")
     }
 
     private func tint(_ key: DutyWorkloadMetric) -> Color {
-        if order.post == nil && key == .duty && order.metric == .holidayDuty { return DS.Palette.accent }
+        if order.post == nil && key == .holidayDuty { return DS.Palette.accent }
         if order.post == nil && key == order.metric { return DS.Palette.accent }
         if key == .blank && person.blankWorkDays > 0 { return Color(light: 0x924C0D, dark: 0xFFBE78) }
         if key == .duty && (order.metric == .work || order.metric == .present) { return DS.Palette.accent }
         return .secondary
     }
 
-    @ViewBuilder private var breakdown: some View {
-        if let post = order.post {
-            Text(post + " ×" + String(person.posts[post] ?? 0))
-                .font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.accent)
+    private func metricButton(_ key: DutyWorkloadMetric) -> some View {
+        Button { drill = Drill(metric: key) } label: {
+            Text(text(key)).font(.footnote.weight(.medium).monospacedDigit())
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .foregroundStyle(tint(key))
+                .background(tint(key).opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+                .frame(minHeight: 44).contentShape(Rectangle())
         }
-        if typeSize >= .xLarge {
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(metrics) { metric in
-                    Text(text(metric)).foregroundStyle(tint(metric)).fixedSize(horizontal: false, vertical: true)
-                }
-            }.font(.subheadline.monospacedDigit())
-        } else {
-            FlowLayout(spacing: 5, rowSpacing: 6) {
-                ForEach(metrics) { metric in Chip(text: text(metric), color: tint(metric)) }
-            }
-        }
+        .accessibilityHint(key == .rest ? "查看待休账本" : "查看计入的日期")
     }
 
     var body: some View {
-        NavigationLink {
-            WorkloadDetailView(name: person.name, days: days)
-        } label: {
-            VStack(alignment: .leading, spacing: 9) {
-                header
-                breakdown
+        VStack(alignment: .leading, spacing: 5) {
+            header
+            if let post = order.post {
+                Button { drill = Drill(metric: .work, post: post) } label: {
+                    Text(post + " ×" + String(person.posts[post] ?? 0))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.accent)
+                        .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
+                }
             }
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(metrics) { key in metricButton(key) }
+                }
+            } else {
+                FlowLayout(spacing: 8, rowSpacing: 0) {
+                    ForEach(metrics) { key in metricButton(key) }
+                }
+            }
         }
-        .accessibilityIdentifier(scope + ".row." + String(index))
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.borderless)
+        .sheet(item: $drill) { request in
+            NavigationStack {
+                Group {
+                    if request.metric == .rest {
+                        RestTrendView(name: person.name)
+                    } else {
+                        WorkloadDetailView(name: person.name, days: days, metric: request.metric, post: request.post)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("完成") { drill = nil }.accessibilityIdentifier("workload.detail.close")
+                    }
+                }
+            }
+        }
     }
 }
 

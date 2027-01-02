@@ -33,6 +33,46 @@ final class DutyHoursWorkbookTests: XCTestCase {
         ])
     }
 
+    func testDeliveryDiffDistinguishesZeroFromBlankAndPreservesNoncontiguousAddresses() throws {
+        let book = try Book(data: archive(datedSheet, catalog: catalog))
+        var task = try syntheticCollection(book)
+        typealias File = DutyHoursCollection
+        let deadline = task.invitation.deadline
+        let blank = File.Submission(ref: "0020", version: 0, submittedAt: 0, returned: false, values: nil)
+        var row = File.Submission(ref: "0010", version: 0, submittedAt: 0, returned: false, values: nil)
+        try task.receive(.init(id: task.id, deadline: deadline, closed: false, members: [blank, row], enhanced: true))
+        XCTAssertNil(try task.cellChanges(in: book))
+        task.rememberDelivery()
+        let bytes = try JSONEncoder().encode(task)
+        task = try JSONDecoder().decode(File.self, from: bytes).restored()
+        XCTAssertEqual(try task.cellChanges(in: book), [])
+        row = File.Submission(ref: "0010", version: 1, submittedAt: 1, returned: false,
+                              values: [[11, 0], [0, 20], [10, 3]], addedCount: 1)
+        row.changes = .init(departure: "2026-12-31", additions: [book.catalog[0]])
+        try task.receive(.init(id: task.id, deadline: deadline, closed: false, members: [row, blank], enhanced: true))
+        let changes = try XCTUnwrap(task.cellChanges(in: book))
+        XCTAssertTrue(changes.allSatisfy { $0.member.contains("0010") })
+        XCTAssertEqual(changes.first { $0.address == "K4" }?.previous, "空白")
+        XCTAssertEqual(changes.first { $0.address == "K4" }?.current, "0 天")
+        XCTAssertEqual(changes.first { $0.address == "J8" }?.current, "0 天")
+        XCTAssertEqual(changes.first { $0.address == "I8" }?.current, "2026-12-31")
+        XCTAssertEqual(changes.first { $0.address == "J9" }?.current, "10 天")
+        XCTAssertEqual(changes.first { $0.address == "K9" }?.previous, "无此行")
+        task.rememberDelivery()
+        row = .init(ref: "0010", version: 2, submittedAt: 2, returned: true, values: row.values, addedCount: 1)
+        try task.receive(.init(id: task.id, deadline: deadline, closed: false, members: [row, blank], enhanced: true))
+        let removed = try XCTUnwrap(task.cellChanges(in: book))
+        XCTAssertEqual(removed.first { $0.address == "K4" }?.current, "空白")
+        XCTAssertEqual(removed.first { $0.address == "K9" }?.current, "无此行")
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        var baseline = try XCTUnwrap(old["lastDelivery"] as? [String: Any])
+        baseline.removeValue(forKey: "contents")
+        old["lastDelivery"] = baseline
+        let legacy = try JSONDecoder().decode(File.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertNotNil(legacy.lastDelivery)
+        XCTAssertNil(try legacy.cellChanges(in: book))
+    }
+
     func testThirtyNineColleaguesTwoMonthsCorrectionAndOriginalFormat() throws {
         typealias File = DutyHoursCollection
         var sheet = String(sample.prefix(upTo: try XCTUnwrap(sample.range(of: #"<row r="4""#)).lowerBound))

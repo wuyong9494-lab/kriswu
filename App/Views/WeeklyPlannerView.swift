@@ -441,15 +441,16 @@ struct WeeklyPlannerView: View {
                                                 .font(.caption2.weight(.bold).monospacedDigit())
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(DS.Palette.warning, in: Capsule())
-                                                .foregroundStyle(.black)
+                                                .background(DS.Palette.warning.opacity(0.1), in: Capsule())
+                                                .foregroundStyle(DS.Palette.warning)
                                         }
                                     }
                                     .foregroundStyle(selected ? selectedText : sidebarText.opacity(0.76))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
+                                    .frame(minHeight: 46)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 13, style: .continuous)
                                             .fill(selected ? sidebarAccent : Color.clear)
                                     )
                                     .contentShape(Rectangle())
@@ -507,13 +508,13 @@ struct WeeklyPlannerView: View {
     }
 
     private var ipadContentHeader: some View {
-        let currentWeek = WeeklyWeek.weekKey(of: Date())
+        let shownWeek = showsWeekNavigator ? weekKey : targetWeek
         let roleText = me.map { "\($0.displayName)（\($0.role.label)）" } ?? ""
         return HStack(spacing: DS.Space.m) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(activeTab.fullTitle)
                     .font(.title3.weight(.bold))
-                Text("当前周次 \(currentWeek)" + (roleText.isEmpty ? "" : " · \(roleText)"))
+                Text("所选周次 \(shownWeek)" + (roleText.isEmpty ? "" : " · \(roleText)"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -543,7 +544,7 @@ struct WeeklyPlannerView: View {
         let hours = activeTab == .hours && canUseHours
         return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: DS.Space.s) {
+                HStack(spacing: 12) {
                     ForEach(availableTabs) { tab in
                         let showCount = tab == .organization && WeeklyPermissions.canManageSettings(me: me)
                         Button {
@@ -671,54 +672,38 @@ struct WeeklyPlannerView: View {
         }
     }
 
+    private func stepWeek(_ offset: Int) -> some View {
+        Button { weekKey = WeeklyWeek.shift(weekKey, by: offset) } label: {
+            Image(systemName: offset < 0 ? "chevron.left" : "chevron.right")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(DS.Palette.accent)
+                .frame(width: 44, height: 44)
+                .background(DS.Palette.accentSoft, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(offset < 0 ? "切换上一周" : "切换下一周")
+    }
+
     private var weekNavigatorBar: some View {
         let currentWeek = WeeklyWeek.weekKey(of: Date())
         let rng = WeeklyWeek.range(of: weekKey)?.label
-        return HStack(spacing: DS.Space.s) {
-            Button {
-                weekKey = WeeklyWeek.shift(weekKey, by: -1)
-            } label: {
-                Image(systemName: "chevron.left.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(DS.Palette.accent)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("切换上一周")
-
-            VStack(spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(weekKey)
-                        .font(DS.Font.headline.monospacedDigit())
-                    if weekKey == currentWeek {
-                        WeeklyTagPill(text: "本周", color: DS.Palette.accent)
-                    }
-                }
+        return HStack(spacing: 10) {
+            stepWeek(-1)
+            VStack(spacing: 3) {
+                Text(weekKey == currentWeek ? "本周 · " + weekKey : weekKey)
+                    .font(.headline.monospacedDigit())
                 if let rng {
-                    Text(rng)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    Text(rng).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                if weekKey != currentWeek {
+                    Button("回本周") { weekKey = currentWeek }
+                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
                 }
             }
+            .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-
-            if weekKey != currentWeek {
-                Button("回本周") {
-                    weekKey = currentWeek
-                }
-                .font(.caption.weight(.semibold))
-                .buttonStyle(.bordered)
-            }
-
-            Button {
-                weekKey = WeeklyWeek.shift(weekKey, by: 1)
-            } label: {
-                Image(systemName: "chevron.right.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(DS.Palette.accent)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("切换下一周")
-        }
+            stepWeek(1)
+        }.padding(.vertical, 4)
     }
 }
 
