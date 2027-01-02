@@ -63,7 +63,6 @@ private struct DutyGlobeExplorer: View {
     @State private var fleet: DutyOrbitSelection?
     @State private var trayOpen = false
     @State private var orientation: DutyPrecision.Table?
-    @State private var showPrecision = false
     @State private var showLayers = false
     @State private var layers = DutyOrbitLayers()
     @State private var survey = DutyOrbitSurvey()
@@ -155,12 +154,7 @@ private struct DutyGlobeExplorer: View {
         }
         .sheet(item: $tool) { active in
             sheet(active).environmentObject(bookmarks)
-                .orbitPageSize(width == .regular && (active == .elements || active == .imaging))
-        }
-        .sheet(isPresented: $showPrecision) {
-            DutyPrecisionCenter(data: data, selected: selected, source: source, date: clock.date, target: target,
-                                orientation: orientation)
-                .orbitPageSize(width == .regular)
+                .orbitPageSize(width == .regular && (active == .elements || active == .imaging || active == .precision))
         }
         .sheet(isPresented: $showLayers) {
             DutyOrbitLayerSheet(layers: $layers, names: $showPlaces, labels: fleetBinding(\.labels),
@@ -174,6 +168,9 @@ private struct DutyGlobeExplorer: View {
         }
         .environmentObject(bookmarks)
         .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
+        .toolbarBackground(Color(red:0.02,green:0.04,blue:0.10),for:.navigationBar)
+        .toolbarBackground(.visible,for:.navigationBar)
+        .toolbarColorScheme(.dark,for:.navigationBar)
         .statusBarHidden(expanded)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -657,6 +654,8 @@ private struct DutyGlobeExplorer: View {
 
     @ViewBuilder private func sheet(_ active: DutyOrbitTool) -> some View {
         switch active {
+        case .precision:
+            DutyPrecisionCenter(data:data,selected:selected,source:source,date:clock.date,target:target,orientation:orientation)
         case .fleet:
             DutyOrbitPicker(tracks: data.tracks, initial: activeFleet, publicCatalog: generatedBy == .jilin && !demo) { selection in
                 fleet = selection
@@ -893,23 +892,27 @@ private struct DutyGlobeExplorer: View {
         VStack(alignment: .leading, spacing: 2) {
             let tools = textSize >= .xxLarge && !expanded ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             tools {
-                Button { playing = false; showPrecision = true } label: {
+                Button { open(.precision) } label: {
                     Label("精度中心", systemImage: "scope").frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }.accessibilityIdentifier("duty.precision.open")
                 Button { open(.sky) } label: {
                     Label("天空视图", systemImage: "circle.hexagongrid")
                         .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }.accessibilityIdentifier("duty.orbit.skyview").disabled(data.tracks.isEmpty)
                 Button {
                     if showSky { showSky = false } else { confirmWeather = true }
                 } label: {
                     Label(showSky ? "关云图" : "云图", systemImage: showSky ? "cloud.fill" : "cloud")
                         .frame(minWidth: 60, minHeight: 44)
+                        .contentShape(Rectangle())
                 }.accessibilityIdentifier("duty.orbit.sky")
                 if !AppStore.isDemo {
                     Button { open(.weather) } label: {
                         Label("云量", systemImage: "cloud.sun")
                             .frame(minWidth: 60, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityIdentifier("duty.orbit.cover")
                     .disabled(target == nil && frame.focus == nil)

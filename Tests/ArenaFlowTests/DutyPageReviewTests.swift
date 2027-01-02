@@ -578,8 +578,11 @@ final class DutyPageReviewTests: XCTestCase {
         app.buttons["today.mission.globe"].tap()
         let precision = app.buttons["duty.precision.open"]
         XCTAssertTrue(precision.waitForExistence(timeout: 14))
+        let visible = XCTNSPredicateExpectation(predicate:NSPredicate(format:"isHittable == true"),object:precision)
+        XCTAssertEqual(XCTWaiter.wait(for:[visible],timeout:10),.completed)
         recordOrbit("orbit-overview", app)
         precision.tap()
+        XCTAssertTrue(app.navigationBars["精度中心"].waitForExistence(timeout:12))
         let all = app.descendants(matching: .any)
         XCTAssertTrue(all.matching(identifier: "duty.precision.quality").firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["duty.precision.audit"].exists)
