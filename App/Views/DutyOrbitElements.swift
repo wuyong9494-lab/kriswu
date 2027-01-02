@@ -24,6 +24,9 @@ struct DutyOrbitElements: View {
     @State private var frame = DutyPrecision.Frame.teme
     @State private var model = DutyPrecision.Model.kepler
     @State private var gravity: DutyPrecision.Gravity?
+    @State private var externalData: DutyDynamicsInput?
+    @State private var solver: DutyPrecision.Solver = .dormandPrince
+    @State private var tolerance: DutyPrecision.LocalTolerance = .standard
     @State private var hours = 24
 
     private var lastField: Field { cartesian ? .vz : .anomaly }
@@ -60,6 +63,7 @@ struct DutyOrbitElements: View {
                 }
                 if cartesian { cartesianFields } else { elementFields }
                 propagation
+                if model != .kepler || cartesian { accuracy }
             }
             .appList()
             .scrollDismissesKeyboard(.interactively)
@@ -92,6 +96,9 @@ struct DutyOrbitElements: View {
             .onChange(of: hours) { _ in issue = nil }
             .onChange(of: orientation?.label) { _ in issue = nil }
             .onChange(of: gravity?.summary) { _ in issue = nil }
+            .onChange(of: solver) { _ in issue = nil }
+            .onChange(of: tolerance) { _ in issue = nil }
+            .onChange(of: externalData?.title) { _ in issue = nil }
         }
         .privacySensitive()
     }
@@ -150,6 +157,7 @@ struct DutyOrbitElements: View {
                 ForEach(DutyPrecision.Model.allCases, id: \.self) { m in Text(m.rawValue).tag(m) }
             }.accessibilityIdentifier("duty.precision.model")
             if model == .harmonics { DutyPrecisionGravityButton(field: $gravity) }
+            if model != .kepler { DutyDynamicsButton(input:$externalData) }
             Picker("时长", selection: $hours) {
                 ForEach([1,3,6,12,24], id: \.self) { h in Text("\(h) 小时").tag(h) }
             }
@@ -164,7 +172,39 @@ struct DutyOrbitElements: View {
                 } else {
                     Text(frame.description(orientation))
                 }
-                Text(model == .kepler && !cartesian ? "二体解析解，仅考虑地心引力。" : "自适应数值积分。未计日月、光压、阻力、潮汐与机动。")
+                if let orientation, let epoch {
+                    Text("历元 \(orientation.status(at:epoch)) · 终点 \(orientation.status(at:epoch.addingTimeInterval(Double(hours * 3600))))")
+                }
+                if model == .kepler {
+                    Text(cartesian ? "数值推演，仅考虑地心引力。" : "二体解析解，仅考虑地心引力。")
+                    if externalData != nil { Text("二体模式不使用已导入的外力。") }
+                } else if let externalData {
+                    Text("外力只使用 \(externalData.object) 的 \(externalData.title)，不含潮汐与机动。")
+                } else {
+                    Text("未计日月引力、太阳光压、大气阻力、潮汐与机动。")
+                }
+            }
+        }
+    }
+
+    private var accuracy: some View {
+        Section {
+            Picker("积分方法",selection:$solver) {
+                ForEach(DutyPrecision.Solver.allCases,id:\.self) { method in
+                    Text(method.rawValue).tag(method)
+                }
+            }.accessibilityIdentifier("duty.precision.solver")
+            Picker("局部容限",selection:$tolerance) {
+                ForEach(DutyPrecision.LocalTolerance.allCases,id:\.self) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }.accessibilityIdentifier("duty.precision.tolerance")
+        } header: {
+            Text("数值精度")
+        } footer: {
+            VStack(alignment:.leading,spacing:3) {
+                Text(tolerance.label).monospacedDigit()
+                Text("仅约束单步估计误差。真实精度还取决于初始星历、力模型和观测资料。")
             }
         }
     }
@@ -234,6 +274,12 @@ struct DutyOrbitElements: View {
         return result
     }
 
+    private var epoch: Date? {
+        guard let seconds = number(.seconds), (0..<60).contains(seconds) else { return nil }
+        // Compact DatePicker hides seconds and may preserve those from the initial Date.
+        return Date(timeIntervalSince1970: floor(minute.timeIntervalSince1970 / 60) * 60 + seconds)
+    }
+
     private func generate(_ id: UUID) async {
         defer { if request == id { request = nil } }
         func invalid(_ key: Field, _ message: String) {
@@ -245,13 +291,13 @@ struct DutyOrbitElements: View {
         guard name.count <= 64, name.rangeOfCharacter(from: .controlCharacters) == nil else {
             return invalid(.name, "卫星名称最多 64 个可见字符。")
         }
-        guard let seconds = number(.seconds), (0..<60).contains(seconds) else {
+        guard let epoch else {
             return invalid(.seconds, "历元秒数应大于等于 0 且小于 60。")
         }
-        // Compact DatePicker hides seconds and may preserve those from the initial Date.
-        let epoch = Date(timeIntervalSince1970: floor(minute.timeIntervalSince1970 / 60) * 60 + seconds)
         let plan = DutyPrecision.Plan(model: model, frame: frame, orientation: orientation,
-                                      gravity: model == .harmonics ? gravity : nil, hours: hours)
+                                      gravity: model == .harmonics ? gravity : nil, hours: hours,
+                                      environment:model == .kepler ? nil : externalData,
+                                      solver:solver,tolerance:tolerance)
         if cartesian {
             let keys: [Field] = [.x,.y,.z,.vx,.vy,.vz]
             let data = keys.compactMap { number($0) }

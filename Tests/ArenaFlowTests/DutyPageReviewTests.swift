@@ -302,6 +302,14 @@ final class DutyPageReviewTests: XCTestCase {
         let result = app.buttons.matching(identifier: "duty.imaging.result").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 18))
         recordOrbit("imaging-results", app)
+        let comparison = app.buttons["duty.imaging.compare"]
+        XCTAssertTrue(comparison.waitForExistence(timeout: 8))
+        comparison.tap()
+        let comparisonDone = app.buttons["duty.imaging.compare.done"]
+        XCTAssertTrue(comparisonDone.waitForExistence(timeout: 10))
+        recordOrbit("imaging-comparison", app)
+        comparisonDone.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
         result.tap()
         let angle = app.staticTexts["duty.imaging.roll"]
         XCTAssertTrue(angle.waitForExistence(timeout: 10))
@@ -556,6 +564,12 @@ final class DutyPageReviewTests: XCTestCase {
         app.buttons["STK 对账"].firstMatch.tap()
         XCTAssertTrue(app.buttons["duty.precision.import"].waitForExistence(timeout: 8))
         recordOrbit("orbit-stk-import", app)
+        let batch = app.buttons["duty.precision.batch"]
+        XCTAssertTrue(batch.waitForExistence(timeout: 8))
+        batch.tap()
+        XCTAssertTrue(app.navigationBars["批量对账"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["duty.batch.history"].exists)
+        recordOrbit("orbit-batch-guard", app)
     }
 
     func testDutyPrecisionAndLayers() {
@@ -571,9 +585,26 @@ final class DutyPageReviewTests: XCTestCase {
         XCTAssertFalse(app.buttons["duty.precision.audit"].exists)
         recordOrbit("orbit-precision", app)
         app.buttons["duty.precision.close"].tap()
+        let time = app.buttons["duty.orbit.time"].firstMatch
+        XCTAssertTrue(time.waitForExistence(timeout: 10))
+        if !time.isHittable { scrollToDutyControl(time, in: app) }
+        time.tap()
+        XCTAssertTrue(app.textFields["duty.world.utc"].waitForExistence(timeout: 10))
+        recordOrbit("orbit-utc", app)
+        app.buttons["duty.world.utc.apply"].tap()
+        XCTAssertTrue(app.buttons["duty.globe.layers"].waitForExistence(timeout: 10))
         app.buttons["duty.globe.layers"].tap()
         let grid = app.switches["duty.globe.grid"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 10))
+        let nadir = app.buttons["duty.world.camera.nadir"].firstMatch
+        if nadir.exists && nadir.isEnabled {
+            nadir.tap()
+            let layers = app.buttons["duty.globe.layers"].firstMatch
+            XCTAssertTrue(layers.waitForExistence(timeout: 10))
+            recordOrbit("orbit-camera", app)
+            layers.tap()
+            XCTAssertTrue(grid.waitForExistence(timeout: 10))
+        }
         grid.tap()
         recordOrbit("orbit-layers", app)
         app.buttons["duty.globe.layers.done"].tap()

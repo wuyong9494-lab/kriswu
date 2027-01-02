@@ -149,6 +149,7 @@ enum DutyImagingImport {
     typealias Point = DutyGlobe.Point
     typealias Issue = DutyImaging.Issue
     case points([Point])
+    case line([Point])
     case polygon(DutyImagingRegion)
 
     private struct Record: Decodable {
@@ -185,7 +186,7 @@ enum DutyImagingImport {
               let object = try? JSONDecoder().decode(Record.self, from: data) else {
             throw Issue("请使用 WGS84 标准 GeoJSON 文件。")
         }
-        let unsupported = Issue("支持单点、多点、点集或一个无孔多边形。")
+        let unsupported = Issue("支持单点、点集、一条线路或一个无孔多边形。")
         func coordinate(_ c: [Double]) throws -> Point {
             guard (2...3).contains(c.count) else { throw unsupported }
             let p = Point(latitude: c[1], longitude: c[0], altitude: c.count == 3 ? c[2]/1000 : 0)
@@ -193,10 +194,14 @@ enum DutyImagingImport {
             return p
         }
         var points = [Point]()
+        var path: [Point]?
         var region: DutyImagingRegion?
         func append(_ type: String, _ coordinates: Coordinates?) throws {
             switch (type, coordinates) {
             case ("Point", .point(let p)): points.append(try coordinate(p))
+            case ("LineString", .group(let list)):
+                guard path == nil, (2...64).contains(list.count) else { throw unsupported }
+                path = try list.map(coordinate)
             case ("MultiPoint", .group(let list)):
                 guard !list.isEmpty, list.count <= 64 else { throw unsupported }
                 points += try list.map(coordinate)
@@ -218,6 +223,10 @@ enum DutyImagingImport {
                 try append(g.type, g.coordinates)
             }
         default: try append(object.type, object.coordinates)
+        }
+        if let path {
+            guard region == nil, points.isEmpty else { throw unsupported }
+            return .line(path)
         }
         if let region {
             guard points.isEmpty else { throw unsupported }

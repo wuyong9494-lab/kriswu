@@ -128,6 +128,22 @@ enum DutyImaging {
         var target: Station { window.station }
         var track: String { window.track }
         var instant: Date { best.instant }
+        var terrain: DutyImagingElevation.Profile?
+        var pointing: DutyImagingAttitude.Check?
+        var groundSpeed: Double?
+        var width: Double? { swath?.width }
+        var estimatedAreaKM2: Double? {
+            guard let swath else { return nil }
+            let projection = DutyImagingCoverage.Projection(reference:target.point)
+            guard projection.supports(swath.boundary) else { return nil }
+            let outline = swath.boundary.map(projection.project)
+            var result = 0.0
+            for i in outline.indices {
+                let x = outline[i], y = outline[(i+1)%outline.count]
+                result += x.x*y.y-y.x*x.y
+            }
+            return abs(result)/2
+        }
     }
 
     struct Report: Sendable {
@@ -144,6 +160,8 @@ enum DutyImaging {
         let region: DutyImagingRegion?
         let cone: Double?
         let usedElevationGrid: Bool
+        var route: DutyImagingRoute?
+        var hasPointing = false
 
         var coverage: (union: UInt64, overlap: UInt64) {
             var union: UInt64 = 0, repeatHits: UInt64 = 0
@@ -208,14 +226,20 @@ enum DutyImaging {
 
     static func solve(tracks: [Track], targets: [Station], interval: ClosedRange<Date>, limits: Limits,
                       region: DutyImagingRegion? = nil, sharedSensor: Sensor? = nil,
-                      sensors: [String: Sensor] = [:], elevation: DutyImagingElevation? = nil) throws -> Report {
+                      sensors: [String: Sensor] = [:], elevation: DutyImagingElevation? = nil,
+                      route: DutyImagingRoute? = nil, attitude: DutyImagingAttitude? = nil) throws -> Report {
         try Task.checkCancellation()
         try limits.validate()
         try sharedSensor?.validate()
         for sensor in sensors.values { try sensor.validate() }
         guard !tracks.isEmpty, Set(tracks.map(\.name)).count == tracks.count else { throw Issue("请选择名称唯一的卫星。") }
         guard region == nil || elevation == nil else { throw Issue("高程网格仅可用于单点和多点。区域需统一椭球高。") }
-        let sites = try elevation?.applying(to: targets) ?? region.map { [$0.center] } ?? targets
+        guard region == nil || route == nil else { throw Issue("请分别进行线路与区域分析。") }
+        if let attitude, !tracks.contains(where:{ attitude.records[$0.name] != nil }) {
+            throw Issue("光轴记录中的卫星名称均未匹配，请核对参与计算的卫星。")
+        }
+        let requested = route?.targets ?? targets
+        let sites = try elevation?.applying(to: requested) ?? region.map { [$0.center] } ?? requested
         guard !sites.isEmpty, sites.count <= 64, Set(sites.map(\.name)).count == sites.count else {
             throw Issue("请提供 1 至 64 个名称不同的目标点。")
         }
@@ -241,6 +265,19 @@ enum DutyImaging {
             guard output.count <= 10_000 else { throw Issue("窗口数量过多，请缩短时段或分组查询。") }
         }
         output = Order.time.ordered(output)
+        for i in output.indices {
+            try Task.checkCancellation()
+            let row = output[i], date = row.instant
+            if let orbit = index[row.track] {
+                let a = max(date.addingTimeInterval(-0.05),row.pass.start)
+                let b = min(date.addingTimeInterval(0.05),row.pass.end)
+                if b.timeIntervalSince(a) > 1e-4, let p = orbit.position(at:a), let q = orbit.position(at:b) {
+                    output[i].groundSpeed = DutySurfaceSurvey.leg(p,q).distance/b.timeIntervalSince(a)
+                }
+            }
+            output[i].terrain = elevation?.profile(target:row.target.point,geometry:row.best)
+            output[i].pointing = attitude?.check(row)
+        }
         var combined: DutyImagingCoverage?
         if let region, output.contains(where: { $0.swath != nil }) {
             combined = try DutyImagingCoverage.analyze(region: region, rows: &output)
@@ -251,6 +288,7 @@ enum DutyImaging {
                       rejectedBySensor: failures[.sensor, default: 0], passes: passes.windows.count,
                       rejectedByRoll: failures[.roll, default: 0], rejectedBySun: failures[.sun, default: 0],
                       indeterminate: failures[.unknown, default: 0], missing: passes.unavailable, partial: passes.partial,
-                      region: region, cone: sharedSensor?.halfAngle, usedElevationGrid: elevation != nil)
+                      region: region, cone: sharedSensor?.halfAngle, usedElevationGrid: elevation != nil,
+                      route:route,hasPointing:attitude != nil)
     }
 }

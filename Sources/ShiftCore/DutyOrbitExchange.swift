@@ -25,12 +25,13 @@ enum DutyOrbitExchange {
     }
 
     static func audit(_ result: DutySTK.Result) -> [Sheet] {
-        var headings = ["参考行","参考或未配对时刻 UTC","本地时刻 UTC","结论","超差项"]
+        var headings = ["参考行","参考或未配对时刻 UTC","本地时刻 UTC","结论","超差项","报告圈次"]
         let metrics = result.summary.map(\.metric)
         headings += metrics.map { $0.rawValue + " Δ " + $0.unit }
         let details = result.rows.map { r -> [String] in
             var cells = [r.referenceLine.map { String($0) } ?? "", DutySTK.stamp(r.time),
                          r.localTime.map(DutySTK.stamp) ?? "",r.status,r.outliers.map(\.rawValue).joined(separator:"、")]
+            cells.append(r.revolution.map { String($0) } ?? "")
             cells += metrics.map { n(r.residuals[$0]) }
             return cells
         }
@@ -49,14 +50,25 @@ enum DutyOrbitExchange {
     static func imaging(_ report: DutyImaging.Report, source: String) -> [Sheet] {
         let header = ["卫星","目标","纬度°","经度°","椭球高 m","开始 UTC","结束 UTC","时长 s","参考时刻 UTC","侧摆° 右正",
                       "俯仰°","离轴°","入射°","斜距 km","太阳高度°","太阳方位°","估算 GSD m","区域覆盖 %","轨向",
-                      "横向半视场°","推扫 s","焦距 mm","探元 μm","滚转偏角°","俯仰偏角°","跟踪限制 °/s","来源"]
-        let rows = report.candidates.map { r -> [String] in
+                      "横向半视场°","推扫 s","焦距 mm","探元 μm","滚转偏角°","俯仰偏角°","跟踪限制 °/s","来源",
+                      "星下点速度 km/s","估算幅宽 km","地形视线","太阳照射","光轴偏差°","目标在视场","光轴交点距离 km",
+                      "里程 km","联合覆盖入选"]
+        let selected = report.combined?.selection.map { Set($0.rows) }
+        var chainage = [String:Double]()
+        if let route = report.route {
+            for (target,km) in zip(route.targets,route.chainage) { chainage[target.name] = km }
+        }
+        let rows = report.candidates.enumerated().map { index,r -> [String] in
             let p = r.target.point, g = r.best, s = r.sensor
             var cells = [r.track,r.target.name,n(p.latitude),n(p.longitude),n(1000*p.altitude)]
             cells += [DutySTK.stamp(r.window.start),DutySTK.stamp(r.window.end),n(r.duration),DutySTK.stamp(r.instant)]
             cells += [n(g.roll),n(g.pitch),n(g.offNadir),n(g.incidence),n(g.range),n(g.sunElevation),n(g.sunAzimuth)]
             cells += [n(r.groundSampleM),n(r.swath?.coveragePercent),g.direction,n(s?.halfAngle),n(s?.scanSeconds)]
             cells += [n(s?.focalMM),n(s?.pixelMicrons),n(s?.rollBias),n(s?.pitchBias),n(s?.trackingRate),source]
+            cells += [n(r.groundSpeed),n(r.width),r.terrain?.visibility.rawValue ?? "",r.terrain?.sunlight.rawValue ?? ""]
+            let inside = r.pointing?.inside.map { $0 ? "是" : "否" } ?? ""
+            let included = selected.map { $0.contains(index) ? "是" : "否" } ?? ""
+            cells += [n(r.pointing?.offset),inside,n(r.pointing?.missKM),n(chainage[r.target.name]),included]
             return cells
         }
         let gaps = report.revisits.map { r in
@@ -73,6 +85,12 @@ enum DutyOrbitExchange {
                  ["缺失轨道",report.missing.joined(separator:"、")],["覆盖不完整",report.partial.joined(separator:"、")],
                  ["无法判定",String(report.indeterminate)],["区域合并覆盖 %",n(report.combined?.coveragePercent)],
                  ["重复覆盖 %",n(report.combined?.overlapPercent)]]
+        if let route = report.route { info.append(["线路总长 km",n(route.kilometres)]) }
+        if let pick = report.combined?.selection {
+            info.append(["组合方法",pick.exact ? "离散覆盖模型下最少机会数" : "近似组合，不保证最少"])
+            info.append(["入选数",String(pick.rows.count)])
+            info.append(["入选覆盖 %",n(pick.percent)])
+        }
         return [.init(name:"成像机会",headers:header,rows:rows),
                 .init(name:"重访分析",headers:["目标","卫星数","合并窗口","下一次 UTC","平均间隔 s","最长空档 s","可用总时长 s"],rows:gaps),
                 .init(name:"计算条件",headers:["项目","内容"],rows:info)]
@@ -211,6 +229,9 @@ extension DutyOrbitExchange {
             }
         }
         if let region = report.region { try add(region.center.name,region.vertices) }
+        if let route = report.route {
+            for (site, km) in zip(route.targets,route.chainage) { try add("线路 · " + n(km) + " km",[site.point]) }
+        }
         for r in report.candidates {
             try Task.checkCancellation()
             let title = r.track + " · " + r.target.name + " · " + r.best.rollText

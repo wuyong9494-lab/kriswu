@@ -10,6 +10,7 @@ extension DutySTK {
         let time: Date
         var referenceLine: Int?
         var localTime: Date?
+        var revolution: Int?
         var residuals = [Metric:Double]()
         var issues = [String]()
         var outliers: [Metric] { Metric.allCases.filter { abs(residuals[$0] ?? 0) > $0.tolerance + 1e-9 } }
@@ -78,10 +79,15 @@ extension DutySTK {
             throw Issue("模拟轨道不能用于精度验收。请先载入星历或真实根数。")
         }
         guard !report.rows.isEmpty, !report.needsSite || site != nil else { throw Issue("请指定与报告一致的站点或目标。") }
-        let conditions = [track.name + " · " + track.precisionLabel, "UTC · 地固系 · WGS84 椭球，无折射"] +
+        var conditions = [track.name + " · " + track.precisionLabel, "UTC · 地固系 · WGS84 椭球，无折射"] +
             (site.map { [$0.name + String(format:" · 纬 %.7f° 经 %.7f° 椭球高 %.2f m",$0.point.latitude,$0.point.longitude,$0.point.altitude*1000)] } ?? []) +
             (report.hasRoll ? [referenceLeftPositive ? "参照左正，已转换至右正" : "参照右正"] : [])
         let warnings = report.warnings(for:track.name,target:site?.name)
+        if let info = track.precision {
+            conditions += [info.frame + " · " + info.earthOrientation,info.method]
+            if let epoch = info.epoch { conditions.append("基准历元 " + stamp(epoch)) }
+        }
+        if report.rows.first?.velocity != nil { conditions.append("RTN 以参照位置和地固速度加名义地球自转计算，不含极移速率。") }
         if report.windows {
             guard let station = site, let interval else { throw Issue("请指定与 STK 完全相同的分析区间。") }
             guard !report.hasImaging else { throw Issue("含侧摆或覆盖的窗口请从成像结果中对账。") }
@@ -97,7 +103,7 @@ extension DutySTK {
         var rows: [Difference] = []
         for row in report.rows {
             if rows.count % 128 == 0 { try Task.checkCancellation() }
-            var diff = Difference(id:rows.count, time:row.time, referenceLine:row.line)
+            var diff = Difference(id:rows.count, time:row.time, referenceLine:row.line, revolution:row.revolution)
             guard let p = track.position(at:row.time) else {
                 diff.issues.append("星历越界或存在缺口")
                 rows.append(diff); continue
@@ -108,6 +114,9 @@ extension DutySTK {
             if let ref = row.position {
                 let delta = xyz*1000-ref
                 diff.residuals[.position] = norm(delta)
+                diff.residuals[.x] = delta.x
+                diff.residuals[.y] = delta.y
+                diff.residuals[.z] = delta.z
                 if let vel = row.velocity {
                     if let v = state?.velocity {
                         diff.residuals[.velocity] = norm(v*1000-vel)
@@ -115,12 +124,21 @@ extension DutySTK {
                     // Reference defined Earth-fixed radial, along and cross axes. This is not inertial RIC.
                     if norm(ref) > 1 {
                         let radial = ref/norm(ref)
+                        let omega = 7.2921150e-5
+                        let inertial = vel + V(-ref.y * omega,ref.x * omega,0)
+                        let projected = inertial - (inertial * radial).sum() * radial
+                        if norm(projected) > 1e-6 {
+                            let t = projected / norm(projected)
+                            let normal = V(radial.y*t.z-radial.z*t.y,radial.z*t.x-radial.x*t.z,radial.x*t.y-radial.y*t.x)
+                            diff.residuals[.inTrack] = (delta*t).sum()
+                            diff.residuals[.normal] = (delta*normal).sum()
+                        } else { diff.issues.append("参照速度不能确定轨道平面") }
+                        diff.residuals[.radial] = (delta*radial).sum()
                         let tangent = vel - (vel*radial).sum()*radial
                         if norm(tangent) > 1e-6 {
                             let along = tangent/norm(tangent)
                             let cross = V(radial.y*along.z - radial.z*along.y,radial.z*along.x - radial.x*along.z,
                                           radial.x*along.y - radial.y*along.x)
-                            diff.residuals[.radial] = (delta*radial).sum()
                             diff.residuals[.along] = (delta*along).sum()
                             diff.residuals[.cross] = (delta*cross).sum()
                         }
@@ -130,7 +148,8 @@ extension DutySTK {
             if let site, !row.fields.isEmpty {
                 let observer = DutyGlobeAccess.Observer(site.point)
                 let look = observer.look(at:xyz)
-                let g = DutyImaging.geometry(track:track,target:site.point,at:row.time)
+                let needsAngles = row.fields.keys.contains { [.roll,.pitch,.offNadir,.incidence].contains($0) }
+                let g = needsAngles ? DutyImaging.geometry(track:track,target:site.point,at:row.time) : nil
                 for (metric,reference) in row.fields {
                     let local: Double?
                     switch metric {
@@ -209,7 +228,7 @@ extension DutySTK {
         }
         var diffs: [Difference] = []
         for (i,r) in reference.enumerated() {
-            var d = Difference(id:i,time:r.time,referenceLine:r.line)
+            var d = Difference(id:i,time:r.time,referenceLine:r.line,revolution:r.revolution)
             if let j = matches[i].first, matches[i].count == 1, hits[j] == 1, let end = r.end {
                 let w = actual[j].window
                 d.localTime = w.start
@@ -250,7 +269,7 @@ extension DutySTK {
 extension DutySTK.Report {
     func warnings(for satellite: String, target: String?) -> [String] {
         var notes = ignored.isEmpty ? [] : ["未参与的列：" + ignored.joined(separator:"、")]
-        if let object, object.caseInsensitiveCompare(satellite) != .orderedSame {
+        if let object, !DutySTKBatch.equivalent(object, satellite) {
             notes.append("参照卫星名称 \(object) 与本机不同，请复核对象标识")
         }
         if let site, let target, site.caseInsensitiveCompare(target) != .orderedSame {

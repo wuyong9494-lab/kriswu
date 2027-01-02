@@ -65,6 +65,7 @@ struct DutyImagingDetail: View {
                 if let frame {
                     metrics(frame)
                 }
+                ImagingEvidence(row:row,report:report)
                 explanation
             }
             .frame(maxWidth: DS.readableWidth).padding().frame(maxWidth: .infinity)
@@ -264,7 +265,7 @@ struct DutyImagingDetail: View {
             if track.simulation == nil && !track.isOEM {
                 Text("轨道只有位置，沿轨方向根据相邻位置估算，受采样间隔影响。")
             }
-            Text("仅计算视线几何。安装偏置若提供则按角度差近似处理，未使用实测姿态、地形遮挡或任务指令。时刻的小数位用于核对，实际精度受轨道和模型限制。")
+            Text("机会窗口按理论几何筛选，安装偏置按角度差近似。指向与地形仅在提供数据时独立核验候选时刻，不改变窗口。未接入任务指令。时刻的小数位用于核对，实际精度受轨道和模型限制。")
         }.font(.footnote).foregroundStyle(.secondary)
     }
 }

@@ -25,6 +25,21 @@ final class DutyWeatherGridTests: XCTestCase {
         XCTAssertNil(series.closest(to:a.time.addingTimeInterval(-1801)))
         XCTAssertEqual(series.closest(to:a.time.addingTimeInterval(1801)),1)
     }
+    func testSnowLayerAndCloudThresholdDoNotInferMissingData() throws {
+        let body = """
+        observation,Measured
+        \(G.snowHeader)
+        2026-01-01T00:00:00Z,0,179.5,25,0,,,0,30,0
+        2026-01-01T00:00:00Z,0,-179.5,26,0,,,,,
+        """
+        let item = try XCTUnwrap(G.parse(Data(body.utf8),polygon:p).frames.first)
+        XCTAssertEqual(item.passing(cloudAtMost:25),1)
+        XCTAssertEqual(item.passing(cloudAtMost:26),2)
+        XCTAssertEqual(G.Layer.snow.value(item.readings[0]),0)
+        XCTAssertNil(G.Layer.snow.value(item.readings[1]))
+        XCTAssertNil(item.average(\.snowDepth))
+        XCTAssertThrowsError(try G.parse(Data((body+"-1").utf8),polygon:p))
+    }
     func testRefusesInvalidOrMissingSamples() {
         for point in ["0,180,NaN,,,,,","0,0,50,,,,,","1,180,101,,,,,","1,180,10,,,,-1,","0,180,,,,,,"] {
             XCTAssertThrowsError(try parse("2026-01-01T00:00:00Z,"+point))

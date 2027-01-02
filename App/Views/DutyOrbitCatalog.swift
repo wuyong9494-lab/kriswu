@@ -8,13 +8,19 @@ struct DutyOrbitCatalog: View {
     typealias Origin = DutySatelliteCatalog.Origin
     @Binding var orientation: DutyPrecision.Table?
     let online: Bool
+    let stations: [DutyGlobe.Station]
+    let target: DutyGlobe.Station?
     let apply: (DutyGlobe.Dataset, [String: Date], Origin) -> Void
     @State private var origin: Origin
     @State private var cached = false
     @State private var pausedUntil: Date?
 
-    init(online: Bool, orientation: Binding<DutyPrecision.Table?> = .constant(nil), apply: @escaping (DutyGlobe.Dataset, [String: Date], Origin) -> Void) {
+    init(online: Bool, orientation: Binding<DutyPrecision.Table?> = .constant(nil),
+         stations: [DutyGlobe.Station] = [], target: DutyGlobe.Station? = nil,
+         apply: @escaping (DutyGlobe.Dataset, [String: Date], Origin) -> Void) {
         _orientation = orientation
+        self.stations = stations
+        self.target = target
         self.online = online
         self.apply = apply
         _origin = State(initialValue: online ? .celesTrak : .local)
@@ -36,9 +42,25 @@ struct DutyOrbitCatalog: View {
     @State private var failure: String?
     @State private var paste: String?
     @State private var detail: Entry?
+    @State private var versions = [DutyJilin.Version]()
+    @State private var view: DutyJilin.Snapshot?
+    @State private var filter = DutyJilinFilter()
+    @State private var showingCoverage = false
+    @State private var savedStart: Date?
+    @State private var viewingHistory = false
+    @State private var fileIsMetadata = false
+    @State private var profiles = [String:DutyJilin.Profile]()
 
     private var entries: [Entry] { data?.items ?? [] }
-    private var filtered: [Entry] { entries.filter { $0.matches(search) } }
+    private var filtered: [Entry] {
+        filter.apply(entries.filter { entry in
+            entry.matches(search) || entry.internationalID?.localizedCaseInsensitiveContains(search) == true
+                || profiles[entry.id]?.alias.localizedCaseInsensitiveContains(search) == true
+        },start:start,view:view)
+    }
+    private var reference: String {
+        "\(origin.rawValue) \(data?.received.timeIntervalSince1970 ?? 0) \(start.timeIntervalSince1970) \(orientation?.identity.uuidString ?? "")"
+    }
     private var chosen: [Entry] { entries.filter { selected.contains($0.id) } }
     private var invalidSelection: Bool { chosen.contains { !$0.eligible(start) } || selected.count > 256 }
     private var isPublic: Bool { origin != .local }
@@ -47,10 +69,15 @@ struct DutyOrbitCatalog: View {
         NavigationStack {
             List {
                 if online { sourcePicker }
+                if let data {
+                    DutyJilinHeader(data:data,time:start,view:view)
+                }
                 if isPublic { source }
                 if !isPublic || (failed != nil && data == nil) { localImport }
                 if let data {
+                    if isPublic { history(data) }
                     controls(data)
+                    DutyJilinFilterBar(filter:$filter,entries:entries,view:view)
                     let list = filtered
                     if list.isEmpty { Text("没有匹配的卫星，试试 NORAD 编号。") }
                     if isPublic && bookmarks.enabled {
@@ -64,7 +91,7 @@ struct DutyOrbitCatalog: View {
             .appList()
             .disabled(processing)
             .searchable(text: $search, prompt: "名称、中文或 NORAD 编号")
-            .navigationTitle(isPublic ? "吉林一号卫星" : "导入轨道根数")
+            .navigationTitle(isPublic ? "吉林一号星座中心" : "导入轨道根数")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
             .safeAreaInset(edge: .bottom) {
@@ -83,6 +110,16 @@ struct DutyOrbitCatalog: View {
             }
         }
         .task(id: update) { if isPublic { await refresh() } }
+        .task(id:reference) {
+            view = nil
+            guard let data else { return }
+            filter.plane = 0
+            let rows = data.items, epoch = start, table = orientation
+            let task = Task.detached(priority:.userInitiated) { try DutyJilin.snapshot(rows,at:epoch,table:table) }
+            let snapshot = try? await withTaskCancellationHandler(operation:{try await task.value},onCancel:{task.cancel()})
+            guard !Task.isCancelled else { return }
+            view = snapshot
+        }
         .task(id: pending) { if let pending { await readFile(pending) } }
         .task(id: paste) { if let paste { await loadLocal(Data(paste.utf8.prefix(DutySatelliteCatalog.maximumBytes + 1))); self.paste = nil } }
         .task(id: processing) { if processing { await generate() } }
@@ -93,14 +130,15 @@ struct DutyOrbitCatalog: View {
         .alert("根数未载入", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("知道了") { failure = nil }
         } message: { Text(failure ?? "") }
+        .sheet(isPresented:$showingCoverage) {
+            DutyJilinHeatmap(entries:chosen,start:start,orientation:orientation,origin:origin)
+        }
         .sheet(item: $detail) { item in
             NavigationStack {
                 List {
-                    Section {
-                        Text(item.name).font(.headline)
-                        LabeledContent("NORAD", value: item.id)
-                        LabeledContent("历元 UTC", value: item.epoch.ISO8601Format())
-                    }
+                    DutyJilinProfile(item:item,profile:profiles[item.id],entries:entries,view:view,
+                                     versions:versions,time:start,table:orientation,
+                                     stations:target.map { [$0]+stations } ?? stations,isPublic:isPublic)
                     if let converted = item.convertedTLE {
                         Section("两行码 · 由 OMM 转换") {
                             Text(converted).font(.footnote.monospaced()).textSelection(.enabled)
@@ -113,7 +151,7 @@ struct DutyOrbitCatalog: View {
                     }
                     if origin == .satNOGS { attribution }
 
-                }.appList().navigationTitle("轨道根数").navigationBarTitleDisplayMode(.inline)
+                }.appList().navigationTitle("卫星档案").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { detail = nil } } }
             }
         }
@@ -134,6 +172,10 @@ struct DutyOrbitCatalog: View {
 
     private func change(_ next: Origin) {
         guard next != origin else { return }
+        resetHistory()
+        versions = []
+        profiles = [:]
+        filter = .init()
         data = nil
         comparison = nil
         selected.removeAll()
@@ -147,7 +189,7 @@ struct DutyOrbitCatalog: View {
 
     private var localImport: some View {
         Section {
-            Button { importing = true } label: {
+            Button { fileIsMetadata = false; importing = true } label: {
                 Label("导入 TLE 或 OMM CSV", systemImage: "doc.badge.plus")
             }.accessibilityIdentifier("duty.catalog.import")
             PasteButton(payloadType: String.self) { values in paste = values.first }
@@ -181,13 +223,13 @@ struct DutyOrbitCatalog: View {
             }
             if let data {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(cached ? "上次成功的目录" : "已获取公开目录", systemImage: cached ? "clock" : "checkmark.circle")
+                    Label(viewingHistory ? "历史快照" : cached ? "上次成功的目录" : "已获取公开目录", systemImage: cached || viewingHistory ? "clock" : "checkmark.circle")
                         .font(.subheadline.weight(.semibold))
                     Text(origin.rawValue + " · " + data.received.formatted(date: .abbreviated, time: .standard))
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                 }.accessibilityIdentifier("duty.catalog.timestamp")
             }
-            if !loading, failed != nil || cached {
+            if !loading, !viewingHistory, failed != nil || cached {
                 TimelineView(.everyMinute) { context in
                     let next = pausedUntil ?? data?.received.addingTimeInterval(DutySatelliteCatalog.refreshInterval)
                     if let next, next > context.date {
@@ -205,22 +247,60 @@ struct DutyOrbitCatalog: View {
         }
     }
 
+    private func resetHistory() {
+        if let savedStart { start = savedStart }
+        savedStart = nil
+        viewingHistory = false
+    }
+
+    @ViewBuilder private func history(_ snapshot: Snapshot) -> some View {
+        Section {
+            if versions.count > 1 {
+                Picker("目录回放",selection:Binding(get:{ snapshot.received }, set:{ date in
+                    guard let version = versions.first(where:{ $0.id == date }) else { return }
+                    if date == versions.first?.id { resetHistory() }
+                    else {
+                        if !viewingHistory { savedStart = start }
+                        viewingHistory = true
+                        start = date
+                    }
+                    data = version.snapshot
+                    selected.formIntersection(version.snapshot.items.map(\.id))
+                })) {
+                    ForEach(versions) { item in
+                        Text(item.id == versions.first?.id ? "最新目录" : item.id.formatted(date:.abbreviated,time:.standard)).tag(item.id)
+                    }
+                }.disabled(loading).accessibilityIdentifier("duty.catalog.history")
+            }
+            DisclosureGroup(profiles.isEmpty ? "补充卫星档案" : "已匹配 \(profiles.count) 份档案") {
+                Text("本机 CSV 表头").font(.caption)
+                Text(DutyJilin.Profile.header).font(.caption.monospaced()).textSelection(.enabled)
+                Text("每行一个 NORAD 编号。发射日期用 YYYY-MM-DD，可留空。仅本次使用。").font(.footnote)
+                Button("导入档案") { fileIsMetadata = true; importing = true }.disabled(loading)
+            }
+        } footer: {
+            if versions.count < 2 { Text("有新根数后可回放旧目录。本机最多保留 12 份历史快照。") }
+        }
+    }
+
     private func controls(_ snapshot: Snapshot) -> some View {
         Section {
             DatePicker("预报起点", selection: $start)
             DutyPrecisionButton(table: $orientation)
-            if isPublic, let comparison {
+            if isPublic, !viewingHistory, let comparison {
                 Label(comparison, systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             }
-            LabeledContent("可算 24 小时", value: "\(snapshot.usable(at: start).count) / \(snapshot.items.filter { !$0.provisional }.count) 颗已命名")
+            Button { showingCoverage = true } label: {
+                Label("全球覆盖与重访 · \(selected.count) 颗",systemImage:"globe.asia.australia.fill")
+            }.disabled(loading || selected.isEmpty || invalidSelection).accessibilityIdentifier("duty.catalog.coverage")
             if invalidSelection {
                 Text(selected.count > 256 ? "最多选择 256 颗卫星。" : "所选根数已超出范围，请调整起点或取消选择。")
                     .foregroundStyle(DS.Palette.warning)
             }
             if snapshot.rejected > 0 { Text("未识别或校验失败 \(snapshot.rejected) 项").foregroundStyle(DS.Palette.warning) }
             let available = filtered.filter { !$0.provisional && $0.eligible(start) }
-            Button(search.isEmpty ? "选择全部已命名卫星（\(available.count)）" : "选择匹配的已命名卫星（\(available.count)）") {
+            Button("选择筛选内可用的已命名卫星（\(available.count)）") {
                 selected = Set(available.map(\.id))
             }.disabled(available.isEmpty || available.count > 256)
             if !selected.isEmpty { Button("清空选择") { selected.removeAll() } }
@@ -241,7 +321,10 @@ struct DutyOrbitCatalog: View {
                                 Image(systemName: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
                                     .font(.title2).foregroundStyle(DS.Palette.accent)
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.display).font(.headline)
+                                    Text(profiles[item.id]?.alias ?? item.display).font(.headline)
+                                    let plane = view?.groups[item.id].map { " · 估计组 \($0)" } ?? ""
+                                    Text(String(format:"%.1f km · %.2f°",item.meanAltitudeKM,item.model.catalogAngles.inc)+plane)
+                                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                     Text("NORAD " + item.id + "  ·  " + item.epoch.formatted(date: .abbreviated, time: .shortened))
                                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                     if !item.eligible(start) { Text("超出历元范围").font(.caption).foregroundStyle(DS.Palette.warning) }
@@ -294,6 +377,9 @@ struct DutyOrbitCatalog: View {
             guard !Task.isCancelled, revision == update else { return }
             failed = (error as? DutySatelliteCatalog.Issue ?? .offline).localizedDescription
         }
+        let snapshots = await DutyJilinSource.shared.versions(feed)
+        guard !Task.isCancelled, revision == update else { return }
+        versions = snapshots
     }
 
     private func readFile(_ url: URL) async {
@@ -309,7 +395,11 @@ struct DutyOrbitCatalog: View {
                 defer { try? handle.close() }
                 return try handle.read(upToCount: DutySatelliteCatalog.maximumBytes + 1) ?? Data()
             }.value
-            await loadLocal(bytes)
+            guard !Task.isCancelled else { return }
+            if fileIsMetadata {
+                do { profiles = try DutyJilin.Profile.parse(bytes,entries:entries) }
+                catch { failure = error.localizedDescription }
+            } else { await loadLocal(bytes) }
         } catch { if !Task.isCancelled { failure = "请检查所选根数文件是否可读。" } }
     }
 
@@ -320,6 +410,7 @@ struct DutyOrbitCatalog: View {
             }.value
             guard !Task.isCancelled else { return }
             change(.local)
+            filter = .init()
             search = ""
             data = result
             selected = result.items.count == 1 ? [result.items[0].id] : []

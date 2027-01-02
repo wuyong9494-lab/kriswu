@@ -56,10 +56,11 @@ extension DutyImagingImport {
         private var stack: [String] = []
         private var points: [Point] = []
         private var polygon: DutyImagingRegion?
+        private var path: [Point]?
         private var raw = ""
         private var received = false
         private var problem: Issue?
-        private let format = Issue("请使用 KML 单点、点集或一个无孔多边形，坐标须为经度、纬度。")
+        private let format = Issue("请使用 KML 单点、点集、一条线路或一个无孔多边形。坐标须为经度、纬度。")
 
         func decode(_ data: Data) throws -> DutyImagingImport {
             guard let xml = String(data: data, encoding: .utf8), !xml.utf8.contains(0),
@@ -69,6 +70,10 @@ extension DutyImagingImport {
             parser.shouldResolveExternalEntities = false
             parser.delegate = self
             guard parser.parse(), problem == nil, stack.isEmpty else { throw problem ?? format }
+            if let path {
+                guard polygon == nil, points.isEmpty else { throw format }
+                return .line(path)
+            }
             if let polygon, points.isEmpty { return .polygon(polygon) }
             guard polygon == nil, !points.isEmpty else { throw format }
             return .points(points)
@@ -77,9 +82,9 @@ extension DutyImagingImport {
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
                     qualifiedName: String?, attributes: [String:String]) {
             guard stack.count < 48, !stack.isEmpty || name == "kml", stack.last != "coordinates",
-                  !["LineString","Track","MultiTrack","Model","NetworkLink","innerBoundaryIs","GroundOverlay"].contains(name)
+                  !["Track","MultiTrack","Model","NetworkLink","innerBoundaryIs","GroundOverlay"].contains(name)
             else { problem = format; parser.abortParsing(); return }
-            if name == "Point" || name == "Polygon" {
+            if name == "Point" || name == "Polygon" || name == "LineString" {
                 guard !stack.contains("Point"), !stack.contains("Polygon") else {
                     problem = format; parser.abortParsing(); return
                 }
@@ -100,8 +105,8 @@ extension DutyImagingImport {
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
             do {
                 guard stack.popLast() == name else { throw format }
-                if name == "Point" || name == "Polygon" { guard received else { throw format } }
-                if name == "altitudeMode", stack.contains("Point") || stack.contains("Polygon"),
+                if name == "Point" || name == "Polygon" || name == "LineString" { guard received else { throw format } }
+                if name == "altitudeMode", stack.contains("Point") || stack.contains("Polygon") || stack.contains("LineString"),
                    raw.trimmingCharacters(in: .whitespacesAndNewlines) != "clampToGround" {
                     throw Issue("KML 仅支持二维地面坐标。请用 CSV 或 GeoJSON 明确提供 WGS84 椭球高。")
                 }
@@ -111,6 +116,8 @@ extension DutyImagingImport {
                     let coordinates = try parts.map(decodePoint)
                     if stack.last == "Point", coordinates.count == 1, points.count < 64 {
                         points += coordinates
+                    } else if stack.last == "LineString", path == nil, (2...64).contains(coordinates.count) {
+                        path = coordinates
                     } else if stack.suffix(3).elementsEqual(["Polygon","outerBoundaryIs","LinearRing"]),
                               polygon == nil, coordinates.count >= 4, let a = coordinates.first, let b = coordinates.last,
                               a.latitude == b.latitude, a.longitude == b.longitude {

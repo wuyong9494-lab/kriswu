@@ -26,6 +26,11 @@ struct DutySGP4: Sendable {
     }
 
     private let tle: Elements
+
+    /// Mean elements at the printed epoch. Do not confuse with instantaneous PVT.
+    var catalogAngles: (inc: Double, node: Double, eccentricity: Double, revs: Double) {
+        (tle.inclination*180 / .pi, tle.node*180 / .pi, tle.eccentricity, tle.motion*1440/(2 * .pi))
+    }
     private let motion, axis, anomalyRate, perigeeRate, nodeRate: Double
     private let c1, c4, nodeDrag, longitudeJ3, eccentricityJ3: Double
     private let higher: HigherDrag?

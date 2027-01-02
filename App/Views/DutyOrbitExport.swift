@@ -10,7 +10,7 @@ private struct OrbitDocument: FileDocument {
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents:bytes) }
 }
 
-private struct OrbitSave: View {
+struct OrbitSave: View {
     let title: String
     let name: String
     let formats: [String]
@@ -181,6 +181,7 @@ private enum OrbitPDF {
 
 struct DutyAuditSummary: View {
     let result: DutySTK.Result
+    var epoch: Date?
     @Environment(\.dismiss) private var dismiss
     @State private var issuesOnly = true
     @State private var shown = 40
@@ -193,6 +194,11 @@ struct DutyAuditSummary: View {
                         .font(.title3.bold()).foregroundColor(result.withinLimits ? Color.green : DS.Palette.warning)
                     Text(result.title).font(.headline)
                     Text("共 \(result.rows.count) 行 · 超差 \(result.failed) · 待核 \(result.flagged)")
+                    if !result.summary.isEmpty {
+                        NavigationLink {
+                            DutySTKTraceView(result:result,epoch:epoch)
+                        } label: { Label("误差向量、时间趋势与圈次",systemImage:"chart.xyaxis.line") }
+                    }
                     if result.extra+result.missing > 0 { Text("漏报 \(result.missing) · 多报 \(result.extra)") }
                     ForEach(result.warnings.indices,id:\.self) { i in
                         Text(result.warnings[i]).font(.callout).foregroundStyle(DS.Palette.warning)
@@ -241,6 +247,7 @@ struct DutyAuditSummary: View {
     }
     private func detail(_ r: DutySTK.Difference) -> some View {
         DisclosureGroup {
+            if let n = r.revolution { Text("报告圈次 \(n)") }
             if let t = r.localTime { Text("本地 " + DutySTK.stamp(t)).font(.caption) }
             ForEach(DutySTK.Metric.allCases.filter { r.residuals[$0] != nil }) { m in
                 LabeledContent(m.rawValue,value:DutyOrbitExchange.n(r.residuals[m])+" "+m.unit)

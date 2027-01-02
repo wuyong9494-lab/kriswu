@@ -37,6 +37,7 @@ enum DutySatelliteCatalog {
         let format: String
         let model: DutySGP4
         var convertedTLE: String?
+        var internationalID: String?
         var id: String { model.catalogID }
         var epoch: Date { model.epoch }
         var provisional: Bool { name.uppercased().contains("OBJECT ") }
@@ -148,7 +149,8 @@ enum DutySatelliteCatalog {
                 rejected += 1; continue
             }
             if publicOnly && !publicName(name) { rejected += 1; continue }
-            let entry = Entry(name: name, original: line + "\n" + second, format: "TLE", model: model)
+            let entry = Entry(name: name, original: line + "\n" + second, format: "TLE", model: model,
+                              internationalID: tleInternationalID(line))
             if let previous = byID[entry.id], previous.epoch >= entry.epoch { continue }
             byID[entry.id] = entry
         }

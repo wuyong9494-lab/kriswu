@@ -1,7 +1,7 @@
 import Foundation
 
 /// A small local EPSG:4979 grid of sampling *nodes*. Elevations are WGS84
-/// ellipsoidal metres. No datum conversion, terrain masking or extrapolation.
+/// ellipsoidal metres. No datum conversion or extrapolation.
 struct DutyImagingElevation: Sendable {
     typealias Issue = DutyImaging.Issue
     static let maxBytes = 4 * 1024 * 1024
@@ -51,6 +51,13 @@ struct DutyImagingElevation: Sendable {
         values = nodes
     }
 
+    func node(row: Int, column: Int) -> DutyGlobe.Point? {
+        guard (0..<rows).contains(row), (0..<columns).contains(column) else { return nil }
+        return DutyGlobe.Point(latitude: latitude + Double(row) * rowStep,
+                     longitude: (longitude + Double(column) * columnStep).remainder(dividingBy:360),
+                     altitude: values[row][column]/1000)
+    }
+
     /// Handle either row order and grids spanning ±180°. The small tolerance
     /// is only for roundoff on the terminal node; never snap to the nearest cell.
     func heightMetres(at p: DutyGlobe.Point) -> Double? {
@@ -80,5 +87,87 @@ struct DutyImagingElevation: Sendable {
             point.altitude = h/1000
             return DutyGlobe.Station(name: site.name, point: point)
         }
+    }
+}
+
+extension DutyImagingElevation {
+    enum Visibility: String, Sendable {
+        case clear = "采样未见遮挡"
+        case blocked = "采样发现遮挡"
+        case partial = "网格范围不足"
+        case below = "低于地平线"
+        case unresolved = "采样不足"
+    }
+    struct Sample: Sendable {
+        let distance, ground, line: Double
+    }
+    struct Profile: Sendable {
+        let visibility, sunlight: Visibility
+        let samples: [Sample]
+        let firstContact: Double?
+        let evaluated: Int
+    }
+
+    /// Probe the WGS84 ray in ECEF, not a straight line in latitude/longitude.
+    /// Stop only after exceeding the highest possible valid height (10 km) on
+    /// an ascending ray. A local grid cannot establish absence beyond its edge.
+    func profile(target: DutyGlobe.Point, geometry g: DutyImaging.Geometry) -> Profile {
+        let start = target.ecef
+        let sun = DutyGlobe.sun(at:g.instant).normal
+        var samples = [Sample]()
+        var contact: Double?
+        var evaluated = 0
+        func trace(_ direction: SIMD3<Double>, record: Bool) -> Visibility {
+            let length = sqrt((direction * direction).sum())
+            guard length.isFinite, length > 0 else { return .unresolved }
+            let ray = direction/length, observer = DutyGlobeAccess.Observer(target)
+            let vertical = (observer.up*ray).sum()
+            guard vertical >= -1e-10 else { return .below }
+            let east = abs((observer.east*ray).sum()), north = abs((observer.north*ray).sum())
+            let dx = abs(columnStep)*cos(target.latitude*DutyGlobe.radians)*111.0
+            let dy = abs(rowStep)*110.0
+            guard dx > 1e-9, dy > 1e-9 else { return .unresolved }
+            let step = min(0.25,dx/max(1e-9,east)/3,dy/max(1e-9,north)/3)
+            guard step > 1e-8 else { return .unresolved }
+            var blocked = false, status = Visibility.unresolved
+            var raw = [Sample]()
+            if record { raw.append(.init(distance:0,ground:1000*target.altitude,line:1000*target.altitude)) }
+            for i in 1...4096 {
+                if i % 64 == 0 && Task.isCancelled { break }
+                let slant = Double(i)*step
+                let pt = DutyGlobeOEM.State.geodetic(start + ray*slant)
+                guard let ground = heightMetres(at:pt) else { status = .partial; break }
+                let line = pt.altitude*1000, horizontal = slant*hypot(east,north)
+                if record {
+                    raw.append(.init(distance:horizontal,ground:ground,line:line))
+                    evaluated = i
+                }
+                if ground > line + 1e-4 {
+                    blocked = true
+                    if record, contact == nil { contact = horizontal }
+                }
+                if line > 10_000 {
+                    status = .clear
+                    break
+                }
+            }
+            if record {
+                let strideBy = max(1,Int(ceil(Double(raw.count)/96)))
+                // Preserve the lowest clearance in each interval, including a
+                // narrow ridge the display would miss by picking every nth point.
+                samples.append(raw[0])
+                for i in stride(from:1,to:raw.count,by:strideBy) {
+                    if let minPoint = raw[i..<min(i+strideBy,raw.count)].min(by:{ a,b in
+                        (a.line-a.ground) < (b.line-b.ground)
+                    }) { samples.append(minPoint) }
+                }
+                if let last = raw.last, samples.last?.distance != last.distance { samples.append(last) }
+            }
+            return blocked ? .blocked : status
+        }
+        let visible = trace(g.satellite.ecef-start,record:true)
+        let illumination = trace(SIMD3(sun.z,sun.x,sun.y),record:false)
+        return Profile(visibility:visible,sunlight:illumination,samples:samples,
+                       firstContact:contact,evaluated:evaluated)
     }
 }

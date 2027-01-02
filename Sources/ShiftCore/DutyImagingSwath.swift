@@ -9,6 +9,33 @@ struct DutyImagingSwath: Sendable {
     let boundary: [Point]
     let start, end: Date
     var coveragePercent: Double?
+    var width: Double?
+    private(set) var scanCount = 0
+
+    /// Replay uses the actual boundary stations of make(). Only the leading edge
+    /// between samples is interpolated. Integration always uses the full polygon.
+    func boundary(until instant: Date) -> [Point] {
+        if instant < start { return [] }
+        guard instant < end, scanCount >= 2, boundary.count == 2*scanCount + 30 else { return boundary }
+        let progress = instant.timeIntervalSince(start)/end.timeIntervalSince(start)
+        let span = progress*Double(scanCount - 1)
+        let index = min(Int(span),scanCount-2)
+        let last = boundary.count - 16
+        var result = Array(boundary[0...index])
+        let t = span-Double(index)
+        func interpolate(_ i: Int, _ j: Int) -> Point {
+            let a = boundary[i], b = boundary[j]
+            let lon = a.longitude + (b.longitude-a.longitude).remainder(dividingBy:360)*t
+            return Point(latitude:a.latitude+(b.latitude-a.latitude)*t,
+                         longitude:lon.remainder(dividingBy:360), altitude:a.altitude)
+        }
+        if t > 0 {
+            result.append(interpolate(index,index+1))
+            result.append(interpolate(last-index,last-index-1))
+        }
+        result.append(contentsOf:boundary[(last-index)...])
+        return result
+    }
 
     /// Solve the near intersection first. For nonzero ellipsoidal heights the
     /// offset ellipsoid is only a seed. Refine along the ray against geodetic h.
@@ -80,7 +107,13 @@ struct DutyImagingSwath: Sendable {
                 ring.append(p)
             }
         }
-        return Self(boundary: ring, start: a, end: b)
+        var result = Self(boundary:ring,start:a,end:b)
+        if span > 0 { result.scanCount = (ring.count-30)/2 }
+        if let left = strike(best.satellite, best.basis, -tan(hp), 0),
+           let right = strike(best.satellite, best.basis, tan(hp), 0) {
+            result.width = DutySurfaceSurvey.leg(left,right).distance
+        }
+        return result
     }
 }
 
@@ -99,6 +132,10 @@ struct DutyImagingCoverage: Sendable {
     let scenes: Int
     let plan: [Contribution]
     let completedAt: Date?
+    let indices: [Int]
+    let selection: Selection?
+    let increments: [Double]
+    let ownCoverage: [String: Double]?
 
     struct Contribution: Identifiable, Sendable {
         let id: String
@@ -217,6 +254,10 @@ struct DutyImagingCoverage: Sendable {
         var union = 0.0, repeated = 0.0
         var areaByIndex = [Double](repeating: 0, count: indices.count)
         var byTrack = [String: Double]()
+        var byScene = [Double](repeating:0,count:indices.count)
+        var membership: UInt64 = 0
+        var partitions = [UInt64:Double]()
+        var collect = indices.count <= 64
         var last = -1
         var next = 0, active = [Edge]()
         for (j,y0) in levels.dropLast().enumerated() {
@@ -229,6 +270,7 @@ struct DutyImagingCoverage: Sendable {
             var events = active.map { ($0.value(y), $0.owner) }
             events.sort { $0.0 < $1.0 }
             var inside = false, previous = 0.0, began = [Int:Double]()
+            membership = 0
             var earliest: Int?
             for (x,i) in events {
                 if inside, let first = earliest, x > previous {
@@ -236,6 +278,11 @@ struct DutyImagingCoverage: Sendable {
                     union += area
                     if began.count > 1 { repeated += area }
                     byTrack[owners[first], default: 0] += area
+                    byScene[first] += area
+                    if collect && membership != 0 {
+                        partitions[membership,default:0] += area
+                        if partitions.count > 8192 { collect = false; partitions.removeAll() }
+                    }
                     last = max(last, first)
                 }
                 if i < 0 {
@@ -252,6 +299,7 @@ struct DutyImagingCoverage: Sendable {
                     began[i] = x
                     earliest = min(earliest ?? i, i)
                 }
+                if i >= 0 && collect { membership ^= UInt64(1) << i }
                 previous = x
             }
         }
@@ -266,8 +314,21 @@ struct DutyImagingCoverage: Sendable {
             return a.percent > b.percent
         }
         let completed = last >= 0 && !highDensity && percent(union) >= 99.999999 ? rows[indices[last]].swath?.end : nil
+        let selection = try select(indices:indices,partitions:partitions,chronological:byScene,
+                                   highDensity:highDensity,percent:percent(union))
+        var ownCoverage: [String:Double]?
+        if collect {
+            var masks = [String:UInt64]()
+            for i in owners.indices { masks[owners[i],default:0] |= UInt64(1) << i }
+            ownCoverage = masks.mapValues { mask in
+                var area = 0.0
+                for (bits,part) in partitions where bits & mask != 0 { area += part }
+                return percent(area)
+            }
+        }
         return Self(coveragePercent: percent(union), overlapPercent: percent(repeated), areaKM2: shapeArea,
                     outline: target, footprints: polygons, trackNames: owners, highDensity: highDensity,
-                    scenes: indices.count, plan: plan, completedAt: completed)
+                    scenes: indices.count, plan: plan, completedAt: completed, indices:indices,
+                    selection:selection, increments:byScene.map(percent), ownCoverage:ownCoverage)
     }
 }

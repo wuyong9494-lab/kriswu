@@ -25,18 +25,18 @@ struct DutyGlobeMap: View {
     private enum Layer {
         case street, hybrid, satellite
 
-        @MainActor var configuration: MKMapConfiguration {
+        @MainActor func configuration(relief: Bool) -> MKMapConfiguration {
             switch self {
             case .street:
-                let config = MKStandardMapConfiguration(elevationStyle: .flat)
+                let config = MKStandardMapConfiguration(elevationStyle: relief ? .realistic : .flat)
                 config.pointOfInterestFilter = .includingAll
                 return config
             case .hybrid:
-                let config = MKHybridMapConfiguration(elevationStyle: .flat)
+                let config = MKHybridMapConfiguration(elevationStyle: relief ? .realistic : .flat)
                 config.pointOfInterestFilter = .includingAll
                 return config
             case .satellite:
-                return MKImageryMapConfiguration(elevationStyle: .flat)
+                return MKImageryMapConfiguration(elevationStyle: relief ? .realistic : .flat)
             }
         }
     }
@@ -44,6 +44,7 @@ struct DutyGlobeMap: View {
     private struct Camera {
         var layer = Layer.hybrid
         var supplementalNames = false
+        var relief = false
         var zoom = 0
         var recenter = 0
         var detail = 0
@@ -71,6 +72,8 @@ struct DutyGlobeMap: View {
                             Label("纯卫星影像", systemImage: "globe.asia.australia").tag(Layer.satellite)
                         }
                         Divider()
+                        Toggle("立体地形 · 双指上下调整倾角",isOn:$camera.relief)
+                            .accessibilityIdentifier("duty.world.map.relief")
                         Toggle("补充离线地名", isOn: $camera.supplementalNames)
                             .accessibilityIdentifier("duty.globe.map.placeNames")
                         Button {
@@ -78,7 +81,7 @@ struct DutyGlobeMap: View {
                         } label: {
                             Label("缺图时缩小一级看卫星影像", systemImage: "minus.magnifyingglass")
                         }
-                        Text("各区域影像清晰度由 Apple 地图提供。")
+                        Text("影像、地名和立体地形取决于设备及 Apple 地图当地覆盖。")
                     } label: {
                         Image(systemName: "square.2.layers.3d").frame(width: 44, height: 44)
                     }
@@ -247,8 +250,12 @@ struct DutyGlobeMap: View {
         func update(_ next: Surface, on map: MKMapView) {
             let previous = source
             source = next
-            let layerChanged = initial || previous.camera.layer != next.camera.layer
-            if layerChanged { map.preferredConfiguration = next.camera.layer.configuration }
+            let reliefChanged = initial || previous.camera.relief != next.camera.relief
+            let layerChanged = reliefChanged || previous.camera.layer != next.camera.layer
+            if layerChanged {
+                map.isPitchEnabled = next.camera.relief
+                map.preferredConfiguration = next.camera.layer.configuration(relief:next.camera.relief)
+            }
             names.isHidden = !next.camera.supplementalNames
             if next.camera.supplementalNames != previous.camera.supplementalNames { names.setNeedsDisplay() }
 
@@ -289,6 +296,10 @@ struct DutyGlobeMap: View {
                 if hypot(location.x - map.bounds.midX, location.y - map.bounds.midY) > 3 {
                     map.setCenter(center.mapCoordinate, animated: false)
                 }
+            }
+            if reliefChanged, next.camera.relief || previous.camera.relief, let angle = map.camera.copy() as? MKMapCamera {
+                angle.pitch = next.camera.relief ? 50 : 0
+                map.setCamera(angle,animated:animated && previous.camera.relief != next.camera.relief)
             }
             if previous.camera.detail != next.camera.detail {
                 map.setRegion(.init(center: center.mapCoordinate, latitudinalMeters: 1000, longitudinalMeters: 1000), animated: animated)

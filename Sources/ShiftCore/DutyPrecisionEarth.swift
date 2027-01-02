@@ -18,6 +18,7 @@ extension DutyPrecision {
         static let header = "MJD,UT1_UTC_s,xp_arcsec,yp_arcsec,LOD_ms"
         static let longHeader = header + ",dX_mas,dY_mas,TAI_UTC_s"
         private let rows: [EOP]
+        let identity = UUID()
         let first: Date
         let last: Date
         let source: String
@@ -29,6 +30,15 @@ extension DutyPrecision {
         var label: String {
             let a = first.ISO8601Format().prefix(10), b = last.ISO8601Format().prefix(10)
             return "\(a) – \(b) 00:00 UTC"
+        }
+
+        func status(at date: Date) -> String {
+            if date < first { return "早于首条记录" }
+            guard let entry = value(at:date) else { return "超出有效期" }
+            var result = entry.predicted ? "含预报" : "有效"
+            if entry.lod == nil { result += " · 缺日长" }
+            if entry.dx == nil || entry.dy == nil { result += " · 缺天极偏移" }
+            return result
         }
 
         private init(_ rows: [EOP], source: String, inferredLeap: Bool) {

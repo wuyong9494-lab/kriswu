@@ -55,8 +55,11 @@ private extension DutyGlobe.Vector {
 
 private extension DutyGlobe.Point {
     // Keep low orbits legible and high orbits within the initial camera's field of view.
-    var vehicleRadius: Double { 1 + min(0.32, max(0.06, altitude / DutyGlobe.radius)) }
-    var vehicle: SCNVector3 { (normal * vehicleRadius).scene }
+    func radius(_ enhanced: Bool) -> Double {
+        let scale = altitude / DutyGlobe.radius
+        return 1 + (enhanced ? min(0.32,max(0.06,scale)) : max(0,scale))
+    }
+    func vehicle(_ enhanced: Bool) -> SCNVector3 { (normal * radius(enhanced)).scene }
     var surface: SCNVector3 { (normal * 1.0005).scene }
 }
 
@@ -66,6 +69,7 @@ private extension DutyGlobe.Point {
 private final class DutyOrbitTagLayer: UIView {
     var vehicles: [DutyGlobeFrame.Vehicle] = []
     var showNames = true
+    var enhanced = true
     var toward = DutyGlobe.Vector(x: 0, y: 0, z: 1)
     var distance = 3.5
     weak var places: DutyPlaceLayer?
@@ -76,9 +80,9 @@ private final class DutyOrbitTagLayer: UIView {
         func project(_ point: DutyGlobe.Point) -> CGPoint? {
             // A visible satellite may be just beyond the ground horizon.
             // Cull only when the camera-to-spacecraft ray intersects Earth.
-            let horizon = acos(1 / distance) + acos(1 / point.vehicleRadius)
+            let horizon = acos(1 / distance) + acos(1 / point.radius(enhanced))
             guard toward.dot(point.normal) >= cos(horizon) else { return nil }
-            let p = view.projectPoint(point.vehicle)
+            let p = view.projectPoint(point.vehicle(enhanced))
             guard p.x.isFinite, p.y.isFinite, (0...1).contains(p.z) else { return nil }
             return CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
         }
@@ -86,7 +90,7 @@ private final class DutyOrbitTagLayer: UIView {
         for vehicle in vehicles {
             guard let center = project(vehicle.point), bounds.contains(center) else { continue }
             let next = vehicle.forward.flatMap(project)
-            if vehicle.palette == 0, distance <= 1.80 {
+            if vehicle.palette == 0, enhanced, distance <= 1.80, distance > 1.001 {
                 // Leave the zoomed-in model visible below its callout.
                 let offset: CGFloat = center.y >= 78 ? -52 : 52
                 let callout = CGPoint(x: center.x, y: center.y + offset)
@@ -181,6 +185,16 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         private var perspective = DutyOrbitLayers.Camera.free
         private var focus: DutyGlobeFrame.Vehicle?
         private var measuring = false
+        private var enhanced = true
+        private var observer: DutyGlobe.Point?
+        private let glowLayer = SCNNode()
+        private let night = SCNNode()
+        private var nightSun: DutyGlobe.Vector?
+        private var nightPoints = [SCNVector3]()
+        private var nightSources = [SCNGeometrySource]()
+        private var nightFaces: SCNGeometryElement?
+        private var eyeRange = 3.5
+        private var lineOfSight = false
         var seek: ((Date) -> Void)?
         private var footprint: Double?
         private var lastSites: [String] = []
@@ -227,8 +241,10 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 let glow = sphere(r, color: sea.withAlphaComponent(alpha))
                 glow.geometry?.firstMaterial?.cullMode = .front
                 glow.geometry?.firstMaterial?.writesToDepthBuffer = false
-                root.addChildNode(glow)
+                glowLayer.addChildNode(glow)
             }
+            root.addChildNode(glowLayer)
+            root.addChildNode(night)
             sun.light = SCNLight()
             sun.light?.type = .directional
             sun.light?.intensity = 1_180
@@ -265,12 +281,22 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 view?.setNeedsDisplay()
             }
             placeNames = renderer.showPlaces
+            let scaleChanged = enhanced != frame.layers.enhanced
+            enhanced = frame.layers.enhanced
+            tags.enhanced = enhanced
             perspective = frame.layers.camera
+            observer = frame.targetPoint
+            lineOfSight = frame.visibleFromTarget
+            eyeRange = max(3.5, (frame.vehicles.map { $0.point.radius(enhanced) }.max() ?? 1) * 3.1)
+            camera.camera?.zFar = max(16,eyeRange * 2, (frame.focus?.radius(false) ?? 1) * 2)
+            camera.camera?.projectionDirection = .vertical
+            camera.camera?.fieldOfView = CGFloat(frame.verticalAngle)
+            cityLights(frame)
             measuring = frame.survey.active
             focus = frame.vehicles.first { $0.palette == 0 }
             weather.geometry?.firstMaterial?.transparency = CGFloat(frame.layers.opacity)
             trace.isHidden = !frame.layers.ground
-            beams.isHidden = !frame.layers.links
+            beams.isHidden = !frame.layers.links || perspective == .sensor || perspective == .nadir
             rings.isHidden = !frame.layers.links
             updateOverlays(frame)
             if renderer.clouds !== lastImage {
@@ -283,22 +309,28 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             if renderer.centerRevision != centerRevision {
                 centerRevision = renderer.centerRevision
                 distance = perspective == .site ? 1.36 : 3.5
+                if perspective == .constellation { distance = eyeRange }
                 latitude = renderer.center?.latitude ?? 32
                 longitude = renderer.center?.longitude ?? 111
             }
+            if perspective == .constellation {
+                distance = eyeRange
+            } else if scaleChanged {
+                distance = 3.5
+            }
             followFloor = 1.1
             if renderer.following, let point = frame.focus {
-                followFloor = point.vehicleRadius + 0.16
+                followFloor = point.radius(enhanced) + 0.16
                 distance = max(followFloor, distance)
                 latitude = point.latitude
                 longitude = point.longitude
             }
-            tags.vehicles = perspective == .nadir ? frame.vehicles.filter { $0.palette != 0 } : frame.vehicles
+            tags.vehicles = perspective == .nadir || (perspective == .sensor && lineOfSight) ? frame.vehicles.filter { $0.palette != 0 } : frame.vehicles
             tags.showNames = frame.labels
             if let vehicle = focus {
-                model.position = vehicle.point.vehicle
+                model.position = vehicle.point.vehicle(enhanced)
                 if let future = vehicle.forward {
-                    let next = future.vehicle
+                    let next = future.vehicle(enhanced)
                     let delta = simd_float3(next.x, next.y, next.z) - model.simdPosition
                     if simd_length_squared(simd_cross(delta, model.simdPosition)) > 1e-12 {
                         model.look(at: next, up: vehicle.point.normal.scene, localFront: SCNVector3(0, 0, 1))
@@ -323,10 +355,10 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 let p = site.station.point
                 let selected = frame.targetPoint?.latitude == p.latitude && frame.targetPoint?.longitude == p.longitude
                 node.geometry?.firstMaterial?.diffuse.contents = selected ? UIColor.systemOrange : site.visible ? contact : UIColor.white
-                if site.visible, let focus = frame.focus { connections.append([node.position, focus.vehicle]) }
+                if site.visible, let focus = frame.focus { connections.append([node.position, focus.vehicle(enhanced)]) }
             }
             if let focus = frame.focus {
-                connections.append([focus.vehicle, focus.surface])
+                connections.append([focus.vehicle(enhanced), focus.surface])
                 let angle = focus.footprintAngle(minimumElevation: frame.minimum)
                 if abs((footprint ?? -1) - angle) > 0.0003 {
                     footprint = angle
@@ -340,13 +372,13 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                 rings.geometry = nil
             }
             beams.geometry = lines(connections, color: contact)
-            if paths.update(frame) { refreshPaths() }
+            if paths.update(frame) || scaleChanged { refreshPaths() }
             moveCamera()
         }
 
         private func updateOverlays(_ frame: DutyGlobeFrame) {
             if let replay = frame.replay, frame.layers.showImaging, let focus = frame.focus {
-                imagingRay.geometry = lines([[focus.vehicle, replay.candidate.target.point.surface]], color: .cyan)
+                imagingRay.geometry = lines([[focus.vehicle(enhanced), replay.candidate.target.point.surface]], color: .cyan)
             } else {
                 imagingRay.geometry = nil
             }
@@ -372,7 +404,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             var surface: [[SCNVector3]] = []
             for stroke in paths.strokes {
                 let key = stroke.palette * 2 + (stroke.past ? 1 : 0)
-                grouped[key, default: []].append(stroke.points.map { $0.point.vehicle })
+                grouped[key, default: []].append(stroke.points.map { $0.point.vehicle(enhanced) })
                 if stroke.palette == 0 { surface.append(stroke.points.map { $0.point.surface }) }
             }
             trace.geometry = lines(surface, color: sea.withAlphaComponent(0.70))
@@ -410,8 +442,13 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                     piece(0.009, 0.002, 0.018, at: x, color: .init(red: 0.13, green: 0.36, blue: 0.85, alpha: 1))
                 }
             }
-            let lens = sphere(0.005, color: DutyOrbitGlyph.color(0))
-            lens.position = SCNVector3(0, 0, 0.012)
+            let housing = SCNCylinder(radius:0.0053,height:0.006)
+            housing.firstMaterial?.diffuse.contents = UIColor.darkGray
+            let barrel = SCNNode(geometry:housing)
+            barrel.position = SCNVector3(0,-0.009,0)
+            model.addChildNode(barrel)
+            let lens = sphere(0.0045, color: DutyOrbitGlyph.color(0))
+            lens.position = SCNVector3(0,-0.01,0)
             model.addChildNode(lens)
             model.isHidden = true
         }
@@ -424,28 +461,54 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             let tangent = next.normal + radial * (-next.normal.dot(radial))
             let speed = sqrt(tangent.dot(tangent))
             guard speed > 1e-9 else { return nil }
-            let eye = radial * (focus.point.vehicleRadius + 0.19) + tangent * (-0.38/speed)
+            let eye = radial * (focus.point.radius(enhanced) + 0.19) + tangent * (-0.38/speed)
             camera.position = eye.scene
-            camera.look(at: focus.point.vehicle, up: radial.scene, localFront: SCNVector3(0, 0, -1))
+            camera.look(at: focus.point.vehicle(enhanced), up: radial.scene, localFront: SCNVector3(0, 0, -1))
             distance = sqrt(eye.dot(eye))
             return eye.coordinate()
+        }
+
+        private func placeTargetCamera() -> DutyGlobe.Point? {
+            guard let observer, let focus, lineOfSight,
+                  perspective == .sensor || perspective == .observer else { return nil }
+            let viewFromSpace = perspective == .sensor
+            let eye = viewFromSpace ? focus.point : observer
+            let target = viewFromSpace ? observer.surface : focus.point.vehicle(enhanced)
+            distance = viewFromSpace ? max(1.001,eye.radius(false)) : 1.0006
+            camera.position = (eye.normal * distance).scene
+            let gaze = simd_float3(target.x,target.y,target.z) - camera.simdPosition
+            var up = viewFromSpace ? SIMD3<Float>(0,1,0) : camera.simdPosition
+            if simd_length_squared(simd_cross(gaze,up)) < 1e-11 {
+                up = abs(gaze.y) > 0.85 * simd_length(gaze) ? [0,0,1] : [0,1,0]
+            }
+            camera.look(at:target, up:SCNVector3(up.x,up.y,up.z), localFront:SCNVector3(0,0,-1))
+            return eye
         }
 
         private func moveCamera() {
             latitude = min(89.9, max(-89.9, latitude))
             var point = DutyGlobe.Point(latitude: latitude, longitude: longitude)
-            if let eye = placeChaseCamera() {
+            let telescope = perspective == .sensor || perspective == .observer
+            if let eye = placeTargetCamera() ?? placeChaseCamera() {
                 point = eye
             } else {
+                if telescope || (perspective == .chase && focus?.forward == nil) {
+                    distance = 3.5
+                }
                 if perspective == .nadir, let focus {
                     point = focus.point
-                    distance = point.vehicleRadius
+                    distance = max(1.001,point.radius(false))
                 }
                 camera.position = (point.normal * distance).scene
                 let north = DutyGlobe.Vector(x: 0, y: 1, z: 0)
                 let up = abs(point.latitude) > 89.99 ? DutyGlobe.Vector(x: 0, y: 0, z: 1) : north
                 camera.look(at: SCNVector3Zero, up: up.scene, localFront: SCNVector3(0, 0, -1))
             }
+            let inside = perspective == .observer && lineOfSight
+            glowLayer.isHidden = inside
+            beams.isHidden = inside || beams.isHidden
+            orbit.isHidden = (perspective == .sensor && lineOfSight) || perspective == .nadir
+            imagingRay.isHidden = telescope || perspective == .nadir
             tags.toward = point.normal
             tags.distance = distance
             tags.setNeedsDisplay()
@@ -453,8 +516,9 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             let scale = SCNVector3(factor, factor, factor)
             for site in sites.values { site.scale = scale }
             for pin in surveyNodes.childNodes { pin.scale = scale }
-            model.isHidden = distance > 1.80 || perspective == .nadir || focus == nil
-            labels.display(toward: point.normal, distance: distance, enabled: placeNames)
+            model.isHidden = !enhanced || telescope || distance > 1.80 || perspective == .nadir || focus == nil || focus?.forward == nil
+            labels.display(toward: point.normal, distance: distance, enabled: placeNames && !inside)
+            if telescope { labels.setNeedsLayout() }
             view?.setNeedsDisplay()
         }
 
@@ -477,7 +541,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
 
         @objc private func zoom(_ pinch: UIPinchGestureRecognizer) {
             if pinch.state == .began && perspective != .free { detachCamera() }
-            distance = min(6, max(followFloor, 1 + (distance - 1) / max(0.1, Double(pinch.scale))))
+            distance = min(max(6, eyeRange), max(followFloor, 1 + (distance - 1) / max(0.1, Double(pinch.scale))))
             pinch.scale = 1
             moveCamera()
         }
@@ -504,9 +568,9 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             guard !measuring else { return }
             if let id = tags.pick(at: point) { select?(id); return }
             let hit = paths.hit(point) { [self] sample in
-                let horizon = acos(1 / distance) + acos(1 / sample.vehicleRadius)
+                let horizon = acos(1 / distance) + acos(1 / sample.radius(enhanced))
                 guard tags.toward.dot(sample.normal) > cos(horizon) else { return nil }
-                let projected = view.projectPoint(sample.vehicle)
+                let projected = view.projectPoint(sample.vehicle(enhanced))
                 guard (0...1).contains(projected.z), projected.x.isFinite, projected.y.isFinite else { return nil }
                 return CGPoint(x: CGFloat(projected.x), y: CGFloat(projected.y))
             }
@@ -549,11 +613,43 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             if let earth = UIImage(named: "DutyGlobe-earth") { material.diffuse.contents = earth }
             else { material.diffuse.contents = UIColor.systemBlue }
             material.diffuse.mipFilter = .linear
-            material.emission.contents = UIImage(named: "DutyGlobe-towns")
-            material.emission.intensity = 0.56
-            material.emission.mipFilter = .linear
+            nightPoints = vertices
+            nightSources = [SCNGeometrySource(vertices:vertices),SCNGeometrySource(textureCoordinates:uv)]
+            nightFaces = geometry.elements.first
             geometry.materials = [material]
             return geometry
+        }
+
+        // Tint the bundled static lights by solar incidence. Rebuild only
+        // the small vertex-colour buffer when the terminator moves ~1°.
+        private func cityLights(_ frame: DutyGlobeFrame) {
+            night.isHidden = !frame.layers.lights
+            guard frame.layers.lights, let faces = nightFaces else { return }
+            let sun = frame.sunlight.normal
+            if let last = nightSun, last.dot(sun) > 0.99985 { return }
+            guard let image = UIImage(named:"DutyGlobe-towns") else { return }
+            nightSun = sun
+            let direction = SIMD3<Float>(Float(sun.x),Float(sun.y),Float(sun.z))
+            let colors = nightPoints.map { point -> SIMD4<Float> in
+                let incidence = simd_dot(SIMD3(point.x,point.y,point.z),direction)
+                let light = max(0,min(0.68,-incidence * 5))
+                return SIMD4(light,light,light,1)
+            }
+            let source = SCNGeometrySource(data:colors.withUnsafeBytes { Data($0) }, semantic:.color,
+                                            vectorCount:colors.count, usesFloatComponents:true,
+                                            componentsPerVector:4, bytesPerComponent:4, dataOffset:0,
+                                            dataStride:MemoryLayout<SIMD4<Float>>.stride)
+            let mesh = SCNGeometry(sources:nightSources + [source],elements:[faces])
+            let material = SCNMaterial()
+            material.diffuse.contents = image
+            material.diffuse.mipFilter = .linear
+            material.lightingModel = .constant
+            material.blendMode = .add
+            material.writesToDepthBuffer = false
+            mesh.materials = [material]
+            night.geometry = mesh
+            night.scale = SCNVector3(1.00025,1.00025,1.00025)
+            night.renderingOrder = 1
         }
 
         private func lines(_ paths: [[SCNVector3]], color: UIColor, dashed: Bool = false) -> SCNGeometry? {

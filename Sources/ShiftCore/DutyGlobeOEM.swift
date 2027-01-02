@@ -277,7 +277,7 @@ enum DutyGlobeOEM {
     }
 }
 
-private extension DutyGlobeCSV.UTCParser {
+extension DutyGlobeCSV.UTCParser {
     /// CCSDS calendar and ordinal UTC, optional Z and up to nine fractional digits.
     mutating func oemDate(_ source: String) -> Date? {
         guard source.utf8.count <= 30, source.utf8.allSatisfy({ $0 < 128 }) else { return nil }

@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The preview is scoped to a single globe session. No background jobs, web views,
-/// stored bookmarks to sensitive files or automatic selection of a reference object.
+/// stored bookmarks to sensitive files or automatic import of a reference object.
 @MainActor
 struct DutyPrecisionCenter: View {
     let data: DutyGlobe.Dataset
@@ -14,6 +14,7 @@ struct DutyPrecisionCenter: View {
     @Environment(\.dismiss) private var dismiss
     @State private var choice = ""
     @State private var page = 0
+    @State private var batch = false
     @State private var lastSummary: [String:String] = [:]
 
     private var track: DutyGlobe.Track? {
@@ -28,6 +29,11 @@ struct DutyPrecisionCenter: View {
                     Text("轨道对比").tag(2)
                 }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical,8)
                 .accessibilityIdentifier("duty.precision.mode")
+                if page == 1, !data.tracks.isEmpty, !source.contains("模拟"), !source.contains("示例") {
+                    Button { batch = true } label: {
+                        Label("批量对账与历史",systemImage:"square.stack.3d.up").frame(minHeight:44)
+                    }.accessibilityIdentifier("duty.precision.batch")
+                }
                 if data.tracks.count > 1 {
                     Picker("分析对象",selection:Binding(get:{ track?.name ?? "" },set:{ choice = $0 })) {
                         ForEach(data.tracks) { t in Text(t.name).tag(t.id) }
@@ -51,6 +57,10 @@ struct DutyPrecisionCenter: View {
                 }
             }
             .navigationTitle("精度中心").navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented:$batch) {
+                let known = target.map { data.addingStations([$0]) } ?? data
+                DutySTKBatchView(scope:.init(tracks:data.tracks,sites:known.stations))
+            }
             .background(AppBackground())
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) {
@@ -152,6 +162,7 @@ struct DutyImagingAuditButton: View {
     let report: DutyImaging.Report
     let source: String
     @State private var open = false
+    @State private var batch = false
     var body: some View {
         Button { open = true } label: {
             Label("成像窗口对账",systemImage:"checkmark.seal")
@@ -162,7 +173,17 @@ struct DutyImagingAuditButton: View {
                 DutyAuditDesk(track:nil,sites:[],target:nil,date:report.interval.lowerBound,
                               source:source, comparingTracks:false, imaging:report)
                     .navigationTitle("成像窗口对账").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭") { open = false } } }
+                    .toolbar {
+                        ToolbarItem(placement:.cancellationAction) { Button("关闭") { open = false } }
+                        ToolbarItem(placement:.primaryAction) {
+                            if !source.contains("模拟") && !source.contains("示例") && !source.contains("演示") {
+                                Button("批量") { batch = true }.accessibilityIdentifier("duty.imaging.batch")
+                            }
+                        }
+                    }
+                    .sheet(isPresented:$batch) {
+                        DutySTKBatchView(scope:.init(tracks:[],sites:report.targets,imaging:report))
+                    }
             }.privacySensitive()
         }
     }
@@ -245,7 +266,7 @@ private struct DutyAuditDesk: View {
             else if case let .failure(err) = result { error = err.localizedDescription }
         }
         .sheet(isPresented:Binding(get:{ output != nil },set:{ if !$0 { output = nil } })) {
-            if let output { DutyAuditSummary(result:output) }
+            if let output { DutyAuditSummary(result:output,epoch:track?.precision?.epoch) }
         }
         .onAppear { if let chosen = ground.first, choice == -1 && latitude.isEmpty { choice = 0; select(chosen) } }
         .onDisappear { task?.cancel(); processing = false }

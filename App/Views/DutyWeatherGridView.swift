@@ -13,6 +13,9 @@ struct DutyWeatherGridView: View {
     @State private var data: DutyWeatherGrid.Series?
     @State private var error: String?
     @State private var frame = 0
+    @State private var layer = DutyWeatherGrid.Layer.total
+    @State private var cloudLimit = 25.0
+    @State private var filterCloud = false
     @State private var task: Task<Void,Never>?
     @Environment(\.scenePhase) private var phase
     private var boundary: [DutyGlobe.Point] {
@@ -61,6 +64,7 @@ struct DutyWeatherGridView: View {
                 DisclosureGroup("CSV 格式") {
                     Text("首行填写 forecast 或 observation，英文逗号后写来源。第二行填写以下表头。")
                     Text(DutyWeatherGrid.header).font(.footnote.monospaced()).textSelection(.enabled)
+                    Text("可在表头末尾追加 ,snow_depth_cm 并在每行补上积雪深度（厘米），无数据留空。")
                     Text("使用 UTC、WGS84 纬度和经度、总云量百分比。分层云量、降水强度与能见度可留空，保留分隔符。文件只在本机处理。")
                 }.font(.callout)
             }
@@ -85,17 +89,44 @@ struct DutyWeatherGridView: View {
     private func pct(_ value: Double) -> String { String(format:"%.1f%%",value) }
     @ViewBuilder private func readings(_ snapshot: DutyWeatherGrid.Frame) -> some View {
         Text(DutySTK.stamp(snapshot.time)).font(.footnote.monospacedDigit())
-        GridCloudChart(frame:snapshot,points:boundary)
+        Picker("图层",selection:$layer) {
+            ForEach(DutyWeatherGrid.Layer.allCases,id:\.self) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }.accessibilityIdentifier("duty.weatherGrid.layer")
+        let available = snapshot.readings.compactMap { layer.value($0) }
+        if let peak = available.max() {
+            let upper = layer.unit == "%" ? 100 : peak
+            GridCloudChart(frame:snapshot,points:boundary,layer:layer,upper:upper,threshold:filterCloud ? cloudLimit : nil)
+            Text(String(format:"北向上 · 由暗至亮 0–%.1f %@ · %d 个缺测点以灰圈表示",
+                        upper,layer.unit,snapshot.readings.count-available.count))
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Label("该时次无\(layer.rawValue)数据",systemImage:"cloud.slash").foregroundStyle(.secondary)
+        }
+        Toggle("标记总云量达标格点",isOn:$filterCloud)
+        if filterCloud {
+            let count = snapshot.passing(cloudAtMost:cloudLimit)
+            LabeledContent("总云量 ≤ \(Int(cloudLimit))%",value:"\(count) / \(snapshot.readings.count) 点")
+            Slider(value:$cloudLimit,in:0...100,step:1)
+                .accessibilityLabel("总云量上限")
+                .accessibilityValue("\(Int(cloudLimit))%")
+                .accessibilityIdentifier("duty.weatherGrid.cloudLimit")
+            Text("绿圈标记达标格点。按总云量筛选，独立于当前图层。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         LabeledContent("总云量 · \(snapshot.readings.count) 个格点",value:pct(snapshot.mean))
         LabeledContent("低 / 中 / 高云量",value:[snapshot.average(\.low),snapshot.average(\.mid),snapshot.average(\.high)]
             .map { $0.map(pct) ?? "—" }.joined(separator:" / "))
         LabeledContent("降水强度",value:snapshot.average(\.precipitation).map { String(format:"%.2f mm/h",$0) } ?? "—")
         LabeledContent("能见度",value:snapshot.average(\.visibility).map { String(format:"%.2f km",$0) } ?? "—")
+        LabeledContent("积雪深度",value:snapshot.average(\.snowDepth).map { String(format:"%.2f cm",$0) } ?? "—")
     }
     private func load(_ url: URL) {
         let polygon = boundary
         error = nil
         importing = true
+        layer = .total
         data = nil
         task = Task {
             defer { importing = false }
@@ -122,6 +153,9 @@ struct DutyWeatherGridView: View {
 private struct GridCloudChart: View {
     let frame: DutyWeatherGrid.Frame
     let points: [DutyGlobe.Point]
+    let layer: DutyWeatherGrid.Layer
+    let upper: Double
+    let threshold: Double?
     var body: some View {
         Canvas { context,size in
             guard let anchor = points.first else { return }
@@ -143,10 +177,18 @@ private struct GridCloudChart: View {
             for cell in frame.readings {
                 let center = point(cell.location)
                 let dot = Path(ellipseIn:CGRect(x:center.x-r,y:center.y-r,width:r*2,height:r*2))
-                context.fill(dot,with:.color(Color(white:0.28+0.0072*cell.cloud)))
+                if let value = layer.value(cell) {
+                    context.fill(dot,with:.color(Color(white:0.28+0.72*value/max(upper,1e-12))))
+                } else {
+                    context.stroke(dot,with:.color(.gray),lineWidth:1.3)
+                }
+                if let threshold, cell.cloud <= threshold {
+                    let ring = Path(ellipseIn:CGRect(x:center.x-r-2,y:center.y-r-2,width:r*2+4,height:r*2+4))
+                    context.stroke(ring,with:.color(.green),lineWidth:1.3)
+                }
             }
         }
         .frame(height:215).background(Color(red:0.04,green:0.10,blue:0.18),in:RoundedRectangle(cornerRadius:15))
-        Text("北向上 · 格点越亮，总云量越高").font(.caption).foregroundStyle(.secondary)
+        .accessibilityLabel("气象格点图，\(layer.rawValue)")
     }
 }

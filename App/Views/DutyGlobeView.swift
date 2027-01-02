@@ -50,6 +50,8 @@ private struct DutyGlobeExplorer: View {
     @State private var cameraRevision = 0
     @State private var sceneRevision = 0
     @State private var playing = false
+    @State private var reverse = false
+    @State private var playBounds: ClosedRange<Date>?
     @State private var speed = 60
     @State private var catalogTitle = ""
     @State private var generatedBy: DutyOrbitTool?
@@ -164,7 +166,11 @@ private struct DutyGlobeExplorer: View {
             DutyOrbitLayerSheet(layers: $layers, names: $showPlaces, labels: fleetBinding(\.labels),
                                 trails: fleetBinding(\.trails), frame: frame, map: mapVisible,
                                 scene: !mapVisible && !flat && DutyGlobeCanvas.hasGPU, clouds: showSky,
-                                aim: aim)
+                                allowFiles: useLocal && !AppAccountManager.shared.isExternalRestricted,
+                                locate: { position in
+                                    focusOn(.init(name:"网格中心 · " + position.orbitLabel,point:position))
+                                    if !mapVisible && !flat { aim(.site) }
+                                }, aim: aim)
         }
         .environmentObject(bookmarks)
         .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
@@ -173,6 +179,7 @@ private struct DutyGlobeExplorer: View {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if !AppStore.isDemo {
                     Button("吉林一号") { open(.jilin) }
+                        .accessibilityLabel("吉林一号星座中心")
                         .accessibilityIdentifier("duty.orbit.jilin")
                         .disabled(pending != nil)
                 }
@@ -277,7 +284,7 @@ private struct DutyGlobeExplorer: View {
                     } else if let replay {
                         if let target { selection(target) }
                         DutyOrbitReplayControls(frame: frame, replay: replay, clock: $clock, playing: $playing,
-                                                speed: $replaySpeed, toggle: togglePlayback, close: closeReplay)
+                                                speed: $replaySpeed, reverse: $reverse, toggle: togglePlayback, close: closeReplay)
                     } else if expanded {
                         if !data.tracks.isEmpty {
                             timeline(frame, full: true)
@@ -399,7 +406,7 @@ private struct DutyGlobeExplorer: View {
             DutyOrbitRail(data: data, selected: selected, report: lastResult, choose: select, jump: jump)
         }
         transport
-        Text("长按地图选点。点按轨迹跳至对应时刻。可见性按 WGS84 估算，未计地形和折射。三维高度已缩放。")
+        Text("长按地图选点。点按轨迹跳至对应时刻。可见性按 WGS84 估算，未计地形和折射。三维高度可在图层中切换比例。")
             .font(.footnote).foregroundStyle(.secondary)
     }
 
@@ -591,11 +598,35 @@ private struct DutyGlobeExplorer: View {
                     }.accessibilityIdentifier("duty.globe.replay.weather")
                 }
             } else {
+                pointActions(site)
                 Button { clearTarget() } label: {
                     Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
                 }.accessibilityLabel("清除选点并跟随卫星")
             }
         }.padding(.horizontal, 8)
+    }
+
+    private func pointActions(_ site: DutyGlobe.Station) -> some View {
+        Menu {
+            Button { open(.reverse) } label: { Label("从此处查星",systemImage:"scope") }
+            Button { open(.imaging) } label: { Label("成像分析",systemImage:"viewfinder") }
+            Button { open(.sky) } label: { Label("天空视图",systemImage:"binoculars") }
+            if !AppStore.isDemo {
+                Button { open(.weather) } label: { Label("查看云量",systemImage:"cloud.sun") }
+            }
+            Button {
+                playing = false
+                survey = DutyOrbitSurvey(active:true)
+                survey.append(site.point)
+            } label: { Label("从这里开始测量",systemImage:"ruler") }
+            if !flat && !mapVisible && DutyGlobeCanvas.hasGPU {
+                Button { aim(.site) } label: { Label("放大此处",systemImage:"plus.magnifyingglass") }
+            }
+        } label: {
+            Image(systemName:"ellipsis.circle").frame(width:44,height:44)
+        }
+        .accessibilityLabel("选点操作")
+        .accessibilityIdentifier("duty.world.point.actions")
     }
 
     private func choose(_ point: DutyGlobe.Point) {
@@ -633,13 +664,15 @@ private struct DutyGlobeExplorer: View {
             }
         case .imaging:
             DutyImagingView(data: data, selected: activeFleet.analysis, target: target, time: clock.date,
-                            source: source, initialRegion: survey.region) { id, site, time, result in
+                            source: source, initialRegion: survey.region,
+                            initialElevation: useLocal ? layers.terrain?.grid : nil) { id, site, time, result in
                 selected = id
                 clock.seek(time)
                 focusOn(site)
                 expanded = false
                 layers.showImaging = true
                 replaySpeed = 1
+                reverse = false
                 replay = result
                 if time < result.candidate.window.start || time > result.candidate.window.end {
                     replay?.wholePass = true
@@ -696,10 +729,14 @@ private struct DutyGlobeExplorer: View {
             }
         case .jilin, .tle:
             if !AppStore.isDemo {
-                DutyOrbitCatalog(online: active == .jilin, orientation: $orientation) { dataset, epochs, origin in
+                DutyOrbitCatalog(online: active == .jilin, orientation: $orientation,
+                                 stations: useLocal ? data.stations : [], target: useLocal ? target : nil) { dataset, epochs, origin in
                     install(dataset, generated: origin == .local ? .tle : .jilin, epochs: epochs)
                     catalogTitle = origin.title
                     trayOpen = false
+                    if dataset.tracks.count > 1, target == nil, DutyGlobeCanvas.hasGPU {
+                        aim(.constellation)
+                    }
                 }
             }
         case .paste:
@@ -761,6 +798,11 @@ private struct DutyGlobeExplorer: View {
         .id(sceneRevision)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
+        .overlay {
+            if !mapVisible, !flat, layers.camera == .sensor, frame.visibleFromTarget {
+                DutyWorldFinder(frame:frame)
+            }
+        }
         .overlay(alignment: .topLeading) { provenance(frame) }
         .overlay(alignment: .topTrailing) {
             if expanded && !mapVisible {
@@ -795,6 +837,9 @@ private struct DutyGlobeExplorer: View {
             .background(.black.opacity(0.58), in: Capsule())
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(demo ? "duty.globe.demo" : "duty.globe.local")
+            if !mapVisible && !flat && layers.camera != .free {
+                DutyWorldHUD(frame: frame)
+            }
             if let id = frame.track?.id.split(separator: " ").last, !demo,
                let epoch = epochs[String(id)], abs(clock.date.timeIntervalSince(epoch)) > 172800 {
                 Label("距历元超过 48 小时", systemImage: "clock.badge.exclamationmark")
@@ -888,6 +933,7 @@ private struct DutyGlobeExplorer: View {
             if let site = target {
                 Button("取消选点 · " + site.point.orbitLabel) { clearTarget() }
             }
+            Button("视角与图层") { playing = false; showLayers = true }
             Button("轨道数据与站点") { expanded = false; survey = DutyOrbitSurvey(); closeReplay(); trayOpen = true }
             Button(showSky ? "关闭红外云图" : "加载红外云图") {
                 if showSky { showSky = false } else { confirmWeather = true }
@@ -994,7 +1040,7 @@ private struct DutyGlobeExplorer: View {
 
     private func timeline(_ frame: DutyGlobeFrame, full: Bool) -> some View {
         DutyOrbitTimeline(clock: $clock, playing: $playing, speed: $speed, fineStep: $fineStep,
-                          details: $showingTimeline, fullscreen: full, track: frame.track,
+                          details: $showingTimeline, reverse: $reverse, fullscreen: full, track: frame.track,
                           peaks: visiblePeaks,
                           toggle: togglePlayback)
             .id(sceneRevision)
@@ -1002,8 +1048,8 @@ private struct DutyGlobeExplorer: View {
 
     private var transport: some View {
         let hasImport = !demo && imported != nil
-        let panel = DutyGlobeTransport(clock: $clock, playing: $playing, speed: $speed,
-                                       interval: data.interval, hasImport: hasImport) {
+        let panel = DutyGlobeTransport(clock: $clock, playing: $playing, speed: $speed, reverse:$reverse,
+                                       toggle:togglePlayback, interval: data.interval, hasImport: hasImport) {
             clearImport()
         }
         return panel.frame(maxWidth: .infinity, alignment: .leading).card()
@@ -1024,8 +1070,9 @@ private struct DutyGlobeExplorer: View {
 
     private func aim(_ camera: DutyOrbitLayers.Camera) {
         layers.camera = camera
-        following = camera == .chase || camera == .nadir
-        center(camera == .site ? target?.point : data.tracks.first(where: { $0.id == selected })?.position(at: clock.date))
+        following = camera == .chase || camera == .nadir || camera == .sensor
+        let ground = camera == .site || camera == .observer
+        center(ground ? target?.point : data.tracks.first(where: { $0.id == selected })?.position(at: clock.date))
     }
 
     private func fleetBinding(_ path: WritableKeyPath<DutyOrbitSelection, Bool>) -> Binding<Bool> {
@@ -1053,6 +1100,9 @@ private struct DutyGlobeExplorer: View {
         closeReplay()
         layers.camera = .free
         survey = DutyOrbitSurvey()
+        reverse = false
+        playBounds = nil
+        layers.terrain = nil
         showingTimeline = false
         showingDetails = false
         demo = next
@@ -1158,15 +1208,42 @@ private struct DutyGlobeExplorer: View {
     }
 
     private func togglePlayback() {
-        if !playing {
-            if let replay {
-                let window = replay.window
-                if clock.date >= window.end || clock.date == replay.candidate.instant || clock.date < window.start {
-                    clock.seek(window.start)
-                }
-            } else { clock.preparePlayback(interval: data.interval) }
+        if playing { playing = false; return }
+        let bounds: ClosedRange<Date>
+        if let replay {
+            bounds = replay.window.start...replay.window.end
+        } else if let track = data.tracks.first(where: { $0.id == selected }), track.simulation == nil {
+            let segments = track.orbitIntervals.filter { $0.upperBound > $0.lowerBound }
+            guard let first = segments.first, let last = segments.last else {
+                failure = "缺少连续轨迹，无法播放。"
+                return
+            }
+            if let segment = segments.first(where: { $0.contains(clock.date) }) {
+                bounds = segment
+            } else if clock.date <= first.lowerBound || clock.date >= last.upperBound {
+                bounds = reverse ? last : first
+            } else {
+                failure = "当前时刻位于星历缺口，请在时间控制中选择上一段或下一段。"
+                return
+            }
+        } else {
+            if reverse && clock.date == clock.start {
+                let date = clock.date
+                clock.restart(at: date.addingTimeInterval(-clock.horizon.duration))
+                clock.seek(date)
+            }
+            bounds = clock.start...clock.end
         }
-        playing.toggle()
+        let start = DutyWorldNavigation.prepare(clock.date,reverse:reverse,range:bounds,
+                                                reset:replay?.candidate.instant == clock.date)
+        if reverse && (start <= clock.start || start > clock.end) {
+            clock.restart(at:max(bounds.lowerBound,start.addingTimeInterval(-clock.horizon.duration)))
+        } else if !reverse && start >= clock.end {
+            clock.restart(at:start)
+        }
+        clock.seek(start)
+        playBounds = max(clock.start,bounds.lowerBound)...min(clock.end,bounds.upperBound)
+        playing = true
     }
 
     private func playback() async {
@@ -1177,13 +1254,11 @@ private struct DutyGlobeExplorer: View {
             guard !Task.isCancelled, playing, phase == .active else { return }
             let now = ProcessInfo.processInfo.systemUptime
             let elapsed = min(1, max(0, now - last))
-            if let replay {
-                let next = clock.date.addingTimeInterval(elapsed * Double(replaySpeed))
-                clock.seek(min(next, replay.window.end))
-                if next >= replay.window.end { playing = false }
-            } else if !clock.advance(seconds: elapsed * Double(speed), until: data.interval?.upperBound) {
-                playing = false
-            }
+            guard let range = playBounds, range.contains(clock.date) else { playing = false; return }
+            let (date,continuing) = DutyWorldNavigation.elapsed(clock.date,elapsed,
+                rate:replay == nil ? speed : replaySpeed,reverse:reverse,range:range)
+            clock.seek(date)
+            if !continuing { playing = false }
             last = now
         }
     }

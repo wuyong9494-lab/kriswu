@@ -4,6 +4,8 @@ struct DutyGlobeTransport: View {
     @Binding var clock: DutyGlobe.Clock
     @Binding var playing: Bool
     @Binding var speed: Int
+    @Binding var reverse: Bool
+    let toggle: () -> Void
     let interval: ClosedRange<Date>?
     let hasImport: Bool
     let clear: () -> Void
@@ -19,7 +21,7 @@ struct DutyGlobeTransport: View {
             }
             DatePicker("推演时间", selection: Binding(get: { clock.date }, set: { playing = false; clock.seek($0) }))
                 .labelsHidden()
-            Picker("推演跨度", selection: Binding(get: { clock.horizon }, set: { clock.resize(to: $0) })) {
+            Picker("推演跨度", selection: Binding(get: { clock.horizon }, set: { playing = false; clock.resize(to: $0) })) {
                 ForEach(DutyGlobe.Clock.Horizon.allCases, id: \.self) { horizon in
                     Text(horizon == .week ? "7 天" : "\(horizon.rawValue) 小时").tag(horizon)
                 }
@@ -40,24 +42,23 @@ struct DutyGlobeTransport: View {
             let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
             layout {
                 Menu {
+                    Button(reverse ? "切为正向播放" : "切为反向播放") { playing = false; reverse.toggle() }
                     Picker("播放速度", selection: $speed) {
                         ForEach([1, 10, 60, 300, 900], id: \.self) { value in
                             Text("\(value)×").tag(value)
                         }
                     }
                 } label: {
-                    Text("\(speed)×").font(.callout.weight(.semibold))
+                    Text((reverse ? "−" : "") + "\(speed)×").font(.callout.weight(.semibold))
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel("播放速度 \(speed) 倍")
                 Spacer(minLength: 0)
                 HStack(spacing: DS.Space.xs) {
                     step(seconds: -60)
-                    Button {
-                        if !playing { clock.preparePlayback(interval: interval) }
-                        playing.toggle()
-                    } label: {
+                    Button(action:toggle) {
                         Image(systemName: playing ? "pause.fill" : "play.fill")
+                            .rotationEffect(.degrees(reverse && !playing ? 180 : 0))
                             .frame(width: 50, height: 50)
                             .foregroundStyle(.white)
                             .background(DS.Palette.accentFill, in: Circle())

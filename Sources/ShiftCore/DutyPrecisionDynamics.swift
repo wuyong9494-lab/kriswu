@@ -34,11 +34,19 @@ extension DutyPrecision {
         var gravity: Gravity?
         var hours: Int = 24
         var external: ExternalForce?
+        var environment: DutyDynamicsInput?
+        var solver: Solver = .dormandPrince
+        var tolerance: LocalTolerance = .standard
         var mu: Double { model == .harmonics ? gravity?.mu ?? 398_600.4418 : 398_600.4418 }
 
         func validate(at epoch: Date) throws {
             guard (1...24).contains(hours) else { throw DutyGlobeCSV.Problem("推演时间需在 1 至 24 小时内。") }
             try frame.check(orientation, from: epoch, to: epoch.addingTimeInterval(Double(hours * 3600)))
+            if let environment {
+                guard frame == environment.frame, orientation != nil, model != .kepler, external == nil else {
+                    throw DutyGlobeCSV.Problem("外力模型需要同一惯性系、地球定向和数值力模型，不能与其他外力接口叠加。")
+                }
+            }
             if let external {
                 guard model != .kepler, frame == external.frame, !external.components.isEmpty,
                       external.validUTC.contains(epoch),
@@ -66,10 +74,13 @@ extension DutyPrecision {
             if let external {
                 let components = ExternalForce.Component.allCases.filter { external.components.contains($0) }
                 notes.append("外力接口已提供：" + components.map(\.rawValue).joined(separator: "、"))
+            } else if let environment {
+                notes += environment.notes
             } else {
                 notes.append("未计日月引力、大气阻力、太阳光压、潮汐与机动。")
             }
-            let method = analytic ? "开普勒解析解" : "自适应 Dormand–Prince 5(4) · 七次 Hermite"
+            let method = analytic ? "开普勒解析解" : "自适应 \(solver.rawValue) · 七次 Hermite"
+            if !analytic { notes.append("局部积分容限 \(tolerance.label)，不代表实际轨道误差。") }
             return Info(label: "\(input) · \(model.rawValue) · \(correction)", epoch: epoch,
                         frame: frame.rawValue, earthOrientation: earth,
                         method: "\(force) · \(method) · GM \(mu) km³/s²", notes: notes)
@@ -123,6 +134,7 @@ extension DutyPrecision {
         typealias Phase = SIMD8<Double>
         typealias Problem = DutyGlobeCSV.Problem
         try plan.validate(at: epoch)
+        try plan.environment?.validate(for: name, frame: plan.frame, epoch: epoch, duration: plan.hours * 3600)
         func phase(_ p: V, _ v: V) -> Phase { Phase(p.x,p.y,p.z, v.x,v.y,v.z, 0,0) }
         func position(_ z: Phase) -> V { V(z[0],z[1],z[2]) }
         func velocity(_ z: Phase) -> V { V(z[3],z[4],z[5]) }
@@ -133,25 +145,34 @@ extension DutyPrecision {
         let needsBasis = plan.model != .kepler && (plan.frame != .teme || plan.orientation != nil)
         var from: Basis?, to: Basis?
         var origin = 0.0
+        var workspace = [SIMD2<Double>]()
         func rate(_ time: Double, _ z: Phase) throws -> Phase {
             let p = position(z), r2 = (p*p).sum()
+            guard r2.isFinite, r2 >= 6_000 * 6_000 else { throw Problem("轨道超出数值推演范围。") }
             var a = p * (-mu / (r2 * sqrt(r2)))
+            var pole = V(0,0,1)
             if let from, let to {
                 let span = Double(grid), u = (time - origin) / span
                 let x = from.x.hermite(to: to.x, fraction: u, span: span).position
                 let y = from.y.hermite(to: to.y, fraction: u, span: span).position
                 let z = from.z.hermite(to: to.z, fraction: u, span: span).position
+                pole = V(x.z,y.z,z.z)
                 if plan.model == .harmonics, let field = plan.gravity {
                     let fixed = x * p.x + y * p.y + z * p.z
-                    let g = field.perturbation(at: fixed)
+                    let g = field.perturbation(at: fixed, workspace: &workspace)
                     a += V((x*g).sum(), (y*g).sum(), (z*g).sum())
                 } else {
-                    a += zonal(at: p, axis: V(x.z,y.z,z.z), withHigherTerms: plan.model == .zonal)
+                    a += zonal(at: p, axis: pole, withHigherTerms: plan.model == .zonal)
                 }
             } else if plan.model != .kepler {
                 a += zonal(at: p, axis: V(0,0,1), withHigherTerms: plan.model == .zonal)
             }
-            if let external = plan.external {
+            if let environment = plan.environment {
+                let instant = epoch.addingTimeInterval(time)
+                let lod = plan.orientation?.value(at: instant)?.lod ?? 0
+                let spin = 7.29211514670698e-5 * (1-lod/86_400_000)
+                a += try environment.acceleration(at: instant, position: p, velocity: velocity(z), pole: pole, spin: spin)
+            } else if let external = plan.external {
                 let instant = epoch.addingTimeInterval(time)
                 guard external.validUTC.contains(instant),
                       let body = external.accelerationKMPS2(instant,p,velocity(z)),
@@ -170,7 +191,8 @@ extension DutyPrecision {
         var samples = [DutyGlobe.Sample](), nativeNodes = [DutyGlobe.Sample]()
         samples.reserveCapacity(total/30+1)
         nativeNodes.reserveCapacity(total/30+1)
-        var iterations = 0
+        var iterations = 0, accepted = 0
+        var smallest = 30.0, largest = 0.0, worst = 0.0
         for second in stride(from: 0, through: total, by: 30) {
             try Task.checkCancellation()
             if needsBasis, second % grid == 30 {
@@ -180,42 +202,55 @@ extension DutyPrecision {
             }
             let target = Double(second)
             while t < target {
+                try Task.checkCancellation()
                 iterations += 1
                 guard iterations <= 80_000, h.isFinite, h > 1e-6 else {
                     throw Problem("数值积分未收敛，请核对初始状态与所选力模型。")
                 }
                 let step = min(h, target-t)
-                // Dormand–Prince 5(4), embedded fourth order for local error.
-                let k1 = try rate(t, state) * step
-                var y = state + k1 * (1.0/5.0)
-                let k2 = try rate(t + step/5, y) * step
-                y = state + blend(k1, 3.0/40, k2, 9.0/40)
-                let k3 = try rate(t + step*3/10, y) * step
-                y = state + blend(k1, 44.0/45, k2, -56.0/15)
-                y += k3 * (32.0/9)
-                let k4 = try rate(t + step*4/5, y) * step
-                y = state + blend(k1, 19372.0/6561, k2, -25360.0/2187)
-                y += blend(k3, 64448.0/6561, k4, -212.0/729)
-                let k5 = try rate(t + step*8/9, y) * step
-                y = state + blend(k1, 9017.0/3168, k2, -355.0/33)
-                y += blend(k3, 46732.0/5247, k4, 49.0/176)
-                y -= k5 * (5103.0/18656)
-                let k6 = try rate(t + step, y) * step
-                y = state + blend(k1, 35.0/384, k3, 500.0/1113)
-                y += blend(k4, 125.0/192, k5, -2187.0/6784)
-                y += k6 * (11.0/84)
-                let k7 = try rate(t + step, y) * step
-                var diff = blend(k1, 71.0/57600, k3, -71.0/16695)
-                diff += blend(k4, 71.0/1920, k5, -17253.0/339200)
-                diff += blend(k6, 22.0/525, k7, -1.0/40)
-                let dp = position(diff), dv = velocity(diff)
-                let error = max(sqrt((dp*dp).sum()) / 1e-9, sqrt((dv*dv).sum()) / 1e-12)
+                let next: Phase, estimate: Phase
+                if plan.solver == .fehlberg {
+                    (next,estimate) = try fehlbergStep(state,at:t,step:step,rate:rate)
+                } else {
+                    // Dormand–Prince 5(4), embedded fourth order for local error.
+                    let k1 = try rate(t, state) * step
+                    var y = state + k1 * (1.0/5.0)
+                    let k2 = try rate(t + step/5, y) * step
+                    y = state + blend(k1, 3.0/40, k2, 9.0/40)
+                    let k3 = try rate(t + step*3/10, y) * step
+                    y = state + blend(k1, 44.0/45, k2, -56.0/15)
+                    y += k3 * (32.0/9)
+                    let k4 = try rate(t + step*4/5, y) * step
+                    y = state + blend(k1, 19372.0/6561, k2, -25360.0/2187)
+                    y += blend(k3, 64448.0/6561, k4, -212.0/729)
+                    let k5 = try rate(t + step*8/9, y) * step
+                    y = state + blend(k1, 9017.0/3168, k2, -355.0/33)
+                    y += blend(k3, 46732.0/5247, k4, 49.0/176)
+                    y -= k5 * (5103.0/18656)
+                    let k6 = try rate(t + step, y) * step
+                    y = state + blend(k1, 35.0/384, k3, 500.0/1113)
+                    y += blend(k4, 125.0/192, k5, -2187.0/6784)
+                    y += k6 * (11.0/84)
+                    let k7 = try rate(t + step, y) * step
+                    var diff = blend(k1, 71.0/57600, k3, -71.0/16695)
+                    diff += blend(k4, 71.0/1920, k5, -17253.0/339200)
+                    diff += blend(k6, 22.0/525, k7, -1.0/40)
+                    next = y
+                    estimate = diff
+                }
+                let dp = position(estimate), dv = velocity(estimate)
+                let error = max(sqrt((dp*dp).sum()) / plan.tolerance.position,
+                                sqrt((dv*dv).sum()) / plan.tolerance.velocity)
                 guard error.isFinite else { throw Problem("数值轨道超出计算范围。") }
                 if error <= 1 {
-                    state = y
+                    accepted += 1
+                    smallest = min(smallest,step)
+                    largest = max(largest,step)
+                    worst = max(error,worst)
+                    state = next
                     t = step == target-t ? target : t + step
                 }
-                h = min(30, step * max(0.2, min(4, 0.9 * pow(max(error, 1e-14), -0.2))))
+                h = min(30, step * max(0.2, min(4, 0.9 * pow(max(error, 1e-14), plan.solver.exponent))))
             }
             let date = epoch.addingTimeInterval(target)
             let native = State(segment: 0, position: position(state), velocity: velocity(state))
@@ -232,10 +267,13 @@ extension DutyPrecision {
             nativeNodes.append(.init(date: date, point: point, state: native))
         }
         let raw = DutyGlobe.Track(name: name, samples: nativeNodes)
-        let info = plan.info(epoch: epoch, input: input, analytic: false)
+        var info = plan.info(epoch: epoch, input: input, analytic: false)
+        info.notes.append("有效积分 \(accepted) 步 · 自适应重试 \(iterations - accepted) 步")
+        info.notes.append(String(format:"步长 %.4g 至 %.4g 秒 · 最大局部估计占容限 %.2f%%",smallest,largest,100 * worst))
+        let system = plan.frame, eop = plan.orientation
         return .init(name: name, samples: samples, precision: info, directState: { date in
             guard let state = raw.hermite(at: date, upper: raw.index(at: date), degree: 7) else { return nil }
-            return plan.frame.fixed(state, at: date, table: plan.orientation)
+            return system.fixed(state, at: date, table: eop)
         })
     }
 }

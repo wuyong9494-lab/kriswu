@@ -7,11 +7,13 @@ struct DutyOrbitTimeline: View {
     @Binding var speed: Int
     @Binding var fineStep: Bool
     @Binding var details: Bool
+    @Binding var reverse: Bool
     let fullscreen: Bool
     let track: DutyGlobe.Track?
     let peaks: [Date]
     let toggle: () -> Void
     @State private var intervals: [ClosedRange<Date>] = []
+    @State private var exact = false
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -22,22 +24,32 @@ struct DutyOrbitTimeline: View {
                     step(-1)
                     Button(action: toggle) {
                         Image(systemName: playing ? "pause.fill" : "play.fill")
+                            .rotationEffect(.degrees(reverse && !playing ? 180 : 0))
                             .frame(width: 44, height: 44)
                             .background(DS.Palette.accentSoft, in: Circle())
-                    }.accessibilityLabel(playing ? "暂停" : "播放")
+                    }.accessibilityLabel(playing ? "暂停" : reverse ? "反向播放" : "播放")
+                        .accessibilityIdentifier("duty.world.play")
                     step(1)
                 }
                 HStack(spacing: 4) {
                     Spacer(minLength: 0)
-                    Button { details.toggle() } label: {
+                    Button { playing = false; exact = true } label: {
                         VStack(alignment: .trailing, spacing: 0) {
                             Text(clock.date, format: .dateTime.month().day())
                                 .font(.caption).foregroundStyle(.secondary)
-                            Text(clock.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
+                            Text(clock.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(3)))
                                 .font(.callout.weight(.medium)).monospacedDigit()
                         }.frame(minHeight: 44)
                     }.accessibilityLabel("调整时间").accessibilityIdentifier("duty.orbit.time")
                     Menu {
+                        Button {
+                            playing = false
+                            reverse.toggle()
+                        } label: {
+                            Label(reverse ? "切为正向播放" : "切为反向播放", systemImage:reverse ? "forward" : "backward")
+                        }.accessibilityIdentifier("duty.world.reverse")
+                        Button("时间与圈次") { playing = false; exact = true }
+                        Button(details ? "收起时间设置" : "时间范围与设置") { playing = false; details.toggle() }
                         Picker("播放速度", selection: $speed) {
                             ForEach([1, 10, 60, 300, 900], id: \.self) { Text("\($0)×").tag($0) }
                         }
@@ -61,9 +73,10 @@ struct DutyOrbitTimeline: View {
                             Button("下一个过境最高点") { jump(1) }
                         }
                     } label: {
-                        Text("\(speed)×").font(.footnote.weight(.semibold))
+                        Text((reverse ? "−" : "") + "\(speed)×").font(.footnote.weight(.semibold))
                             .frame(minWidth: 44, minHeight: 44)
                     }.accessibilityLabel("时间控制，播放速度 \(speed) 倍")
+                        .accessibilityIdentifier("duty.world.speed")
                 }
             }
             VStack(spacing: 0) {
@@ -79,6 +92,12 @@ struct DutyOrbitTimeline: View {
             }
         }.onAppear { intervals = track?.orbitIntervals ?? [] }
             .onChange(of: track?.id) { _ in intervals = track?.orbitIntervals ?? [] }
+            .sheet(isPresented:$exact) {
+                DutyWorldTime(clock:clock,track:track,peaks:peaks.filter { $0 >= clock.start && $0 <= clock.end }) { time in
+                    playing = false
+                    clock.seek(time)
+                }
+            }
     }
 
     private func jumpSegment(_ direction: Int) {

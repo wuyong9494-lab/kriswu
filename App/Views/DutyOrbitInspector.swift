@@ -11,6 +11,8 @@ struct DutyOrbitLayerSheet: View {
     let map: Bool
     let scene: Bool
     let clouds: Bool
+    let allowFiles: Bool
+    let locate: (DutyGlobe.Point) -> Void
     let aim: (DutyOrbitLayers.Camera) -> Void
 
     private func available(_ camera: DutyOrbitLayers.Camera) -> Bool {
@@ -18,31 +20,48 @@ struct DutyOrbitLayerSheet: View {
         case .free: return true
         case .chase: return frame.vehicles.first(where: { $0.palette == 0 })?.forward != nil
         case .nadir: return frame.focus != nil
+        case .sensor, .observer: return frame.visibleFromTarget
+        case .constellation: return frame.tracks.count > 1
         case .site: return frame.targetPoint != nil
         }
     }
 
     private var cameras: some View {
         Section {
-            ForEach(DutyOrbitLayers.Camera.allCases, id: \.rawValue) { camera in
-                Button {
-                    aim(camera)
-                    dismiss()
-                } label: {
-                    HStack {
-                        Label(camera.rawValue, systemImage: camera.symbol)
-                        Spacer()
-                        if camera == layers.camera { Image(systemName: "checkmark") }
-                    }.contentShape(Rectangle())
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:90),spacing:8)], spacing:8) {
+                ForEach(DutyOrbitLayers.Camera.allCases, id: \.rawValue) { camera in
+                    button(camera)
                 }
-                .disabled(!available(camera))
-                .accessibilityAddTraits(camera == layers.camera ? .isSelected : [])
-            }
+            }.listRowInsets(EdgeInsets(top:4,leading:0,bottom:4,trailing:0))
+                .listRowBackground(Color.clear)
         } header: {
             Text("三维视角")
         } footer: {
-            Text("跟飞和俯视需要当前轨迹，聚焦选点需要先长按地球。拖动或缩放可退出锁定。三维高度经过缩放，模型仅作朝向示意。")
+            Text("长按地球选择可见目标后可切到相机或地面视角。拖动解除锁定，画面为几何预览。")
         }
+    }
+
+    private func button(_ camera: DutyOrbitLayers.Camera) -> some View {
+        let active = camera == layers.camera
+        let enabled = available(camera)
+        return Button {
+            aim(camera)
+            dismiss()
+        } label: {
+            VStack(spacing:6) {
+                Image(systemName:camera.symbol).font(.headline)
+                Text(camera.rawValue).font(.caption.weight(.semibold))
+            }
+            .frame(maxWidth:.infinity,minHeight:60)
+            .padding(.vertical,3)
+            .foregroundStyle(active ? Color.white : Color.primary)
+            .background(active ? Color.accentColor : DS.Palette.cardSurface, in:RoundedRectangle(cornerRadius:15))
+            .contentShape(Rectangle())
+        }
+        .disabled(!enabled).opacity(enabled ? 1 : 0.4)
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("duty.world.camera." + camera.code)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     var body: some View {
@@ -54,16 +73,36 @@ struct DutyOrbitLayerSheet: View {
                     Toggle("晨昏线", isOn: $layers.terminator)
                     if !map { Toggle("离线地名", isOn: $names) }
                     Toggle("地面站", isOn: $layers.stations)
-                    if scene { Toggle("可见范围与星地连线", isOn: $layers.links) }
+                    if scene {
+                        Toggle("可见范围与星地连线", isOn: $layers.links)
+                        Toggle("夜间城市灯光",isOn:$layers.lights).accessibilityIdentifier("duty.world.night")
+                    }
                 } header: { Text("地表") }
                 if !frame.tracks.isEmpty {
                     Section {
+                        if scene {
+                            Toggle("增强卫星模型与轨道高度",isOn:$layers.enhanced).accessibilityIdentifier("duty.world.scale")
+                        }
                         Toggle("卫星名称", isOn: $labels)
                         Toggle("卫星轨迹", isOn: $trails)
                         if scene { Toggle("主星地面投影", isOn: $layers.ground).disabled(!trails) }
                         if frame.replay != nil { Toggle("成像区域与条带", isOn: $layers.showImaging) }
                     } header: { Text("在轨") } footer: {
-                        Text("实线为推演时刻之后的轨迹，虚线为此前轨迹。点按轨迹可跳到对应时刻。")
+                        Text("实线为未来，虚线为过去，点按轨迹定位。关闭增强后，高度按球形地球等比例显示。模型朝向为沿轨示意。")
+                    }
+                }
+                if allowFiles {
+                    DutyWorldTerrainControls(layers:$layers) { point in
+                        locate(point)
+                        dismiss()
+                    }
+                    if let track = frame.track {
+                        NavigationLink {
+                            DutyWorldMovieView(track:track, date:frame.date, replay:frame.replay)
+                        } label: {
+                            Label("导出轨迹回放视频",systemImage:"video")
+                        }
+                        .accessibilityIdentifier("duty.world.movie")
                     }
                 }
                 if clouds {
@@ -145,6 +184,7 @@ struct DutyOrbitReplayControls: View {
     @Binding var clock: DutyGlobe.Clock
     @Binding var playing: Bool
     @Binding var speed: Int
+    @Binding var reverse: Bool
     let toggle: () -> Void
     let close: () -> Void
 
@@ -193,6 +233,7 @@ struct DutyOrbitReplayControls: View {
             step(-0.1)
             Button(action: toggle) {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .rotationEffect(.degrees(reverse && !playing ? 180 : 0))
                     .frame(width: 44, height: 44)
                     .background(DS.Palette.accentSoft, in: Circle())
             }
@@ -203,10 +244,11 @@ struct DutyOrbitReplayControls: View {
         }
         HStack {
             Menu {
+                Button(reverse ? "切为正向播放" : "切为反向播放") { playing = false; reverse.toggle() }
                 Picker("回放速度", selection: $speed) {
                     ForEach([1, 2, 5, 10], id: \.self) { Text("\($0)×").tag($0) }
                 }
-            } label: { Text("\(speed)×").frame(minWidth: 44, minHeight: 44) }
+            } label: { Text((reverse ? "−" : "") + "\(speed)×").frame(minWidth: 44, minHeight: 44) }
             Button("最佳时刻") {
                 playing = false
                 clock.seek(row.instant)

@@ -9,6 +9,7 @@ struct DutyImagingResults: View {
     let replay: (String, DutyGlobe.Station, Date, DutyOrbitReplay) -> Void
     @State private var order = DutyImaging.Order.time
     @State private var detail: Candidate?
+    @State private var comparing = false
     @State private var keyword = ""
     @Environment(\.dynamicTypeSize) private var type
 
@@ -31,7 +32,10 @@ struct DutyImagingResults: View {
                     DutyImagingAuditButton(report: report, source: source)
                 }.font(.callout.weight(.medium)).frame(minHeight: 44)
                 if let region = report.region {
-                    ImagingRegionSummary(region: region, report: report)
+                    ImagingRegionSummary(region:region,report:report) { detail = $0 }
+                }
+                if let route = report.route {
+                    ImagingRouteSummary(route:route,report:report) { detail = $0 }
                 }
                 if report.candidates.isEmpty {
                     empty
@@ -39,6 +43,11 @@ struct DutyImagingResults: View {
                     HStack {
                         Text("\(rows.count) 次机会").font(.headline)
                         Spacer()
+                        if rows.count > 1 {
+                            Button { comparing = true } label: {
+                                Label("对比",systemImage:"rectangle.split.2x1").frame(minHeight:44)
+                            }.accessibilityIdentifier("duty.imaging.compare")
+                        }
                         Picker("排序", selection: $order) {
                             ForEach(DutyImaging.Order.allCases, id: \.self) { item in
                                 if item != .area || report.combined != nil { Text(item.rawValue).tag(item) }
@@ -67,6 +76,9 @@ struct DutyImagingResults: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(AppBackground())
+        .sheet(isPresented:$comparing) {
+            if rows.count > 1 { ImagingComparison(rows:rows) }
+        }
         .navigationDestination(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
             if let item = detail, let track = tracks.first(where: { $0.id == item.track }) {
                 DutyImagingDetail(row: item, track: track, source: source, report: report, replay: replay)

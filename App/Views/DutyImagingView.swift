@@ -4,12 +4,14 @@ struct DutyImagingScope {
     var points: [DutyGlobe.Station]
     var region: DutyImagingRegion?
     var elevation: DutyImagingElevation?
+    var route: DutyImagingRoute?
     var reference: DutyGlobe.Station? {
         if let region { return region.center }
         guard let site = points.first, let elevation else { return points.first }
         return try? elevation.applying(to: [site]).first
     }
     var title: String {
+        if let route { return String(format:"线路 · %.2f km · %d 点",route.kilometres,route.targets.count) }
         if let region { return String(format: "区域 · %.3f km²", region.ellipsoidAreaKM2) }
         return points.count > 1 ? "\(points.count) 个目标点" : reference?.name ?? "选择成像点"
     }
@@ -41,6 +43,8 @@ struct DutyImagingView: View {
     @State private var ceiling = ""
     @State private var shared: DutyImaging.Sensor?
     @State private var sensors: [String: DutyImaging.Sensor] = [:]
+    @State private var attitude: DutyImagingAttitude?
+    @Environment(\.dynamicTypeSize) private var fontSize
     @State private var configuring = false
     @State private var editor = false
     @State private var choosing = false
@@ -51,6 +55,7 @@ struct DutyImagingView: View {
 
     init(data: DutyGlobe.Dataset, selected: Set<String>, target: DutyGlobe.Station?, time: Date,
          source: String, initialRegion: DutyImagingRegion? = nil,
+         initialElevation: DutyImagingElevation? = nil,
          replay: @escaping (String, DutyGlobe.Station, Date, DutyOrbitReplay) -> Void) {
         self.data = data
         self.source = source
@@ -70,7 +75,7 @@ struct DutyImagingView: View {
             }
         }.first
         _scope = State(initialValue: DutyImagingScope(points: initialRegion == nil ? initial.map { [$0] } ?? [] : [],
-                                                       region: initialRegion))
+                                                       region: initialRegion, elevation: initialRegion == nil ? initialElevation : nil))
     }
 
     private var span: ClosedRange<Date>? {
@@ -125,37 +130,35 @@ struct DutyImagingView: View {
         .sheet(isPresented: $choosing) { DutyImagingFleet(tracks: data.tracks, selection: $fleet) }
         .sheet(isPresented: $configuring) {
             DutyImagingSensorEditor(tracks: data.tracks.filter { fleet.contains($0.id) },
-                                    shared: $shared, sensors: $sensors)
+                                    shared: $shared, sensors: $sensors, attitude:$attitude,
+                                    canVerify:!source.contains("模拟") && !source.contains("示例"))
         }
         .task(id: request) { if let id = request { await calculate(id) } }
     }
 
     private var settings: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                location
-                VStack(alignment: .leading, spacing: 12) {
-                    Button { choosing = true } label: {
-                        HStack {
-                            Text("🛰️  参与卫星").foregroundStyle(.primary)
-                            Spacer()
-                            Text("\(fleet.count) / \(data.tracks.count) 颗").monospacedDigit()
-                            Image(systemName: "chevron.right").font(.footnote)
-                        }.frame(minHeight: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("duty.imaging.satellites")
-                    Divider()
-                    timeSettings
-                }.card()
-                limits
-                sensorCard
-                Text("按所选条件计算连续窗口。筛选值不代表卫星能力。未计入实测姿态、地形遮挡和任务计划。")
-                    .font(.footnote).foregroundStyle(.secondary)
+        GeometryReader { geo in
+            let wide = geo.size.width > 730 && fontSize < .xxLarge
+            let layout = wide ? AnyLayout(HStackLayout(alignment:.top,spacing:16))
+                              : AnyLayout(VStackLayout(alignment:.leading,spacing:16))
+            ScrollView {
+                layout {
+                    VStack(alignment:.leading,spacing:14) {
+                        location
+                        selection
+                    }.frame(maxWidth:.infinity)
+                    VStack(alignment:.leading,spacing:14) {
+                        limits
+                        sensorCard
+                        Text("按所选条件估算几何窗口。实际光轴和地形仅核对候选时刻，不改变窗口边界。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }.frame(maxWidth:.infinity)
+                }
+                .frame(maxWidth:wide ? 1100 : DS.readableWidth)
+                .padding()
+                .frame(maxWidth:.infinity)
+                .disabled(request != nil)
             }
-            .frame(maxWidth: DS.readableWidth)
-            .padding()
-            .frame(maxWidth: .infinity)
-            .disabled(request != nil)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(AppBackground())
@@ -181,6 +184,21 @@ struct DutyImagingView: View {
             .padding(.horizontal).padding(.vertical, 9)
             .frame(maxWidth: .infinity).background(.regularMaterial)
         }
+    }
+
+    private var selection: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Button { choosing = true } label: {
+                HStack {
+                    Text("🛰️  参与卫星").foregroundStyle(.primary)
+                    Spacer()
+                    Text("\(fleet.count) / \(data.tracks.count) 颗").monospacedDigit()
+                    Image(systemName:"chevron.right").font(.footnote)
+                }.frame(minHeight:44).contentShape(Rectangle())
+            }.accessibilityIdentifier("duty.imaging.satellites")
+            Divider()
+            timeSettings
+        }.card()
     }
 
     @ViewBuilder private var timeSettings: some View {
@@ -248,10 +266,18 @@ struct DutyImagingView: View {
                     Spacer(minLength: 8)
                     Text(source).multilineTextAlignment(.trailing).foregroundStyle(.cyan)
                 }.font(.callout.weight(.medium))
-                Text(scope.title).font(.title2.bold()).multilineTextAlignment(.leading)
-                if let site = scope.reference {
-                    Text(site.point.orbitLabel + String(format: " · %.2f m", site.point.altitude * 1000))
-                        .font(.subheadline.monospacedDigit())
+                HStack(spacing:12) {
+                    VStack(alignment:.leading,spacing:8) {
+                        Text(scope.title).font(.title2.bold()).multilineTextAlignment(.leading)
+                        if let site = scope.reference {
+                            Text(site.point.orbitLabel + String(format: " · %.2f m", site.point.altitude * 1000))
+                                .font(.caption.monospacedDigit()).multilineTextAlignment(.leading)
+                        }
+                    }
+                    if let point = scope.reference?.point, scope.region == nil, fontSize < .xxLarge {
+                        Spacer(minLength:0)
+                        ImagingPinCompass(point:point).frame(width:86,height:86)
+                    }
                 }
                 if scope.elevation != nil {
                     Label("本地高程网格 · 双线性插值", systemImage: "mountain.2")
@@ -261,7 +287,7 @@ struct DutyImagingView: View {
                     ImagingTargetPlot(region: region)
                 }
                 HStack {
-                    Text("选点、绘制区域或导入").font(.subheadline.weight(.medium))
+                    Text("选点、画线、绘制区域或导入").font(.subheadline.weight(.medium))
                     Spacer()
                     Image(systemName: "chevron.right").font(.footnote)
                 }.foregroundStyle(Color(red: 0.72, green: 0.89, blue: 1))
@@ -329,6 +355,9 @@ struct DutyImagingView: View {
                 } else {
                     Text("通用参数\(shared == nil ? "未设置" : "已设置") · \(count) 颗单独设置")
                 }
+                if let attitude {
+                    Label("已导入 \(attitude.count) 条光轴数据",systemImage:"scope")
+                }
             }.font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading).card()
         }.buttonStyle(.plain).accessibilityIdentifier("duty.imaging.sensors")
     }
@@ -348,10 +377,11 @@ struct DutyImagingView: View {
         } catch { self.error = error.localizedDescription; return }
         let tracks = data.tracks.filter { fleet.contains($0.id) }
         let targets = scope.points, region = scope.region, limits = criteria, grid = scope.elevation
-        let sharedSensor = shared, profiles = sensors
+        let sharedSensor = shared, profiles = sensors, route = scope.route, axis = attitude
         let task = Task.detached(priority: .userInitiated) {
             try DutyImaging.solve(tracks: tracks, targets: targets, interval: span, limits: limits,
-                                  region: region, sharedSensor: sharedSensor, sensors: profiles, elevation: grid)
+                                  region:region, sharedSensor:sharedSensor, sensors:profiles,
+                                  elevation:grid,route:route,attitude:axis)
         }
         do {
             let value = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })

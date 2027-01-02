@@ -6,7 +6,7 @@ import MapKit
 struct DutyImagingTargets: View {
     typealias Site = DutyGlobe.Station
     private enum Kind: String, CaseIterable {
-        case single = "单点", multiple = "多点", rectangle = "矩形", polygon = "多边形"
+        case single = "单点", multiple = "多点", line = "线路", rectangle = "矩形", polygon = "多边形"
     }
     let stations: [Site]
     let done: (DutyImagingScope) -> Void
@@ -17,6 +17,7 @@ struct DutyImagingTargets: View {
     @State private var lat = ""
     @State private var lon = ""
     @State private var height = ""
+    @State private var spacing = "5"
     @State private var openMap = false
     @State private var mapPrompt = false
     @State private var openPlaces = false
@@ -31,7 +32,11 @@ struct DutyImagingTargets: View {
         self.stations = stations
         self.done = done
         _elevation = State(initialValue: initial.elevation)
-        if let area = initial.region {
+        if let route = initial.route {
+            _mode = State(initialValue:.line)
+            _sites = State(initialValue:route.vertices)
+            _spacing = State(initialValue:String(route.step))
+        } else if let area = initial.region {
             _mode = State(initialValue: .polygon)
             _sites = State(initialValue: Self.label(area.vertices))
         } else {
@@ -43,13 +48,14 @@ struct DutyImagingTargets: View {
     private var outline: [DutyGlobe.Point] {
         let list = sites.map(\.point)
         if mode == .rectangle, list.count == 2 { return DutyImagingRegion.rectangle(list[0], list[1]) }
-        return mode == .polygon ? list : []
+        return mode == .polygon || mode == .line ? list : []
     }
 
     private var helper: String {
         switch mode {
         case .single: return "新点会替换当前坐标。"
         case .multiple: return "按顺序添加，最多 64 个点。"
+        case .line: return "按顺序添加线路节点，保留折点并分段采样，最多 64 个采样点。"
         case .rectangle: return "依次选择两个对角点。先删除不需要的原点。"
         case .polygon: return "按边界顺序选点，自动闭合。区域宽高各不超过 500 km。"
         }
@@ -103,9 +109,16 @@ struct DutyImagingTargets: View {
         Section {
             Picker("目标类型", selection: $mode) {
                 ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
+            }.pickerStyle(.segmented).accessibilityIdentifier("duty.imaging.shape")
+            if mode == .line {
+                coordinate("采样间距（km）",value:$spacing)
+                if let step = Double(spacing), let route = try? DutyImagingRoute(sites,step:step) {
+                    Text(String(format:"全长 %.2f km · %d 个采样点", route.kilometres,route.targets.count))
+                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
             if openMap {
-                ImagingDrawingMap(sites: sites, outline: outline) { point in
+                ImagingDrawingMap(sites: sites, outline: outline, line:mode == .line) { point in
                     accept(point)
                 }.frame(height: 280).listRowInsets(EdgeInsets())
             }
@@ -132,7 +145,7 @@ struct DutyImagingTargets: View {
                 Label("导入目标文件并替换选点", systemImage: "doc.badge.plus")
             }.accessibilityIdentifier("duty.imaging.importTargets")
         } footer: {
-            Text("WGS84 · GeoJSON、二维 KML 或 KMZ 支持点集或单个无孔区域。CSV 点集表头 latitude,longitude，可选 height_m。文件上限 256 KB。")
+            Text("WGS84 · GeoJSON、二维 KML 或 KMZ 支持点集、单条线路或单个无孔区域。CSV 点集表头 latitude,longitude，可选 height_m。文件上限 256 KB。")
         }
     }
 
@@ -170,7 +183,7 @@ struct DutyImagingTargets: View {
         }
     }
 
-    private var isPointMode: Bool { mode == .single || mode == .multiple }
+    private var isPointMode: Bool { mode == .single || mode == .multiple || mode == .line }
 
     private var elevationControls: some View {
         Section {
@@ -194,7 +207,7 @@ struct DutyImagingTargets: View {
                 Text("区域使用统一参考椭球高。网格仅用于单点或多点。").font(.footnote)
             }
         } header: { Text("高程 · 可选") } footer: {
-            Text(isPointMode ? "仅在本次按节点双线性插值，不覆盖原始坐标，不估算地形遮挡。" : "不计算起伏地形或遮挡。")
+            Text(isPointMode ? "本次按网格插值获取椭球高，在候选时刻检查星地视线与阳光遮挡。原始坐标不变。" : "不计算起伏地形或遮挡。")
         }
     }
 
@@ -271,6 +284,13 @@ struct DutyImagingTargets: View {
             guard lat.isEmpty, lon.isEmpty, height.isEmpty else { return }
         }
         switch mode {
+        case .line:
+            do {
+                guard let step = try imagingNumber(spacing) else { throw DutyImaging.Issue("请填写采样间距。") }
+                let line = try DutyImagingRoute(sites,step:step)
+                _ = try elevation?.applying(to:line.targets)
+                done(.init(points:line.targets,elevation:elevation,route:line))
+            } catch { message = error.localizedDescription; return }
         case .single, .multiple:
             guard !sites.isEmpty && (mode == .multiple || sites.count == 1) else {
                 message = "请核对点数，单点模式只能选择一个点。"; return
@@ -299,7 +319,10 @@ struct DutyImagingTargets: View {
             switch try DutyImagingImport.read(bytes, extension: url.pathExtension) {
             case .points(let points):
                 sites = Self.label(points)
-                mode = sites.count == 1 ? .single : .multiple
+                mode = sites.count == 1 ? .single : mode == .line ? .line : .multiple
+            case .line(let points):
+                sites = Self.label(points)
+                mode = .line
             case .polygon(let area):
                 sites = Self.label(area.vertices)
                 mode = .polygon
@@ -313,6 +336,7 @@ struct DutyImagingTargets: View {
 private struct ImagingDrawingMap: UIViewRepresentable {
     let sites: [DutyGlobe.Station]
     let outline: [DutyGlobe.Point]
+    let line: Bool
     let add: (DutyGlobe.Point) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(add: add) }
@@ -343,7 +367,7 @@ private struct ImagingDrawingMap: UIViewRepresentable {
             return pin
         }
         map.addAnnotations(annotations)
-        guard outline.count > 2 else { return }
+        guard outline.count > (line ? 1 : 2) else { return }
         // Unwrap near ±180° in the map projection instead of drawing through Greenwich.
         var points: [MKMapPoint] = []
         for point in outline {
@@ -355,7 +379,8 @@ private struct ImagingDrawingMap: UIViewRepresentable {
             }
             points.append(position)
         }
-        map.addOverlay(MKPolygon(points: points, count: points.count))
+        if line { map.addOverlay(MKPolyline(points:points,count:points.count)) }
+        else { map.addOverlay(MKPolygon(points: points, count: points.count)) }
     }
 
     @MainActor final class Coordinator: NSObject, MKMapViewDelegate {
@@ -368,6 +393,12 @@ private struct ImagingDrawingMap: UIViewRepresentable {
             add(.init(latitude: coordinate.latitude, longitude: coordinate.longitude))
         }
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let line = overlay as? MKPolyline {
+                let view = MKPolylineRenderer(polyline:line)
+                view.lineWidth = 3
+                view.strokeColor = .systemTeal
+                return view
+            }
             guard let polygon = overlay as? MKPolygon else { return MKOverlayRenderer(overlay: overlay) }
             let view = MKPolygonRenderer(polygon: polygon)
             view.lineWidth = 2

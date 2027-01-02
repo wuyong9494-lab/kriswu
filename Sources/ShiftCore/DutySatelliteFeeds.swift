@@ -39,7 +39,8 @@ extension DutySatelliteCatalog {
                 continue
             }
             let entry = Entry(name: name, original: String(header) + "\n" + line, format: "OMM CSV",
-                              model: model, convertedTLE: legacyTLE(row, model: model))
+                              model: model, convertedTLE: legacyTLE(row, model: model),
+                              internationalID: validInternationalID(row["OBJECT_ID"]))
             if let previous = byID[entry.id], previous.epoch >= entry.epoch { continue }
             byID[entry.id] = entry
         }

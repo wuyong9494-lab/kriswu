@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 func imagingNumber(_ raw: String) throws -> Double? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -16,6 +17,8 @@ struct DutyImagingSensorEditor: View {
     let tracks: [DutyGlobe.Track]
     @Binding var shared: Profile?
     @Binding var sensors: [String: Profile]
+    @Binding var attitude: DutyImagingAttitude?
+    let canVerify: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var selected: TrackProfile?
     @State private var query = ""
@@ -29,6 +32,10 @@ struct DutyImagingSensorEditor: View {
     var body: some View {
         NavigationStack {
             List {
+                if canVerify, !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted,
+                   tracks.allSatisfy({ $0.simulation == nil }) {
+                    ImagingAttitudeImport(tracks:tracks,attitude:$attitude)
+                }
                 Section {
                     entry(.init(track: nil), shared)
                 } footer: {
@@ -193,6 +200,69 @@ struct ImagingAngleInput: View {
             Button("使用") { if let validAngle { value = validAngle } }.disabled(validAngle == nil)
         } message: {
             Text("\(Int(lower))° 至 90°")
+        }
+    }
+}
+
+@MainActor
+private struct ImagingAttitudeImport: View {
+    let tracks: [DutyGlobe.Track]
+    @Binding var attitude: DutyImagingAttitude?
+    @State private var importing = false
+    @State private var error: String?
+    @State private var reading = false
+
+    private var names: Set<String> { Set(tracks.map(\.name)) }
+
+    var body: some View {
+        Section {
+            Button { importing = true } label: {
+                Label(reading ? "正在校验…" : (attitude == nil ? "导入光轴或四元数" : "更换指向文件"),systemImage:"scope")
+            }.disabled(reading).accessibilityIdentifier("duty.imaging.importAttitude")
+            if let error { Text(error).font(.footnote).foregroundStyle(.orange) }
+            if let attitude {
+                let count = names.intersection(attitude.records.keys).count
+                LabeledContent("名称已匹配",value:"\(count) / \(tracks.count) 颗 · 共 \(attitude.count) 条")
+                Button("移除指向文件",role:.destructive) { attitude = nil; error = nil }.disabled(reading)
+            }
+            DisclosureGroup("文件规范") {
+                Text("仅本地核验最佳时刻。UTF-8 CSV，使用下列一种表头。星名须与列表一致，时间为 UTC。")
+                Text(DutyImagingAttitude.vectorHeader).monospaced().textSelection(.enabled)
+                Text("地固系光轴单位向量，指向地面。")
+                Text(DutyImagingAttitude.rotationHeader).monospaced().textSelection(.enabled)
+                Text("单位四元数按 xyzw 排列。由传感器系主动旋转至地固系，光轴沿 +Z。相邻记录间隔不超过 10 秒才对光轴作球面插值。")
+            }.font(.footnote)
+        } header: { Text("独立指向核验") }
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.commaSeparatedText,.data]) { result in
+            guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted else { return }
+            let selection = names
+            reading = true
+            error = nil
+            Task {
+                defer { reading = false }
+                do {
+                    let url = try result.get()
+                    let parsed = try await Task.detached(priority:.userInitiated) {
+                        guard url.isFileURL else { throw DutyImaging.Issue("请选择本地文件。") }
+                        let access = url.startAccessingSecurityScopedResource()
+                        defer { if access { url.stopAccessingSecurityScopedResource() } }
+                        guard try url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true else {
+                            throw DutyImaging.Issue("请选择 CSV 文件。")
+                        }
+                        let file = try FileHandle(forReadingFrom:url)
+                        defer { try? file.close() }
+                        let bytes = try file.read(upToCount:DutyImagingAttitude.maxBytes+1) ?? Data()
+                        return try DutyImagingAttitude(bytes)
+                    }.value
+                    guard !AppStore.isDemo, !AppAccountManager.shared.isExternalRestricted else { return }
+                    guard !selection.isDisjoint(with:parsed.records.keys) else {
+                        throw DutyImaging.Issue("未匹配所选卫星，请核对星名。")
+                    }
+                    attitude = parsed
+                } catch let issue as DutyImaging.Issue {
+                    self.error = issue.localizedDescription
+                } catch { self.error = "文件读取失败，请下载到本机后重试。" }
+            }
         }
     }
 }

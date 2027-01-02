@@ -8,12 +8,39 @@ enum DutyWeatherGrid {
         let location: Point
         let cloud: Double
         let low, mid, high, precipitation, visibility: Double?
+        var snowDepth: Double?
+    }
+    enum Layer: String, Sendable, CaseIterable {
+        case total = "总云量", low = "低云", mid = "中云", high = "高云"
+        case rain = "降水强度", sight = "能见度", snow = "积雪深度"
+        var unit: String {
+            switch self {
+            case .rain: return "mm/h"
+            case .sight: return "km"
+            case .snow: return "cm"
+            default: return "%"
+            }
+        }
+        func value(_ r: Reading) -> Double? {
+            switch self {
+            case .total: return r.cloud
+            case .low: return r.low
+            case .mid: return r.mid
+            case .high: return r.high
+            case .rain: return r.precipitation
+            case .sight: return r.visibility
+            case .snow: return r.snowDepth
+            }
+        }
     }
     struct Frame: Identifiable, Sendable {
         var id: Date { time }
         let time: Date
         let readings: [Reading]
         var mean: Double { readings.reduce(0) { $0+$1.cloud } / Double(readings.count) }
+        func passing(cloudAtMost threshold: Double) -> Int {
+            readings.lazy.filter { $0.cloud <= threshold }.count
+        }
         func average(_ key: KeyPath<Reading, Double?>) -> Double? {
             let values = readings.compactMap { $0[keyPath:key] }
             return values.count == readings.count ? values.reduce(0,+) / Double(values.count) : nil
@@ -32,13 +59,14 @@ enum DutyWeatherGrid {
         }
     }
     static let header = "utc,lat,lon,cloud_pct,low_pct,mid_pct,high_pct,precip_mm_h,visibility_km"
+    static let snowHeader = header + ",snow_depth_cm"
     struct Key: Hashable { let date: Date; let lat, lon: Double }
     static func parse(_ data: Data, polygon: [Point]) throws -> Series {
         guard (3...512).contains(polygon.count), let anchor = polygon.first, data.count <= 4_194_304,
               var text = String(data:data,encoding:.utf8) else { throw Issue("需有效的目标边界和 4 MB 内的 UTF-8 CSV。") }
         if text.first == "\u{feff}" { text.removeFirst() }
         let lines = text.split(whereSeparator:\.isNewline)
-        guard (3...30002).contains(lines.count), lines[1] == header else {
+        guard (3...30002).contains(lines.count), lines[1] == header || lines[1] == snowHeader else {
             throw Issue("第二行需为规定表头，最多支持 30000 个格点。")
         }
         let attrs = lines[0].split(separator:",",omittingEmptySubsequences:false).map { $0.trimmingCharacters(in:.whitespaces) }
@@ -66,7 +94,8 @@ enum DutyWeatherGrid {
             let issue = Issue("第 \(i+3) 行格式、时刻或数值无效。缺失的可选项请留空。")
             guard row.utf8.count <= 512 else { throw issue }
             let cols = row.split(separator:",",omittingEmptySubsequences:false).map { $0.trimmingCharacters(in:.whitespaces) }
-            guard cols.count == 9, let t = parser.parse(cols[0]), let lat = Double(cols[1]), let lon = Double(cols[2]),
+            let hasSnow = lines[1] == snowHeader
+            guard cols.count == (hasSnow ? 10 : 9), let t = parser.parse(cols[0]), let lat = Double(cols[1]), let lon = Double(cols[2]),
                   (-90...90).contains(lat),(-180...180).contains(lon), let total = Double(cols[3]), (0...100).contains(total)
             else { throw issue }
             func read(_ index: Int, max: Double = 100) throws -> Double? {
@@ -75,7 +104,8 @@ enum DutyWeatherGrid {
                 return v
             }
             let item = try Reading(location:Point(latitude:lat,longitude:lon),cloud:total,
-                                   low:read(4),mid:read(5),high:read(6),precipitation:read(7,max:2000),visibility:read(8,max:2000))
+                                   low:read(4),mid:read(5),high:read(6),precipitation:read(7,max:2000),visibility:read(8,max:2000),
+                                   snowDepth:hasSnow ? read(9,max:5000) : nil)
             guard seen.insert(.init(date:t,lat:lat,lon:lon == 180 ? -180 : lon)).inserted else {
                 throw Issue("第 \(i+3) 行时刻和坐标重复，请使用同一来源的一组格点。")
             }

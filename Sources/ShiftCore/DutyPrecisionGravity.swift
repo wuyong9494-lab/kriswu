@@ -7,16 +7,30 @@ extension DutyPrecision {
     struct Gravity: Sendable {
         typealias Problem = DutyGlobeCSV.Problem
         static let byteLimit = 16 * 1024 * 1024
-        static let maximumDegree = 12
+        // (2n+1)!! remains representable to n = 71 in Double without scaling.
+        // Truncate before conversion, including the normalization factorial.
+        static let maximumDegree = 70
         let name: String
-        let degree: Int
+        private(set) var degree: Int
+        private(set) var order: Int
         let originalDegree: Int
         let mu: Double
         let radius: Double
         let tide: String
         private let cs: [SIMD2<Double>]
 
-        var summary: String { "\(name) · \(degree)×\(degree) · \(tide)" }
+        var available: Int { min(originalDegree, Self.maximumDegree) }
+        var summary: String { "\(name) · \(degree)×\(order) · \(tide)" }
+
+        func selecting(degree: Int, order: Int) throws -> Self {
+            guard (2...available).contains(degree), (0...degree).contains(order) else {
+                throw Problem("请核对重力场的阶次与文件覆盖。")
+            }
+            var selected = self
+            selected.degree = degree
+            selected.order = order
+            return selected
+        }
 
         private static func index(_ n: Int, _ m: Int) -> Int { n * (n+1) / 2 + m }
 
@@ -85,24 +99,33 @@ extension DutyPrecision {
             guard ["zero_tide","tide_free","mean_tide","unknown"].contains(tide) else {
                 throw Problem("请核对重力场潮汐系统。")
             }
-            return .init(name: label, degree: degree, originalDegree: original, mu: gm * 1e-9,
+            return .init(name: label, degree: degree, order: degree, originalDegree: original, mu: gm * 1e-9,
                          radius: r * 1e-3, tide: tide, cs: coefficients)
         }
 
         /// Terrestrial perturbation only. Solid harmonics in Cartesian coordinates
         /// keep tesseral and sectorial accelerations well-conditioned at both poles.
         func perturbation(at p: SIMD3<Double>) -> SIMD3<Double> {
+            var workspace = [SIMD2<Double>]()
+            return perturbation(at: p, workspace: &workspace)
+        }
+
+        /// Each propagator owns one triangle. Never share it between satellites.
+        func perturbation(at p: SIMD3<Double>, workspace h: inout [SIMD2<Double>]) -> SIMD3<Double> {
             let rr = (p*p).sum(), scale = radius / rr
             let a = p * scale, q = radius * scale
-            var h = [SIMD2<Double>](repeating: .zero, count: Self.index(degree+2,0))
+            let count = Self.index(degree+2,0)
+            if h.count < count { h = .init(repeating: .zero, count: count) }
             h[0] = SIMD2(sqrt(q), 0)
             for n in 1...(degree+1) {
                 let i = Self.index(n,0), prev = i - n, f = Double(2*n-1)
-                let d = h[i-1]
-                h[i+n] = SIMD2(a.x*d.x - a.y*d.y, a.x*d.y + a.y*d.x) * f
-                h[i+n-1] = d * (a.z * f)
-                for m in 0..<(n-1) {
-                    let alpha: Double = a.z * f
+                let alpha: Double = a.z * f
+                if n <= order+2 {
+                    let d = h[i-1]
+                    h[i+n] = SIMD2(a.x*d.x - a.y*d.y, a.x*d.y + a.y*d.x) * f
+                    h[i+n-1] = d * alpha
+                }
+                for m in 0..<min(n-1,order+2) {
                     let b = h[prev+m] * alpha
                     let c: SIMD2<Double> = h[prev-n+1+m] * (Double(n+m-1) * q)
                     h[i+m] = (b-c) / Double(n-m)
@@ -113,7 +136,8 @@ extension DutyPrecision {
                 let i = Self.index(n,0), j = i + n + 1
                 let zonal = cs[i].x
                 acc -= SIMD3(h[j+1].x, h[j+1].y, Double(n+1)*h[j].x) * zonal
-                for m in 1...n {
+                if order == 0 { continue }
+                for m in 1...min(n, order) {
                     let c = cs[i+m], k = j + m
                     let d = Double(n-m+1)
                     let a = h[k+1], b = h[k-1] * (d * (d+1))

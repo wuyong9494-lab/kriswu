@@ -60,6 +60,47 @@ actor DutyJilinSource {
         return nil
     }
 
+    // Retain only previously validated, public files in a bounded, purgeable cache.
+    private func archive(_ source: Origin) -> URL? {
+        guard let path = file(source) else { return nil }
+        return path.deletingLastPathComponent().appendingPathComponent(path.lastPathComponent+"-history",isDirectory:true)
+    }
+    private func revisions(_ source: Origin) -> [URL] {
+        guard let folder = archive(source),
+              let files = try? FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil) else { return [] }
+        return files.filter { $0.pathExtension == "gp" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+    private func retainPrevious(_ source: Origin, from file: URL, previous: Catalog.Snapshot?, new: Catalog.Snapshot) {
+        guard let previous, let folder = archive(source),
+              previous.items.map(\.original) != new.items.map(\.original),
+              let size = try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize, size <= Catalog.maximumBytes,
+              let bytes = try? Data(contentsOf:file),
+              let check = try? Catalog.parse(bytes,publicOnly:true,received:previous.received),
+              check.items.map(\.original) == previous.items.map(\.original) else { return }
+        do {
+            let fm = FileManager.default
+            try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+            let stamp = Int64(previous.received.timeIntervalSince1970*1000)
+            try bytes.write(to:folder.appendingPathComponent("\(stamp).gp"),options:.atomic)
+            for url in revisions(source).dropFirst(12) { try? fm.removeItem(at:url) }
+        } catch { return }
+    }
+    func versions(_ source: Origin) -> [DutyJilin.Version] {
+        guard let current = stored(source) else { return [] }
+        var items = [DutyJilin.Version(snapshot:current)]
+        for path in revisions(source).prefix(12) {
+            if Task.isCancelled { break }
+            guard let millis = Int64(path.deletingPathExtension().lastPathComponent) else { continue }
+            let date = Date(timeIntervalSince1970:Double(millis)/1000)
+            guard date < current.received, date.timeIntervalSince1970 > 0,
+                  let size = try? path.resourceValues(forKeys:[.fileSizeKey]).fileSize, size <= Catalog.maximumBytes,
+                  let bytes = try? Data(contentsOf:path),
+                  let item = try? Catalog.parse(bytes,publicOnly:true,received:date) else { continue }
+            items.append(.init(snapshot:item))
+        }
+        return items
+    }
+
     private func waitTime(_ raw: String?) -> TimeInterval? {
         guard let raw else { return nil }
         if let delay = TimeInterval(raw) { return delay }
@@ -119,7 +160,10 @@ actor DutyJilinSource {
         try snapshot.validateUpdate(from: previous)
         try Task.checkCancellation()
         cache[source] = snapshot
-        if let file = file(source) { try? elements.write(to: file, options: .atomic) }
+        if let file = file(source) {
+            retainPrevious(source,from:file,previous:previous,new:snapshot)
+            try? elements.write(to:file,options:.atomic)
+        }
         return snapshot
     }
 }

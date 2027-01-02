@@ -846,36 +846,42 @@ WorkspaceHomeButton,子视图或组件,值班 → 今天 → WorkspaceHomeButton
 三维地球,页面,值班 → 今天 → 三维地球,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 DutyGlobeExplorer,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer,内外部角色分支,复用列表或卡片样式,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:36
 DutyGlobeCanvas,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeCanvas,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeCanvas,DutyGlobeScene.swift:6
-DutyGlobeRenderer,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeCanvas → DutyGlobeRenderer,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeRenderer,DutyGlobeScene.swift:119
+DutyGlobeRenderer,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeCanvas → DutyGlobeRenderer,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeRenderer,DutyGlobeScene.swift:123
 DutyOrbitRendererFlat,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeCanvas → DutyOrbitRendererFlat,继承入口条件,仅盘点,静态登记，未上机验收,DutyOrbitRendererFlat,DutyOrbitRendererFlat.swift:7
-DutyGlobePlans,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobePlans,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyGlobePlans,DutyGlobePanels.swift:180
-整批核对过境窗口,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobePlans → 整批核对过境窗口,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobePlans,DutyGlobePanels.swift:274
-DutyGlobeStations,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:105
-…)°,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations → …)°,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:124
-导航,导航,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations → 导航,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:169
+DutyGlobePlans,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobePlans,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyGlobePlans,DutyGlobePanels.swift:181
+整批核对过境窗口,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobePlans → 整批核对过境窗口,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobePlans,DutyGlobePanels.swift:275
+DutyGlobeStations,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:106
+…)°,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations → …)°,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:125
+导航,导航,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeStations → 导航,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeStations,DutyGlobePanels.swift:170
 DutyGlobeTransport,子视图或组件,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeTransport,继承入口条件,仅盘点,静态登记，未上机验收,DutyGlobeTransport,DutyGlobePanels.swift:3
-…×,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeTransport → …×,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeTransport,DutyGlobePanels.swift:42
+…×,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → DutyGlobeTransport → …×,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeTransport,DutyGlobePanels.swift:44
 ERFA,页面,值班 → 今天 → 三维地球 → DutyGlobeExplorer → ERFA,继承入口条件,补充地固系星历、过境约束和实景地图隐私说明,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:31
 ScrollView,导航,值班 → 今天 → 三维地球 → DutyGlobeExplorer → ERFA → ScrollView,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:90
 exporting,导出,值班 → 今天 → 三维地球 → DutyGlobeExplorer → ERFA → exporting,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:117
 保存失败，请检查文件位置和剩余空间。,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → ERFA → 保存失败，请检查文件位置和剩余空间。,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeHelp,DutyGlobeImport.swift:121
-picking,导入,值班 → 今天 → 三维地球 → DutyGlobeExplorer → picking,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:200
-showPrecision,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → showPrecision,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:158
-showingHelp,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → showingHelp,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:193
-tool,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → tool,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:154
-加载全球红外云图？,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 加载全球红外云图？,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:209
-取消选点 ·,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 取消选点 ·,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:886
-开启 Apple 地图？,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 开启 Apple 地图？,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:194
-数传执行,导航,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 数传执行,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:440
-星历,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 星历,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:206
-视角与图层,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 视角与图层,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:163
-轨道详情与星下点轨迹,展开面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 轨道详情与星下点轨迹,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:910
+picking,导入,值班 → 今天 → 三维地球 → DutyGlobeExplorer → picking,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:207
+showPrecision,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → showPrecision,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:160
+showingHelp,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → showingHelp,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:200
+tool,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → tool,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:156
+从此处查星,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 从此处查星,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:610
+加载全球红外云图？,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 加载全球红外云图？,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:216
+取消选点 ·,菜单,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 取消选点 ·,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:931
+开启 Apple 地图？,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 开启 Apple 地图？,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:201
+数传执行,导航,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 数传执行,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:447
+星历,警告框,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 星历,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:213
+视角与图层,面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 视角与图层,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:165
+轨道详情与星下点轨迹,展开面板,值班 → 今天 → 三维地球 → DutyGlobeExplorer → 轨道详情与星下点轨迹,内外部角色分支,入口登记,静态登记，未上机验收,DutyGlobeExplorer,DutyGlobeView.swift:956
 NOAA 红外观测,页内状态,值班 → 今天 → 三维地球 → NOAA 红外观测,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 iPad 横屏,页面,值班 → 今天 → 三维地球 → iPad 横屏,继承入口条件,宽屏切换卫星和上次查询的过境窗口,静态登记，未上机验收,DutyOrbitRail,DutyOrbitRail.swift:4
 选点,页面,值班 → 今天 → 三维地球 → iPad 横屏 → 选点,继承入口条件,联动仰角和斜距,静态登记，未上机验收,DutyPointInspector,DutyOrbitRail.swift:62
 全屏,页内状态,值班 → 今天 → 三维地球 → 全屏,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
-六根数或状态向量 → 重力模型,页面,值班 → 今天 → 三维地球 → 六根数或状态向量 → 重力模型,继承入口条件,导入本地静态重力场系数,静态登记，未上机验收,DutyPrecisionGravityButton,DutyPrecisionSettings.swift:134
-showing,面板,值班 → 今天 → 三维地球 → 六根数或状态向量 → 重力模型 → showing,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionGravityButton,DutyPrecisionSettings.swift:143
+六根数或状态向量 → 重力模型,页面,值班 → 今天 → 三维地球 → 六根数或状态向量 → 重力模型,继承入口条件,导入本地静态重力场系数,静态登记，未上机验收,DutyPrecisionGravityButton,DutyPrecisionSettings.swift:163
+showing,面板,值班 → 今天 → 三维地球 → 六根数或状态向量 → 重力模型 → showing,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionGravityButton,DutyPrecisionSettings.swift:172
+初始状态 → 外力参数,页面,值班 → 今天 → 三维地球 → 初始状态 → 外力参数,继承入口条件,本机导入日月、光压和阻力参数,静态登记，未上机验收,DutyDynamicsButton,DutyPrecisionSettings.swift:283
+DutyPrecisionImport,页面,值班 → 今天 → 三维地球 → 初始状态 → 外力参数 → DutyPrecisionImport,内外部角色分支,复用列表或卡片样式,静态登记，未上机验收,DutyPrecisionImport,DutyPrecisionSettings.swift:22
+choosing,导入,值班 → 今天 → 三维地球 → 初始状态 → 外力参数 → DutyPrecisionImport → choosing,内外部角色分支,入口登记,静态登记，未上机验收,DutyPrecisionImport,DutyPrecisionSettings.swift:84
+访问 IERS 官方数据中心,确认面板,值班 → 今天 → 三维地球 → 初始状态 → 外力参数 → DutyPrecisionImport → 访问 IERS 官方数据中心,内外部角色分支,入口登记,静态登记，未上机验收,DutyPrecisionImport,DutyPrecisionSettings.swift:71
+open,面板,值班 → 今天 → 三维地球 → 初始状态 → 外力参数 → open,继承入口条件,入口登记,静态登记，未上机验收,DutyDynamicsButton,DutyPrecisionSettings.swift:296
 卫星与轨道,页面,值班 → 今天 → 三维地球 → 卫星与轨道,继承入口条件,地图与计算独立选星，按系列、收藏、分组选择,静态登记，未上机验收,DutyOrbitPicker,DutyOrbitPicker.swift:4
 DutyOrbitStar,子视图或组件,值班 → 今天 → 三维地球 → 卫星与轨道 → DutyOrbitStar,继承入口条件,仅盘点,静态登记，未上机验收,DutyOrbitStar,DutyOrbitBookmarks.swift:59
 卫星组合,警告框,值班 → 今天 → 三维地球 → 卫星与轨道 → 卫星组合,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitPicker,DutyOrbitPicker.swift:91
@@ -889,10 +895,21 @@ DutyOrbitStar,子视图或组件,值班 → 今天 → 三维地球 → 卫星�
 暂时无法计算,警告框,值班 → 今天 → 三维地球 → 双向过境查询 → 暂时无法计算,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeSearch,DutyGlobeSearch.swift:130
 菜单,菜单,值班 → 今天 → 三维地球 → 双向过境查询 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeSearch,DutyGlobeSearch.swift:212
 吉林一号,页内状态,值班 → 今天 → 三维地球 → 吉林一号,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
-吉林一号与两行根数,页面,值班 → 今天 → 三维地球 → 吉林一号与两行根数,继承入口条件,主备公开目录、两行码和 OMM、本机缓存、SGP4 预报,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:5
-detail,面板,值班 → 今天 → 三维地球 → 吉林一号与两行根数 → detail,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:96
-importing,导入,值班 → 今天 → 三维地球 → 吉林一号与两行根数 → importing,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:89
-根数未载入,警告框,值班 → 今天 → 三维地球 → 吉林一号与两行根数 → 根数未载入,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:93
+吉林一号星座中心 → 全球覆盖与重访,页面,值班 → 今天 → 三维地球 → 吉林一号星座中心 → 全球覆盖与重访,继承入口条件,离轴阈值、网格采样与导出,静态登记，未上机验收,DutyJilinHeatmap,DutyJilinHeatmap.swift:4
+吉林一号星座中心 → 卫星档案,页面,值班 → 今天 → 三维地球 → 吉林一号星座中心 → 卫星档案,继承入口条件,星间位置、最近过境、历史根数与已存对账,静态登记，未上机验收,DutyJilinProfile,DutyJilinCenter.swift:105
+历元变化 · … 期,展开面板,值班 → 今天 → 三维地球 → 吉林一号星座中心 → 卫星档案 → 历元变化 · … 期,继承入口条件,入口登记,静态登记，未上机验收,DutyJilinProfile,DutyJilinCenter.swift:154
+批量对账或卫星档案 → 历史,面板,值班 → 今天 → 三维地球 → 吉林一号星座中心 → 卫星档案 → 批量对账或卫星档案 → 历史,继承入口条件,入口登记,静态登记，未上机验收,DutyJilinProfile,DutyJilinCenter.swift:165
+相对位置 · … 颗,导航,值班 → 今天 → 三维地球 → 吉林一号星座中心 → 卫星档案 → 相对位置 · … 颗,继承入口条件,入口登记,静态登记，未上机验收,DutyJilinProfile,DutyJilinCenter.swift:174
+吉林一号星座中心 → 概览,页面,值班 → 今天 → 三维地球 → 吉林一号星座中心 → 概览,继承入口条件,星下点与估计轨道组,静态登记，未上机验收,DutyJilinHeader,DutyJilinCenter.swift:68
+吉林一号星座中心 → 筛选,页面,值班 → 今天 → 三维地球 → 吉林一号星座中心 → 筛选,继承入口条件,系列、轨道组、可用性、排序,静态登记，未上机验收,DutyJilinFilterBar,DutyJilinCenter.swift:26
+filter,菜单,值班 → 今天 → 三维地球 → 吉林一号星座中心 → 筛选 → filter,继承入口条件,入口登记,静态登记，未上机验收,DutyJilinFilterBar,DutyJilinCenter.swift:50
+全部系列,菜单,值班 → 今天 → 三维地球 → 吉林一号星座中心 → 筛选 → 全部系列,继承入口条件,入口登记,静态登记，未上机验收,DutyJilinFilterBar,DutyJilinCenter.swift:33
+吉林一号星座中心与两行根数,页面,值班 → 今天 → 三维地球 → 吉林一号星座中心与两行根数,继承入口条件,主备公开目录、历史快照、两行码和 OMM、本机缓存、SGP4 预报,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:5
+detail,面板,值班 → 今天 → 三维地球 → 吉林一号星座中心与两行根数 → detail,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:136
+importing,导入,值班 → 今天 → 三维地球 → 吉林一号星座中心与两行根数 → importing,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:126
+showingCoverage,面板,值班 → 今天 → 三维地球 → 吉林一号星座中心与两行根数 → showingCoverage,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:133
+本机 CSV 表头,展开面板,值班 → 今天 → 三维地球 → 吉林一号星座中心与两行根数 → 本机 CSV 表头,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:275
+根数未载入,警告框,值班 → 今天 → 三维地球 → 吉林一号星座中心与两行根数 → 根数未载入,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitCatalog,DutyOrbitCatalog.swift:130
 站点设置,页面,值班 → 今天 → 三维地球 → 圈次核对 → 站点设置,继承入口条件,手选别名和分方位遮挡角,静态登记，未上机验收,DutyOrbitAuditEditor,DutyOrbitAuditView.swift:282
 详情,页面,值班 → 今天 → 三维地球 → 圈次核对 → 详情,继承入口条件,对齐计划和几何时间段，跳转回看,静态登记，未上机验收,DutyOrbitAuditDetail,DutyOrbitAuditView.swift:141
 AuditTimeline,子视图或组件,值班 → 今天 → 三维地球 → 圈次核对 → 详情 → AuditTimeline,继承入口条件,仅盘点,静态登记，未上机验收,AuditTimeline,DutyOrbitAuditView.swift:247
@@ -900,63 +917,98 @@ AuditTimeline,子视图或组件,值班 → 今天 → 三维地球 → 圈次�
 地固系 OEM,页内状态,值班 → 今天 → 三维地球 → 地固系 OEM,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 地图分级地名,页内状态,值班 → 今天 → 三维地球 → 地图分级地名,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 地图授权,页内状态,值班 → 今天 → 三维地球 → 地图授权,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
-地图测量,页面,值班 → 今天 → 三维地球 → 地图测量,继承入口条件,量距、方位、闭合面积和区域成像入口,静态登记，未上机验收,DutyOrbitSurveyTools,DutyOrbitInspector.swift:91
+地图测量,页面,值班 → 今天 → 三维地球 → 地图测量,继承入口条件,量距、方位、闭合面积和区域成像入口,静态登记，未上机验收,DutyOrbitSurveyTools,DutyOrbitInspector.swift:130
+地球 → 当前星位,页面,值班 → 今天 → 三维地球 → 地球 → 当前星位,继承入口条件,方向、地影与地速，未知分量保留缺失,静态登记，未上机验收,DutyWorldHUD,DutyWorldHUD.swift:25
 地球选点,页内状态,值班 → 今天 → 三维地球 → 地球选点,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
+外力参数 → 格式,页面,值班 → 今天 → 三维地球 → 外力参数 → 格式,继承入口条件,坐标系、时序和必需字段说明,静态登记，未上机验收,DutyDynamicsFormat,DutyPrecisionSettings.swift:315
+大气阻力,展开面板,值班 → 今天 → 三维地球 → 外力参数 → 格式 → 大气阻力,继承入口条件,入口登记,静态登记，未上机验收,DutyDynamicsFormat,DutyPrecisionSettings.swift:327
+太阳光压,展开面板,值班 → 今天 → 三维地球 → 外力参数 → 格式 → 太阳光压,继承入口条件,入口登记,静态登记，未上机验收,DutyDynamicsFormat,DutyPrecisionSettings.swift:324
+日月引力,展开面板,值班 → 今天 → 三维地球 → 外力参数 → 格式 → 日月引力,继承入口条件,入口登记,静态登记，未上机验收,DutyDynamicsFormat,DutyPrecisionSettings.swift:320
 多星多站,页内状态,值班 → 今天 → 三维地球 → 多星多站,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 天空视图,页面,值班 → 今天 → 三维地球 → 天空视图,继承入口条件,真北方位、仰角、门限、24 小时过境与峰值回看,静态登记，未上机验收,DutySkyView,DutySkyView.swift:5
 searching,面板,值班 → 今天 → 三维地球 → 天空视图 → searching,继承入口条件,入口登记,静态登记，未上机验收,DutySkyView,DutySkyView.swift:66
 菜单,菜单,值班 → 今天 → 三维地球 → 天空视图 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,DutySkyView,DutySkyView.swift:79
 实景地图,页面,值班 → 今天 → 三维地球 → 实景地图,继承入口条件,同意后加载 Apple 地图，长按选点、星下点跟随和一公里视图,静态登记，未上机验收,DutyGlobeMap,DutyGlobeMap.swift:6
-Surface,子视图或组件,值班 → 今天 → 三维地球 → 实景地图 → Surface,继承入口条件,仅盘点,静态登记，未上机验收,Surface,DutyGlobeMap.swift:166
-街道,菜单,值班 → 今天 → 三维地球 → 实景地图 → 街道,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeMap,DutyGlobeMap.swift:67
+Surface,子视图或组件,值班 → 今天 → 三维地球 → 实景地图 → Surface,继承入口条件,仅盘点,静态登记，未上机验收,Surface,DutyGlobeMap.swift:169
+街道,菜单,值班 → 今天 → 三维地球 → 实景地图 → 街道,继承入口条件,入口登记,静态登记，未上机验收,DutyGlobeMap,DutyGlobeMap.swift:68
+对账结果 → 残差,页面,值班 → 今天 → 三维地球 → 对账结果 → 残差,继承入口条件,地固分量、轨道方向、按圈或时段分析,静态登记，未上机验收,DutySTKTraceView,DutySTKResults.swift:170
 常用地点,页内状态,值班 → 今天 → 三维地球 → 常用地点,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 底图重试,页内状态,值班 → 今天 → 三维地球 → 底图重试,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
-成像分析,页面,值班 → 今天 → 三维地球 → 成像分析,继承入口条件,选星和设置几何条件，今天也可直达,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:19
-ImagingAngleInput,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → ImagingAngleInput,继承入口条件,仅盘点,静态登记，未上机验收,ImagingAngleInput,DutyImagingSensorEditor.swift:165
-取消,警告框,值班 → 今天 → 三维地球 → 成像分析 → ImagingAngleInput → 取消,继承入口条件,入口登记,静态登记，未上机验收,ImagingAngleInput,DutyImagingSensorEditor.swift:190
-choosing,面板,值班 → 今天 → 三维地球 → 成像分析 → choosing,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:125
-editor,面板,值班 → 今天 → 三维地球 → 成像分析 → editor,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:120
+成像分析,页面,值班 → 今天 → 三维地球 → 成像分析,继承入口条件,选星和设置几何条件，今天也可直达,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:21
+ImagingAngleInput,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → ImagingAngleInput,继承入口条件,仅盘点,静态登记，未上机验收,ImagingAngleInput,DutyImagingSensorEditor.swift:172
+取消,警告框,值班 → 今天 → 三维地球 → 成像分析 → ImagingAngleInput → 取消,继承入口条件,入口登记,静态登记，未上机验收,ImagingAngleInput,DutyImagingSensorEditor.swift:197
+choosing,面板,值班 → 今天 → 三维地球 → 成像分析 → choosing,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:130
+editor,面板,值班 → 今天 → 三维地球 → 成像分析 → editor,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:125
 成像分析 → 云量 → 区域与条带气象,页面,值班 → 今天 → 三维地球 → 成像分析 → 云量 → 区域与条带气象,继承入口条件,按边界筛选本地格点，独立标明时次和来源,静态登记，未上机验收,DutyWeatherGridView,DutyWeatherGridView.swift:5
-CSV 格式,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 云量 → 区域与条带气象 → CSV 格式,继承入口条件,入口登记,静态登记，未上机验收,DutyWeatherGridView,DutyWeatherGridView.swift:61
-GridCloudChart,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 云量 → 区域与条带气象 → GridCloudChart,继承入口条件,仅盘点,静态登记，未上机验收,GridCloudChart,DutyWeatherGridView.swift:122
-picking,导入,值班 → 今天 → 三维地球 → 成像分析 → 云量 → 区域与条带气象 → picking,继承入口条件,入口登记,静态登记，未上机验收,DutyWeatherGridView,DutyWeatherGridView.swift:69
+CSV 格式,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 云量 → 区域与条带气象 → CSV 格式,继承入口条件,入口登记,静态登记，未上机验收,DutyWeatherGridView,DutyWeatherGridView.swift:64
+GridCloudChart,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 云量 → 区域与条带气象 → GridCloudChart,继承入口条件,仅盘点,静态登记，未上机验收,GridCloudChart,DutyWeatherGridView.swift:153
+picking,导入,值班 → 今天 → 三维地球 → 成像分析 → 云量 → 区域与条带气象 → picking,继承入口条件,入口登记,静态登记，未上机验收,DutyWeatherGridView,DutyWeatherGridView.swift:73
+成像分析 → 地形剖面,页面,值班 → 今天 → 三维地球 → 成像分析 → 地形剖面,继承入口条件,视线高度与地形采样,静态登记，未上机验收,ImagingTerrainSection,DutyImagingEvidence.swift:94
 成像分析 → 导出全部,页面,值班 → 今天 → 三维地球 → 成像分析 → 导出全部,继承入口条件,报告、明细和地图图层，仅用户主动保存,静态登记，未上机验收,DutyReportExport,DutyOrbitExport.swift:112
 成像分析 → 成像几何,页面,值班 → 今天 → 三维地球 → 成像分析 → 成像几何,继承入口条件,左右侧摆、离轴、太阳角、斜距、云量和时间回放,静态登记，未上机验收,DutyImagingDetail,DutyImagingDetail.swift:4
-ImagingProjection,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 成像几何 → ImagingProjection,继承入口条件,仅盘点,静态登记，未上机验收,ImagingProjection,DutyImagingDetail.swift:274
-ImagingRollCurve,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 成像几何 → ImagingRollCurve,继承入口条件,仅盘点,静态登记，未上机验收,ImagingRollCurve,DutyImagingDetail.swift:343
-weather,面板,值班 → 今天 → 三维地球 → 成像分析 → 成像几何 → weather,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingDetail,DutyImagingDetail.swift:83
-成像分析 → 载荷与指向,面板,值班 → 今天 → 三维地球 → 成像分析 → 成像分析 → 载荷与指向,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:126
-成像分析 → 成像窗口对账,页面,值班 → 今天 → 三维地球 → 成像分析 → 成像窗口对账,继承入口条件,按卫星与目标比对窗口、时刻和角度,静态登记，未上机验收,DutyImagingAuditButton,DutyPrecisionCenter.swift:151
-open,面板,值班 → 今天 → 三维地球 → 成像分析 → 成像窗口对账 → open,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingAuditButton,DutyPrecisionCenter.swift:160
-成像分析 → 时刻回放,页面,值班 → 今天 → 三维地球 → 成像分析 → 时刻回放,继承入口条件,联动播放、逐时刻角度与投影,静态登记，未上机验收,DutyOrbitReplayControls,DutyOrbitInspector.swift:142
-…×,菜单,值班 → 今天 → 三维地球 → 成像分析 → 时刻回放 → …×,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitReplayControls,DutyOrbitInspector.swift:205
-时长与地面采样距离,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 时长与地面采样距离,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:294
+ImagingProjection,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 成像几何 → ImagingProjection,继承入口条件,仅盘点,静态登记，未上机验收,ImagingProjection,DutyImagingDetail.swift:275
+ImagingRollCurve,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 成像几何 → ImagingRollCurve,继承入口条件,仅盘点,静态登记，未上机验收,ImagingRollCurve,DutyImagingDetail.swift:344
+weather,面板,值班 → 今天 → 三维地球 → 成像分析 → 成像几何 → weather,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingDetail,DutyImagingDetail.swift:84
+成像分析 → 成像几何 → 数据核验,页面,值班 → 今天 → 三维地球 → 成像分析 → 成像几何 → 数据核验,继承入口条件,地形与姿态核验状态,静态登记，未上机验收,ImagingEvidence,DutyImagingEvidence.swift:39
+成像分析 → 载荷与指向,面板,值班 → 今天 → 三维地球 → 成像分析 → 成像分析 → 载荷与指向,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:131
+成像分析 → 成像窗口对账,页面,值班 → 今天 → 三维地球 → 成像分析 → 成像窗口对账,继承入口条件,按卫星与目标比对窗口、时刻和角度,静态登记，未上机验收,DutyImagingAuditButton,DutyPrecisionCenter.swift:161
+精度中心或成像分析 → 批量对账,面板,值班 → 今天 → 三维地球 → 成像分析 → 成像窗口对账 → 精度中心或成像分析 → 批量对账,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingAuditButton,DutyPrecisionCenter.swift:171
+精度中心或成像分析 → 批量对账,面板,值班 → 今天 → 三维地球 → 成像分析 → 成像窗口对账 → 精度中心或成像分析 → 批量对账,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingAuditButton,DutyPrecisionCenter.swift:184
+成像分析 → 时刻回放,页面,值班 → 今天 → 三维地球 → 成像分析 → 时刻回放,继承入口条件,联动播放、逐时刻角度与投影,静态登记，未上机验收,DutyOrbitReplayControls,DutyOrbitInspector.swift:181
+…×,菜单,值班 → 今天 → 三维地球 → 成像分析 → 时刻回放 → …×,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitReplayControls,DutyOrbitInspector.swift:246
+时长与地面采样距离,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 时长与地面采样距离,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingView,DutyImagingView.swift:320
 成像分析 → 目标,页面,值班 → 今天 → 三维地球 → 成像分析 → 目标,继承入口条件,多点和区域、CSV、GeoJSON、KML、KMZ 与手动录入,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:6
-ImagingDrawingMap,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 目标 → ImagingDrawingMap,继承入口条件,仅盘点,静态登记，未上机验收,ImagingDrawingMap,DutyImagingTargets.swift:313
-importing,导入,值班 → 今天 → 三维地球 → 成像分析 → 目标 → importing,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:92
-openPlaces,面板,值班 → 今天 → 三维地球 → 成像分析 → 目标 → openPlaces,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:87
-启用卫星地图选点？,警告框,值班 → 今天 → 三维地球 → 成像分析 → 目标 → 启用卫星地图选点？,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:78
-网格文件格式,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 目标 → 网格文件格式,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:185
-菜单,菜单,值班 → 今天 → 三维地球 → 成像分析 → 目标 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:125
-请核对目标,警告框,值班 → 今天 → 三维地球 → 成像分析 → 目标 → 请核对目标,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:84
+ImagingDrawingMap,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 目标 → ImagingDrawingMap,继承入口条件,仅盘点,静态登记，未上机验收,ImagingDrawingMap,DutyImagingTargets.swift:336
+importing,导入,值班 → 今天 → 三维地球 → 成像分析 → 目标 → importing,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:98
+openPlaces,面板,值班 → 今天 → 三维地球 → 成像分析 → 目标 → openPlaces,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:93
+启用卫星地图选点？,警告框,值班 → 今天 → 三维地球 → 成像分析 → 目标 → 启用卫星地图选点？,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:84
+网格文件格式,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 目标 → 网格文件格式,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:198
+菜单,菜单,值班 → 今天 → 三维地球 → 成像分析 → 目标 → 菜单,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:138
+请核对目标,警告框,值班 → 今天 → 三维地球 → 成像分析 → 目标 → 请核对目标,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingTargets,DutyImagingTargets.swift:90
+成像分析 → 目标方位,页面,值班 → 今天 → 三维地球 → 成像分析 → 目标方位,继承入口条件,几何方向与角度,静态登记，未上机验收,ImagingPinCompass,DutyImagingEvidence.swift:5
 成像分析 → 结果,页面,值班 → 今天 → 三维地球 → 成像分析 → 结果,继承入口条件,连续窗口、筛选、重访和联合覆盖估计,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:4
-0,导航目标,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 0,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:70
-ImagingIntervalChart,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → ImagingIntervalChart,继承入口条件,仅盘点,静态登记，未上机验收,ImagingIntervalChart,DutyImagingResults.swift:201
+0,导航目标,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 0,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:82
+ImagingIntervalChart,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → ImagingIntervalChart,继承入口条件,仅盘点,静态登记，未上机验收,ImagingIntervalChart,DutyImagingResults.swift:213
+ImagingRouteSummary,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → ImagingRouteSummary,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,ImagingRouteSummary,DutyImagingComparison.swift:148
+comparing,面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → comparing,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:79
 成像分析 → 结果 → 区域覆盖,页面,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖,继承入口条件,联合覆盖、重复区域及各窗口贡献,静态登记，未上机验收,ImagingRegionSummary,DutyImagingCoverageView.swift:5
-ImagingCoveragePlot,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → ImagingCoveragePlot,继承入口条件,仅盘点,静态登记，未上机验收,ImagingCoveragePlot,DutyImagingCoverageView.swift:74
-ImagingPlot,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → ImagingCoveragePlot → ImagingPlot,继承入口条件,仅盘点,静态登记，未上机验收,ImagingPlot,DutyImagingCoverageView.swift:94
-ImagingTargetPlot,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → ImagingTargetPlot,继承入口条件,仅盘点,静态登记，未上机验收,ImagingTargetPlot,DutyImagingCoverageView.swift:86
-各星新增覆盖,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → 各星新增覆盖,继承入口条件,入口登记,静态登记，未上机验收,ImagingRegionSummary,DutyImagingCoverageView.swift:36
-核对星历覆盖,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 核对星历覆盖,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:56
-联合重访,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 联合重访,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:93
-过境筛选明细,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 过境筛选明细,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:102
-成像分析 → 载荷与指向,页面,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向,继承入口条件,共用与分星参数、推扫与采样估算,静态登记，未上机验收,DutyImagingSensorEditor,DutyImagingSensorEditor.swift:14
-selected,面板,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向 → selected,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingSensorEditor,DutyImagingSensorEditor.swift:49
-成像分析 → 载荷与指向 → 传感器,页面,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向 → 传感器,继承入口条件,填写可用参数，未填写的保持未知,静态登记，未上机验收,InstrumentValues,DutyImagingSensorEditor.swift:87
-请核对参数,警告框,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向 → 传感器 → 请核对参数,继承入口条件,入口登记,静态登记，未上机验收,InstrumentValues,DutyImagingSensorEditor.swift:137
-成像分析 → 选星,页面,值班 → 今天 → 三维地球 → 成像分析 → 选星,继承入口条件,设置参与计算的卫星,静态登记，未上机验收,DutyImagingFleet,DutyImagingView.swift:370
+ImagingCoveragePlot,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → ImagingCoveragePlot,继承入口条件,仅盘点,静态登记，未上机验收,ImagingCoveragePlot,DutyImagingCoverageView.swift:164
+查看此处已覆盖的景,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → ImagingCoveragePlot → 查看此处已覆盖的景,继承入口条件,入口登记,静态登记，未上机验收,ImagingCoveragePlot,DutyImagingCoverageView.swift:233
+ImagingSceneLink,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → ImagingSceneLink,继承入口条件,仅盘点,静态登记，未上机验收,ImagingSceneLink,DutyImagingCoverageView.swift:146
+ImagingTargetPlot,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → ImagingTargetPlot,继承入口条件,仅盘点,静态登记，未上机验收,ImagingTargetPlot,DutyImagingCoverageView.swift:93
+ImagingPlot,子视图或组件,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → ImagingTargetPlot → ImagingPlot,继承入口条件,仅盘点,静态登记，未上机验收,ImagingPlot,DutyImagingCoverageView.swift:101
+各星新增覆盖,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → 各星新增覆盖,继承入口条件,入口登记,静态登记，未上机验收,ImagingRegionSummary,DutyImagingCoverageView.swift:50
+展开面板,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 区域覆盖 → 展开面板,继承入口条件,入口登记,静态登记，未上机验收,ImagingRegionSummary,DutyImagingCoverageView.swift:38
+机会对比,页面,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 机会对比,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,ImagingComparison,DutyImagingComparison.swift:5
+left,导航,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 机会对比 → left,继承入口条件,入口登记,静态登记，未上机验收,ImagingComparison,DutyImagingComparison.swift:101
+选择机会,页面,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 机会对比 → 选择机会,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,ImagingChoiceList,DutyImagingComparison.swift:119
+核对星历覆盖,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 核对星历覆盖,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:65
+联合重访,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 联合重访,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:105
+过境筛选明细,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 结果 → 过境筛选明细,继承入口条件,入口登记,静态登记，未上机验收,DutyImagingResults,DutyImagingResults.swift:114
+成像分析 → 载荷与指向,页面,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向,内外部角色分支,共用与分星参数、推扫与采样估算,静态登记，未上机验收,DutyImagingSensorEditor,DutyImagingSensorEditor.swift:15
+selected,面板,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向 → selected,内外部角色分支,入口登记,静态登记，未上机验收,DutyImagingSensorEditor,DutyImagingSensorEditor.swift:56
+成像分析 → 载荷与指向 → 传感器,页面,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向 → 传感器,继承入口条件,填写可用参数，未填写的保持未知,静态登记，未上机验收,InstrumentValues,DutyImagingSensorEditor.swift:94
+请核对参数,警告框,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向 → 传感器 → 请核对参数,继承入口条件,入口登记,静态登记，未上机验收,InstrumentValues,DutyImagingSensorEditor.swift:144
+成像分析 → 载荷与指向 → 导入姿态,页面,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向 → 导入姿态,内外部角色分支,本机光轴或四元数采样,静态登记，未上机验收,ImagingAttitudeImport,DutyImagingSensorEditor.swift:208
+importing,导入,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向 → 导入姿态 → importing,内外部角色分支,入口登记,静态登记，未上机验收,ImagingAttitudeImport,DutyImagingSensorEditor.swift:236
+文件规范,展开面板,值班 → 今天 → 三维地球 → 成像分析 → 载荷与指向 → 导入姿态 → 文件规范,内外部角色分支,入口登记,静态登记，未上机验收,ImagingAttitudeImport,DutyImagingSensorEditor.swift:228
+成像分析 → 选星,页面,值班 → 今天 → 三维地球 → 成像分析 → 选星,继承入口条件,设置参与计算的卫星,静态登记，未上机验收,DutyImagingFleet,DutyImagingView.swift:400
+成像回放 → 导出视频,页面,值班 → 今天 → 三维地球 → 成像回放 → 导出视频,内外部角色分支,本机静音轨迹片段与缺口保护,静态登记，未上机验收,DutyWorldMovieView,DutyWorldMovie.swift:15
+saving,导出,值班 → 今天 → 三维地球 → 成像回放 → 导出视频 → saving,内外部角色分支,入口登记,静态登记，未上机验收,DutyWorldMovieView,DutyWorldMovie.swift:66
 手输六根数,页内状态,值班 → 今天 → 三维地球 → 手输六根数,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 手输六根数,页面,值班 → 今天 → 三维地球 → 手输六根数,继承入口条件,六根数或惯性系位置速度、UTC 历元、参考系及传播方式,静态登记，未上机验收,DutyOrbitElements,DutyOrbitElements.swift:4
+批量对账 → 增加地面点,页面,值班 → 今天 → 三维地球 → 批量对账 → 增加地面点,继承入口条件,手填 WGS84 坐标,静态登记，未上机验收,BatchSiteEditor,DutySTKBatchView.swift:263
+批量对账 → 对象,页面,值班 → 今天 → 三维地球 → 批量对账 → 对象,继承入口条件,卫星、目标与侧摆方向对应,静态登记，未上机验收,DutyAuditPair,DutySTKBatchView.swift:229
+未参与的列,展开面板,值班 → 今天 → 三维地球 → 批量对账 → 对象 → 未参与的列,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditPair,DutySTKBatchView.swift:235
+批量对账 → 批次结果,页面,值班 → 今天 → 三维地球 → 批量对账 → 批次结果,继承入口条件,逐对象、超差、缺口和导出,静态登记，未上机验收,DutySTKBatchResult,DutySTKResults.swift:108
+OrbitSave,子视图或组件,值班 → 今天 → 三维地球 → 批量对账 → 批次结果 → OrbitSave,内外部角色分支,仅盘点,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:13
+writing,导出,值班 → 今天 → 三维地球 → 批量对账 → 批次结果 → OrbitSave → writing,内外部角色分支,入口登记,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:41
+导出文件,警告框,值班 → 今天 → 三维地球 → 批量对账 → 批次结果 → OrbitSave → 导出文件,内外部角色分支,入口登记,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:46
+菜单,菜单,值班 → 今天 → 三维地球 → 批量对账 → 批次结果 → OrbitSave → 菜单,内外部角色分支,入口登记,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:32
+selected,面板,值班 → 今天 → 三维地球 → 批量对账 → 批次结果 → selected,继承入口条件,入口登记,静态登记，未上机验收,DutySTKBatchResult,DutySTKResults.swift:163
+批量对账或卫星档案 → 历史,页面,值班 → 今天 → 三维地球 → 批量对账或卫星档案 → 历史,继承入口条件,账户隔离、主动保存脱敏汇总和删除,静态登记，未上机验收,DutyAuditArchiveView,DutySTKResults.swift:44
+… · …/… 超差,展开面板,值班 → 今天 → 三维地球 → 批量对账或卫星档案 → 历史 → … · …/… 超差,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditArchiveView,DutySTKResults.swift:60
+删除这条核对摘要？,警告框,值班 → 今天 → 三维地球 → 批量对账或卫星档案 → 历史 → 删除这条核对摘要？,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditArchiveView,DutySTKResults.swift:87
 数传计划定位,页内状态,值班 → 今天 → 三维地球 → 数传计划定位,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 整批核对过境窗口,页面,值班 → 今天 → 三维地球 → 整批核对过境窗口,继承入口条件,本机局部核对窗口，不回写计划或首页,静态登记，未上机验收,DutyOrbitAuditView,DutyOrbitAuditView.swift:27
 全部 …,菜单,值班 → 今天 → 三维地球 → 整批核对过境窗口 → 全部 …,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitAuditView,DutyOrbitAuditView.swift:98
@@ -965,6 +1017,8 @@ selected,面板,值班 → 今天 → 三维地球 → 成像分析 → 载荷�
 时间轴与可见圈,页内状态,值班 → 今天 → 三维地球 → 时间轴与可见圈,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 星下点轨迹,页面,值班 → 今天 → 三维地球 → 星下点轨迹,继承入口条件,采样经纬度、星高和跳转,静态登记，未上机验收,DutyOrbitSamples,DutyGlobeImport.swift:180
 星历导入及错误,页内状态,值班 → 今天 → 三维地球 → 星历导入及错误,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
+本机地形 → 三维地形,页面,值班 → 今天 → 三维地球 → 本机地形 → 三维地形,继承入口条件,高程网格局部显示,静态登记，未上机验收,DutyWorldRelief,DutyWorldRelief.swift:82
+DutyWorldMesh,子视图或组件,值班 → 今天 → 三维地球 → 本机地形 → 三维地形 → DutyWorldMesh,继承入口条件,仅盘点,静态登记，未上机验收,DutyWorldMesh,DutyWorldRelief.swift:118
 本机星历与地面站,页内状态,值班 → 今天 → 三维地球 → 本机星历与地面站,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 查找地名,页面,值班 → 今天 → 三维地球 → 查找地名,继承入口条件,离线地名查询，主动选择后使用 Apple 地图检索,静态登记，未上机验收,DutyGlobePlaces,DutyGlobePlaces.swift:67
 模拟数据,页内状态,值班 → 今天 → 三维地球 → 模拟数据,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
@@ -973,34 +1027,43 @@ CloudPointContent,子视图或组件,值班 → 今天 → 三维地球 → 点�
 成像分析 → 云量 → 区域与条带气象,导航,值班 → 今天 → 三维地球 → 点位云量 → CloudPointContent → 成像分析 → 云量 → 区域与条带气象,内外部角色分支,入口登记,静态登记，未上机验收,CloudPointContent,DutyCloudCoverPanel.swift:70
 粘贴星历,页面,值班 → 今天 → 三维地球 → 粘贴星历,继承入口条件,限本机按 CSV 或地固系 OEM 格式读取,静态登记，未上机验收,DutyOrbitPaste,DutyGlobeImport.swift:126
 精度中心,页面,值班 → 今天 → 三维地球 → 精度中心,继承入口条件,检查数据质量、缺口、坐标与传播方法，模拟轨道禁用对账,静态登记，未上机验收,DutyPrecisionCenter,DutyPrecisionCenter.swift:7
-DutyAuditGuide,子视图或组件,值班 → 今天 → 三维地球 → 精度中心 → DutyAuditGuide,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyAuditGuide,DutyPrecisionCenter.swift:133
-如何从 STK 导出,展开面板,值班 → 今天 → 三维地球 → 精度中心 → DutyAuditGuide → 如何从 STK 导出,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditGuide,DutyPrecisionCenter.swift:135
-精度中心 → STK 对账或轨道对比,页面,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比,继承入口条件,本机读取单对象报告和参照星历，核对方向与时段,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:171
-0,面板,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比 → 0,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:247
-picking,导入,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比 → picking,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:243
+DutyAuditGuide,子视图或组件,值班 → 今天 → 三维地球 → 精度中心 → DutyAuditGuide,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyAuditGuide,DutyPrecisionCenter.swift:143
+如何从 STK 导出,展开面板,值班 → 今天 → 三维地球 → 精度中心 → DutyAuditGuide → 如何从 STK 导出,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditGuide,DutyPrecisionCenter.swift:145
+精度中心 → STK 对账或轨道对比,页面,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比,继承入口条件,本机读取单对象报告和参照星历，核对方向与时段,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:192
+0,面板,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比 → 0,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:268
+picking,导入,值班 → 今天 → 三维地球 → 精度中心 → STK 对账或轨道对比 → picking,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditDesk,DutyPrecisionCenter.swift:264
 精度中心 → 对账结果,页面,值班 → 今天 → 三维地球 → 精度中心 → 对账结果,继承入口条件,漏报、多报、超差、逐行残差、分项统计与报告,静态登记，未上机验收,DutyAuditSummary,DutyOrbitExport.swift:182
-OrbitSave,子视图或组件,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → OrbitSave,内外部角色分支,仅盘点,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:13
-writing,导出,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → OrbitSave → writing,内外部角色分支,入口登记,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:41
-导出文件,警告框,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → OrbitSave → 导出文件,内外部角色分支,入口登记,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:46
-菜单,菜单,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → OrbitSave → 菜单,内外部角色分支,入口登记,静态登记，未上机验收,OrbitSave,DutyOrbitExport.swift:32
-对账条件,展开面板,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → 对账条件,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditSummary,DutyOrbitExport.swift:200
-展开面板,展开面板,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → 展开面板,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditSummary,DutyOrbitExport.swift:226
-本地,展开面板,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → 本地,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditSummary,DutyOrbitExport.swift:243
+对账条件,展开面板,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → 对账条件,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditSummary,DutyOrbitExport.swift:206
+对账结果 → 残差,导航,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → 对账结果 → 残差,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditSummary,DutyOrbitExport.swift:198
+展开面板,展开面板,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → 展开面板,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditSummary,DutyOrbitExport.swift:232
+报告圈次 …,展开面板,值班 → 今天 → 三维地球 → 精度中心 → 对账结果 → 报告圈次 …,继承入口条件,入口登记,静态登记，未上机验收,DutyAuditSummary,DutyOrbitExport.swift:249
 精度中心 → 导出星历,页面,值班 → 今天 → 三维地球 → 精度中心 → 导出星历,继承入口条件,按本机采样导出地固系 CSV 或 OEM,静态登记，未上机验收,DutyOrbitExport,DutyOrbitExport.swift:79
 导出星历,展开面板,值班 → 今天 → 三维地球 → 精度中心 → 导出星历 → 导出星历,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitExport,DutyOrbitExport.swift:85
-精度中心 → 轨道质量,页面,值班 → 今天 → 三维地球 → 精度中心 → 轨道质量,继承入口条件,采样间隔与状态分量,静态登记，未上机验收,DutyTrackHealth,DutyPrecisionCenter.swift:107
+精度中心或成像分析 → 批量对账,面板,值班 → 今天 → 三维地球 → 精度中心 → 精度中心或成像分析 → 批量对账,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionCenter,DutyPrecisionCenter.swift:60
+精度中心 → 轨道质量,页面,值班 → 今天 → 三维地球 → 精度中心 → 轨道质量,继承入口条件,采样间隔与状态分量,静态登记，未上机验收,DutyTrackHealth,DutyPrecisionCenter.swift:117
+精度中心或成像分析 → 批量对账,页面,值班 → 今天 → 三维地球 → 精度中心或成像分析 → 批量对账,内外部角色分支,多星多目标多份报告按列匹配，歧义需确认,静态登记，未上机验收,DutySTKBatchView,DutySTKBatchView.swift:7
+output,面板,值班 → 今天 → 三维地球 → 精度中心或成像分析 → 批量对账 → output,内外部角色分支,入口登记,静态登记，未上机验收,DutySTKBatchView,DutySTKBatchView.swift:70
+picking,导入,值班 → 今天 → 三维地球 → 精度中心或成像分析 → 批量对账 → picking,内外部角色分支,入口登记,静态登记，未上机验收,DutySTKBatchView,DutySTKBatchView.swift:54
+批量对账 → 增加地面点,面板,值班 → 今天 → 三维地球 → 精度中心或成像分析 → 批量对账 → 批量对账 → 增加地面点,内外部角色分支,入口登记,静态登记，未上机验收,DutySTKBatchView,DutySTKBatchView.swift:60
+批量对账或卫星档案 → 历史,面板,值班 → 今天 → 三维地球 → 精度中心或成像分析 → 批量对账 → 批量对账或卫星档案 → 历史,内外部角色分支,入口登记,静态登记，未上机验收,DutySTKBatchView,DutySTKBatchView.swift:69
+批量核对,警告框,值班 → 今天 → 三维地球 → 精度中心或成像分析 → 批量对账 → 批量核对,内外部角色分支,入口登记,静态登记，未上机验收,DutySTKBatchView,DutySTKBatchView.swift:71
 结果回看,页内状态,值班 → 今天 → 三维地球 → 结果回看,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 视角与图层,页面,值班 → 今天 → 三维地球 → 视角与图层,继承入口条件,相机、经纬网、晨昏线、站点和成像区域,静态登记，未上机验收,DutyOrbitLayerSheet,DutyOrbitInspector.swift:4
-轨道数据与站点 → 地球定向,页面,值班 → 今天 → 三维地球 → 轨道数据与站点 → 地球定向,继承入口条件,按需载入本地 IERS 数据，核对覆盖时间,静态登记，未上机验收,DutyPrecisionButton,DutyPrecisionSettings.swift:92
-DutyPrecisionImport,页面,值班 → 今天 → 三维地球 → 轨道数据与站点 → 地球定向 → DutyPrecisionImport,继承入口条件,复用列表或卡片样式,静态登记，未上机验收,DutyPrecisionImport,DutyPrecisionSettings.swift:22
-choosing,导入,值班 → 今天 → 三维地球 → 轨道数据与站点 → 地球定向 → DutyPrecisionImport → choosing,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionImport,DutyPrecisionSettings.swift:60
-showing,面板,值班 → 今天 → 三维地球 → 轨道数据与站点 → 地球定向 → showing,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionButton,DutyPrecisionSettings.swift:106
-轨道时间轴,页面,值班 → 今天 → 三维地球 → 轨道时间轴,继承入口条件,分步前后调整时刻与当前过境回放,静态登记，未上机验收,DutyOrbitTimeline,DutyOrbitTimeline.swift:4
-DutyOrbitTimeRuler,子视图或组件,值班 → 今天 → 三维地球 → 轨道时间轴 → DutyOrbitTimeRuler,继承入口条件,仅盘点,静态登记，未上机验收,DutyOrbitTimeRuler,DutyOrbitTimeline.swift:111
-…×,菜单,值班 → 今天 → 三维地球 → 轨道时间轴 → …×,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitTimeline,DutyOrbitTimeline.swift:40
-轨道质量 → 计算依据,页面,值班 → 今天 → 三维地球 → 轨道质量 → 计算依据,继承入口条件,核对模型和未使用的外力,静态登记，未上机验收,DutyPrecisionDetails,DutyPrecisionSettings.swift:165
-0,展开面板,值班 → 今天 → 三维地球 → 轨道质量 → 计算依据 → 0,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionDetails,DutyPrecisionSettings.swift:172
-展开面板,展开面板,值班 → 今天 → 三维地球 → 轨道质量 → 计算依据 → 展开面板,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionDetails,DutyPrecisionSettings.swift:182
+成像回放 → 导出视频,导航,值班 → 今天 → 三维地球 → 视角与图层 → 成像回放 → 导出视频,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitLayerSheet,DutyOrbitInspector.swift:100
+视角与图层 → 本机地形,页面,值班 → 今天 → 三维地球 → 视角与图层 → 本机地形,内外部角色分支,高程网格与范围,静态登记，未上机验收,DutyWorldTerrainControls,DutyWorldRelief.swift:7
+choosing,导入,值班 → 今天 → 三维地球 → 视角与图层 → 本机地形 → choosing,内外部角色分支,入口登记,静态登记，未上机验收,DutyWorldTerrainControls,DutyWorldRelief.swift:40
+导航,导航,值班 → 今天 → 三维地球 → 视角与图层 → 本机地形 → 导航,内外部角色分支,入口登记,静态登记，未上机验收,DutyWorldTerrainControls,DutyWorldRelief.swift:19
+视角与图层 → 相机,页面,值班 → 今天 → 三维地球 → 视角与图层 → 相机,继承入口条件,几何预览与载荷参数提示,静态登记，未上机验收,DutyWorldFinder,DutyWorldHUD.swift:84
+轨道数据与站点 → 地球定向,页面,值班 → 今天 → 三维地球 → 轨道数据与站点 → 地球定向,继承入口条件,按需载入本地 IERS 数据，核对覆盖时间,静态登记，未上机验收,DutyPrecisionButton,DutyPrecisionSettings.swift:120
+showing,面板,值班 → 今天 → 三维地球 → 轨道数据与站点 → 地球定向 → showing,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionButton,DutyPrecisionSettings.swift:134
+轨道时间轴,页面,值班 → 今天 → 三维地球 → 轨道时间轴,继承入口条件,正反向播放、逐时刻与当前过境回放,静态登记，未上机验收,DutyOrbitTimeline,DutyOrbitTimeline.swift:4
+DutyOrbitTimeRuler,子视图或组件,值班 → 今天 → 三维地球 → 轨道时间轴 → DutyOrbitTimeRuler,继承入口条件,仅盘点,静态登记，未上机验收,DutyOrbitTimeRuler,DutyOrbitTimeline.swift:130
+exact,面板,值班 → 今天 → 三维地球 → 轨道时间轴 → exact,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitTimeline,DutyOrbitTimeline.swift:95
+时间与圈次,菜单,值班 → 今天 → 三维地球 → 轨道时间轴 → 时间与圈次,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitTimeline,DutyOrbitTimeline.swift:44
+轨道时间轴 → 调整时间,页面,值班 → 今天 → 三维地球 → 轨道时间轴 → 调整时间,继承入口条件,毫秒 UTC、区间内升交点与过境峰值,静态登记，未上机验收,DutyWorldTime,DutyWorldTime.swift:5
+轨道质量 → 计算依据,页面,值班 → 今天 → 三维地球 → 轨道质量 → 计算依据,继承入口条件,核对模型和未使用的外力,静态登记，未上机验收,DutyPrecisionDetails,DutyPrecisionSettings.swift:210
+0,展开面板,值班 → 今天 → 三维地球 → 轨道质量 → 计算依据 → 0,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionDetails,DutyPrecisionSettings.swift:217
+展开面板,展开面板,值班 → 今天 → 三维地球 → 轨道质量 → 计算依据 → 展开面板,继承入口条件,入口登记,静态登记，未上机验收,DutyPrecisionDetails,DutyPrecisionSettings.swift:227
 过境云量,页内状态,值班 → 今天 → 三维地球 → 过境云量,内外部角色分支,三维、二维与实景共用图层，跟飞与俯视、测量、成像回看和精度中心,静态登记，未上机验收,DutyGlobeView,DutyGlobeView.swift:6
 过境窗口,页面,值班 → 今天 → 三维地球 → 过境窗口,继承入口条件,可见范围和截断提示，按时间、仰角和峰值斜距排序回看,静态登记，未上机验收,DutyOrbitResults,DutyGlobeSearch.swift:298
 forecast,面板,值班 → 今天 → 三维地球 → 过境窗口 → forecast,继承入口条件,入口登记,静态登记，未上机验收,DutyOrbitResults,DutyGlobeSearch.swift:354
