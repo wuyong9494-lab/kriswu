@@ -141,6 +141,30 @@ def inspect(asc, app, target):
         print(json.dumps(report))
 
 
+def framework_sequence(trace):
+    """Report system call names only. Drop addresses, arguments, messages and user symbols."""
+    frames = []
+    for line in trace.splitlines()[:45]:
+        parts = line.split()
+        if len(parts) < 3 or not parts[0].isdigit():
+            continue
+        module = parts[1]
+        if module not in ("MapKit","SceneKit","VectorKit","CoreGraphics","Foundation",
+                          "CoreFoundation","QuartzCore","Metal","MetalKit","UIKitCore","CoreLocation",
+                          "GeoServices","SwiftUI","AttributeGraph","SwiftUICore","libswiftCore.dylib",
+                          "CoreText","libdispatch.dylib","CoreImage","ImageIO","ShiftReminder",
+                          "libsystem_malloc.dylib","libobjc.A.dylib","ARKit","ModelIO","libc++abi.dylib"):
+            continue
+        method = re.search(r"[-+]\[((?:MK|SCN|VK|NS|CG|CA|UI|MTL|CL|GEO)[A-Za-z0-9_]{1,65}) "
+                           r"([A-Za-z0-9_:]{1,96})\]",line)
+        if module == "ShiftReminder":
+            offset = re.search(r"\+ ([0-9]{1,9})\s*$",line)
+            frames.append("App"+("+"+offset[1] if offset else ""))
+        else:
+            frames.append(module+("."+method[1]+"."+method[2] if method else ""))
+    return frames[:30]
+
+
 def crash_summary(asc, app, number):
     """Read a bounded set of tester-submitted diagnostics. No raw log leaves the runner."""
     build = find_build(asc, app, number)
@@ -188,6 +212,20 @@ def crash_summary(asc, app, number):
                               "Array","Dictionary","objc_exception_throw") if k in trace]
         print("Crash classification: " + (", ".join(flags) or "unknown")
               + " | triggered frames: " + (", ".join(stack) or "unsymbolicated"))
+        last = re.search(r"(?im)^Last Exception Backtrace:[^\n]*\n((?:[^\n]+\n?){1,45})", log)
+        primary = re.search(r"(?im)^Thread 0(?: Crashed)?:[^\n]*\n((?:[^\n]+\n?){1,45})", log)
+        for scope, frames in [("Exception",last[1] if last else ""),("Triggered",trace),
+                              ("Main",primary[1] if primary else "")]:
+            sequence = framework_sequence(frames)
+            if sequence:
+                print(f"{scope} frameworks: " + " > ".join(sequence[:12]))
+                if len(sequence)>12:
+                    print(f"{scope} callers: " + " > ".join(sequence[12:24]))
+        categories = [k for k in ("SCNGeometry","SCNScene","SCNView","MKMapView","MKOverlay",
+                      "MKAnnotation","Metal","MapKit","SceneKit","VectorKit","ImageIO","MetalKit",
+                      "setRegion","setCamera","_assertionFailure","CoreGraphics","AGXMetal","uncaught exception",
+                      "NSException","NSAssert","Last Exception Backtrace","lastExceptionBacktrace") if k in log]
+        print("Diagnostic components (all threads): "+", ".join(categories))
 
 
 def development_inventory(asc):
