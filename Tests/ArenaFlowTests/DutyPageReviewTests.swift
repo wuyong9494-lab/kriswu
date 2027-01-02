@@ -342,10 +342,30 @@ final class DutyPageReviewTests: XCTestCase {
         recordOrbit("imaging-angles", app)
         let exposure = app.buttons["duty.exposure.expand"]
         XCTAssertTrue(exposure.waitForExistence(timeout:8))
-        if !exposure.isHittable { app.swipeUp() }
+        // iPad can report a hittable element underneath the fixed replay footer.
+        // Scroll beside the time scrubber and verify the actual tap area first.
+        let upper = app.frame.minY + 124
+        let lower = replay.frame.minY - 20
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.64))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.34))
+        for _ in 0..<6 {
+            let rect = exposure.frame
+            if !rect.isEmpty && rect.minY >= upper && rect.maxY <= lower && exposure.isHittable { break }
+            if !rect.isEmpty && rect.minY < upper {
+                to.press(forDuration: 0.05, thenDragTo: from, withVelocity: .slow, thenHoldForDuration: 0.2)
+            } else {
+                from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+        }
+        XCTAssertTrue(exposure.isHittable && exposure.frame.minY >= upper && exposure.frame.maxY <= lower,
+                      "约束按钮位置 \(exposure.frame)，回看按钮位置 \(replay.frame)")
         exposure.tap()
-        XCTAssertTrue(exposure.label.contains("收起"))
-        if exposure.frame.midY > app.frame.midY { app.swipeUp() }
+        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "收起"), object: exposure)
+        XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 6), .completed)
+        XCTAssertTrue(app.staticTexts["从点位云量页主动带回预报。"].waitForExistence(timeout: 6))
+        if exposure.frame.midY > app.frame.midY {
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         recordOrbit("imaging-timeline", app)
         replay.tap()
         let target = app.buttons["duty.orbit.fromPin"]
