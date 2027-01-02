@@ -15,7 +15,7 @@ final class DutyMapLoadTests: XCTestCase {
         }
     }
 
-    func testNoCompletionByTwelveSecondsIsNotEvidenceOfFailure() {
+    func testReachingTheProgressDeadlineIsNotEvidenceOfFailure() {
         var state = DutyMapLoad()
         XCTAssertEqual(state.phase, .starting)
         state.receive(.showProgress, for: 0)

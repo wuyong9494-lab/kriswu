@@ -61,7 +61,9 @@ final class DutyPageReviewTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        if XCUIDevice.shared.orientation != .portrait { XCUIDevice.shared.orientation = .portrait }
+        // An unattached simulator can report unknown until the app launches.
+        // Do not send a rotation request while no app scene is available.
+        if XCUIDevice.shared.orientation.isLandscape { XCUIDevice.shared.orientation = .portrait }
     }
 
     func testSwapAndRoleSpecificRulesFromSettingsDirectory() {
@@ -610,11 +612,10 @@ final class DutyPageReviewTests: XCTestCase {
         enable.tap()
         let detail = app.buttons["duty.globe.map.detail"]
         XCTAssertTrue(detail.waitForExistence(timeout: 15))
-        let loading = app.descendants(matching: .any).matching(identifier: "duty.globe.map.loading").firstMatch
-        if loading.waitForExistence(timeout: 3) {
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: loading)
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 18), .completed)
-        }
+        let layer = app.buttons["duty.globe.map.layer"]
+        XCTAssertTrue(layer.waitForExistence(timeout: 8))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "混合"), object: layer)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 18), .completed)
         recordOrbit("orbit-paris", app)
         detail.tap()
         XCTAssertTrue(app.buttons["duty.globe.map.layer"].waitForExistence(timeout: 8))
@@ -625,7 +626,8 @@ final class DutyPageReviewTests: XCTestCase {
         let blocker = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: oldWarning)
         blocker.isInverted = true
         XCTAssertEqual(XCTWaiter.wait(for: [blocker], timeout: 13), .completed)
-        XCTAssertFalse(loading.exists)
+        XCTAssertEqual(layer.value as? String, "混合")
+        XCTAssertFalse(app.staticTexts["加载底图"].exists)
         XCTAssertTrue(detail.isHittable)
         recordOrbit("orbit-paris-detail", app)
         app.buttons["duty.globe.map.layer"].tap()

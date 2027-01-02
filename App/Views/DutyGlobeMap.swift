@@ -57,17 +57,20 @@ struct DutyGlobeMap: View {
                 pick: pick, seek: seek, clouds: clouds, pause: { camera.pausedRevision = revision },
                 generation: load.generation, load: $load, select: select, viewport: viewport)
             .id(attempt)
-            .task(id: load) { [snapshot = load] in
-                let event: DutyMapLoad.Event
-                let delay: UInt64
-                switch snapshot.phase {
-                case .starting: event = .showProgress; delay = 600_000_000
-                case .waiting: event = .deadline; delay = 11_400_000_000
-                case .quiet, .interrupted: return
-                }
-                do { try await Task.sleep(nanoseconds: delay) } catch { return }
-                guard !Task.isCancelled, snapshot == load else { return }
-                load.receive(event, for: snapshot.generation)
+            .task(id: load.generation) { [session = load.generation] in
+                // A single clock per explicit layer selection. Rendering, network
+                // callbacks and camera animation never renew the progress deadline.
+                let clock = ContinuousClock()
+                let start = clock.now
+                do {
+                    try await clock.sleep(until: start.advanced(by: .milliseconds(600)))
+                    guard !Task.isCancelled, session == load.generation else { return }
+                    load.receive(.showProgress, for: session)
+                    guard load.phase == .waiting else { return }
+                    try await clock.sleep(until: start.advanced(by: .seconds(4)))
+                    guard !Task.isCancelled else { return }
+                    load.receive(.deadline, for: session)
+                } catch { return }
             }
             .overlay(alignment: .topTrailing) {
                 VStack(spacing: 0) {
@@ -115,11 +118,6 @@ struct DutyGlobeMap: View {
                         .font(.footnote.weight(.semibold)).frame(minHeight: 44)
                         .padding(.horizontal, 10).background(.regularMaterial, in: Capsule())
                         .padding(.horizontal, 55).padding(.bottom, 40)
-                } else if load.phase == .waiting {
-                    Label("加载底图", systemImage: "clock")
-                        .font(.caption).padding(7).background(.regularMaterial, in: Capsule())
-                        .padding(.bottom, 40).allowsHitTesting(false)
-                        .accessibilityIdentifier("duty.globe.map.loading")
                 }
             }
     }
@@ -167,7 +165,12 @@ struct DutyGlobeMap: View {
         } label: {
             Image(systemName: "square.2.layers.3d").frame(width: 44, height: 44)
                 .overlay(alignment: .topTrailing) {
-                    if load.phase == .interrupted {
+                    if load.phase == .waiting {
+                        ProgressView().controlSize(.mini).padding(2)
+                            .allowsHitTesting(false)
+                            .accessibilityLabel("加载底图")
+                            .accessibilityIdentifier("duty.globe.map.loading")
+                    } else if load.phase == .interrupted {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(.caption).foregroundStyle(DS.Palette.warning)
                             .padding(2).allowsHitTesting(false)
@@ -175,8 +178,13 @@ struct DutyGlobeMap: View {
                 }
         }
         .accessibilityLabel(load.phase == .interrupted ? "地图类型，部分请求失败，可重试" : "地图类型")
-        .accessibilityValue(camera.layer == .satellite ? "卫星影像" : camera.layer == .hybrid ? "混合" : "街道")
+        .accessibilityValue(layerDescription)
         .accessibilityIdentifier("duty.globe.map.layer")
+    }
+
+    private var layerDescription: String {
+        let name = camera.layer == .satellite ? "卫星影像" : camera.layer == .hybrid ? "混合" : "街道"
+        return load.phase == .waiting ? name + "，加载底图" : name
     }
 
     private func zoomForImagery() {
