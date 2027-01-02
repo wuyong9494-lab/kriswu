@@ -15,8 +15,7 @@ struct DutyGlobeMap: View {
     let offline: () -> Void
 
     @State private var camera = Camera()
-    private enum Load: Equatable { case waiting, ready, failed }
-    @State private var load = Load.waiting
+    @State private var load = DutyMapLoad()
     @State private var attempt = 0
     @State private var viewport = Viewport()
     // Keep local only. A retry must not lose the region after a user pans.
@@ -55,39 +54,24 @@ struct DutyGlobeMap: View {
         let canFollow = target == nil && frame.focus != nil
         let following = canFollow && camera.pausedRevision != revision
         Surface(frame: frame, target: target, revision: revision, camera: camera, following: following,
-                pick: pick, seek: seek, clouds: clouds, pause: { camera.pausedRevision = revision }, load: $load, select: select, viewport: viewport)
+                pick: pick, seek: seek, clouds: clouds, pause: { camera.pausedRevision = revision },
+                generation: load.generation, load: $load, select: select, viewport: viewport)
             .id(attempt)
-            .task(id: load) {
-                guard load == .waiting else { return }
-                do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
-                if load == .waiting { load = .failed }
+            .task(id: load) { [snapshot = load] in
+                let event: DutyMapLoad.Event
+                let delay: UInt64
+                switch snapshot.phase {
+                case .starting: event = .showProgress; delay = 600_000_000
+                case .waiting: event = .deadline; delay = 11_400_000_000
+                case .quiet, .interrupted: return
+                }
+                do { try await Task.sleep(nanoseconds: delay) } catch { return }
+                guard !Task.isCancelled, snapshot == load else { return }
+                load.receive(event, for: snapshot.generation)
             }
-            .onChange(of: camera.layer) { _ in load = .waiting }
             .overlay(alignment: .topTrailing) {
                 VStack(spacing: 0) {
-                    Menu {
-                        Picker("地图类型", selection: $camera.layer) {
-                            Label("街道", systemImage: "map").tag(Layer.street)
-                            Label("卫星影像与地名", systemImage: "square.2.layers.3d").tag(Layer.hybrid)
-                            Label("纯卫星影像", systemImage: "globe.asia.australia").tag(Layer.satellite)
-                        }
-                        Divider()
-                        Toggle("立体地形 · 双指上下调整倾角",isOn:$camera.relief)
-                            .accessibilityIdentifier("duty.world.map.relief")
-                        Toggle("补充离线地名", isOn: $camera.supplementalNames)
-                            .accessibilityIdentifier("duty.globe.map.placeNames")
-                        Button {
-                            zoomForImagery()
-                        } label: {
-                            Label("缺图时缩小一级看卫星影像", systemImage: "minus.magnifyingglass")
-                        }
-                        Text("影像、地名和立体地形取决于设备及 Apple 地图当地覆盖。")
-                    } label: {
-                        Image(systemName: "square.2.layers.3d").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("地图类型")
-                    .accessibilityValue(camera.layer == .satellite ? "卫星影像" : camera.layer == .hybrid ? "混合" : "街道")
-                    .accessibilityIdentifier("duty.globe.map.layer")
+                    layerMenu
                     Divider()
                     Button {
                         camera.pausedRevision = following ? revision : nil
@@ -131,25 +115,7 @@ struct DutyGlobeMap: View {
                         .font(.footnote.weight(.semibold)).frame(minHeight: 44)
                         .padding(.horizontal, 10).background(.regularMaterial, in: Capsule())
                         .padding(.horizontal, 55).padding(.bottom, 40)
-                } else if load == .failed {
-                    VStack(spacing: 0) {
-                        Text("地图加载未完成").font(.caption.weight(.medium))
-                        Button("缩小一级看影像", action: zoomForImagery)
-                            .font(.callout.weight(.semibold))
-                            .frame(minHeight: 44)
-                            .accessibilityIdentifier("duty.globe.map.imageryRetry")
-                        HStack(spacing: 14) {
-                            Button("重试") {
-                                load = .waiting
-                                attempt &+= 1
-                            }.frame(minHeight: 44).accessibilityIdentifier("duty.globe.map.retry")
-                            Button("离线地图", action: offline).frame(minHeight: 44)
-                        }.font(.subheadline.weight(.semibold))
-                    }
-                    .padding(.horizontal, 10).padding(.top, 6)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal, 52).padding(.bottom, 40)
-                } else if load == .waiting {
+                } else if load.phase == .waiting {
                     Label("加载底图", systemImage: "clock")
                         .font(.caption).padding(7).background(.regularMaterial, in: Capsule())
                         .padding(.bottom, 40).allowsHitTesting(false)
@@ -158,12 +124,67 @@ struct DutyGlobeMap: View {
             }
     }
 
+    private var layerMenu: some View {
+        Menu {
+            Picker("地图类型", selection: Binding(get: { camera.layer }, set: { layer in
+                guard camera.layer != layer else { return }
+                load.restart()
+                camera.layer = layer
+            })) {
+                Label("街道", systemImage: "map").tag(Layer.street)
+                Label("卫星影像与地名", systemImage: "square.2.layers.3d").tag(Layer.hybrid)
+                Label("纯卫星影像", systemImage: "globe.asia.australia").tag(Layer.satellite)
+            }
+            Divider()
+            Toggle("立体地形 · 双指上下调整倾角", isOn: Binding(get: { camera.relief }, set: { enabled in
+                guard enabled != camera.relief else { return }
+                load.restart()
+                camera.relief = enabled
+            }))
+                .accessibilityIdentifier("duty.world.map.relief")
+            Toggle("补充离线地名", isOn: $camera.supplementalNames)
+                .accessibilityIdentifier("duty.globe.map.placeNames")
+            Divider()
+            if load.phase == .interrupted {
+                Text("部分地图请求失败，可保留当前画面或重试。")
+            }
+            Button {
+                load.restart()
+                attempt &+= 1
+            } label: {
+                Label("重试加载底图", systemImage: "arrow.clockwise")
+            }
+            .accessibilityIdentifier("duty.globe.map.retry")
+            Button(action: zoomForImagery) {
+                Label("缺图时缩小一级看卫星影像", systemImage: "minus.magnifyingglass")
+            }
+            .accessibilityIdentifier("duty.globe.map.imageryRetry")
+            Button(action: offline) {
+                Label("切换离线地图", systemImage: "map")
+            }
+            .accessibilityIdentifier("duty.globe.map.offline")
+            Text("影像、地名和立体地形取决于设备及 Apple 地图当地覆盖。")
+        } label: {
+            Image(systemName: "square.2.layers.3d").frame(width: 44, height: 44)
+                .overlay(alignment: .topTrailing) {
+                    if load.phase == .interrupted {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.caption).foregroundStyle(DS.Palette.warning)
+                            .padding(2).allowsHitTesting(false)
+                    }
+                }
+        }
+        .accessibilityLabel(load.phase == .interrupted ? "地图类型，部分请求失败，可重试" : "地图类型")
+        .accessibilityValue(camera.layer == .satellite ? "卫星影像" : camera.layer == .hybrid ? "混合" : "街道")
+        .accessibilityIdentifier("duty.globe.map.layer")
+    }
+
     private func zoomForImagery() {
         camera.pausedRevision = revision
         camera.layer = .satellite
         camera.supplementalNames = true
         camera.zoom -= 1
-        load = .waiting
+        load.restart()
     }
 
     private struct Surface: UIViewRepresentable {
@@ -176,7 +197,8 @@ struct DutyGlobeMap: View {
         let seek: (Date) -> Void
         let clouds: UIImage?
         let pause: () -> Void
-        @Binding var load: Load
+        let generation: Int
+        @Binding var load: DutyMapLoad
         let select: (String) -> Void
         let viewport: Viewport
 
@@ -360,9 +382,14 @@ struct DutyGlobeMap: View {
             let center = DutyGlobe.Point(latitude:min(85,max(-85,point.latitude)),longitude:point.longitude)
             if initial {
                 let width = next.target == nil ? 600_000.0 : 20_000.0
-                let region = next.viewport.last?.validOrbitRegion
-                    ?? MKCoordinateRegion(center:center.mapCoordinate,latitudinalMeters:width,longitudinalMeters:width)
-                if let checked = region.validOrbitRegion { map.setRegion(checked,animated:false) }
+                if let restored = next.viewport.last?.validOrbitRegion {
+                    map.setRegion(restored, animated: false)
+                    map.accessibilityIdentifier = "duty.globe.map.canvas.restored"
+                } else {
+                    let region = MKCoordinateRegion(center: center.mapCoordinate,
+                                                    latitudinalMeters: width, longitudinalMeters: width)
+                    if let checked = region.validOrbitRegion { map.setRegion(checked, animated: false) }
+                }
             }
             if initial || previous.clouds !== next.clouds {
                 if let mosaic { map.removeOverlay(mosaic) }
@@ -795,23 +822,33 @@ struct DutyGlobeMap: View {
             }
         }
 
-        private func publish(_ state: Load, map: MKMapView) {
-            // MapKit can synchronously notify from updateUIView. Ignore detached maps after retry.
+        private func publish(_ event: DutyMapLoad.Event, map: MKMapView) {
+            // Delegate callbacks may be synchronous inside updateUIView. Capture
+            // the source epoch now; do not retag queued events after a layer change.
+            guard let generation = source?.generation else { return }
             DispatchQueue.main.async { [weak self, weak map] in
-                guard let self, let source = self.source, let map, map.delegate === self, map.window != nil else { return }
-                if state == .waiting && source.load == .failed { return }
-                if source.load != state { source.load = state }
+                guard let self, let source = self.source, let map, map.delegate === self,
+                      map.window != nil, source.generation == generation else { return }
+                var next = source.load
+                next.receive(event, for: generation)
+                if next != source.load { source.load = next }
             }
         }
 
-        func mapViewWillStartLoadingMap(_ mapView: MKMapView) { publish(.waiting, map: mapView) }
+        // No loading-start reset: MapKit repeatedly asks for individual tiles
+        // during zoom, tracking, and label refresh. Only explicit changes restart.
+        func mapViewDidFinishLoadingMap(_ mapView: MKMapView) {
+            publish(.loaded, map: mapView)
+        }
 
         func mapViewDidFailLoadingMap(_ mapView: MKMapView, withError error: Error) {
-            if (error as? URLError)?.code != .cancelled { publish(.failed, map: mapView) }
+            guard (error as? URLError)?.code != .cancelled, !(error is CancellationError) else { return }
+            publish(.requestFailed, map: mapView)
         }
 
         func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) {
-            if fullyRendered { publish(.ready, map: mapView) }
+            // A partial frame is sufficient to retire the progress indicator.
+            publish(fullyRendered ? .rendered : .partialFrame, map: mapView)
         }
     }
 }

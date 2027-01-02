@@ -171,7 +171,9 @@ final class DutyDetailReviewTests: XCTestCase {
         XCTAssertTrue(person.waitForExistence(timeout: 6))
         back(from: person)
         XCTAssertTrue(searchPage.waitForExistence(timeout: 6))
-        searchPage.buttons["完成"].tap()
+        let done = searchPage.buttons["duty.member.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        done.tap()
         XCTAssertTrue(search.waitForExistence(timeout: 6) && search.isHittable)
     }
 

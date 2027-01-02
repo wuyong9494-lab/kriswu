@@ -61,7 +61,7 @@ final class DutyPageReviewTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        if XCUIDevice.shared.orientation != .portrait { XCUIDevice.shared.orientation = .portrait }
     }
 
     func testSwapAndRoleSpecificRulesFromSettingsDirectory() {
@@ -619,7 +619,27 @@ final class DutyPageReviewTests: XCTestCase {
         detail.tap()
         XCTAssertTrue(app.buttons["duty.globe.map.layer"].waitForExistence(timeout: 8))
         XCTAssertTrue(selected.label.contains("巴黎"))
+        // Keep the viewport alive past the old watchdog deadline. Rendering
+        // coverage varies by runner, but no late tile can cover the user's map.
+        let oldWarning = app.staticTexts["地图加载未完成"]
+        let blocker = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: oldWarning)
+        blocker.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [blocker], timeout: 13), .completed)
+        XCTAssertFalse(loading.exists)
+        XCTAssertTrue(detail.isHittable)
         recordOrbit("orbit-paris-detail", app)
+        app.buttons["duty.globe.map.layer"].tap()
+        let retry = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+                                                      "duty.globe.map.retry", "重试加载底图")).firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        recordOrbit("orbit-map-recovery", app)
+        retry.tap()
+        // This identifier is assigned only on a new map that received a saved
+        // region. The previous instance alone must not satisfy this assertion.
+        let canvas = app.descendants(matching: .any)["duty.globe.map.canvas.restored"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        XCTAssertTrue(selected.label.contains("巴黎"))
+        XCTAssertFalse(oldWarning.exists)
         app.buttons["duty.imaging.open"].firstMatch.tap()
         let target = app.buttons["duty.imaging.target"]
         XCTAssertTrue(target.waitForExistence(timeout: 10))

@@ -39,7 +39,9 @@ struct TodayView: View {
                 let overlap = tabBarTop.isFinite ? max(0, geometry.frame(in: .global).maxY - tabBarTop) : 0
                 ScrollViewReader { proxy in
                     ScrollView {
-                        TodaySections {
+                        // This is a bounded set of home sections. Measure it once instead
+                        // of estimating variable heights as cards cross the tab-bar inset.
+                        VStack(spacing: DS.Space.s) {
                             TimelineView(.everyMinute) { DateHeader(date: $0.date) }
                                 .id("today.top")
                             DutyMissionLinks()
@@ -197,21 +199,6 @@ struct TodayView: View {
         case .favorites: FavoritesCard(today: today)
         case .upcoming: UpcomingList(from: today.adding(days: 8), count: 14) { editing = $0 }
         case .syncStatus: SyncStatus()
-        }
-    }
-}
-
-/// In large type one card may span several screens. Avoid estimating its height
-/// while the navigation transition changes the available safe area.
-private struct TodaySections<Content: View>: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        if typeSize.isAccessibilitySize {
-            VStack(spacing: DS.Space.s, content: content)
-        } else {
-            LazyVStack(spacing: DS.Space.s, content: content)
         }
     }
 }

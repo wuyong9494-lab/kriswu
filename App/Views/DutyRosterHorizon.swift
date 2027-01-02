@@ -42,9 +42,12 @@ struct DutyRosterHorizon: View {
                          color: known ? DS.Palette.accent : DS.Palette.iconSecondary, conflicts: summary.conflicts.count)
         }
         let covered = store.isCovered(day)
-        let display = ShiftDisplay.resolved(raw: store.shift(on: day), covered: covered && !stale, matcher: store.matcher)
+        let raw = store.shift(on: day)
+        let display = ShiftDisplay.resolved(raw: raw, covered: covered && !stale, matcher: store.matcher)
+        let handover = DayRules.parts(raw, matcher: store.matcher) == [.handover]
+        let symbol = handover ? "arrow.left.arrow.right" : (display?.symbol ?? placeholder)
         let name = DutyRosterStrip.status(assigned: display?.name, covered: covered, stale: stale)
-        return Entry(day: day, offset: offset, name: name, symbol: display?.symbol ?? placeholder,
+        return Entry(day: day, offset: offset, name: name, symbol: symbol,
                      color: display?.color ?? DS.Palette.iconSecondary, conflicts: summary.conflicts.count)
     }
 
