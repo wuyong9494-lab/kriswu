@@ -1,4 +1,5 @@
 import UIKit
+import UserNotifications
 
 /// 提醒、主屏幕图标、小组件：排班一变就按这里重排
 @MainActor
