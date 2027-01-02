@@ -141,6 +141,53 @@ def inspect(asc, app, target):
         print(json.dumps(report))
 
 
+def crash_summary(asc, app, number):
+    """Read a bounded set of tester-submitted diagnostics. No raw log leaves the runner."""
+    build = find_build(asc, app, number)
+    if not build or not re.fullmatch(r"[A-Za-z0-9-]+", build["id"]):
+        raise FlightError("No unique iOS testing build for crash summaries.")
+    page = asc("GET", f"/v1/apps/{app}/betaFeedbackCrashSubmissions?filter[build]={build['id']}"
+               "&fields[betaFeedbackCrashSubmissions]=build&sort=-createdDate&limit=5")
+    entries = page["data"]
+    print(f"TestFlight crash feedback for {VERSION} ({number}): {len(entries)} in newest five.")
+    for item in entries[:5]:
+        if item["relationships"]["build"]["data"]["id"] != build["id"]:
+            raise FlightError("Unexpected crash build association.")
+        if not re.fullmatch(r"[A-Za-z0-9-]+", item["id"]):
+            raise FlightError("Invalid crash submission.")
+        path = f"/v1/betaFeedbackCrashSubmissions/{item['id']}/crashLog?fields[betaCrashLogs]=logText"
+        try:
+            log = asc("GET", path)["data"]["attributes"]["logText"]
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            print("Crash classification: unavailable")
+            continue
+        if not isinstance(log, str):
+            print("Crash classification: no text")
+            continue
+        # Apple reports have both traditional backtraces and structured IPS forms.
+        section = re.search(r"(?m)^Thread \d+ Crashed[^\n]*\n((?:[^\n]+\n?){1,40})", log)
+        trace = section[1] if section else ""
+        if not trace:
+            try:
+                payload = json.loads(log.split("\n", 1)[-1] if log.startswith('{"app_name"') else log)
+                images = payload.get("usedImages", [])
+                thread = next((t for t in payload.get("threads", []) if t.get("triggered")), {})
+                trace = " ".join(str(images[f["imageIndex"]].get("name", ""))+" "+str(f.get("symbol", ""))
+                                 for f in thread.get("frames", [])[:40])
+            except (ValueError, IndexError, KeyError, TypeError, AttributeError):
+                trace = ""
+        flags = [k for k in ("EXC_BAD_ACCESS","SIGABRT","SIGTRAP","EXC_RESOURCE","EXC_BREAKPOINT",
+                              "NSInvalidArgumentException","NSRangeException","NSInternalInconsistencyException",
+                              "0x8badf00d","JetsamEvent","stack overflow","KERN_PROTECTION_FAILURE") if k in log]
+        stack = [k for k in ("DutyGlobe","DutyOrbit","DutyWorld","MapKit","SceneKit","Metal","VectorKit",
+                              "SwiftUI","AttributeGraph","libswiftCore","dispatch_assert_queue","malloc",
+                              "Array","Dictionary","objc_exception_throw") if k in trace]
+        print("Crash classification: " + (", ".join(flags) or "unknown")
+              + " | triggered frames: " + (", ".join(stack) or "unsymbolicated"))
+
+
 def development_inventory(asc):
     """Only aggregate development signing metadata, never material or identifiers."""
     from datetime import datetime, timezone
@@ -303,6 +350,9 @@ def main(action, env, asc=request_apple):
         return
     target = env["TARGET_BUILD"]
     if action == "inspect":
+        if re.fullmatch(r"crash-summary-[1-9][0-9]{0,8}", target):
+            crash_summary(asc, get_app(asc), target.rsplit("-", 1)[1])
+            return
         if target == "development-summary":
             inspect(asc, get_app(asc), "inspect")
             development_inventory(asc)

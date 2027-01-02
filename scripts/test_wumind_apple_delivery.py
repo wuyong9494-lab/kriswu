@@ -116,6 +116,22 @@ class DeliveryTests(unittest.TestCase):
         write.assert_any_call("Latest development expiries UTC: 2099-03-01T00:00:00Z, 2099-02-01T00:00:00Z")
         self.assertEqual(write.call_count, 2)
 
+    def test_crash_summary_only_reports_known_categories_for_one_build(self):
+        def read(method, path):
+            self.assertEqual(method, "GET")
+            if "betaFeedbackCrashSubmissions?" in path:
+                self.assertIn("filter[build]=bid",path)
+                self.assertNotIn("tester",path)
+                return {"data":[{"id":"example", "relationships":{"build":{"data":{"id":"bid"}}}}]}
+            if "/crashLog?" in path:
+                return {"data":{"attributes":{"logText":"SIGABRT\nThread 0 Crashed:\n0 MapKit PrivateDetails\n\n"}}}
+            return self.server(method,path)
+        with patch("builtins.print") as out:
+            delivery.main("inspect",dict(self.env,TARGET_BUILD="crash-summary-810"),read)
+        self.assertIn("MapKit",str(out.call_args_list))
+        self.assertNotIn("PrivateDetails",str(out.call_args_list))
+        self.assertFalse(self.server.writes)
+
     def test_unconfirmed_upload_and_inspection_are_read_only(self):
         with patch("builtins.print"), patch.object(delivery.time, "sleep"):
             for target in ("810", "inspect"):
