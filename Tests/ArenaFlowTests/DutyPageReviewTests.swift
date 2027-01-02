@@ -771,17 +771,88 @@ final class DutyPageReviewTests: XCTestCase {
         recordOrbit("orbit-stress",app)
     }
 
+    private func weekDay(_ offset: Int, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["today.week.\(offset)"].firstMatch
+    }
+
     func testDutyRosterHorizon() {
         let app = launchDutyForEntryReview()
         defer { app.terminate() }
-        let today = app.descendants(matching:.any)["today.week.0"].firstMatch
-        XCTAssertTrue(today.waitForExistence(timeout:15))
-        if !today.isHittable { scrollToDutyControl(today,in:app) }
-        recordOrbit("orbit-roster",app)
+        recordOrbit("duty-home-restored", app)
+        let more = app.buttons["today.cards.more"]
+        scrollToDutyControl(more, in: app)
+        XCTAssertFalse(weekDay(1, in: app).exists, "默认顺序不应重复置顶七天卡")
+        more.tap()
+        let tomorrow = weekDay(1, in: app)
+        scrollToDutyControl(tomorrow, in: app)
+        let second = weekDay(2, in: app)
+        XCTAssertTrue(second.isHittable)
+        XCTAssertGreaterThanOrEqual(tomorrow.frame.width, 84)
+        XCTAssertGreaterThanOrEqual(tomorrow.frame.height, 110)
+        XCTAssertGreaterThanOrEqual(second.frame.minX - tomorrow.frame.maxX, 10)
+        XCTAssertEqual(second.frame.minY, tomorrow.frame.minY, accuracy: 1)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "today.week.1").count, 1)
+        recordOrbit("duty-week-expanded", app)
+        let today = weekDay(0, in: app)
+        scrollToDutyControl(today, in: app)
         today.tap()
-        XCTAssertTrue(app.navigationBars["值班表"].waitForExistence(timeout:12))
+        XCTAssertTrue(app.navigationBars["值班表"].waitForExistence(timeout: 12))
         XCTAssertFalse(app.buttons["today.mission.globe"].isHittable)
-        recordOrbit("orbit-roster-detail",app)
+    }
+
+    func testDutyWeekReorderScrollAndEdit() {
+        let app = launchDutyForEntryReview()
+        defer { app.terminate() }
+        let customize = app.buttons["today.cards.customize"]
+        scrollToDutyControl(customize, in: app)
+        customize.tap()
+        let bar = app.navigationBars["今天页的卡片"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        // Recreate a personal layout with the seven-day strip first, without
+        // changing the device's real order or creating a shift.
+        let move = app.buttons["上移接下来 7 天"].firstMatch
+        XCTAssertTrue(move.waitForExistence(timeout: 8))
+        move.tap()
+        move.tap()
+        bar.buttons.firstMatch.tap()
+        let tomorrow = weekDay(1, in: app)
+        scrollToDutyControl(tomorrow, in: app)
+        XCTAssertTrue(app.buttons["today.week.edit"].exists)
+        recordOrbit("duty-week-personal", app)
+        tomorrow.press(forDuration: 1.1)
+        let edit = app.buttons["查看与编辑当天班次"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 6))
+        edit.tap()
+        let close = app.navigationBars.containing(.button, identifier: "关闭").firstMatch.buttons["关闭"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        close.tap()
+        scrollToDutyControl(tomorrow, in: app)
+        let last = weekDay(7, in: app)
+        for _ in 0..<4 {
+            if last.isHittable && last.frame.maxX <= app.frame.maxX { break }
+            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            let y = tomorrow.frame.midY - app.frame.minY
+            let start = origin.withOffset(CGVector(dx: app.frame.width * 0.82, dy: y))
+            start.press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: app.frame.width * 0.18, dy: y)))
+        }
+        XCTAssertTrue(last.isHittable)
+        recordOrbit("duty-week-last", app)
+        last.tap()
+        XCTAssertTrue(app.navigationBars["值班表"].waitForExistence(timeout: 10))
+    }
+
+    func testDutyWeekManagerReadOnly() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "-screen", "manager", "-rails.testDomain", UUID().uuidString]
+        app.launch()
+        defer { app.terminate() }
+        let today = weekDay(0, in: app)
+        scrollToDutyControl(today, in: app)
+        XCTAssertFalse(app.buttons["today.week.edit"].exists)
+        XCTAssertGreaterThanOrEqual(today.frame.width, 84)
+        recordOrbit("duty-week-manager", app)
+        today.tap()
+        XCTAssertTrue(app.navigationBars["值班表"].waitForExistence(timeout: 10))
     }
 
     func testGlobeMapConsentAndPointSelection() {

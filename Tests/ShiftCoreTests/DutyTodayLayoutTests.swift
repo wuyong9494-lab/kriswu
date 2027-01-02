@@ -25,6 +25,26 @@ final class DutyTodayLayoutTests: XCTestCase {
         XCTAssertTrue(expanded.showDepartmentShortcut && expanded.showNextMetric)
     }
 
+    func testWeekRespectsExistingOrderAndIsNeverInsertedTwice() {
+        let layouts = [[], ["week", "tasks", "meeting", "stats"]]
+        for stored in layouts {
+            for hidden in [[], ["meeting"], ["stats"], ["meeting", "stats"], ["week"]] {
+                for expanded in [true, false] {
+                    let layout = DutyTodayLayout(stored: stored, hidden: hidden, expanded: expanded,
+                                                 restWarning: false, hasTurn: true)
+                    let visible = layout.leading + layout.remaining
+                    let allowed = DutyTodayLayout.order(stored: stored).filter { !hidden.contains($0.rawValue) }
+                    XCTAssertEqual(visible, expanded ? allowed : Array(allowed.prefix(2)))
+                    XCTAssertLessThanOrEqual(visible.filter { $0 == .week }.count, 1)
+                }
+            }
+        }
+        let hidden = TodayCard.allCases.filter { $0 != .week }.map(\.rawValue)
+        let week = DutyTodayLayout(stored: [], hidden: hidden, expanded: false, restWarning: true, hasTurn: true)
+        XCTAssertEqual(week.leading, [.week])
+        XCTAssertFalse(week.canExpand)
+    }
+
     func testImportantWarningsAreNotFoldedAndAppearOnce() {
         let compact = DutyTodayLayout(stored: [], hidden: [], expanded: false, restWarning: true, hasTurn: true)
         XCTAssertEqual(compact.leading, [.meeting, .stats, .dutyInsight])

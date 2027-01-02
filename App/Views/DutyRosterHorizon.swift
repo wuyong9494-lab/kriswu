@@ -1,79 +1,166 @@
 import SwiftUI
 
+/// Today has its own shift card. The seven personal tiles cover tomorrow through
+/// day +7, immediately before the two-week list. Managers also see today's totals.
 @MainActor
 struct DutyRosterHorizon: View {
     @EnvironmentObject private var store: AppStore
-    @ScaledMetric(relativeTo:.caption) private var minimum: CGFloat = 44
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .footnote) private var minimumWidth: CGFloat = 88
+    @ScaledMetric(relativeTo: .body) private var symbolHeight: CGFloat = 22
     let start: DayKey
+    var availableWidth: CGFloat = 0
     var manager = false
     var edit: ((DayKey) -> Void)?
+
+    private struct Entry: Identifiable {
+        let day: DayKey
+        let offset: Int
+        let name: String
+        let symbol: String
+        let color: Color
+        let conflicts: Int
+        var id: DayKey { day }
+        var weekday: String { offset == 0 ? "今天" : offset == 1 ? "明天" : day.weekdayText }
+        var shortDate: String { offset < 2 ? weekday : "\(day.month)/\(day.day)" }
+    }
 
     private var stale: Bool {
         store.syncLooksBroken || store.settings.syncState?.isFailure == true || store.pendingScheduleReview != nil
     }
 
+    private func entry(_ offset: Int) -> Entry {
+        let day = start.adding(days: offset, calendar: .app)
+        let known = store.publishedDays.contains(day)
+        let summary = DutyRosterStrip.evidence(rows: store.dayRoster(day), matcher: store.matcher,
+                                               published: known, stale: stale)
+        let fallback = stale ? "待核" : "未发布"
+        let placeholder = stale ? "questionmark.circle" : "minus"
+        if manager {
+            return Entry(day: day, offset: offset, name: known ? "\(summary.telemetry.count) 遥测" : fallback,
+                         symbol: known ? "antenna.radiowaves.left.and.right" : placeholder,
+                         color: known ? DS.Palette.accent : DS.Palette.iconSecondary, conflicts: summary.conflicts.count)
+        }
+        let covered = store.isCovered(day)
+        let display = ShiftDisplay.resolved(raw: store.shift(on: day), covered: covered && !stale, matcher: store.matcher)
+        let name = DutyRosterStrip.status(assigned: display?.name, covered: covered, stale: stale)
+        return Entry(day: day, offset: offset, name: name, symbol: display?.symbol ?? placeholder,
+                     color: display?.color ?? DS.Palette.iconSecondary, conflicts: summary.conflicts.count)
+    }
+
     var body: some View {
-        let carry = manager ? nil : DutyWorkbench.current(now:Date(),schedule:store.mySchedule,matcher:store.matcher,
-                                                          handover:store.settings.dutyStart,calendar:.app)
-        VStack(alignment:.leading,spacing:4) {
-            HStack(spacing:6) {
-                Text(manager ? "近期排班" : "我的七天").font(.subheadline.weight(.semibold))
-                Spacer(minLength:0)
-                if stale {
-                    Label(store.pendingScheduleReview != nil ? "有变更待核" : "上次排班待核",systemImage:"exclamationmark.triangle")
-                        .foregroundStyle(DS.Palette.warning)
-                }
-                if let last = store.settings.lastSync {
-                    Text("同步 " + last.formatted(.dateTime.month().day().hour().minute())).foregroundStyle(.secondary)
-                }
-            }.font(.caption)
-            ScrollView(.horizontal,showsIndicators:false) {
-                HStack(spacing:4) {
-                    ForEach(0...7,id:\.self) { offset in
-                        let day = start.adding(days:offset,calendar:.app)
-                        tile(day,offset:offset,overnight:offset == 0 && carry.map { $0.day < start } == true)
+        let entries = (0...7).map { entry($0) }
+        let conflicts = entries.filter { $0.conflicts > 0 }
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            header
+            if stale {
+                Label(store.pendingScheduleReview != nil ? "有变更待核" : "上次排班待核",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.subheadline).foregroundStyle(DS.Palette.warning)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: DS.Space.s) {
+                    ForEach(entries.dropFirst(manager ? 0 : 1)) { item in
+                        tile(item)
                     }
                 }
             }
-            if let edit, store.settings.todayCardOrder.isEmpty == false {
-                Button { edit(start) } label: {
-                    Label("查看与编辑我的班次",systemImage:"calendar.badge.clock")
-                        .frame(maxWidth:.infinity,minHeight:44).contentShape(Rectangle())
-                }.font(.subheadline).accessibilityIdentifier("today.week.edit")
+            .id(start)
+            if !conflicts.isEmpty {
+                // A conflict counts people on the whole roster, not this person's shifts.
+                let counts = conflicts.map { "\($0.shortDate) \($0.conflicts) 人" }.joined(separator: "、")
+                Label("全员岗位冲突 · " + counts, systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(DS.Palette.warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        }.padding(.horizontal,4).accessibilityElement(children:.contain)
-            .accessibilityIdentifier("today.roster.horizon")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("today.roster.horizon")
     }
 
-    private func tile(_ day:DayKey,offset:Int,overnight:Bool) -> some View {
-        let rows = store.dayRoster(day)
-        let known = store.publishedDays.contains(day)
-        let summary = DutyRosterStrip.evidence(rows:rows,matcher:store.matcher,published:known,stale:stale)
-        let display = manager ? nil : ShiftDisplay(raw:store.shift(on:day),matcher:store.matcher)
-        let post = DutyRosterStrip.status(assigned:display?.name,covered:store.isCovered(day),stale:stale)
-        let managerText = !known ? (stale ? "待核" : "未发布") : "\(summary.telemetry.count) 遥测"
-        let name = manager ? managerText : (overnight ? "跨日" : post)
-        let count = summary.conflicts.count
-        let selected = offset == 0
-        let tint = count > 0 ? DS.Palette.warning : selected ? DS.Palette.accent : DS.Palette.textSecondary
-        return NavigationLink { DayRosterView(day:day) } label: {
-            VStack(spacing:3) {
-                Text(selected ? "今天" : offset == 1 ? "明天" : day.weekdayText)
-                    .font(.caption2).foregroundStyle(tint)
-                Text(day.day == 1 ? "\(day.month)/1" : "\(day.day)")
-                    .font(.system(.headline,design:.rounded).monospacedDigit()).foregroundStyle(DS.Palette.textPrimary)
-                Text(name).foregroundStyle(DS.Palette.textPrimary).font(.caption.weight(.medium))
-                if count > 0 {
-                    Label("\(count)",systemImage:"exclamationmark.triangle.fill").font(.caption2).foregroundStyle(tint)
+    private var header: some View {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xxs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+        return layout {
+            Text(manager ? "近期排班" : "我的七天")
+                .font(DS.Font.headline)
+                .foregroundStyle(DS.Palette.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            if !manager {
+                NavigationLink { DayRosterView(day: start) } label: {
+                    HStack(spacing: DS.Space.xxs) {
+                        Text("今日值班表")
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-            }.fixedSize(horizontal:true,vertical:false).padding(.horizontal,2).frame(minWidth:minimum,minHeight:68)
-                .background(selected ? DS.Palette.accentSoft : DS.Palette.cardSurface,in:RoundedRectangle(cornerRadius:13))
-                .contentShape(Rectangle())
-        }.buttonStyle(PressableStyle())
-            .accessibilityLabel("\(day.dateText)，\(name)" + (count > 0 ? "，\(count) 人岗位冲突" : ""))
-            .accessibilityIdentifier("today.week.\(offset)")
-            .contextMenu {
-                if let edit { Button("查看与编辑当天班次") { edit(day) } }
+                .buttonStyle(.plain)
+                .foregroundStyle(DS.Palette.accent)
+                .accessibilityIdentifier("today.week.0")
+                if let edit, !store.settings.todayCardOrder.isEmpty {
+                    Button { edit(start) } label: {
+                        Image(systemName: "square.and.pencil")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(DS.Palette.accent)
+                    .accessibilityLabel("查看与编辑我的班次")
+                    .accessibilityIdentifier("today.week.edit")
+                }
             }
+        }
+        .padding(.horizontal, DS.Space.xxs)
+    }
+
+    private func tile(_ item: Entry) -> some View {
+        let featured = item.offset == (manager ? 0 : 1)
+        let holiday = ChinaHolidays.isHoliday(item.day)
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+        let slot = ((availableWidth - 6 * DS.Space.s) / 7).rounded(.down)
+        let width = max(slot, minimumWidth)
+        let symbol = item.color.blended(with: DS.Palette.textPrimary, 0.26)
+        let date = item.day.day == 1 ? "\(item.day.month)/1" : "\(item.day.day)"
+        return NavigationLink { DayRosterView(day: item.day) } label: {
+            VStack(spacing: DS.Space.xxs) {
+                Text(item.weekday)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(holiday ? DS.Palette.danger : DS.Palette.textSecondary)
+                Text(date)
+                    .font(.system(.title2, design: .rounded).weight(.semibold).monospacedDigit())
+                Image(systemName: item.symbol)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(symbol)
+                    .frame(height: symbolHeight)
+                    .padding(.top, DS.Space.xs)
+                    .accessibilityHidden(true)
+                Text(item.name)
+                    .font(.footnote.weight(.medium))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(DS.Palette.textPrimary)
+            .padding(.horizontal, DS.Space.xs)
+            .padding(.vertical, DS.Space.m)
+            .frame(minWidth: width, maxWidth: max(width, availableWidth * 0.75))
+            .fixedSize(horizontal: true, vertical: false)
+            .background(featured ? DS.Palette.accentSoft : DS.Palette.cardSurface, in: shape)
+            .overlay(shape.strokeBorder(featured ? DS.Palette.accent.opacity(0.28) : DS.Palette.hairline, lineWidth: 0.75))
+            .contentShape(shape)
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel("\(item.day.dateText)，\(item.name)" + (holiday ? "，节假日" : "")
+                            + (item.conflicts > 0 ? "，全员岗位冲突 \(item.conflicts) 人" : ""))
+        .accessibilityHint(manager ? "查看当天值班表" : "点按查看值班表，长按编辑当天班次")
+        .accessibilityIdentifier("today.week.\(item.offset)")
+        .contextMenu {
+            if !manager, let edit {
+                Button("查看与编辑当天班次") { edit(item.day) }
+            }
+        }
     }
 }

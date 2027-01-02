@@ -144,10 +144,6 @@ struct TodayView: View {
                                     hidden: store.settings.hiddenTodayCards, expanded: showAllCards,
                                     restWarning: !store.myRestWarnings().isEmpty,
                                     hasTurn: store.myDutyTurn(computeIfNeeded: false) != nil)
-        let defaultWeek = store.settings.todayCardOrder.isEmpty && !store.settings.hiddenTodayCards.contains(TodayCard.week.rawValue)
-        if defaultWeek {
-            DutyRosterHorizon(start:today) { day in Haptics.tap(); editing = day }
-        }
         if style.leading.isEmpty {
             AppEmptyStateCard(icon: "rectangle.stack", title: "已隐藏全部可选卡片",
                               message: "点「调整卡片」重新选择首页内容。")
@@ -179,7 +175,7 @@ struct TodayView: View {
         .foregroundStyle(DS.Palette.textSecondary)
         .background(DS.Palette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.bottom, DS.Space.s)
-        ForEach(style.remaining.filter { !defaultWeek || $0 != .week }) { card in
+        ForEach(style.remaining) { card in
             todayCard(card, style: style, today: today, width: width)
         }
     }
@@ -187,7 +183,7 @@ struct TodayView: View {
     @ViewBuilder
     private func todayCard(_ card: TodayCard, style: DutyTodayLayout, today: DayKey, width: CGFloat) -> some View {
         switch card {
-        case .week: DutyRosterHorizon(start: today) { day in Haptics.tap(); editing = day }
+        case .week: DutyRosterHorizon(start: today, availableWidth: width) { day in Haptics.tap(); editing = day }
         case .workLog: WorkLogCard(day: today)
         case .dutyInsight: DutyInsightCard(today: today, warningsOnly: style.warningsOnly)
         case .tasks: TaskChecklistCard(day: today)
@@ -810,7 +806,6 @@ private struct TodayHero: View {
     }
 }
 
-/// 接下来 7 天，一格一天，横着滑。
 /// 通栏概览按可用宽度从四列切换到两列或单列。
 private struct MonthKPIStrip: View {
     @EnvironmentObject private var store: AppStore
@@ -1390,7 +1385,7 @@ struct ManagerHomeView: View {
                         .font(DS.Font.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    DutyRosterHorizon(start:today,manager:true)
+                    DutyRosterHorizon(start: today, manager: true)
                     rosterCard(title: "今天全员分工", day: today)
                     rosterCard(title: "明天", day: today.adding(days: 1))
                     VStack(alignment: .leading, spacing: DS.Space.s) {

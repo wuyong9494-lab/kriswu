@@ -47,16 +47,6 @@ struct DutyWorkbenchCard: View {
         let stale = store.syncLooksBroken || store.settings.syncState?.isFailure == true || store.pendingScheduleReview != nil
 
         VStack(alignment: .leading, spacing: 0) {
-            if let active {
-                let day = DayKey(date:active.end,calendar:.app)
-                let next = DutyRosterStrip.evidence(rows:store.dayRoster(day),matcher:store.matcher,
-                    published:store.publishedDays.contains(day),stale:stale)
-                NavigationLink { DayRosterView(day:day) } label: {
-                    DutyAgendaRow(time:timeLabel(active.end,today:today),title:"接班 · " + next.relay,
-                                  detail:"距交班 " + DutyAgenda.countdown(to:active.end,now:now),
-                                  color:dutyEnding || stale ? DS.Palette.warning : DS.Palette.accent)
-                }.accessibilityIdentifier("today.workbench.relay")
-            }
             if let first = tasks?.todo.first, !heroShowsTasks || taskDay != today {
                 NavigationLink {
                     DutyChecklistView(day: taskDay)
@@ -80,7 +70,7 @@ struct DutyWorkbenchCard: View {
                         color:conflicts.isEmpty && !stale ? DS.Palette.accent : DS.Palette.warning)
                 }.accessibilityIdentifier("today.workbench.check")
                 workLink("个人待办", "checklist") { DutyChecklistView(day:taskDay) }
-                details(today: today, tomorrow: tomorrow, dutyEnding: dutyEnding)
+                details(today: today, tomorrow: tomorrow, dutyEnding: dutyEnding, stale: stale)
             }
         }
         .buttonStyle(.plain)
@@ -96,7 +86,7 @@ struct DutyWorkbenchCard: View {
         .accessibilityIdentifier("today.dutyWorkbench")
     }
 
-    @ViewBuilder private func details(today: DayKey, tomorrow: DayKey, dutyEnding: Bool) -> some View {
+    @ViewBuilder private func details(today: DayKey, tomorrow: DayKey, dutyEnding: Bool, stale: Bool) -> some View {
         if let assignment {
             NavigationLink { DayRosterView(day: assignment) } label: {
                 DutyAgendaRow(time: "\(assignment.month)/\(assignment.day)",
@@ -106,12 +96,18 @@ struct DutyWorkbenchCard: View {
             .accessibilityIdentifier("today.workbench.nextWork")
         }
         if let active {
-            NavigationLink { DayRosterView(day: DayKey(date: active.end, calendar: .app)) } label: {
-                DutyAgendaRow(time: timeLabel(active.end, today: today), title: "交接班",
+            // The hero already counts down to handover. Keep the successor and
+            // timing together in the original shift-end row, including overnight duty.
+            let day = DayKey(date: active.end, calendar: .app)
+            let next = DutyRosterStrip.evidence(rows: store.dayRoster(day), matcher: store.matcher,
+                                                published: store.publishedDays.contains(day), stale: stale)
+            NavigationLink { DayRosterView(day: day) } label: {
+                DutyAgendaRow(time: timeLabel(active.end, today: today), title: "接班 · " + next.relay,
                               detail: "本班从 \(dutyStamp(active.start)) 开始",
-                              color: dutyEnding ? DS.Palette.warning : DS.Palette.accent)
+                              color: dutyEnding || stale || !next.conflicts.isDisjoint(with: next.telemetry)
+                                ? DS.Palette.warning : DS.Palette.accent)
             }
-            .accessibilityIdentifier("today.workbench.shiftEnd")
+            .accessibilityIdentifier("today.workbench.relay")
         } else if let next = upcomingDuty, next.day != assignment {
             NavigationLink { DayRosterView(day: next.day) } label: {
                 DutyAgendaRow(time: timeLabel(next.start, today: today), title: "下次接班", detail: next.label)
