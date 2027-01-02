@@ -17,6 +17,7 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
 
     func makeUIView(context: Context) -> World { World(frame: .zero) }
     func updateUIView(_ view: World, context: Context) { view.update(self) }
+    static func dismantleUIView(_ view: World, coordinator: ()) { view.detach() }
 
     final class World: UIView {
         private var source: DutyOrbitRendererFlat?
@@ -25,7 +26,8 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
         private var scale: CGFloat = 1
         private var paths = DutyOrbitStrokes()
         private var groundLines = [DutyOrbitLine: [[DutyGlobe.Point]]]()
-        private let earth = UIImage(named: "DutyGlobe-earth")
+        private var earth = DutyGlobeTexture.image()
+        private var gestures: [UIGestureRecognizer] = []
         private var displayed: [DutyOrbitGlyph.Mark] = []
 
         private var worldWidth: CGFloat {
@@ -43,9 +45,23 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
             let pin = UILongPressGestureRecognizer(target: self, action: #selector(holdWorld(_:)))
             let zoom = UIPinchGestureRecognizer(target: self, action: #selector(zoomWorld(_:)))
             tap.require(toFail: pin)
-            for gesture in [pan, tap, pin, zoom] { addGestureRecognizer(gesture) }
+            gestures = [pan, tap, pin, zoom]
+            for gesture in gestures { addGestureRecognizer(gesture) }
         }
         required init?(coder: NSCoder) { nil }
+
+        func detach() {
+            source = nil
+            for gesture in gestures {
+                gesture.removeTarget(self,action:nil)
+                removeGestureRecognizer(gesture)
+            }
+            gestures.removeAll()
+            displayed.removeAll()
+            groundLines.removeAll()
+            paths = DutyOrbitStrokes()
+            earth = nil
+        }
 
         func update(_ next: DutyOrbitRendererFlat) {
             if next.revision != source?.revision {
@@ -82,7 +98,7 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
         }
 
         private func ground(_ p: CGPoint) -> DutyGlobe.Point? {
-            guard worldWidth > 0 else { return nil }
+            guard worldWidth > 0, worldWidth.isFinite, p.x.isFinite, p.y.isFinite else { return nil }
             let lon = longitude + Double((p.x - bounds.midX) / worldWidth) * 360
             let lat = latitude - Double((p.y - bounds.midY) / worldWidth) * 360
             guard (-90...90).contains(lat) else { return nil }
@@ -90,7 +106,7 @@ struct DutyOrbitRendererFlat: UIViewRepresentable {
         }
 
         override func draw(_ rect: CGRect) {
-            guard let source, worldWidth > 0 else { return }
+            guard let source, worldWidth > 0, worldWidth.isFinite, bounds.height.isFinite else { return }
             let x = bounds.midX - worldWidth * CGFloat((longitude + 180) / 360)
             let y = bounds.midY - worldWidth * CGFloat((90 - latitude) / 360)
             // Duplicate only the sections needed at the dateline.

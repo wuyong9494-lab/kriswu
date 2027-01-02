@@ -415,7 +415,9 @@ final class DutyPageReviewTests: XCTestCase {
         let globe = app.buttons["today.mission.globe"]
         XCTAssertTrue(globe.waitForExistence(timeout: 10) && globe.isHittable)
         globe.tap()
-        XCTAssertTrue(app.navigationBars["三维地球"].waitForExistence(timeout: 12))
+        let header = app.staticTexts["duty.globe.title"]
+        XCTAssertTrue(header.waitForExistence(timeout:12))
+        XCTAssertEqual(header.label,"三维地球")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "duty.globe.demo").firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["导入星历"].exists)
         XCTAssertFalse(app.buttons["app.tab.设置"].isHittable)
@@ -720,8 +722,40 @@ final class DutyPageReviewTests: XCTestCase {
         shot.name = "orbit-local-map"
         shot.lifetime = .keepAlways
         add(shot)
-        app.buttons["duty.globe.earth"].tap()
-        XCTAssertTrue(app.buttons["duty.orbit.fromPin"].exists)
+        let pin = app.buttons["duty.orbit.fromPin"]
+        let original = pin.label
+        let views = app.descendants(matching:.any)
+        let globe = views.matching(identifier:"duty.globe.earth.canvas").firstMatch
+        let plane = views.matching(identifier:"duty.globe.flat.canvas").firstMatch
+        for cycle in 0..<5 {
+            app.buttons["duty.globe.earth"].tap()
+            XCTAssertTrue(globe.exists || plane.exists)
+            XCTAssertTrue(pin.exists)
+            XCTAssertEqual(pin.label,original)
+            XCTAssertFalse(detail.exists)
+            if cycle == 4 { break }
+            if cycle.isMultiple(of:2) {
+                app.buttons["duty.globe.flat"].tap()
+                XCTAssertTrue(plane.waitForExistence(timeout:5))
+            }
+            change.tap()
+            XCTAssertTrue(map.waitForExistence(timeout:8))
+            XCTAssertTrue(detail.waitForExistence(timeout:5))
+            XCTAssertFalse(yes.exists)
+            if cycle == 2 {
+                XCUIDevice.shared.press(.home)
+                app.activate()
+                XCTAssertTrue(map.waitForExistence(timeout:10))
+            }
+            XCTAssertTrue(app.buttons["duty.orbit.fromPin"].exists)
+        }
+        XCTAssertEqual(app.state,.runningForeground)
+        recordOrbit("orbit-after-switches",app)
+        app.buttons["duty.globe.close"].tap()
+        let open = app.buttons["today.mission.globe"]
+        XCTAssertTrue(open.waitForExistence(timeout:10))
+        open.tap()
+        XCTAssertTrue(app.staticTexts["duty.globe.title"].waitForExistence(timeout:10))
         XCTAssertFalse(detail.exists)
     }
 

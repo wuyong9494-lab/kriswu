@@ -79,7 +79,7 @@ struct DutyJilinHeader: View {
             }
             if let view, !view.fixes.isEmpty {
                 ZStack {
-                    Image("DutyGlobe-earth").resizable().opacity(0.57)
+                    DutyGlobeTexture.daylight.resizable().opacity(0.57)
                     Canvas { ctx,size in
                         for p in view.fixes.values {
                             let x = CGFloat((p.point.longitude+180)/360)*size.width

@@ -18,8 +18,9 @@ struct DutyOpportunityPreview: View {
                 Text(row.track).font(.headline)
                 Spacer(minLength:0)
             }.padding(.horizontal,14).padding(.top,12)
+            let base = DutyGlobeTexture.daylight
             Canvas { context, bounds in
-                draw(&context,bounds:bounds)
+                draw(&context,bounds:bounds,base:base)
             }
             .frame(height:size.isAccessibilitySize ? 132 : 155)
             .clipped()
@@ -45,7 +46,7 @@ struct DutyOpportunityPreview: View {
         }
     }
 
-    private func draw(_ context:inout GraphicsContext,bounds:CGSize) {
+    private func draw(_ context:inout GraphicsContext,bounds:CGSize,base:Image) {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let target = row.target.point, satellite = row.best.satellite
         let dx = (satellite.longitude - target.longitude).remainder(dividingBy:360)
@@ -58,7 +59,7 @@ struct DutyOpportunityPreview: View {
                     y:bounds.height/2 - scale*(point.latitude-latitude))
         }
         let width = 360*scale, height = width/2
-        let image = context.resolve(Image("DutyGlobe-earth"))
+        let image = context.resolve(base)
         let origin = bounds.width/2 - (180 + center)*scale
         let start = origin.truncatingRemainder(dividingBy:width)
         let left = start > 0 ? start-width : start

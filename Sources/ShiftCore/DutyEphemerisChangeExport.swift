@@ -18,7 +18,7 @@ extension DutyEphemerisChange {
     /// Preserve each member of a split/merge with a common group number.
     /// Missing or clipped deltas are blank. Never coerce them to zero.
     static func sheets(_ report:Report) throws -> [Sheet] {
-        let n = DutyOrbitExchange.n
+        let n = workbookNumber
         let utc = DutySTK.stamp
         var info = [["目录 A",report.reference],["目录 B",report.candidate],
                     ["A 未读入",String(report.rejectedA)],["B 未读入",String(report.rejectedB)],
@@ -64,14 +64,31 @@ extension DutyEphemerisChange {
                     }
                 }
             }
+            line += [n(sat.accessShift),n(sat.imagingShift),n(sat.rollShift)]
             summary.append(line)
         }
         let fields = ["NORAD","名称","状态","备注","A 原名","A 国际编号","A 格式","A 历元 UTC",
                       "B 原名","B 国际编号","B 格式","B 历元 UTC","距离 RMS m","采样最大距离 m","最大值 UTC",
-                      "该时刻径向 m","该时刻沿轨 m","该时刻法向 m","过境组数","成像组数"]
+                      "该时刻径向 m","该时刻沿轨 m","该时刻法向 m","过境组数","成像组数",
+                      "过境峰值最大偏移 s","成像中心最大偏移 s","侧摆最大偏移 °"]
         let headings = ["NORAD","类别","组号","变化","仅按近邻","目录","进入 UTC","峰值或中心 UTC","离开 UTC",
                         "侧摆 ° 右正","左截断","右截断","组进入差 s","组峰值或中心差 s","组离开差 s","组侧摆差 °"]
+        info.append(["逐星最大偏移","按绝对值取最大，保留 B 减 A 的正负。仅统计完整且重叠的一一配对，缺项留空。"])
         return [Sheet(name:"逐星对比",headers:fields,rows:summary),Sheet(name:"窗口变化",headers:headings,rows:windows),
                 Sheet(name:"条件与来源",headers:["项目","内容"],rows:info)]
+    }
+
+    /// The shared workbook writer recognises only plain decimal cells.
+    /// Expand exponents on numerical fields only, leaving labels untouched.
+    static func workbookNumber(_ value:Double?) -> String {
+        let raw = DutyOrbitExchange.n(value)
+        guard let i = raw.firstIndex(where:{ $0 == "e" || $0 == "E" }),
+              let exponent = Int(raw[raw.index(after:i)...]) else { return raw }
+        let sign = raw.hasPrefix("-") ? "-" : ""
+        let digits = raw[..<i].filter { $0.isNumber }
+        let split = exponent + 1
+        if split <= 0 { return sign + "0." + String(repeating:"0",count:-split) + digits }
+        if split >= digits.count { return sign + digits + String(repeating:"0",count:split-digits.count) }
+        return sign + String(digits.prefix(split)) + "." + String(digits.dropFirst(split))
     }
 }

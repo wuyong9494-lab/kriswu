@@ -7,12 +7,25 @@ struct DutyEphemerisChangeResult: View {
     private let entries: [Entry]
     @State private var mode = 0
     @State private var query = ""
+    @State private var sort = Order.position
+
+    private enum Order: String, CaseIterable {
+        case position = "位置差", access = "过境峰值偏移", imaging = "成像中心偏移", roll = "侧摆变化"
+    }
 
     private struct Entry: Identifiable {
         let row:D.Change
         let largest:Double?
         let review:Bool
         var id:String { row.id }
+        func value(_ key:Order) -> Double? {
+            switch key {
+            case .position: return largest
+            case .access: return row.accessShift
+            case .imaging: return row.imagingShift
+            case .roll: return row.rollShift
+            }
+        }
     }
 
     init(report:D.Report) {
@@ -26,12 +39,17 @@ struct DutyEphemerisChangeResult: View {
     }
 
     private var filtered:[Entry] {
-        entries.filter { item in
+        let matches = entries.filter { item in
             let r = item.row
             if mode == 1 && !item.review { return false }
             if mode == 2 && r.status != .onlyOld && r.status != .onlyNew { return false }
             return query.isEmpty || r.id.contains(query) || r.old?.matches(query) == true || r.new?.matches(query) == true
         }
+        if sort == .position { return matches }
+        let values = matches.map { ($0, $0.value(sort).map { abs($0) } ?? -1) }
+        return values.sorted { lhs,rhs in
+            lhs.1 == rhs.1 ? lhs.0.id < rhs.0.id : lhs.1 > rhs.1
+        }.map { $0.0 }
     }
 
     var body: some View {
@@ -40,9 +58,22 @@ struct DutyEphemerisChangeResult: View {
             Section {
                 Picker("卫星范围",selection:$mode) {
                     Text("全部").tag(0)
-                    Text("需留意").tag(1)
+                    Text("数据待核").tag(1)
                     Text("仅一期有").tag(2)
                 }.pickerStyle(.segmented)
+                if let observation = report.observation {
+                    Picker("按最大绝对值排序",selection:$sort) {
+                        ForEach(Order.allCases,id:\.self) { key in
+                            if key == .position || key == .access || observation.imaging != nil {
+                                Text(key.rawValue).tag(key)
+                            }
+                        }
+                    }.accessibilityIdentifier("duty.changes.sort")
+                    if sort != .position {
+                        Text("取同星重叠且完整配对的窗口，保留差值方向。时间正值表示推迟，侧摆以右为正。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 let items = filtered
                 if items.isEmpty { Text("暂无匹配项").foregroundStyle(.secondary) }
                 ForEach(items) { item in
@@ -67,7 +98,7 @@ struct DutyEphemerisChangeResult: View {
         Section {
             VStack(alignment:.leading,spacing:7) {
                 Text("已对比 \(report.computed) / \(entries.count) 颗").font(.title2.bold())
-                Text("需留意 \(report.needsReview) 颗").font(.callout.weight(.medium))
+                Text("缺项或配对待核 \(report.needsReview) 颗").font(.callout.weight(.medium))
                     .foregroundStyle(report.needsReview == 0 ? DS.Palette.info : DS.Palette.warning)
                 if let delta = entries.first?.largest {
                     Text("采样最大距离 "+metres(delta)).font(.callout.monospacedDigit())
@@ -107,7 +138,10 @@ struct DutyEphemerisChangeResult: View {
             HStack(alignment:.firstTextBaseline) {
                 Text(row.name).font(.headline)
                 Spacer()
-                if let d = item.largest { Text(metres(d)).font(.subheadline.weight(.medium)).monospacedDigit() }
+                if let d = item.value(sort) {
+                    Text(sort == .position ? metres(d) : String(format:sort == .roll ? "%+.3f°" : "%+.3f s",d))
+                        .font(.subheadline.weight(.medium)).monospacedDigit()
+                } else { Text("—").foregroundStyle(.secondary) }
             }
             HStack {
                 Text("NORAD "+item.id).foregroundStyle(.secondary)

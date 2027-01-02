@@ -83,12 +83,10 @@ struct DutyHorizon: View {
 }
 
 enum DutyMissionRoute: Hashable {
-    case globe, imaging, questions
+    case questions
 
     @MainActor @ViewBuilder var destination: some View {
         switch self {
-        case .globe: DutyGlobeView()
-        case .imaging: DutyGlobeView(startImaging: true)
         case .questions: DutyPlannerView(start: .questions)
         }
     }
@@ -101,11 +99,11 @@ struct DutyMissionLinks: View {
     var body: some View {
         let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
         layout {
-            NavigationLink(value: DutyMissionRoute.globe) {
+            DutyGlobeLauncher {
                 entry("三维地球", "globe.asia.australia.fill")
             }.accessibilityIdentifier("today.mission.globe")
             if typeSize < .xxLarge { Divider().frame(height: 22) }
-            NavigationLink(value: DutyMissionRoute.imaging) {
+            DutyGlobeLauncher(startImaging:true) {
                 entry("成像分析", "viewfinder")
             }.accessibilityIdentifier("today.mission.imaging")
             if store.role == .manager {

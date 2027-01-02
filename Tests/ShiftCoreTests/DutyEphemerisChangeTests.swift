@@ -9,6 +9,28 @@ final class DutyEphemerisChangeTests: XCTestCase {
     private func time(_ seconds:Double) -> Date { t.addingTimeInterval(seconds) }
     private var interval: ClosedRange<Date> { t...time(3600) }
 
+    func testWorkbookExportsSmallRollShiftsAsNumbers() throws {
+        for x in [-7.75978566132e-5,1e-7,-2.1e-12,1e12,0.0,4.271] {
+            let literal = D.workbookNumber(x)
+            XCTAssertFalse(literal.lowercased().contains("e"))
+            XCTAssertEqual(try XCTUnwrap(Double(literal)),x,accuracy:abs(x)*1e-11)
+        }
+        XCTAssertEqual(D.workbookNumber(nil),"")
+        XCTAssertEqual(D.workbookNumber(.infinity),"")
+    }
+
+    func testLargestShiftKeepsSignAndIgnoresUncertainMatches() throws {
+        var row = D.Change(id:"101234",old:nil,new:nil,status:.computed)
+        row.imaging = try W.compare(old:[window(20,100,roll:-2),window(500,540,roll:8),
+                                         window(900,920,roll:7),window(1400,1450,roll:16,left:true)],
+                                    new:[window(21,101,roll:2),window(497,537,roll:-3),
+                                         window(980,1000,roll:37),window(1410,1460,roll:49)],interval:interval)
+        XCTAssertNil(row.accessShift)
+        XCTAssertEqual(row.imagingShift,-3)
+        XCTAssertEqual(row.rollShift,-11)
+        XCTAssertTrue(row.needsReview)
+    }
+
     private func source(_ angle:Double=0,id:Int=50000,launch:String="2026-001A",name:String="GAOFEN") throws -> D.Catalog.Snapshot {
         let text = """
         OBJECT_NAME,OBJECT_ID,NORAD_CAT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER,MEAN_ANOMALY,BSTAR

@@ -39,6 +39,15 @@ enum DutyEphemerisChange {
         var note: String?
         var name: String { new?.display ?? old?.display ?? id }
         var maximum: Sample? { samples.max { $0.distance < $1.distance } }
+        // Preserve the sign of the largest absolute shift. A clipped or
+        // merely adjacent event is not evidence of a trustworthy time shift.
+        private func largestShift(_ events:[Windows.Event]?,_ field:KeyPath<Windows.Event,Double?>) -> Double? {
+            events?.filter { !$0.nearbyOnly && !$0.clipped && $0.kind == .matched }
+                .compactMap { $0[keyPath:field] }.max { abs($0) < abs($1) }
+        }
+        var accessShift: Double? { largestShift(access,\.peakDelta) }
+        var imagingShift: Double? { largestShift(imaging,\.peakDelta) }
+        var rollShift: Double? { largestShift(imaging,\.rollDelta) }
         var rms: Double? {
             guard !samples.isEmpty else { return nil }
             return sqrt(samples.reduce(0.0) { $0 + $1.distance*$1.distance } / Double(samples.count))

@@ -1,14 +1,41 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Keep this screen off the presenting tab's navigation bar. Its own stack
+/// remains available for local drill-downs even while the globe fills the screen.
+@MainActor
+struct DutyGlobeLauncher<Content:View>: View {
+    let reviewDate: Date?
+    let startImaging: Bool
+    let label: () -> Content
+    @State private var showing = false
+
+    init(reviewDate:Date? = nil,startImaging:Bool = false,@ViewBuilder label:@escaping () -> Content) {
+        self.reviewDate = reviewDate
+        self.startImaging = startImaging
+        self.label = label
+    }
+
+    var body: some View {
+        Button { showing = true } label: { label() }
+            .fullScreenCover(isPresented:$showing) {
+                NavigationStack {
+                    DutyGlobeView(reviewDate:reviewDate,startImaging:startImaging) { showing = false }
+                }
+            }
+    }
+}
+
 /// Duty-only entry point. Removing the view or changing identity discards imported data.
 @MainActor
 struct DutyGlobeView: View {
     let reviewDate: Date?
     let startImaging: Bool
-    init(reviewDate: Date? = nil, startImaging: Bool = false) {
+    let onClose: () -> Void
+    init(reviewDate: Date? = nil, startImaging: Bool = false, onClose:@escaping () -> Void) {
         self.reviewDate = reviewDate
         self.startImaging = startImaging
+        self.onClose = onClose
     }
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var account = AppAccountManager.shared
@@ -17,17 +44,20 @@ struct DutyGlobeView: View {
     var body: some View {
         Group {
             if account.isExternalRestricted {
-                Label("请使用值班账号查看", systemImage: "lock")
+                VStack(spacing:20) {
+                    Label("请使用值班账号查看", systemImage: "lock")
+                    Button("返回",action:onClose)
+                }
             } else {
-                DutyGlobeExplorer(reviewDate: reviewDate, startImaging: startImaging, owner: DutyPlannerDrafts.scope(store))
+                DutyGlobeExplorer(reviewDate: reviewDate, startImaging: startImaging,
+                                  owner:DutyPlannerDrafts.scope(store),onClose:onClose)
                     .id("\(store.role.rawValue)-\(store.dutyAdminLoginID?.uuidString ?? "")-\(DutyPlannerDrafts.scope(store) ?? "")")
                     .privacySensitive()
                     .overlay { if phase == .background { DS.Palette.background.ignoresSafeArea() } }
             }
         }
         .appBackground()
-        .navigationTitle("三维地球")
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden,for:.navigationBar)
         .hidesFloatingTabBar()
     }
 }
@@ -93,7 +123,9 @@ private struct DutyGlobeExplorer: View {
     let reviewDate: Date?
 
     @StateObject private var bookmarks: DutyOrbitBookmarks
-    init(reviewDate: Date?, startImaging: Bool, owner: String?) {
+    let onClose: () -> Void
+    init(reviewDate: Date?, startImaging: Bool, owner: String?, onClose:@escaping () -> Void) {
+        self.onClose = onClose
         _openImaging = State(initialValue: startImaging)
         _bookmarks = StateObject(wrappedValue: DutyOrbitBookmarks(owner: owner))
         self.reviewDate = reviewDate
@@ -167,24 +199,10 @@ private struct DutyGlobeExplorer: View {
                                 }, aim: aim)
         }
         .environmentObject(bookmarks)
-        .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
-        .toolbarBackground(Color(red:0.02,green:0.04,blue:0.10),for:.navigationBar)
-        .toolbarBackground(.visible,for:.navigationBar)
-        .toolbarColorScheme(.dark,for:.navigationBar)
-        .statusBarHidden(expanded)
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                if !AppStore.isDemo {
-                    Button("吉林一号") { open(.jilin) }
-                        .accessibilityLabel("吉林一号星座中心")
-                        .accessibilityIdentifier("duty.orbit.jilin")
-                        .disabled(pending != nil)
-                }
-                Button { playing = false; showingHelp = true } label: {
-                    Label("使用说明和示例", systemImage: "questionmark.circle")
-                }
-            }
+        .safeAreaInset(edge:.top,spacing:0) {
+            if !expanded { globeHeader }
         }
+        .statusBarHidden(expanded)
         .task(id: openImaging && !data.tracks.isEmpty && tool == nil && pending == nil) {
             guard openImaging, !data.tracks.isEmpty, tool == nil, pending == nil else { return }
             // Wait until the source picker has dismissed before presenting the analysis.
@@ -231,6 +249,37 @@ private struct DutyGlobeExplorer: View {
         }
         .onChange(of: phase) { if $0 != .active { playing = false } }
         .onDisappear { playing = false }
+    }
+
+    private var globeHeader: some View {
+        HStack(spacing:6) {
+            Button {
+                playing = false
+                onClose()
+            } label: {
+                Image(systemName:"chevron.backward").font(.headline)
+                    .frame(width:44,height:44).contentShape(Rectangle())
+            }.accessibilityLabel("返回").accessibilityIdentifier("duty.globe.close")
+            Text("三维地球").font(.headline).accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("duty.globe.title")
+            Spacer(minLength:0)
+            if !AppStore.isDemo {
+                Button { open(.jilin) } label: {
+                    ViewThatFits(in:.horizontal) {
+                        Text("吉林一号").font(.subheadline.weight(.semibold)).fixedSize()
+                        Image(systemName:"sparkles")
+                    }.frame(minWidth:44,minHeight:44)
+                }
+                .accessibilityLabel("吉林一号星座中心")
+                .accessibilityIdentifier("duty.orbit.jilin")
+                .disabled(pending != nil)
+            }
+            Button { playing = false; showingHelp = true } label: {
+                Image(systemName:"questionmark.circle").frame(width:44,height:44)
+            }.accessibilityLabel("使用说明和示例")
+        }.buttonStyle(.plain).foregroundStyle(.white)
+            .padding(.horizontal,8).padding(.vertical,3)
+            .background(Color(red:0.02,green:0.04,blue:0.10))
     }
 
     private func overview(_ frame: DutyGlobeFrame, available: CGFloat, height: CGFloat) -> some View {
@@ -477,7 +526,14 @@ private struct DutyGlobeExplorer: View {
             playing = false
             layers.camera = .free
             if map && !allowTiles { askForTiles = true }
-            else { mapVisible = map; flat = planar }
+            else if !active {
+                var update = Transaction(animation:nil)
+                update.disablesAnimations = true
+                withTransaction(update) {
+                    mapVisible = map
+                    flat = planar
+                }
+            }
         } label: {
             ViewThatFits(in: .horizontal) {
                 Label(title, systemImage: icon).fixedSize()
@@ -1169,14 +1225,20 @@ private struct DutyGlobeExplorer: View {
 
     private func refreshPins() {
         guard useLocal else { return }
-        pins = store.settings.passPlanOperators.compactMap { rule in
+        let next: [DutyGlobe.Station] = store.settings.passPlanOperators.compactMap { rule in
             guard let id = rule.localMapReference, let value = DutyStationPinStore.read(id) else { return nil }
             return DutyGlobe.Station(name: rule.name, point: .init(latitude: value.latitude, longitude: value.longitude))
         }
-        let newData = (imported ?? .init(tracks: [], stations: [])).addingStations(pins)
+        // Updating annotations is an ordinary frame change. Invalidating the
+        // renderer's identity here used to rebuild it immediately after mount.
+        guard !pins.elementsEqual(next,by:{ a,b in
+            a.name == b.name && a.point.latitude == b.point.latitude &&
+            a.point.longitude == b.point.longitude && a.point.altitude == b.point.altitude
+        }) else { return }
+        pins = next
+        let newData = (imported ?? .init(tracks: [], stations: [])).addingStations(next)
         if data.stations.isEmpty, data.tracks.isEmpty { center(newData.stations.first?.point) }
         data = newData
-        sceneRevision &+= 1
     }
 
     private func loadLocal() async {
@@ -1277,7 +1339,7 @@ private struct DutyGlobeExplorer: View {
     }
 }
 
-private extension View {
+extension View {
     @ViewBuilder func orbitPageSize(_ roomy: Bool) -> some View {
         if #available(iOS 18.0, *), roomy {
             presentationSizing(.page)

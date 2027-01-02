@@ -182,27 +182,91 @@ struct DutyGlobeMap: View {
 
         func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-        func makeUIView(context: Context) -> MKMapView {
-            let map = MKMapView()
+        func makeUIView(context: Context) -> MapHost {
+            let host = MapHost()
+            host.owner = context.coordinator
+            host.receive(self)
+            return host
+        }
+
+        func updateUIView(_ host: MapHost, context: Context) {
+            host.receive(self)
+        }
+
+        static func dismantleUIView(_ host: MapHost, coordinator: Coordinator) {
+            host.detach(coordinator)
+        }
+    }
+
+    /// SwiftUI can update the representable before its first layout. A region
+    /// set on a zero-sized map can make the camera projection undefined. Hold
+    /// the latest frame until both attachment and layout have occurred.
+    @MainActor
+    private final class MapHost: UIView {
+        weak var owner: Coordinator?
+        private var pending: Surface?
+        private var scheduled = false
+        private var map: MKMapView?
+
+        func receive(_ surface: Surface) {
+            pending = surface
+            schedule()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            schedule()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if bounds.usableForOrbitMap, let map, map.frame != bounds {
+                map.frame = bounds
+                owner?.scheduleLabels(on:map)
+            }
+            schedule()
+        }
+
+        private func schedule() {
+            guard !scheduled, pending != nil, owner != nil, window != nil, bounds.usableForOrbitMap else { return }
+            scheduled = true
+            // Let the outgoing globe release its renderer. Also avoid entering
+            // MapKit delegates from within a SwiftUI update or layout pass.
+            DispatchQueue.main.async { [weak self] in self?.displayLatest() }
+        }
+
+        private func displayLatest() {
+            scheduled = false
+            guard let owner, let next = pending, window != nil, bounds.usableForOrbitMap else { return }
+            pending = nil
+            if let map {
+                owner.update(next,on:map)
+                return
+            }
+            let map = MKMapView(frame:bounds)
+            self.map = map
             map.showsUserLocation = false
             map.showsScale = true
             map.showsCompass = false
-            map.isPitchEnabled = false
+            map.isPitchEnabled = next.camera.relief
             map.isRotateEnabled = false
+            map.preferredConfiguration = next.camera.layer.configuration(relief:next.camera.relief)
             map.accessibilityIdentifier = "duty.globe.map.canvas"
             map.accessibilityHint = "长按选点，轻点轨迹跳到相应时刻，拖动停止跟随"
-            map.delegate = context.coordinator
-            context.coordinator.installGestures(on: map)
-            context.coordinator.addPlaces(to: map)
-            return map
+            map.delegate = owner
+            owner.installGestures(on:map)
+            owner.addPlaces(to:map)
+            addSubview(map)
+            map.layoutIfNeeded()
+            owner.update(next,on:map)
         }
 
-        func updateUIView(_ map: MKMapView, context: Context) {
-            context.coordinator.update(self, on: map)
-        }
-
-        static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
-            map.delegate = nil
+        func detach(_ coordinator: Coordinator) {
+            pending = nil
+            owner = nil
+            coordinator.disconnect(map)
+            map?.removeFromSuperview()
+            map = nil
         }
     }
 
@@ -223,7 +287,7 @@ struct DutyGlobeMap: View {
 
     @MainActor
     private final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
-        private var source: Surface
+        private var source: Surface?
         private var pins: [Pin.Kind: Pin] = [:]
         private var route: [MKMultiPolyline] = []
         private var styles: [ObjectIdentifier: Int] = [:]
@@ -232,10 +296,39 @@ struct DutyGlobeMap: View {
         private var payload: MKMultiPolyline?
         private let names = DutyOrbitMapPlaces()
         private var initial = true
+        private var labelsScheduled = false
+        private var gestures: [UIGestureRecognizer] = []
         private var mosaic: DutyWeatherOverlay?
 
         init(_ source: Surface) {
             self.source = source
+        }
+
+        func disconnect(_ map: MKMapView?) {
+            // Stop delegate and gesture callbacks before releasing any data
+            // that can be consulted by a renderer or annotation view.
+            guard let map else { source = nil; return }
+            map.delegate = nil
+            source = nil
+            for gesture in gestures {
+                gesture.delegate = nil
+                gesture.removeTarget(self, action:nil)
+                map.removeGestureRecognizer(gesture)
+            }
+            gestures.removeAll()
+            names.removeFromSuperview()
+            if !pins.isEmpty { map.removeAnnotations(Array(pins.values)) }
+            pins.removeAll()
+            if !route.isEmpty { map.removeOverlays(route) }
+            if let ray { map.removeOverlay(ray) }
+            if let payload { map.removeOverlay(payload) }
+            if let mosaic { map.removeOverlay(mosaic) }
+            route.removeAll()
+            styles.removeAll()
+            paths = DutyOrbitStrokes()
+            ray = nil
+            payload = nil
+            mosaic = nil
         }
 
         func addPlaces(to map: MKMapView) {
@@ -249,17 +342,28 @@ struct DutyGlobeMap: View {
         }
 
         func update(_ next: Surface, on map: MKMapView) {
-            let previous = source
+            guard let previous = source, map.delegate === self,
+                  map.window != nil, map.bounds.usableForOrbitMap else { return }
             source = next
             let reliefChanged = initial || previous.camera.relief != next.camera.relief
             let layerChanged = reliefChanged || previous.camera.layer != next.camera.layer
-            if layerChanged {
+            if layerChanged && !initial {
                 map.isPitchEnabled = next.camera.relief
                 map.preferredConfiguration = next.camera.layer.configuration(relief:next.camera.relief)
             }
             names.isHidden = !next.camera.supplementalNames
             if next.camera.supplementalNames != previous.camera.supplementalNames { names.setNeedsDisplay() }
 
+            let point = [next.target, next.frame.focus, next.frame.contacts.first?.station.point]
+                .compactMap { $0 }.first(where: { CLLocationCoordinate2DIsValid($0.mapCoordinate) })
+                ?? DutyGlobe.Point(latitude:32,longitude:111)
+            let center = DutyGlobe.Point(latitude:min(85,max(-85,point.latitude)),longitude:point.longitude)
+            if initial {
+                let width = next.target == nil ? 600_000.0 : 20_000.0
+                let region = next.viewport.last?.validOrbitRegion
+                    ?? MKCoordinateRegion(center:center.mapCoordinate,latitudinalMeters:width,longitudinalMeters:width)
+                if let checked = region.validOrbitRegion { map.setRegion(checked,animated:false) }
+            }
             if initial || previous.clouds !== next.clouds {
                 if let mosaic { map.removeOverlay(mosaic) }
                 mosaic = next.clouds?.cgImage.flatMap { DutyWeatherOverlay($0) }
@@ -280,42 +384,42 @@ struct DutyGlobeMap: View {
             }
             updatePins(on: map)
 
-            let point = next.target ?? frame.focus ?? frame.contacts.first?.station.point
-                ?? DutyGlobe.Point(latitude: 32, longitude: 111)
-            let center = DutyGlobe.Point(latitude: min(85, max(-85, point.latitude)), longitude: point.longitude)
             let animated = !UIAccessibility.isReduceMotionEnabled
             if initial {
-                let width = next.target == nil ? 600_000.0 : 20_000.0
-                let region = next.viewport.last ?? MKCoordinateRegion(center: center.mapCoordinate,
-                                                                       latitudinalMeters: width, longitudinalMeters: width)
-                map.setRegion(region, animated: false)
                 initial = false
             } else if previous.revision != next.revision || previous.camera.recenter != next.camera.recenter {
                 map.setCenter(center.mapCoordinate, animated: animated && !next.following)
             } else if next.following && frame.date != previous.frame.date {
                 // Keep tile work bounded when following a satellite at high playback rates.
                 let location = map.convert(center.mapCoordinate, toPointTo: map)
-                if hypot(location.x - map.bounds.midX, location.y - map.bounds.midY) > 3 {
+                if location.x.isFinite, location.y.isFinite,
+                   hypot(location.x - map.bounds.midX, location.y - map.bounds.midY) > 3 {
                     map.setCenter(center.mapCoordinate, animated: false)
                 }
             }
-            if reliefChanged, next.camera.relief || previous.camera.relief, let angle = map.camera.copy() as? MKMapCamera {
+            if reliefChanged, next.camera.relief || previous.camera.relief, let angle = map.camera.copy() as? MKMapCamera,
+               CLLocationCoordinate2DIsValid(angle.centerCoordinate), angle.centerCoordinateDistance.isFinite,
+               angle.centerCoordinateDistance > 0 {
                 angle.pitch = next.camera.relief ? 50 : 0
                 map.setCamera(angle,animated:animated && previous.camera.relief != next.camera.relief)
             }
             if previous.camera.detail != next.camera.detail {
-                map.setRegion(.init(center: center.mapCoordinate, latitudinalMeters: 1000, longitudinalMeters: 1000), animated: animated)
+                let area = MKCoordinateRegion(center:center.mapCoordinate,latitudinalMeters:1000,longitudinalMeters:1000)
+                if let checked = area.validOrbitRegion { map.setRegion(checked,animated:animated) }
             }
             if previous.camera.zoom != next.camera.zoom {
                 let rect = map.visibleMapRect
                 let inset = next.camera.zoom > previous.camera.zoom ? 0.25 : -0.5
-                map.setVisibleMapRect(rect.insetBy(dx: rect.size.width * inset, dy: rect.size.height * inset), animated: animated)
+                guard rect.validOrbitRect else { return }
+                let scaled = rect.insetBy(dx:rect.size.width*inset,dy:rect.size.height*inset)
+                if scaled.validOrbitRect { map.setVisibleMapRect(scaled,animated:animated) }
             }
         }
 
         /// The map shows the changing ground projection. The fixed
         /// candidate footprint remains independent of the replay cursor.
         private func updateRay(on map: MKMapView) {
+            guard let source else { return }
             if let ray { map.removeOverlay(ray); self.ray = nil }
             if let payload { map.removeOverlay(payload); self.payload = nil }
             let frame = source.frame
@@ -338,6 +442,11 @@ struct DutyGlobeMap: View {
             var result: [MKPolyline] = []
             let world = MKMapRect.world.size.width
             var points: [MKMapPoint] = []
+            func append(_ p: MKMapPoint) {
+                guard p.x.isFinite, p.y.isFinite else { return }
+                if let last = points.last, last.x == p.x && last.y == p.y { return }
+                points.append(p)
+            }
             func finish() {
                 if points.count > 1 { result.append(MKPolyline(points: points, count: points.count)) }
                 points.removeAll(keepingCapacity: true)
@@ -351,18 +460,19 @@ struct DutyGlobeMap: View {
                     let edge = last.x < world / 2 ? 0.0 : world
                     let dx = abs(last.x - edge), span = dx + abs(point.x - (world - edge))
                     let y = span > 0 ? last.y + (point.y - last.y) * dx / span : last.y
-                    points.append(.init(x: edge, y: y))
+                    append(.init(x: edge, y: y))
                     finish()
-                    points.append(.init(x: world - edge, y: y))
+                    append(.init(x: world - edge, y: y))
                 }
-                points.append(point)
+                append(point)
             }
             finish()
             return result
         }
 
         private func refreshRoute(on map: MKMapView) {
-            map.removeOverlays(route)
+            guard let source else { return }
+            if !route.isEmpty { map.removeOverlays(route) }
             route.removeAll(keepingCapacity: true)
             styles.removeAll(keepingCapacity: true)
             var segments: [Int: [MKPolyline]] = [:]
@@ -382,10 +492,11 @@ struct DutyGlobeMap: View {
                 styles[ObjectIdentifier(overlay)] = key
                 route.append(overlay)
             }
-            map.addOverlays(route, level: .aboveRoads)
+            if !route.isEmpty { map.addOverlays(route, level: .aboveRoads) }
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let source, mapView.delegate === self else { return MKOverlayRenderer(overlay:overlay) }
             if let frame = overlay as? MKMultiPolyline, frame === payload {
                 let renderer = MKMultiPolylineRenderer(multiPolyline:frame)
                 renderer.strokeColor = source.frame.payloadTint
@@ -427,19 +538,21 @@ struct DutyGlobeMap: View {
         }
 
         private func updatePins(on map: MKMapView) {
+            guard let source else { return }
             var active = Set<Pin.Kind>()
+            var added = [Pin]()
             func show(_ kind: Pin.Kind, _ point: DutyGlobe.Point, _ title: String, visible: Bool = false,
                       vehicle: DutyGlobeFrame.Vehicle? = nil) {
                 guard point.visibleOnMercator else { return }
                 active.insert(kind)
                 let pin = pins[kind] ?? Pin(kind)
-                if pin.coordinate.latitude != point.latitude || pin.coordinate.longitude != point.longitude {
+                if pins[kind] == nil || pin.coordinate.latitude != point.latitude || pin.coordinate.longitude != point.longitude {
                     pin.coordinate = point.mapCoordinate
                 }
                 if let vehicle {
                     pin.palette = vehicle.palette
                     pin.heading = nil
-                    if let next = vehicle.forward {
+                    if let next = vehicle.forward, next.visibleOnMercator {
                         let origin = MKMapPoint(point.mapCoordinate), end = MKMapPoint(next.mapCoordinate)
                         let dx = (end.x - origin.x).remainder(dividingBy: MKMapRect.world.size.width)
                         let dy = end.y - origin.y
@@ -451,7 +564,7 @@ struct DutyGlobeMap: View {
                 if changed { pin.title = title }
                 if pins[kind] == nil {
                     pins[kind] = pin
-                    map.addAnnotation(pin)
+                    added.append(pin)
                 } else if changed, let view = map.view(for: pin) as? MKMarkerAnnotationView {
                     configure(view, for: pin)
                 } else if vehicle != nil, let view = map.view(for: pin) as? DutyOrbitMapAnnotation {
@@ -477,10 +590,11 @@ struct DutyGlobeMap: View {
             if let selected = source.frame.vehicles.first(where: { $0.palette == 0 }) {
                 show(.vehicle, selected.point, selected.id, vehicle: selected)
             }
-            for key in pins.keys.filter({ !active.contains($0) }) {
-                if let pin = pins.removeValue(forKey: key) { map.removeAnnotation(pin) }
-            }
-            positionLabels(on: map)
+            let retired = pins.keys.filter { !active.contains($0) }
+            let removed = retired.compactMap { pins.removeValue(forKey:$0) }
+            if !removed.isEmpty { map.removeAnnotations(removed) }
+            if !added.isEmpty { map.addAnnotations(added) }
+            scheduleLabels(on: map)
         }
 
         private func configureSatellite(_ view: DutyOrbitMapAnnotation, for pin: Pin) {
@@ -489,14 +603,29 @@ struct DutyGlobeMap: View {
             view.accessibilityIdentifier = active ? "duty.globe.map.subpoint" : "duty.globe.map.vehicle"
         }
 
+        func scheduleLabels(on map: MKMapView) {
+            // didAdd and regionDidChange can run synchronously while MapKit
+            // is still installing views. Query views after the batch commits.
+            guard !labelsScheduled, map.delegate === self else { return }
+            labelsScheduled = true
+            DispatchQueue.main.async { [weak self, weak map] in
+                guard let self else { return }
+                self.labelsScheduled = false
+                guard let map, map.delegate === self, map.window != nil, map.bounds.usableForOrbitMap else { return }
+                self.positionLabels(on:map)
+            }
+        }
+
         private func positionLabels(on map: MKMapView) {
+            guard let source else { return }
             var occupied = [CGRect]()
             var items = [(DutyOrbitMapAnnotation, CGPoint)]()
             for pin in pins.values {
                 guard let view = map.view(for: pin) else { continue }
+                (view as? DutyOrbitMapAnnotation)?.caption.isHidden = true
                 let point = map.convert(pin.coordinate, toPointTo: map)
+                guard point.x.isFinite, point.y.isFinite else { continue }
                 if let orbital = view as? DutyOrbitMapAnnotation {
-                    orbital.caption.isHidden = true
                     if case .vehicle = pin.kind { items.insert((orbital, point), at: 0) }
                     else { items.append((orbital, point)) }
                 }
@@ -514,12 +643,15 @@ struct DutyGlobeMap: View {
         }
 
         func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
-            positionLabels(on: mapView)
+            scheduleLabels(on: mapView)
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-            source.viewport.last = mapView.region
-            positionLabels(on: mapView)
+            if !initial, mapView.delegate === self, mapView.window != nil, mapView.bounds.usableForOrbitMap,
+               let area = mapView.region.validOrbitRegion {
+                source?.viewport.last = area
+            }
+            scheduleLabels(on: mapView)
         }
 
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
@@ -527,7 +659,7 @@ struct DutyGlobeMap: View {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-            guard let pin = annotation as? Pin else { return nil }
+            guard mapView.delegate === self, let pin = annotation as? Pin, pins[pin.kind] === pin else { return nil }
             switch pin.kind {
             case .vehicle, .neighbour:
                 let id = "DutyOrbitSatellite"
@@ -573,7 +705,8 @@ struct DutyGlobeMap: View {
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
-            guard let pin = view.annotation as? Pin else { return }
+            guard let source, mapView.delegate === self, mapView.window != nil,
+                  let pin = view.annotation as? Pin, pins[pin.kind] === pin else { return }
             mapView.deselectAnnotation(pin, animated: false)
             if case let .station(id) = pin.kind, let contact = source.frame.contacts.first(where: { $0.id == id }) {
                 source.pick(contact.station.point)
@@ -586,7 +719,8 @@ struct DutyGlobeMap: View {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(pick(_:)))
             let tap = UITapGestureRecognizer(target: self, action: #selector(seek(_:)))
             let pan = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
-            for gesture in [press, tap, pan] {
+            gestures = [press, tap, pan]
+            for gesture in gestures {
                 gesture.delegate = self
                 gesture.cancelsTouchesInView = false
                 map.addGestureRecognizer(gesture)
@@ -611,19 +745,22 @@ struct DutyGlobeMap: View {
         }
 
         @objc private func pan(_ gesture: UIPanGestureRecognizer) {
-            if gesture.state == .began { source.pause() }
+            guard gesture.state == .began, let map = gesture.view as? MKMapView,
+                  map.delegate === self, map.window != nil else { return }
+            source?.pause()
         }
 
         @objc private func pick(_ gesture: UILongPressGestureRecognizer) {
-            guard gesture.state == .began, let map = gesture.view as? MKMapView else { return }
+            guard let source, gesture.state == .began, let map = gesture.view as? MKMapView, map.delegate === self,
+                  map.window != nil, map.bounds.usableForOrbitMap else { return }
             let point = map.convert(gesture.location(in: map), toCoordinateFrom: map)
             guard CLLocationCoordinate2DIsValid(point) else { return }
             source.pick(.init(latitude: point.latitude, longitude: point.longitude))
         }
 
         @objc private func seek(_ gesture: UITapGestureRecognizer) {
-            guard let map = gesture.view as? MKMapView else { return }
-            guard !source.frame.survey.active, map.bounds.width > 0 else { return }
+            guard let source, let map = gesture.view as? MKMapView, map.delegate === self, map.window != nil,
+                  !source.frame.survey.active, map.bounds.usableForOrbitMap, map.visibleMapRect.validOrbitRect else { return }
             let coordinate = map.convert(gesture.location(in: map), toCoordinateFrom: map)
             guard CLLocationCoordinate2DIsValid(coordinate) else { return }
             let tap = MKMapPoint(coordinate)
@@ -657,9 +794,9 @@ struct DutyGlobeMap: View {
         private func publish(_ state: Load, map: MKMapView) {
             // MapKit can synchronously notify from updateUIView. Ignore detached maps after retry.
             DispatchQueue.main.async { [weak self, weak map] in
-                guard let self, let map, map.delegate === self else { return }
-                if state == .waiting && self.source.load == .failed { return }
-                if self.source.load != state { self.source.load = state }
+                guard let self, let source = self.source, let map, map.delegate === self, map.window != nil else { return }
+                if state == .waiting && source.load == .failed { return }
+                if source.load != state { source.load = state }
             }
         }
 
@@ -675,8 +812,30 @@ struct DutyGlobeMap: View {
     }
 }
 
+private extension CGRect {
+    var usableForOrbitMap: Bool {
+        origin.x.isFinite && origin.y.isFinite && width.isFinite && height.isFinite && width > 0 && height > 0
+    }
+}
+
+private extension MKMapRect {
+    var validOrbitRect: Bool {
+        origin.x.isFinite && origin.y.isFinite && size.width.isFinite && size.height.isFinite
+            && size.width > 0 && size.height > 0
+    }
+}
+
+private extension MKCoordinateRegion {
+    var validOrbitRegion: MKCoordinateRegion? {
+        guard CLLocationCoordinate2DIsValid(center), abs(center.latitude) <= 85.0511287,
+              span.latitudeDelta > 0, span.latitudeDelta <= 180,
+              span.longitudeDelta > 0, span.longitudeDelta <= 360 else { return nil }
+        return self
+    }
+}
+
 private extension DutyGlobe.Point {
-    var visibleOnMercator: Bool { abs(latitude) <= 85.0511287 }
+    var visibleOnMercator: Bool { abs(latitude) <= 85.0511287 && CLLocationCoordinate2DIsValid(mapCoordinate) }
     var mapCoordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
 }
 
@@ -723,6 +882,14 @@ private final class DutyOrbitMapAnnotation: MKAnnotationView {
 
     required init?(coder: NSCoder) { nil }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        palette = nil
+        caption.isHidden = true
+        headingLayer.isHidden = true
+        accessibilityLabel = nil
+    }
+
     func update(name: String, palette: Int, heading: CGFloat?) {
         let primary = palette == 0
         if self.palette != palette || accessibilityLabel != name {
@@ -759,12 +926,12 @@ private final class DutyOrbitMapAnnotation: MKAnnotationView {
 @MainActor
 private final class DutyOrbitMapPlaces: UIView {
     override func draw(_ rect: CGRect) {
-        guard let map = superview as? MKMapView else { return }
+        guard let map = superview as? MKMapView, map.window != nil, bounds.usableForOrbitMap,
+              let region = map.region.validOrbitRegion else { return }
         let safe = bounds.inset(by: UIEdgeInsets(top: 36, left: 12, bottom: 64, right: 60))
-        let region = map.region
         let span = region.span.longitudeDelta
         let maxRank = span < 4 ? 6 : span < 28 ? 5 : span < 80 ? 4 : 3
-        let limit = min(27, max(4, Int(bounds.width * bounds.height / 17_000)))
+        let limit = Int(min(27, max(4, bounds.width * bounds.height / 17_000)))
         var taken: [CGRect] = []
         let shadow = NSShadow()
         shadow.shadowColor = UIColor.black
@@ -772,10 +939,10 @@ private final class DutyOrbitMapPlaces: UIView {
         shadow.shadowOffset = .init(width: 0, height: 1)
         for place in DutyWorldPlace.catalog {
             guard place.rank <= maxRank, taken.count < limit else { break }
-            guard abs(place.point.latitude - region.center.latitude) < region.span.latitudeDelta,
+            guard place.point.visibleOnMercator, abs(place.point.latitude - region.center.latitude) < region.span.latitudeDelta,
                   abs((place.point.longitude - region.center.longitude).remainder(dividingBy: 360)) < span else { continue }
             let p = map.convert(place.point.mapCoordinate, toPointTo: self)
-            guard safe.contains(p) else { continue }
+            guard p.x.isFinite, p.y.isFinite, safe.contains(p) else { continue }
             let text = place.name as NSString
             let style: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: place.isCountry ? 13 : 11, weight: .semibold),

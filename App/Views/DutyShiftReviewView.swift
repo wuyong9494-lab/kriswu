@@ -248,7 +248,7 @@ private struct DutyReviewDashboard: View {
                     }.disabled(next == nil).accessibilityLabel("下一处记录")
                 }.buttonStyle(.borderless)
             }.padding(.vertical, 4)
-            NavigationLink { DutyGlobeView(reviewDate: date) } label: {
+            DutyGlobeLauncher(reviewDate:date) {
                 Label("加载星历回看此刻", systemImage: "globe.asia.australia")
             }.accessibilityIdentifier("duty.review.globe")
         } footer: {

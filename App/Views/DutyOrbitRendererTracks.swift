@@ -19,9 +19,10 @@ extension DutyGlobe.Track {
     }
 }
 
-/// A frame is shared by all projections. Visibility is independent of the
-/// set of satellites participating in an access or imaging calculation.
-struct DutyGlobeFrame {
+/// Share one immutable frame across both renderers, the map and the HUD.
+/// Embedding the optional replay and footprint inline in each SwiftUI view
+/// otherwise copies even their empty storage through the view hierarchy.
+final class DutyGlobeFrame {
     struct Vehicle: Identifiable {
         let id: String
         let point: DutyGlobe.Point

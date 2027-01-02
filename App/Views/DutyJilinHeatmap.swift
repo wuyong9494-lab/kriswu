@@ -119,7 +119,7 @@ struct DutyJilinHeatmap: View {
             GeometryReader { geo in
                 ZStack {
                     Color.black
-                    Image("DutyGlobe-earth").resizable().opacity(0.5)
+                    DutyGlobeTexture.daylight.resizable().opacity(0.5)
                     Canvas { ctx,size in
                         let w = size.width/72, h = size.height/36
                         for (i,value) in values.enumerated() {

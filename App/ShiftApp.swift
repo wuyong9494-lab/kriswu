@@ -1156,12 +1156,14 @@ private struct RootSheetContentView: View {
             }
         case .site:
             SiteView(isSelected: true, onClose: onClose)
-        case .dutyGlobe, .dutyPlan:
+        case .dutyGlobe:
             NavigationStack {
-                Group {
-                    if sheet == .dutyGlobe { DutyGlobeView() } else { DutyPlannerView() }
-                }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
+                DutyGlobeView(onClose:onClose)
+            }
+        case .dutyPlan:
+            NavigationStack {
+                DutyPlannerView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: onClose) } }
             }
         case .forecast:
             NavigationStack {

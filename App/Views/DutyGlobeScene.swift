@@ -2,6 +2,48 @@ import SwiftUI
 import SceneKit
 import Metal
 import simd
+import ImageIO
+
+/// Decode the bundled PNGs directly at display resolution. Both original
+/// images at full size cost 36 MiB before GPU texture and mipmap copies.
+/// The day layer is shared across projections through a purgeable cache.
+@MainActor
+enum DutyGlobeTexture {
+    static let constrained = ProcessInfo.processInfo.physicalMemory <= 4 * 1_073_741_824
+    private static let images: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 2
+        cache.totalCostLimit = (constrained ? 14 : 28) * 1_048_576
+        return cache
+    }()
+
+    static var daylight: Image {
+        if let source = image() { return Image(uiImage:source) }
+        return Image(systemName:"globe")
+    }
+
+    static func image(night: Bool = false) -> UIImage? {
+        let name = night ? "DutyGlobe-towns" : "DutyGlobe-earth"
+        if let cached = images.object(forKey:name as NSString) { return cached }
+        let limit = night ? (constrained ? 1536 : 2048) : (constrained ? 2048 : 3072)
+        guard let url = Bundle.main.url(forResource:name,withExtension:"png") ??
+                Bundle.main.url(forResource:name,withExtension:"png",subdirectory:"DutyGlobe") else {
+            return UIImage(named:name)
+        }
+        let options: [CFString:Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways:true,
+            kCGImageSourceThumbnailMaxPixelSize:limit,
+            kCGImageSourceShouldCacheImmediately:true
+        ]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL,[kCGImageSourceShouldCache:false] as CFDictionary),
+              let pixels = CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary) else {
+            return UIImage(contentsOfFile:url.path)
+        }
+        let image = UIImage(cgImage:pixels)
+        images.setObject(image,forKey:name as NSString,cost:pixels.bytesPerRow*pixels.height)
+        return image
+    }
+}
 
 struct DutyGlobeCanvas: View {
     let frame: DutyGlobeFrame
@@ -76,7 +118,8 @@ private final class DutyOrbitTagLayer: UIView {
     private var targets: [DutyOrbitGlyph.Mark] = []
 
     override func draw(_ rect: CGRect) {
-        guard let view = superview as? SCNView else { return }
+        guard let view = superview as? SCNView, view.scene != nil, view.pointOfView != nil,
+              bounds.width > 0, bounds.height > 0 else { return }
         func project(_ point: DutyGlobe.Point) -> CGPoint? {
             // A visible satellite may be just beyond the ground horizon.
             // Cull only when the camera-to-spacecraft ray intersects Earth.
@@ -138,27 +181,41 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         let view = SCNView(frame: .zero)
         view.backgroundColor = .clear
         view.isOpaque = false
-        view.antialiasingMode = .multisampling2X
+        view.antialiasingMode = DutyGlobeTexture.constrained ? .none : .multisampling2X
         view.rendersContinuously = false
         view.isPlaying = false
-        context.coordinator.attach(to: view)
+        let renderer = Renderer()
+        context.coordinator.renderer = renderer
+        renderer.attach(to:view)
         return view
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.stopFollowing = {
-            if following { following = false }
+        guard let renderer = context.coordinator.renderer else { return }
+        renderer.stopFollowing = { [binding = _following, releaseCamera] in
+            if binding.wrappedValue { binding.wrappedValue = false }
             releaseCamera()
         }
-        coordinator.seek = seek
-        coordinator.select = select
-        coordinator.pickGround = pickGround
-        coordinator.update(self)
+        renderer.seek = seek
+        renderer.select = select
+        renderer.pickGround = pickGround
+        renderer.update(self)
+    }
+
+    static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
+        coordinator.renderer?.detach(from:view)
+        coordinator.renderer = nil
+    }
+
+    /// SwiftUI may keep the coordinator alive until after the transition to
+    /// MapKit. Release its scene, paths and texture references at dismantle.
+    @MainActor
+    final class Coordinator {
+        var renderer: Renderer?
     }
 
     @MainActor
-    final class Coordinator: NSObject {
+    final class Renderer: NSObject {
         private let scene = SCNScene()
         private let camera = SCNNode()
         private let sun = SCNNode()
@@ -167,6 +224,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
         private var lastImage: UIImage?
         private var placeNames = true
         private weak var view: SCNView?
+        private var gestures: [UIGestureRecognizer] = []
         private var latitude = 32.0
         private var longitude = 111.0
         private var distance = 3.5
@@ -271,11 +329,31 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             view.pointOfView = camera
             let pan = UIPanGestureRecognizer(target: self, action: #selector(rotate(_:)))
             pan.maximumNumberOfTouches = 1
-            view.addGestureRecognizer(pan)
-            view.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(pin(_:))))
-            view.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(zoom(_:))))
-            view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(pick(_:))))
+            gestures = [pan, UILongPressGestureRecognizer(target:self,action:#selector(pin(_:))),
+                        UIPinchGestureRecognizer(target:self,action:#selector(zoom(_:))),
+                        UITapGestureRecognizer(target:self,action:#selector(pick(_:)))]
+            for gesture in gestures { view.addGestureRecognizer(gesture) }
             moveCamera()
+        }
+
+        func detach(from view: SCNView) {
+            guard self.view === view else { return }
+            stopFollowing = nil
+            select = nil
+            seek = nil
+            pickGround = nil
+            for gesture in gestures {
+                gesture.removeTarget(self,action:nil)
+                view.removeGestureRecognizer(gesture)
+            }
+            gestures.removeAll()
+            tags.removeFromSuperview()
+            labels.removeFromSuperview()
+            view.rendersContinuously = false
+            view.isPlaying = false
+            view.pointOfView = nil
+            view.scene = nil
+            self.view = nil
         }
 
         func update(_ renderer: DutyGlobeRenderer) {
@@ -695,7 +773,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
                                        elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
             let material = SCNMaterial()
             material.lightingModel = .lambert
-            if let earth = UIImage(named: "DutyGlobe-earth") { material.diffuse.contents = earth }
+            if let earth = DutyGlobeTexture.image() { material.diffuse.contents = earth }
             else { material.diffuse.contents = UIColor.systemBlue }
             material.diffuse.mipFilter = .linear
             nightPoints = vertices
@@ -712,7 +790,7 @@ private struct DutyGlobeRenderer: UIViewRepresentable {
             guard frame.layers.lights, let faces = nightFaces else { return }
             let sun = frame.sunlight.normal
             if let last = nightSun, last.dot(sun) > 0.99985 { return }
-            guard let image = UIImage(named:"DutyGlobe-towns") else { return }
+            guard let image = DutyGlobeTexture.image(night:true) else { return }
             nightSun = sun
             let direction = SIMD3<Float>(Float(sun.x),Float(sun.y),Float(sun.z))
             let colors = nightPoints.map { point -> SIMD4<Float> in

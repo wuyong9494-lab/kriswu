@@ -197,7 +197,7 @@ private struct DutyPlanTimeline: View {
             NavigationLink { PassPlanView() } label: {
                 Label("数传计划", systemImage: "antenna.radiowaves.left.and.right").frame(maxWidth: .infinity, minHeight: 44)
             }
-            NavigationLink { DutyGlobeView() } label: {
+            DutyGlobeLauncher {
                 Label("三维地球", systemImage: "globe.asia.australia").frame(maxWidth: .infinity, minHeight: 44)
             }
         }

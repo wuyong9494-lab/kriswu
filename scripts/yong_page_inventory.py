@@ -58,6 +58,7 @@ ROUTES = {
     'AllFeaturesView':'值班 → 全部功能',
     'TodayView':'值班 → 今天',
     'DutyGlobeView':'值班 → 今天 → 三维地球',
+    'DutyGlobeLauncher':'值班 → 今天、值班推演、回看 → 独立地球与成像分析入口',
     'DutyPlannerView':'值班 → 设置 → 全部功能 → 值班推演',
     'DutyDraftEditor':'值班 → 设置 → 全部功能 → 交接稿 → 选择班次',
     'DepartmentToolsView':'值班 → 部门周工作台 → 看板或更多 → 部门小应用',
